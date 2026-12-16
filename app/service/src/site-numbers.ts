@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MICRO_PER_POINT, nextSiteMidnight, siteDay } from "./accounts/store.ts";
+import { addDays, MICRO_PER_POINT, siteDay } from "./accounts/store.ts";
 import type { Config } from "./config.ts";
 import type { Queryable } from "./db.ts";
 
@@ -88,8 +88,24 @@ export function storedOn(entry: SiteNumberEntry | null, day: string | undefined)
 }
 
 /**
- * The stored value as entries: each one the schema takes, of a declared name — a price never scheduled. An entry it does not take (a later
- * code change, a hand edit) is left out — that number is the deployment's — and one line says which.
+ * `entry` as one the back office could have written for `name`, or null: the schema's shape, a price never scheduled, every value in the
+ * number's range (`inRange`: whole points for a daily amount), and a first day that is a day of the calendar. What is read from the
+ * database (`parseSiteNumbers`) and what a command finds under its lock (src/admin/commands/site-numbers.ts) are held to it alike, so a hand
+ * edit or a later code change can never put a number the page would refuse in front of people.
+ */
+export function readableEntry(name: SiteNumberName, entry: unknown): SiteNumberEntry | null {
+  const parsed = entrySchema.safeParse(entry);
+  if (!parsed.success) return null;
+  const e = parsed.data;
+  const fits = (v: number | null) => v === null || inRange(name, BigInt(v));
+  if (!("from" in e)) return fits(e.value) ? e : null;
+  if (SITE_NUMBER_RULES[name].kind === "price" || addDays(e.from, 0) !== e.from) return null;
+  return fits(e.value) && fits(e.earlier) ? e : null;
+}
+
+/**
+ * The stored value as entries: each one `readableEntry` takes, of a declared name. An entry it does not take is left out — that number is
+ * the deployment's — and one line says which.
  */
 export function parseSiteNumbers(value: unknown, log?: Log): SiteNumbers {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -98,8 +114,8 @@ export function parseSiteNumbers(value: unknown, log?: Log): SiteNumbers {
   }
   const kept: Array<[SiteNumberName, SiteNumberEntry]> = [];
   for (const [name, entry] of Object.entries(value)) {
-    const parsed = entrySchema.safeParse(entry);
-    if (isSiteNumberName(name) && parsed.success && !("from" in parsed.data && SITE_NUMBER_RULES[name].kind === "price")) kept.push([name, parsed.data]);
+    const readable = isSiteNumberName(name) ? readableEntry(name, entry) : null;
+    if (isSiteNumberName(name) && readable !== null) kept.push([name, readable]);
     else log?.warn({ metric: "site_number_unreadable", name: isSiteNumberName(name) ? name : "unknown" }, "每日额度: a stored number is not readable; it is the deployment's");
   }
   return Object.fromEntries(kept);
@@ -149,8 +165,25 @@ export function siteNumber(config: AnyNeeds & Published, name: SiteNumberName, d
   return stored === null ? deployed : BigInt(stored);
 }
 
-/** The first site day a daily change made at `now` takes effect on: the next one. */
-export const nextDay = (now: Date, timeZone: string): string => siteDay(nextSiteMidnight(now, timeZone), timeZone);
+/**
+ * The first site day a daily change made at `now` takes effect on: the next one by the calendar — never by an instant, which a zone whose
+ * clock jumps over midnight would place on the same day.
+ */
+export const nextDay = (now: Date, timeZone: string): string => addDays(siteDay(now, timeZone), 1);
+
+/**
+ * The most one reply may spend before it must answer (`TOOLS.maxPoints`), with the search price it searches at (`priceMicro`): raised by
+ * as much as that price is above the deployment's — so a reply keeps beside one search exactly the room the deployment gave it (20 points
+ * beside 13 leave 7 for the model; at 21 a search the bound is 28), and no price the back office sets can leave a search no room that
+ * the deployment's own price left it. Lowering the price leaves the bound as the deployment set it. Read wherever the bound is
+ * (agents/tools/web/hold.ts, agents/port-impl.ts `extend`, metering/others.ts `othersReplyCeilingMicro`); no relation between the two
+ * numbers is ever typed.
+ */
+export function replyCeilingMicro(config: Pick<Config, "tools">, priceMicro: bigint): bigint {
+  const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
+  const deployed = BigInt(config.tools.web.pointsMicroPerSearch);
+  return bound + (priceMicro > deployed ? priceMicro - deployed : 0n);
+}
 
 /** The stored entries; none when there is no row, or no table yet (a schema from before migration 124). */
 export async function readSiteNumbers(q: Queryable, log?: Log): Promise<SiteNumbers> {
@@ -181,6 +214,33 @@ export function publishSiteNumbers(q: Queryable, config: Pick<Config, "siteNumbe
     });
   publishing.set(config, next);
   return next;
+}
+
+/** How long after a failed publication the next attempt is made, doubling up to the last; then every last. */
+export const REPUBLISH_DELAYS_MS = [1000, 2000, 5000, 15_000, 60_000] as const;
+
+/**
+ * `publishSiteNumbers` after a command's commit: should it fail (the database busy a moment), it is tried again after
+ * `REPUBLISH_DELAYS_MS`, until one succeeds — the committed change reaches this running process without a restart or a page read.
+ * Resolves with the first attempt's outcome (a failure is logged once, not thrown: the change itself is committed).
+ */
+export async function republishSiteNumbers(
+  q: Queryable,
+  config: Pick<Config, "siteNumbers">,
+  log: Log & { error(details: Record<string, unknown>, msg: string): void },
+  delays: readonly number[] = REPUBLISH_DELAYS_MS,
+): Promise<void> {
+  const attempt = async (n: number): Promise<void> => {
+    try {
+      await publishSiteNumbers(q, config, log);
+      if (n > 0) log.warn({ metric: "site_numbers_republished", attempts: n + 1 }, "每日额度: the numbers were published on a later attempt");
+    } catch (err) {
+      if (n === 0) log.error({ metric: "site_numbers_publish_failed", code: (err as { code?: string } | null)?.code ?? null }, "每日额度: the committed numbers could not be published yet; trying again");
+      const timer = setTimeout(() => void attempt(n + 1), delays[Math.min(n, delays.length - 1)]);
+      timer.unref?.();
+    }
+  };
+  await attempt(0);
 }
 
 /**

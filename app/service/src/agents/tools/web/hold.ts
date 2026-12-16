@@ -1,5 +1,5 @@
 import { ledgerForMoney } from "../../../images/settings.ts";
-import { lockAccount, MICRO_PER_POINT, siteDay } from "../../../accounts/store.ts";
+import { lockAccount, siteDay } from "../../../accounts/store.ts";
 import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
 import type { ChargeTo } from "../../../metering/admit.ts";
@@ -7,7 +7,7 @@ import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro
 import { friendAdmissible, othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
 import { lockPots, readParts } from "../../../metering/wallet.ts";
-import { siteNumber } from "../../../site-numbers.ts";
+import { replyCeilingMicro, siteNumber } from "../../../site-numbers.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
 import type { AgentRow } from "../../store.ts";
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAILABLE } from "./words.ts";
@@ -222,7 +222,8 @@ export async function holdSearch(
   const cost = o.spent === undefined || priced === null ? hold : costSoFarMicro(priced, o.spent.usage, o.spent.estimated);
   const model = site ? chargeableModelMicro(cost, hold, searched) : 0n;
   const spent = model + BigInt(row.web_charge) + price;
-  if (spent > BigInt(config.tools.maxPoints) * MICRO_PER_POINT) throw new SearchRefused("reply_cap");
+  // The reply's own bound, raised with the price it searches at (每日额度): a price the back office set never leaves it no search.
+  if (spent > replyCeilingMicro(config, price)) throw new SearchRefused("reply_cap");
   if (await budgetReachedWith(t, { conversationId: o.run.conversationId, ...o.lane }, o.agent, spent)) {
     throw new SearchRefused("lane_budget");
   }

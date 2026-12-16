@@ -65,6 +65,8 @@ interface SettleRow extends PoolColumns {
   /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
   admitted_in: string | null;
   admitted_out: string | null;
+  /** The free allowance of the day it was admitted on (migration 151); null for a run admitted before it. */
+  promised_under: string | null;
 }
 
 /** What the money step of a settlement took (by either rule): to each pot, and what the searches were charged. */
@@ -131,7 +133,7 @@ export async function settle(
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
             web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
-            ${ADMITTED_PRICE_SQL}
+            free_daily_micro::text as promised_under, ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1 for update`,
     [runId],
   );
@@ -223,7 +225,8 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   }
   const mine = partsOf(rowOf(run));
   if (mine.length === 0) return nothing;
-  const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now);
+  // (Under the allowance it was admitted under, when that was larger: what it was promised stays covered, migration 151.)
+  const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now, run.promised_under === null ? null : BigInt(run.promised_under));
   const others = await readParts(t, run.owner_id, run.id, ledgerForMoney(config));
   const modelPart = run.charge_to === null ? null : mine[0]!;
   const modelCharge = forgiveAll || modelPart === null ? 0n : min(modelCost, modelPart.promised + modelPart.over);

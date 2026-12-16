@@ -16,7 +16,7 @@ import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
 import { siteModelClear, siteModelSet } from "./commands/site-models.ts";
 import { siteNumberClear, siteNumberSet } from "./commands/site-numbers.ts";
 import { publishSiteModels } from "../site-models.ts";
-import { publishSiteNumbers } from "../site-numbers.ts";
+import { republishSiteNumbers } from "../site-numbers.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
@@ -250,8 +250,8 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   const { siteKeys, testSiteKey } = app.deps;
   // (站点模型: the app's list rebuilt from what is committed, src/site-models.ts.)
   const siteModels = { publish: () => publishSiteModels(db, config, app.log) };
-  // (每日额度: the app's numbers published from what is committed, src/site-numbers.ts.)
-  const siteNumbers = { publish: () => publishSiteNumbers(db, config, app.log) };
+  // (每日额度: the app's numbers published from what is committed, tried again until that succeeds, src/site-numbers.ts.)
+  const siteNumbers = { publish: () => republishSiteNumbers(db, config, app.log) };
   const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers };
   const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));

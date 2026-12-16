@@ -2,7 +2,7 @@ import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDay, siteDayStart }
 import type { Config, ReasoningLevel, SiteModel } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { callLevel, outputLimit, siteLevels } from "../models/resolve.ts";
-import { siteNumber } from "../site-numbers.ts";
+import { replyCeilingMicro, siteNumber } from "../site-numbers.ts";
 import { costMicro } from "./prices.ts";
 
 /**
@@ -430,7 +430,7 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
  * at its most, which a reply that has started always makes. Shown, never reserved: no reply is held to it.
  */
 export function othersReplyCeilingMicro(
-  config: Pick<Config, "reasoningAllowanceTokens" | "tools">,
+  config: Pick<Config, "reasoningAllowanceTokens" | "tools"> & Partial<Pick<Config, "siteNumbers">>,
   site: Pick<SiteModel, "protocol" | "reasoning" | "refusedEfforts" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
   level: ReasoningLevel,
 ): bigint {
@@ -438,6 +438,7 @@ export function othersReplyCeilingMicro(
   const out = outputLimit(site.maxOutputTokens, site.contextTokens, run, config.reasoningAllowanceTokens);
   const call = costMicro(site, Math.max(0, site.contextTokens - out), out);
   if (!(config.tools.enabled && site.tools)) return call;
-  const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
+  // (The reply's own bound as a search meets it now: raised with the search price, site-numbers.ts `replyCeilingMicro`.)
+  const bound = replyCeilingMicro(config, siteNumber(config, "searchPrice"));
   return (call > bound ? call : bound) + call;
 }

@@ -308,12 +308,13 @@ export async function admitRun(
   const admission = await admit(t, config, ownerId, resolved, inputTokensEstimate, at, run.purpose, lastCallMicro, runId, others);
   // The two unit prices the hold was taken at (a site model's; none for a provider's): what settlement prices this run's tokens with,
   // whatever the back office changes while it runs (prices.ts `admittedPrice`). So too the price of a web search and of a picture
-  // (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those in effect now (migration 151).
+  // (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those in effect now (migration 151); and the
+  // free allowance of this day, which what it is promised stays covered by when it settles on a later one (metering/wallet.ts `lockPots`).
   const picture = siteNumber(config, "picturePrice");
   await t.query(
     `update agent_runs set source = $2, model = $3, charge_to = $4, hold_micro = $5, hold_over_micro = $6, money_rule = 1, reasoning = $7,
             held_back_by = null, held_back_on = null, admitted_at = $8, route = $9, input_micro_per_token = $10, output_micro_per_token = $11,
-            search_price_micro = $12, picture_price_micro = $13
+            search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14
       where id = $1`,
     [
       runId,
@@ -329,6 +330,7 @@ export async function admitRun(
       resolved.price?.outputMicroPerToken ?? null,
       config.tools === undefined ? null : siteNumber({ tools: config.tools, siteNumbers: config.siteNumbers }, "searchPrice").toString(),
       picture === null ? null : picture.toString(),
+      siteNumber(config, "freeDaily", siteDay(at, config.siteTimezone)).toString(),
     ],
   );
   return admission;

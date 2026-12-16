@@ -5,6 +5,7 @@ import { reconcile } from "../src/admin/audit.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { holdSearch } from "../src/agents/tools/web/hold.ts";
 import { admitRun, memoryLeft } from "../src/metering/admit.ts";
+import { settle } from "../src/metering/settle.ts";
 import { othersLimitOf } from "../src/metering/others.ts";
 import { lockPots } from "../src/metering/wallet.ts";
 import { nextDay, publishSiteNumbers, siteNumber } from "../src/site-numbers.ts";
@@ -58,9 +59,15 @@ async function send(o: Owner, command: string, b: Body): Promise<Answer> {
   await o.prove({ command, ...b });
   return post(o, command, b);
 }
-const set = (o: Owner, name: string, expected: unknown, value: bigint, again?: bigint) =>
-  send(o, "siteNumber.set", body({ name, expected, value: Number(value), ...(again === undefined ? {} : { again: Number(again) }) }));
-const clear = (o: Owner, name: string, expected: unknown) => send(o, "siteNumber.clear", body({ name, expected }));
+/** 修改, as the page sends it: the value, the entry and the site day the page showed, the value again past threefold. */
+const set = (o: Owner, name: string, expected: unknown, value: bigint, again?: bigint, day = today()) =>
+  send(o, "siteNumber.set", body({ name, expected, day, value: Number(value), ...(again === undefined ? {} : { again: Number(again) }) }));
+/** 撤回 a change still waiting, as the page sends it. */
+const withdraw = (o: Owner, name: string, expected: unknown, day = today()) => send(o, "siteNumber.clear", body({ name, expected, day, action: "withdraw" }));
+/** 恢复 the deployment's value, as the page sends it (the value again past threefold). */
+const restore = (o: Owner, name: string, expected: unknown, again?: bigint, day = today()) =>
+  send(o, "siteNumber.clear", body({ name, expected, day, action: "restore", ...(again === undefined ? {} : { again: Number(again) }) }));
+const yesterday = () => siteDay(new Date(Date.now() - 86_400_000), cfg().siteTimezone);
 interface Row {
   name: string;
   value: string | null;
@@ -129,7 +136,7 @@ describe("每日额度: a daily amount", () => {
     expect(p.history).toEqual([{ at: r.json.receipt.at, name: "freeDaily", kind: "set", before: "200", after: "300", from: tomorrow(), effectiveAt: r.json.receipt.result.at, operator: "所有者" }]);
 
     // Taken back before the reset: nothing of it ever reached anybody.
-    const back = await clear(o, "freeDaily", entry);
+    const back = await withdraw(o, "freeDaily", entry);
     expect(back.json.receipt.result).toMatchObject({ name: "freeDaily", kind: "withdraw", before: "300", after: "200", from: today(), at: null, entry: null });
     expect(await stored()).toEqual([]);
     expect(siteNumber(cfg(), "freeDaily", tomorrow())).toBe(200n * M);
@@ -155,23 +162,69 @@ describe("每日额度: a daily amount", () => {
 
     // 恢复: the deployment's 200 from tomorrow; today's 300 stays.
     const p = await page(o);
-    const r = await clear(o, "freeDaily", p.rows.freeDaily!.entry);
+    const r = await restore(o, "freeDaily", p.rows.freeDaily!.entry);
     const waiting = { value: null, from: tomorrow(), earlier: 300_000_000 };
     expect(r.json.receipt.result).toMatchObject({ kind: "restore", before: "300", after: "200", from: tomorrow(), entry: waiting });
     expect([siteNumber(cfg(), "freeDaily", today()), siteNumber(cfg(), "freeDaily", tomorrow())]).toEqual([300n * M, 200n * M]);
     expect((await usage(person)).free.allowance).toBe("300");
     expect((await page(o)).rows.freeDaily).toMatchObject({ value: "300", source: "backOffice", next: { value: "200", source: "deployment" } });
     // Taken back: the back office's 300 stays, as it was.
-    const again = await clear(o, "freeDaily", waiting);
+    const again = await withdraw(o, "freeDaily", waiting);
     expect(again.json.receipt.result).toMatchObject({ kind: "withdraw", before: "200", after: "300", entry: { value: 300_000_000 } });
     expect(siteNumber(cfg(), "freeDaily", tomorrow())).toBe(300n * M);
-    // Today's own value typed again drops a waiting change instead of scheduling it.
+    // Today's own value typed again drops a waiting change instead of scheduling it — and the list says it was taken back.
     const raised = await set(o, "freeDaily", { value: 300_000_000 }, 400n * M);
     expect(raised.json.receipt.result.entry).toEqual({ value: 400_000_000, from: tomorrow(), earlier: 300_000_000 });
     const same = await set(o, "freeDaily", raised.json.receipt.result.entry, 300n * M);
-    expect(same.json.receipt.result).toMatchObject({ kind: "set", before: "300", after: "300", from: today(), entry: { value: 300_000_000 } });
+    expect(same.json.receipt.result).toMatchObject({ kind: "withdraw", before: "400", after: "300", from: today(), entry: { value: 300_000_000 } });
     // (A step that changed nothing is not listed.)
-    expect((await page(o)).history.map((h: Row) => [h.kind, h.before, h.after])).toEqual([["set", "300", "400"], ["withdraw", "200", "300"], ["restore", "300", "200"]]);
+    expect((await set(o, "freeDaily", { value: 300_000_000 }, 300n * M)).json.receipt.result).toMatchObject({ kind: "set", before: "300", after: "300" });
+    expect((await page(o)).history.map((h: Row) => [h.kind, h.before, h.after])).toEqual([
+      ["withdraw", "400", "300"],
+      ["set", "300", "400"],
+      ["withdraw", "200", "300"],
+      ["restore", "300", "200"],
+    ]);
+  });
+
+  it("撤回 and 恢复 are what the page showed: a page of yesterday, or one whose change is no longer waiting, is told and changes nothing", async () => {
+    const o = await enrolledOwner(app, db);
+    const entry = (await set(o, "freeDaily", null, 300n * M)).json.receipt.result.entry;
+    // The page was opened yesterday: its 撤回 meant yesterday's state, whatever the entry looks like now.
+    expect((await withdraw(o, "freeDaily", entry, yesterday())).json).toMatchObject({ error: "site_number_day_changed", message: "页面打开后已经过了每天恢复的时间，请重新打开再改" });
+    expect((await set(o, "freeDaily", entry, 400n * M, undefined, yesterday())).json).toMatchObject({ error: "site_number_day_changed" });
+    // 恢复 of a change still waiting, 撤回 of one in effect: not what the page offered — told, nothing done.
+    expect((await restore(o, "freeDaily", entry)).json).toMatchObject({ error: "site_number_changed" });
+    await inEffect({ memoryDaily: { value: 40_000_000 } });
+    expect((await withdraw(o, "memoryDaily", { value: 40_000_000 })).json).toMatchObject({ error: "site_number_changed" });
+    expect((await restore(o, "memoryDaily", null)).json).toMatchObject({ error: "site_number_changed" });
+    expect(await stored()).toEqual([{ memoryDaily: { value: 40_000_000 } }]);
+    expect((await send(o, "siteNumber.clear", body({ name: "freeDaily", expected: entry, day: today() }))).json).toMatchObject({ error: "invalid_input" });
+  });
+
+  it("lowering it never makes a debt of what was promised under the larger amount: a reply admitted before the reset settles on the allowance it was admitted under", async () => {
+    const person = await signUp(people, "sn_lower");
+    const agent = await meteredAgent(people, db, person, { source: "site", id: "meter_free" });
+    // Admitted yesterday at 200 a day (the deployment's), holding 100 of it; today the back office's 50 is in effect.
+    const run = await runningRun(db, person.id, agent);
+    await db.tx((t) => admitRun(t, cfg(), run, person.id, agent.resolved, ESTIMATE, new Date(Date.now() - 86_400_000)));
+    expect((await db.query<{ f: string }>("select free_daily_micro::text as f from agent_runs where id = $1", [run])).rows[0]!.f).toBe("200000000");
+    await db.query("update agent_runs set hold_micro = $2 where id = $1", [run, (100n * M).toString()]);
+    await inEffect({ freeDaily: { value: 50_000_000, from: today(), earlier: null } });
+    expect((await db.tx((t) => lockPots(t, cfg(), person.id, new Date()))).pots.A).toBe(50n * M);
+    expect((await db.tx((t) => lockPots(t, cfg(), person.id, new Date(), 200n * M))).pots.A).toBe(200n * M);
+    // It settles today for 100 (1 000 000 tokens in at 100 micro-points): all of it from the allowance it was promised under.
+    const settled = await db.tx(async (t) => {
+      const s = await settle(t, cfg(), run, { inputTokens: 1_000_000, outputTokens: 0 }, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: { warn: () => {} } });
+      await t.query("update agent_runs set status = 'done' where id = $1", [run]);
+      return s;
+    });
+    expect([settled.balanceMicro, settled.debtMicro]).toEqual([0n, 0n]);
+    const record = (await db.query<{ free: string; balance: string; debt: string }>("select free_micro::text as free, balance_micro::text as balance, debt_micro::text as debt from usage_records where run_id = $1", [run])).rows[0];
+    expect(record).toEqual({ free: "100000000", balance: "0", debt: "0" });
+    expect((await db.query<{ b: string }>("select balance_micro::text as b from accounts where principal_id = $1", [person.id])).rows[0]!.b).toBe("0");
+    // A reply admitted today has today's 50, which that one has used up.
+    expect((await db.tx((t) => lockPots(t, cfg(), person.id, new Date()))).pots.A).toBe(0n);
   });
 });
 
@@ -218,10 +271,32 @@ describe("每日额度: a price", () => {
     expect((await searchOn(person, two, older)).priceMicro).toBe(7n * M);
 
     // 恢复: the deployment's at once.
-    const r = await clear(o, "searchPrice", { value: 7_000_000 });
+    const r = await restore(o, "searchPrice", { value: 7_000_000 });
     expect(r.json.receipt.result).toMatchObject({ kind: "restore", before: "7", after: "13", from: today(), at: null, entry: null });
     expect(siteNumber(cfg(), "searchPrice")).toBe(13n * M);
     expect(await stored()).toEqual([{ picturePrice: { value: 30_500_000 } }]);
+  });
+
+  it("a price above what a reply may spend (20 points beside the deployment's 13) still leaves a reply its search: the reply's bound rises with the price", async () => {
+    const o = await enrolledOwner(app, db);
+    const person = await signUp(people, "sn_dear");
+    expect((await set(o, "searchPrice", null, 21n * M)).status).toBe(200);
+    const agent = await meteredAgent(people, db, person, FREE_MODEL);
+    const run = await admitted(person, agent);
+    // Its first call held 2 points: 2 + 21 is past 20, within 20 + (21 − 13).
+    const held = await searchOn(person, agent, run);
+    expect(held.priceMicro).toBe(21n * M);
+    // A second search would pass even that: refused by the reply's bound, as before.
+    await expect(searchOn(person, agent, run)).rejects.toMatchObject({ by: "reply_cap" });
+  });
+
+  it("恢复 more than threefold asks for the number again, as a change does", async () => {
+    const o = await enrolledOwner(app, db);
+    expect((await set(o, "searchPrice", null, 0n, 0n)).status).toBe(200);
+    expect((await restore(o, "searchPrice", { value: 0 })).json).toMatchObject({ error: "site_number_again" });
+    expect((await restore(o, "searchPrice", { value: 0 }, 12n * M)).json).toMatchObject({ error: "site_number_again" });
+    expect((await restore(o, "searchPrice", { value: 0 }, 13n * M)).json.receipt.result).toMatchObject({ kind: "restore", before: "0", after: "13" });
+    expect(siteNumber(cfg(), "searchPrice")).toBe(13n * M);
   });
 });
 
@@ -231,8 +306,8 @@ describe("每日额度: refused, changing nothing", () => {
     expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 2000 之间的整数") });
     expect((await set(o, "freeDaily", null, 300_500_000n)).json).toMatchObject({ error: "site_number_out_of_range" });
     expect((await set(o, "searchPrice", null, 101n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("最多 6 位小数") });
-    for (const value of [-1, 1.5, "300"]) expect((await send(o, "siteNumber.set", body({ name: "freeDaily", expected: null, value }))).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "siteNumber.set", body({ name: "judgeDaily", expected: null, value: 1 }))).json).toMatchObject({ error: "invalid_input" });
+    for (const value of [-1, 1.5, "300"]) expect((await send(o, "siteNumber.set", body({ name: "freeDaily", expected: null, day: today(), value }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await send(o, "siteNumber.set", body({ name: "judgeDaily", expected: null, day: today(), value: 1 }))).json).toMatchObject({ error: "invalid_input" });
     // 200 → 2000 is ten times: typed once it is refused; typed again (the same) it is taken.
     expect((await set(o, "freeDaily", null, 2000n * M)).json).toMatchObject({ error: "site_number_again" });
     expect((await set(o, "freeDaily", null, 2000n * M, 1999n * M)).json).toMatchObject({ error: "site_number_again" });
@@ -241,10 +316,10 @@ describe("每日额度: refused, changing nothing", () => {
     expect((await set(o, "freeDaily", null, 2000n * M, 2000n * M)).status).toBe(200);
     // Another tab opened before that change: told, nothing changed.
     expect((await set(o, "freeDaily", null, 250n * M)).json).toMatchObject({ error: "site_number_changed", message: "别人刚改过，请重新打开" });
-    expect((await clear(o, "freeDaily", null)).json).toMatchObject({ error: "site_number_changed" });
-    expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, value: 30_000_000 }))).json).toMatchObject({ error: "proof_required" });
+    expect((await withdraw(o, "freeDaily", null)).json).toMatchObject({ error: "site_number_changed" });
+    expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, day: today(), value: 30_000_000 }))).json).toMatchObject({ error: "proof_required" });
     await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
-    expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, value: 30_000_000 }))).json).toMatchObject({ error: "forbidden" });
+    expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, day: today(), value: 30_000_000 }))).json).toMatchObject({ error: "forbidden" });
     expect((await o.b.call("GET", "/api/admin/site-numbers")).status).toBe(403);
     await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
     // Pictures not priced in the deployment: no row to change.

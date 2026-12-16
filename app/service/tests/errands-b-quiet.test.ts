@@ -461,12 +461,23 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
   ],
   // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; migration 151): the admission's update also writes the prices of a search and
-  // of a picture the reply keeps — two columns more in a statement that was already made, no statement more, no lock more. (Before the
-  // site models' entry below, which turns the text this leaves back to the route's.)
+  // of a picture the reply keeps and the free allowance of its day; the extension's money read also returns the search price; settlement's
+  // run read also returns that allowance — columns more in statements that were already made, no statement more, no lock more. (Before
+  // the site models' entries below, which turn the texts these leave back to the route's.)
   [
-    "output_micro_per_token = $11, search_price_micro = $12, picture_price_micro = $13 where id = $1",
+    "output_micro_per_token = $11, search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14 where id = $1",
     "output_micro_per_token = $11 where id = $1",
-    "每日额度: the admission's update also writes the search and picture prices the reply keeps (metering/admit.ts `admitRun`)",
+    "每日额度: the admission's update also writes the search and picture prices the reply keeps and its day's allowance (metering/admit.ts `admitRun`)",
+  ],
+  [
+    " as owner_disabled, search_price_micro::text as search_price, input_micro_per_token",
+    " as owner_disabled, input_micro_per_token",
+    "每日额度: the extension's money read also returns the search price the reply keeps (port-impl.ts `extend`: the reply's bound follows it)",
+  ],
+  [
+    " as over, free_daily_micro::text as promised_under, input_micro_per_token",
+    " as over, input_micro_per_token",
+    "每日额度: settlement's run read also returns the allowance the run was admitted under (metering/settle.ts `settle`: what it was promised stays covered)",
   ],
   // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3: a reply keeps the price it started with): the admission's
   // update also writes the two unit prices held at, and the extension's money read and settlement's run read return them

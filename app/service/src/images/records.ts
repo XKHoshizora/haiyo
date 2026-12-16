@@ -324,11 +324,16 @@ export async function capture(
   const record = rows[0] ? toRecord(rows[0]) : null;
   if (record === null || record.state !== "stored" || record.attachmentId === null) throw new PictureNotStored(id);
   if (!(await linkAttachment(t, record.attachmentId, messageId))) throw new Error(`picture ${id}: its attachment is already linked`);
-  if (record.runId !== null) await t.query("select 1 from agent_runs where id = $1 for update", [record.runId]);
+  // (Its run's row, locked; with the free allowance the run was admitted under — what the picture was promised stays covered by it
+  // when it is captured on a later day with a smaller one, migration 151.)
+  const promisedUnder =
+    record.runId === null
+      ? null
+      : ((await t.query<{ under: string | null }>("select free_daily_micro::text as under from agent_runs where id = $1 for update", [record.runId])).rows[0]?.under ?? null);
   // (The account row first, then the clock: `lockPots` locks it again, which a transaction holding it passes at once.)
   if (typeof clock === "function") await lockAccount(t, record.ownerId);
   const now = typeof clock === "function" ? clock() : clock;
-  const { pots } = await lockPots(t, config, record.ownerId, now);
+  const { pots } = await lockPots(t, config, record.ownerId, now, promisedUnder === null ? null : BigInt(promisedUnder));
   const mine: Part = { run: pictureKey(id), cls: "AB", promised: record.reservedMicro, over: 0n };
   // Everything else promised on the pots: every running reply's hold (this record's own run's too) and every other open picture.
   const others = [...(await readParts(t, record.ownerId, null)), ...(await openPictureParts(t, record.ownerId, id))];

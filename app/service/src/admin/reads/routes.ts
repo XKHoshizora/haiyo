@@ -283,6 +283,11 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
           200: z.object({
             today: z.string(),
             resetsAt: z.string(),
+            // The accounting day's zone (`SITE_TIMEZONE`): whose midnight the reset is.
+            timeZone: z.string(),
+            // What each picture sent with a prompt adds to a picture's price (`IMAGES.edit.inputPointsMicro`), while pictures can be drawn from
+            // pictures; null otherwise. The deployment's alone.
+            pictureInputPoints: point.nullable(),
             numbers: z.array(
               z.object({
                 name: z.enum(SITE_NUMBER_NAMES),
@@ -324,9 +329,12 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       const today = siteDay(now, config.siteTimezone);
       const resetsAt = nextSiteMidnight(now, config.siteTimezone).toISOString();
       const used = { searchPrice: siteOffersWebSearch(config, app.deps.webEngine), picturePrice: app.deps.pictures != null };
+      const perInput = app.deps.pictures?.inputQuote ?? null;
       return {
         today,
         resetsAt,
+        timeZone: config.siteTimezone,
+        pictureInputPoints: perInput === null ? null : formatPoints(perInput.pointsMicro),
         numbers: SITE_NUMBER_NAMES.map((name) => {
           const rule = SITE_NUMBER_RULES[name];
           const deployed = deployedNumber(config, name);

@@ -62,8 +62,8 @@ describe("the registry: one entry per named command", () => {
     "siteModel.set": { id: "vendor/model", expected: null, fields: { inputMicroPerToken: 2 } },
     "siteModel.clear": { id: "vendor/model", expected: { shelf: "off" } },
     // (每日额度: the free points a day, others' daily part, memory's daily amount, the search and picture prices, tests/admin-site-numbers.test.ts.)
-    "siteNumber.set": { name: "freeDaily", expected: null, value: 300_000_000 },
-    "siteNumber.clear": { name: "searchPrice", expected: { value: 7_000_000 } },
+    "siteNumber.set": { name: "freeDaily", expected: null, day: "2026-12-16", value: 300_000_000 },
+    "siteNumber.clear": { name: "searchPrice", expected: { value: 7_000_000 }, day: "2026-12-16", action: "restore" },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
     expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());

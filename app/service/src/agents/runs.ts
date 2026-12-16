@@ -1,7 +1,7 @@
 import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
-import { formatPoints, lockAccount, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
+import { formatPoints, lockAccount, midnightAfter, siteDay, siteDayStart } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { currentMembership, lockForWrite, peekConversation, type ConversationType, type WriteLock } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -1376,6 +1376,8 @@ export interface ReachedOwner {
   ownerId: string;
   agentId: string;
   pointsMicro: bigint;
+  /** When the call was refused: the notice belongs to that site day, whenever it is delivered. */
+  at: Date;
 }
 
 /**
@@ -1455,11 +1457,15 @@ export async function refuseRunCalls(t: Tx, runId: string, reason: RefusalReason
  * else takes, keeps two at once from both appending; then the Agent's own conversation and its row (`lockAgent`, the lock order).
  */
 export async function othersReachedNotice(t: Tx, config: Pick<Config, "others" | "siteTimezone">, owner: ReachedOwner, now = new Date()): Promise<StoredMessage | null> {
+  // The notice is of the site day the call was refused on: delivered once that day is over (a refusal just before midnight, a notice due
+  // since a restart), it would tell a number and an end that are no longer so — and take the place of the next day's own notice.
+  const day = siteDay(owner.at, config.siteTimezone);
+  if (siteDay(now, config.siteTimezone) !== day) return null;
   await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`others_reached:${owner.ownerId}`]);
   const told = await t.query(
     `select 1 from messages m join agent_conversations ac on ac.conversation_id = m.conversation_id
       where ac.owner_id = $1 and m.kind = 'system' and m.body ->> 'event' = 'others_limit_reached' and m.created_at >= $2 limit 1`,
-    [owner.ownerId, siteDayStart(now, config.siteTimezone, 0)],
+    [owner.ownerId, siteDayStart(owner.at, config.siteTimezone, 0)],
   );
   if (told.rowCount) return null;
   const agent = await lockAgent(t, owner.agentId);
@@ -1469,7 +1475,7 @@ export async function othersReachedNotice(t: Tx, config: Pick<Config, "others" |
     actorId: agent.id,
     agentId: agent.id,
     points: formatPoints(owner.pointsMicro),
-    resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
+    resetsAt: midnightAfter(day, config.siteTimezone).toISOString(),
   });
 }
 
@@ -1742,8 +1748,8 @@ async function refusedByOthersLimit(
   const now = new Date();
   if (!(await othersReached(t, config, agent.ownerId, now))) return false;
   told.refused.push(...(await recordRefusal(t, conversationId, seqs, agent.id, "others_limit", behind)));
-  // The owner is told only of a refused call, of the number that refused it.
-  if (seqs.length > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, now) });
+  // The owner is told only of a refused call, of the number that refused it, on the day it refused it.
+  if (seqs.length > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, now), at: now });
   return true;
 }
 

@@ -124,6 +124,13 @@ export function pictureQuote(p: Pick<Pictures, "quote" | "config">, admitted: bi
   return points === p.quote.pointsMicro ? p.quote : { ...p.quote, pointsMicro: points, priceVersion: `back-office:${points}` };
 }
 
+/** The price of a picture run `runId` was admitted at (`agent_runs.picture_price_micro`); null: none (admitted before 151, or unpriced). */
+export async function admittedPictureMicro(q: Pick<Db, "query"> | Tx, runId: string): Promise<bigint | null> {
+  const { rows } = await q.query<{ price: string | null }>("select picture_price_micro::text as price from agent_runs where id = $1", [runId]);
+  const price = rows[0]?.price ?? null;
+  return price === null ? null : BigInt(price);
+}
+
 /** One request for a picture, as the tool makes it for its run. */
 export interface DrawRequest {
   run: { id: string; ownerId: string; agentId: string; conversationId: string };
@@ -284,9 +291,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       // still has the ledger's positive-message check even if somebody supplies the wrong number.
       const greeting = req.triggerSeq === 0 && req.authorize !== undefined;
       // The price of a picture its reply was admitted at (每日额度: a change in the back office reaches only replies that start after it).
-      const { rows: admitted } = await t.query<{ price: string | null }>("select picture_price_micro::text as price from agent_runs where id = $1", [req.run.id]);
-      const price = admitted[0]?.price ?? null;
-      if (price !== null) quote = { ...quoteWith(pictureQuote(p, BigInt(price)), p.inputQuote, inputs.length), model: engine.model };
+      const price = await admittedPictureMicro(t, req.run.id);
+      if (price !== null) quote = { ...quoteWith(pictureQuote(p, price), p.inputQuote, inputs.length), model: engine.model };
       const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, greeting, n, subject: req.subject, quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
       // The pictures it is made from, with the record (what a redraw sends again, what its card shows).
       if ("record" in made) await recordInputs(t, made.record.id, inputs.map((i) => i.attachmentId));
