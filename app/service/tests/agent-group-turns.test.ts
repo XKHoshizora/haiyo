@@ -1071,3 +1071,29 @@ it("an Agent asked by an owner who came in later is shown nothing said before th
   const early = await call(a, "EARLY-QUESTION 上面大家聊了什么？");
   expect([early.includes("EARLY-QUESTION"), early.includes("EARLIER-LINE")]).toEqual([true, true]);
 });
+
+/** `who` calls `agent` by a picked mention, as the web sends it. */
+const callOut = async (who: Actor, id: string, agent: { id: string; name?: unknown }, text: string) => {
+  const at = `@${agent.name as string} `;
+  const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: `${at}${text}`, clientTxn: `calls${++n}`, mentions: [{ id: agent.id, start: 0, length: at.length - 1 }] });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+};
+
+// The same ruling for somebody a friend brought in through the one way into any group (`POST …/members`): their joining is their line.
+it("an Agent asked by a person a friend brought into a group of Agents is shown nothing said before that person came", async () => {
+  const { a, x, y, id } = await group();
+  await db.query("update agents set proactive = false where principal_id = any($1::uuid[])", [[x.id, y.id]]);
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(c, id, x, "LATER-QUESTION 上面大家聊了什么？");
+  await answersAlone(id, x.id);
+  const asked = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([asked.includes("LATER-QUESTION"), asked.includes("EARLIER-LINE")]).toEqual([true, false]);
+});
+
