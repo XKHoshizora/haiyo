@@ -118,7 +118,7 @@ describe("P's question card (R2-10)", () => {
     const menu = screen.getByRole("menu", { name: "消息操作" });
     expect(menu.querySelector(".bubble-menu-note").textContent).toBe(card.getAttribute("title"));
     // (Its words can be copied; 回复 is the card's own button.)
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["复制"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["复制", "举报"]);
   });
 
   it("open: the header 「{X} 替 {A} 来问 · {A} 看得到这里的对话」, the question whole, when it expires in plain words, and 不回答", async () => {

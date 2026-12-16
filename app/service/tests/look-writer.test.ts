@@ -94,10 +94,20 @@ describe("LOOK: the writer's configuration", () => {
     expect(lookWriterModel(loadConfig(models([blind, paidEye])))).toBeNull();
   });
 
-  it("a named model that is no site model, or one that cannot see images, is refused at start", () => {
-    expect(() => loadConfig({ ...models([blind, EYE]), LOOK: JSON.stringify({ model: "fast" }) })).toThrow(/LOOK/);
-    expect(() => loadConfig({ ...models([blind, EYE]), LOOK: JSON.stringify({ model: "nope" }) })).toThrow(/LOOK/);
+  it("a named model that is no site model, or one that cannot see images, no longer stops the start (only the deployment's starting value, docs/design/2026-12-16-admin-models-and-services.md After review 6): no writer until the back office names one", () => {
+    expect(lookWriterModel(loadConfig({ ...models([blind, EYE]), LOOK: JSON.stringify({ model: "fast" }) }))).toBeNull();
+    expect(lookWriterModel(loadConfig({ ...models([blind, EYE]), LOOK: JSON.stringify({ model: "nope" }) }))).toBeNull();
+    // The back office's pin wins over it (src/site-config.ts).
+    expect(lookWriterModel({ ...loadConfig({ ...models([blind, EYE]), LOOK: JSON.stringify({ model: "nope" }) }), siteJobs: { look: EYE.id } })?.id).toBe(EYE.id);
     expect(() => loadConfig({ ...base, LOOK: JSON.stringify({ perOwnerDay: 0 }) })).toThrow(/LOOK/);
+  });
+
+  it("never a model only the operator may choose (not as the cheapest, not named, not pinned); a job pinned to none has none", () => {
+    const config = loadConfig(models([blind, paidEye, EYE, cheapEye]));
+    const mine = { ...config, siteModels: config.siteModels.map((m) => (m.id === "cheap-eye" ? { ...m, onlyFor: ["someone"] } : m)) };
+    expect(lookWriterModel(mine)?.id).toBe(EYE.id);
+    expect(lookWriterModel({ ...mine, siteJobs: { look: "cheap-eye" } })).toBeNull();
+    expect(lookWriterModel({ ...config, siteJobs: { look: null } })).toBeNull();
   });
 });
 

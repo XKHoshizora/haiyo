@@ -95,6 +95,8 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes is cleared (step: runs)" },
   { column: "agent_runs.caller_id", act: "keep", why: "a reply of someone else's Agent they asked for: the other owner's record" },
   { column: "agent_runs.owner_id", act: "keep", why: "as agent_runs.agent_id" },
+  { column: "agent_timers.agent_id", act: "delete", why: "what they asked their Agents to do at a set time, their words with it (the replies it made stay as messages)" },
+  { column: "agent_timers.owner_id", act: "delete", why: "as above" },
   { column: "agents.kind", act: "step", why: "their Agents: deleted, persona, profile and model cleared (step: Agents)" },
   { column: "agents.principal_id", act: "step", why: "as agents.kind" },
   { column: "allowance_reminders.owner_id", act: "delete", why: OWN },
@@ -210,6 +212,9 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "external_waiting.caller_id", act: "keep", why: "as above" },
   { column: "external_waiting_notices.sender_id", act: "keep", why: "as above" },
   { column: "security_log.operator_id", act: "keep", why: "an operator, not a person" },
+  // (Not a column, so not in the plan: 模型与功能's versions (`site_versions.body`, migration 155) name a person only as the `me` of a model
+  // offered to the operator alone — the operator's own linked account. Kept, as the audit keeps its ids: an id, never content, in an
+  // append-only history; after an erasure such a model is offered to nobody new. `site_connections` names nobody.)
 ];
 
 /** The name every tombstone shows. */

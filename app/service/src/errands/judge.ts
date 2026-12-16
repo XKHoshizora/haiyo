@@ -1,9 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../accounts/store.ts";
-import { judgementsOn, lockJudgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { Answer, Judge, Question } from "../judge/client.ts";
+import { judgementsOn, lockJudgementsOn } from "../judge/day.ts";
 import { ownerActive } from "../principals/active.ts";
 import type { RouteScores } from "./types.ts";
 
@@ -213,21 +213,6 @@ const noulScore = (answer: Answer | undefined): number | undefined => (answer?.t
 export async function errandJudgementsOn(q: Queryable, day: string): Promise<number> {
   const { rows } = await q.query<{ n: number }>("select coalesce(sum(calls), 0)::int as n from errand_judge_usage where day = $1::date", [day]);
   return rows[0]!.n;
-}
-
-/**
- * The site's judgements of day `day` and errands' part of them, read in ONE statement (one snapshot): what memory's share is held to
- * (memory/sort.ts). Read in two, an errand's call counted between them would make memory's own count one too low (fix round 1, I-4).
- */
-export async function siteAndErrandJudgementsOn(q: Queryable, day: string): Promise<{ total: number; errands: number; friends: number }> {
-  // (Agent friends' calls are in the site's total too — review #7 — and are no more memory's than errands' are: their part, in the same snapshot.)
-  const { rows } = await q.query<{ total: number; errands: number; friends: number }>(
-    `select coalesce((select calls from judge_usage where day = $1::date), 0)::int as total,
-            coalesce((select sum(calls) from errand_judge_usage where day = $1::date), 0)::int as errands,
-            coalesce((select sum(continue_calls + guard_calls + start_calls) from friend_judge_usage where day = $1::date), 0)::int as friends`,
-    [day],
-  );
-  return rows[0]!;
 }
 
 /** (`disabled`: the owner is a person an operator disabled — 停用账号, B34 review B4 — and nothing is asked for them; no count used up.) */

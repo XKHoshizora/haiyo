@@ -1,12 +1,13 @@
 # BuildKit reads this next to the Dockerfile in preference to the root .dockerignore (which belongs to the
 # old app). The build context is the repository root; the last matching line wins.
 
-# Only what the image builds from comes in: the web client (with the connector it hands out), the admin app and the service.
+# Only what the image builds from comes in: the web client (with the connector it hands out), the admin app, the service and what they share.
 *
 !app/web
 !app/connector
 !app/admin
 !app/service
+!app/shared
 
 # ...and of those, never:
 **/node_modules

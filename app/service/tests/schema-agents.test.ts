@@ -187,6 +187,9 @@ describe("agent, provider, metering and run tables", () => {
     await rejectedWith(UNIQUE_VIOLATION, `insert into judge_usage (day, calls) values ('2026-11-19', 1)`);
     await rejectedWith(CHECK_VIOLATION, `insert into judge_usage (day, calls) values ('2026-11-20', -1)`);
     await rejectedWith("23502", `insert into judge_usage (day) values (null)`);
+    // Migration 152: the two kinds counted beside the total.
+    expect((await db.query(`select unasked_calls, optional_calls from judge_usage`)).rows).toEqual([{ unasked_calls: 0, optional_calls: 0 }]);
+    for (const column of ["unasked_calls", "optional_calls"]) await rejectedWith(CHECK_VIOLATION, `update judge_usage set ${column} = -1`);
   });
 
   test("conversations.agents_halted_seq is null until a halt sets it", async () => {

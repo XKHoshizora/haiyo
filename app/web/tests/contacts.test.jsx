@@ -433,7 +433,7 @@ describe("friends: message and unfriend", () => {
     expect(main.textContent).toContain("你已拉黑小安");
     // (Nothing below offers 拉黑 again; 解除好友 stays there, apart.)
     const quiet = document.querySelector(".main-col .contact-quiet");
-    expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友"]);
+    expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友", "举报"]);
     await click(lift);
     expect(dialog().textContent).toContain("只解除你自己的拉黑");
   });
@@ -459,12 +459,13 @@ describe("friends: message and unfriend", () => {
     expect(body.firstElementChild.contains(go)).toBe(true);
     expect(body.querySelectorAll(".btn-primary")).toHaveLength(1);
     expect(mainText()).not.toContain("关系已建立");
-    // Last, apart: the two plain words, in that order, after everything else.
+    // Last, apart: the plain words, in that order, after everything else (举报 last, account deletion and reports).
     const quiet = body.lastElementChild;
     expect(quiet.className).toBe("contact-quiet");
     expect([...quiet.querySelectorAll("button")].map((b) => [b.textContent, b.className])).toEqual([
       ["解除好友", "quiet-action"],
       ["拉黑", "quiet-action quiet-danger"],
+      ["举报", "quiet-action"],
     ]);
     expect(body.querySelector(".btn-danger")).toBeNull();
   });

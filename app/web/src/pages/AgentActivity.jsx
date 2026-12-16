@@ -26,6 +26,8 @@ function activityOf(item, name) {
       return `在「${where}」${item.for ? `为${item.for}` : ""}${item.action === "picture" ? "画了图" : `写了文件「${item.file}」`}`;
     case "memory":
       return `在「${where}」${changes[item.operation]}`;
+    case "timed":
+      return `${item.room === "own" ? "在你们的私聊" : `在「${where}」`}按时做了「${item.what}」${item.count} 次`;
   }
 }
 

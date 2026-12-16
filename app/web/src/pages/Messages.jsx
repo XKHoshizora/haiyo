@@ -35,6 +35,7 @@ import { ErrandQuestion } from "./ErrandQuestion.jsx";
 import { isQuestionCard, threadTagOf } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
+import { TIMED_MARK, TimerLines } from "./Timers.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
 import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
@@ -577,7 +578,9 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
   // their marks; anywhere a desk mark or a thread's tag. No time: the conversation's time lines (ChatView) and, in full, a hover's title,
   // the message's menu and, for a screen reader, the line that says who and when.
   const named = !isPairChat(conv) && !mine;
-  const meta = named || desk || thread || supervisor;
+  // (And a reply a timer made: its mark 「定时」 says it came by itself.)
+  const timed = agent && Boolean(msg.timed);
+  const meta = named || desk || thread || supervisor || timed;
   const who = mine ? "你" : senderName(state, msg.from);
   return (
     // (`from-agent`: an Agent's message — said by the row itself, now that no tag over it says so in a chat between two.)
@@ -596,6 +599,8 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
             {named && agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
             {thread && <Tag tone="muted">{thread}</Tag>}
             {!mine && desk}
+            {/* A reply a timer made: it came by itself at its time (pages/Timers.jsx). */}
+            {timed && <Tag tone="muted">{TIMED_MARK}</Tag>}
           </div>
         )}
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
@@ -609,6 +614,9 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} remembered={msg.remembered === true} msg={msg} conv={conv} onJump={onJump} />}
+        {/* Timers (pages/Timers.jsx): the line under the reply that set or changed one, and under each reply one made while it still runs. */}
+        {agent && msg.timers && (conv.type === "agent" || conv.type === "group") && <TimerLines ids={msg.timers} conv={conv} />}
+        {agent && msg.timed && (conv.type === "agent" || conv.type === "group") && <TimerLines ids={[msg.timed.id]} conv={conv} running />}
         {/* What my own Agent's reply to someone else could refer to of my notes (ring 1b): mine alone, folded. */}
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}

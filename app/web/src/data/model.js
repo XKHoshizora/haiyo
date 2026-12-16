@@ -184,6 +184,16 @@ export function applyWaiting(state, agentId) {
   return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
+/**
+ * The timers of a conversation changed (the service's `timers` push: set, moved on, stopped): counted per conversation and in all
+ * (`*`), so the line under an answer (pages/Timers.jsx) and an Agent's page read them again. Nothing of a timer comes with it.
+ */
+export function applyTimers(state, conversationId) {
+  if (typeof conversationId !== "string" || conversationId === "") return state;
+  const timers = state.timers ?? {};
+  return { ...state, timers: { ...timers, [conversationId]: (timers[conversationId] ?? 0) + 1, "*": (timers["*"] ?? 0) + 1 } };
+}
+
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
 export const stayOf = (state, conversationId) => state.stays[conversationId] ?? 0;
 

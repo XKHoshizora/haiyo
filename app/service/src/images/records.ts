@@ -148,6 +148,18 @@ export async function openPictureParts(q: Queryable, ownerId: string, except: st
   return rows.map((r) => ({ run: r.run_id, cls: "AB" as const, promised: BigInt(r.reserved), over: 0n }));
 }
 
+/**
+ * What run `runId`'s pictures still hold, in micro-points: its records that are open (reserved, sent, or stored and not yet charged —
+ * a stored picture is charged with the post that carries it). What the reply has spoken for besides its own hold (port-impl.ts `extend`).
+ */
+export async function openPictureMicroOfRun(q: Queryable, runId: string): Promise<bigint> {
+  const { rows } = await q.query<{ n: string }>(
+    "select coalesce(sum(reserved_micro), 0)::text as n from image_generations where run_id = $1 and state in ('reserved', 'dispatched', 'stored')",
+    [runId],
+  );
+  return BigInt(rows[0]!.n);
+}
+
 /** The record of the picture for one owner message (the key) — its latest attempt — whatever its state; null when the message has none. */
 export async function recordFor(q: Queryable, key: { agentId: string; conversationId: string; triggerSeq: number }): Promise<PictureRecord | null> {
   const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where agent_id = $1 and conversation_id = $2 and trigger_seq = $3 order by n desc limit 1`, [
