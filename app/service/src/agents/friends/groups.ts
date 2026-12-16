@@ -179,7 +179,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     if (!(await lockConversation(t, id))) return null;
     const found = await t.query<{
       lease: string; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string;
-      waiting: string[]; causes: Record<string, GroupCause>;
+      waiting: string[]; causes: Record<string, GroupCause>; wrote: GroupCause | null;
     }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
            ($3::double precision * (1 + least(cardinality(g.waiting), $5)) + $4::double precision) / 1000)
@@ -188,7 +188,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
         returning g.judge_at::text as lease, p.id as sender, coalesce(p.owner_id, p.id) as owner,
-                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes`,
+                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes,
+                  (select w.group_cause from agent_runs w where w.id::text = m.client_txn and w.agent_id = m.sender_id
+                      and w.conversation_id = m.conversation_id) as wrote`,
       [id, seq, timeout, config.friends.pollMs, GROUP_OPTIONS],
     );
     const message = found.rows[0];
@@ -274,14 +276,16 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const waiting = [...new Set([...fresh, ...kept])];
     // The speaker answering second can still be answering the person, even though the last line is now
     // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front —
-    // and then keep the people it still answers: an Agent's line keeps the list, so the questions owed on it
-    // stay owed, and the turn still reads only what those people can see (`GroupCause.asked`). A person's
-    // line starts a new list, so its cause answers that person alone.
+    // and then keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from a line:
+    // a person's line answers that person alone; an Agent's line carries the people the turn that wrote it
+    // answered (its own cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what
+    // the newcomer can see, however long the chain; and a place still owed keeps the people it owed.
     const before = current.rows[0].causes ?? {};
+    const chain = message.human ? [seq] : askedOf(message.wrote);
     const causes = Object.fromEntries(picks.filter((m) => before[m.id]?.why !== "called")
       .map(({ id, why }) => [id, {
         seq, writer: message.human ? "person" : "agent", why,
-        asked: message.human ? [seq] : askedOf(kept.includes(id) ? before[id] : undefined),
+        asked: [...new Set([...chain, ...(message.human ? [] : askedOf(kept.includes(id) ? before[id] : undefined))])].sort((p, q) => p - q),
       } satisfies GroupCause]));
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (

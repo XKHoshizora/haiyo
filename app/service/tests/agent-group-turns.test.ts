@@ -1045,3 +1045,27 @@ it("a turn that still answers a newcomer keeps the newcomer's floor when an Agen
   const sent = JSON.stringify(gateway.calls.at(-1)!.messages);
   expect([sent.includes("NEWCOMER-QUESTION"), sent.includes("EARLIER-LINE")]).toEqual([true, false]);
 });
+
+// The re-review of 2026-12-16 (ruling 1): the bound follows the cause chain. A newcomer calls only X; X's answer brings Y in. Y's place
+// is new, but the line that made it was written answering the newcomer: Y is bounded by the newcomer too.
+it("an Agent brought in by an answer to a newcomer reads only what the newcomer can see", async () => {
+  const { a, x, y, id } = await group();
+  await db.query("update agents set proactive = (principal_id = $2) where principal_id = any($1::uuid[])", [[x.id, y.id], y.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  const c = await signUp(app, `gmc${++n}`);
+  await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'observer', seq from conversations where id = $1", [id, c.id]);
+  const at = `@${x.name as string} `;
+  const sent = await api(app, c, "POST", `/api/conversations/${id}/messages`, { text: `${at}NEWCOMER-QUESTION 问问大家？`, clientTxn: `chain${++n}`, mentions: [{ id: x.id, start: 0, length: at.length - 1 }] });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+  expect((await row(id)).waiting).toEqual([x.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await run("我先说一句，你也说说？");
+  expect((await row(id)).waiting).toEqual([y.id]);
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  await run("我同意。");
+  const seen = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([seen.includes("NEWCOMER-QUESTION"), seen.includes("EARLIER-LINE")]).toEqual([true, false]);
+});
