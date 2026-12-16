@@ -9,9 +9,12 @@ import { usePhotoSaves } from "./photoSave.js";
 /** How long a finger rests on a bubble before the menu opens (ms), and how far it may wander (px) before it is a scroll. */
 export const HOLD_MS = 450;
 export const SLOP = 10;
-/** What a press may start on: the bubble of a text, a picture, a file card, a picture of an album. */
+/**
+ * What a press may start on: the bubble of a text, a picture, a file card, a picture of an album — and what stands in for a bubble: a reply's
+ * persona proposal card, an errand's question card, the line left of a picture drawn again (each message's menu says its time in full).
+ */
 /** (A media bubble starts a hold only on its name line: the player's own controls — scrubber, volume — are the player's.) */
-const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell";
+const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
 const GAP = 6;
 const MARGIN = 8;
 

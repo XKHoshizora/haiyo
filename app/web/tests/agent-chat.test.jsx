@@ -1732,6 +1732,15 @@ describe("the proposal card", () => {
     expect(cardButton("确认")).not.toBeNull();
   });
 
+  it("a reply that is only a proposal opens its menu from the card (long-press, right-click), its time in full at the top", async () => {
+    await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "", { proposal: { id: PID, status: "open", persona: "你是一位耐心的旅行规划师。" } })] });
+    fireEvent.contextMenu(card().querySelector(".card-head"));
+    await flush();
+    const menu = screen.getByRole("menu", { name: "消息操作" });
+    expect(menu.querySelector(".bubble-menu-note").textContent).toBe(storedLi(3).querySelector(".msg-main").title);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复"]);
+  });
+
   it("a quote of a proposal-only reply, and the chip while replying to one, say [设定提议] instead of nothing", async () => {
     const only = wire(A1, 3, AG1, "", { proposal: { id: PID, status: "open", persona: "你是一位耐心的旅行规划师。" } });
     const quoting = wire(A1, 4, ME_ID, "这个好", { replyTo: { seq: 3, visible: true, senderId: AG1, text: "", kind: "text" } });

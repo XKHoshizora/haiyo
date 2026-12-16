@@ -799,7 +799,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .msg-foot { position: relative; }
   .msg-action { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; }
   .msg-action:focus-visible { position: static; width: auto; height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
-  .bubble, .attachment-image, .attachment-media, .file-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .bubble, .attachment-image, .attachment-media, .file-card, .proposal-card, .errand-question, .msg-picture-note { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 /* The menu of a bubble. Its max-width and max-height are the message list's (ui/BubbleMenu.jsx `menuLimits`): a longer one (an album's
    回复 and ten 下载 {name}) scrolls inside, without moving the page, and a long name wraps; every item stays at least 44 px tall. */
