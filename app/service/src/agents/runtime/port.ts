@@ -70,9 +70,11 @@ export interface ToolRun {
   /**
    * Note that the ending could be checked once it is posted. The worker knows which tools actually
    * ran, but only the port will know whether anything was posted and what the reader finally saw.
-   * This records names in memory only. No reservation, judgement or other work precedes the post.
+   * This records names in memory only.
    */
   readonly checkEnding?: (used: readonly string[]) => void;
+  /** Only an enabled card repair needs the shared decision before posting. */
+  readonly checkCard?: (text: string, shutdown: AbortSignal, deadline: number) => Promise<string | null>;
   /** At most how many calls of each tool, by name, one reply runs (loop.ts `LoopGuard`); a tool not named has only the round cap. */
   readonly perTool: Readonly<Record<string, number>>;
   /**
@@ -188,6 +190,8 @@ export interface FileCredit {
 export interface Estimated {
   inputChars: number;
   outputChars: number;
+  /** A completed repair may need an estimate even though the original answer reported its cache use. */
+  reported?: Usage;
 }
 
 /**

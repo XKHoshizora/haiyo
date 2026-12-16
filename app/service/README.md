@@ -5302,7 +5302,27 @@ owner also removes their Agent.
 #### `POST /api/conversations/:id/messages/:seq/card`
 
 `CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 4.
-The default is `off` (404). For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
+By default `CHAT_CHOICES` is `off` (404).
+
+With choices enabled, `CHAT_CHOICES_HOLLOW` checks whether a reply promises something to tap here.
+The default `observe` adds a question to the ordinary post-settlement decision. `off` omits it.
+Only replies offered `offer_choices` in the person's own chat qualify. Groups are excluded.
+`CHAT_CHOICES_HOLLOW_AT` is the inclusive probability threshold (0–1, default 0.6: measured 2026-12-17 on hollow-cards.jsonl, tuning 30 of 30, held-out 29 of 30 with no false yes).
+The `chat_choices_hollow` event records just the probability (−1 if missing), threshold and numeric yes and enabled flags.
+
+With `on`, the shared decision runs before posting. A positive answer gives the model one optional
+round with just that card tool. The call requires a tool when the model cannot be thinking.
+Only the card can change. The original words and live draft stay intact, including if the card is
+refused, time runs out or the call fails. The last round can exceed the remaining allowance without
+another hold. Both rounds settle together. An interrupted repair without usage adds no charge.
+The original cache discount stands even when a completed repair needs an estimate. If both answers
+are yes, history keeps the unkept action and the repair uses the reply's one extra opportunity.
+
+Check the invented samples offline with `node scripts/calibrate-hollow.mjs --check`. With `JUDGE_URL`,
+`JUDGE_KEY` and optionally `JUDGE_MODEL`, use `node --import tsx scripts/calibrate-hollow.mjs --measure`
+on the tuning half. Add `--heldout` for the independent half.
+
+For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
 A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
@@ -7945,19 +7965,21 @@ check refuses the card, discard the draft and ask the model once more with the r
 The tools passage counts towards the system budget, including the sentence that
 saying one will draw, search or send a file does none of those things.
 
-Only after a whole answer has been posted and settled as `done` can the site ask about a promise of immediate
-action (`REPLY`, design 2026-12-15). Neither the post nor the worker slot waits. The question takes the words
-actually posted, the last incoming message, the abilities offered and which were used earlier in the reply. It
-needs a final round still offered tools that called none, in a reply to a person or a room of Agents. No check
+The site normally asks about a promise of immediate action (`REPLY`, design 2026-12-15) after a whole answer
+has been posted and settled as `done`. Only an enabled card repair can bring this decision forward.
+An action follow-up still requires settlement and the same published words. The question takes the visible
+answer, the last incoming message and the abilities offered. It needs a reply that used no tools and a final
+round still offered tools, in a reply to a person or a room of Agents. No check
 for a forced ending, a stop, a copied-label repair, a greeting, confirmation, summary, errand or follow-up.
-The keeper decides on the line first. The optional question checks affordability without taking a hold. It is
+The keeper decides on the line first. Only the post-settlement path checks affordability. The optional question is
 counted in the site's day and on a counter of its own (`judge_usage.optional_calls`), on nobody else's share, and is
 not asked once that counter has reached its own twentieth of the site's day (`judge_optional_refused`, `share`), or the day is
 used up (`site`): whatever it asks, the privacy checks and errands keep the whole of their shares (The day's judgements). Nobody
 notices a refusal: the reply stays as it is. It gets at most one second, including reservation.
 A failed or missing judgement leaves the reply alone.
 
-On a yes the Agent gets one ordinary new run (`follow_up_of`, migration 146), with the fact as an input turn.
+Unless a card repair already used the extra turn, a yes gives the Agent one ordinary new run
+(`follow_up_of`, migration 146), with the fact as an input turn.
 The same calls, lane, access and accounting rules apply again. The run has its own hold and settlement. In a
 room the same speaker finishes under the keeper's original reason, without taking another member's place.
 The first locked read checks the announcement itself. If its owner pressed Stop on that run or a person

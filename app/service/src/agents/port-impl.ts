@@ -25,6 +25,7 @@ import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, rea
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { isCard } from "../messages/card-label.ts";
+import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { groupCanPoll, planPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, choiceInput, OFFER_CHOICES, type Choice } from "../messages/choices.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
@@ -735,6 +736,9 @@ interface RunFlags {
     owner: string;
     affordable: () => Promise<boolean>;
     used?: readonly string[];
+    card: boolean;
+    /** A held answer has already had its one check, even when that timed out. */
+    held?: { checking?: AbortController; followUp?: string; unkeptAction?: string; stoppedAtPost?: true };
     posted?: { text: string; seq: number };
     room?: number;
     keeper?: Promise<void>;
@@ -1733,6 +1737,7 @@ export class DbAgentPort implements AgentPort {
     if (flags) {
       flags.stop = true;
       flags.tidying?.abort();
+      flags.ending?.held?.checking?.abort();
     }
   }
 
@@ -1758,6 +1763,7 @@ export class DbAgentPort implements AgentPort {
       flags.silenced = true;
       flags.stop = true;
       flags.tidying?.abort();
+      flags.ending?.held?.checking?.abort();
     }
   }
 
@@ -3122,6 +3128,9 @@ export class DbAgentPort implements AgentPort {
               perTool: offer.perTool,
               kinds: offer.kinds,
               checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
+              ...(mine.ending?.card && config.chatChoicesHollow === "on" ? {
+                checkCard: (text, shutdown, deadline) => this.beforeCard(mine, text, shutdown, deadline),
+              } : {}),
               // (Pictures in chat: `generate_image` answers its own repeats.)
               ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
               // (A file being made: its status by what it is asked, tools/index.ts.)
@@ -3168,6 +3177,12 @@ export class DbAgentPort implements AgentPort {
             coverage === null ? null : JSON.stringify(coverage), routeOf(retryOf.call), routeOf(resolved.call), key],
         );
         if (updated.rowCount !== 1) return { end: BUSY };
+        // A smaller plan can lose the card offer before any answer reached us.
+        if (mine.ending?.card) {
+          mine.ending.tools = tools.map(t => t.name);
+          mine.ending.owner = loaded.personSaid ?? "";
+          mine.ending.card = mine.ending.tools.includes(OFFER_CHOICES);
+        }
         return {
           prepared: preparedFor(retryOf.ownWords !== undefined, retryOf.toolRun?.acknowledged === true),
           read: null,
@@ -3375,14 +3390,16 @@ export class DbAgentPort implements AgentPort {
       const standing = tools.length > 0 && !state.follow_up_of ? await standingAcknowledgement(t, run.conversationId, run.agentId, run.id) : null;
       const acknowledged = standing !== null;
       const room = first.friend?.kind === "group" ? first.friend.revision : undefined;
-      if (tools.length && this.deps.judge && config.judge && config.reply.unkeptPromise !== "off" &&
-        config.reply.unkeptPromiseAt !== null && canCheck(state, room !== undefined)) {
+      const action = config.reply.unkeptPromise !== "off" && config.reply.unkeptPromiseAt !== null;
+      const card = mine.place === "own" && config.chatChoices === "on" && config.chatChoicesHollow !== "off" &&
+        tools.some(t => t.name === OFFER_CHOICES);
+      if (tools.length && this.deps.judge && config.judge && (action || card) && canCheck(state, room !== undefined)) {
         // Reprice after settlement, when the first run no longer holds any points. admit only
         // reads the pots and the shares under their locks. admitRun, in the new run, alone
         // writes a hold and will price its actual, possibly longer input again.
         const lane = ownerGroup ? "own" : state.lane;
         mine.ending = {
-          owner: loaded.personSaid ?? "", tools: tools.map((tool) => tool.name), ...(room === undefined ? {} : { room }),
+          owner: loaded.personSaid ?? "", tools: tools.map((tool) => tool.name), card, ...(room === undefined ? {} : { room }),
           affordable: () => db.tx(async (u) => {
             const now = new Date();
             await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
@@ -5886,9 +5903,12 @@ export class DbAgentPort implements AgentPort {
       // (A timer's reply is marked as one, and a reply that set or changed a timer names it: the line goes under it. Never an acknowledgement.)
       const timers = as === "reply" && flags?.timed ? { timed: { id: flags.timed.id, at: flags.timed.at, ...(flags.timed.stop ? { stop: true as const } : {}) } } : {};
       const set = as === "reply" && flags?.timers?.length ? { timers: [...flags.timers] } : {};
-      const choice = as === "reply" && !written.stopped && !written.truncated
+      // A late tool result or a rolled-back repair has no accepted call in this post.
+      const accepted = !flags?.ending?.held || written.toolCalls?.some(c => c.terminal && c.name === OFFER_CHOICES);
+      const choice = as === "reply" && accepted && !written.stopped && !written.truncated
         ? flags?.choice ? { choice: flags.choice } : flags?.pollPoint ? { pollPoint: flags.pollPoint } : {} : {};
       const reply: AgentReply = { ...written, ...choice, ...remembered, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
+      if (flags?.ending?.held?.unkeptAction) reply.unkeptAction = flags.ending.held.unkeptAction;
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
       if (as === "reply" && flags?.lookOffer && !written.stopped && !written.truncated) {
@@ -6033,6 +6053,7 @@ export class DbAgentPort implements AgentPort {
     } catch (err) {
       if (err instanceof CardRefused && flags) {
         delete flags.choice;
+        if (flags.ending?.held) return this.posting(run, { ...said, toolCalls: undefined }, as);
         if (err.point) flags.pollPoint = err.point;
         throw err;
       }
@@ -6042,6 +6063,12 @@ export class DbAgentPort implements AgentPort {
         return "refused";
       }
       if (err instanceof RunNotRunning) {
+        // Stop won the lock after the worker checked it. The first transaction rolled
+        // back. Submit the held words as stopped, through all the same access checks.
+        if (err.status === "stopped" && !said.stopped && flags?.ending?.held) {
+          flags.ending.held.stoppedAtPost = true;
+          return this.posting(run, { ...said, stopped: true, toolCalls: undefined }, as);
+        }
         this.deps.log.warn({ runId: run.id, status: err.status }, "agent run: ended elsewhere while it was answered (another instance's recovery); its reply is not posted");
         return "refused";
       }
@@ -6201,6 +6228,7 @@ export class DbAgentPort implements AgentPort {
     // A social conversation is never reviewed or summarised (memory is the owner's own, and what a stranger said never becomes a note).
     // Without flags in this process (a run posted after a restart), its row says so (`Recorded.social`, S1 fix round 2, I1).
     const known = this.flags.get(run.id);
+    if (known?.ending?.held?.stoppedAtPost && end.status === "done") end = { status: "stopped" };
     const friend = known?.friend !== undefined;
     let result: Recorded | null | undefined;
     try {
@@ -6236,7 +6264,8 @@ export class DbAgentPort implements AgentPort {
     const ending = known.ending;
     // Asked only of a reply that called no tool at all: that is the case the question was measured on (every sample's
     // `tools_used_in_this_reply` was empty), and a reply that did act is a different question nobody has measured.
-    if (ending?.posted && ending.used?.length === 0 && end.status === "done" && result.ended.run.status === "done" &&
+    if (ending?.posted && (!ending.held || ending.held.followUp === ending.posted.text) &&
+      ending.used?.length === 0 && end.status === "done" && result.ended.run.status === "done" &&
       !known.stop && !result.interrupted && result.reply === ending.posted.seq) {
       // Neither the post nor a worker place waits on the optional question. Track it only
       // for an orderly shutdown and for readers waiting for all background work to finish.
@@ -6248,7 +6277,36 @@ export class DbAgentPort implements AgentPort {
     } else void writeDiagnostics(this.deps.db, this.deps.log, run.id, result.revision, known.diagnostics);
   }
 
-  /** Only the published words can reach this question. Bound the whole optional path,
+  /** Only the visible words go to the judge. Neither reasoning nor a proposal goes out. */
+  private async beforeCard(flags: RunFlags, text: string, shutdown: AbortSignal, deadline: number) {
+    const { db, config, judge, log } = this.deps;
+    const { ending, diagnostics } = flags;
+    if (!ending?.card || ending.used?.length !== 0 || flags.choice || !diagnostics || !judge || !config.judge) return null;
+    const reply = turnText({ text, refs: flags.tools?.refs, stopped: false, truncated: false }, flags.mark);
+    if (!reply || Array.from(text).length > MESSAGE_TEXT_MAX) return null;
+    // Even a timeout or refusal has used this opportunity. Never ask again after settlement.
+    ending.held = {};
+    const ms = Math.min(config.judge.timeoutMs, 1000, deadline - Date.now());
+    if (ms <= 0 || flags.stop || shutdown.aborted) return null;
+    ending.held.checking = new AbortController();
+    const signal = AbortSignal.any([shutdown, ending.held.checking.signal, AbortSignal.timeout(ms)]);
+    try {
+      const check = unkeptPromise({ db, config, judge, log }, { tools: ending.tools, owner: ending.owner, card: ending.card, reply, used: [] },
+        signal, () => flags.stop, () => { diagnostics.promise.asked = true; });
+      const result = await untilAborted(check, signal);
+      if (!result || signal.aborted || flags.stop) return null;
+      if (result.repair) {
+        if (result.action) ending.held.unkeptAction = reply;
+        return reply;
+      }
+      if (result.action) ending.held.followUp = reply;
+      return null;
+    } finally {
+      delete ending.held.checking;
+    }
+  }
+
+  /** Only a published answer can earn another turn. Bound the whole optional path,
    * including waiting for a connection and for the day lock. A late reservation can never
    * start a late call, nor can an upstream ignoring its abort start a late turn. */
   private async afterAnswer(
@@ -6263,9 +6321,11 @@ export class DbAgentPort implements AgentPort {
       if (!judge || signal.aborted || !await ending.affordable() || signal.aborted) return false;
       const current = await db.query("select 1 from agent_runs where id = $1 and status = 'done' and not stop_asked and xmin::text = $2", [run.id, revision]);
       if (!current.rowCount || signal.aborted) return false;
-      return unkeptPromise({ db, config, judge, log }, {
-        tools: ending.tools, owner: ending.owner, reply: posted.text, used,
+      if (ending.held) return ending.held.followUp === posted.text;
+      const result = await unkeptPromise({ db, config, judge, log }, {
+        tools: ending.tools, owner: ending.owner, card: ending.card, reply: posted.text, used,
       }, signal, () => signal.aborted, () => { record.promise.asked = true; });
+      return result?.action;
     };
     const yes = await untilAborted(open(), signal).catch(() => false);
     let next: Announced | null = null;

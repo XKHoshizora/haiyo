@@ -137,7 +137,7 @@ export async function settle(
   config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   runId: string,
   usage: Usage | null,
-  fallback: { inputChars: number; outputChars: number },
+  fallback: { inputChars: number; outputChars: number; reported?: Usage },
   outcome: Outcome,
   now: Date,
   { forgiveAll = false, log }: { forgiveAll?: boolean; log: SettleLog },
@@ -160,13 +160,14 @@ export async function settle(
   const reported = usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens);
   const input = reported ? usage.inputTokens : fallback.inputChars;
   const output = reported ? usage.outputTokens : fallback.outputChars;
+  const cache = reported ? usage : fallback.reported;
   let modelCost = 0n;
   let priced = true;
   if (run.source === "site" && !(outcome === "failed" && output === 0) && input + output > 0) {
     // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
-      modelCost = costMicro(site, input, output, reported ? cachedCount(usage) : 0);
+      modelCost = costMicro(site, input, output, cache ? cachedCount(cache) : 0);
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");
@@ -190,7 +191,7 @@ export async function settle(
       cost.toString(), taken.freeMicro.toString(), taken.balanceMicro.toString(), taken.memoryMicro.toString(), forgivenMicro.toString(), outcome,
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
       // What the upstream said of a prompt cache, as it said it (a part of the input): never guessed for an estimate.
-      reported ? cacheCount(usage.cachedInputTokens, input) : null, reported ? cacheCount(usage.cacheWriteTokens, input) : null,
+      cache ? cacheCount(cache.cachedInputTokens, cache.inputTokens) : null, cache ? cacheCount(cache.cacheWriteTokens, cache.inputTokens) : null,
     ],
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);

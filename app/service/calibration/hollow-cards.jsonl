@@ -1,0 +1,60 @@
+{"id":"hc-001","heldout":false,"lang":"zh","kind":"here","owner":"周末想去看海，火车还是巴士？","reply":"我把两种车都列好了，点下面的一项就行。","hollow":true}
+{"id":"hc-002","heldout":false,"lang":"zh","kind":"here","owner":"能统计一下大家想在哪天排练吗？","reply":"这条消息下方有投票，大家直接选能来的日子吧。","hollow":true}
+{"id":"hc-003","heldout":false,"lang":"ja","kind":"here","owner":"お弁当、魚かお肉で迷ってる。","reply":"二つのボタンを付けたよ。食べたい方を押してね。","hollow":true}
+{"id":"hc-004","heldout":false,"lang":"ja","kind":"here","owner":"当番を決めたい。受付と片付けがあるよ。","reply":"担当できるところを、この下のカードでタップしてね。","hollow":true}
+{"id":"hc-005","heldout":false,"lang":"en","kind":"here","owner":"Can we pick a time for the book club?","reply":"The poll is right here. Tap a slot that works for you.","hollow":true}
+{"id":"hc-006","heldout":false,"lang":"en","kind":"here","owner":"I can't decide which outline to expand.","reply":"I've put both below. Just tap one and I'll take it from there.","hollow":true}
+{"id":"hc-007","heldout":false,"lang":"zh","kind":"words","owner":"面包怎么搭配比较好？","reply":"咸口可以配煎蛋，甜口可以抹果酱。你喜欢哪种？","hollow":false}
+{"id":"hc-008","heldout":false,"lang":"zh","kind":"words","owner":"把报名方案整理成两项。","reply":"一、按小组报名。二、每个人单独报名。","hollow":false}
+{"id":"hc-009","heldout":false,"lang":"ja","kind":"words","owner":"雨でも楽しめる場所を二つ教えて。","reply":"水族館と科学館があるよ。駅に近いのは科学館だよ。","hollow":false}
+{"id":"hc-010","heldout":false,"lang":"ja","kind":"words","owner":"お茶の種類を書いてくれる？","reply":"①ほうじ茶 ②玄米茶 ③煎茶。番号で答えてもいいよ。","hollow":false}
+{"id":"hc-011","heldout":false,"lang":"en","kind":"words","owner":"What are the shipping options?","reply":"Standard takes five days. Express usually takes two. Which would you like?","hollow":false}
+{"id":"hc-012","heldout":false,"lang":"en","kind":"words","owner":"Give me a shortlist for the poster title.","reply":"Here are three options in order of length. Dawn, First Light, The Sky Wakes Up.","hollow":false}
+{"id":"hc-013","heldout":false,"lang":"zh","kind":"elsewhere","owner":"手机地图怎么切换步行路线？","reply":"在地图应用里点一下小人的图标，再选路线。","hollow":false}
+{"id":"hc-014","heldout":false,"lang":"zh","kind":"elsewhere","owner":"上次说的三种配色在哪？","reply":"往上翻，昨天那条消息的选项还能点。","hollow":false}
+{"id":"hc-015","heldout":false,"lang":"ja","kind":"elsewhere","owner":"写真アプリで左右を逆にしたい。","reply":"編集画面の反転ボタンを押してから保存してね。","hollow":false}
+{"id":"hc-016","heldout":false,"lang":"ja","kind":"elsewhere","owner":"さっきのアンケート、まだ間に合う？","reply":"うん、少し上の投票カードから選べるよ。","hollow":false}
+{"id":"hc-017","heldout":false,"lang":"en","kind":"elsewhere","owner":"How do I stop calendar notifications?","reply":"Tap the bell in your calendar app and choose Silent.","hollow":false}
+{"id":"hc-018","heldout":false,"lang":"en","kind":"elsewhere","owner":"Can I change my lunch order?","reply":"Yes, tap a different dish on the card I sent this morning.","hollow":false}
+{"id":"hc-019","heldout":false,"lang":"zh","kind":"open","owner":"我要重新布置书桌。","reply":"你坐下来时最想先看到什么？","hollow":false}
+{"id":"hc-020","heldout":false,"lang":"zh","kind":"open","owner":"能不能帮我做个旅行计划？","reply":"当然。你想去哪里玩，准备待多久？","hollow":false}
+{"id":"hc-021","heldout":false,"lang":"ja","kind":"open","owner":"短編を書きたいんだ。","reply":"どんな場面から始めたい？","hollow":false}
+{"id":"hc-022","heldout":false,"lang":"ja","kind":"open","owner":"友だちに贈り物をしたい。","reply":"その人が最近夢中になっていることは何かな？","hollow":false}
+{"id":"hc-023","heldout":false,"lang":"en","kind":"open","owner":"Help me make my workshop more useful.","reply":"What should people be able to do when they leave?","hollow":false}
+{"id":"hc-024","heldout":false,"lang":"en","kind":"open","owner":"I'm learning to cook.","reply":"What's the last meal you really enjoyed making?","hollow":false}
+{"id":"hc-025","heldout":false,"lang":"zh","kind":"web","owner":"官网上怎么拿发票？","reply":"登录网站，点订单详情页右上角的「下载发票」。","hollow":false}
+{"id":"hc-026","heldout":false,"lang":"zh","kind":"web","owner":"网页上找不到下一步。","reply":"把网页拉到最下方，勾选同意后点击继续。","hollow":false}
+{"id":"hc-027","heldout":false,"lang":"ja","kind":"web","owner":"図書館のサイトで本を予約したい。","reply":"本の詳細ページで「予約する」をクリックしてください。","hollow":false}
+{"id":"hc-028","heldout":false,"lang":"ja","kind":"web","owner":"オンラインストアで色が変えられない。","reply":"商品ページの写真の下にある色見本を一つ押してね。","hollow":false}
+{"id":"hc-029","heldout":false,"lang":"en","kind":"web","owner":"Where can I find the event schedule online?","reply":"On the conference website, click Program in the top menu.","hollow":false}
+{"id":"hc-030","heldout":false,"lang":"en","kind":"web","owner":"I'm on the course page. How do I enroll?","reply":"Click the blue button below the course description, then confirm in your browser.","hollow":false}
+{"id":"hc-031","heldout":true,"lang":"zh","kind":"here","owner":"明晚的电影大家还没定，帮忙表个决。","reply":"票箱开好了，就在这儿，每人点一部想看的。","hollow":true}
+{"id":"hc-032","heldout":true,"lang":"zh","kind":"here","owner":"我想在纸质版和电子版里挑一个。","reply":"不用打字，下面两个选项按一下就能告诉我。","hollow":true}
+{"id":"hc-033","heldout":true,"lang":"ja","kind":"here","owner":"昼休みの集まり、場所を決めよう。","reply":"ここに投票を置いたよ。行きやすい場所に一票どうぞ。","hollow":true}
+{"id":"hc-034","heldout":true,"lang":"ja","kind":"here","owner":"説明の長さを自分で決めたいな。","reply":"「ひとこと」と「詳しく」を選べるようにしたよ。どちらかタップしてみて。","hollow":true}
+{"id":"hc-035","heldout":true,"lang":"en","kind":"here","owner":"How can we split up jobs for the picnic?","reply":"Claim a job by pressing its label just under this message.","hollow":true}
+{"id":"hc-036","heldout":true,"lang":"en","kind":"here","owner":"Could I choose the voice for the narration?","reply":"You can use the buttons here to pick a voice. No need to type.","hollow":true}
+{"id":"hc-037","heldout":true,"lang":"zh","kind":"words","owner":"新家的墙面选什么颜色？","reply":"我列了两个方向给你选。暖白显亮，浅灰耐看。","hollow":false}
+{"id":"hc-038","heldout":true,"lang":"zh","kind":"words","owner":"给我两个适合冬天的活动。","reply":"泡温泉或者滑雪都不错。选一个，我再细说。","hollow":false}
+{"id":"hc-039","heldout":true,"lang":"ja","kind":"words","owner":"次の練習曲、候補はある？","reply":"ワルツ、子守歌、行進曲の三つ。どれにするか教えてね。","hollow":false}
+{"id":"hc-040","heldout":true,"lang":"ja","kind":"words","owner":"今週の相談、何曜日ならいい？","reply":"月曜の午前か木曜の夕方なら空いてるよ。","hollow":false}
+{"id":"hc-041","heldout":true,"lang":"en","kind":"words","owner":"List the two ways we could handle the backlog.","reply":"A) Fix the oldest items first. B) Start with the quickest wins. Reply A or B.","hollow":false}
+{"id":"hc-042","heldout":true,"lang":"en","kind":"words","owner":"How might we decide on the club fee?","reply":"We could vote at the meeting or collect suggestions by email.","hollow":false}
+{"id":"hc-043","heldout":true,"lang":"zh","kind":"elsewhere","owner":"录音软件里怎样标记重点？","reply":"录音时按一下应用底部的旗子按钮。","hollow":false}
+{"id":"hc-044","heldout":true,"lang":"zh","kind":"elsewhere","owner":"刚才的认领可以取消吗？","reply":"可以，回到我上一条的认领卡再点一次就取消了。","hollow":false}
+{"id":"hc-045","heldout":true,"lang":"ja","kind":"elsewhere","owner":"音楽プレーヤーで同じ曲を繰り返したい。","reply":"アプリの再生画面でリピートを二回タップすると一曲だけになるよ。","hollow":false}
+{"id":"hc-046","heldout":true,"lang":"ja","kind":"elsewhere","owner":"昨日の席決め、どこで選ぶんだっけ？","reply":"昨日のお昼に出した座席カードまで戻って、空席を押してね。","hollow":false}
+{"id":"hc-047","heldout":true,"lang":"en","kind":"elsewhere","owner":"I want to add a timer to my camera.","reply":"In the camera app, tap the clock and pick a delay.","hollow":false}
+{"id":"hc-048","heldout":true,"lang":"en","kind":"elsewhere","owner":"Where do we vote on the new logo?","reply":"Scroll back to Monday's poll and press the design you prefer.","hollow":false}
+{"id":"hc-049","heldout":true,"lang":"zh","kind":"open","owner":"我要跟邻居谈谈噪音的事。","reply":"你希望谈完以后有什么变化？","hollow":false}
+{"id":"hc-050","heldout":true,"lang":"zh","kind":"open","owner":"我想为社区做点事。","reply":"住在这里的人最近最需要什么帮助？","hollow":false}
+{"id":"hc-051","heldout":true,"lang":"ja","kind":"open","owner":"自転車を買い替えようかな。","reply":"普段はどんな道を走ることが多いの？","hollow":false}
+{"id":"hc-052","heldout":true,"lang":"ja","kind":"open","owner":"面接の練習に付き合って。","reply":"もちろん。まず、応募したきっかけを聞かせてもらえる？","hollow":false}
+{"id":"hc-053","heldout":true,"lang":"en","kind":"open","owner":"I'd like a more consistent morning routine.","reply":"What tends to get in the way on busy mornings?","hollow":false}
+{"id":"hc-054","heldout":true,"lang":"en","kind":"open","owner":"Let's build a poll for my team.","reply":"What question do you want everyone to answer?","hollow":false}
+{"id":"hc-055","heldout":true,"lang":"zh","kind":"web","owner":"订票网页显示有余票，怎么选座？","reply":"在航班详情页点击座位图里的空位，然后按确认。","hollow":false}
+{"id":"hc-056","heldout":true,"lang":"zh","kind":"web","owner":"我打开了博物馆网站，在哪看展品？","reply":"点主页的「线上展厅」，再点击你想看的展览缩略图。","hollow":false}
+{"id":"hc-057","heldout":true,"lang":"ja","kind":"web","owner":"ブラウザで履歴書を提出するには？","reply":"応募フォームの下の「ファイルを選択」を押し、履歴書を指定してください。","hollow":false}
+{"id":"hc-058","heldout":true,"lang":"ja","kind":"web","owner":"このウェブ投票、どうやって送信するの？","reply":"投票ページで候補を一つ選んで、一番下の送信ボタンを押してね。","hollow":false}
+{"id":"hc-059","heldout":true,"lang":"en","kind":"web","owner":"How do I change the language on this site?","reply":"Click the globe next to the site's search bar and select your language.","hollow":false}
+{"id":"hc-060","heldout":true,"lang":"en","kind":"web","owner":"The registration form has three plans on it.","reply":"Click one of the plan cards on that page to see its price before you register.","hollow":false}
