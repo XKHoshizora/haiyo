@@ -42,8 +42,10 @@ async function rewriteNotices(
   t: Tx,
   o: { heardMatch: (h: Heard) => boolean; heardFilter: string; heardParams: unknown[]; rewrite: (line: string) => string },
 ): Promise<NoticeChanged[]> {
-  const { rows } = await t.query<{ id: string; conversation_id: string; seq: string; owner_id: string | null; body: Record<string, unknown> }>(
-    `select m.id::text, m.conversation_id, m.seq::text, ac.owner_id, m.body
+  // A notice's two keys by name, and only the lines written back (`jsonb_set`): memory's code never reads a message's whole body
+  // (tests/reply-replay.test.ts, "the facts have one reader").
+  const { rows } = await t.query<{ id: string; conversation_id: string; seq: string; owner_id: string | null; lines: unknown; heard: unknown[] }>(
+    `select m.id::text, m.conversation_id, m.seq::text, ac.owner_id, m.body -> 'lines' as lines, m.body -> 'heard' as heard
        from messages m left join agent_conversations ac on ac.conversation_id = m.conversation_id
       where m.kind = 'system' and m.body ->> 'event' = 'memory_changed' and jsonb_typeof(m.body -> 'heard') = 'array'
         and exists (select 1 from jsonb_array_elements(m.body -> 'heard') h where ${o.heardFilter})
@@ -52,15 +54,15 @@ async function rewriteNotices(
   );
   const changed: NoticeChanged[] = [];
   for (const r of rows) {
-    const lines = Array.isArray(r.body.lines) ? (r.body.lines as unknown[]) : [];
-    const heard = r.body.heard as unknown[];
+    const lines = Array.isArray(r.lines) ? (r.lines as unknown[]) : [];
+    const heard = r.heard;
     const next = lines.map((line, i) => {
       const h = heard[i];
       const linked = typeof line === "string" && isOp(h) && o.heardMatch({ conversationId: String(h.conversationId), speakerId: String(h.speakerId), saidAt: String(h.saidAt) });
       return linked ? o.rewrite(line as string) : line;
     });
     if (next.every((l, i) => l === lines[i])) continue;
-    await t.query("update messages set body = $2::jsonb where id = $1", [r.id, JSON.stringify({ ...r.body, lines: next })]);
+    await t.query("update messages set body = jsonb_set(body, '{lines}', $2::jsonb) where id = $1", [r.id, JSON.stringify(next)]);
     if (r.owner_id) changed.push({ conversationId: r.conversation_id, seq: Number(r.seq), ownerId: r.owner_id });
   }
   return changed;
