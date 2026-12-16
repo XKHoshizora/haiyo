@@ -190,7 +190,7 @@ describe("audio on the wire", () => {
     expect(takesAudio(request)).toBe(true);
   });
 
-  it("drops a refused thinking switch on the label retry and keeps the label and tools", async () => {
+  it("drops a refused thinking switch on the label retry and keeps the label and tools; its answer teaches the switch, not the recording", async () => {
     const request = call("openai_chat", { upstreamId: "media-thinking", model, messages, tools, thinkingSwitch: true });
     const reasons: string[] = [];
     stub.answer((req, res) => {
@@ -204,7 +204,11 @@ describe("audio on the wire", () => {
     expect(stub.requests.map((r) => [r.raw.includes("input_audio"), r.raw.includes("仅收到文件名"), "thinking" in r.body, r.body.tools?.length])).toEqual([
       [true, false, true, 1], [false, true, true, 1], [false, true, false, 1],
     ]);
-    expect(takesAudio(request)).toBe(false);
+    // Only the last request's one change answered: the switch is left out from now on, and the recording is not taken for refused.
+    expect(takesAudio(request)).toBe(true);
+    stub.reset();
+    expect((await collect(gateway.stream({ ...request, messages: [{ role: "user", parts: [{ type: "text", text: "Hi" }] }] }))).at(-1)?.type).toBe("finish");
+    expect(onlyRequest().body).not.toHaveProperty("thinking");
   });
 
   it("a second refusal of audio cannot drop a tool or condemn the model after the clip is gone", async () => {
