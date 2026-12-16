@@ -619,6 +619,7 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
         )}
         {agent && msg.card && (
           <ChoiceCard
+            key={`${conv.id}:${msg.seq}`}
             card={msg.card}
             mine={msg.card.mine}
             maker={who}

@@ -18,7 +18,6 @@ create table message_cards (
   closed_at timestamptz,
   closed_why text check (closed_why in ('answered','moved_on')),
   answer_id bigint unique references messages on delete set null,
-  continuation_run_id uuid,
   search_text text not null,
   check ((closed_at is null) = (closed_why is null))
 );

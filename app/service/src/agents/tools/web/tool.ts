@@ -1,4 +1,3 @@
-import { typedCalls } from "../../../messages/choices.ts";
 import type { WebSearchConfig } from "../../../config.ts";
 import type { Db } from "../../../db.ts";
 import { WEB_SOURCES_MAX, webUrlOf, type WebCite, type WebSource } from "../../../messages/lookups.ts";
@@ -118,14 +117,12 @@ export function checked(results: readonly WebResult[]): WebResult[] {
  */
 async function guardReads(db: Db, scope: RunScope): Promise<{ ownerSaid: string | null; names: string[] }> {
   const said =
-    scope.ownerAsked === true && scope.exactCalls
-      ? { rows: (await typedCalls(db, scope.id)).filter(c => c.owner) }
-      : scope.ownerAsked === true
+    scope.ownerAsked === true
       ? await db.query<{ text: string | null }>(
           `select m.body->>'text' as text from messages m
-            where m.conversation_id = $1 and m.sender_id = $2 and m.seq <= $3 and m.kind in ('text', 'file')
+            where m.conversation_id = $1 and m.sender_id = $2 and m.seq ${scope.ownerSeq === undefined ? "<=" : "="} $3 and m.kind in ('text', 'file')
             order by m.seq desc limit 1`,
-          [scope.conversationId, scope.ownerId, scope.heardTo],
+          [scope.conversationId, scope.ownerId, scope.ownerSeq ?? scope.heardTo],
         )
       : { rows: [] };
   // Anywhere but the own conversation (a group, a social conversation) the guard reads the names of everyone there.

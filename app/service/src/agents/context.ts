@@ -939,7 +939,7 @@ async function loadPage(
         where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
     );
-    const taps = await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []));
+    const taps = await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
     for (const r of quoted.rows) {
       const source = taps.get(run.agentId + "|" + r.tap_id);
       if (source && source.selected !== null && Number(source.seq) > (run.group?.after ?? 0)) {
@@ -977,7 +977,7 @@ async function loadPage(
   // Only an offer of ask_agent may read what the ask did. Other tools from that reply can still return
   // when errands are off, without paying to read an errand's reports or revealing whom it went to.
   const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
-  const cards = await cardsFor(q, [run.agentId], rows.flatMap(r => r.choice_id ? [r.choice_id] : []));
+  const cards = await cardsFor(q, [run.agentId], rows.flatMap(r => r.choice_id ? [r.choice_id] : []), run.upTo);
   const stamp = (at: Date) => {
     const { date, time } = siteDateTime(at, run.timeZone ?? "UTC");
     return date.slice(5) + " " + time;

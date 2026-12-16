@@ -887,7 +887,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
-  let text = m.kind === "tap" ? m.tap?.preview ?? "" : m.text ?? "";
+  let text = m.kind === "tap" ? m.tap?.preview ?? "选项不可见" : m.text ?? "";
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
@@ -923,7 +923,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
     ...(m.removed === true ? { removed: true } : {}),
-    ...(m.kind === "tap" && m.tap && !m.removed ? { tap: m.tap } : {}),
+    ...(m.kind === "tap" && !m.removed ? { tap: m.tap ?? null } : {}),
     ...(m.kind === "text" && m.card && !m.removed ? { card: { ...m.card, mine: m.card.askedId === meId } } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no

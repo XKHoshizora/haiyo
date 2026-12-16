@@ -1,4 +1,3 @@
-import { typedCalls } from "../messages/choices.ts";
 import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
@@ -1075,8 +1074,7 @@ export async function standingCalls(t: Tx, runId: string): Promise<{ none: boole
  * owner's 重试 made the owner's own reply (its message is that person's). What lets the owner's typed words exempt a web query from
  * its guard (port-impl.ts `begin`, tools/web/tool.ts; review M6, review 5 item 7). Reads only.
  */
-export async function ownerWroteACall(q: Queryable, runId: string, choices = false): Promise<boolean> {
-  if (choices) return (await typedCalls(q, runId)).some(c => c.owner);
+export async function ownerWroteACall(q: Queryable, runId: string): Promise<boolean> {
   const { rows } = await q.query<{ wrote: boolean }>(
     `select exists (
        select 1 from agent_runs r
@@ -1093,11 +1091,7 @@ export async function ownerWroteACall(q: Queryable, runId: string, choices = fal
  * Pictures in chat (design 2026-12-07 §4): what a reply may draw for — its seq is the picture's key (one per owner message, the same
  * for a retry of the run: a retry keeps its assignment), its text what releases a vault note the owner typed. Reads only.
  */
-export async function ownerCallOf(q: Queryable, runId: string, choices = false): Promise<{ seq: number; text: string; redraw: boolean } | null> {
-  if (choices) {
-    const call = (await typedCalls(q, runId)).find(c => c.owner);
-    return call ? { seq: call.seq, text: call.text, redraw: call.redraw } : null;
-  }
+export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: number; text: string; redraw: boolean } | null> {
   const { rows } = await q.query<{ seq: string; text: string | null; redraw: boolean }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, r.redraw_seq is not distinct from m.seq as redraw
        from agent_runs r

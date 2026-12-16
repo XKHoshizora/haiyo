@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initial, markFailed, markSending, setDraft } from "../src/data/model.js";
+import { applyRun, applyDelta, applyGroupRun, initial, markFailed, markSending, setDraft } from "../src/data/model.js";
 import { backoffDelay, start } from "../src/data/sync.js";
 import {
+  A1,
+  AG1,
+  agentConv,
+  agentPrincipal,
   ANN,
   BO,
   D1,
@@ -423,4 +427,24 @@ describe("reconnect", () => {
     await settle();
     expect(t.log).toEqual(["connect", "connect", "sync", "social"]);
   });
+});
+
+it("updating an old choice during a reply leaves its stream and group status alone", async () => {
+  const offer = id => wire(id, 1, AG1, "选", { card: { closed: null } });
+  const t = fakeTransport({ sync: () => syncOf([agentConv(A1, AG1, { lastSeq: 1 }), group(G1, { lastSeq: 1 })], [offer(A1), offer(G1)], [agentPrincipal()]) });
+  const { box } = run(t);
+  await settle();
+  const delta = text => ({ conversationId: A1, runId: "r", text });
+  box.model = applyRun(box.model, A1, { id: "r", status: "running", retryable: false });
+  box.model = applyDelta(box.model, delta("a"));
+  box.model = applyGroupRun(box.model, G1, AG1, { state: "replying" });
+  for (const id of [A1, G1]) {
+    t.socket.emit({ ...push({ ...offer(id), card: { closed: "answered", selected: 1 } }), cardUpdate: true });
+    expect(box.model.messages[id][0].card.selected).toBe(1);
+  }
+  expect(box.model.groupRuns[G1][AG1].posted).not.toBe(true);
+  expect(box.model.runs[A1].posted).not.toBe(true);
+  expect(applyDelta(box.model, delta("b")).streams.r.text).toBe("ab");
+  t.socket.emit(push(wire(A1, 2, AG1, "好")));
+  expect(box.model.runs[A1].posted).toBe(true);
 });

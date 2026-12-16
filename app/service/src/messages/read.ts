@@ -884,7 +884,7 @@ export async function toWireForReaders(
           const label = choice.card.options[choice.selected]!;
           wire.tap = { card: Number(choice.seq), option: choice.selected, label, preview: cardText(label) };
           wire.replyTo = { seq: Number(choice.seq), visible: true, senderId: choice.agent, text: choice.card.question, kind: "text" };
-        } else wire.removed = true;
+        }
       } else if (choice && config.chatChoices === "on" && !wire.removed) {
         const { question, options, askedId } = choice.card;
         wire.card = { question, options, askedId, asked: choice.asked, maker: choice.maker, selected: choice.selected,

@@ -5313,6 +5313,8 @@ An Agent's words can carry `card: {question, options, askedId, asked, maker, clo
 The reason is null while open, otherwise `answered`, `moved_on`, `time` or `gone`. The selected index is nullable.
 A `tap` message stores only the card sequence and option. It has no text field on the wire.
 Draw its `tap.label` with an 选项 mark and the question in `replyTo`. Use `tap.preview` for a plain preview.
+If the question is invisible, the message has no `tap` detail. Reserve `removed` for an actual removal.
+A message push with `cardUpdate: true` updates a held card without ending the current reply.
 Only a search inside this conversation matches the question, options and tapped label.
 
 #### `POST /api/conversations/:id/albums`

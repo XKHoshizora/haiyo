@@ -64,7 +64,7 @@ export const CLOSE_CODES = {
 type GistActivity = { activity: "gist" | null; gistAt: number | null };
 
 export type PushEvent =
-  | { type: "message"; message: WireMessage }
+  | { type: "message"; message: WireMessage; cardUpdate?: true }
   | { type: "conversation"; id: string }
   | { type: "gone"; id: string }
   | { type: "social" }
@@ -804,7 +804,7 @@ export class Hub {
     const byReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
     // The card loader checked visibility at the question's sequence, including for someone who joined since.
     for (const [reader, messages] of byReader) {
-      for (const message of messages) if (message.card) this.push(reader, { type: "message", message });
+      for (const message of messages) if (message.card) this.push(reader, { type: "message", message, cardUpdate: true });
     }
   }
 

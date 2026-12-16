@@ -688,6 +688,12 @@ export function start(
       case "message": {
         const message = event.message;
         if (!message || typeof message.conversationId !== "string" || !Number.isSafeInteger(message.seq)) return;
+        // A card can change while a later reply is streaming. Only replace copies already held.
+        if (event.cardUpdate) {
+          const next = applyMessageUpdate(model, message);
+          if (next !== model) setModel(next);
+          return;
+        }
         const r = applyMessage(model, message);
         if (r.state !== model) setModel(r.state);
         if (r.unknown) need.sync = true; // I was just added

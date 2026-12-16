@@ -24,7 +24,7 @@ import { activityHere, recentActivity, recentSql, type RecentActivity } from "./
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
-import { claimChoices, choiceInput, OFFER_CHOICES, typedCalls, type Choice } from "../messages/choices.ts";
+import { choiceCalls, choiceInput, OFFER_CHOICES, type Choice } from "../messages/choices.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import { refusedAudio } from "../models/audio.ts";
 import { withoutAudio } from "../models/gateway.ts";
@@ -174,7 +174,6 @@ import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
-import { askFriendJudge, reserveFriendCalls } from "./friends/judge.ts";
 import { countedJudge } from "../judge/day.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { fuseAfterPost } from "./friends/continue.ts";
@@ -282,7 +281,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; choices?: boolean; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
+    where: { place: Place; choices?: boolean; tapOnly?: boolean; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -560,7 +559,13 @@ interface RunState {
    */
   look?: { state: "private" | "shown"; description: string; readers: boolean } | null;
   first_look?: FirstLook | null;
+  tap_only?: boolean | null;
 }
+// A queued call survives a switch change. Read its kind under the existing run lock,
+// including on a retry. A relay does not turn a tap into a typed human instruction.
+const TAP_ONLY = `, (select bool_and(m.kind = 'tap') from messages m join principals p on p.id = m.sender_id
+  where m.conversation_id = agent_runs.conversation_id and m.seq = any(coalesce(agent_runs.call_seqs, array[agent_runs.covers_seq]))
+    and p.kind = 'human') as tap_only`;
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, follow_up_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
@@ -775,7 +780,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { tapSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
+  tools: { tapOnly?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -1074,6 +1079,7 @@ const asPlanned = (m: Plannable): Pick<Resolved, "contextTokens" | "vision" | "c
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
+  continuedSeq?: number;
   recent?: string;
   lookOffer?: string;
   portrait?: Portrait;
@@ -1093,7 +1099,7 @@ interface FirstPlan {
    * (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.)
    * (`timeZone`, task TZ: the zone of the person the run answers, `hearerOf` — its tools' dates are in it, as its "now" is.)
    */
-  tools: { tapSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
+  tools: { tapOnly?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies. */
   forOthers: boolean;
@@ -1969,10 +1975,10 @@ export class DbAgentPort implements AgentPort {
     const agent = await lockAgent(t, run.agentId, run.conversationId, standing);
     await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
-    // (An external run, `queued`: its row's identity read with it, for `ticketIsRow`. An in-site run's statement is as it always was.)
+    // A plan reads whether the only human calls were taps. External runs also need their identity for `ticketIsRow`.
     const firstLook = withLook && this.deps.pictures && run.conversationId === agent.conversationId ? firstLookSql : "";
     const state = await t.query<RunState & Partial<RunIdentity>>(
-      `select ${RUN_STATE}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
+      `select ${RUN_STATE}${withLook ? TAP_ONLY : ""}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
       [run.id],
     );
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
@@ -2414,6 +2420,7 @@ export class DbAgentPort implements AgentPort {
     {
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
+      if (state.tap_only && config.chatChoices !== "on") return { end: ENDED_QUIETLY };
       // Where the run is, read once for this attempt: the Agent's own conversation (no query), a group, or a social conversation. Not
       // own: nothing of the reply is streamed (`emit`), and it has a mark and labels. Every arm below that is not for the own
       // conversation names its place: nothing a place does not name is done for it (a social run never takes a group arm).
@@ -2509,10 +2516,11 @@ export class DbAgentPort implements AgentPort {
       // where the two routes differ. The bytes and whether they fit wait for buildContext.
       const choices = config.chatChoices === "on" && !social && errand === null;
       const human = choices && state.triggered_by === "human" && !state.greets && !state.confirms && !state.told && !originOnly(state);
-      const tapSeq = human ? await claimChoices(t, run.id) : undefined;
-      const evidence = human ? await typedCalls(t, run.id) : [];
-      const ownerEvidence = !choices || evidence.some(c => c.owner);
-      const activity = ownerEvidence && ownerTurn(inSite, place, agent.ownerId, state);
+      const evidence = human ? await choiceCalls(t, run.id) : [];
+      const ownerInstruction = !choices || evidence.some(c => c.owner && c.seq === c.callSeq);
+      const ownerCall = evidence.find(c => c.owner);
+      const continued = evidence.find(c => c.seq !== c.callSeq);
+      const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
       // Where other people are no statement is spent asking: the first plan shows whether its turn holds a recording
       // (`DbAgentPort.beginOnce`), and only then is this reply planned once more on the route that hears it (`audioRoute`).
@@ -2618,7 +2626,7 @@ export class DbAgentPort implements AgentPort {
       let removed: RemovedTools | undefined;
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
-      const ask = ownerEvidence && mayAsk(config, agent, place, state);
+      const ask = ownerInstruction && mayAsk(config, agent, place, state);
       const received = ask && reportsBuilt(this.deps.built)
         ? await receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date)
         : "";
@@ -2788,7 +2796,8 @@ export class DbAgentPort implements AgentPort {
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
       const capable = this.toolsOn() && source.tools(resolved);
       const mayOffer = invitation === null && told === null && !state.greets && !state.confirms && capable;
-      let drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id, choices) : null;
+      let drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked
+        ? (choices ? ownerCall ?? null : await ownerCallOf(t, run.id)) : null;
       // A greeting cannot draw on the strength of being a greeting. It has to be the very run named by the owner's press,
       // at that price. One tool, words only, zero as the ledger key (no owner message). For an answer to the offer, the
       // ordinary owner-message check still comes first. Never on a retry, in a group, for an external Agent or on an errand.
@@ -2796,7 +2805,7 @@ export class DbAgentPort implements AgentPort {
       const admittedPicture = state.first_look?.admitted ?? null;
       const price = state.first_look ? lookPrice(this.deps.pictures, admittedPicture === null ? null : BigInt(admittedPicture)) : null;
       if (state.first_look && price && inSite && !away && !unasked && !state.told && errand === null && state.lane === "own") {
-        const calls = choices ? evidence.filter(c => c.owner).map(c => c.seq)
+        const calls = choices ? evidence.filter(c => c.owner && c.seq === c.callSeq).map(c => c.seq)
           : (state.call_seqs ?? (state.covers_seq === null ? [] : [state.covers_seq])).map(Number);
         const turn = firstLookTurn(state.first_look, {
           runId: run.id, greets: state.greets, confirms: state.confirms, version: agent.personaVersion, points: price, calls,
@@ -2813,14 +2822,16 @@ export class DbAgentPort implements AgentPort {
         }
         if (capable && turn === "answer" && drawFor !== null) portrait = { kind: "answer", points: price, answerSeq: Number(state.first_look.answer_seq) };
       }
-      // Folding and an owner's retry do not transfer the original speaker's buttons.
+      // The latest visible human call supplies both the recipient and the source. A folded
+      // tap cannot displace that call, even if the tap came last.
       const target = inSite && !unasked && timed === null && !state.follow_up_of
-        ? evidence.find(c => c.callSeq === (away ? calls.at(-1) : covers)) : undefined;
+        ? evidence.find(c => !away || calls.includes(c.callSeq)) : undefined;
       let offer: Offer | null =
         mayOffer
           ? this.deps.toolbox!.offer(run, {
               place,
               ...(target ? { choices: true } : {}),
+              ...(state.tap_only ? { tapOnly: true } : {}),
               ...(activity ? { activity: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
@@ -2848,8 +2859,8 @@ export class DbAgentPort implements AgentPort {
       consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
       // the Agent's own conversation its owner's latest at or before what the run covers; in a group the latest call it answers.
-      if (offer !== null && !unasked && tapSeq) {
-        replyLanguage = detectLanguage(evidence.find(c => c.callSeq === tapSeq)?.text ?? "") ?? undefined;
+      if (offer !== null && !unasked && state.tap_only) {
+        replyLanguage = detectLanguage(continued?.text ?? "") ?? undefined;
       } else if (offer !== null && !unasked) {
         const answered = await t.query<{ text: string | null }>(
           away
@@ -2928,21 +2939,21 @@ export class DbAgentPort implements AgentPort {
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
       // A reply offered the web search keeps what it was shown of its notes and hearsay for its query guard (tools/web).
-      // And whether a call it answers is one its owner WROTE (review M6; review 5, item 7): only then do the owner's typed words exempt a
-      // query — never for a reply that is the owner's own only by their 重试 of someone else's call, nor for a relay. In the Agent's own
-      // conversation every reply answers what its owner wrote.
-      const ownerWrote = offer?.web !== "offered" ? false : choices ? ownerEvidence : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
+      // Only an owner's own words exempt a query. With choices, pin those words to the
+      // exact call or continuation the plan checked. Neither a retry nor a relay changes authors.
+      const ownerWrote = offer?.web === "offered" && (choices ? !!ownerCall
+        : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id));
       // A search can leave before the guard ever sees Y's reply. Protect the words Y actually read, after
       // the same substitutions as in its prompt, just as we protect a note (without the prompt's wording).
-      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...instructions], ownerAsked: ownerWrote } : {};
+      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...instructions], ownerAsked: ownerWrote, ownerSeq: ownerCall?.seq } : {};
       // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq } } : {};
-      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(tapSeq ? { tapSeq } : {}) };
+      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(state.tap_only ? { tapOnly: true } : {}) };
       const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -3183,6 +3194,9 @@ export class DbAgentPort implements AgentPort {
         log.info({ metric: "stale_plan" }, "agent run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
         return { stale: true };
       }
+      // A newer, unaddressed line does not change the assignment. Rebuild the offer without
+      // M if it ceased to be the author's latest while the context was being prepared.
+      if (first.continuedSeq !== undefined && (await choiceCalls(t, run.id))[0]?.seq !== first.continuedSeq) return { stale: true };
       // THE admission checks every run meets before it is admitted (`admissionChecks`, shared with an external run's, S1).
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, this.flags.get(run.id)?.place, closing, first.friend);
       if (unadmissible) return unadmissible;
@@ -3984,7 +3998,7 @@ export class DbAgentPort implements AgentPort {
       const agent: AgentRow & WithStanding = { ...locked, external: standing };
       const errand = await lockErrandOf(t, run.id);
       const found = await t.query<RunState & RunIdentity & { billing: Billing | null; asker_ids: string[] | null }>(
-        `select ${RUN_STATE}${RUN_IDENTITY}, billing, asker_ids::text[] as asker_ids from agent_runs where id = $1 for update`,
+        `select ${RUN_STATE}${TAP_ONLY}${RUN_IDENTITY}, billing, asker_ids::text[] as asker_ids from agent_runs where id = $1 for update`,
         [run.id],
       );
       // 2. The row.
@@ -4003,6 +4017,7 @@ export class DbAgentPort implements AgentPort {
         return { ...o, recordedEnd };
       };
       // 3. Given up.
+      if (state.tap_only && config.chatChoices !== "on") return ended({ end: ENDED_QUIETLY });
       if ("giveUp" in plan) return ended({ end: plan.giveUp });
       // 4. The checks.
       const halted = this.halted(run, agent, state);
@@ -4098,7 +4113,7 @@ export class DbAgentPort implements AgentPort {
       // (Behind profile.ts `EXTERNAL_MAY_ASK`, closed as shipped — `externalMayAsk` lifts it for tests: an errand an external Agent starts
       // takes one round, the errands page D6, and never needs a step, which is not built.)
       const canAsk = (this.deps.externalMayAsk ?? EXTERNAL_MAY_ASK) && (privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state))
-        && (config.chatChoices !== "on" || await ownerWroteACall(t, run.id, true));
+        && !state.tap_only;
       if (privatePlan !== undefined) {
         // Like the mark, what this prompt carried is a fact of the private preparation. A public re-admission cannot
         // remove the check that the worker posting this answer owes to the group's current readers.
@@ -5050,26 +5065,6 @@ export class DbAgentPort implements AgentPort {
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   }
 
-  // The original words alone must ask for spending or stopping a timer. A model can write
-  // any label on a button, so neither the label nor its proposed tool arguments are evidence.
-  private async continues(run: RunTicket, tap: number, action: string, signal: AbortSignal): Promise<boolean> {
-    const source = (await typedCalls(this.deps.db, run.id)).find(c => c.callSeq === tap);
-    if (!source?.text.trim() || (action !== SEARCH_WEB && !source.owner)) return false;
-    const task = action === GENERATE_IMAGE ? "生成或编辑图片" : action === SEARCH_WEB ? "联网查询" : "停掉定时任务";
-    const question = { key: "continues", type: "noul" as const,
-      instructions: `仅凭这条消息，发言人是否明确要求${task}？问候、引用别人的要求、仅讨论可能性或意思不明均答否。` };
-    const state = JSON.stringify({ message: source.text });
-    const deps = { db: this.deps.db, log: this.deps.log, config: this.deps.config, judge: this.deps.judge ?? null };
-    if (!deps.judge) return false;
-    if (action !== GENERATE_IMAGE && await reserveFriendCalls(deps, run.ownerId, 1, "guard") !== null) return false;
-    const result = action === GENERATE_IMAGE
-      ? await countedJudge(deps, deps.judge)?.ask(state, [question], signal).catch(() => null)
-      : await askFriendJudge(deps, state, [question], signal);
-    const answer = result?.get(question.key);
-    return answer?.type === "noul" && answer.p >= 0.7 &&
-      (await typedCalls(deps.db, run.id)).some(c => c.callSeq === tap && c.seq === source.seq);
-  }
-
   /**
    * `AgentPort.tool`: through the toolbox that offered the tool (`begin`), for the run's scope as `begin` set it; with no
    * toolbox, or for a run this process did not begin with tools, nothing was offered and nothing runs.
@@ -5078,9 +5073,9 @@ export class DbAgentPort implements AgentPort {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
-    if (flags.tools.tapSeq && (call.name === GENERATE_IMAGE || call.name === SEARCH_WEB ||
-        (call.name === TIMER && (call.input as { do?: string } | null)?.do === "stop")) &&
-        !(await this.continues(run, flags.tools.tapSeq, call.name, signal))) return { output: { error: UNUSABLE } };
+    if (flags.tools.tapOnly && (call.name === TIMER || call.name === ASK_AGENT || call.name === "my_activity")) {
+      return { output: { error: UNUSABLE } };
+    }
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
     // deadline, its transactions under the run's locks (`lockRun`), and where a stored picture and the owner's note are kept for the
     // post (`RunFlags.picture`, `pictureNote`). Its outcome says the reply now carries a picture or that note (`ToolOutcome.carries`).
@@ -5127,8 +5122,6 @@ export class DbAgentPort implements AgentPort {
     if (call.name === GENERATE_IMAGE) {
       const drawFor = flags.tools.draw;
       if (drawFor === undefined) return Promise.resolve({ output: { error: UNUSABLE } });
-      if (this.deps.config.chatChoices === "on" && drawFor.triggerSeq > 0 &&
-          (await ownerCallOf(this.deps.db, run.id, true))?.seq !== drawFor.triggerSeq) return { output: { error: UNUSABLE } };
       // A reply whose files already take every place one message has (`ATTACHMENTS_PER_MESSAGE`: its one, or an album's 10) has none for
       // a picture: said before anything is reserved or sent — as `send_file` counts a picture the reply holds (tools/send-file.ts), so
       // neither ever stores what its post could not carry.
@@ -5187,7 +5180,7 @@ export class DbAgentPort implements AgentPort {
           judge: { judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log },
           ...(this.deps.timers ? { changed: this.deps.timers.changed } : {}),
         },
-        { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place, choices: this.deps.config.chatChoices === "on" },
+        { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
         (id) => {
           const set = (flags.timers ??= []);
@@ -5195,10 +5188,10 @@ export class DbAgentPort implements AgentPort {
         },
       );
     }
-    const { shown, ownerAsked, guard } = flags.tools;
+    const { shown, ownerAsked, ownerSeq, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
     // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
-    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run, spent), ...(guard !== undefined ? { errandGuard: guard } : {}) };
+    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, ownerSeq, holdSearch: () => this.holdSearch(run, spent), ...(guard !== undefined ? { errandGuard: guard } : {}) };
     // Errands: the rounds completed before this one, whose results the model was handed (`ask_agent` is refused after any).
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
@@ -5218,9 +5211,8 @@ export class DbAgentPort implements AgentPort {
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }
     }
-    const scope: WebScope = { ...run, exactCalls: this.deps.config.chatChoices === "on", place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
+    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
     if (call.name === "my_activity") {
-      if (scope.exactCalls && !(await ownerWroteACall(this.deps.db, run.id, true))) return { output: { error: UNUSABLE } };
       if (flags.recent === undefined || flags.place !== "own" || flags.errand !== null || flags.friend !== undefined) return { output: { error: UNUSABLE } };
       // A stopped answer can be posted without its trace. Remember a successful private read on the run
       // itself, so even that answer cannot become ordinary history for an unrelated opening. A refusal

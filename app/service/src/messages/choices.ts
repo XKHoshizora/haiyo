@@ -30,47 +30,20 @@ export const choiceInput = z.strictObject({
 });
 export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number };
 
-export interface TypedCall {
-  seq: number;
-  callSeq: number;
-  senderId: string;
-  owner: boolean;
-  text: string;
-  kind: "text" | "file";
-  at: Date;
-  redraw: boolean;
-}
-
-// Claim at planning, after refused calls are gone. Replanning the same run is harmless. No retry,
-// relay, or later reply may spend the tap again. Never add M to the assignment or to history.
-export async function claimChoices(t: Tx, runId: string): Promise<number | undefined> {
-  const { rows } = await t.query<{ seq: string }>(
-    `with calls as (
-       select a.id, a.kind, a.sender_id, a.seq, r.agent_id, r.conversation_id
-         from agent_runs r join messages a on a.conversation_id = r.conversation_id and a.seq = any(coalesce(r.call_seqs,array[r.covers_seq]))
-        where r.id = $1 and a.seq <= r.covers_seq
-     ), claimed as (
-       update message_cards c set continuation_run_id = $1
-         from calls a where a.kind = 'tap' and c.answer_id = a.id and c.agent_id = a.agent_id
-           and c.asked_id = a.sender_id and c.conversation_id = a.conversation_id and c.continuation_run_id is null
-     )
-     select seq from calls where kind = 'tap' and seq = (select max(seq) from calls)`, [runId]);
-  // Even a retry or a removed question is a tap. Never let an empty claim look like an ordinary paid request.
-  return rows[0] ? Number(rows[0].seq) : undefined;
-}
-
-// All readers resolve the original row, including its author, again at the point of use.
-// Supersession has NO covers_seq bound. Even a later unaddressed line ends a continuation.
-export async function typedCalls(q: Queryable, runId: string): Promise<TypedCall[]> {
-  const { rows } = await q.query<Omit<TypedCall, "seq" | "callSeq"> & { seq: string; callSeq: string }>(
-    `select m.seq::text as seq, a.seq::text as "callSeq", m.sender_id as "senderId", m.kind,
+// Only the first reply to a single tap may use M for web search, drawing and a follow-up
+// question. Any other call (including a relay) leaves just the actual human words in scope.
+// Never substitute M into the assignment or pass it to a tool requiring a fresh instruction.
+export async function choiceCalls(q: Queryable, runId: string) {
+  const { rows } = await q.query<{ seq: string; callSeq: string; senderId: string; owner: boolean; text: string; redraw: boolean }>(
+    `select m.seq::text as seq, a.seq::text as "callSeq", m.sender_id as "senderId",
             r.lane = 'own' and m.sender_id = r.owner_id as owner, coalesce(m.body->>'text','') as text,
-            m.created_at as at, r.redraw_seq is not distinct from m.seq as redraw
+            r.redraw_seq is not distinct from m.seq as redraw
        from agent_runs r
        join messages a on a.conversation_id = r.conversation_id and a.seq = any(coalesce(r.call_seqs,array[r.covers_seq]))
        join principals p on p.id = a.sender_id and p.kind = 'human'
-       left join message_cards c on a.kind = 'tap' and c.answer_id = a.id and c.continuation_run_id = r.id
+       left join message_cards c on a.kind = 'tap' and c.answer_id = a.id
             and c.agent_id = r.agent_id and c.asked_id = a.sender_id and c.conversation_id = r.conversation_id
+            and r.retry_of is null and r.follow_up_of is null and coalesce(cardinality(r.call_seqs), 1) = 1
        join messages m on m.conversation_id = a.conversation_id and m.sender_id = a.sender_id
             and m.seq = case when a.kind = 'tap' then c.source_seq else a.seq end
       where r.id = $1 and a.seq <= r.covers_seq and m.kind in ('text','file') and m.removed_at is null
@@ -116,7 +89,7 @@ export async function tapChoice(t: Tx, room: string, sender: string, tap: TapInp
         and m.body->'card'->'options'->($4::int) is not null for update of c`, [sender, room, tap.card, tap.option]);
   const found = rows[0];
   if (!found) throw closed();
-  const message = await insertMessage(t, room, sender, "tap", { card: tap.card, option: tap.option }, txn, null, fingerprint);
+  const message = await insertMessage(t, room, sender, "tap", { card: tap.card, option: tap.option }, txn, { mentions: null, asksAgent: true }, fingerprint);
   await t.query("update message_cards set answer_id=$2, closed_at=now(), closed_why='answered' where message_id=$1", [found.id, message.id]);
   message.choiceAgent = found.agent_id;
   message.changedChoices = [found.id];
@@ -143,7 +116,7 @@ export interface CardRow {
 
 // Resolve a tap from its original card even on a page that starts after the question.
 // Visibility is checked against the question as well as against the message on the page.
-export async function cardsFor(q: Queryable, readers: string[], ids: string[]): Promise<Map<string, CardRow>> {
+export async function cardsFor(q: Queryable, readers: string[], ids: string[], upTo?: number): Promise<Map<string, CardRow>> {
   const result = new Map<string, CardRow>();
   if (!ids.length) return result;
   const { rows } = await q.query<CardRow & { reader: string; id: string; aid: string | null }>(
@@ -161,6 +134,11 @@ export async function cardsFor(q: Queryable, readers: string[], ids: string[]): 
        left join messages ans on ans.id=c.answer_id
       where c.message_id=any($2::bigint[]) or c.answer_id=any($2::bigint[])`, [readers, ids]);
   for (const r of rows) {
+    // The question can be in the run's history while its answer belongs to a later turn.
+    if (upTo !== undefined && r.answer !== null && Number(r.answer) > upTo) {
+      result.set(r.reader + "|" + r.id, { ...r, answer: null, answered: null, selected: null, closed: null, closedAt: null });
+      continue;
+    }
     result.set(r.reader + "|" + r.id, r);
     if (r.aid) result.set(r.reader + "|" + r.aid, r);
   }

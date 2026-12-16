@@ -223,7 +223,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     // judged (agents/proactive/scheduler.ts); one that called an Agent cancels the wait instead. Without a judgement
     // model there is no scheduler.
     if (!duplicate && proactive !== null && lock.conversation.type === "group") {
-      proactive.noted(message.conversationId, message.seq, message.senderId, calledAnAgent(triggered));
+      proactive.noted(message.conversationId, message.seq, message.senderId, message.kind === "tap" || calledAnAgent(triggered));
     }
     return { message, wire, duplicate };
   };

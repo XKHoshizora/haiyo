@@ -72,12 +72,13 @@ export interface RunScope extends RunTicket {
   readonly holdSearch?: () => Promise<string | HeldSearch>;
   /**
    * A call the reply answers is one its owner WROTE (runs.ts `ownerWroteACall`: accepted as the owner's own, the message the
-   * owner's; in their own conversation, every reply): only then do the owner's own typed words exempt a query from the web
+   * owner's) or a continuation of that exact message: only then do the owner's own typed words exempt a query from the web
    * search's guard — never for a call someone else made, even one the owner's 重试 made the owner's own reply, nor for a relay
    * (review 5, item 7).
    */
   readonly ownerAsked?: boolean;
-  readonly exactCalls?: boolean;
+  /** When present, only this admitted message can exempt the owner's query. */
+  readonly ownerSeq?: number;
   /**
    * In its Agent's own conversation, where what its call shows begins (context.ts `BuiltContext.shownFrom`): its search
    * leaves out the owner's messages it is shown, and only those (`searchRows` `answering`). Absent or null: from the
@@ -366,10 +367,9 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const activity = where.activity && where.place === "own" && sending;
       // Timers (agents/timers, design 2026-12-16 step 2): `timer`, after those, in the Agent's own conversation and in a group — never in a
       // social conversation, an errand's turn or a timer's own reply (`where.timed`) — and only where the site has a decision model, which
-      // the tool asks before it saves one (with none, nothing a reply is offered or told differs from before timers). Its count is the
-      // reply's round cap alone, and nothing is shown while it runs. It acts only for its owner's own words: the tool decides that
-      // (timers/tool.ts), not its offer.
-      const timer = sending && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
+      // the tool asks before it saves one. A tap alone never offers it. For an ordinary call the tool itself checks
+      // the owner's words (timers/tool.ts). Its count is the reply's round cap alone, and nothing is shown while it runs.
+      const timer = sending && !where.tapOnly && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
       // A reply whose model may make Office files (`where.office`) is offered the tool with `sheets` and
       // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
       // (`officeStatus`); every other reply exactly as before.

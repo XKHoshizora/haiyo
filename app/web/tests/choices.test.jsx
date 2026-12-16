@@ -2,12 +2,15 @@
 import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MessageItem } from "../src/pages/Messages.jsx";
+import { canReport } from "../src/pages/messageActions.js";
+import { StoreProvider } from "../src/data/store.jsx";
 import { ChoiceCard } from "../src/pages/ChoiceCard.jsx";
 import { hitText, searchHitView, toView } from "../src/data/viewmodel.js";
 import { createActions } from "../src/data/actions.js";
 import * as M from "../src/data/model.js";
 import { lastPreview } from "../src/state/selectors.js";
-import { ANN, G1, ME_ID, group, syncOf, wire } from "./fixtures.js";
+import { A1, A2, AG1, ANN, G1, ME_ID, agentConv, agentPrincipal, group, syncOf, wire } from "./fixtures.js";
 
 afterEach(cleanup);
 
@@ -53,4 +56,25 @@ it("a textless tap has plain words in the chat list and search", () => {
   expect(hitText(searchHitView(tap, { meId: ME_ID, now: Date.now() }), "周日")).toContain("[选项] 周日");
   const offered = wire(G1, 2, ANN, "请选", { card });
   expect(hitText(searchHitView(offered, { meId: ME_ID, now: Date.now() }), "周日")).toContain("周日");
+});
+
+it("moving to a live card at the same sequence in another conversation resets expiry", () => {
+  const draw = (id, closesAt) => {
+    const offer = wire(id, 1, AG1, "请选", { card: { ...card, askedId: ME_ID, closesAt } });
+    const state = toView(M.applySync(M.initial(), syncOf([agentConv(id, AG1, { lastSeq: 1 })], [offer], [agentPrincipal()])), { now: Date.now() });
+    const conv = state.convs[id];
+    return <StoreProvider initialState={state}><MessageItem msg={conv.messages[0]} conv={conv} /></StoreProvider>;
+  };
+  const { rerender } = render(draw(A1, new Date(0).toISOString()));
+  expect(screen.getByRole("button", { name: "周六" }).disabled).toBe(true);
+  rerender(draw(A2, card.closesAt));
+  expect(screen.getByRole("button", { name: "周六" }).disabled).toBe(false);
+});
+
+it("another person's tap cannot be reported and a hidden question is not an operator removal", () => {
+  const messages = [wire(G1, 1, ANN), wire(G1, 2, ANN, "", { kind: "tap", tap: { label: "甲", preview: "[选项] 甲" } }), wire(G1, 3, ANN, "", { kind: "tap" })];
+  const state = toView(M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 3 })], messages)), { now: Date.now() });
+  const conv = state.convs[G1];
+  expect(conv.messages.map(m => canReport(state, m, conv))).toEqual([true, false, false]);
+  expect(conv.messages[2].text).toBe("选项不可见");
 });

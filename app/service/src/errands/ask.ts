@@ -4,7 +4,6 @@ import { hubControl } from "../agents/external/contracts.ts";
 import { EXTERNAL_TAKES_ERRANDS } from "../agents/external/profile.ts";
 import { calledLastMinute, lockAccounts, lockActiveRuns, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
-import { typedCalls } from "../messages/choices.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
@@ -62,10 +61,9 @@ import type { StoredOutcome, ToolState } from "./types.ts";
  * no run exist until the opening's post (lane A's A9). Nothing here logs a word of anyone's text: counters only.
  */
 
-
 export interface AskDeps {
   db: Db;
-  config: Partial<Pick<Config, "chatChoices">> & Pick<
+  config: Pick<
     Config,
     "errands" | "social" | "others" | "siteModels" | "siteTimezone" | "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute"
   >;
@@ -534,6 +532,7 @@ interface AskingRun {
   caller_id: string | null;
   lane: string;
   call_seqs: string[];
+  typed: string[];
   own: boolean;
 }
 
@@ -589,6 +588,8 @@ export function createAskTool(deps: AskToolDeps): AskTool {
   return async (run) => {
     const found = await deps.db.query<AskingRun>(
       `select r.conversation_id, r.agent_id, r.owner_id, r.caller_id, r.lane, r.call_seqs::text[] as call_seqs,
+              array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any(r.call_seqs)
+                    and m.sender_id = r.owner_id and m.kind in ('text', 'file') order by m.seq) as typed,
               exists (select 1 from agent_conversations ac where ac.agent_id = r.agent_id and ac.conversation_id = r.conversation_id) as own
          from agent_runs r where r.id = $1 and r.purpose = 'reply'`,
       [run.runId],
@@ -606,9 +607,7 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     ) {
       throw new Error("errands: not an asking run");
     }
-    const seqs = deps.config.chatChoices === "on"
-      ? [...new Set((await typedCalls(deps.db, run.runId)).filter(c => c.owner).map(c => c.seq))].sort((a, b) => a - b)
-      : r.call_seqs.map(Number);
+    const seqs = r.typed.map(Number);
     if (!seqs.length) return { state: "not_named" };
     const { reason, ...answer } = await decideOnce(deps, run, seqs);
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
@@ -1019,7 +1018,6 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   // messages and no text message are answered `with_files` — nothing read, judged or stored; the Agent tells its owner to ask once more,
   // without files. With a text message among them, that text is read as before.
   if (parts.length === 0 && calls.files) return { state: "with_files" };
-  if (!said.trim()) return { state: "not_named" };
 
   // A8: an ask-back this turn may answer is read over the earlier turns and this one (their messages, each apart: `SEPARATOR`), the Agents
   // of its mapping carrying the keys stored when it was shown (R-f); the turn answers it only when a key of an Agent of S occurs in its own
