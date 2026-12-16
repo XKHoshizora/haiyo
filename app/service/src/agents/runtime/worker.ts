@@ -885,7 +885,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * with what it wrote, as cut (nothing written: `ENDED_ELSEWHERE`). A stop, the reply's time (`runTimeoutMs` in all; each call and tool also within
    * `AGENT_RUN_TIMEOUT_MS`) and the service closing are honoured between events, between tool calls and between rounds,
    * and end it as they end a reply of one call. Text and reasoning stream as they come, a later round's after a
-   * paragraph break. What a round that calls tools has said by then, when it shows anything, is posted at once — before
+   * paragraph break. A card alone with words finishes the reply there. Otherwise the first visible preface is posted at once — before
    * its tools run — as the reply's acknowledgement (`acknowledge`; one per reply, the first; none when an earlier
    * attempt's stands, `ToolRun.acknowledged`), and the answer is what the
    * reply says after it; a later round's text before its calls is part of the answer. One settlement: the rounds' summed usage, or with any round unreported the sum, per round, of its
@@ -1179,6 +1179,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         trace = traces.slice(0, carried).flat();
         break;
       }
+      // A lone card belongs under this round's words. Leave the draft in the stream and run
+      // the ordinary tool checks, but never acknowledge it or buy another round for it.
+      const only = finished.toolCalls.length === 1 ? finished.toolCalls[0] : undefined;
+      const endsWithCard = !bounds.following && only !== undefined && offered.has(only.name) &&
+        (only.name === "offer_choices" || only.name === "start_poll") &&
+        hasVisibleText(withoutDeliveryLabels(cleanModelText(said.text)));
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
       // The announcement already did this for a follow-up. A model can still speak before
@@ -1189,7 +1195,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           out.restart();
           port.emit(run, { reset: true });
         }
-      } else if (!acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      } else if (!endsWithCard && !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
 
       guard.roundDone();
@@ -1314,6 +1320,15 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (tally.ran > 0 && !worked && !unusable) {
         worked = true;
         await toolsWorked(run);
+      }
+
+      if (endsWithCard) {
+        // Replay only the lookups the model actually saw. The card itself is a dated input
+        // fact on the next turn. Its result never went back to this model.
+        trace = traces.slice(0, carried).flat();
+        const why = interrupted();
+        ending = { last: why === null ? round : { finished: null, failure: null, why, ceiling: why === "timeout" && atCeiling() } };
+        break;
       }
 
       // What the next call can cost, held before it is made: its text, the tools and every step at their bytes, what

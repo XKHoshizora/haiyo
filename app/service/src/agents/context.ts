@@ -1098,7 +1098,18 @@ async function loadPage(
       // Keep the state on the input side even when the maker is this very Agent.
       const state = { question: choice.card.question, options: choice.card.options, asked: choice.asked, closed: choice.closed,
         closedAt: choice.closedAt ? stamp(choice.closedAt) : null, selected: choice.selected === null ? null : choice.card.options[choice.selected], closes: stamp(choice.closes) };
-      const text = `（系统记录 ${stamp(choice.at)}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
+      const poll = choice.poll;
+      const result = poll && {
+        question: choice.card.question, closed: choice.closed, closedAt: state.closedAt, closes: state.closes,
+        options: choice.card.options.map((label, i) => {
+          const by = poll.voters.filter(v => v.options.includes(i)).map(v => v.name);
+          return { label, count: by.length, by };
+        }),
+        not_yet: poll.pending,
+      };
+      const text = result
+        ? `（系统记录 ${stamp(choice.at)}，${choice.maker}发起的${choice.card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`
+        : `（系统记录 ${stamp(choice.at)}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
         (choice.closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
       const fact: ContextEntry = { role: "user", text, attachments: [], created: true };
       return [loadedOne, { ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];

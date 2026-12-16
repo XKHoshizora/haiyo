@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MessageItem } from "../src/pages/Messages.jsx";
-import { canReport } from "../src/pages/messageActions.js";
+import { canReport, replyTarget } from "../src/pages/messageActions.js";
 import { StoreProvider } from "../src/data/store.jsx";
 import { ChoiceCard } from "../src/pages/ChoiceCard.jsx";
 import { hitText, searchHitView, toView } from "../src/data/viewmodel.js";
@@ -77,4 +77,50 @@ it("another person's tap cannot be reported and a hidden question is not an oper
   const conv = state.convs[G1];
   expect(conv.messages.map(m => canReport(state, m, conv))).toEqual([true, false, false]);
   expect(conv.messages[2].text).toBe("选项不可见");
+});
+
+const poll = { ...card, mode: "vote", preview: "[投票] 哪一天？", eligible: 8, version: 2,
+  voters: Array.from({ length: 6 }, (_, i) => ({ id: String(i), name: "成员" + i, options: [0] })) };
+
+it("a poll shows names, counts and at most five faces, announces a vote and explains replacement", async () => {
+  const pick = vi.fn().mockResolvedValue({ ok: true });
+  const draw = (extras) => <StoreProvider initialState={{ people: {}, agents: {} }}>
+    <ChoiceCard card={{ ...poll, ...extras }} maker="向导" gone onPick={pick} />
+  </StoreProvider>;
+  const { rerender } = render(draw({}));
+  expect(screen.getByRole("group", { name: card.question })).toBeTruthy();
+  const row = screen.getByRole("button", { name: /周六.*6 票.*成员0.*成员5/ });
+  expect(row.querySelectorAll(".poll-face")).toHaveLength(5);
+  expect(row.querySelector(".poll-bar").style.width).toBe("75%");
+  fireEvent.click(row);
+  expect(pick).toHaveBeenCalledWith(0);
+  expect((await screen.findByText("已投周六")).closest('[aria-live="polite"]')).toBeTruthy();
+  rerender(draw({ closed: "replaced", picks: [0] }));
+  expect(screen.getByText("已被新的投票代替")).toBeTruthy();
+  expect(screen.getByRole("button", { pressed: true }).disabled).toBe(true);
+  rerender(draw({ mode: "signup", picks: [0,1] }));
+  expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(2);
+  expect(screen.getByText(/认领/)).toBeTruthy();
+  expect(screen.getAllByText(/我带/).length).toBeGreaterThan(0);
+});
+
+it("an answer replaces only the held card and older updates cannot undo it", async () => {
+  const offer = wire(G1, 1, ANN, "请选", { card: poll });
+  const updated = { ...offer, card: { ...poll, version: 3, voters: [{ id: ME_ID, name: "我", options: [1] }] } };
+  let model = M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [offer]));
+  const api = { tapChoice: vi.fn().mockResolvedValue({ message: updated }) };
+  const { actions } = createActions({
+    getModel: () => model, setModel: next => { model = next; }, api, uuid: () => "key", now: Date.now, epoch: () => 1,
+  });
+  expect(await actions.tapChoice(G1, 1, 1)).toEqual({ ok: true });
+  expect(model.messages[G1]).toHaveLength(1);
+  model = M.applyMessageUpdate(model, offer);
+  expect(model.messages[G1][0].card.version).toBe(3);
+  const state = toView(model, { now: Date.now() });
+  expect(state.convs[G1].messages[0].card.picks).toEqual([1]);
+  expect(lastPreview(state, state.convs[G1])).toContain("[投票] 哪一天？");
+  expect(hitText(searchHitView(offer, { meId: ME_ID, now: Date.now() }), "周日")).toContain("周日");
+  expect(replyTarget(state.convs[G1].messages[0]).text).toBe(poll.preview);
+  const removed = M.applyRemoved(model, G1, 1);
+  expect(M.applyMessageUpdate(removed, updated).messages[G1][0].removed).toBe(true);
 });

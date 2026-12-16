@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { Avatar } from "../ui/primitives.jsx";
 
 export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick }) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const [expired, setExpired] = useState(() => Date.parse(card.closesAt) <= Date.now());
   const selected = card.selected ?? null;
-  const ended = card.closed || selected !== null || gone;
+  const ended = card.closed || selected !== null || (!card.mode && gone);
   useEffect(() => {
     if (ended || expired) return;
     const timer = setTimeout(() => setExpired(true), Math.max(0, Date.parse(card.closesAt) - Date.now()));
@@ -15,13 +16,60 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick }) {
   const choose = async (index) => {
     setPending(true);
     const result = await onPick(index);
-    if (result?.ok) setNotice("已选" + card.options[index]);
-    else if (result?.code === "closed") {
+    if (result?.ok) {
+      const action = !card.mode ? "已选" : card.picks?.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
+      setNotice(action + card.options[index]);
+    } else if (result?.code === "closed") {
       setExpired(true);
       setNotice("刚刚结束了");
-    } else setNotice("没能选上，可以直接打字回复");
+    } else setNotice(card.mode ? "没能提交，请再试一次" : "没能选上，可以直接打字回复");
     setPending(false);
   };
+  if (card.mode) {
+    const signup = card.mode === "signup";
+    const closed = Boolean(ended || expired);
+    const deadline = new Date(card.closesAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const status = card.closed === "replaced" ? "已被新的投票代替" : closed ? "已结束" : `${deadline} 截止`;
+    return (
+      <div className="choice-card poll-card errand-face" role="group" aria-label={card.question}>
+        <div className="errand-who-2">{signup ? "认领" : "投票"} · {maker}发起 · Agent</div>
+        <div className="errand-who-1">{card.question}</div>
+        {card.options.map((label, index) => {
+          const by = card.voters.filter(v => v.options.includes(index));
+          const names = by.map(v => v.name).join("、");
+          const count = by.length + (signup ? " 人" : " 票");
+          const picked = card.picks?.includes(index) ?? false;
+          const action = signup && (!closed || picked) ? "我带" : "";
+          return (
+            <div className="poll-option" key={index}>
+              <button type="button" className="btn poll-button" disabled={closed || pending} aria-pressed={picked}
+                aria-label={[label, count, names, action].filter(Boolean).join("，")} onClick={() => choose(index)}>
+                <span className="poll-bar" aria-hidden="true" style={{ width: `${100 * by.length / Math.max(1, card.eligible)}%` }} />
+                <span className="poll-label">{picked && <span aria-hidden="true">✓ </span>}{label}</span>
+                <span className="poll-count">{count}{action && " · " + action}</span>
+                {by.length > 0 && (
+                  <span className="poll-people" aria-hidden="true">
+                    <span className="poll-faces">
+                      {by.slice(0, 5).map(v => <Avatar key={v.id} className="poll-face" id={v.id} size={20} name={v.name} />)}
+                    </span>
+                    {by.length <= 5 && names}
+                  </span>
+                )}
+              </button>
+              {by.length > 5 && <details className="poll-names"><summary>查看全部 {by.length} 人</summary>{names}</details>}
+            </div>
+          );
+        })}
+        <div className="poll-meta errand-who-2">
+          <span>{card.voters.length} / {card.eligible} 人参与</span>
+          {!closed && <span>{status}</span>}
+        </div>
+        <div className="errand-who-2" aria-live="polite">
+          {closed ? notice === "刚刚结束了" ? notice : status : notice || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
+        </div>
+      </div>
+    );
+  }
   let hint = mine ? "也可以直接打字回复" : "问的是" + asked;
   if (selected !== null) hint = "已选" + card.options[selected];
   else if (gone || card.closed === "gone") hint = maker + "已经不在这里了";

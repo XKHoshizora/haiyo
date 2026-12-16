@@ -57,7 +57,10 @@ export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && 
  * What 回复 hands the composer for `msg`: the message itself; a file's without its caption's mentions, since what the reply chip
  * shows of it is its name (`text`), whose characters those ranges are not.
  */
-export const replyTarget = (msg) => (msg.kind === "file" || msg.kind === "image" ? { ...msg, mentions: [] } : msg);
+export const replyTarget = (msg) => {
+  if (msg.card?.preview) return { ...msg, text: msg.card.preview, picture: null, mentions: [] };
+  return msg.kind === "file" || msg.kind === "image" ? { ...msg, mentions: [] } : msg;
+};
 
 /** What 设为形象 says once the picture is the look (design 2026-12-10 slice 1), in the Agent's name. */
 export const lookSetText = (name) => `已设为${name}的形象`;

@@ -4,13 +4,14 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { ToolSpec } from "../models/gateway.ts";
 import { principalDisabledSql } from "../principals/active.ts";
-import { hasVisibleText } from "../schemas.ts";
+import { cardLabel as label } from "./card-label.ts";
+import { pollStates, type PollState } from "./polls.ts";
 import { insertMessage, type StoredMessage } from "./model.ts";
 
 export const OFFER_CHOICES = "offer_choices";
 export const choiceSpec: ToolSpec = {
   name: OFFER_CHOICES,
-  description: "给你正在回答的这一个人几个可点的选项，别人点不了。用在：接下来怎么做取决于对方从两到四个现成的答案里选哪个，而且所有合理的答案你都能列出来——刚有人提到了几个候选，或者这件事本来就只有这几种做法。不用在：对方自己说更自然的（地点、喜好、名字、数量、想做什么），答案可能不止这几个的，感受，已经决定的事，闲聊里随口一问；也不用来问群里好几个人（投票、报名、谁带什么），那要大家各自说。只有调用才会在最后的回复下显示，一条回复一组。问题和选项只写单行纯文字，不带链接、账号或引用。",
+  description: "给你正在回答的这一个人几个可点的选项，别人点不了。用在：接下来怎么做取决于对方从两到四个现成的答案里选哪个，而且所有合理的答案你都能列出来——刚有人提到了几个候选，或者这件事本来就只有这几种做法。不用在：对方自己说更自然的（地点、喜好、名字、数量、想做什么），答案可能不止这几个的，感受，已经决定的事，闲聊里随口一问；也不用来问群里好几个人（投票、报名、谁带什么）。只有调用才会在最后的回复下显示，一条回复一组。问题和选项只写单行纯文字，不带链接、账号或引用。",
   parameters: {
     type: "object", additionalProperties: false, required: ["question", "options"],
     properties: {
@@ -20,15 +21,11 @@ export const choiceSpec: ToolSpec = {
   },
 };
 
-const label = (max: number) => z.string().refine(s => !/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(s))
-  .transform(s => s.trim()).refine(s => hasVisibleText(s) && [...s].length <= max &&
-    !/@|[〔〕]|:\/{2}|(?:https?|mailto|tel|data|javascript):|(?:[\p{L}\d-]+\.)+[\p{L}]{2,}|\b(?:\d{1,3}\.){3}\d{1,3}\b/iu.test(s.normalize("NFKC")));
-
 export const choiceInput = z.strictObject({
   question: label(40),
   options: z.array(label(12)).min(2).max(4).refine(a => new Set(a.map(s => s.normalize("NFKC"))).size === a.length),
 });
-export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number };
+export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string };
 
 // Only the first reply to a single tap may use M for web search, drawing and a follow-up
 // question. Any other call (including a relay) leaves just the actual human words in scope.
@@ -58,7 +55,7 @@ export async function choiceCalls(q: Queryable, runId: string) {
 export async function postChoices(t: Tx, message: StoredMessage, runId: string, card?: Choice): Promise<void> {
   const changed = await t.query<{ message_id: string }>(
     `update message_cards c set closed_at = now(), closed_why = 'moved_on'
-      where c.conversation_id = $1 and c.agent_id = $2 and c.closed_at is null and c.closes_at > now()
+      where c.conversation_id = $1 and c.agent_id = $2 and c.kind = 'choices' and c.closed_at is null and c.closes_at > now()
         and c.asked_id in (select m.sender_id from agent_runs r join messages m on m.conversation_id = r.conversation_id
                             and m.seq = any(coalesce(r.call_seqs,array[r.covers_seq]))
                           where r.id = $3 and m.kind in ('text','file','tap')) returning c.message_id`,
@@ -67,8 +64,8 @@ export async function postChoices(t: Tx, message: StoredMessage, runId: string, 
   if (!card) return;
   await t.query(
     `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at, search_text)
-     values ($1,$2,$3,$4,$5,'choices',$6::timestamptz + interval '24 hours',$7)`,
-    [message.id, message.conversationId, message.senderId, card.askedId, card.sourceSeq, message.createdAt, [card.question, ...card.options].join(" ")]);
+     values ($1,$2,$3,$4,$5,$8,coalesce($9::timestamptz,$6::timestamptz + interval '24 hours'),$7)`,
+    [message.id, message.conversationId, message.senderId, card.askedId, card.sourceSeq, message.createdAt, [card.question, ...card.options].join(" "), card.mode ?? "choices", card.closesAt ?? null]);
 }
 
 const closed = () => new AppError(409, "closed");
@@ -84,7 +81,7 @@ export async function tapChoice(t: Tx, room: string, sender: string, tap: TapInp
        join memberships am on am.conversation_id = m.conversation_id and am.principal_id = a.principal_id
                            and am.left_seq is null and am.joined_seq < m.seq
        join principals p on p.id = c.asked_id and p.kind = 'human' and not ${principalDisabledSql("p")}
-      where m.conversation_id = $2 and m.seq = $3 and c.asked_id = $1 and c.closed_at is null
+      where m.conversation_id = $2 and m.seq = $3 and c.kind = 'choices' and c.asked_id = $1 and c.closed_at is null
         and c.closes_at > clock_timestamp() and m.removed_at is null
         and m.body->'card'->'options'->($4::int) is not null for update of c`, [sender, room, tap.card, tap.option]);
   const found = rows[0];
@@ -105,9 +102,10 @@ export interface CardRow {
   maker: string;
   asked: string;
   card: Choice;
+  poll?: PollState;
   closes: Date;
   closedAt: Date | null;
-  closed: "answered" | "moved_on" | "time" | "gone" | null;
+  closed: "answered" | "moved_on" | "time" | "gone" | "all_voted" | "replaced" | null;
   selected: number | null;
   at: Date;
   answered: Date | null;
@@ -133,7 +131,17 @@ export async function cardsFor(q: Queryable, readers: string[], ids: string[], u
        left join memberships am on am.conversation_id=m.conversation_id and am.principal_id=c.agent_id and am.left_seq is null and am.joined_seq < m.seq
        left join messages ans on ans.id=c.answer_id
       where c.message_id=any($2::bigint[]) or c.answer_id=any($2::bigint[])`, [readers, ids]);
+  const polls = await pollStates(q, [...new Set(rows.filter(r => r.card.mode).map(r => r.id))]);
   for (const r of rows) {
+    const poll = polls.get(r.id);
+    if (r.card.mode) {
+      // The maker leaving only ends choices. Use the same snapshot for poll closure,
+      // revision and names. A concurrent removal leaves no card to send.
+      if (!poll) continue;
+      r.poll = poll;
+      r.closed = poll.closed ?? (r.card.mode === "vote" && !poll.pending.length ? "all_voted" : null);
+      r.closedAt = poll.closedAt;
+    }
     // The question can be in the run's history while its answer belongs to a later turn.
     if (upTo !== undefined && r.answer !== null && Number(r.answer) > upTo) {
       result.set(r.reader + "|" + r.id, { ...r, answer: null, answered: null, selected: null, closed: null, closedAt: null });

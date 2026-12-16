@@ -101,6 +101,11 @@ describe("what a Down removes is declared", () => {
     expect(DOWN_REMOVES[ZONE]).toMatch(/time_zone/);
   });
 
+  it("the poll migration names the answers lost before undoing 161", () => {
+    expect(migrationBefore("162_group_polls")).toBe("161_message_cards");
+    expect(DOWN_REMOVES["162_group_polls"]).toMatch(/card_answers.*must be undone before 161\./);
+  });
+
   it("the made file migration describes the structure and preview lost before undoing 159", () => {
     expect(migrationBefore("160_made_files")).toBe("159_run_reasoning_left_out");
     expect(DOWN_REMOVES["160_made_files"]).toMatch(/attachments\.made and attachments\.preview.*must be undone before 159\./);

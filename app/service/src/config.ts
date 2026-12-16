@@ -1926,7 +1926,7 @@ export interface Config {
   attachmentQuotaBytes: number;
   /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
   attachmentsPerMessage: 1 | 10;
-  /** In-chat choices and the tap route. */
+  /** In-chat choices, group polls and the tap route. */
   chatChoices: "off" | "on";
   /** `SITE_MODEL_OFFICE`: whether site and personal models may make Excel, Word and PDF files. */
   siteModelOffice: "off" | "on";

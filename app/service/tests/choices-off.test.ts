@@ -12,6 +12,7 @@ it("the ordinary deployment offers no choices, writes only words and keeps the o
   const box = createToolbox({ ...app.deps, log: app.log });
   const ticket = { id: "run", agentId: "agent", ownerId: "owner", conversationId: "room" };
   expect(box.offer(ticket, { place: "own", choices: true }).tools.some(t => t.name === "offer_choices")).toBe(false);
+  expect(box.offer(ticket, { place: "group", choices: true, poll: true }).tools.some(t => t.name === "start_poll")).toBe(false);
   const owner = await signUp(app, "plain");
   const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
   const base = "/api/conversations/" + agent.conversationId + "/messages";

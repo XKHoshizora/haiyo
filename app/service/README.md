@@ -5303,7 +5303,7 @@ owner also removes their Agent.
 #### `POST /api/conversations/:id/messages/:seq/card`
 
 `CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 3.
-The default is `off` (404). Only the person the Agent answered may send `{option, clientTxn}` from their session.
+The default is `off` (404). For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
 A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
@@ -5315,6 +5315,22 @@ A `tap` message stores only the card sequence and option. It has no text field o
 Draw its `tap.label` with an 选项 mark and the question in `replyTo`. Use `tap.preview` for a plain preview.
 If the question is invisible, the message has no `tap` detail. Reserve `removed` for an actual removal.
 A message push with `cardUpdate: true` updates a held card without ending the current reply.
+
+The same switch enables `start_poll` for a person's typed call in an ordinary group of at least two people.
+The card adds `mode` (`vote` or `signup`), `eligible`, `voters` (each with `id`, current `name` and zero-based `options`),
+`version` and a plain `preview`. Every current human member who can see that message can submit the same request shape.
+A vote replaces the previous vote. A sign-up adds an item. Picking an already selected item withdraws it.
+The response is 200 with the question message and its current card. An identical retry for this card returns
+`duplicate:true` without changing the answer again. Answers grant no authority, create no message, run or notification,
+and update readers' held cards at most once a second. Ignore older versions.
+
+A poll closes at its deadline (`time`, default 24 hours, 10 minutes to 7 days in the asker's zone).
+Votes also close on full turnout (`all_voted`). A sign-up stays open for more items. Only the original asker
+or the Agent's owner may replace that Agent's open poll in the room (`replaced`). Later joiners cannot read it.
+A departing member's answers remain. An erased member appears under the tombstone name. The Agent's departure
+leaves the poll running. The hub heartbeat records expired polls even without readers. No closing turn is scheduled.
+Migration 162 adds these polls and answers. Undo it before 161. Operator removal deletes the answers and retry keys
+with the question even when the switch is off.
 Only a search inside this conversation matches the question, options and tapped label.
 
 #### `POST /api/conversations/:id/albums`
@@ -7917,7 +7933,10 @@ the rounds used (or their estimate).
 
 A reply offered none is exactly the one call above, as before tools existed. A reply offered some calls the model round
 by round (Calling a model, Tools): each round carries the tools and, after the first, every round so far; a round that
-calls no tool ends the reply. The tools passage counts towards the system budget, including the sentence that
+calls no tool ends the reply. A round with visible words and just one offered card call (`offer_choices` or
+`start_poll`) also ends the reply. Those words are posted once with the card, with no acknowledgement or further
+model call. A card without words or alongside other calls follows the ordinary loop and attaches to the final words.
+The tools passage counts towards the system budget, including the sentence that
 saying one will draw, search or send a file does none of those things.
 
 Only after a whole answer has been posted and settled as `done` can the site ask about a promise of immediate
@@ -7999,9 +8018,9 @@ call is its last (Metering, Extension), made also below zero. The owner's stop, 
 all, each call and each tool also within `AGENT_RUN_TIMEOUT_MS`; for a model that may think, `TOOLS.runTimeoutMs` for
 its tools alone (each within `AGENT_RUN_TIMEOUT_MS`) and no clock on its calls but `MODEL_CALL_CEILING_MS` over the
 whole reply (Calling a model, How a call ends) — and the service closing are honoured between events,
-between tool calls and between rounds, and end the reply as they end one of one call. What the rounds write streams as it
-comes, a later round's after a paragraph break, and is posted as one reply — but for what the reply said before its
-first tool call, which is posted at once as its acknowledgement (below); reasoning likewise, cut at 32 000 characters
+between tool calls and between rounds, and end the reply as they end one of one call. Each round streams as it comes,
+a later round's after a paragraph break. A round with words and only a card call ends the reply with those words
+above the card. Other tool rounds can post an acknowledgement (below). Reasoning streams too, cut at 32 000 characters
 as always. While a tool runs, the reply's status says what kind of work it
 is (`activity`, its kind from the offer, `ToolRun.kinds`: told as the tool starts, again only when it changes, and none as
 soon as the model is called again; a tool with no kind shows none and clears what was shown — but a stored picture's `picture`,
@@ -8253,8 +8272,8 @@ the provider ran itself (`providerExecuted`): a relay's own `web_search` neither
 
 **An acknowledgement, then the answer** ("先应一声、再交付", the product owner's design; `runtime/worker.ts` `toolReply`,
 `port-impl.ts` `acknowledge`, `conversation.ts` `postAsAgent`; `tests/tools-ack.test.ts`, `tests/tool-loop.test.ts`). In
-the Agent's own conversation and in a group alike: when a round of a reply offered tools calls a tool, what the reply
-has said by then — when it shows anything — is posted at once, before the tool runs, as a message of its own, its
+the Agent's own conversation and in a group alike, a lone card call with words needs no acknowledgement. For other
+tool calls, what the reply has said by then — when it shows anything — is posted at once, before the tool runs, as a message of its own, its
 acknowledgement: its text and reasoning kept as a reply's are (in a group without the run's mark, a proposal block never
 read), `client_txn` `ack:<run id>` (`messages/read.ts` `acknowledgementTxn`), body `{"text", "reasoning"?, "ack":
 true}`; the wire says `"ack": true` to everyone who reads it. At most one per reply, the first; text a later round writes

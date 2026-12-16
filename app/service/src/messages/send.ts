@@ -1,3 +1,4 @@
+import { answerPoll } from "./polls.ts";
 import { tapChoice, type TapInput } from "./choices.ts";
 import { createHash } from "node:crypto";
 import { addressRanges, checkPicked, mentionsAtSend } from "../agents/mentions.ts";
@@ -91,7 +92,7 @@ export async function sendMessage(
   input: SendInput,
   config: Pick<Config, "social">,
   gate?: SendGate,
-): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock }> {
+): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock; poll?: true }> {
   const lock = await lockForWrite(t, conversationId, senderId);
   const fingerprint = input.tap
     ? createHash("sha256").update(JSON.stringify(["tap", input.tap.card, input.tap.option])).digest("hex")
@@ -112,6 +113,10 @@ export async function sendMessage(
 
   if (input.tap) {
     await assertCanSend(t, lock, config);
+    if (lock.conversation.type === "group") {
+      const answer = await answerPoll(t, conversationId, senderId, input.tap, input.clientTxn);
+      if (answer) return { ...answer, lock, poll: true };
+    }
     return { message: await tapChoice(t, conversationId, senderId, input.tap, input.clientTxn, fingerprint), duplicate: false, lock };
   }
   const album = input.attachmentIds;

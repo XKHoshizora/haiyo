@@ -162,6 +162,7 @@ export function lastPreview(state, conv) {
   if (last.kind === "text" && last.files && !body) body = "[文件]";
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
+  if (last.card?.preview) body = last.card.preview;
   const group = conv.type === "group" || conv.type === "social";
   if (group && last.from === ME) return `你：${body}`;
   if (group && last.from) return `${senderName(state, last.from)}：${body}`;

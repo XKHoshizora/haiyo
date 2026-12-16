@@ -292,7 +292,9 @@ const ERRAND_VERSIONED = new Set(["errand", "errand_received", "errand_vault"]);
  * Without it, by the states' order; a lapsed vault card (`open: false`) stays lapsed.
  */
 export function staleErrandCopy(held, incoming) {
+  if (held?.removed && incoming?.card) return true;
   if (held?.card?.closed && incoming?.card?.closed === null) return true;
+  if (held?.card?.mode && incoming?.card?.mode && incoming.card.version < held.card.version) return true;
   const was = held?.system;
   const now = incoming?.system;
   if (!was?.card || !now || was.event !== now.event) return false;

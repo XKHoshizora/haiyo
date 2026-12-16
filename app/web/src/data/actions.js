@@ -1902,6 +1902,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       try {
         const res = await api.tapChoice(conversationId, seq, { option, clientTxn });
         if (staleness(token)) return { ok: false };
+        if (res.message.card?.mode) {
+          setModel(applyMessageUpdate(getModel(), res.message));
+          return { ok: true };
+        }
         const model = applyPosted(getModel(), res.message);
         const held = [...(model.windows[conversationId]?.messages ?? []), ...(model.messages[conversationId] ?? [])].find(m => m.seq === seq);
         setModel(held?.card && !held.card.closed && res.message.tap
