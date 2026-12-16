@@ -5,11 +5,11 @@ import { ModelError, type ModelCall, type ModelGateway } from "./models/gateway.
 import { rootUrl } from "./providers/base-url.ts";
 import { detectWith, firstFailure, readEveryList } from "./providers/discovery.ts";
 import { modelHints, officialPrice } from "./providers/hints.ts";
-import { derivedBaseUrl, ENDPOINT_ORDER } from "./providers/interfaces.ts";
+import { derivedBaseUrl, ENDPOINT_ORDER, keyMaySend } from "./providers/interfaces.ts";
 import type { ProviderCallError, ProviderProbe } from "./providers/probe.ts";
 import type { SiteConnection } from "./site-config.ts";
 import type { SiteKeys } from "./site-keys.ts";
-import { keyVendor, OTHER_VENDOR, siteVendor, siteVendors } from "./site-vendors.ts";
+import { keyVendor, OTHER_VENDOR, siteVendor, siteVendors, vendorName } from "./site-vendors.ts";
 
 /**
  * Trials (docs/design/2026-12-16-admin-models-and-services.md §3 "Any untried change"): before anything the back office changes about the
@@ -18,8 +18,8 @@ import { keyVendor, OTHER_VENDOR, siteVendor, siteVendors } from "./site-vendors
  * saved, and a key is never sent anywhere but where it was tried.
  *
  * - connecting a vendor (`connect`): the key's prefix checked (a key of another vendor is refused before anything is sent); the
- *   vendor's official address (each region's in turn, until the key is taken) or 其他地址 (checked as people's are: https, a public
- *   address; its interface found by detection); its model list read;
+ *   tile's one official address — the host the operator sees, never another region's — or 其他地址 (checked as people's are: https, a
+ *   public address; its interface found by detection); its model list read;
  * - a new key of a connection (`key`): the list read with it at the connection's own address, and one model asked a sentence;
  * - a connection as it is (`connection`): its stored key, its list read again (to offer another of its models);
  * - a site model as it is (`siteModel`): to give a job to it;
@@ -76,7 +76,8 @@ export type TrialRefusal =
   | { error: "unreachable" }
   | { error: "nothing_answers" }
   | { error: "model_refused" }
-  | { error: "no_key" };
+  | { error: "no_key" }
+  | { error: "key_needed_again" };
 
 export interface TrialDeps {
   config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens"> & Partial<Pick<Config, "providerDefaultContextTokens">>;
@@ -140,7 +141,8 @@ const isRefusal = (v: unknown): v is TrialRefusal => typeof v === "object" && v 
 export async function connectTrial(deps: TrialDeps, operatorId: string, input: { vendor: string; key: string; address?: string }): Promise<Trial | TrialRefusal> {
   const key = input.key.trim();
   const owner = keyVendor(key);
-  if (owner !== null && owner !== input.vendor) return { error: "key_of_other_vendor", vendor: siteVendor(owner)?.name ?? owner };
+  const tile = input.vendor === OTHER_VENDOR ? undefined : siteVendor(input.vendor);
+  if (owner !== null && owner !== (tile?.vendor ?? OTHER_VENDOR)) return { error: "key_of_other_vendor", vendor: vendorName(owner) };
   const now = (deps.now ?? Date.now)();
   if (input.vendor === OTHER_VENDOR) {
     const main = input.address === undefined ? null : rootUrl(input.address, deps.allowInsecureLocal === true);
@@ -163,18 +165,10 @@ export async function connectTrial(deps: TrialDeps, operatorId: string, input: {
     if (isRefusal(listing)) return listing;
     return keep({ operatorId, kind: "connect", vendor: OTHER_VENDOR, name: new URL(baseUrl).hostname, protocol: present, baseUrl, keyOrigins: [originOf(baseUrl)], key, connectionId: null, siteModel: null, listing }, now);
   }
-  const vendor = siteVendor(input.vendor);
-  if (vendor === undefined) return { error: "address_refused" };
-  let last = { error: "unreachable" } as TrialRefusal;
-  for (const baseUrl of vendor.bases) {
-    const listing = await listAt(deps, vendor.protocol, baseUrl, key);
-    if (!isRefusal(listing)) {
-      return keep({ operatorId, kind: "connect", vendor: vendor.id, name: vendor.name, protocol: vendor.protocol, baseUrl, keyOrigins: [originOf(baseUrl)], key, connectionId: null, siteModel: null, listing }, now);
-    }
-    // A refused key may be another region's: the next address is tried; an address that does not answer is said if none takes it.
-    last = listing.error === "key_refused" || last.error !== "key_refused" ? listing : last;
-  }
-  return last;
+  if (tile === undefined) return { error: "address_refused" };
+  const listing = await listAt(deps, tile.protocol, tile.base, key);
+  if (isRefusal(listing)) return listing;
+  return keep({ operatorId, kind: "connect", vendor: tile.vendor, name: tile.name, protocol: tile.protocol, baseUrl: tile.base, keyOrigins: [originOf(tile.base)], key, connectionId: null, siteModel: null, listing }, now);
 }
 
 /**
@@ -185,13 +179,30 @@ export async function connectionTrial(deps: TrialDeps, operatorId: string, conne
   const key = input.key?.trim() ?? deps.keys.siteKey(connection.slot)?.trim() ?? "";
   if (key === "") return { error: "no_key" };
   if (input.key !== undefined) {
+    // (A moved-in route's vendor is its host's, ruling 9; 其他地址 has no exemption.)
     const owner = keyVendor(key);
-    if (owner !== null && owner !== connection.vendor) return { error: "key_of_other_vendor", vendor: siteVendor(owner)?.name ?? owner };
+    if (owner !== null && owner !== connection.vendor) return { error: "key_of_other_vendor", vendor: vendorName(owner) };
+  } else if (!keyMaySend(connection.baseUrl, connection.keyOrigins)) {
+    // The stored key goes only to the origins it was entered for: an address on another asks for the key again.
+    return { error: "key_needed_again" };
   }
   const listing = await listAt(deps, connection.protocol, connection.baseUrl, key);
   if (isRefusal(listing)) return listing;
   const trial = keep(
-    { operatorId, kind: input.key === undefined ? "connection" : "key", vendor: connection.vendor, name: connection.name, protocol: connection.protocol, baseUrl: connection.baseUrl, keyOrigins: [...connection.keyOrigins], key, connectionId: connection.id, siteModel: null, listing },
+    {
+      operatorId,
+      kind: input.key === undefined ? "connection" : "key",
+      vendor: connection.vendor,
+      name: connection.name,
+      protocol: connection.protocol,
+      baseUrl: connection.baseUrl,
+      // A key entered now is for the address it is entered at (and the command stores that); the stored one keeps its own.
+      keyOrigins: input.key === undefined ? [...connection.keyOrigins] : [originOf(connection.baseUrl)],
+      key,
+      connectionId: connection.id,
+      siteModel: null,
+      listing,
+    },
     (deps.now ?? Date.now)(),
   );
   if (input.key !== undefined && input.ask !== undefined) {
@@ -219,11 +230,12 @@ const RED_PNG = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAI
 const OK_TOOL = { name: "ok", description: "Call this to say the test worked.", parameters: { type: "object", properties: {}, additionalProperties: false } };
 
 /** One call of a trial's model; the events read to the end. Throws the gateway's `ModelError`. */
-async function call(deps: TrialDeps, trial: Trial, model: string, parts: ModelCall["messages"][number]["parts"], tools: boolean): Promise<{ text: boolean; tool: boolean }> {
+async function call(deps: TrialDeps, trial: Trial, model: string, parts: ModelCall["messages"][number]["parts"], tools: boolean): Promise<{ text: boolean; tool: boolean; said: string }> {
   const { reasoning, allowed } = providerAbilities({ name: model }, trial.protocol);
   const level: ReasoningLevel = callLevel(allowed, "none");
   let text = false;
   let tool = false;
+  let said = "";
   for await (const e of deps.models.stream({
     protocol: trial.protocol,
     baseUrl: trial.baseUrl,
@@ -240,10 +252,11 @@ async function call(deps: TrialDeps, trial: Trial, model: string, parts: ModelCa
     signal: AbortSignal.timeout(TRIAL_CALL_MS),
   })) {
     if (e.type === "text" && e.delta.trim() !== "") text = true;
+    if (e.type === "text" && said.length < 200) said += e.delta;
     if (e.type === "tool_call" && e.call.name === OK_TOOL.name) tool = true;
     if (e.type === "finish") break;
   }
-  return { text, tool };
+  return { text, tool, said };
 }
 
 /**
@@ -258,8 +271,9 @@ export async function tryModel(deps: TrialDeps, trial: Trial, model: string, o: 
     const sees = o.vision ?? modelHints(model).vision;
     let vision: boolean | null = null;
     if (sees) {
-      const seen = await call(deps, trial, model, [{ type: "image", mime: "image/png", data: RED_PNG }, { type: "text", text: "What colour is this picture? One word." }], false).catch(() => ({ text: false, tool: false }));
-      vision = seen.text;
+      const seen = await call(deps, trial, model, [{ type: "image", mime: "image/png", data: RED_PNG }, { type: "text", text: "What colour is this picture? One word." }], false).catch(() => ({ text: false, tool: false, said: "" }));
+      // It saw the picture only when it named its colour (the picture is red): any other text is no proof of sight.
+      vision = /red|红/i.test(seen.said);
     }
     const tried: ModelTried = { answered: true, tools: first.tool, vision, latencyMs: Math.max(0, Math.round(performance.now() - started)) };
     trial.tried.set(model, tried);

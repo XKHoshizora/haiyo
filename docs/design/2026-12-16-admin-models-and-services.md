@@ -15,6 +15,24 @@ An independent attack on this design found real defects. These rulings change it
 
 Also from the review: learned facts and token ratios must be keyed by the **route**, not by the site model's id, before a model can be replaced under the same id (slice 3; until then an id never changes its route — a publication that would is refused); a key's known prefix is checked on the **server** too, with no exemption for 其他地址; a model missing from the vendor's daily list only raises a notice; owners whose Agents were moved to another model are told once, plainly; **no** `site_traffic` table and **no** keeping of the previous key; site calls carry `keyOrigins`; `thinkingSwitch` is derived as for people's own models.
 
+## After the review of slice 1, 2026-12-16
+
+The built slice was attacked in turn; these rulings change it (the text below is corrected to agree):
+
+1. Versions are ordered as numbers everywhere (the tenth after the ninth).
+2. **A key goes only to the host the operator sees.** A vendor with regions on other hosts is one tile per region (MiniMax 国际, MiniMax 中国); connecting tries that tile's one address, never another region's.
+3. **A key is bound to the origin it was entered for**: a connection's stored origins are enforced when its models are built, when a call is resolved, and in every trial. A connection whose address is on no such origin asks for its key again, as a browser asks for a password; its models give way meanwhile.
+4. **Haiyo's own jobs only ever use models offered to everybody**, never one only the operator may choose, never as a fallback either. Every job is pinned at the first publication, also one that had no model (pinned to none). The model of a job cannot be made the operator's alone.
+5. An operator's own Agent on an "only me" model is like anybody's own model, chosen by its owner — not a defect. Such a model is used for nothing else.
+6. **撤回 is replaced by 历史版本**: the last versions, each earlier one with 恢复到这一版; the oldest is 部署时的设置 (version 0). Restoring writes that version again as the newest: no toggling.
+7. A version carries the jobs' choices: restoring restores both together. A model an Agent or a person's own memory choice is on stays, offered to no new people; a person's memory choice of a model the site no longer has gives way to the site's memory model. Nothing is stranded.
+8. **搬进后台 copies the key into the site's own store.** From then on nothing reads the deployment's entry for that connection: its model and its variable may be removed and everything still answers.
+9. A moved-in connection knows its vendor by its host; a new key's known prefix is checked against that.
+10. A key change carries the connection's revision as the page saw it; a stale page is refused in plain words.
+11. The catalogue is read once in the first minute after start, then about hourly; its daily update writes official prices into the vendored copy (its test accepts them). While a model's price is not known, the page says when it is looked up again.
+
+Also: sight counts only when a model names the colour of the test picture; people's model picker says who processes each site model at an official vendor (its name; a relay's company is named with the recipients' notice, an address never); the golden test runs the memory and look jobs through their own code.
+
 ## 1. Three pages
 
 | Page | Answers | Replaces |
@@ -74,14 +92,14 @@ Replacing keeps the site model's **id** (Agents store it) and changes the route 
 ## 5. Data
 
 - **153** `site_connections`: vendor, name, the one interface it is called through (protocol and address; a vendor's official one, or 其他地址 found by detection), `key_origins`, the key's **slot**, the deployment variable a moved-in one took over, the listing read at connecting, `audit_id`. The key itself is a row of `site_secrets` under the slot — `connection:<id>`, sealed with `sealSiteKey` bound to it; a moved-in connection keeps the slot it had (`chat_models:<variable>`), so one table and one lookup (`siteKey`) hold every key. No previous key is kept; no price factor (After review, 2, and the list below).
-- **153** `site_versions`: append-only; each row is the whole of what the back office says, `{models: {id: entry}, jobs: {job: first}}` (stand-ins join in slice 3); the last is live. An entry says whom it is for: everybody, only me, no new people. A model of a connection carries its route (connection and upstream name) and what was copied at saving: window, output limit, abilities, `thinkingSwitch` (as for people's own models), the official price and the points price it gave. 撤回 writes the one before as a new row; a model Agents use stays, offered to no new people. Today's `site_model_overrides` is copied in as version 1 (下架 becomes "no new people"); its entries are already valid ones.
+- **153** `site_versions`: append-only; each row is the whole of what the back office says, `{models: {id: entry}, jobs: {job: first}}` (stand-ins join in slice 3); the last is live. An entry says whom it is for: everybody, only me, no new people. A model of a connection carries its route (connection and upstream name) and what was copied at saving: window, output limit, abilities, `thinkingSwitch` (as for people's own models), the official price and the points price it gave. 恢复到这一版 writes an earlier one (or version 0, 部署时的设置) again as a new row, its jobs with it; a model Agents or a memory choice use stays, offered to no new people. Today's `site_model_overrides` is copied in as version 1 (下架 becomes "no new people"); its entries are already valid ones.
 - **154** site cost on `usage_records`, the vendor's unit price and the answering route on `agent_runs`. No `site_traffic` table: health and "today" come from what is recorded already and from a count in memory since start (slice 3).
 
 **Reading.** `publishSiteModels` grows into `publishSite`: the deployment's list, then entries by id, then new models, producing the same `SiteModel` objects, so `resolveModel` and settlement do not change (stand-ins and the price of zero, §4, are the two exceptions). It builds everything, then assigns in one step. Three things built once at start become live, the way keys already are (`liveDep`, `app.ts:417`): the key slots (`site-keys.ts:223`), the judge (`app.ts:681`), the search and picture engines (`:753-765`). Vendor price, window and abilities are **copied at saving**: a change in the hourly catalogue never changes a price by itself, it shows "厂商改价了，跟着改？". New models use the output limit of people's own ones and at most 200 000 tokens of window (longer contexts cost more per token at some vendors). The jobs of memory and looks are pinned at the first publication to what they use now; from then on `MEMORY.model` and `LOOK.model` are only the deployment's starting value, and a pin naming a model that is gone gives way to them, with a log line — never a refusal to start.
 
 **First start after 153.** Both tables are empty but for the copied overrides; the pages show the deployment's routes as they are. 搬进后台 copies a route and its key without typing. A golden test: the same environment with empty tables, and again after moving in, gives a deep-equal `config` and the same request bytes for every job. A changed key of a moved-in connection is written to every slot that shares it (pictures, judgement channels), so none keeps the dead one.
 
-**Who.** The owner role; `site.secrets`, `site.models`, `site.numbers` stay the three permissions. **Audit:** commands `site.publish`, `site.undo`, `connection.save / key / retire`; the row has ids and counts, the receipt before → after; keys are in no log, receipt, error, browser storage or fingerprint (the rules of 外部服务). A trial is no command: it runs outside the dispatcher's transaction, which a key test holds for up to 20 s today.
+**Who.** The owner role; `site.secrets`, `site.models`, `site.numbers` stay the three permissions. **Audit:** commands `site.publish`, `site.restore`, `connection.save / key / moveIn / retire`; the row has ids and counts, the receipt before → after; keys are in no log, receipt, error, browser storage or fingerprint (the rules of 外部服务). A trial is no command: it runs outside the dispatcher's transaction, which a key test holds for up to 20 s today.
 
 ## 6. What is reused
 
@@ -94,20 +112,20 @@ Others, read today: [New API](https://docs.newapi.ai/en/docs/guide/feature-guide
 | Danger | Why it cannot |
 |---|---|
 | A bad row at start | Each entry is checked alone; a bad one gives way to the deployment's, an unreadable whole to all of the deployment's; one log line and a red card. The content of these tables is never a reason not to start |
-| A wrong publication while running | Checked whole before commit; if building fails, the list in memory stays. 撤回 is one tap |
+| A wrong publication while running | Checked whole before commit; if building fails, the list in memory stays. 恢复到这一版 is one tap |
 | Nothing else helps | `SITE_CONFIG=deployment`: no table of the back office is read, keys included |
 | The operator locked out | Login needs none of this; recovery mail falls back to the deployment's key, as now |
 | One relay carries everything | The stand-in is proposed from another vendor (the small-judgement model's only from further channels to itself); one at the same vendor says 同一家：那家坏了会一起停 |
 | A setting that names what is gone | A job's pin to a missing model gives way to the deployment's choice; `LOOK.model` missing from `SITE_MODELS` is a log line, no longer a refusal to start |
 | Own machine on a private address | Refused, as for people: give it a public https address |
 
-**Running cost:** a trial costs under a cent; one small write every 30 s; no new vendor. **The riskiest point:** a trial proves that a model answers, not that it is *good*, and replacing reaches every Agent at once. Hence 先只给我自己试 (offered only to the operator's linked account) beside 给大家用, 撤回, and one switch at a time.
+**Running cost:** a trial costs under a cent; one small write every 30 s; no new vendor. **The riskiest point:** a trial proves that a model answers, not that it is *good*, and replacing reaches every Agent at once. Hence 先只给我自己试 (offered only to the operator's linked account) beside 给大家用, 恢复到这一版, and one switch at a time.
 
 ## 8. Slices
 
 | | What ships | Migr. | Lines: code + tests |
 |---|---|---|---|
-| 1 | 供应商 and the models half of 模型与功能: connect, try, offer, change a key, 撤回, "only me"; the pickers for memory and looks, pinned; the split of §6, catalogue prices | 153 | 2 600 + 2 000 |
+| 1 | 供应商 and the models half of 模型与功能: connect, try, offer, change a key, 恢复到这一版, "only me"; the pickers for memory and looks, pinned; the split of §6, catalogue prices | 153 | 2 600 + 2 000 |
 | 2 | Free by the operator alone: price of zero (free vendors only), estimate and site cost, terms, the live notice | 154 | 1 200 + 1 100 |
 | 3 | Jobs, stand-ins, replacing everywhere (learned facts and ratios keyed by route first), health and spend from what is recorded | – | 1 900 + 1 600 |
 | 4 | Search, both picture engines, judgements, mail and push as connections, switched live; 外部服务 goes | – | 1 400 + 1 300 |
@@ -117,6 +135,6 @@ Slice 1 alone ends the JSON, and already names the vendor in the people's model 
 
 ## 9. Dropped
 
-Priorities, weights, several keys per vendor, more than one stand-in (one is enough to keep talking) · a cap for the whole site (it would stop people who still have points; a mail instead) · typed rate limits, timeouts, temperatures, output limits · a typed discount or price factor, a per-model price exception, 不花点数 on a vendor that charges (After review, 1–2) · keeping the previous key · a `site_traffic` table · following the catalogue's prices automatically · a draft-and-publish step (the trial and 撤回 do its work) · price history (the versions have it) · a page per service · drafting a persona as a job · editing people's own choice of model.
+Priorities, weights, several keys per vendor, more than one stand-in (one is enough to keep talking) · a cap for the whole site (it would stop people who still have points; a mail instead) · typed rate limits, timeouts, temperatures, output limits · a typed discount or price factor, a per-model price exception, 不花点数 on a vendor that charges (After review, 1–2) · keeping the previous key · a `site_traffic` table · following the catalogue's prices automatically · a draft-and-publish step (the trial and 恢复到这一版 do its work) · price history (the versions have it) · a page per service · drafting a persona as a job · editing people's own choice of model.
 
 **Three decisions the owner should know:** (1) a vendor that trains on chats or forbids serving others cannot be given to people; (2) replacing a model moves every Agent on it and never raises what its owner pays (a model at price zero: only by another that costs nothing); (3) password and code once per 15 minutes on these pages, and once more, bound to the change, whenever people's words would go to somebody new.

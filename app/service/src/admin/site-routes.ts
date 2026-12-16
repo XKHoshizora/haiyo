@@ -4,6 +4,9 @@ import { z } from "zod";
 import type { SiteModel } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { inSearchBudget } from "../messages/search.ts";
+import { catalogSchedule } from "../providers/catalog-refresh.ts";
+import { keyMaySend } from "../providers/interfaces.ts";
+import { catalogue } from "../providers/catalogue.ts";
 import { modelHints } from "../providers/hints.ts";
 import { deploymentOf, publishSite, readConnections, type LiveVersion } from "../site-config.ts";
 import { siteModelSlot } from "../site-keys.ts";
@@ -51,6 +54,9 @@ function listed(name: string): { name: string; label: string; vision: boolean; r
   };
 }
 
+/** How many versions the page lists (version 0 besides). */
+const VERSIONS_SHOWN = 20;
+
 /** A key typed: printable ASCII without spaces, 8 to 1000 characters (as people's and 外部服务's). */
 const key = z.string().trim().regex(/^[\x21-\x7e]{8,1000}$/);
 
@@ -74,7 +80,13 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     const read = await inSearchBudget(db, config.searchStatementTimeoutMs, async (t) => ({
       connections: await readConnections(t),
       agents: await agentsOn(t),
-      versions: (await t.query<{ n: number }>("select count(*)::int as n from site_versions")).rows[0]!.n,
+      // The last versions (newest first), each with the command that wrote it: what 恢复到这一版 offers.
+      versions: (
+        await t.query<{ id: string; at: Date; command: string | null }>(
+          "select v.id::text as id, v.created_at as at, a.command from site_versions v left join admin_audit a on a.id = v.audit_id order by v.id desc limit $1",
+          [VERSIONS_SHOWN],
+        )
+      ).rows,
       linked: (await t.query("select 1 from operators where id = $1 and link_confirmed_at is not null", [s.operatorId])).rowCount === 1,
       proofUntil: await pageProofUntil(t, s.sessionId),
     }));
@@ -114,6 +126,9 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         name: c.name,
         host: new URL(c.baseUrl).host,
         moved: c.variable !== null,
+        revision: c.revision,
+        // Its address is on no origin its key was entered for: the key is asked for again (its models give way meanwhile).
+        keyNeeded: !keyMaySend(c.baseUrl, c.keyOrigins),
         keyLast4: state.last4,
         keySource: state.source,
         models: list.filter((m) => connectionAt(m)?.id === c.id).map((m) => m.id),
@@ -125,18 +140,22 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       const state = keys.siteKeyState(`chat_models:${r.variable}`);
       return { token: routeToken(r), host: new URL(r.baseUrl).host, protocol: r.protocol, models: r.models, keyLast4: state.last4, keySource: state.source };
     });
-    const job = (id: string | undefined, now: SiteModel | null) => ({ id: now?.id ?? null, pinned: id !== undefined });
+    const job = (id: string | null | undefined, now: SiteModel | null) => ({ id: now?.id ?? null, pinned: id !== undefined });
+    const schedule = catalogSchedule();
     void reply.header("cache-control", "no-store");
     return {
       version: live?.id ?? null,
-      canUndo: read.versions >= 2,
+      // Version 0 is 部署时的设置: always there to go back to.
+      versions: [...read.versions.map((v) => ({ id: v.id, at: v.at.toISOString(), command: v.command })), { id: "0", at: null, command: null }],
+      // Whether the catalogue knows official prices yet, and when it is read again (a price not known now may be known then).
+      prices: { known: catalogue().models.some((m) => m.cost !== undefined), nextAt: schedule.nextAt?.toISOString() ?? null },
       proofUntil: read.proofUntil,
       linked: read.linked,
       models,
       jobs: { memory: job(config.siteJobs?.memory, memoryModel(config)), look: job(config.siteJobs?.look, lookWriterModel(config)) },
       connections,
       routes,
-      vendors: [...siteVendors().map((v) => ({ id: v.id, name: v.name, sub: v.sub, host: new URL(v.bases[0]!).host })), { id: OTHER_VENDOR, name: "其他地址", sub: "中转或自己的机器", host: null }],
+      vendors: [...siteVendors().map((v) => ({ id: v.id, vendor: v.vendor, name: v.name, sub: v.sub, host: new URL(v.base).host })), { id: OTHER_VENDOR, vendor: OTHER_VENDOR, name: "其他地址", sub: "中转或自己的机器", host: null }],
     };
   });
 

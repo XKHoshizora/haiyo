@@ -74,6 +74,11 @@ export interface SiteModel {
   baseUrl: string;
   apiKeyEnv?: string;
   keySlot?: string;
+  /**
+   * A model of a connection of the back office (src/site-config.ts): the origins its key was entered for (`site_connections.key_origins`),
+   * the only ones its calls may send it to. Absent: a deployment's model, whose key goes to its address's origin.
+   */
+  keyOrigins?: readonly string[];
   model: string;
   /** Micro-points per token. */
   inputMicroPerToken: number;
@@ -110,12 +115,13 @@ export interface SiteModel {
 
 /**
  * The models the site's own jobs use, as the back office pinned them (src/site-config.ts): memory and tidying a long chat (`memory`),
- * describing a look (`look`) — each a site model's id. Absent (no publication yet), or a job not named: the deployment's starting value
- * (`MEMORY.model`, `LOOK.model`, else the cheapest free one).
+ * describing a look (`look`) — each a site model's id, always one offered to everybody (never one only the operator may choose), or
+ * null: the job has no model (it was pinned while the deployment gave it none). Absent (no publication yet): the deployment's starting
+ * value (`MEMORY.model`, `LOOK.model`, else the cheapest free one offered to everybody).
  */
 export interface SiteJobs {
-  memory?: string;
-  look?: string;
+  memory?: string | null;
+  look?: string | null;
 }
 
 /**

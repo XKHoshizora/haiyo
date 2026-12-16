@@ -38,15 +38,19 @@ const POLL_MS = 60_000;
 
 /**
  * The site model that writes descriptions: the one the back office pinned for this job (`siteJobs.look`, src/site-config.ts: pinned at its
- * first publication to what was used then, and changed only there), else `LOOK.model` — the deployment's starting value; one that is no
- * site model with `vision: true` writes nothing (app.ts says so once at start; it no longer stops the start) —, else the free-tier site
- * model that sees images and costs least per token (input plus output price; the lowest id among equals), else null.
+ * first publication to what was used then, and changed only there; null: none), else `LOOK.model` — the deployment's starting value; one
+ * that is no site model with `vision: true` writes nothing (app.ts says so once at start; it no longer stops the start) —, else the
+ * free-tier site model that sees images and costs least per token (input plus output price; the lowest id among equals), else null. Only
+ * ever a model offered to everybody (never one only the operator may choose, `onlyFor`).
  */
 export function lookWriterModel(config: Pick<Config, "siteModels" | "look" | "siteJobs">): SiteModel | null {
-  const named = config.siteJobs?.look ?? config.look.model;
-  if (named !== null) return config.siteModels.find((m) => m.id === named && m.vision) ?? null;
+  const pinned = config.siteJobs?.look;
+  if (pinned === null) return null;
+  const open = config.siteModels.filter((m) => m.onlyFor === undefined);
+  const named = pinned ?? config.look.model;
+  if (named !== null) return open.find((m) => m.id === named && m.vision) ?? null;
   let cheapest: SiteModel | null = null;
-  for (const m of config.siteModels) {
+  for (const m of open) {
     if (m.tier !== "free" || !m.vision) continue;
     const price = m.inputMicroPerToken + m.outputMicroPerToken;
     const best = cheapest === null ? Infinity : cheapest.inputMicroPerToken + cheapest.outputMicroPerToken;

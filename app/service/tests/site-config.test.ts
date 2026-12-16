@@ -35,6 +35,7 @@ const CONNECTION: SiteConnection = {
   slot: "connection:0b5f3c1e-7a2d-4c1f-9e3b-5d6a7b8c9d0e",
   variable: null,
   listing: ["glm-5.3-flash"],
+  revision: 1,
   createdAt: new Date(0),
 };
 const ROUTE = { connection: CONNECTION.id, model: "glm-5.3-flash", contextTokens: 128000, maxOutputTokens: 8192, vision: false, pdf: false, reasoning: ["none" as const, "low" as const], thinkingSwitch: true, tools: true, official: { input: 0.15, output: 0.5 } };
@@ -61,7 +62,9 @@ describe("the builder: the deployment's list, the live version and the connectio
       id: "api.z.ai/glm-5.3-flash", label: "GLM-5.3-Flash", tier: "free", protocol: "openai_chat", baseUrl: CONNECTION.baseUrl, keySlot: CONNECTION.slot, model: "glm-5.3-flash",
       inputMicroPerToken: 150, outputMicroPerToken: 500, maxOutputTokens: 8192, contextTokens: 128000, vision: false, pdf: false, reasoning: ["none", "low"], thinkingSwitch: true, tools: true, onlyFor: [me],
     });
-    expect(built.jobs).toEqual({ memory: "api.z.ai/glm-5.3-flash", look: "d/free" });
+    // (A job never names a model only the operator may choose: memory's gives way.)
+    expect(built.jobs).toEqual({ look: "d/free" });
+    expect(built.dropped.jobs).toEqual(["memory"]);
     // Whom it is offered to: everybody, nobody new, only one person.
     expect([onShelf(built.models[0]!), onShelf(built.models[1]!), onShelf(built.models[2]!)]).toEqual([true, false, false]);
     expect([offeredTo(built.models[2]!, me), offeredTo(built.models[2]!, randomUUID()), offeredTo(built.models[1]!, me)]).toEqual([true, false, false]);
@@ -155,21 +158,47 @@ describe("the running list", () => {
     expect(await listed(other)).toEqual({ on: ["d/free"], off: ["d/paid", ADDED.id] });
   });
 
-  it("the jobs: pinned at the first publication to what they use now; then the pin wins over the cheapest, and a pin naming what is gone gives way to the deployment's choice", async () => {
+  it("the jobs: EVERY one pinned at the first publication to what it uses now (none: null); then the pin wins over the cheapest, and a pin naming what is gone gives way to the deployment's choice", async () => {
     const config = app.deps.config;
     expect(memoryModel(config)?.id).toBe("d/free");
-    expect(pinnedJobs({}, config)).toEqual({ memory: "d/free" });
+    // (Looks use none: LOOK names no seeing site model.)
+    expect(pinnedJobs({}, config)).toEqual({ memory: "d/free", look: null });
     await connect();
-    // A cheaper free model offered: with the memory job pinned, notes do not go there by themselves.
-    await publishBody({ models: [{ ...ADDED, inputMicroPerToken: 1, outputMicroPerToken: 1 }], jobs: pinnedJobs({}, config) });
-    expect(config.siteJobs).toEqual({ memory: "d/free" });
+    // A cheaper free model offered, and one that sees: with the jobs pinned, notes and looks do not go there by themselves.
+    await publishBody({ models: [{ ...ADDED, inputMicroPerToken: 1, outputMicroPerToken: 1, route: { ...ROUTE, vision: true } }], jobs: pinnedJobs({}, config) });
+    expect(config.siteJobs).toEqual({ memory: "d/free", look: null });
     expect(memoryModel(config)?.id).toBe("d/free");
+    expect(lookWriterModel(config)).toBeNull();
     await publishBody({ models: [ADDED], jobs: { memory: ADDED.id, look: "d/paid" } });
     expect(memoryModel(config)?.id).toBe(ADDED.id);
     expect(lookWriterModel(config)?.id).toBe("d/paid");
     await publishBody({ models: [], jobs: { memory: ADDED.id } });
     expect(config.siteJobs).toEqual({});
     expect(memoryModel(config)?.id).toBe("d/free");
+  });
+
+  it("a job never resolves to a model only the operator may choose: not by its pin, not by MEMORY.model, not as the cheapest", async () => {
+    const config = app.deps.config;
+    const me = (await signUp(app, "scjobme")).id;
+    await connect();
+    // The cheapest free model, offered to the operator alone, and named by a pin: neither the pin nor the cheapest takes it.
+    await publishBody({ models: [{ ...ADDED, inputMicroPerToken: 1, outputMicroPerToken: 1, audience: "me", me }], jobs: { memory: ADDED.id } });
+    expect(config.siteJobs).toEqual({});
+    expect(memoryModel(config)?.id).toBe("d/free");
+    expect(memoryModel({ ...config, memory: { ...config.memory, model: ADDED.id } })?.id).toBe("d/free");
+  });
+
+  it("versions sort as numbers: the tenth and later are live in their turn", async () => {
+    for (let n = 1; n <= 11; n += 1) await db.query("insert into site_versions (body, audit_id) values ($1::jsonb, 1)", [JSON.stringify({ models: [{ id: "d/free", label: `第 ${n} 版` }], jobs: {} })]);
+    const live = await readLive(db);
+    expect(live?.body.models[0]?.label).toBe("第 11 版");
+    expect(Number(live?.id)).toBeGreaterThanOrEqual(11);
+  });
+
+  it("a connection's key goes only to the origins it was entered for: one whose address is on another is as gone (its models give way)", async () => {
+    await connect({ ...CONNECTION, keyOrigins: ["https://elsewhere.example"] });
+    await publishBody({ models: [ADDED], jobs: {} });
+    expect(app.deps.config.siteModels.map((m) => m.id)).toEqual(["d/free", "d/paid"]);
   });
 
   it("153: applied last; its Down drops both tables and the connections' keys (a moved-in route's stays), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {

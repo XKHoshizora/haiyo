@@ -428,7 +428,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, canUndo, proofUntil, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, prices, proofUntil, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
 | `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro}], expiresAt}}` or `{ok: false, error}`; never the key |
 | `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
@@ -662,47 +662,58 @@ at each send and holds one numbered credential at a time (Push notifications).
 模型与功能 and 供应商 (`docs/design/2026-12-16-admin-models-and-services.md`, slice 1, with its "After review"; `src/site-config.ts`):
 the list of models the site uses is the deployment's `SITE_MODELS`, then what the back office says of them and the models it
 added from vendors it connected — read from the LAST row of `site_versions` (append-only, migration 153: `{models: [{id, …entry}],
-jobs: {memory?, look?}}`) and `site_connections`. An entry of a deployment's model may change its `label`, `tier`, its two prices
+jobs: {memory?, look?}}`, a job's model an id or null) and `site_connections`. An entry of a deployment's model may change its `label`, `tier`, its two prices
 (only as 站点模型 left them: version 1, copied from `site_settings` `site_model_overrides` by 153) and whom it is offered to
 (`audience`: everybody, `me` — the operator's own account alone —, or `no_new`); an entry with a `route` is a model of a
 connection (its connection and upstream name, with the window, output limit, abilities and prices copied when it was saved).
-Each entry is checked alone (one that cannot be read, or whose connection is gone, gives way to the deployment's model); the
-jobs name the models memory and look descriptions use — pinned at the first publication to what they used, else `MEMORY.model`
-/ `LOOK.model`, which are only the deployment's starting value (a `LOOK.model` that is no site model with vision is one log
-line, never a refusal to start). With both tables empty the list is exactly the deployment's (tests/site-config-golden.test.ts).
+Each entry is checked alone (one that cannot be read, or whose connection is gone — or whose address is on no origin its key was
+entered for, `key_origins` — gives way to the deployment's model); the jobs name the models memory and look descriptions use, ALWAYS
+models offered to everybody (never one only the operator may choose) — every job pinned at the first publication to what it used,
+null when it used none; before that `MEMORY.model` / `LOOK.model`, which are only the deployment's starting value (a `LOOK.model`
+that is no site model with vision is one log line, never a refusal to start). With both tables empty the list is exactly the deployment's (tests/site-config-golden.test.ts).
 A model offered to no new people, or only to someone else, is left out of that person's `GET /api/models` (listed in
 `offShelfModels`) and refused as a NEW choice; an Agent already on it goes on. A connection's key is a row of `site_secrets` under
-`connection:<id>` (no variable answers for it); a moved-in route keeps its slot `chat_models:<variable>`. Every site model's call
-carries its address's origin as `keyOrigins`.
+`connection:<id>` (no variable answers for it); a moved-in route keeps its slot `chat_models:<variable>`, and 搬进后台 copies its
+key into the table, which answers for that slot even once the deployment no longer names it. Every site model's call carries its
+address's origin as `keyOrigins`.
 - `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
   site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
   no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 2000 tokens in, 500 out), agents, usable,
-  deployed}`; `jobs` `{memory, look}`, each `{id, pinned}`; `connections` `[{id, vendor, name, host, moved, keyLast4, keySource,
-  models, listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved in, each
-  `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
-  app/shared/official-endpoints.json and `other` (其他地址); `version` (a command's `expected`), `canUndo`, `proofUntil` (until
-  when password and code are not asked again on these pages), `linked` (the operator's own account is linked: 先只给我自己试).
+  deployed}`; `jobs` `{memory, look}`, each `{id, pinned}`; `connections` `[{id, vendor, name, host, moved, revision, keyNeeded (its
+  address is on no origin its key was entered for: the key is asked for again), keyLast4, keySource, models, listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved
+  in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
+  app/shared/official-endpoints.json — one per vendor and host, so a vendor with regions is one tile per region — and `other`
+  (其他地址), each `{id, vendor, name, sub, host}`; `version` (a command's `expected`); `versions`: the last 20, newest first, each
+  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
+  and when it is read again: once in the first minute after start, then about hourly); `proofUntil` (until when password and code
+  are not asked again on these pages); `linked` (the operator's own account is linked: 先只给我自己试).
 - Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
   model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
   key's known prefix first (`sk-ant-`, `sk-or-`, `AIza`, `xai-`, `gsk_`: another vendor's key is refused, `key_of_other_vendor`,
-  其他地址 included), each official address in turn until one takes the key (international regions first), the list read;
+  其他地址 included; a moved-in route's vendor is its host's), the tile's one official address — never another region's — the list
+  read;
   `{vendor: "other", key, address}`: the address checked as people's are and its interface found by detection. `{connection,
   key?}`: a connection as it is, or a new key read at its own address and one of its models on the list asked a sentence. `{siteModel}`: a
   site model as it would be called now. A model is tried with one sentence and one tool it must call, and one picture when it
   is said to see. `error`: `key_of_other_vendor` (`vendor`), `address_refused`, `key_refused`, `unreachable`, `nothing_answers`,
-  `model_refused`, `no_key`, `trial_gone`.
+  `model_refused`, `no_key`, `trial_gone`, `key_needed_again` (a connection's stored key is not sent to an address on no origin
+  it was entered for: the key is entered again). Sight counts only when the model named the picture's colour.
 - Commands, the owner's, each under one lock and holding the live version as the page saw it (`expected`; another written since:
   409 `site_changed`), each taking password and code once per 15 minutes (`proofWindow`: the session's last factor proof,
   `PAGE_PROOF_SECONDS`) unless it makes somebody a NEW recipient of people's words — a host no model offered to people, nor a
   job, was called at — which needs a proof made for exactly it (403 `proof_bound_required`, `to`: whom) and mails every owner:
   `connection.save {trialId, expected, models: [{model, tier, audience: all | me}]}` (`site.secrets`; a vendor connected — its
   key stored under `connection:<id>` — or more models of one; each model tried in that trial and with a known official price:
-  points = that price × `PRICE_SHARE`, rounded up), `connection.key {connection, trialId}` (a new key, tried; a moved-in route's
-  written to every slot that still reads the old one), `connection.moveIn {route, expected}` (搬进后台), `connection.retire
+  points = that price × `PRICE_SHARE`, rounded up), `connection.key {connection, trialId, expected}` (a new key, tried, bound to
+  the connection's address; `expected` the connection's `revision` as the page saw it, else 409 `site_changed`; a moved-in route's
+  written to every slot that still reads the old one), `connection.moveIn {route, expected}` (搬进后台: its key copied into the
+  table), `connection.retire
   {connection, expected}` (none of its models on the list: its key deleted), `site.publish {expected, models?: [{id, audience?,
   tier?, label?}], jobs?: {memory?, look?}, trialId?}` (`site.models`; a job changes model only once that model answered — for
-  looks, described a picture — in the trial named), `site.undo {expected}` (the version before the live one written again; a
-  model Agents use that it lacks stays, offered to no new people). Receipts hold ids and counts; audit rows a connection's
+  looks, described a picture — in the trial named; a job's model is never one offered to the operator alone, 400
+  `job_model_refused` / `job_model_private`; nor is a model somebody else's Agent or memory choice is on, 409 `model_used_by_others`), `site.restore {expected, version}` (恢复到这一版: that version — `"0"`, 部署时的设置 —
+  written again as the newest, its models and jobs together; a model an Agent or an owner's memory choice is on that it lacks
+  stays, offered to no new people; so does one the version offers to the operator alone while somebody else is on it). Receipts hold ids and counts; audit rows a connection's
   `connection:<id>` and a count.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
@@ -4148,14 +4159,15 @@ Stopping a call (its abort signal) ends it at once and closes the upstream conne
 
 *Session: required.* What a client's model picker reads: the models the site offers and the defaults a provider model
 gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision", "pdf", "reasoning": [levels],
-"contextTokens", "tools": boolean, "othersCeiling": {"<level>": string}, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?}], "othersOwnKeyPoints": string, "providerDefaults": {"contextTokens", "maxOutputTokens"}, "proactiveAvailable": boolean, "webSearchAvailable"?: true,
+"contextTokens", "tools": boolean, "vendor"?: string, "othersCeiling": {"<level>": string}, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?}], "othersOwnKeyPoints": string, "providerDefaults": {"contextTokens", "maxOutputTokens"}, "proactiveAvailable": boolean, "webSearchAvailable"?: true,
 "webSearchPoints"?: string, "memoryCatchUp": {"days", "lines"}}`.
 
 - `siteModels`: `SITE_MODELS` in configuration order (`[]` when none is configured), as 站点模型 changed them, without the
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  the operator said false); `vendor` who people's words are sent to on it (an official vendor's name, by its address's host;
+  absent for any other address, which is never shown). `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a

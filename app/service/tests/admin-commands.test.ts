@@ -60,11 +60,11 @@ describe("the registry: one entry per named command", () => {
     "secret.test": { slot: "image" },
     // (供应商 and 模型与功能: tests/admin-site.test.ts.)
     "connection.save": { trialId: randomUUID(), expected: null, models: [{ model: "m-1", tier: "free", audience: "all" }] },
-    "connection.key": { connection: randomUUID(), trialId: randomUUID() },
+    "connection.key": { connection: randomUUID(), trialId: randomUUID(), expected: 1 },
     "connection.moveIn": { route: "0123456789abcdef", expected: "1" },
     "connection.retire": { connection: randomUUID(), expected: null },
     "site.publish": { expected: null, models: [{ id: "vendor/model", audience: "no_new" }] },
-    "site.undo": { expected: "2" },
+    "site.restore": { expected: "2", version: "0" },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
     expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
@@ -82,7 +82,7 @@ describe("the registry: one entry per named command", () => {
     expect(COMMANDS["invite.revoke"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
     // The site's vendors and models: the owner's, password and code once per 15 minutes on those pages (`proofWindow`).
     for (const name of ["connection.save", "connection.key", "connection.moveIn", "connection.retire"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.secrets", danger: "site-key", proofWindow: true });
-    for (const name of ["site.publish", "site.undo"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.models", danger: "money", proofWindow: true });
+    for (const name of ["site.publish", "site.restore"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.models", danger: "money", proofWindow: true });
     // Money (§2d): one permission per consequence, each needing a factor proof.
     expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
     expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });

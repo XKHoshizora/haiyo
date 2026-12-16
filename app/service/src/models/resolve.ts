@@ -57,18 +57,21 @@ export interface Resolved {
  * key; null when it cannot be. The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
  */
 function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string): { site: SiteModel; apiKey: string } | null {
-  const site = config.siteModels.find((m) => m.id === id);
+  const found = config.siteModels.find((m) => m.id === id);
+  // A key is never sent to an address on no origin it was entered for: such a model cannot be called (until its key is entered again).
+  const site = found && keyMaySend(found.baseUrl, siteKeyOrigins(found)) ? found : undefined;
   // (Its key's use: the slot of ITS connection or variable — models that name one variable share the slot, and so the key.)
   const apiKey = site ? siteKey(config, siteModelSlot(site)) : null;
   return site && apiKey !== null ? { site, apiKey } : null;
 }
 
 /**
- * The origins a site model's key may go to: its address's (docs/design/2026-12-16-admin-models-and-services.md, After review — site calls
- * carry `keyOrigins` as people's do): every request of the call is held to it on its final url, so the operator's key never leaves for
- * another host whatever an SDK or a wrapper does to the request.
+ * The origins a site model's key may go to (docs/design/2026-12-16-admin-models-and-services.md, After review — site calls carry
+ * `keyOrigins` as people's do): a connection's model, those its key was entered for (stored with it); a deployment's, its address's.
+ * Every request of the call is held to them on its final url, so the operator's key never leaves for another host whatever an SDK or a
+ * wrapper does to the request.
  */
-export const siteKeyOrigins = (site: Pick<SiteModel, "baseUrl">): string[] => [new URL(site.baseUrl).origin];
+export const siteKeyOrigins = (site: Pick<SiteModel, "baseUrl" | "keyOrigins">): string[] => (site.keyOrigins !== undefined ? [...site.keyOrigins] : [new URL(site.baseUrl).origin]);
 
 /** The model `name` on a provider's list, or undefined: the one statement of a provider model's being there (as above). */
 const listedOn = <M extends { name: string }>(models: readonly M[], name: string): M | undefined => models.find((m) => m.name === name);

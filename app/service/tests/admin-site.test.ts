@@ -7,7 +7,9 @@ import { resolveModel } from "../src/models/resolve.ts";
 import catalogFile from "../src/providers/model-catalog.json" with { type: "json" };
 import providerFile from "../src/providers/provider-catalog.json" with { type: "json" };
 import { replaceCatalogue } from "../src/providers/catalogue.ts";
+import type { SiteModel } from "../src/config.ts";
 import { publishSite, readLive } from "../src/site-config.ts";
+import { createSiteKeys } from "../src/site-keys.ts";
 import { clearTrials } from "../src/site-trials.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
@@ -35,6 +37,11 @@ let stub: ProtocolStub;
 const configured: { siteModels: Array<Record<string, unknown>> } = { siteModels: [] };
 const env = { ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000", SHARED_DEPLOY_KEY: SHARED, JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/ask", apiKeyEnv: "SHARED_DEPLOY_KEY" }] }) };
 
+/** A Chat Completions stream that says `text`. */
+const sentence = (text: string): string =>
+  [{ role: "assistant", content: "" }, { content: text }].map((delta) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`).join("") +
+  `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } })}\n\ndata: [DONE]\n\n`;
+
 /** A key from a request's headers. */
 const keyOf = (req: StubRequest): string => String(req.headers.authorization ?? "").replace(/^Bearer /, "");
 /** The stand-in vendor: its list, the detection's plain answer, a sentence, a call of the tool `ok` when tools are offered; a refused key. */
@@ -49,7 +56,8 @@ function vendor(req: StubRequest, res: http.ServerResponse): void {
     if (req.body?.stream !== true) return json(200, { choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }] });
     res.writeHead(200, { "content-type": "text/event-stream" });
     const tools = Array.isArray(req.body.tools) && req.body.tools.length > 0;
-    res.end(tools ? cannedStream("openai_chat", "tool", { toolArgs: ["{}"] }).replaceAll('"search_messages"', '"ok"') : cannedStream("openai_chat", "text"));
+    const picture = JSON.stringify(req.body.messages ?? []).includes("image_url");
+    res.end(tools ? cannedStream("openai_chat", "tool", { toolArgs: ["{}"] }).replaceAll('"search_messages"', '"ok"') : picture ? sentence("红色") : cannedStream("openai_chat", "text"));
     return;
   }
   json(404, { error: "no such endpoint" });
@@ -208,14 +216,14 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
   it("下架 (no new people) hides a model from new choices; a stale page is told 别人刚改过; nothing changed is said; past 15 minutes password and code are asked once, then not again", async () => {
     const owner = await enrolledOwner(app, db);
     const page = await site(owner.b);
-    expect(page).toMatchObject({ version: null, canUndo: false, linked: false, jobs: { memory: { id: "deploy/chat", pinned: false } } });
+    expect(page).toMatchObject({ version: null, versions: [{ id: "0", at: null, command: null }], linked: false, jobs: { memory: { id: "deploy/chat", pinned: false } } });
     expect(Date.parse(page.proofUntil)).toBeGreaterThan(Date.now());
     expect(page.models).toEqual([expect.objectContaining({ id: "deploy/chat", from: "deployment", audience: "all", replyMicro: String(2000 * 100 + 500 * 400), usable: true })]);
     const published = await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "no_new", tier: "paid" }] });
     expect(published.status).toBe(200);
     expect(app.deps.config.siteModels[0]).toMatchObject({ offShelf: true, tier: "paid" });
-    // The first publication pins the jobs to what they used.
-    expect(app.deps.config.siteJobs).toEqual({ memory: "deploy/chat" });
+    // The first publication pins every job to what it used (looks: none — no site model sees).
+    expect(app.deps.config.siteJobs).toEqual({ memory: "deploy/chat", look: null });
     const person = await signUp(people, "sitenew");
     expect((await api(people, person, "GET", "/api/models")).json.siteModels).toEqual([]);
     expect((await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("site_changed");
@@ -229,41 +237,70 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
     expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: "deploy/chat", label: "改个名字" }] })).status).toBe(200);
   });
 
-  it("a job changes model only once that model answered in a trial (for looks: described a picture); 撤回 writes the version before, and a model Agents use stays, offered to no new people", async () => {
+  it("a job changes model only once that model answered in a trial (for looks: described a picture); 恢复到这一版 restores models and jobs together, and a model an Agent or a memory choice is on stays, offered to no new people", async () => {
     const owner = await enrolledOwner(app, db);
     const id = await connected(owner.b);
     const saved = await withProof(owner, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
     const added = saved.json.receipt.result.models[0] as string;
-    let version = (await site(owner.b)).version;
-    // (Looks had no seeing model before: the first one offered is theirs — a job with a model never moves by itself, one without gets one.)
-    expect((await site(owner.b)).jobs).toEqual({ memory: { id: "deploy/chat", pinned: true }, look: { id: added, pinned: false } });
+    const first = (await site(owner.b)).version;
+    let version = first;
+    // Every job pinned at the first publication — looks, which had no model, to none: a seeing model offered does not take them.
+    expect((await site(owner.b)).jobs).toEqual({ memory: { id: "deploy/chat", pinned: true }, look: { id: null, pinned: true } });
     expect((await command(owner.b, "site.publish", { expected: version, jobs: { memory: added } })).json.error).toBe("model_not_tried");
     const t = await trial(owner.b, { siteModel: added });
     expect((await tryIt(owner.b, t.json.trial.id, "gpt-4.1-mini")).json).toMatchObject({ ok: true, tried: { vision: true } });
     expect((await command(owner.b, "site.publish", { expected: version, jobs: { look: added, memory: added }, trialId: t.json.trial.id })).status).toBe(200);
     expect(app.deps.config.siteJobs).toEqual({ memory: added, look: added });
     expect([memoryModel(app.deps.config)?.id, lookWriterModel(app.deps.config)?.id]).toEqual([added, added]);
-    // An Agent on the added model; then 撤回 twice: the jobs back, then the model gone from the list — but it has an Agent, so it stays.
+    // An Agent on the added model, and somebody's memory choice. The page lists the versions, newest first, then 部署时的设置.
     const person = await signUp(people, "siteagent");
     await mustCreateAgent(people, person, { model: { source: "site", id: added } });
+    const chooser = await signUp(people, "sitememory");
+    await db.query("update accounts set memory_model = $2::jsonb where principal_id = $1", [chooser.id, JSON.stringify({ source: "site", id: added })]);
+    const page = await site(owner.b);
+    version = page.version;
+    expect(page.versions.map((v: { id: string; command: string | null }) => [v.id, v.command])).toEqual([
+      [version, "site.publish"],
+      [first, "connection.save"],
+      ["0", null],
+    ]);
+    // Back to the first version: its jobs with it (memory on the deployment's model again, looks on none).
+    expect((await command(owner.b, "site.restore", { expected: version, version: first })).status).toBe(200);
+    expect([memoryModel(app.deps.config)?.id, lookWriterModel(app.deps.config)]).toEqual(["deploy/chat", null]);
+    // Back to 部署时的设置: the added model is not in it, but an Agent and a memory choice are on it — it stays, for no new people.
     version = (await site(owner.b)).version;
-    expect((await site(owner.b)).canUndo).toBe(true);
-    expect((await command(owner.b, "site.undo", { expected: version })).status).toBe(200);
-    expect(memoryModel(app.deps.config)?.id).toBe("deploy/chat");
-    // (撤回 writes the one before the live one: the first version, before the model was added.)
-    await db.query("delete from site_versions where id not in (select min(id) from site_versions)");
-    await db.query("insert into site_versions (body, audit_id) values ('{\"models\":[],\"jobs\":{}}'::jsonb, 1)");
-    await db.query("insert into site_versions (body, audit_id) select body, 1 from site_versions where id = (select min(id) from site_versions)");
-    await publishSite(db, app.deps.config);
-    version = (await site(owner.b)).version;
-    const undone = await command(owner.b, "site.undo", { expected: version });
-    expect(undone.json.receipt.result.kept).toEqual([added]);
+    const restored = await command(owner.b, "site.restore", { expected: version, version: "0" });
+    expect(restored.json.receipt.result).toMatchObject({ restored: "0", kept: [added] });
     expect(app.deps.config.siteModels.find((m) => m.id === added)).toMatchObject({ offShelf: true });
+    expect(app.deps.config.siteJobs).toEqual({ memory: "deploy/chat", look: null });
+    // Restoring twice never toggles: the same version again is the same list.
+    version = (await site(owner.b)).version;
+    expect((await command(owner.b, "site.restore", { expected: version, version: "0" })).status).toBe(200);
+    expect(app.deps.config.siteModels.find((m) => m.id === added)).toMatchObject({ offShelf: true });
+  });
+
+  it("a job's model is offered to everybody: one offered to the operator alone is refused for a job, and the model of a job cannot be made the operator's alone", async () => {
+    const owner = await enrolledOwner(app, db);
+    const me = await signUp(people, "sitejobop");
+    await db.query("update operators set linked_principal_id = $2, link_confirmed_at = now() where id = $1", [owner.operatorId, me.id]);
+    const id = await connected(owner.b);
+    const saved = await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "me" }] });
+    const added = saved.json.receipt.result.models[0] as string;
+    const t = await trial(owner.b, { siteModel: added });
+    await tryIt(owner.b, t.json.trial.id, "gpt-4.1-mini");
+    expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, jobs: { memory: added }, trialId: t.json.trial.id })).json.error).toBe("job_model_refused");
+    expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: "deploy/chat", audience: "me" }] })).json.error).toBe("job_model_private");
+    // Offered to everybody, somebody's Agent on it: it can no longer be made the operator's alone (only no new people).
+    expect((await withProof(owner, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: added, audience: "all" }] })).status).toBe(200);
+    const person = await signUp(people, "sitejobother");
+    await mustCreateAgent(people, person, { model: { source: "site", id: added } });
+    expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: added, audience: "me" }] })).json.error).toBe("model_used_by_others");
+    expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: added, audience: "no_new" }] })).status).toBe(200);
   });
 });
 
 describe("a key changed, a route moved in, a connection taken back", () => {
-  it("搬进后台: nothing typed or called, the list the same; its new key, tried first, is written to every slot that read the old one (the judgement channel too) — none keeps the dead key", async () => {
+  it("搬进后台: nothing typed or called, the list the same, its key copied into the site's own store; its new key, tried first and holding the page's revision, is written to every slot that read the old one (the judgement channel too) — none keeps the dead key", async () => {
     const owner = await enrolledOwner(app, db);
     const before = structuredClone(app.deps.config.siteModels);
     const page = await site(owner.b);
@@ -277,6 +314,7 @@ describe("a key changed, a route moved in, a connection taken back", () => {
     expect(app.deps.config.siteModels).toEqual(before);
     const connection = moved.json.receipt.result.connection as string;
     expect((await site(owner.b)).routes).toEqual([]);
+    expect(app.deps.siteKeys.siteKeyState("chat_models:SHARED_DEPLOY_KEY").source).toBe("table");
     // A new key: tried at the connection's own address — its list, and one of its models asked a sentence — then written.
     expect((await trial(owner.b, { connection, key: REFUSED })).json).toEqual({ ok: false, error: "key_refused" });
     stub.reset();
@@ -288,13 +326,33 @@ describe("a key changed, a route moved in, a connection taken back", () => {
       ["/v1/chat/completions", NEW_KEY, "glm-4.7-flash"],
     ]);
     expect(t.json.ok).toBe(true);
-    const changed = await command(owner.b, "connection.key", { connection, trialId: t.json.trial.id });
-    expect(changed.json.receipt.result).toMatchObject({ connection, slots: 2 });
+    const changed = await command(owner.b, "connection.key", { connection, trialId: t.json.trial.id, expected: 1 });
+    expect(changed.json.receipt.result).toMatchObject({ connection, slots: 2, revision: 2 });
     expect(app.deps.siteKeys.siteKey("chat_models:SHARED_DEPLOY_KEY")).toBe(NEW_KEY);
     expect(app.deps.siteKeys.siteKey("judge:judge.example.test")).toBe(NEW_KEY);
     expect(JSON.stringify(changed.json)).not.toContain(NEW_KEY);
+    // A second key change from a page that saw the first revision: refused, nothing overwritten.
+    const again = await trial(owner.b, { connection, key: KEY });
+    expect((await command(owner.b, "connection.key", { connection, trialId: again.json.trial.id, expected: 1 })).json.error).toBe("site_changed");
+    expect(app.deps.siteKeys.siteKey("chat_models:SHARED_DEPLOY_KEY")).toBe(NEW_KEY);
     // Taken back while its model is on the list: refused.
     expect((await command(owner.b, "connection.retire", { connection, expected: (await site(owner.b)).version })).json.error).toBe("connection_in_use");
+  });
+
+  it("after 搬进后台 nothing reads the deployment's entry: its model and its variable removed, the moved model still answers with the key the site holds", async () => {
+    const owner = await enrolledOwner(app, db);
+    const page = await site(owner.b);
+    expect((await command(owner.b, "connection.moveIn", { route: page.routes[0].token, expected: null })).status).toBe(200);
+    // As after a restart with a deployment that names neither the model nor its variable (nor the judgement channel that shared it).
+    // (The lookup reads the app's own configuration object, which publishing changes in place: one object here too.)
+    const restarted: typeof app.deps.config & { siteKeys?: ReturnType<typeof createSiteKeys> } = { ...app.deps.config, siteModels: [] as SiteModel[], judge: null };
+    const keys = createSiteKeys({ db, config: restarted, env: {} });
+    await keys.reload();
+    restarted.siteKeys = keys;
+    await publishSite(db, restarted);
+    expect(restarted.siteModels.map((m) => m.id)).toEqual(["deploy/chat"]);
+    const person = await signUp(people, "sitemovedout");
+    expect((await resolveModel(db, restarted, { model: { source: "site", id: "deploy/chat" }, ownerId: person.id }))?.call).toMatchObject({ apiKey: SHARED, baseUrl: stub.baseUrl });
   });
 
   it("a connection none of whose models is on the list is taken back: its key deleted, nothing calls it", async () => {
@@ -302,14 +360,13 @@ describe("a key changed, a route moved in, a connection taken back", () => {
     const id = await connected(owner.b);
     const saved = await withProof(owner, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
     const connection = saved.json.receipt.result.connection as string;
-    expect((await command(owner.b, "site.undo", { expected: (await site(owner.b)).version })).json.error).toBe("nothing_to_undo");
-    // (A version before it: the model leaves the list when it is taken back, as no Agent uses it.)
-    await db.query("insert into site_versions (body, audit_id) values ('{\"models\":[],\"jobs\":{}}'::jsonb, 1)");
-    await publishSite(db, app.deps.config);
+    // Back to 部署时的设置: the model leaves the list, as nothing of people's is on it.
+    expect((await command(owner.b, "site.restore", { expected: (await site(owner.b)).version, version: "0" })).status).toBe(200);
     expect((await command(owner.b, "connection.retire", { connection, expected: (await site(owner.b)).version })).status).toBe(200);
     expect((await db.query("select 1 from site_secrets where name = $1", [`connection:${connection}`])).rowCount).toBe(0);
     expect(app.deps.siteKeys.siteKey(`connection:${connection}`)).toBeNull();
     expect((await readLive(db))!.body.models).toEqual([]);
+    expect((await site(owner.b)).versions.at(-1)).toEqual({ id: "0", at: null, command: null });
     expect((await site(owner.b)).connections).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, agentEnable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
-import { connectionKey, connectionMoveIn, connectionRetire, connectionSave, sitePublish, siteUndo } from "./commands/site.ts";
+import { connectionKey, connectionMoveIn, connectionRetire, connectionSave, sitePublish, siteRestore } from "./commands/site.ts";
 import { publishSite } from "../site-config.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
@@ -65,7 +65,7 @@ export const COMMANDS: Registry = {
   [connectionMoveIn.name]: connectionMoveIn,
   [connectionRetire.name]: connectionRetire,
   [sitePublish.name]: sitePublish,
-  [siteUndo.name]: siteUndo,
+  [siteRestore.name]: siteRestore,
 };
 
 /**

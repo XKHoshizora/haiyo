@@ -12,6 +12,13 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
 import { offeredTo } from "../site-models.ts";
+import { OTHER_VENDOR, vendorName, vendorOfHost } from "../site-vendors.ts";
+
+/** Who processes what is sent to `baseUrl`: an official vendor, by its name; nothing for another address (never the address). */
+const processedBy = (baseUrl: string): { vendor?: string } => {
+  const vendor = vendorOfHost(baseUrl);
+  return vendor === OTHER_VENDOR ? {} : { vendor: vendorName(vendor) };
+};
 import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
@@ -25,6 +32,12 @@ const siteModelView = z.object({
   reasoning: z.array(z.enum(REASONING_LEVELS)),
   contextTokens: z.number(),
   tools: z.boolean(),
+  /**
+   * Who people's words are sent to on this model (docs/design/2026-12-16-admin-models-and-services.md §5: the picker says who processes
+   * it): the vendor's name when its address is an official vendor's (src/site-vendors.ts). Absent for any other address — an address is
+   * never shown here; naming a relay's company comes with the recipients' notice.
+   */
+  vendor: z.string().optional(),
   /**
    * For each level it runs at, about the most one reply to somebody other than the Agent's owner can cost
    * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
@@ -133,6 +146,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         reasoning: m.reasoning.length === 0 ? [] : siteLevels(m),
         contextTokens: m.contextTokens,
         tools: m.tools,
+        ...processedBy(m.baseUrl),
         othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });

@@ -273,7 +273,7 @@
     <h2>4 · 出了更好的模型，把旧的换掉</h2>
     <p>点 Claude Sonnet 5.5 那一行的「换成别的」，选 GLM-5.4。再试试选一个更贵的，看看会怎么说。</p>
     <div class="pair"><div class="app" data-demo="replace"></div>
-      <div class="aside"><div><b>替你省了什么</b><p>217 个 Agent 一起换，主人什么都不用做，也不会因为你换了模型多花点数。不满意，一下撤回。</p></div><div class="count" aria-live="polite"></div></div></div>
+      <div class="aside"><div><b>替你省了什么</b><p>217 个 Agent 一起换，主人什么都不用做，也不会因为你换了模型多花点数。不满意，恢复到之前的一版。</p></div><div class="count" aria-live="polite"></div></div></div>
   </section>
 
   <section class="s">
@@ -422,7 +422,7 @@
         case "draw": this.sure("打开画图", () => { s.jobs.draw = ["GPT-Image 2.6", null, "还没有人画过"]; this.toast("画图已打开，每张约 25 点"); }); break;
         case "usual": this.sure("平时就用替补", () => { this.remember("GLM-4.7-Flash 和 Claude Haiku 5.5 对调"); s.alert = null; s.conns[1].busy = false; s.offers[0] = { ...s.offers[0], conn: "canal", id: "claude-haiku-5-5", cap: undefined, by: "glm-4.7-flash" }; this.toast("已对调。从现在起每条按 Claude Haiku 5.5 的价格算，约 0.3 点", true); }); break;
         case "fine": s.alert = null; this.toast("好。恢复以后会自己换回 GLM-4.7-Flash"); break;
-        case "undo": if (s.last) { Object.assign(s, structuredClone(s.last.was)); const w = s.last.what; s.last = null; this.toast(`已撤回：${w}`); } break;
+        case "undo": if (s.last) { Object.assign(s, structuredClone(s.last.was)); const w = s.last.what; s.last = null; this.toast(`已恢复到上一版：${w}`); } break;
         case "num": s.drawer = { k: "num", n: a }; s.v.num = ""; break;
         case "numsave": { const n = this.numOf(); if (!n.ok) { s.err = n.say; break; } const [k] = n.row; this.sure("改一个数字", () => { s.nums = { ...s.nums, [k]: n.v }; s.drawer = null; this.toast(n.row[7] ? "已保存，明天 09:00 起生效" : "已保存，从下一次开始"); }); break; }
         case "set": { const o = s.offers.find((x) => x.conn === a && x.id === c); s.drawer = { k: "set", conn: a, id: c, free: o.free, by: o.by, off: o.shelf === "off" }; break; }
@@ -496,7 +496,7 @@
         ${s.ask ? `<div class="mask" style="z-index:7"><div class="modal" role="dialog" aria-modal="true" data-enter><h4>${esc(s.ask.title)}</h4><p>${s.ask.bound ? `大家的话从现在起也会发给 ${esc(s.ask.bound)}。这一步每次都要确认是你本人。` : "确认是你本人。接下来 15 分钟，在这三页里不再问。"}</p>
           <div class="field"><label>密码<input class="inp" type="password" data-in="pw1" autocomplete="off" style="margin-top:6px"></label></div><div class="field" style="margin:0"><label>验证码<input class="inp" inputmode="numeric" data-in="pw2" autocomplete="off" style="margin-top:6px;width:160px;display:block"></label></div>
           <div class="ft"><button type="button" class="btn" data-do="close">取消</button><button type="button" class="btn p" data-do="prove">确认</button></div></div></div>` : ""}
-        ${s.toast ? `<div class="toast" role="status"><span>${esc(s.toast.text)}</span>${s.toast.undo && s.last ? `<button type="button" class="link" data-do="undo">撤回</button>` : ""}</div>` : ""}`;
+        ${s.toast ? `<div class="toast" role="status"><span>${esc(s.toast.text)}</span>${s.toast.undo && s.last ? `<button type="button" class="link" data-do="undo">恢复</button>` : ""}</div>` : ""}`;
       for (const i of el.querySelectorAll("[data-in]")) if (s.v[i.dataset.in]) i.value = s.v[i.dataset.in];
       const view = `${s.page}|${s.drawer?.k}|${s.ask ? 1 : 0}`;
       if (was?.split("|")[0] === s.page) el.querySelector(".body").scrollTop = scroll;
@@ -529,7 +529,7 @@
         return `<div class="row r-jobs"><div><b>${l}</b><small>${note}</small></div><div><span class="k">现在用：</span>${j ? j[0] : "没有打开"}</div><div><span class="k">替补：</span>${j?.[1] ?? "—"}</div>
           <div>${!j ? "" : stop ? '<span class="dot r"></span>停了，等新密钥' : held ? '<span class="dot y"></span>替补顶着' : j[2] ? `<span class="dot g"></span>${j[2]}` : `<span class="dim">跟着所选的模型</span>`}</div>
           <div class="act"><button type="button" class="btn sm" data-do="job|${k}">换</button></div></div>`; }).join("");
-      return `<div class="title"><h3>模型与功能</h3>${s.last ? `<button type="button" class="btn" data-do="undo">撤回上一次修改</button>` : ""}</div>${this.alertCard()}
+      return `<div class="title"><h3>模型与功能</h3>${s.last ? `<button type="button" class="btn" data-do="undo">恢复到上一版</button>` : ""}</div>${this.alertCard()}
         <div class="subh"><h4>大家能选的模型</h4><button type="button" class="btn p" data-do="add">添加模型</button></div>
         <div class="list"><div class="row h r-models"><div>模型</div><div>给大家</div><div>在用</div><div>最近</div><div class="act"></div></div>${rows}</div>
         <div class="subh"><h4>Haiyo 自己要用的</h4></div>

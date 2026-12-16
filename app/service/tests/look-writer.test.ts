@@ -101,6 +101,14 @@ describe("LOOK: the writer's configuration", () => {
     expect(lookWriterModel({ ...loadConfig({ ...models([blind, EYE]), LOOK: JSON.stringify({ model: "nope" }) }), siteJobs: { look: EYE.id } })?.id).toBe(EYE.id);
     expect(() => loadConfig({ ...base, LOOK: JSON.stringify({ perOwnerDay: 0 }) })).toThrow(/LOOK/);
   });
+
+  it("never a model only the operator may choose (not as the cheapest, not named, not pinned); a job pinned to none has none", () => {
+    const config = loadConfig(models([blind, paidEye, EYE, cheapEye]));
+    const mine = { ...config, siteModels: config.siteModels.map((m) => (m.id === "cheap-eye" ? { ...m, onlyFor: ["someone"] } : m)) };
+    expect(lookWriterModel(mine)?.id).toBe(EYE.id);
+    expect(lookWriterModel({ ...mine, siteJobs: { look: "cheap-eye" } })).toBeNull();
+    expect(lookWriterModel({ ...config, siteJobs: { look: null } })).toBeNull();
+  });
 });
 
 describe("the writer's text", () => {

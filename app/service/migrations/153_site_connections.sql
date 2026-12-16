@@ -1,11 +1,13 @@
 -- Up Migration
 -- 供应商 and 模型与功能 in the back office (docs/design/2026-12-16-admin-models-and-services.md, slice 1, with "After review"):
 --  - `site_connections`: one row per vendor the site buys models from, connected on the 供应商 page (or a deployment route moved in):
---    its vendor (an id of app/shared/official-endpoints.json, or `other` for 其他地址), its name, the ONE interface it is called through
+--    its vendor (an id of app/shared/official-endpoints.json — a moved-in route's by its host —, or `other` for 其他地址), its name, the
+--    ONE interface it is called through
 --    (`protocol`, `base_url`) and the origins its key may go to (`key_origins`), the SLOT its key is kept under in `site_secrets`
 --    (`connection:<id>`; a moved-in route keeps the slot it had, `chat_models:<variable>`, and `variable` names that deployment
 --    variable — two routes of the deployment that read one variable stay two connections sharing that slot, as they share that key),
---    the models its vendor listed when it was connected (`listing`: names only), and the audit row that wrote it. The key
+--    the models its vendor listed when it was connected (`listing`: names only), its `revision` (raised by each key change: what a
+--    page that saw it sends back, so a second change made meanwhile is refused), and the audit row that wrote it. The key
 --    itself is never here: one table holds every key (`site_secrets`), one lookup reads it (src/site-keys.ts). No previous key is kept
 --    and there is no price factor (After review, 2). `retired_at`: taken back, nothing of the site calls it.
 --  - `site_versions`: append-only; each row is the whole of what the back office says of the site's models and jobs, as JSON
@@ -25,6 +27,7 @@ create table site_connections (
   slot text not null check (slot ~ '^(connection:[0-9a-f-]{36}|chat_models:[A-Za-z_][A-Za-z0-9_]*)$' and length(slot) <= 64),
   variable text check (variable is null or variable ~ '^[A-Za-z_][A-Za-z0-9_]{0,63}$'),
   listing jsonb not null default '[]'::jsonb check (jsonb_typeof(listing) = 'array'),
+  revision integer not null default 1 check (revision >= 1),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   retired_at timestamptz,

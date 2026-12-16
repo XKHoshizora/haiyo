@@ -76,6 +76,8 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return `大家的话会多发给 ${v.to ?? "一家新的公司"}：这一步每次都要输入密码和验证码`;
     case "trial_gone":
       return "试过的结果已经过期（10 分钟），请再试一次";
+    case "key_needed_again":
+      return "这家供应商的地址变了，请重新填写密钥";
     case "connection_exists":
       return "这个地址已经接上了，请在「供应商」里打开它";
     case "no_linked_account":
@@ -100,8 +102,12 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "这个模型做不了这件事（描述样子要会看图）";
     case "nothing_changed":
       return "没有改动";
-    case "nothing_to_undo":
-      return "没有可以撤回的修改";
+    case "version_gone":
+      return "没有这一版，请重新打开页面";
+    case "model_used_by_others":
+      return "已经有别人的 Agent 或记忆在用这个模型，不能改成只给你自己试；可以改成「不再给新的人选」";
+    case "job_model_private":
+      return "这个模型正在给 Haiyo 自己的功能用，先给那个功能换一个模型，再改成只给你自己试";
     // Push's pair (revision 5 §2): which of the two is wrong; nothing was saved.
     case "push_pair_refused":
       return v.wrong === "key_id"

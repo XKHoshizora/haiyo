@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { PROTOCOLS, REASONING_LEVELS, type Config, type Protocol, type ReasoningLevel, type SiteJobs, type SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
+import { keyMaySend } from "./providers/interfaces.ts";
 
 /**
  * What the back office says of the site's models and its own jobs (docs/design/2026-12-16-admin-models-and-services.md §5, slice 1, with
@@ -80,6 +81,8 @@ export interface SiteConnection {
   variable: string | null;
   /** The model names its vendor listed when it was connected. */
   listing: string[];
+  /** Raised by each key change: a command that changes the key names the one its page saw. */
+  revision: number;
   createdAt: Date;
 }
 
@@ -125,7 +128,7 @@ export const entrySchema = z
   .refine((e) => e.route === undefined || (e.label !== undefined && e.tier !== undefined && e.inputMicroPerToken !== undefined && e.outputMicroPerToken !== undefined), "a route's model has its name, tier and prices")
   .refine((e) => e.route === undefined || e.route.contextTokens > e.route.maxOutputTokens, "a window larger than the output limit");
 
-const jobsSchema = z.strictObject({ memory: z.string().min(1).max(64).optional(), look: z.string().min(1).max(64).optional() });
+const jobsSchema = z.strictObject({ memory: z.string().min(1).max(64).nullable().optional(), look: z.string().min(1).max(64).nullable().optional() });
 
 /** `value` without its undefined fields (what a parse leaves for an absent optional one). */
 const defined = <T extends Record<string, unknown>>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -151,6 +154,9 @@ export function parseBody(value: unknown, log?: Log): SiteBody {
   return { models, jobs: jobs.success ? (defined(jobs.data) as SiteJobs) : {} };
 }
 
+/** Whether `c`'s key was entered for its own address's origin alone (what a model without `keyOrigins` sends its key to). */
+const isOwnOrigin = (c: SiteConnection): boolean => c.keyOrigins.length === 1 && c.keyOrigins[0] === new URL(c.baseUrl).origin;
+
 /** A route model's `SiteModel`, on its connection; never a key, only its slot. */
 function routeModel(entry: ModelEntry, route: RouteEntry, connection: SiteConnection): SiteModel {
   return {
@@ -160,6 +166,8 @@ function routeModel(entry: ModelEntry, route: RouteEntry, connection: SiteConnec
     protocol: connection.protocol,
     baseUrl: connection.baseUrl,
     ...(connection.variable !== null ? { apiKeyEnv: connection.variable } : { keySlot: connection.slot }),
+    // The origins its key was entered for — said only where they are not simply its address's, which a model without them means.
+    ...(isOwnOrigin(connection) ? {} : { keyOrigins: [...connection.keyOrigins] }),
     model: route.model,
     inputMicroPerToken: entry.inputMicroPerToken!,
     outputMicroPerToken: entry.outputMicroPerToken!,
@@ -192,7 +200,9 @@ export function buildSite(deployment: readonly SiteModel[], live: SiteBody | nul
   const dropped: Dropped = { entries: [], jobs: [] };
   if (live === null) return { models: [...deployment], jobs: null, dropped };
   const byId = new Map(live.models.map((e) => [e.id, e]));
-  const connectionOf = (id: string) => connections.find((c) => c.id === id);
+  // A connection's key goes only to the origins it was entered for (its stored `key_origins`, checked here and again on each request's
+  // final url): one whose address is on no such origin is as gone — its models give way — until its key is entered again.
+  const connectionOf = (id: string) => connections.find((c) => c.id === id && keyMaySend(c.baseUrl, c.keyOrigins));
   const models: SiteModel[] = deployment.map((d) => {
     const entry = byId.get(d.id);
     if (entry === undefined) return d;
@@ -221,13 +231,16 @@ export function buildSite(deployment: readonly SiteModel[], live: SiteBody | nul
     }
     models.push({ ...routeModel(entry, entry.route, connection), ...audienceOf(entry) });
   }
+  // A job's model is one offered to everybody (After review 4 and the ruling on it: never one only the operator may choose — the site's
+  // own jobs carry everybody's words); null is a job pinned without a model.
+  const open = (id: string) => models.find((m) => m.id === id && m.onlyFor === undefined);
   const jobs: SiteJobs = {};
   if (live.jobs.memory !== undefined) {
-    if (models.some((m) => m.id === live.jobs.memory)) jobs.memory = live.jobs.memory;
+    if (live.jobs.memory === null || open(live.jobs.memory)) jobs.memory = live.jobs.memory;
     else dropped.jobs.push("memory");
   }
   if (live.jobs.look !== undefined) {
-    if (models.some((m) => m.id === live.jobs.look && m.vision)) jobs.look = live.jobs.look;
+    if (live.jobs.look === null || open(live.jobs.look)?.vision) jobs.look = live.jobs.look;
     else dropped.jobs.push("look");
   }
   return { models, jobs, dropped };
@@ -243,6 +256,7 @@ interface ConnectionRow {
   slot: string;
   variable: string | null;
   listing: unknown;
+  revision: number;
   created_at: Date;
 }
 
@@ -256,6 +270,7 @@ const toConnection = (r: ConnectionRow): SiteConnection => ({
   slot: r.slot,
   variable: r.variable,
   listing: Array.isArray(r.listing) ? r.listing.filter((n): n is string => typeof n === "string") : [],
+  revision: r.revision,
   createdAt: r.created_at,
 });
 
@@ -266,7 +281,7 @@ const noTable = (err: unknown): boolean => (err as { code?: string }).code === "
 export async function readConnections(q: Queryable): Promise<SiteConnection[]> {
   try {
     const { rows } = await q.query<ConnectionRow>(
-      `select id, vendor, name, protocol, base_url, key_origins, slot, variable, listing, created_at
+      `select id, vendor, name, protocol, base_url, key_origins, slot, variable, listing, revision, created_at
          from site_connections where retired_at is null order by created_at, id`,
     );
     return rows.filter((r) => (PROTOCOLS as readonly string[]).includes(r.protocol)).map(toConnection);
@@ -279,7 +294,8 @@ export async function readConnections(q: Queryable): Promise<SiteConnection[]> {
 /** The live version (the last row), parsed; null while there is none, or before migration 153. */
 export async function readLive(q: Queryable, log?: Log): Promise<LiveVersion | null> {
   try {
-    const { rows } = await q.query<{ id: string; body: unknown }>("select id::text as id, body from site_versions order by id desc limit 1");
+    // (By the column, a number: `9` before `10`.)
+    const { rows } = await q.query<{ id: string; body: unknown }>("select v.id::text as id, v.body from site_versions v order by v.id desc limit 1");
     return rows[0] === undefined ? null : { id: rows[0].id, body: parseBody(rows[0].body, log) };
   } catch (err) {
     if (noTable(err)) return null;

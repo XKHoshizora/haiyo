@@ -6,6 +6,7 @@ import { memoryModel } from "./memory/call.ts";
 import { siteKeyOrigins } from "./models/resolve.ts";
 import { chatModelSlot } from "./site-key-slots.ts";
 import { deploymentOf, readConnections, readLive, type ModelEntry, type RouteEntry, type SiteBody, type SiteConnection } from "./site-config.ts";
+import { vendorOfHost } from "./site-vendors.ts";
 
 /**
  * The writes of 模型与功能 and 供应商 (docs/design/2026-12-16-admin-models-and-services.md §5, slice 1): ONE lock for every change of the
@@ -46,18 +47,20 @@ export async function insertConnection(t: Tx, c: NewConnection, auditId: string)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) returning created_at`,
     [id, c.vendor, c.name, c.protocol, c.baseUrl, c.keyOrigins, c.slot, c.variable, JSON.stringify(c.listing), auditId],
   );
-  return { id, vendor: c.vendor, name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, keyOrigins: [...c.keyOrigins], slot: c.slot, variable: c.variable, listing: [...c.listing], createdAt: rows[0]!.created_at };
+  return { id, vendor: c.vendor, name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, keyOrigins: [...c.keyOrigins], slot: c.slot, variable: c.variable, listing: [...c.listing], revision: 1, createdAt: rows[0]!.created_at };
 }
 
 /**
  * The jobs a publication writes (After review 6): those `body` names, and — while it names none for a job — what that job uses NOW in
- * `config`, the running list (`memoryModel`, `lookWriterModel`: the deployment's starting value, else the cheapest). So the first
- * publication pins them, and from then on a job never moves by itself (an offer of a cheaper free model does not take memory with it).
+ * `config`, the running list (`memoryModel`, `lookWriterModel`: the deployment's starting value, else the cheapest offered to
+ * everybody), or null when it uses none. So the first publication pins EVERY job, also one that had no model, and from then on a job
+ * never moves by itself (an offer of a cheaper free model, or a first seeing one, does not take memory or looks with it).
  */
 export function pinnedJobs(jobs: SiteJobs, config: Pick<Config, "siteModels" | "memory" | "look" | "siteJobs">): SiteJobs {
-  const memory = jobs.memory ?? memoryModel(config)?.id;
-  const look = jobs.look ?? lookWriterModel(config)?.id;
-  return { ...(memory === undefined ? {} : { memory }), ...(look === undefined ? {} : { look }) };
+  return {
+    memory: jobs.memory !== undefined ? jobs.memory : (memoryModel(config)?.id ?? null),
+    look: jobs.look !== undefined ? jobs.look : (lookWriterModel(config)?.id ?? null),
+  };
 }
 
 /** The live body, or the empty one while there is no version. */
@@ -114,7 +117,8 @@ export function movedIn(config: Pick<Config, "siteModels">, body: SiteBody, rout
   const id = randomUUID();
   const connection = {
     id,
-    vendor: "deployment",
+    // Its vendor by its host (ruling 9): what a new key's known prefix is checked against.
+    vendor: vendorOfHost(route.baseUrl),
     name: new URL(route.baseUrl).hostname,
     protocol: route.protocol,
     baseUrl: route.baseUrl,
