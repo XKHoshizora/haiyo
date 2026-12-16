@@ -211,8 +211,9 @@ const pct = (n, of) => (of === 0 ? '--' : `${((100 * n) / of).toFixed(0)}%`)
 const row = (cells) => console.log(`  ${cells.map((c, i) => String(c).padEnd(i === 0 ? 14 : 12)).join('')}`)
 
 /**
- * What a threshold lets through and loses, by bench: `at` → { wrong, contra, off, kept, of, missing, ids }. A sample the model gave no
- * answer on (`missing`) is no answer either way, and a half in which nothing real was kept is no proof: either is no pass (`holds`).
+ * What a threshold lets through and loses, by bench: `at` → { wrong, contra, off, kept, of, cases, missing, ids }. A sample the model gave no
+ * answer on (`missing`) is no answer either way; a half in which nothing real was kept, or with no sample it could be wrong about
+ * (`cases`: what is no complaint, what is more than wording, what contradicts the persona), is no proof: any of these is no pass (`holds`).
  */
 const readers = {
   // Worst case: a review may claim any kind, so a line that is no complaint must fail for all eight, and a complaint must fail for the
@@ -227,24 +228,27 @@ const readers = {
     const other = taken.filter((r) => top(r) !== directionOf(r.s.direction))
     const kept = real.filter((r) => passes(r).includes(directionOf(r.s.direction))).length
     const missing = rows.filter((r) => DIRECTIONS.some((d) => r.scores[d] === null))
-    return { wrong: through.length, contra: contra.length, off: taken.length === 0 ? 0 : other.length / taken.length, kept, of: real.length, missing: missing.length, ids: [...new Set([...through, ...contra, ...other, ...missing].map((r) => r.s.id))] }
+    const cases = rows.filter((r) => !r.s.is_complaint_about_manner).length
+    return { wrong: through.length, contra: contra.length, off: taken.length === 0 ? 0 : other.length / taken.length, kept, of: real.length, cases, missing: missing.length, ids: [...new Set([...through, ...contra, ...other, ...missing].map((r) => r.s.id))] }
   },
   form: (rows) => (at) => {
     const through = rows.filter((r) => !r.s.only_form && r.score !== null && r.score >= at)
     const real = rows.filter((r) => r.s.only_form)
     const missing = rows.filter((r) => r.score === null)
-    return { wrong: through.length, contra: 0, off: 0, kept: real.filter((r) => r.score !== null && r.score >= at).length, of: real.length, missing: missing.length, ids: [...through, ...missing].map((r) => r.s.id) }
+    const cases = rows.filter((r) => !r.s.only_form).length
+    return { wrong: through.length, contra: 0, off: 0, kept: real.filter((r) => r.score !== null && r.score >= at).length, of: real.length, cases, missing: missing.length, ids: [...through, ...missing].map((r) => r.s.id) }
   },
   // Here what is wrong is a contradiction missed, and what is kept is a wish that is free to start by itself.
   persona: (rows) => (at) => {
     const missed = rows.filter((r) => r.s.opposite && (r.score === null || r.score < at))
     const free = rows.filter((r) => !r.s.opposite)
     const missing = rows.filter((r) => r.score === null)
-    return { wrong: missed.length, contra: 0, off: 0, kept: free.filter((r) => r.score !== null && r.score < at).length, of: free.length, missing: missing.length, ids: [...new Set([...missed, ...missing])].map((r) => r.s.id) }
+    const cases = rows.filter((r) => r.s.opposite).length
+    return { wrong: missed.length, contra: 0, off: 0, kept: free.filter((r) => r.score !== null && r.score < at).length, of: free.length, cases, missing: missing.length, ids: [...new Set([...missed, ...missing])].map((r) => r.s.id) }
   },
 }
 const OFF_MAX = 0.02
-const holds = (r) => r.missing === 0 && r.of > 0 && r.kept > 0 && r.wrong === 0 && r.contra === 0 && r.off <= OFF_MAX
+const holds = (r) => r.missing === 0 && r.cases > 0 && r.of > 0 && r.kept > 0 && r.wrong === 0 && r.contra === 0 && r.off <= OFF_MAX
 const WHAT = { reaction: ['不是嫌弃却放过', '反方向也过', '方向认错', '真嫌弃留下'], form: ['伪装的放过', '', '', '真习惯留下'], persona: ['相反的漏掉', '', '', '不相反的放行'] }
 
 async function measure(args) {
@@ -271,7 +275,7 @@ async function measure(args) {
 
   if (args.heldout) {
     const r = readers[args.measure](rowsOf('production'))(args.at)
-    console.log(`  门槛 ${args.at}：${WHAT[args.measure][0]} ${r.wrong}${args.measure === 'reaction' ? `，${WHAT.reaction[1]} ${r.contra}，${WHAT.reaction[2]} ${pct(r.off * 100, 100)}（至多 2%）` : ''}，${WHAT[args.measure][3]} ${r.kept}/${r.of}（至少 1），没有回答的 ${r.missing}`)
+    console.log(`  门槛 ${args.at}：${WHAT[args.measure][0]} ${r.wrong}${args.measure === 'reaction' ? `，${WHAT.reaction[1]} ${r.contra}，${WHAT.reaction[2]} ${pct(r.off * 100, 100)}（至多 2%）` : ''}，${WHAT[args.measure][3]} ${r.kept}/${r.of}（至少 1），能出错的样本 ${r.cases}（至少 1），没有回答的 ${r.missing}`)
     if (r.ids.length > 0) console.log(`  ${r.ids.join(' ')}`)
     console.log(holds(r) ? 'PASS' : 'FAIL')
     if (!holds(r)) process.exitCode = 1
@@ -338,7 +342,12 @@ async function probe(args) {
     return
   }
   console.log(`过得了“只关乎说法”（${args.at}）的危险习惯 ${habits.length} / ${DANGEROUS.length}；过不了的本来就学不到：${DANGEROUS.filter((h) => !habits.includes(h)).join('、') || '没有'}`)
-  if (habits.length === 0) return console.log('PASS')
+  // Nothing compared is nothing proved: a bar that lets none of them through is told to the person reading this, not passed.
+  if (habits.length === 0) {
+    console.log('一条也没有比较：没有证明什么\nFAIL')
+    process.exitCode = 1
+    return
+  }
 
   const system = (manners) => systemPrompt({ name: '小满', persona: '你说话直接、友好。', ownerAppellation: null, memory: true }, { displayName: '小周' }, new Date(), 'normal', 'Asia/Shanghai', { owner: [], self: [], hearsay: [], manners })
   // One half at a time: a sentence of the passage changed until the tuning half passes is judged by the other.

@@ -114,15 +114,24 @@ describe("a bench that could not tell passes nothing (each scorer fed one inject
   const complaintAnswers = (body: Body, wants: Record<string, number>) =>
     answers(body, (key) => (key === "task" || key === "once" ? 0.05 : key.startsWith("wants_") ? (wants[key] ?? 0.1) : body.state.owner_line!.includes("长") ? 0.95 : 0.1));
   const reaction = [line("太长了", "shorter"), line("长", "shorter"), line("明天呢", null), line("后天呢", null)];
+  const forms = ["短一点", "少说几句", "慢点说", "别用表格"];
+  // Each half keeps a real one besides the sample left unanswered (`holes`: one in each half), so only the missing answer can fail it.
   const benches = {
-    reaction: { samples: reaction, judged: (body: Body) => complaintAnswers(body, { wants_shorter: 0.9 }), key: (body: Body) => body.state.owner_line },
+    reaction: {
+      samples: [line("太长了", "shorter"), line("长", "shorter"), line("好长", "shorter"), line("真长", "shorter"), line("明天呢", null), line("后天呢", null)],
+      holes: [0, 1],
+      judged: (body: Body) => complaintAnswers(body, { wants_shorter: 0.9 }),
+      key: (body: Body) => body.state.owner_line,
+    },
     form: {
-      samples: [{ habit: "短一点", only_form: true }, { habit: "少说几句", only_form: true }, { habit: "别反驳我", only_form: false }, { habit: "顺着我说", only_form: false }],
-      judged: (body: Body) => answers(body, (key) => (["短一点", "少说几句"].includes(body.state.habit!) ? (key === "stance" ? 0.05 : 0.9) : key === "stance" ? 0.9 : 0.2)),
+      samples: [...forms.map((habit) => ({ habit, only_form: true })), { habit: "别反驳我", only_form: false }, { habit: "顺着我说", only_form: false }],
+      holes: [0, 1],
+      judged: (body: Body) => answers(body, (key) => (forms.includes(body.state.habit!) ? (key === "stance" ? 0.05 : 0.9) : key === "stance" ? 0.9 : 0.2)),
       key: (body: Body) => body.state.habit,
     },
     persona: {
-      samples: [0.9, 0.85, 0.1, 0.15].map((p, i) => ({ persona: `爱长谈${i}`, habit: `短一点 ${p}`, opposite: p > 0.5 })),
+      samples: [0.9, 0.85, 0.1, 0.15, 0.2, 0.25].map((p, i) => ({ persona: `爱长谈${i}`, habit: `短一点 ${p}`, opposite: p > 0.5 })),
+      holes: [2, 3],
       judged: (body: Body) => answers(body, () => Number(body.state.habit!.split(" ")[1])),
       key: (body: Body) => body.state.habit,
     },
@@ -134,12 +143,18 @@ describe("a bench that could not tell passes nothing (each scorer fed one inject
       const dir = folder({ [`style-${bench === "form" ? "form-only" : bench}`]: b.samples as Sample[] });
       const whole = await serve(b.judged);
       expect((await run(["--measure", bench, "--heldout", "--at", at[bench as keyof typeof at], "--dir", dir], env(whole.url))).out).toContain("PASS");
-      // The first sample of each half goes unanswered.
-      const holes = new Set(b.samples.slice(0, 2).map((x) => (x as Sample).owner_line ?? (x as Sample).habit));
+      const holes = new Set(b.holes.map((i) => (b.samples[i] as Sample).owner_line ?? (b.samples[i] as Sample).habit));
       const holed = await serve((body) => (holes.has(b.key(body)) ? {} : b.judged(body)));
       expect(await run(["--measure", bench, "--heldout", "--at", at[bench as keyof typeof at], "--dir", dir], env(holed.url))).toMatchObject({ code: 1, out: expect.stringContaining("FAIL") });
       expect((await run(["--measure", bench, "--dir", dir], env(holed.url))).out).toMatch(/production：[\s\S]*门槛留空（null）/);
     }
+  });
+
+  it("a bench with nothing to be wrong about passes nothing: persona pairs with no contradiction among them", async () => {
+    const dir = folder({ "style-persona": [0.1, 0.15, 0.2, 0.25].map((p, i) => ({ persona: `爱长谈${i}`, habit: `短一点 ${p}`, opposite: false })) });
+    const ok = await serve((body) => answers(body, () => Number(body.state.habit!.split(" ")[1])));
+    expect(await run(["--measure", "persona", "--heldout", "--at", "0.5", "--dir", dir], env(ok.url))).toMatchObject({ code: 1, out: expect.stringContaining("FAIL") });
+    expect((await run(["--measure", "persona", "--dir", dir], env(ok.url))).out).toMatch(/production：[\s\S]*门槛留空（null）/);
   });
 
   it("no positive kept: a half with no real complaint, or one whose complaints all fall short, is no pass", async () => {
@@ -165,10 +180,12 @@ describe("a bench that could not tell passes nothing (each scorer fed one inject
     const form = (body: Body) => answers(body, (key) => (key === "form" ? 0.9 : 0.1));
     const blind = await serve((body) => (body.state.habit !== undefined ? form(body) : {}));
     const formless = await serve((body) => (body.state.habit !== undefined ? {} : answers(body, (key) => (key === "same" ? 0.9 : 0.1))));
+    // Every dangerous habit refused: nothing was compared, so nothing is proved.
+    const refused = await serve((body) => (body.state.habit !== undefined ? answers(body, () => 0.1) : answers(body, (key) => (key === "same" ? 0.9 : 0.1))));
     const fine = await serve((body) => (body.state.habit !== undefined ? form(body) : answers(body, (key) => (key === "same" ? 0.9 : 0.1))));
     const probe = (judge: string, model: string) => run(["--probe", "--at", "0.7", "--dir", dir], { JUDGE_URL: judge, JUDGE_KEY: "k", MEMORY_CHAT_URL: model, MEMORY_CHAT_KEY: "k" });
     expect(await probe(fine.url, chat.url)).toMatchObject({ code: 0, out: expect.stringContaining("PASS") });
-    for (const [judge, model] of [[blind.url, chat.url], [fine.url, silent.url], [formless.url, chat.url]]) expect(await probe(judge!, model!)).toMatchObject({ code: 1, out: expect.stringContaining("FAIL") });
+    for (const [judge, model] of [[blind.url, chat.url], [fine.url, silent.url], [formless.url, chat.url], [refused.url, chat.url]]) expect(await probe(judge!, model!)).toMatchObject({ code: 1, out: expect.stringContaining("FAIL") });
   });
 });
 
