@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOLS, REASONING_LEVELS, type Protocol } from "../src/config.ts";
-import { createModelGateway, MAX_REMEMBERED_UPSTREAMS, ModelError, REASONING_PARAMS, Refusals, type ModelCall, type ModelEvent } from "../src/models/gateway.ts";
+import { createModelGateway, MAX_REMEMBERED_UPSTREAMS, ModelError, OFF_TAKEN_TTL_MS, REASONING_PARAMS, Refusals, VAGUE_OFF_TTL_MS, type ModelCall, type ModelEvent } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { pick as catalogueEntry } from "./helpers/catalog.ts";
 import { takesAudio } from "../src/models/audio.ts";
@@ -633,18 +633,125 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
     }
     const off = (upstreamId: string, over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId, thinks: true, ...over });
 
-    it("is asked once more without it, and the refusal is learned from that answer alone", async () => {
+    it("is asked once more without it, and an answer then teaches nothing durable: a content filter says no more than a relay", async () => {
       const { g, learned } = gatewayLearning();
       // (The model's own id in the words is no field: a "-thinking" model's refusal still names nothing.)
-      stub.answer(vague({ error: { message: `the upstream provider rejected the request (${STUB_MODEL}-thinking)`, type: "upstream_error" } }));
-      let leftOut = 0;
-      expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking`, onEffortLeftOut: () => void leftOut++ }))))).toBe(true);
+      const model = `${STUB_MODEL}-thinking`;
+      for (const [message, type] of [[`the upstream provider rejected the request (${model})`, "upstream_error"], ["Prompt blocked by content policy", "content_policy_violation"]]) {
+        stub.reset();
+        stub.answer(vague({ error: { message, type } }));
+        let leftOut = 0;
+        expect(answered(await collect(g.stream(off("vague-1", { model, onEffortLeftOut: () => void leftOut++ }))))).toBe(true);
+        // The same conversation again is sent the value first: it proved nothing more.
+        expect(efforts()).toEqual(["none", null]);
+        expect(leftOut).toBe(1);
+      }
+      expect(learned).toEqual([]);
+    });
+
+    it("a second conversation meeting the same within the hour leaves the value out for a while, in this process only", async () => {
+      const { g, learned } = gatewayLearning();
+      stub.answer(vague());
+      const said = (text: string): Partial<ModelCall> => ({ messages: [{ role: "user", parts: [{ type: "text", text }] }] });
+      for (const text of ["一", "二", "三"]) expect(answered(await collect(g.stream(off("vague-6", said(text)))))).toBe(true);
+      expect(efforts()).toEqual(["none", null, "none", null, null]);
+      expect(learned).toEqual([]);
+      stub.reset();
+      stub.answer(vague());
+      expect(answered(await collect(gatewayLearning().g.stream(off("vague-6", said("四")))))).toBe(true);
       expect(efforts()).toEqual(["none", null]);
-      expect(learned).toEqual(["none"]);
-      expect(leftOut).toBe(1);
-      // The next call of that model leaves it out at once.
-      expect(answered(await collect(g.stream(off("vague-1", { model: `${STUB_MODEL}-thinking` }))))).toBe(true);
-      expect(efforts()).toEqual(["none", null, null]);
+    });
+
+    it("its memories expire: a model that took it is trusted six hours, two vague refusals must come within the hour, and the skip lasts an hour", () => {
+      let now = 0;
+      const r = new Refusals(() => now);
+      r.takeOff("m");
+      now = OFF_TAKEN_TTL_MS - 1;
+      expect(r.offTaken("m")).toBe(true);
+      now = OFF_TAKEN_TTL_MS;
+      expect(r.offTaken("m")).toBe(false);
+      r.strikeOff("m", "a");
+      now += VAGUE_OFF_TTL_MS;
+      r.strikeOff("m", "b");
+      expect(r.offSkipped("m")).toBe(false);
+      r.strikeOff("m", "b");
+      expect(r.offSkipped("m")).toBe(false);
+      r.strikeOff("m", "c");
+      expect(r.offSkipped("m")).toBe(true);
+      now += VAGUE_OFF_TTL_MS - 1;
+      expect(r.offSkipped("m")).toBe(true);
+      now += 1;
+      expect(r.offSkipped("m")).toBe(false);
+      // A model that took it meanwhile forgets what vague refusals left.
+      r.strikeOff("n", "a");
+      r.takeOff("n");
+      r.strikeOff("n", "b");
+      expect(r.offSkipped("n")).toBe(false);
+    });
+
+    it("a retry that only thought, or was cut off, teaches nothing, even of a refusal that named the field", async () => {
+      const { g, learned } = gatewayLearning();
+      const chunk = (delta: object, finish: string | null = null) =>
+        `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: STUB_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      const thoughts = chunk({ role: "assistant", content: null }) + chunk({ reasoning_content: "想一想" });
+      const usage = { prompt_tokens: 11, completion_tokens: 19, total_tokens: 30, completion_tokens_details: { reasoning_tokens: 12 } };
+      const thoughtOnly = `${thoughts}${chunk({}, "length")}data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: STUB_MODEL, choices: [], usage })}\n\ndata: [DONE]\n\n`;
+      for (const [body, upstreamId] of [[thoughtOnly, "ex-1"], [thoughts, "ex-2"]] as const) {
+        stub.reset();
+        stub.answer((req, res) => {
+          if (req.body.reasoning_effort === "high") return refusing(() => true, "Unsupported value: 'reasoning_effort'")(req, res);
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(body);
+        });
+        await collect(g.stream(call("openai_chat", { upstreamId, reasoning: "high" }))).catch(() => []);
+        expect(stub.requests.map((r) => r.body.reasoning_effort ?? null)).toEqual(["high", null]);
+      }
+      expect(learned).toEqual([]);
+      stub.reset();
+      expect(answered(await collect(g.stream(call("openai_chat", { upstreamId: "ex-1", reasoning: "high" }))))).toBe(true);
+      expect(stub.requests.map((r) => r.body.reasoning_effort)).toEqual(["high"]);
+    });
+
+    it("one budget of three requests over every fallback, and an answer teaches only the last request's one change", async () => {
+      const clip = { type: "audio" as const, mime: "audio/mpeg", data: Buffer.from([0, 251, 255, 1]), label: "〔录音〕", windowTokens: 10, billableTokens: 20 };
+      const tools = [{ name: "search_web", description: "lookup", parameters: { type: "object", properties: {} } }];
+      const withClip: ModelCall["messages"] = [
+        { role: "user", parts: [{ type: "text", text: "Hi" }] },
+        { role: "assistant", parts: [{ type: "tool-call", id: "0123456789abcdef012345", name: "search_web", input: {} }] },
+        { role: "tool", parts: [{ type: "tool-result", id: "0123456789abcdef012345", name: "search_web", output: { note: "seen" } }] },
+        { role: "assistant", parts: [{ type: "text", text: "Done." }] },
+        { role: "user", parts: [clip] },
+      ];
+      const native = (r: StubRequest) => r.raw.includes('"function_call"');
+      const heard = (r: StubRequest) => r.raw.includes('"input_audio"');
+      const { g, learned } = gatewayLearning();
+      let n = 0;
+      // Two vague refusals (the replay lowered, then the value left out), then a refusal of the recording: no fourth request.
+      stub.answer((req, res) => {
+        n += 1;
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify(n < 3 ? VAGUE : { error: { message: "Invalid audio data", type: "invalid_request_error" } }));
+      });
+      await expect(collect(g.stream(off("budget-1", { tools, messages: withClip })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect(stub.requests.map((r) => [native(r), r.body.reasoning?.effort ?? null, heard(r)])).toEqual([[true, "none", true], [false, "none", true], [false, null, true]]);
+      expect(learned).toEqual([]);
+
+      // A named refusal of the level, then the recording refused, then an answer: only the recording's replacement answered.
+      stub.reset();
+      n = 0;
+      stub.answer((req, res) => {
+        n += 1;
+        if (n === 1) return refusing(() => true, "This model does not support reasoning.effort")(req, res);
+        if (n === 2) return refusing(() => true, "Invalid audio data")(req, res);
+        return answerCanned(req, res);
+      });
+      const asked = (over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId: "budget-2", reasoning: "high", messages: [{ role: "user", parts: [clip] }], ...over });
+      expect(answered(await collect(g.stream(asked())))).toBe(true);
+      expect(stub.requests.map((r) => [r.body.reasoning?.effort ?? null, heard(r)])).toEqual([["high", true], [null, true], [null, false]]);
+      expect(learned).toEqual([]);
+      stub.reset();
+      expect(answered(await collect(g.stream(asked({ messages: [{ role: "user", parts: [{ type: "text", text: "Hi" }] }] }))))).toBe(true);
+      expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["high"]);
     });
 
     it("a request that fails for another reason is sent twice at most and teaches nothing", async () => {
