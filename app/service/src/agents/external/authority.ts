@@ -119,6 +119,7 @@ export type WaitingErrand = ErrandTuple;
 
 /** One row of `external_run_asks`, as the writer takes it and the evaluator reads it (its run and conversation are the run's). */
 export interface Ask {
+  typed?: boolean;
   seq: number;
   /** The revision it was shown at (a 留言 item's, an errand's); null for a message. */
   rev: number | null;
@@ -143,7 +144,7 @@ export interface AskedRun {
  * owner's lane, and either a person's message (the owner's — never a relay of the owner's own Agent, whose lane is `own` too) or the
  * owner's own errand turn.
  */
-export const ownersOwnWords = (a: Ask, ownerId: string): boolean => a.caller.id === ownerId && a.caller.lane === "own" && (a.via === "human" || a.errand !== null);
+export const ownersOwnWords = (a: Ask, ownerId: string): boolean => a.caller.id === ownerId && a.caller.lane === "own" && ((a.via === "human" && a.typed !== false) || a.errand !== null);
 
 /**
  * What the owner's act of starting an errand (`owner_errand`) covers of that errand (design §2.3's table: "the opening (and redraft); the
@@ -167,7 +168,7 @@ export function partition(run: AskedRun, s: ExternalStanding): { run: Ask[]; wai
   const now = standingKind(s);
   const out = { run: [] as Ask[], wait: [] as Ask[] };
   for (const a of run.asks) {
-    const runs = isStandingKind(a.kind)
+    const runs = a.kind === "owner_message" && a.typed === false ? false : isStandingKind(a.kind)
       ? a.kind === now
       : (a.kind !== "owner_errand" || a.errand === null || errandActCovers(a.errand)) && (s.form === "full" || ownersOwnWords(a, run.ownerId));
     (runs ? out.run : out.wait).push(a);
@@ -199,6 +200,7 @@ export async function othersErrands(q: Queryable, ownerId: string, asks: readonl
 
 /** A call as the rules read it: its identity and whose message made it. */
 export interface CallIdentity {
+  typed?: boolean;
   by: Caller;
   triggeredBy: TriggeredBy;
 }
@@ -209,7 +211,7 @@ export interface CallIdentity {
  * is never one. The writer and the table bind it to the act itself too: an `owner_message` row's sequence is a message the owner sent.
  */
 export const isOwnerMessage = (call: CallIdentity, ownerId: string): boolean =>
-  call.triggeredBy === "human" && call.by.lane === "own" && call.by.id !== null && call.by.id === ownerId;
+  call.triggeredBy === "human" && call.typed !== false && call.by.lane === "own" && call.by.id !== null && call.by.id === ownerId;
 
 /**
  * What a fresh call on an external Agent comes to (§2.3's table), decided by THE evaluator on the row it would write: the owner's own
@@ -221,7 +223,7 @@ export function decideCall(s: ExternalStanding, ownerId: string, call: CallIdent
   if (call.by.lane === "proactive") return "none";
   const kind: AskKind | null = isOwnerMessage(call, ownerId) ? "owner_message" : standingKind(s);
   if (kind === null) return "waiting";
-  const ask: Ask = { seq, rev: null, kind, authorisedBy: isStandingKind(kind) ? null : ownerId, caller: call.by, via: call.triggeredBy, errand: null };
+  const ask: Ask = { seq, rev: null, kind, authorisedBy: isStandingKind(kind) ? null : ownerId, caller: call.by, via: call.triggeredBy, ...(call.typed === false ? { typed: false } : {}), errand: null };
   return partition({ ownerId, asks: [ask] }, s).run.length === 1 ? ask : "waiting";
 }
 
@@ -239,7 +241,7 @@ export interface DeferredAsk {
 export function decideWaitedCall(s: ExternalStanding, ownerId: string, stored: DeferredAsk | undefined, call: CallIdentity, seq: number): Ask | "waiting" | "none" {
   if (call.by.lane === "proactive") return "none";
   if (stored === undefined) return "waiting";
-  const ask: Ask = { seq, rev: null, kind: stored.kind, authorisedBy: stored.authorisedBy, caller: call.by, via: call.triggeredBy, errand: null };
+  const ask: Ask = { seq, rev: null, kind: stored.kind, authorisedBy: stored.authorisedBy, caller: call.by, via: call.triggeredBy, ...(call.typed === false ? { typed: false } : {}), errand: null };
   return partition({ ownerId, asks: [ask] }, s).run.length === 1 ? ask : "waiting";
 }
 
@@ -261,9 +263,10 @@ export async function writeDeferredAsk(t: Tx, agentId: string, conversationId: s
 }
 
 /** The kinds of the calls waiting for `agentId` in `conversationId`, by seq (read before their dequeue deletes them with their calls). */
-export async function deferredAsksOf(q: Queryable, agentId: string, conversationId: string): Promise<Map<number, DeferredAsk>> {
+export async function deferredAsksOf(q: Queryable, agentId: string, conversationId: string, choices = false): Promise<Map<number, DeferredAsk>> {
   const { rows } = await q.query<{ seq: string; kind: DeferredAsk["kind"]; authorised_by: string | null }>(
-    "select message_seq::text as seq, kind, authorised_by from external_deferred_asks where agent_id = $1 and conversation_id = $2",
+    `select message_seq::text as seq, kind, authorised_by from external_deferred_asks where agent_id = $1 and conversation_id = $2${choices
+      ? " and exists(select 1 from messages m where m.conversation_id=$2 and m.seq=external_deferred_asks.message_seq and m.kind in ('text','file'))" : ""}`,
     [agentId, conversationId],
   );
   return new Map(rows.map((r) => [Number(r.seq), { kind: r.kind, authorisedBy: r.authorised_by }]));
@@ -340,7 +343,7 @@ export type WriteMode =
 const RUN_FOR_WRITE = `select p.owner_id, r.conversation_id, r.caller_id, r.lane, r.status, r.error, r.owner_retry, r.offered_at is not null as offered, r.held_back_by is not null as held,
          r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
          exists (select 1 from external_run_asks k where k.run_id = r.id) as has_asks,
-         array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any($2::bigint[]) and m.sender_id = p.owner_id) as owners_seqs,
+         array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any($2::bigint[]) and m.sender_id = p.owner_id and m.kind in ('text','file')) as owners_seqs,
          exists (select 1 from errands e where e.id = r.errand_id and e.owner_id = p.owner_id and r.agent_id in (e.initiator_id, e.target_id)) as owners_errand,
          array(select q.seq::text || ':' || coalesce(q.rev::text, '')
                  from agent_runs c join external_run_asks q on q.run_id = c.id
@@ -451,7 +454,9 @@ export async function asksOf(q: Queryable, runIds: readonly string[]): Promise<M
   const out = new Map<string, Ask[]>();
   if (runIds.length === 0) return out;
   const { rows } = await q.query<Record<string, unknown>>(
-    `select k.run_id, k.seq::text as seq, k.rev, k.kind, k.authorised_by, k.caller_id, k.lane, k.via, k.errand_id, k.errand_step, k.errand_report, k.errand_turn, k.errand_revision
+    `select exists(select 1 from messages m where m.conversation_id=k.conversation_id and m.seq=k.seq
+                       and m.sender_id=k.caller_id and m.kind in ('text','file')) as typed,
+            k.run_id, k.seq::text as seq, k.rev, k.kind, k.authorised_by, k.caller_id, k.lane, k.via, k.errand_id, k.errand_step, k.errand_report, k.errand_turn, k.errand_revision
        from external_run_asks k
       where k.run_id = any($1::uuid[]) and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)
       order by k.run_id, k.seq`,
@@ -467,6 +472,7 @@ export async function asksOf(q: Queryable, runIds: readonly string[]): Promise<M
       authorisedBy: (r.authorised_by as string | null) ?? null,
       caller: { id: (r.caller_id as string | null) ?? null, lane: r.lane as Caller["lane"] },
       via: r.via as TriggeredBy,
+      ...(r.via === "human" && r.errand_id === null && Number(r.seq) > 0 && !r.typed ? { typed: false } : {}),
       errand:
         r.errand_id === null
           ? null

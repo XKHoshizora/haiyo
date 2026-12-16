@@ -1,5 +1,6 @@
 import { ianaZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import type { Queryable, Tx } from "../../db.ts";
+import { typedCalls } from "../../messages/choices.ts";
 import { momentAfter, ruleOf, ruleWords, type Rule } from "./when.ts";
 import { timedOf, type Timed } from "./words.ts";
 
@@ -91,7 +92,11 @@ export const cut = (s: string, max: number): string => Array.from(s).slice(0, ma
  * text message with words, never a file, a caption-less upload or a quote: what a timer is set from, and what the decision model is
  * asked about. Null when the reply answers none.
  */
-export async function ownerTypedCall(q: Queryable, runId: string): Promise<{ seq: number; text: string; at: Date } | null> {
+export async function ownerTypedCall(q: Queryable, runId: string, choices = false): Promise<{ seq: number; text: string; at: Date } | null> {
+  if (choices) {
+    const call = (await typedCalls(q, runId)).find(c => c.owner && c.kind === "text" && c.text.trim());
+    return call ? { seq: call.seq, text: call.text, at: call.at } : null;
+  }
   const { rows } = await q.query<{ seq: string; text: string; at: Date }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, m.created_at as at
        from agent_runs r

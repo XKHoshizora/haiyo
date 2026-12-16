@@ -43,6 +43,7 @@ export interface TimerToolDeps {
 }
 
 export interface TimerScope {
+  choices?: boolean;
   runId: string;
   agentId: string;
   ownerId: string;
@@ -162,7 +163,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     return { output: { timers: rows.map((r) => ({ ...shown(r, zone, line), ...(room === null ? { where: r.own ? "own" : { group: r.title ?? "" } } : {}) })), now: isoIn(now, zone) } };
   }
   if (ask.do !== "set" && ask.do !== "change" && ask.do !== "stop") return { output: { error: UNUSABLE } };
-  const call = await ownerTypedCall(db, scope.runId);
+  const call = await ownerTypedCall(db, scope.runId, scope.choices);
   if (call === null) return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
   const number = typeof ask.number === "number" && Number.isInteger(ask.number) ? ask.number : null;
   if (ask.do !== "set" && number === null) return { output: { error: NEED.number } };

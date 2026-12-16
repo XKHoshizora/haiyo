@@ -121,6 +121,7 @@ export const sendMessage = (conversationId, body) => request("POST", `/api/conve
  * client_txn_reused for the key with another body.
  */
 export const sendAlbum = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/albums`, body);
+export const tapChoice = (conversationId, seq, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}/card`, body);
 /** The sender's lookup (§4.3): what my send with this clientTxn stored, if I can read it now → {message}; 404 not_found otherwise. */
 export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`);
 export const listMessages = (conversationId, { before, limit } = {}) =>

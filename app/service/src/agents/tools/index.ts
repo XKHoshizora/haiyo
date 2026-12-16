@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { nextSiteMidnight } from "../../accounts/store.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
+import { choiceSpec } from "../../messages/choices.ts";
 import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
 import type { Db } from "../../db.ts";
@@ -76,6 +77,7 @@ export interface RunScope extends RunTicket {
    * (review 5, item 7).
    */
   readonly ownerAsked?: boolean;
+  readonly exactCalls?: boolean;
   /**
    * In its Agent's own conversation, where what its call shows begins (context.ts `BuiltContext.shownFrom`): its search
    * leaves out the owner's messages it is shown, and only those (`searchRows` `answering`). Absent or null: from the
@@ -111,7 +113,7 @@ export interface ToolDeps {
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
   /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
-  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
+  config: Partial<Pick<Config, "chatChoices">> & Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -373,7 +375,7 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // (`officeStatus`); every other reply exactly as before.
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
         sending
-          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : [])], ...(where.office === true ? { statusOf: officeStatus } : {}) }
+          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...(deps.config.chatChoices === "on" && where.choices && (where.place === "own" || where.place === "group") && !where.timed ? [choiceSpec] : [])], ...(where.office === true ? { statusOf: officeStatus } : {}) }
           : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);

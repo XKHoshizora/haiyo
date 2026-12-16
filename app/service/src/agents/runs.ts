@@ -1,3 +1,4 @@
+import { typedCalls } from "../messages/choices.ts";
 import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
@@ -506,7 +507,7 @@ export type RunLimits = Pick<
   Config,
   "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social" | "errands"
 > &
-  WithExternal & Partial<Pick<Config, "friends">>;
+  WithExternal & Partial<Pick<Config, "friends" | "chatChoices">>;
 
 /**
  * Of `agent_runs`: a reply started in the last minute — not one a limit refused (`rate_limited`), which started nothing
@@ -1074,12 +1075,13 @@ export async function standingCalls(t: Tx, runId: string): Promise<{ none: boole
  * owner's 重试 made the owner's own reply (its message is that person's). What lets the owner's typed words exempt a web query from
  * its guard (port-impl.ts `begin`, tools/web/tool.ts; review M6, review 5 item 7). Reads only.
  */
-export async function ownerWroteACall(q: Queryable, runId: string): Promise<boolean> {
+export async function ownerWroteACall(q: Queryable, runId: string, choices = false): Promise<boolean> {
+  if (choices) return (await typedCalls(q, runId)).some(c => c.owner);
   const { rows } = await q.query<{ wrote: boolean }>(
     `select exists (
        select 1 from agent_runs r
          join messages m on m.conversation_id = r.conversation_id and m.seq = any(coalesce(r.call_seqs, array[r.covers_seq]))
-        where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id) as wrote`,
+        where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id and m.kind in ('text', 'file')) as wrote`,
     [runId],
   );
   return rows[0]?.wrote === true;
@@ -1091,7 +1093,11 @@ export async function ownerWroteACall(q: Queryable, runId: string): Promise<bool
  * Pictures in chat (design 2026-12-07 §4): what a reply may draw for — its seq is the picture's key (one per owner message, the same
  * for a retry of the run: a retry keeps its assignment), its text what releases a vault note the owner typed. Reads only.
  */
-export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: number; text: string; redraw: boolean } | null> {
+export async function ownerCallOf(q: Queryable, runId: string, choices = false): Promise<{ seq: number; text: string; redraw: boolean } | null> {
+  if (choices) {
+    const call = (await typedCalls(q, runId)).find(c => c.owner);
+    return call ? { seq: call.seq, text: call.text, redraw: call.redraw } : null;
+  }
   const { rows } = await q.query<{ seq: string; text: string | null; redraw: boolean }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, r.redraw_seq is not distinct from m.seq as redraw
        from agent_runs r
@@ -1559,6 +1565,7 @@ interface Call {
   by: Caller;
   askers: Askers;
   standing?: ExternalStanding | null;
+  typed?: boolean;
   /** An external Agent's call as THE evaluator decided it where it was found (`decideCall`, once: a relay's in `triggerFromAgent`). */
   decided?: Ask | "waiting" | "none";
 }
@@ -1685,7 +1692,7 @@ async function reachAgents(
     // An external Agent (external Agents design §2.3): what the call comes to by its authority — a run's (the owner's message, a key's or
     // a hosted assistant's standing), or a 留言, which spends nothing and so meets only the caller's minute, then is kept (S4).
     const standing = call.standing ?? null;
-    const decided = standing === null ? null : (call.decided ?? decideCall(standing, agent.ownerId, { by, triggeredBy }, seq));
+    const decided = standing === null ? null : (call.decided ?? decideCall(standing, agent.ownerId, { by, triggeredBy, typed: call.typed }, seq));
     if (decided === "none") continue;
     if (decided === "waiting") {
       // Access was decided as the call was found (the trigger's query, `groupMentions`); then the identified caller's minute, whatever
@@ -1820,7 +1827,7 @@ export async function budgetReachedWith(
  * never is. Then `reachAgents`, each called for by the sender (`callerOf`).
  */
 async function triggerInGroup(t: Tx, conversationId: string, message: StoredMessage, config: RunLimits): Promise<Triggered> {
-  const called = mentionedIds(message);
+  const called = message.choiceAgent ? [message.choiceAgent] : mentionedIds(message);
   if (called.length === 0) return noneTriggered();
   const { rows } = await t.query<{ id: string }>(
     `select p.id from memberships m
@@ -1844,7 +1851,7 @@ async function triggerInGroup(t: Tx, conversationId: string, message: StoredMess
     if (agent.groupMentions === "owner" && message.senderId !== agent.ownerId) continue;
     const by = callerOf(agent.ownerId, message.senderId);
     // The sender asks (Task 10b): what the reply is shown starts no earlier than their joining.
-    ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : calls).push({ agent, by, askers: [message.senderId], standing });
+    ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : calls).push({ agent, by, askers: [message.senderId], standing, typed: message.kind === "text" || message.kind === "file" });
   }
   const reached = await reachAgents(t, conversationId, calls, message.seq, "human", config, told, doubtful);
   return { ...reached, stopped: [], ...told };
@@ -2134,7 +2141,7 @@ export async function takeDeferred(t: Tx, agent: AgentRow, conversationId: strin
   }
   const told = noneTold();
   // An external Agent's: the kinds its waiting calls were accepted under, read before `takeHead` deletes them with their calls.
-  const kinds = standing === null ? null : await deferredAsksOf(t, agent.id, conversationId);
+  const kinds = standing === null ? null : await deferredAsksOf(t, agent.id, conversationId, config.chatChoices === "on");
   for (;;) {
     const taken = await takeHead(t, agent.id, conversationId);
     if (taken.length === 0) return nextOf(null, told);
@@ -2399,7 +2406,7 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   // owner's message.
   const standing = standingOf(agent, config.external);
   if (!canReply(agent)) return noneTriggered();
-  if (agent.replyMode === "mention" && !mentionedIds(message).includes(agent.id)) return noneTriggered();
+  if (agent.replyMode === "mention" && message.choiceAgent !== agent.id && !mentionedIds(message).includes(agent.id)) return noneTriggered();
   // Its owner's message: every reply here is the owner's own.
   const caller = callerOf(agent.ownerId, message.senderId);
   const askers = [message.senderId];
@@ -2413,7 +2420,7 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   );
   const gaveWay: Announced[] = greeting.rows.map((r) => ({ ownerId: agent.ownerId, conversationId, run: toWireRun(r) }));
   // An external Agent's: the owner's message is the owner's act (THE evaluator's row, `decideCall`).
-  const ask = standing === null ? null : runnable(decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human" }, message.seq));
+  const ask = standing === null ? null : runnable(decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind === "text" || message.kind === "file" }, message.seq));
   const pair = await pairOf(t, agent.id, conversationId);
   if (pair.active !== null || pair.waiting > 0) {
     if (await foldCall(t, pair, ask, caller, message.seq, "human", askers)) return { ...noneTriggered(), runs: gaveWay };
@@ -2521,7 +2528,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   if (!canReply(agent)) return noneTriggered();
   const pair = await pairOf(t, agent.id, conversationId);
   const caller = callerOf(agent.ownerId, sender);
-  const decided = standing === null ? null : decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human" }, message.seq);
+  const decided = standing === null ? null : decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind === "text" || message.kind === "file" }, message.seq);
   const told = noneTold();
   // The accounts in id order, last (the lock order), before the owner's number is decided under its lock.
   await lockAccounts(t, [agent.ownerId, sender]);

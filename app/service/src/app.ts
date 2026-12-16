@@ -1467,14 +1467,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
     // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
     // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
-    // `minWebBuild`: only while pictures in chat are on (`IMAGES.enabled`; design 2026-12-07 §10) — the oldest web build that draws a
-    // reply's picture (images/settings.ts); a tab older than it reloads itself at load and at each reconnect. Absent otherwise: the
-    // answer is what it was.
+    // A tab older than the first build that understands taps (3) or pictures (2) reloads at load and reconnect.
     async () => ({
       mailDelivered: config.mailMode === "resend",
       termsRequired: config.legal.required,
       attachmentsPerMessage: config.attachmentsPerMessage,
-      ...(ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
+      ...(config.chatChoices === "on" ? { minWebBuild: 3 } : ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
     }),
   );
 

@@ -157,6 +157,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
    */
   const sendAs: SendOperation = async (req, by, conversationId, input) => {
     const me = "session" in by ? await requirePrincipal(req) : { id: by.ownerId, sessionId: null };
+    if (input.tap && (!("session" in by) || config.chatChoices !== "on")) throw notFound();
     const plain = hub && "session" in by && by.plain;
     if (!("session" in by) && !(await accountEligible(db, me.id, config.legal.required))) throw accountIneligible();
     await sendLimit(req, me.id);
@@ -182,7 +183,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     let sentAll;
     try {
       sentAll = await db.tx(async (t) => {
-        if (toPerson) gate = await personSend(t, { config, built: app.deps.built }, { conversationId, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
+        if (toPerson && !input.tap) gate = await personSend(t, { config, built: app.deps.built }, { conversationId, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
         // A send without a session: what its authority rests on, taken and checked under lock before anything is read or stored.
         if (!("session" in by)) await by.hold(t);
         const sent = await sendMessage(t, conversationId, me.id, input, config, gate ?? undefined);
@@ -246,6 +247,19 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       schema: { params: idParams, querystring: empty, body: sendBody, response: { 200: sendResult, 201: sendResult } },
     },
     (req, reply) => send(req, reply, req.body),
+  );
+
+  api.post(
+    "/api/conversations/:id/messages/:seq/card",
+    {
+      onRequest: async () => { if (config.chatChoices !== "on") throw notFound(); },
+      schema: {
+        params: z.object({ id: uuidParam, seq: positiveIntString() }), querystring: empty,
+        body: z.strictObject({ option: z.number().int().min(0).max(3), clientTxn: clientTxnParam }),
+        response: { 200: sendResult, 201: sendResult },
+      },
+    },
+    (req, reply) => send(req, reply, { clientTxn: req.body.clientTxn, tap: { card: req.params.seq, option: req.body.option } }),
   );
 
   // Several attachments in one message (design 2026-12-01 §4.2): 2–10 of your own unsent uploads here, all linked or none. With

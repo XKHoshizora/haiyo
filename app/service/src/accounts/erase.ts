@@ -171,6 +171,8 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "memory_judge_usage.owner_id", act: "delete", why: COUNTER },
   { column: "memory_review_state.agent_id", act: "delete", why: "their Agents' memory" },
   { column: "memory_usage.owner_id", act: "delete", why: COUNTER },
+  { column: "message_cards.agent_id", act: "keep", why: "the maker of a group question remains on its tombstone, as for messages.sender_id" },
+  { column: "message_cards.asked_id", act: "keep", why: "the addressee of a group question stays on the tombstone. Erasing an own chat removes its cards" },
   { column: "messages.sender_id", act: "keep", why: "a message where others are stays readable for them, from 已注销用户; in their own chats the content goes (step: own chats)" },
   { column: "note_uses.agent_id", act: "delete", why: "their Agents' memory" },
   { column: "operator_link_requests.principal_id", act: "delete", why: "an operator's link to their account" },

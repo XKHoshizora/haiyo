@@ -887,7 +887,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
-  let text = m.text ?? "";
+  let text = m.kind === "tap" ? m.tap?.preview ?? "" : m.text ?? "";
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
@@ -923,6 +923,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
     ...(m.removed === true ? { removed: true } : {}),
+    ...(m.kind === "tap" && m.tap && !m.removed ? { tap: m.tap } : {}),
+    ...(m.kind === "text" && m.card && !m.removed ? { card: { ...m.card, mine: m.card.askedId === meId } } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no
     // more), and the words searched for — only in my Agent's own conversation, whatever a message carries elsewhere.
@@ -2107,7 +2109,8 @@ export function searchHitView(wireMessage, { meId, now }) {
     };
   }
   const attachment = m.kind === "file" ? m.attachment : null;
-  const text = attachment ? [attachment.name, m.text].filter(Boolean).join(" · ") : m.text ?? "";
+  const words = m.kind === "tap" ? m.tap?.preview : m.text;
+  const text = [attachment?.name, words, m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
   return {
     key: `${m.conversationId}:${m.seq}`,
     conversationId: m.conversationId,

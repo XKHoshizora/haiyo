@@ -499,6 +499,8 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
       return { title: "t" };
     case "POST /api/conversations/:id/members":
       return { principalId: fx.victim.id };
+    case "POST /api/conversations/:id/messages/:seq/card":
+      return { option: 0, clientTxn: "choice" };
     case "POST /api/conversations/:id/messages":
       return { text: "hi", clientTxn: `fz${n}` };
     case "POST /api/conversations/:id/read":
@@ -660,6 +662,7 @@ describe("fuzz", () => {
       "POST /api/friend-requests/:id/accept",
       "DELETE /api/conversations/:id/members/:principalId",
       "GET /api/conversations/:id/messages/:seq",
+      "POST /api/conversations/:id/messages/:seq/card",
       "POST /api/conversations/:id/attachments",
       "GET /api/search",
       "POST /api/sync/catchup",

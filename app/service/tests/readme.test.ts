@@ -37,6 +37,11 @@ function servedRoutes(): string[] {
 }
 
 describe("README route reference", () => {
+  it("documents how a choice is sent without typing a message", () => {
+    expect(documentedRoutes()).toContain("POST /api/conversations/:id/messages/:seq/card");
+    expect(README).toContain("CHAT_CHOICES=on");
+    expect(README).toContain("tap.label");
+  });
   it("has one heading for every route the app serves, and none for anything else", () => {
     const documented = documentedRoutes();
     const duplicates = documented.filter((r, i) => documented.indexOf(r) !== i);

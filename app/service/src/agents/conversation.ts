@@ -3,6 +3,7 @@ import { turnSpeaks, type FriendTurn } from "./friends/groups.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
+import { postChoices, type Choice } from "../messages/choices.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
@@ -341,6 +342,7 @@ export interface AgentReply extends LookupFields {
   timed?: { id: string; at: string; stop?: true };
   /** The timers the reply's `timer` calls set or changed: stored as `timers`, sent to every reader — the line goes under it. */
   timers?: string[];
+  choice?: Choice;
 }
 
 /**
@@ -822,7 +824,10 @@ export async function postAsAgent(
   const cited = citedFields(text, placed.cites, refs, read.mentions ?? []);
   const hidden = own || cited.webSources === undefined ? null : (claim?.shown ?? (await guardItemsOf(t, { ownerId: agent.ownerId, agentId })));
   Object.assign(body, hidden === null ? cited : shownFields(cited, hidden));
+  const choices = config.chatChoices === "on" && !social && !ack;
+  if (choices && reply.choice) body.card = reply.choice;
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  if (choices) await postChoices(t, message, runId, reply.choice);
   // Spending the invitation and posting its words are one commit. A reply that was told to ask and did not is the end of it,
   // unless it was busy drawing what its owner asked for: then the next reply may ask instead.
   if (invite && (invite.asked || !invite.picture)) {

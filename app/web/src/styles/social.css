@@ -125,6 +125,15 @@
   background: rgba(var(--glass-rgb), 0.78); border: 1px solid var(--line); box-shadow: var(--shadow-hairline);
 }
 .errand-face:focus-visible { outline-offset: 2px; }
+.choice-card { display: grid; gap: 8px; position: relative; z-index: 2; }
+.choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.choice-buttons .btn { flex: 1 1 auto; height: auto; min-height: 38px; padding: 7px 12px; white-space: normal; overflow-wrap: anywhere; }
+.choice-buttons .btn:disabled { opacity: 1; color: var(--ink-3); background: var(--surface-solid); }
+.choice-buttons .btn[aria-pressed="true"] { color: var(--on-accent); background: var(--purple); border-color: var(--purple); }
+.choice-picked small { display: inline-block; margin-left: 8px; font-size: 12px; border: 1px solid currentColor; border-radius: 5px; padding: 0 4px; }
+@media (pointer: coarse), (max-width: 480px) {
+  .choice-buttons .btn { min-height: 44px; min-width: 44px; }
+}
 /* The head: the picture, then who (line 1, medium) and whose / what (line 2, quiet). A name ends in an ellipsis; a sentence wraps. */
 .errand-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .errand-head-face, .errand-head-icon { flex: none; display: inline-flex; }

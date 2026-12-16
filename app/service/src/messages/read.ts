@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import { cardsFor, cardText } from "./choices.ts";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
@@ -48,7 +49,7 @@ import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from ".
  * `errands`, `social` (optional; every caller passes the app's whole config): whether an errand's card offers anything to do (with
  * `ERRANDS.enabled` false a card is history only) and whether the Agent an errand's card names may still be found (`SOCIAL.enabled`).
  */
-export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory" | "images">>;
+export type ReadConfig = Partial<Pick<Config, "chatChoices">> & Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory" | "images">>;
 
 export const QUOTE_MAX_CHARS = 200;
 
@@ -426,6 +427,10 @@ function toWire(
   via: WireVia | null,
   looked: Looked = NOTHING_LOOKED,
 ): WireMessage {
+  if (msg.kind === "tap") {
+    return { conversationId: msg.conversationId, seq: msg.seq, senderId: msg.senderId, kind: "tap", createdAt: msg.createdAt.toISOString(),
+      ...(msg.body.removed === true ? { removed: true as const } : {}) };
+  }
   const wire: WireMessage = {
     conversationId: msg.conversationId,
     seq: msg.seq,
@@ -768,6 +773,7 @@ export async function toWireForReaders(
   // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
   // loaded then: it reaches back into modules that import this one).
   // (And the reports quoted by them: a quote of a report is marked to the report's owner, seam 5 of the integration.)
+  const cards = await cardsFor(q, readers, [...msgs, ...quotes.values()].filter(m => m.kind === "tap" || (config.chatChoices === "on" && m.kind === "text" && m.body.card !== undefined)).map(m => m.id));
   const quotedReports = [...new Map([...quotes.values()].filter(isReport).map((m) => [m.id, m])).values()];
   const errandMsgs = [...msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m))), ...quotedReports.filter((q) => !msgs.some((m) => m.id === q.id))];
   const errands: Map<string, ErrandWire> =
@@ -872,6 +878,23 @@ export async function toWireForReaders(
       // A reply's picture made from pictures: those of them this reader can see.
       const from = madeFrom?.get(`${reader.toLowerCase()}|${pictureOfMessage.get(m.id)?.toLowerCase()}`);
       if (from && wire.attachment) wire.attachment = { ...wire.attachment, from };
+      const choice = cards.get(key);
+      if (wire.kind === "tap" && !wire.removed) {
+        if (choice && choice.selected !== null) {
+          const label = choice.card.options[choice.selected]!;
+          wire.tap = { card: Number(choice.seq), option: choice.selected, label, preview: cardText(label) };
+          wire.replyTo = { seq: Number(choice.seq), visible: true, senderId: choice.agent, text: choice.card.question, kind: "text" };
+        } else wire.removed = true;
+      } else if (choice && config.chatChoices === "on" && !wire.removed) {
+        const { question, options, askedId } = choice.card;
+        wire.card = { question, options, askedId, asked: choice.asked, maker: choice.maker, selected: choice.selected,
+          closesAt: choice.closes.toISOString(), closed: choice.closed };
+      }
+      if (quote?.kind === "tap" && wire.replyTo?.visible) {
+        const source = cards.get(reader + "|" + quote.id);
+        if (source && source.selected !== null) wire.replyTo.text = cardText(source.card.options[source.selected]!);
+        else wire.replyTo = { visible: false, seq: quote.seq };
+      }
       if (quote !== null && quotedReport !== undefined && wire.replyTo?.visible === true) {
         // Its words plain: no mention of the quoted report travels with it (a report is stored with none).
         const { mentions: _m, ...marked } = wire.replyTo;

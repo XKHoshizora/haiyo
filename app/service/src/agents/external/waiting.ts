@@ -457,7 +457,7 @@ async function lockForAct(t: Tx, agentId: string, ids: readonly string[]) {
   return lockAgent(t, agentId, convs.rows[0]?.conversation_id);
 }
 
-type LockedCall = CallRow & { lapsed: boolean; ended: boolean; blocked: boolean; release_act: ReleaseAct | "retry" | null };
+type LockedCall = CallRow & { typed: boolean; lapsed: boolean; ended: boolean; blocked: boolean; release_act: ReleaseAct | "retry" | null };
 
 /**
  * THE ROWS A RELEASE REACHES THROUGH FOREIGN KEYS, locked before the clock is read (S4R fix round 1, R5), in one stated order: (a) the
@@ -479,8 +479,9 @@ async function lockReached(t: Tx, errandIds: readonly (string | null)[], princip
  * over (`lapsed`) and its errand no longer listens (`ended`). Nothing after waits on a row the decision depends on.
  */
 async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly string[]): Promise<Map<string, LockedCall>> {
-  const { rows } = await t.query<CallRow & { release_act: LockedCall["release_act"] }>(
-    `select ${CALL_COLUMNS}, (select rl.act from external_releases rl where rl.id = c.release_id) as release_act
+  const { rows } = await t.query<CallRow & { typed: boolean; release_act: LockedCall["release_act"] }>(
+    `select ${CALL_COLUMNS}, exists(select 1 from messages m where m.conversation_id=c.conversation_id and m.seq=c.seq
+                       and m.sender_id=c.caller_id and m.kind in ('text','file')) as typed, (select rl.act from external_releases rl where rl.id = c.release_id) as release_act
        from external_waiting c where c.id = any($1::uuid[]) and c.agent_id = $2 and c.owner_id = $3 order by c.id for update of c`,
     [[...ids], agentId, ownerId],
   );
@@ -589,7 +590,7 @@ export async function claimCalls(
       continue;
     }
     const kind = KIND_OF[c.state === "waiting" ? (act as ReleaseAct | "retry") : c.release_act!];
-    const ask: Ask = { seq: Number(c.seq), rev: null, kind, authorisedBy: agent.ownerId, caller: { id: c.caller_id, lane: c.lane }, via: c.via, errand: errandOf(c) };
+    const ask: Ask = { seq: Number(c.seq), rev: null, kind, authorisedBy: agent.ownerId, caller: { id: c.caller_id, lane: c.lane }, via: c.via, typed: c.typed, errand: errandOf(c) };
     if (partition({ ownerId: agent.ownerId, asks: [ask] }, standing).run.length === 0) {
       outcomes.push("held");
       continue;

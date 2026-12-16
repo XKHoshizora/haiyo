@@ -1,3 +1,4 @@
+import { tapChoice, type TapInput } from "./choices.ts";
 import { createHash } from "node:crypto";
 import { addressRanges, checkPicked, mentionsAtSend } from "../agents/mentions.ts";
 import { claimAttachment, claimAttachments, linkAttachment, linkAttachments, unclaimableStates } from "../attachments/store.ts";
@@ -12,6 +13,8 @@ import { insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type Mention, t
 export const MESSAGE_TEXT_MAX = 8000;
 
 export interface SendInput {
+  /** Set only by the card route after parsing an authenticated session request. */
+  tap?: TapInput;
   /** Already trimmed and validated: 0–`MESSAGE_TEXT_MAX` characters, and not empty unless a file is given. */
   text?: string;
   /** The sender's own unsent upload in this conversation; makes a `file` message with `text` as caption (today's route, §4.1). */
@@ -90,7 +93,9 @@ export async function sendMessage(
   gate?: SendGate,
 ): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock }> {
   const lock = await lockForWrite(t, conversationId, senderId);
-  const fingerprint = sendFingerprint(input);
+  const fingerprint = input.tap
+    ? createHash("sha256").update(JSON.stringify(["tap", input.tap.card, input.tap.option])).digest("hex")
+    : sendFingerprint(input);
 
   const prior = await t.query<MessageRow & { client_fingerprint: string | null }>(
     `select ${MESSAGE_COLUMNS}, m.client_fingerprint from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3`,
@@ -101,10 +106,14 @@ export async function sendMessage(
     if (readable.rowCount === 0) throw clientTxnReused();
     // §4.3: a repeat is held to its request at any switch; a row without a fingerprint (older code) keeps today's answer.
     const stored = prior.rows[0].client_fingerprint;
-    if (stored !== null && stored !== fingerprint) throw clientTxnReused();
+    if ((input.tap || stored !== null) && stored !== fingerprint) throw clientTxnReused();
     return { message: toStored(prior.rows[0]), duplicate: true, lock };
   }
 
+  if (input.tap) {
+    await assertCanSend(t, lock, config);
+    return { message: await tapChoice(t, conversationId, senderId, input.tap, input.clientTxn, fingerprint), duplicate: false, lock };
+  }
   const album = input.attachmentIds;
   if ((album || input.attachmentId) && lock.conversation.type === "agent_social" && groupsOn(config) && await isAgentGroup(t, conversationId)) throw invalid();
   if (input.attachmentId === undefined && album === undefined && !input.text) throw invalid();

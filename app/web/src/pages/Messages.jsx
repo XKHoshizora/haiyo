@@ -1,3 +1,4 @@
+import { ChoiceCard } from "./ChoiceCard.jsx";
 import { DeskLine } from "./Desk.jsx";
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
@@ -349,7 +350,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
       {picture}
       <div className="bubble">
         {quote}
-        {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <TextWithDiagrams text={msg.text} mentions={msg.mentions} />}
+        {msg.tap ? <span className="choice-picked">{msg.tap.label}<small>选项</small></span> : agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <TextWithDiagrams text={msg.text} mentions={msg.mentions} />}
       </div>
       {files}
     </>
@@ -563,7 +564,7 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
   const ownAgent = mine && conv.type === "agent" ? state.agents[conv.agentId] : null;
   const sentNote = ownAgent?.paused
     ? ` · ${ownAgent.name}暂停中`
-    : ownAgent?.replyMode === "mention" && !namesAgent(msg, conv.agentId)
+    : ownAgent?.replyMode === "mention" && !msg.tap && !namesAgent(msg, conv.agentId)
       ? ` · 没点名，${ownAgent.name}不会回复`
       : "";
   const cancelUpload = () => actions.cancelUpload(msg.clientTxn);
@@ -615,6 +616,16 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
           <MessageFrom msg={msg}>
             <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
           </MessageFrom>
+        )}
+        {agent && msg.card && (
+          <ChoiceCard
+            card={msg.card}
+            mine={msg.card.mine}
+            maker={who}
+            asked={msg.card.asked}
+            gone={state.agents[msg.from]?.deleted || (conv.type === "group" && !conv.members.includes(msg.from))}
+            onPick={(option) => actions.tapChoice(conv.id, msg.seq, option)}
+          />
         )}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}

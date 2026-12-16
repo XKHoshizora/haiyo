@@ -1895,6 +1895,28 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     readDesk: (id, seqs) => attempt(() => api.readDesk(id, seqs), { text: commonErrorText }),
     controlDesk: (id, action, requestId) => attempt(() => api.controlDesk(id, action, requestId), { text: commonErrorText }),
     sendText,
+    // A choice never enters the draft or the optimistic text queue. Keep a newer draft intact.
+    tapChoice: async (conversationId, seq, option) => {
+      const token = tokenFor(conversationId);
+      const clientTxn = uuid();
+      try {
+        const res = await api.tapChoice(conversationId, seq, { option, clientTxn });
+        if (staleness(token)) return { ok: false };
+        const model = applyPosted(getModel(), res.message);
+        const held = [...(model.windows[conversationId]?.messages ?? []), ...(model.messages[conversationId] ?? [])].find(m => m.seq === seq);
+        setModel(held?.card && !held.card.closed && res.message.tap
+          ? applyMessageUpdate(model, { ...held, card: { ...held.card, selected: res.message.tap.option, closed: "answered" } })
+          : model);
+        return { ok: true };
+      } catch (err) {
+        const error = errorOf(err);
+        if (!staleness(token)) {
+          if (error.status === 401) signedOut();
+          else void actions.refreshMessage(conversationId, seq);
+        }
+        return { ok: false, code: error.code };
+      }
+    },
     sendFile,
     cancelUpload,
     retrySend,

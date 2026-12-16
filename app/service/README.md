@@ -5300,6 +5300,21 @@ owner also removes their Agent.
 - Limit: 120 per minute. Pushes: `message` to every member who can see it; a reply it queues, `run` to that Agent's
   owner.
 
+#### `POST /api/conversations/:id/messages/:seq/card`
+
+`CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 3.
+The default is `off` (404). Only the person the Agent answered may send `{option, clientTxn}` from their session.
+The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
+201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
+A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
+People may always type instead. Choices close on the next answer to that person or after 24 hours.
+
+An Agent's words can carry `card: {question, options, askedId, asked, maker, closesAt, closed, selected}`.
+The reason is null while open, otherwise `answered`, `moved_on`, `time` or `gone`. The selected index is nullable.
+A `tap` message stores only the card sequence and option. It has no text field on the wire.
+Draw its `tap.label` with an 选项 mark and the question in `replyTo`. Use `tap.preview` for a plain preview.
+Only a search inside this conversation matches the question, options and tapped label.
+
 #### `POST /api/conversations/:id/albums`
 
 *Session: required.* Sends 2 to 10 of your uploads as ONE `file` message, an album (design 2026-12-01 §4.2): its files in the

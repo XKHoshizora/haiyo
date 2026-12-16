@@ -2,6 +2,7 @@ import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { attachmentsSql, MESSAGE_COLUMNS, notDesk, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
+import { cardText } from "./choices.ts";
 import { postingRun, toWireFor, type ReadConfig } from "./read.ts";
 import { handleOf } from "../principals/store.ts";
 
@@ -33,6 +34,20 @@ export function inSearchBudget<T>(db: Db, timeoutMs: number, search: (t: Tx) => 
  */
 export const matchOn = (param: number): string =>
   `(m.kind in ('text', 'file') and ((m.body ->> 'text') ilike $${param} escape '\\' or message_file_names(m.body) ilike $${param} escape '\\'))`;
+
+// A card and a tap are searchable only here. A tap after a new member joined cannot
+// reveal an earlier question, even when the tap itself is visible.
+const cardJoin = (local: boolean, model = false) => !local ? "" : `
+       left join lateral (
+         select case when m.kind='tap' then '${cardText("")}' || (question.body->'card'->'options'->>(m.body->>'option')::int)
+                     else mc.search_text end as words
+           from message_cards mc join messages question on question.id=mc.message_id
+          where question.conversation_id=m.conversation_id and question.seq > vis.joined_seq
+            and (mc.message_id=m.id or mc.answer_id=m.id)
+            ${model ? "and m.conversation_id=$8::uuid and question.seq > $9::bigint" : ""}
+       ) choice on true`;
+
+const matches = (n: number, local: boolean) => local ? `(${matchOn(n)} or choice.words ilike $${n} escape '\\')` : matchOn(n);
 
 /** `%q%` for ILIKE with `%`, `_` and the escape character itself taken literally. */
 export function containsPattern(q: string): string {
@@ -69,10 +84,10 @@ export async function searchConversation(
     `select ${MESSAGE_COLUMNS}
        from memberships me
        left join lateral (
-         select m.* from messages m ${VISIBLE_JOIN}
+         select m.* from messages m ${VISIBLE_JOIN}${cardJoin(config.chatChoices === "on")}
           where m.conversation_id = me.conversation_id
             and ($3::bigint is null or m.seq < $3::bigint)
-            and ${matchOn(4)}
+            and ${matches(4, config.chatChoices === "on")}
           order by m.seq desc limit $5
        ) m on true
       where me.conversation_id = $2 and me.principal_id = $1 and me.left_seq is null
@@ -150,6 +165,7 @@ export interface SearchRowsOptions {
    * file's name (`search_own_words`, design 2026-12-01 §3). Absent or false: text and file messages, as `matchOn` says.
    */
   textOnly?: boolean;
+  choices?: boolean;
   /**
    * Also say what of each row the statement matched (`SearchRow.text_matched`, `SearchRow.matched_files`), by the same `ilike` as
    * `matchOn` — so a caller never decides it again in JavaScript, whose case folding differs (agents/tools/elsewhere.ts `refOf`).
@@ -166,7 +182,7 @@ export interface SearchRow {
   created_at: Date;
   sender_id: string;
   /** `text` or `file` (`matchOn` finds no other). */
-  kind: "text" | "file";
+  kind: "text" | "file" | "tap";
   text: string | null;
   /**
    * A message's files, in the sender's order (`attachmentsSql`: an album's every file, a one-file message's one, only well-formed
@@ -242,14 +258,14 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
          from agent_runs ar
         where ar.id = $13::uuid and ar.conversation_id = $14::uuid
      )
-     select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.kind, m.body ->> 'text' as text,
+     select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.kind, ${o.choices ? "concat_ws(' ', m.body ->> 'text', choice.words)" : "m.body ->> 'text'"} as text,
             (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
                from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as attachments,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             c.title, c.type as conversation_type${
       o.matched
         ? `,
-            coalesce((m.body ->> 'text') ilike $3 escape '\\', false) as text_matched,
+            coalesce(${o.choices ? "concat_ws(' ', m.body ->> 'text', choice.words)" : "(m.body ->> 'text')"} ilike $3 escape '\\', false) as text_matched,
             (select coalesce(jsonb_agg(f ->> 'id' order by o), '[]'::jsonb)
                from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)
               where (f ->> 'name') ilike $3 escape '\\') as matched_files`
@@ -257,9 +273,9 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
     }
        from messages m ${VISIBLE_JOIN}
        join principals sp on sp.id = m.sender_id
-       join conversations c on c.id = m.conversation_id
+       join conversations c on c.id = m.conversation_id${cardJoin(!!o.choices, true)}
       where m.conversation_id = any($2::uuid[])
-        and ${matchOn(3)}
+        and ${matches(3, !!o.choices)}
         and (m.body -> 'fixed') is distinct from 'true'::jsonb
         and ($4::text is null or ${senderNamed("sp", "m", "$4::text")})
         and ($5::date is null or m.created_at < ($5::date)::timestamp at time zone $7::text)
@@ -368,7 +384,7 @@ export async function searchAll(
   );
   const pageRows = rows.slice(0, limit);
   const last = pageRows[pageRows.length - 1];
-  const messages = await toWireFor(q, readerId, pageRows.map(toStored), config);
+  const messages = await toWireFor(q, readerId, pageRows.map(toStored), { ...config, chatChoices: "off" });
   return {
     messages,
     nextBefore:
