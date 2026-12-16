@@ -173,3 +173,27 @@ describe("The choice button bench", () => {
     }
   });
 });
+
+it.each([1, 2])("prepares %i earlier card replies through the normal replay before the untouched sample", async prior => {
+  const requests: ModelCall[] = [];
+  const fake = gateway(async function* (req) {
+    requests.push(req);
+    yield words;
+    yield finish(valid);
+  });
+  await bench.main(["--prior", String(prior), "--limit", "1"], env, () => {}, fake);
+  expect(requests.length).toBe(1);
+  const messages = requests[0]!.messages;
+  const calls = messages.flatMap(m => m.parts.filter(p => p.type === "tool-call"));
+  expect(calls).toHaveLength(prior);
+  expect(new Set(calls.map(p => p.id)).size).toBe(prior);
+  for (const [i, call] of calls.entries()) {
+    expect(messages[i * 3 + 1]!.parts.map(p => p.type)).toEqual(["text", "tool-call"]);
+    expect(call.name).toBe(choiceSpec.name);
+    expect(messages[i * 3 + 2]!.parts).toMatchObject([{ type: "tool-result", id: call.id, name: call.name, output: { state: "offered" } }]);
+  }
+  expect(messages.at(-1)!.parts.at(-1)).toEqual({ type: "text", text: first.last.text });
+  expect(await bench.main(["--check", "--prior", String(prior)], {}, () => {}, fake)).toBe(0);
+  expect(await bench.main(["--check", "--prior", "3"], {}, () => {}, fake)).toBe(2);
+  expect(requests.length).toBe(1);
+});

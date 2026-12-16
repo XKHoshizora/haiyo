@@ -8316,10 +8316,12 @@ chose it; `runtime/worker.ts` `toolReply`, `replay.ts`, `context.ts` `loadPage`/
 earlier answers that said "根据搜索结果…" with no trace that a search ran took them for made up (measured live, lane
 prompt2); shown a placeholder of sites and a date alone, it took those, with thinking on, for all the search had returned
 ("搜索只返回了网站名…是我编出来的"), and it copied an acknowledgement replayed before its call into replies in another
-language (measured, fix round 2). So, in the Agent's own conversation only:
+language (measured, fix round 2). The same Agent can see its earlier calls in its own conversation.
+In a group only the call behind a card it posted there can return.
 
 - *What is kept.* A finished reply in the Agent's own conversation can keep private `toolCalls` on its
-  message. Only the rounds carried by the request that wrote the answer count. Leave out unlisted tools
+  message. Keep the rounds carried by the request that wrote the answer and any accepted card that ended
+  that answer in the same round. Leave out unlisted tools
   such as `read_file` without losing other calls or changing their rounds. The combined cap for searches
   and the clock is still `TOOLS.web.perReply` + `searchPerReply` + `timePerReply` (10 by default).
   A reply that loops past it keeps no trace. A refusal keeps a known refusal sentence or the neutral
@@ -8333,6 +8335,14 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
   A value that would need cutting, cleaning or dropping costs the call its input. The search count or page
   numbers remain. A web search may also keep excerpts of its first three pages, titles at most 20 weight
   each and snippets at most 40. Only a real tool result can show these excerpts or an errand's reports.
+- *Cards.* With `CHAT_CHOICES=on`, a posted card can keep its original `offer_choices` or `start_poll`
+  arguments, including the ordered labels and any explicit local `closes_at`. A card takes one common slot.
+  The maker must still see the matching card and be offered that tool. A terminal call shares its assistant
+  turn with the posted words, followed by its `{"state":"offered","date":…}` result. The dated input keeps
+  taps, tallies in option order and closing times. It includes the full question and labels whenever the call
+  is absent, including an old post without a trace, a tight budget or a provider retry without replay.
+  To measure a second or third offer, use `scripts/calibrate-choices.mjs --prior 1` or `--prior 2`.
+  Add `--check` to exercise either history offline.
 - *How it returns.* Missing, incomplete, stale or incompatible inputs give facts on the input side, with
   current numbers for deliveries. A refusal can give its sentence there. An unavailable errand tool exposes
   no errand details. Each surviving round has one assistant turn of calls and the corresponding results
@@ -8368,7 +8378,7 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
   any other failure of such a request fails the call as any failure does.
 - *One reader.* `toolCalls`, its excerpts included, is read by that context alone (`messages/model.ts`
   `CONTEXT_ONLY_KEYS`): never sent on the wire or in sync, never searched, summarised, reviewed or logged, and never read
-  for a group or for anyone else (the rolling summary and the memory review read a message's text by name, never its
+  by an external Agent or by any other speaker (the rolling summary and the memory review read a message's text by name, never its
   body).
 
 **Outcomes.** How a run ends — the message it leaves, its `status` and `error` code (`Run`, Replies), what it is charged

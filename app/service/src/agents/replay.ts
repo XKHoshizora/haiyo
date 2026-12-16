@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { choiceInput, isCard, OFFER_CHOICES, pollInput, pollTime, START_POLL } from "../messages/card-label.ts";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
 import type { MadeDocument } from "../attachments/making/document.ts";
 import type { Made } from "../attachments/making/store.ts";
@@ -36,7 +37,7 @@ import {
 /**
  * An Agent's earlier tool use returned in its own conversation's history (docs/design/2026-11-24-agent-harness-design.md
  * §3, step 1; README "Agents and runs", Earlier tool use in history). A reply that ended as an answer after tool rounds
- * keeps the facts of the tools listed below, beside the answer in its own conversation only (`storedToolCalls`).
+ * keeps the facts of the tools listed below beside the answer (`storedToolCalls`). In a group only a posted card can return.
  * Only a call the present request can still make exactly as kept goes back in the provider's own form (`replayOf`).
  * For the most recent replies that kept web excerpts (`REAL_REPLIES`), the excerpts stay inside the matching
  * results, under the material sentence. An input-side record can say how many results came back then, the sites
@@ -45,7 +46,7 @@ import {
  * (`ContextEntry.ack`, runtime/context.ts). Chosen by the replay bench (fix round 2, design §3 "What was built"): a
  * placeholder alone was taken, with thinking on, for all the search had returned ("only site names: I made the details
  * up"), and an acknowledgement replayed before its call was copied as a template. One reader: the context of the same
- * Agent's later replies there (agents/context.ts `loadPage`); never the wire, search, a summary, a review, a group or a
+ * Agent's later replies there (agents/context.ts `loadPage`); never the wire, search, a summary, a review or a
  * log. Pure, and every module it imports is a leaf of the agents' code (the tools' names and sentences live in modules of
  * their own): no import cycle can leave a value here unset.
  */
@@ -63,7 +64,7 @@ export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
  */
 // Kept here as a literal like the wire name: replay must not load the activity reader (it imports message reads).
 const MY_ACTIVITY = "my_activity";
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY, GENERATE_IMAGE];
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY, GENERATE_IMAGE, OFFER_CHOICES, START_POLL];
 
 /**
  * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
@@ -122,9 +123,10 @@ export const REFUSAL_NOTE = "只限那次回复";
  * exactly the shape of a complete call after losing the end of a query, a filter or the portrait flag. There
  * is no way to tell by inspecting that string. Attachment ids are for comparison only, never part of a turn.
  */
-type StoredInput = Record<string, string> | DrawingInput;
+type CardInput = z.input<typeof choiceInput> | z.input<typeof pollInput>;
+type StoredInput = Record<string, string> | DrawingInput | CardInput;
 export type StoredToolCall =
-  | { name: string; round: number; outcome: "ok"; input?: StoredInput; bindings?: Record<string, string>; found?: number; pages?: number[]; excerpts?: Excerpt[] }
+  | { name: string; round: number; outcome: "ok"; terminal?: true; input?: StoredInput; bindings?: Record<string, string>; found?: number; pages?: number[]; excerpts?: Excerpt[] }
   | { name: string; round: number; outcome: "refused"; error: string };
 /** A page's title and snippet as the model was handed them, cut (web text: untrusted, shown only inside a tool result). */
 export interface Excerpt {
@@ -187,9 +189,9 @@ const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter(
 const lookupsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === MY_ACTIVITY).length;
 
 const drawingsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === GENERATE_IMAGE).length;
-/** Deliveries and activity take no search or clock slot. The common limit still applies, and a reply can carry only one drawing. */
+/** Deliveries, cards and activity take no search or clock slot. The common limit still applies. */
 const cappedIn = (calls: ReadonlyArray<{ name: string }>): number =>
-  calls.length - asksIn(calls) - calls.filter((c) => c.name === SEND_FILE || c.name === GENERATE_IMAGE).length - lookupsIn(calls);
+  calls.length - asksIn(calls) - calls.filter((c) => c.name === SEND_FILE || c.name === GENERATE_IMAGE || isCard(c.name)).length - lookupsIn(calls);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (n: unknown, max: number): n is number => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= max;
@@ -207,10 +209,19 @@ function isDrawingInput(input: unknown): input is DrawingInput {
   return !Object.hasOwn(input, "images") || (Array.isArray(images) && images.every((ref) => typeof ref === "string" && /^f[1-9]\d{0,5}$/.test(fileNumber(ref))));
 }
 
+/** Validate without replacing an argument with the label parser's trimmed copy. */
+function isCardInput(name: string, input: unknown): input is CardInput {
+  if (!isRecord(input) || !(name === START_POLL ? pollInput : choiceInput).safeParse(input).success) return false;
+  if ("closes_at" in input && (typeof input.closes_at !== "string" || !pollTime(input.closes_at))) return false;
+  return [input.question, ...input.options as string[]].every(s => typeof s === "string" && cleanText(s) === s)
+    && weight(JSON.stringify(input)) <= INPUT_MAX_WEIGHT;
+}
+
 /** Check the entire object before keeping any part. The ask tool ignores extra arguments, but making
  * that an empty call in history would still be inventing an input. Do not retain the ignored words either. */
 function storable(name: string, input: unknown): input is StoredInput {
   if (name === GENERATE_IMAGE) return isDrawingInput(input);
+  if (isCard(name)) return isCardInput(name, input);
   if (!isRecord(input) || !Object.hasOwn(INPUT_KEYS, name)) return false;
   if ((name === SEARCH_WEB || name === SEARCH_MESSAGES) && typeof input.query !== "string") return false;
   return Object.entries(input).every(([key, value]) => INPUT_KEYS[name]!.includes(key) && typeof value === "string" && cleanText(value) === value)
@@ -224,9 +235,13 @@ function storable(name: string, input: unknown): input is StoredInput {
  */
 function references(input: StoredInput): Set<string> {
   const numbers = new Set<string>();
-  for (const value of Object.values(input)) {
-    if (Array.isArray(value)) for (const ref of value) numbers.add(fileNumber(ref));
-    if (typeof value !== "string") continue;
+  // Drawing images are file numbers. Card options are ordinary text and can each contain a number.
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "images" && Array.isArray(value)) for (const ref of value) numbers.add(fileNumber(ref));
+    if (key === "options" && Array.isArray(value)) for (const label of value) scan(label);
+    if (typeof value === "string") scan(value);
+  }
+  function scan(value: string) {
     const text = value.normalize("NFKC");
     for (const ref of tokensIn(text, true)) numbers.add(ref);
     for (const match of text.matchAll(/(?<![a-z0-9_])f\d{1,6}(?![a-z0-9_])/gi)) numbers.add(fileNumber(match[0]));
@@ -250,6 +265,14 @@ function keptInput(name: string, input: unknown, refs: RunRefs | null): { input?
   return { input, bindings };
 }
 
+/** Only one card can have been posted. Only a call alone in the final round can share the answer's words. */
+function validCards(calls: ReadonlyArray<{ name: string; round: number; terminal?: true }>): boolean {
+  const cards = calls.filter(c => isCard(c.name));
+  if (cards.length > 1) return false;
+  const card = cards[0];
+  return !card?.terminal || (calls.at(-1) === card && calls.at(-2)?.round !== card.round);
+}
+
 /**
  * Keep the rounds the answer used, subject to the original limits on the number of calls. A reply that
  * looped past its caps would otherwise displace much of the conversation. A refusal keeps its sentence
@@ -260,7 +283,8 @@ export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | nul
   // from the record has none: never substitute an empty prompt for it, and never let it hide the call that did draw.
   // A file read may have supplied the brief for a drawing in a later round. Leave that read out before
   // counting slots, without closing up the rounds or losing the checked input of the drawing it led to.
-  trace = trace.filter((c) => REPLAY_TOOLS.includes(c.name) && (c.name !== GENERATE_IMAGE || (c.outcome === "ok" && c.input !== undefined)));
+  trace = trace.filter((c) => REPLAY_TOOLS.includes(c.name) && ((c.name !== GENERATE_IMAGE && !isCard(c.name)) || (c.outcome === "ok" && c.input !== undefined)));
+  if (!validCards(trace)) return null;
   if (drawingsIn(trace) > 1 || trace.some((c) => c.name === GENERATE_IMAGE && !isDrawingInput(c.input))) return null;
   const asks = asksIn(trace);
   const capped = cappedIn(trace);
@@ -272,7 +296,8 @@ export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | nul
     const pages = c.name === SEARCH_WEB ? { pages: (c.pages ?? []).filter((n) => Number.isSafeInteger(n) && n >= 1).slice(0, PAGES_MAX) } : {};
     // Of what a web search found, only its excerpt.
     const excerpts = c.name === SEARCH_WEB && Array.isArray(c.excerpts) && c.excerpts.length > 0 ? { excerpts: keptExcerpts(c.excerpts, refs) } : {};
-    return { name: c.name, round: c.round, outcome: "ok", ...keptInput(c.name, c.input, refs), ...found, ...pages, ...excerpts };
+    const terminal = isCard(c.name) && c.terminal ? { terminal: true as const } : {};
+    return { name: c.name, round: c.round, outcome: "ok", ...terminal, ...keptInput(c.name, c.input, refs), ...found, ...pages, ...excerpts };
   });
 }
 
@@ -280,12 +305,14 @@ export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | nul
 function storedCall(v: unknown): StoredToolCall | null {
   if (!isRecord(v) || typeof v.name !== "string" || !REPLAY_TOOLS.includes(v.name) || !Number.isSafeInteger(v.round) || (v.round as number) < 1 || (v.round as number) > ROUNDS_MAX) return null;
   const { name, round } = v as { name: string; round: number };
+  if (v.terminal !== undefined && (!isCard(name) || v.terminal !== true)) return null;
   if (v.outcome === "refused") {
-    if (name === GENERATE_IMAGE || Object.hasOwn(v, "input") || typeof v.error !== "string" || !REFUSAL_SENTENCES.has(v.error)) return null;
+    if (isCard(name) || name === GENERATE_IMAGE || Object.hasOwn(v, "input") || typeof v.error !== "string" || !REFUSAL_SENTENCES.has(v.error)) return null;
     return { name, round, outcome: "refused", error: v.error };
   }
   if (v.outcome !== "ok") return null;
   const call: Extract<StoredToolCall, { outcome: "ok" }> = { name, round, outcome: "ok" };
+  if (v.terminal === true) call.terminal = true;
   if (name === SEND_FILE) {
     // A legacy byte count belongs to neither the record nor a call. The post, including any cleaned
     // filename and the number this request gives it, is the sole evidence of what was delivered.
@@ -325,7 +352,7 @@ export function toolCallsOf(value: unknown): StoredToolCall[] | null {
     calls.push(c);
   }
   const asks = asksIn(calls);
-  return calls.length === 0 || asks > 1 || drawingsIn(calls) > 1 || calls.length - asks > CALLS_MAX ? null : calls;
+  return calls.length === 0 || asks > 1 || !validCards(calls) || drawingsIn(calls) > 1 || calls.length - asks > CALLS_MAX ? null : calls;
 }
 
 /**
@@ -372,6 +399,14 @@ export interface ReplayFacts {
   asked?: AskedFacts | null;
   /** The posted picture is still here and among the newest drawings with a kept call (agents/context.ts). */
   drawing?: boolean;
+  /** Only the visible card attached to this very post can vouch for a stored call. */
+  card?: { seq: number; question: string; options: string[]; mode?: "vote" | "signup"; closesAt?: string };
+}
+
+function matchesCard(input: StoredInput, card: ReplayFacts["card"]): boolean {
+  if (!card || !("options" in input) || !Array.isArray(input.options)) return false;
+  return ("mode" in input ? input.mode : undefined) === card.mode && ("closes_at" in input) === (card.closesAt !== undefined)
+    && input.question === card.question && input.options.length === card.options.length && input.options.every((s, i) => s === card.options[i]);
 }
 
 /**
@@ -436,6 +471,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
   if (c.name === MY_ACTIVITY) return { text_kept_here: false, note: "当时查过自己做过的事，详情需要重新查。", date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
+  if (isCard(c.name)) return { state: "offered", date: facts.day };
   if (c.name === GENERATE_IMAGE) return { date: facts.day }; // The number and the owner's words come from the post (withDeliveries).
   return { note: TIME_NOTE, date: facts.day };
 }
@@ -476,9 +512,12 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Replay
     const schema = offered.get(c.name);
     const input = c.outcome === "ok" ? c.input : undefined;
     const bindings = c.outcome === "ok" ? c.bindings : undefined;
+    // The dated state already describes a card whose call cannot return. Never add a second receipt.
+    const card = isCard(c.name);
+    if (card && (!input || !matchesCard(input, facts.card))) continue;
     const same = input && bindings && [...references(input)].every((ref) => Object.hasOwn(bindings, ref) && facts.refs?.fileOf(ref) === bindings[ref]);
     if (!input || !same || !schema || !expressible(input, schema) || (c.name === GENERATE_IMAGE && !facts.drawing)) {
-      if (c.name !== GENERATE_IMAGE && c.name !== SEND_FILE && (c.name !== ASK_AGENT || facts.asked)) {
+      if (!card && c.name !== GENERATE_IMAGE && c.name !== SEND_FILE && (c.name !== ASK_AGENT || facts.asked)) {
         const asked = facts.asked ? { to: facts.asked.to, status: facts.asked.status } : null;
         const result = resultOf(c, { ...facts, asked }, false);
         records.push(`（系统记录，那次回复使用工具的情况）${JSON.stringify({ tool: c.name, result })}`);
@@ -492,8 +531,13 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Replay
     const id = replayId(facts.messageId, index);
     const call: ReplayCall = { type: "tool-call", id, name: c.name, input };
     const result: ReplayResult = { type: "tool-result", id, name: c.name, output: resultOf(c, facts, real) };
-    rounds[rounds.length - 1]!.calls.push(call);
-    rounds[rounds.length - 1]!.results.push(result);
+    const current = rounds[rounds.length - 1]!;
+    if (card && facts.card) {
+      current.cardSeq = facts.card.seq;
+      if (c.outcome === "ok" && c.terminal) current.terminal = true;
+    }
+    current.calls.push(call);
+    current.results.push(result);
   }
   return rounds.length > 0 ? rounds : null;
 }

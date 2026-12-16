@@ -4,11 +4,11 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { ToolSpec } from "../models/gateway.ts";
 import { principalDisabledSql } from "../principals/active.ts";
-import { cardLabel as label } from "./card-label.ts";
+import { choiceInput, OFFER_CHOICES } from "./card-label.ts";
 import { pollStates, type PollState } from "./polls.ts";
 import { insertMessage, type StoredMessage } from "./model.ts";
 
-export const OFFER_CHOICES = "offer_choices";
+export { choiceInput, OFFER_CHOICES };
 export const choiceSpec: ToolSpec = {
   name: OFFER_CHOICES,
   description: "给你正在回答的这一个人几个可点的选项，别人点不了。用在：接下来怎么做取决于对方从两到四个现成的答案里选哪个，而且所有合理的答案你都能列出来——刚有人提到了几个候选，或者这件事本来就只有这几种做法。不用在：对方自己说更自然的（地点、喜好、名字、数量、想做什么），答案可能不止这几个的，感受，已经决定的事，闲聊里随口一问；也不用来问群里好几个人（投票、报名、谁带什么）。只有调用才会在最后的回复下显示，一条回复一组。问题和选项只写单行纯文字，不带链接、账号或引用。",
@@ -21,10 +21,6 @@ export const choiceSpec: ToolSpec = {
   },
 };
 
-export const choiceInput = z.strictObject({
-  question: label(40),
-  options: z.array(label(12)).min(2).max(4).refine(a => new Set(a.map(s => s.normalize("NFKC"))).size === a.length),
-});
 export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string };
 
 // Only the first reply to a single tap may use M for web search, drawing and a follow-up

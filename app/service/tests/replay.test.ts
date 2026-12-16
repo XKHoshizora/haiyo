@@ -1,3 +1,5 @@
+import { choiceSpec } from "../src/messages/choices.ts";
+import { pollSpec } from "../src/messages/polls.ts";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { ASK_AGENT } from "../src/agents/tools/ask.ts";
@@ -602,5 +604,58 @@ describe("ask_agent in the replay (errands B11)", () => {
     expect(plain.map((r) => r.calls.length)).toEqual([2, 1]);
     expect(isDeepStrictEqual(plain.map((r) => r.calls), recent.map((r) => r.calls))).toBe(true);
     for (const r of [...plain, ...recent]) expect(r.results.map((p) => p.id)).toEqual(r.calls.map((p) => p.id));
+  });
+});
+
+describe("card history", () => {
+  const input = { question: "Q", options: ["A", "B"] };
+  const offered = new Map([choiceSpec, pollSpec, clockSpec].map(t => [t.name, t.parameters]));
+  const facts = { day: DAY, messageId: "one", webSources: null, webCites: null };
+  const trace = { name: choiceSpec.name, round: 2, outcome: "ok", input, terminal: true } as const;
+  const card = { seq: 2, ...input };
+
+  it("requires a visible matching post, a complete record and the current schema without taking a clock slot", () => {
+    const saved = storedToolCalls([{ name: CURRENT_TIME, round: 1, outcome: "ok", input: {} }, trace], null, 1);
+    expect(toolCallsOf(saved)).toEqual([{ name: CURRENT_TIME, round: 1, outcome: "ok", input: {}, bindings: {} }, { ...trace, bindings: {} }]);
+    for (const [seen, tools] of [[facts, offered], [{ ...facts, card: { ...card, question: "else" } }, offered],
+      [{ ...facts, card }, ALL], [{ ...facts, card }, new Map([...offered, [trace.name, { type: "object", properties: { other: { type: "string" } }, required: ["other"] }]])]] as const) {
+      const entry = withReplay({ role: "assistant", text: "words" }, saved, seen, { tools, maxCalls: 1 });
+      expect(entry.replay?.flatMap(r => r.calls.map(c => c.name))).toEqual([CURRENT_TIME]);
+      expect(entry.receipt).toBeUndefined();
+    }
+    expect(replayOf(saved, { ...facts, card }, offered, 1)?.map(r => r.calls[0]?.name)).toEqual([CURRENT_TIME, trace.name]);
+    expect(replayOf(saved, { ...facts, card }, offered, 0)).toBeNull();
+    expect(replayOf([trace], { ...facts, card }, offered)).toBeNull();
+    expect(toolCallsOf([trace, trace])).toBeNull();
+    for (const bad of [{ ...input, extra: "hidden" }, { ...input, options: ["A", "Ａ"] }, { ...input, options: ["A", "〔m1〕"] }]) {
+      expect(toolCallsOf([{ ...trace, input: bad, bindings: {} }])).toBeNull();
+    }
+  });
+
+  it("checks option references and keeps an explicit closing time byte for byte without inventing a default", () => {
+    const refs = new RunRefs();
+    refs.file("one", { conversationId: "1", seq: 1 });
+    const changed = new RunRefs();
+    changed.file("two", { conversationId: "1", seq: 1 });
+    for (const when of [{}, { closes_at: "2026-11-23T9:05" }]) {
+      const poll = { ...input, mode: "signup" as const, options: ["A", "f1"], ...when };
+      const post = { ...facts, card: { ...card, ...poll, ...("closes_at" in when ? { closesAt: "2026-11-23T09:05:00Z" } : {}) } };
+      const stored = storedToolCalls([{ ...trace, name: pollSpec.name, input: poll }], refs);
+      expect(replayOf(stored, { ...post, refs }, offered)?.[0]?.calls[0]?.input).toEqual(poll);
+      expect(replayOf(stored, { ...post, refs: changed }, offered)).toBeNull();
+    }
+  });
+
+  it("keeps the full dated fact when the budget drops the assistant and shortens it only alongside the actual call", () => {
+    const reply = withReplay({ role: "assistant", text: "words" }, storedToolCalls([trace], null), { ...facts, card }, { tools: offered, maxCalls: CAP });
+    const user = { role: "user", text: "next" } as const;
+    const fact = { role: "user", text: "full dated fact", cardFact: { seq: 2, brief: "dated state" } } as const;
+    const show = (room: number) => {
+      const plan = new ContextPlan([user, reply, fact, user], room);
+      plan.keepOlder();
+      return plan.build().messages.flatMap(m => m.parts.map(partText));
+    };
+    expect(show(minimalTokens(fact) + minimalTokens(user))).toEqual([fact.text, user.text]);
+    expect(show(5000).slice(-2)).toEqual([fact.cardFact.brief, user.text]);
   });
 });

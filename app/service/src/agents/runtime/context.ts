@@ -75,6 +75,10 @@ export interface ContextAttachment {
 export interface ReplayRound {
   calls: ReplayCall[];
   results: ReplayResult[];
+  /** The dated state may omit the labels only when this call actually fits. */
+  cardSeq?: number;
+  /** The reply ended with words and this call together, with no later answering round. */
+  terminal?: true;
 }
 
 /** One message as it may be shown: the owner's as `user`, the Agent's as `assistant`. */
@@ -101,6 +105,8 @@ export interface ContextEntry {
    * rounds, returned before its text (`ContextPlan.build`), kept or left out with it. Absent: none (every other entry).
    */
   replay?: ReplayRound[];
+  /** Keep the full fact in the budget. The call it describes can fall outside the final window. */
+  cardFact?: { seq: number; brief: string };
   /** A delivery without a replay. Count it with its reply even when the reply had no words. It belongs on the input
    * side of the exchange, never in the Agent's speech (agents/replay.ts, withDeliveries). */
   receipt?: string;
@@ -110,7 +116,7 @@ export interface ContextEntry {
   /**
    * An Agent's acknowledgement (agents/context.ts `loadPage`, a plan that replays): right before an entry with a replay it
    * is sent at the head of that answer's turn, after the last result, not before the first call (`ContextPlan.build`), so
-   * that no replayed turn holds text and then a call — the shape of the reply being written, which was copied (harness
+   * that a lookup has no preface to copy. A terminal card is part of the answer itself (harness
    * design §3).
    */
   ack?: true;
@@ -918,7 +924,7 @@ export class ContextPlan {
    * An Agent's reply with a replay (`ContextEntry.replay`) returns as its rounds first — each round's calls in an
    * Agent's turn, then a `tool` turn of their results — and then its text in a turn of its own, headed by its
    * acknowledgement (`ContextEntry.ack`, held back from before the first call) (harness design §3, the layout); a later
-   * round's text before its calls is part of that text, so it comes after the last result. Lowered (gateway.ts
+   * round's text before its calls is part of that text. Only a terminal card goes with it, before its result. Lowered (gateway.ts
    * `ModelCall.messages`), that is the turns as they were: `[acknowledgement, answer]` in one turn.
    * `tokens`: what they are counted as at ratio 1 (`partTokens`: the estimate admission corrects and settlement learns
    * from, not the plan's count; a replayed call or result at `TOOL_TEXT_FACTOR`); `fixed`: the part of it that is images
@@ -943,6 +949,7 @@ export class ContextPlan {
     };
     /** An acknowledgement held back to head its answer's turn after the results (`ContextEntry.ack`). */
     let held: Part[] = [];
+    const cards = new Set(oldestFirst.flatMap(({ entry }) => entry.replay?.flatMap(r => r.cardSeq ?? []) ?? []));
     /** What each entry was written as (`PlanStamp`): said here, where the parts are made. */
     const stamps: PlanStamp[] = [];
     for (const [i, { entry, contents, reasons, notes, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
@@ -961,7 +968,9 @@ export class ContextPlan {
         });
         if (entry.text !== "") parts.push({ type: "text", text: entry.text });
       } else {
-        if (entry.text !== "") parts.push({ type: "text", text: entry.text });
+        if (!cut && entry.cardFact && cards.has(entry.cardFact.seq)) {
+          parts.push({ type: "text", text: entry.cardFact.brief, whenLowered: entry.text });
+        } else if (entry.text !== "") parts.push({ type: "text", text: entry.text });
         if (files[0]) {
           // (A numbered picture shown as image content: its label, then the image — `fileParts`.)
           const made = fileParts(files[0], contents[0] ?? null);
@@ -979,11 +988,12 @@ export class ContextPlan {
         held = parts;
         continue;
       }
+      const words = [...held, ...parts];
       for (const round of entry.replay ?? []) {
-        add("assistant", round.calls);
+        add("assistant", round.terminal ? [...words, ...round.calls] : round.calls);
         add("tool", round.results);
       }
-      if (held.length || parts.length) add(entry.role, [...held, ...parts]);
+      if (words.length && !entry.replay?.at(-1)?.terminal) add(entry.role, words);
       if (entry.after) {
         const fact: Part[] = [{ type: "text", text: entry.after }];
         add("user", fact);

@@ -1,17 +1,16 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import { dateWords, personZone } from "../accounts/zone.ts";
-import { calendarDate, clockTime, instantOf } from "../agents/timers/when.ts";
+import { instantOf } from "../agents/timers/when.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, clientTxnReused } from "../errors.ts";
 import type { ToolSpec } from "../models/gateway.ts";
 import { principalDisabledSql } from "../principals/active.ts";
-import { cardLabel } from "./card-label.ts";
+import { pollInput, pollTime, START_POLL } from "./card-label.ts";
 import type { Choice, TapInput } from "./choices.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "./model.ts";
 
-export const START_POLL = "start_poll";
+export { pollInput, START_POLL };
 export const pollSpec: ToolSpec = {
   name: START_POLL,
   description: "只在这次叫你的人亲自请你发起时用。让群里每个人点选，实名统计。vote 每人一票，signup 认领任意多项。下次在这里说话时能看到进展。已有投票或认领时，只有原提问人或你的主人才可请你换掉，其他人请指向原来的那条。问题和选项用单行纯文字，不带链接、账号或引用。closes_at 按提问人的当地时间填 YYYY-MM-DD HH:mm，10 分钟到 7 天，默认 24 小时。",
@@ -26,20 +25,11 @@ export const pollSpec: ToolSpec = {
   },
 };
 
-export const pollInput = z.strictObject({
-  mode: z.enum(["vote", "signup"]),
-  question: cardLabel(40),
-  options: z.array(cardLabel(16)).min(2).max(6).refine(a => new Set(a.map(s => s.normalize("NFKC"))).size === a.length),
-  closes_at: z.string().optional(),
-});
-
 export function pollDeadline(value: string | undefined, zone: string, now: number): Date | null {
   if (value === undefined) return new Date(now + 86_400_000);
-  const parts = /^(\d{4}-\d{2}-\d{2})[ T](\d\d?:\d\d)$/.exec(value);
-  const date = calendarDate(parts?.[1]);
-  const time = clockTime(parts?.[2]);
-  if (!date || !time) return null;
-  const at = instantOf(date.y, date.m, date.d, time, zone);
+  const date = pollTime(value);
+  if (!date) return null;
+  const at = instantOf(date.y, date.m, date.d, date.time, zone);
   return at - now >= 600_000 && at - now <= 7 * 86_400_000 ? new Date(at) : null;
 }
 

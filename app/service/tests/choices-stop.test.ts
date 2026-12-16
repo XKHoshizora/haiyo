@@ -32,6 +32,7 @@ it("a stop during a terminal card call keeps the words once, charges the round a
   expect(answer?.text === text).toBe(true);
   expect(answer?.stopped).toBe(true);
   expect(answer.card).toBeUndefined();
+  expect((await db.query("select body from messages where conversation_id=$1 and seq=$2", [agent.conversationId, first.json.message.seq + 1])).rows[0]!.body).not.toHaveProperty("toolCalls");
   expect(gateway.calls).toHaveLength(1);
   expect((await db.query("select outcome, output_tokens::int as tokens from usage_records where run_id=$1", [run])).rows)
     .toEqual([{ outcome: "stopped", tokens: 32 }]);

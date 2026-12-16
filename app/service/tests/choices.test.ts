@@ -1,8 +1,12 @@
 import { afterEach, expect, it } from "vitest";
 import { ownerCallOf, ownerWroteACall } from "../src/agents/runs.ts";
 import { ownerTypedCall } from "../src/agents/timers/store.ts";
-import { isOwnerMessage, ownersOwnWords } from "../src/agents/external/authority.ts";
+import { project, renderEnvelope } from "../src/agents/external/view.ts";
+import { profileOf } from "../src/agents/external/profile.ts";
+import { isOwnerMessage, ownersOwnWords, writeAsks } from "../src/agents/external/authority.ts";
 import { judgeable } from "../src/agents/proactive/candidates.ts";
+import { partText } from "../src/agents/runtime/context.ts";
+import { onMessages } from "../src/conversations/events.ts";
 import { NOTHING } from "../src/agents/runtime/port.ts";
 import { choiceInput } from "../src/messages/choices.ts";
 import { messageAlert } from "../src/push/alert.ts";
@@ -204,6 +208,9 @@ it("an owner retry cannot spend the same tap a second time", async () => {
   expect(retry).not.toBe(runId);
   expect(await ownerCallOf(db, retry)).toBeNull();
   expect(gateway.calls.at(-1)?.tools?.some(t => ["my_activity", "offer_choices", "ask_agent"].includes(t.name))).toBe(false);
+  const retryHistory = gateway.calls.at(-1)!.messages;
+  expect(retryHistory.some(t => t.parts.some(p => p.type === "tool-call" && p.name === tool.name))).toBe(false);
+  expect(retryHistory.some(t => t.role === "user" && t.parts.some(p => p.type === "text" && [input.question, ...input.options, "closedAt"].every(s => p.text.includes(s))))).toBe(true);
 });
 
 it("the web exception is M alone and a tap never starts an errand", async () => {
@@ -381,5 +388,123 @@ it("the words with just a card finish the reply, settle once and keep the preced
   const history = "call" in begun ? JSON.stringify(begun.call.messages) : "";
   expect(history.split("喜欢哪种？").length).toBe(2);
   expect(history.includes("search")).toBe(true);
-  expect(history.includes("offer_choices")).toBe(false);
+  const turns = "call" in begun ? begun.call.messages : [];
+  expect(turns.map(t => t.role)).toEqual(["user", "assistant", "tool", "assistant", "tool", "user"]);
+  expect(turns[3]?.parts).toEqual([{ type: "text", text: "喜欢哪种？" }, { type: "tool-call", id: expect.any(String), ...tool }]);
+  expect(turns[4]?.parts).toEqual([{ type: "tool-result", name: tool.name, id: (turns[3]?.parts[1] as { id: string }).id, output: { state: "offered", date: expect.any(String) } }]);
+});
+
+it("keeps both lone card calls privately and shows each once on the third request", async () => {
+  const owner = await signUp(app, "host");
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+  const room = agent.conversationId;
+  const socket = await connect(app, owner);
+  let events = 0;
+  let leaked = false;
+  const off = onMessages(app, batch => {
+    events += batch.length;
+    leaked ||= JSON.stringify(batch).includes("toolCalls");
+  });
+  const first = await say(owner, room, "选风格");
+  gateway.callTools([tool], { text: "第一组" });
+  await run();
+  const seq = first.seq + 1;
+  const saved = (await db.query("select body from messages where conversation_id=$1 and seq=$2", [room, seq])).rows[0]!.body;
+  off();
+  expect(saved.toolCalls).toEqual([{ ...tool, round: 1, outcome: "ok", bindings: {}, terminal: true }]);
+  expect(events).toBeGreaterThan(0);
+  expect(leaked).toBe(false);
+  expect((await tap(owner, room, seq, 1)).status).toBe(201);
+  expect(gateway.pending()).toBe(0);
+  gateway = scriptedGateway();
+  const second = { name: tool.name, input: { question: "尺寸？", options: ["小", "大"] } };
+  gateway.callTools([second], { text: "第二组" });
+  await run();
+  expect(gateway.calls[0]!.messages.some(t => t.parts.some(p => p.type === "tool-call" && p.name === tool.name))).toBe(true);
+  expect(gateway.pending()).toBe(0);
+  gateway = scriptedGateway();
+  await socket.waitFor(f => f.type === "message" && f.message.seq === seq + 2);
+  expect(JSON.stringify(socket.events).includes("toolCalls")).toBe(false);
+  expect(await read(owner, room, seq)).not.toHaveProperty("toolCalls");
+  for (const prefix of ["/api", "/api/conversations/" + room]) {
+    const found = await api(app, owner, "GET", prefix + "/search?q=" + encodeURIComponent("第一组"));
+    expect(found.json.messages).toHaveLength(1);
+    expect(JSON.stringify(found.json).includes("toolCalls")).toBe(false);
+    const privateKey = await api(app, owner, "GET", prefix + "/search?q=offer_choices");
+    expect(privateKey.json.messages).toHaveLength(0);
+  }
+  await say(owner, room, "再来");
+  gateway.reply("好");
+  await run();
+  const turns = gateway.calls.at(-1)!.messages;
+  expect(turns.map(t => t.role)).toEqual(["user", "assistant", "tool", "user", "assistant", "tool", "user"]);
+  const visible = turns.flatMap(t => t.parts.map(partText)).join("");
+  for (const s of ["第一组", "第二组", input.question, second.input.question, "点了选项", "answered"]) expect(visible.split(s)).toHaveLength(2);
+  expect(turns[3]!.parts.map(partText).join("")).toContain("closedAt");
+  expect(turns[6]!.parts.map(partText).join("")).toContain("closes");
+  const ids = turns.flatMap(t => t.parts.flatMap(p => p.type === "tool-call" || p.type === "tool-result" ? [p.id] : []));
+  expect(ids).toEqual([ids[0], ids[0], ids[2], ids[2]]);
+  expect(ids[0]).not.toBe(ids[2]);
+});
+
+it("retains the full dated fact without guessing an old call, even beside another replay", async () => {
+  const { owner, room, seq } = await offer();
+  await db.query("update messages set body=jsonb_set(body,'{toolCalls}',(select jsonb_agg(c) from jsonb_array_elements(body->'toolCalls') c where c->>'name'='search_messages')) where conversation_id=$1 and seq=$2", [room, seq]);
+  await say(owner, room, "再来");
+  gateway.reply("好");
+  await run();
+  const history = gateway.calls.at(-1)!.messages;
+  expect(history.flatMap(t => t.parts.flatMap(p => p.type === "tool-call" ? [p.name] : []))).toEqual(["search_messages"]);
+  expect(history.some(t => t.role === "user" && t.parts.some(p => p.type === "text" && [input.question, ...input.options, "给出的选项"].every(s => p.text.includes(s))))).toBe(true);
+});
+
+it("keeps a mixed round before the final words and drops a second offer that never made a card", async () => {
+  const { owner, room } = await offer();
+  const next = await say(owner, room, "再问我");
+  gateway.callTools([tool, { name: tool.name, input: { ...input, options: ["小", "大"] } }]).reply("选哪一个？");
+  await run();
+  const body = (await db.query("select body from messages where conversation_id=$1 and seq=$2", [room, next.seq + 1])).rows[0]!.body;
+  expect(body.toolCalls).toEqual([{ ...tool, round: 1, outcome: "ok", bindings: {} }]);
+  const turns = gateway.calls.at(-1)!.messages;
+  const i = turns.findIndex(t => t.parts.some(p => p.type === "tool-call" && p.name === tool.name));
+  expect(i).toBeGreaterThan(0);
+  expect(turns[i]!.parts.map(p => p.type)).toEqual(["tool-call", "tool-call"]);
+  expect(turns[i + 1]!.parts.map(p => p.type)).toEqual(["tool-result", "tool-result"]);
+  expect(turns[i + 2]!.parts.map(partText)).toEqual(["先看看。", "你喜欢哪种？"]);
+});
+
+it("never sends a local card trace when the same conversation is later prepared for an external Agent", async () => {
+  const { owner, agent, room, seq } = await offer();
+  const next = await say(owner, room, "继续");
+  await db.query("update agent_runs set status='cancelled',finished_at=now() where conversation_id=$1 and status='queued'", [room]);
+  await db.query("update agents set producer='external',model_source=null,site_model_id=null where principal_id=$1", [agent.id]);
+  const c = await db.query("insert into external_connections(owner_id,kind,machine,public_key) values ($1,'connector','laptop','pk') returning id", [owner.id]);
+  await db.query("insert into external_agents(agent_id,connection_id,product,family,route,billing,billing_seen,form) values ($1,$2,'claude_code','local','cli','key','key','full')", [agent.id, c.rows[0]!.id]);
+  const id = (await db.query(`insert into agent_runs(purpose,conversation_id,agent_id,owner_id,status,lane,caller_id,call_seqs,covers_seq,triggered_by)
+    values ('reply',$1,$2,$3,'queued','own',$3,array[$4::bigint],$4,'human') returning id`, [room, agent.id, owner.id, next.seq])).rows[0]!.id;
+  await db.tx(t => writeAsks(t, id, [{ seq: next.seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }], "new"));
+  const out = await app.agentPort.prepareExternalRun({ id, agentId: agent.id, conversationId: room, ownerId: owner.id }, profileOf("claude_code"));
+  if (!out.prepared) throw new Error("missing external plan");
+  const sent = renderEnvelope(project(out.plan), { asked: [next.seq], session: { resume: false, epoch: 1 }, choice: null });
+  if (!sent.ok) throw new Error(sent.reason);
+  const text = JSON.stringify(sent.envelope);
+  expect(text.includes("给出的选项")).toBe(true);
+  expect(/toolCalls|offer_choices|tool-call|tool-result|bindings/.test(text)).toBe(false);
+  const saved = (await db.query("select body from messages where conversation_id=$1 and seq=$2", [room, seq])).rows[0]!.body;
+  expect(saved.toolCalls.some((c: { name: string }) => c.name === tool.name)).toBe(true);
+});
+
+it("turning choices off hides earlier card calls and state while a lookup in the same reply still returns", async () => {
+  const { owner, room } = await offer();
+  app.deps.config.chatChoices = "off";
+  try {
+    await say(owner, room, "继续");
+    gateway.reply("好");
+    await run();
+    const history = gateway.calls.at(-1)!.messages;
+    expect(history.flatMap(t => t.parts.flatMap(p => p.type === "tool-call" ? [p.name] : []))).toEqual(["search_messages"]);
+    expect([tool.name, input.question, ...input.options, "给出的选项"].some(s => JSON.stringify(history).includes(s))).toBe(false);
+  } finally {
+    app.deps.config.chatChoices = "on";
+  }
 });

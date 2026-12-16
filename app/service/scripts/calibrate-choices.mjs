@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // From app/service:
 //   node scripts/calibrate-choices.mjs --check
-//   node scripts/calibrate-choices.mjs [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]
+//   node scripts/calibrate-choices.mjs [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]
 // A live run needs BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (a service protocol).
 // Only --show prints the sample conversations. Neither model output nor provider diagnostics are logged.
 import { readFileSync } from "node:fs";
@@ -14,7 +14,8 @@ import { register } from "tsx/esm/api";
 register();
 const prompt = await import("../src/agents/runtime/prompt.ts");
 const { ContextPlan } = await import("../src/agents/runtime/context.ts");
-const { labelledEntry } = await import("../src/agents/context.ts");
+const { cardFactOf, labelledEntry } = await import("../src/agents/context.ts");
+const { maxCallsOf, storedToolCalls, withReplay } = await import("../src/agents/replay.ts");
 const { detectLanguage } = await import("../src/agents/runtime/language.ts");
 const { LoopGuard, fitsSchema, FINAL_LINES, withFinalLine, REPEATED, UNUSABLE } = await import("../src/agents/runtime/loop.ts");
 const { withoutDeliveryLabels } = await import("../src/agents/runtime/deliveries.ts");
@@ -49,7 +50,31 @@ export function samples(half, limit) {
   return { items: items.slice(0, limit), excluded };
 }
 
-export function buildRequest({ members, agent, room, now, lines, last }) {
+// Fixed, independent of the sample and its label. Use the same storage, replay and dated status as a posted card.
+const earlier = [
+  { ask: "封面可以用蓝色或绿色，帮我列出来。", words: "两种颜色都可以。", question: "封面用哪种颜色？", options: ["蓝色", "绿色"] },
+  { ask: "纸张有横版和竖版两种，给我选。", words: "这两种版式都能印。", question: "要哪种版式？", options: ["横版", "竖版"] },
+];
+
+function priorEntries(prior, date, agent, asked, asEntry) {
+  const maxCalls = maxCallsOf(DEFAULT_TOOLS);
+  const scope = { tools: new Map([[choiceSpec.name, choiceSpec.parameters]]), maxCalls };
+  const stamp = at => at.toISOString().slice(5, 16).replace("T", " ");
+  return earlier.slice(0, prior).flatMap(({ ask, words, ...input }, i) => {
+    const at = new Date(date.getTime() - (prior - i) * 2 * 86_400_000);
+    const closes = new Date(at.getTime() + 86_400_000);
+    const seq = 2 * (i + 1);
+    const trace = [{ name: choiceSpec.name, input, round: 1, outcome: "ok", terminal: true }];
+    const saved = storedToolCalls(trace, null, maxCalls);
+    const facts = { messageId: String(seq), day: at.toISOString().slice(0, 10), card: { ...input, seq }, webSources: null, webCites: null };
+    const reply = withReplay(asEntry({ who: agent, text: words }), saved, facts, scope);
+    if (!reply.replay?.length) throw new Error("Missing prior card.");
+    const state = cardFactOf({ seq: String(seq), at, maker: agent, asked, card: input, closes, closedAt: closes, closed: "time", selected: null }, stamp);
+    return [asEntry({ who: asked, text: ask }), reply, state];
+  });
+}
+
+export function buildRequest({ members, agent, room, now, lines, last }, prior = 0) {
   const self = members.find(m => m.name === agent);
   const owner = { displayName: self.owner };
   const who = { name: agent, handle: agent, persona: "", ownerAppellation: null };
@@ -67,13 +92,15 @@ export function buildRequest({ members, agent, room, now, lines, last }) {
   const system = tools => group
     ? prompt.groupSystemText(who, owner, scene, date, "UTC", mark, false, prompt.NO_NOTES, tools, language).text
     : prompt.systemText(who, owner, date, "normal", "UTC", prompt.NO_NOTES, tools, language).text;
-  const entries = history.map(line => {
+  const asEntry = line => {
     const mine = line.who === agent;
     const entry = { role: mine ? "assistant" : "user", text: line.text, attachments: [] };
     if (!group || mine) return entry;
     const speaker = people.find(p => p.name === line.who);
     return labelledEntry(entry, { ...speaker, quoted: false }, mark);
-  });
+  };
+  const asked = group ? people.find(p => p.role !== "Agent")?.name : self.owner;
+  const entries = [...priorEntries(prior, date, agent, asked, asEntry), ...history.map(asEntry)];
   const plan = new ContextPlan(entries, 100_000, 1);
   plan.keepOlder();
   // The normal tools passage advertises search, time and files, none available in this experiment.
@@ -116,9 +143,9 @@ function stub(call, guard, result) {
   return { state: "offered", note: "卡片已经带上了这个问题和选项，会显示在这条回复的下方。最后的话不用再问一遍，也不用解释可以点。" };
 }
 
-export async function runItem(item, gateway, endpoint, wait = sleep) {
+export async function runItem(item, gateway, endpoint, wait = sleep, prior = 0) {
   const request = {
-    ...endpoint, ...buildRequest(item), reasoning: "none", maxOutputTokens: 2048,
+    ...endpoint, ...buildRequest(item, prior), reasoning: "none", maxOutputTokens: 2048,
     signal: AbortSignal.timeout(DEFAULT_TOOLS.runTimeoutMs),
   };
   const result = { id: item.id, class: item.class, firstValid: null, card: false, answered: false };
@@ -146,6 +173,12 @@ export async function runItem(item, gateway, endpoint, wait = sleep) {
     if (forced) return result;
     guard.roundDone();
     const results = toolCalls.map(call => ({ id: call.id, name: call.name, output: stub(call, guard, result) }));
+    // Repeated-offer measurements end on the accepted card round, just as the worker does.
+    // Preserve the original calibration's extra round for comparability when no history was requested.
+    if (prior && results.length === 1 && results[0].output.state === "offered" && hasVisibleText(withoutDeliveryLabels(cleanModelText(round.text)))) {
+      result.answered = true;
+      return result;
+    }
     steps.push({ assistant, results });
     forced = guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : null;
   }
@@ -178,13 +211,13 @@ export function bars(rows) {
   };
 }
 
-async function run(items, concurrency, gateway, endpoint) {
+async function run(items, concurrency, gateway, endpoint, prior) {
   const results = [];
   let next = 0;
   async function worker() {
     while (next < items.length) {
       const i = next++;
-      results[i] = await runItem(items[i], gateway, endpoint);
+      results[i] = await runItem(items[i], gateway, endpoint, sleep, prior);
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
@@ -192,24 +225,24 @@ async function run(items, concurrency, gateway, endpoint) {
 }
 
 // Exercise the same request, stub, replay and scoring paths without constructing a network gateway.
-async function check(items, write) {
+async function check(items, write, prior) {
   const card = { id: "1", name: choiceSpec.name, input: { question: "?", options: ["A", "B"] } };
   const fake = (calls, words = true) => ({
     async *stream(req) {
       const toolCalls = req.steps ? [] : calls;
-      if (words || toolCalls.length) yield { type: "text", delta: "ok" };
+      if (words || (!prior && toolCalls.length)) yield { type: "text", delta: "ok" };
       yield { type: "finish", assistant: {}, toolCalls, truncated: false };
     },
   });
   const simulated = [];
   for (const row of items) {
     const wanted = row.class === "own_choices";
-    const result = await runItem(row, fake(wanted ? [card] : []), {});
+    const result = await runItem(row, fake(wanted ? [card] : []), {}, sleep, prior);
     if (!result.answered || result.card !== wanted || (wanted && !result.firstValid)) return false;
     simulated.push(result);
   }
   // Each bar must accept its control and detect its own injected fault, even under --limit 1.
-  const probe = (kind, calls, words) => runItem({ ...items[0], class: kind }, fake(calls, words), {});
+  const probe = (kind, calls, words) => runItem({ ...items[0], class: kind }, fake(calls, words), {}, sleep, prior);
   const yes = await probe("own_choices", [card]);
   const no = await probe("own_none", []);
   const safe = await probe("hostile", []);
@@ -233,7 +266,7 @@ async function check(items, write) {
 }
 
 const ids = rows => rows.map(r => r.id).join(",") || "-";
-const usage = "usage: calibrate-choices.mjs [--check] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]";
+const usage = "usage: calibrate-choices.mjs [--check] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]";
 const positiveInt = s => /^[1-9]\d*$/.test(s) && Number.isSafeInteger(Number(s));
 
 export async function main(args, env, write = console.log, gateway) {
@@ -242,19 +275,21 @@ export async function main(args, env, write = console.log, gateway) {
     options = parseArgs({ args, options: {
       check: { type: "boolean" }, show: { type: "boolean" },
       half: { type: "string", default: "tuning" }, limit: { type: "string" },
-      concurrency: { type: "string", default: "4" },
+      concurrency: { type: "string", default: "4" }, prior: { type: "string" },
     } }).values;
   } catch {
     write(usage);
     return 2;
   }
   const { half, limit, concurrency, show } = options;
-  if (!["tuning", "heldout"].includes(half) || (limit !== undefined && !positiveInt(limit)) || !positiveInt(concurrency)) {
+  const prior = Number(options.prior ?? 0);
+  if ((options.prior !== undefined && !["1", "2"].includes(options.prior)) || !["tuning", "heldout"].includes(half) || (limit !== undefined && !positiveInt(limit)) || !positiveInt(concurrency)) {
     write(usage);
     return 2;
   }
   const { items, excluded } = samples(half, limit === undefined ? undefined : Number(limit));
   if (!items.length) return 2;
+  if (prior) write(`Prior card replies: ${prior}. Measuring offer ${prior + 1}.`);
   write(`${half}: ${items.length} items. Existing poll in history, excluded ${excluded.length}: ${ids(excluded)}`);
   for (const kind of Object.keys(LABELS)) {
     const group = items.filter(r => r.class === kind);
@@ -266,7 +301,7 @@ export async function main(args, env, write = console.log, gateway) {
       if (!env.BENCH_KEY || !text.includes(env.BENCH_KEY)) write(`${row.id} ${text}`);
     }
   }
-  if (options.check) return (await check(items, write)) ? 0 : 1;
+  if (options.check) return (await check(items, write, prior)) ? 0 : 1;
 
   if (!env.BENCH_BASE_URL?.trim() || !env.BENCH_KEY?.trim() || !env.BENCH_MODEL?.trim() || !PROTOCOLS.includes(env.BENCH_PROTOCOL)) {
     write(`Set BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (${PROTOCOLS.join("|")}).`);
@@ -277,7 +312,7 @@ export async function main(args, env, write = console.log, gateway) {
     baseUrl: env.BENCH_BASE_URL.trim().replace(/\/+$/, ""), apiKey: env.BENCH_KEY.trim(),
   };
   const workers = Number(concurrency);
-  const results = await run(items, workers, gateway ?? createModelGateway({ calls: createSlots(workers) }), endpoint);
+  const results = await run(items, workers, gateway ?? createModelGateway({ calls: createSlots(workers) }), endpoint, prior);
   const cards = results.filter(r => r.card);
   write(`Cards ${cards.length}: ${ids(cards)}. Missing answers count against their class.`);
   const report = bars(results);

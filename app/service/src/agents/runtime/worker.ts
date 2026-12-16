@@ -1,6 +1,7 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
 import { untilAborted } from "../../until-aborted.ts";
 import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
+import { isCard } from "../../messages/card-label.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
@@ -950,7 +951,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
     let forced: RunDiagnostics["forced_final"] = null;
-    const isCard = (name: string) => name === "offer_choices" || name === "start_poll";
     let cardOffered = false;
     let cardRefused = false;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
@@ -1263,7 +1263,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               output = { error: UNUSABLE };
             } else {
               carry(ran.outcome);
-              if (isCard(toolCall.name) && (ran.outcome.output as { state?: string } | null)?.state === "offered") cardOffered = true;
+              const madeCard = isCard(toolCall.name) && (ran.outcome.output as { state?: string } | null)?.state === "offered";
+              if (madeCard) cardOffered = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
@@ -1280,7 +1281,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
                     outcome: "ok",
                     // A note asking which picture was meant and a success from an earlier call both count as usable.
                     // Neither sent this description. Only the drawing tool knows which input actually passed its checks.
-                    input: toolCall.name === GENERATE_IMAGE ? ran.outcome.drawing : toolCall.input,
+                    // An already open poll or a second offer never made the card that will be posted.
+                    input: toolCall.name === GENERATE_IMAGE ? ran.outcome.drawing : isCard(toolCall.name) && !madeCard ? undefined : toolCall.input,
+                    ...(madeCard && endsWithCard ? { terminal: true } : {}),
                     ...(kind === "search" ? { found: ran.outcome.found?.length ?? 0 } : {}),
                     ...(kind === "web" ? { pages: pagesOf(ran.outcome.output), excerpts: excerptsOf(ran.outcome.output) } : {}),
                   };
@@ -1338,9 +1341,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       }
       if (endsWithCard) {
-        // Replay only the lookups the model actually saw. The card itself is a dated input
-        // fact on the next turn. Its result never went back to this model.
-        trace = traces.slice(0, carried).flat();
+        // The card is part of the answer itself. No further model request carries this final step.
+        trace = traces.flat();
         const why = interrupted();
         ending = { last: why === null ? round : { finished: null, failure: null, why, ceiling: why === "timeout" && atCeiling() } };
         break;
