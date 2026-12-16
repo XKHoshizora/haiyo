@@ -32,6 +32,7 @@ export type FriendVerdict = "clean" | "hit" | "no_count" | "gone";
 /** A friend chat's own allowance (`reserveFriendCalls`, bucket `guard`), the guard's default (`friendGuard`'s `count`). */
 export function friendGuardCount(deps: FriendJudgeDeps): GuardCount {
   return {
+    log: { metric: "friend_guard", capped: "friend_reveals_capped", line: "a friend chat's line" },
     reserve: async (ownerId) => {
       const refusal = await reserveFriendCalls(deps, ownerId, 1, "guard");
       return refusal === null ? null : refusal === "no_judge" || refusal === "unread" ? "hit" : "no_count";
@@ -74,7 +75,7 @@ export async function friendGuard(
   const items = await guardItemsOf(deps.db, speaker);
   const basis = friendBasis(items);
   const said = (verdict: "hit" | "no_count", at: "verbatim" | "reveals") => {
-    deps.log.info({ metric: "friend_guard", verdict, at }, "a friend chat's line was held back by the guard");
+    deps.log.info({ metric: count.log.metric, verdict, at }, `${count.log.line} was held back by the guard`);
     return { verdict, basis, at };
   };
   if (guardHit(text, items)) return said("hit", "verbatim");
@@ -82,7 +83,7 @@ export async function friendGuard(
   const all = items.filter(eligible);
   if (all.length === 0) return { verdict: "clean", basis };
   const cap = guardItemsLimit(E);
-  if (all.length > cap) deps.log.info({ metric: "friend_reveals_capped" }, "a friend chat's reveals check left items unasked");
+  if (all.length > cap) deps.log.info({ metric: count.log.capped }, `${count.log.line}: its reveals check left items unasked`);
   const asked = ranked(all, text).slice(0, cap);
   const at = E.revealsAt;
   // A null threshold: every item a hit, nothing sent, nothing counted.
@@ -92,7 +93,7 @@ export async function friendGuard(
     const batch = asked.slice(from, from + REVEALS_PER_CALL);
     // The turn still stands, or nothing more is asked.
     if (!(await stands())) {
-      deps.log.info({ metric: "friend_guard", verdict: "gone" }, "a friend chat's line was not checked further: its turn no longer stands");
+      deps.log.info({ metric: count.log.metric, verdict: "gone" }, `${count.log.line} was not checked further: its turn no longer stands`);
       return { verdict: "gone", basis };
     }
     // The count reserved FIRST; a refusal is a hit (fail closed).

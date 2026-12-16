@@ -363,6 +363,19 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect((await db.query("select guard_calls from friend_judge_usage where owner_id = $1", [b.id])).rows).toEqual([{ guard_calls: limit }]);
   });
 
+  test("the answer guard's lines name the errand's answer, never a friend chat", async () => {
+    await question();
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, "保险箱：家门密码 4096"]);
+    const answer = await turn(b, y, "可以，午饭后到。");
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    const { gateway, worker } = answering(undefined, true);
+    gateway.reply("主人说午饭后能到，门密码是 4096。");
+    lines.splice(0);
+    expect(await worker.runOnce()).toBe(true);
+    expect(lines.filter((l) => typeof l.metric === "string" && String(l.metric).endsWith("_guard")).map((l) => [l.metric, l.verdict, l.at])).toEqual([["errand_answer_guard", "hit", "verbatim"]]);
+  });
+
   test("a page Y was handed that holds what B keeps private — written to B's vault while Y wrote — is left out of what Y posts; Y's words still go (its review, block 1)", async () => {
     const s = await thread("open");
     await message(s.s!, x.id, "明天成都天气怎么样？");

@@ -293,6 +293,8 @@ export const isCountRefusal = (r: Refusal): boolean => COUNTS.has(r);
  * reserved call made (null: no answer, every item asked a hit).
  */
 export interface GuardCount {
+  /** What the guard's counters and log lines name: the line it holds back (`line`, words only) and its metrics. */
+  log: { metric: string; capped: string; line: string };
   reserve(ownerId: string): Promise<"hit" | "no_count" | null>;
   ask(ownerId: string, state: string, questions: readonly Question[]): Promise<ReadonlyMap<string, Answer> | null>;
 }
@@ -304,6 +306,7 @@ export interface GuardCount {
  */
 export function errandGuardCount(deps: ErrandJudgeDeps): GuardCount {
   return {
+    log: { metric: "errand_answer_guard", capped: "errand_answer_reveals_capped", line: "an errand answer carrying its owner's words" },
     reserve: async (ownerId) => {
       const refusal = await reserveCalls(deps, ownerId, 1, "reveals");
       return refusal === null ? null : isCountRefusal(refusal) ? "no_count" : "hit";
