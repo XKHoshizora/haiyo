@@ -89,12 +89,13 @@ export async function madeFiles(q: Queryable, ids: readonly string[]): Promise<M
 export async function previewsOf(q: Queryable, files: ReadonlyArray<{ id: string; messageId: string }>): Promise<Map<string, Preview | DocumentPreview>> {
   const out = new Map<string, Preview | DocumentPreview>();
   // Each file only as the message that carries it: a body naming another message's file is shown no preview of it.
-  const wanted = files.filter((f) => uuids([f.id, f.messageId]).length === 2);
+  // (A message's id is a bigint, written in its digits.)
+  const wanted = files.filter((f) => uuids([f.id]).length === 1 && /^[0-9]{1,19}$/.test(String(f.messageId)));
   if (wanted.length === 0) return out;
   const { rows } = await q.query<{ id: string; message_id: string; preview: unknown }>(
-    "select a.id, a.message_id, a.preview from attachments a join unnest($1::uuid[], $2::uuid[]) as w(id, message_id) on a.id = w.id and a.message_id = w.message_id where a.preview is not null",
-    [wanted.map((f) => f.id), wanted.map((f) => f.messageId)],
+    "select a.id, a.message_id::text as message_id, a.preview from attachments a join unnest($1::uuid[], $2::bigint[]) as w(id, message_id) on a.id = w.id and a.message_id = w.message_id where a.preview is not null",
+    [wanted.map((f) => f.id), wanted.map((f) => String(f.messageId))],
   );
-  for (const r of rows) if (isPreview(r.preview)) out.set(`${r.message_id.toLowerCase()}/${r.id.toLowerCase()}`, r.preview);
+  for (const r of rows) if (isPreview(r.preview)) out.set(`${r.message_id}/${r.id.toLowerCase()}`, r.preview);
   return out;
 }

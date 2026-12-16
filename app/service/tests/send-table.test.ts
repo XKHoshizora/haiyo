@@ -167,9 +167,9 @@ describe("a reply that makes a table", () => {
     const wire = await lastWire(w.owner, w.conv);
     expect(wire.files).toEqual([{ id: file!.id, name: "三家报价对比.xlsx", size: expect.any(Number), inline: false, mime: XLSX_MIME, preview: file!.preview }]);
     // A preview is read only as the file of the message that carries it: never through another message's body.
-    const asked = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-2);
-    expect((await previewsOf(db, [{ id: file!.id, messageId: wire.id }])).size).toBe(1);
-    expect((await previewsOf(db, [{ id: file!.id, messageId: asked.id }])).size).toBe(0);
+    const ids = (await db.query<{ id: string }>("select id::text as id from messages where conversation_id = $1 order by seq", [w.conv])).rows.map((r) => r.id);
+    expect((await previewsOf(db, [{ id: file!.id, messageId: ids.at(-1)! }])).size).toBe(1);
+    expect((await previewsOf(db, [{ id: file!.id, messageId: ids.at(-2)! }])).size).toBe(0);
 
     // The status said 正在做表格… once, from when the model began writing the call, until the model was asked for its words.
     await socket.waitFor((e) => e.type === "run" && e.conversationId === w.conv && e.run?.status === "done");
@@ -286,7 +286,8 @@ describe("the review's cases, end to end", () => {
   it("(7) a table read by pages: each page goes on from where the last one ended, never repeating it, to the end", async () => {
     const w = await owned("st_pages");
     await say(w.owner, w.conv, "做个长表");
-    const rows = Array.from({ length: 400 }, (_, i) => [`第${i + 1}项`, i + 1]);
+    // (About twice what one page holds.)
+    const rows = Array.from({ length: 300 }, (_, i) => [`第${i + 1}项：这一行写的是一个比较长的说明文字`, i + 1]);
     gateway.callTools([make({ name: "长表.xlsx", sheets: [{ columns: [{ title: "项", type: "text" }, { title: "数", type: "number" }], rows }] })]).reply("好了。");
     await app.agentWorker.runOnce();
     // Page by page, each in a reply of its own, each from where the page before ended.

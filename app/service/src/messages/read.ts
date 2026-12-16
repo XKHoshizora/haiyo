@@ -843,7 +843,7 @@ export async function toWireForReaders(
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
       // A file it made: its preview, under its card (that message's own file only).
       if (wire.files && previews.size > 0) {
-        const at = (f: { id: string }) => `${m.id.toLowerCase()}/${f.id.toLowerCase()}`;
+        const at = (f: { id: string }) => `${m.id}/${f.id.toLowerCase()}`;
         wire.files = wire.files.map((f) => (previews.has(at(f)) ? { ...f, preview: previews.get(at(f))! } : f));
       }
       // A reply's picture that has its original kept: its size and type, to whoever is shown the reply.
