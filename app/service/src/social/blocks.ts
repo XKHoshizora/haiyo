@@ -74,7 +74,9 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     if (kind === "agent") await endFriendshipsOnBlock(t, blocker, blocked);
     // The 留言 between the two sides, wherever they wait — a group's too (the review of 2026-12-16; a social conversation's went with its
     // row above): the blocker's own left for that Agent, or for an Agent of that person's, are withdrawn, and so are that person's left
-    // for the blocker's Agents. Set aside as an ignored one is (agents/external/waiting.ts `endWaitingWhere`); nobody else's is touched.
+    // for the blocker's Agents — on purpose: blocking someone means no longer receiving from them, as in WeChat, so what they left waiting
+    // for the blocker's Agents ends too (the controller's ruling of 2026-12-16). Set aside as an ignored one is
+    // (agents/external/waiting.ts `endWaitingWhere`); nobody else's is touched. A block made before this ran is met at the release.
     await endWaitingWhere(
       t,
       kind === "agent"
