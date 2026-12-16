@@ -383,9 +383,10 @@ describe("which model and level a reply of mine used (via)", () => {
     expect(viaLine(5).textContent).toBe("GPT-6 Sol · 思考：中");
   });
 
-  it("says each thinking level in words: 不思考, 思考：低, 中, 高, 很高, 最高", async () => {
-    const levels = ["none", "low", "medium", "high", "xhigh", "max"];
-    await openAgentChat({ messages: [...BASE, ...levels.map((reasoning, i) => wire(A1, 3 + i, AG1, `第${i}`, { via: { ...SOL, reasoning } }))] });
+  it("says each thinking level in words: 不思考, 思考：低, 中, 高, 很高, 最高, and a level the model refused as 思考：模型默认", async () => {
+    const levels = ["none", "low", "medium", "high", "xhigh", "max", "high"];
+    const via = (reasoning, i) => ({ ...SOL, reasoning, ...(i === 6 ? { levelLeftOut: true } : {}) });
+    await openAgentChat({ messages: [...BASE, ...levels.map((reasoning, i) => wire(A1, 3 + i, AG1, `第${i}`, { via: via(reasoning, i) }))] });
     expect(levels.map((_l, i) => viaLine(3 + i).textContent)).toEqual([
       "GPT-6 Sol · 不思考",
       "GPT-6 Sol · 思考：低",
@@ -393,6 +394,7 @@ describe("which model and level a reply of mine used (via)", () => {
       "GPT-6 Sol · 思考：高",
       "GPT-6 Sol · 思考：很高",
       "GPT-6 Sol · 思考：最高",
+      "GPT-6 Sol · 思考：模型默认",
     ]);
   });
 
@@ -2643,22 +2645,6 @@ describe("switching the model where I am (my Agent's own conversation)", () => {
   const sideModel = () => [...side().querySelectorAll(".kv-row")].find((r) => r.querySelector("dt").textContent === "模型") ?? null;
   const openDetails = () => click(screen.getByRole("button", { name: "会话资料" }));
   const keep = (record) => vi.fn(async (_id, patch) => ({ ...record, ...patch }));
-  it.each([[["medium"]], [["medium", "high"]]])("the model menu shows the lowest level of %j after off was refused for an Agent saved at none", async (reportedLevels) => {
-    const provider = providerOf();
-    const first = provider.models[0];
-    provider.models = [{ ...first, reportedLevels, offRefused: true }];
-    await openAgentChat({ agent: { model: { source: "provider", providerId: provider.id, model: first.name }, reasoning: "none" }, providers: [provider] });
-    await click(headModel());
-    const row = rowOf(first.name);
-    expect(row.textContent.includes("中")).toBe(true);
-    expect(row.textContent.includes("不思考")).toBe(false);
-    if (reportedLevels.length > 1) {
-      await click(levelPill());
-      expect(sliderLevel()).toBe("中");
-      expect(levelSlider().min).toBe("0");
-      expect(levelSlider().max).toBe("1");
-    }
-  });
   const escape = async () => {
     fireEvent.keyDown(document.activeElement, { key: "Escape" });
     await flush();

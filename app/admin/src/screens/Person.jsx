@@ -234,7 +234,8 @@ function RecordTable({ record: r }) {
     ["输出上限", number(r.output_cap)],
     ["为思考增加的额度", number(r.thinking_allowance)],
     ["设定的思考强度", LEVEL[r.reasoning_asked]],
-    ["实际思考强度", !opened ? "未发出" : LEVEL[r.reasoning_sent]],
+    // (A record from before version nine has no `reasoning_left_out`: what it says was sent stands.)
+    ["实际思考强度", !opened ? "未发出" : r.reasoning_left_out === true ? "模型默认（不接受设定的强度）" : LEVEL[r.reasoning_sent]],
     ["系统提示预计占用", number(r.system_tokens)],
     ["对话可用空间", number(r.history_budget)],
     ["为工具预留的空间", number(r.tool_reservation)],

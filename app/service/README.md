@@ -3689,7 +3689,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "automaticVia"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -3734,7 +3734,8 @@ whether that address is its own (`override`).
   under the same matching rule as 136. Blanks, differing answers and unknowns stay as they were. Down cannot
   recover a coincidentally equal choice. Omit `contextTokens` (1 000–2 000 000) for automatic sizing. Only a number the owner gave
   is stored and returned there. The read-only `effectiveContextTokens` gives that number, else the catalogue hint, else
-  the operator's override or the current quartile. Migration 135 clears every old 16 000 once (its Down restores nothing).
+  the operator's override or the current quartile; beside a number given, the read-only `automaticContextTokens` gives what
+  omitting it would (the form's hint when the owner clears the field). Migration 135 clears every old 16 000 once (its Down restores nothing).
   The listing shows its size until the first edit, leaving the model automatic. Migration 136 clears a number equal
   to that model's own vendored catalogue entry, including the catalogue's usual aliases but never a prefix guess.
   A coincidental choice becomes automatic too: the same size today, following the catalogue from now on. Down cannot
@@ -3756,7 +3757,8 @@ whether that address is its own (`override`).
   `replied` lists the enabled interfaces on which this model answered with the current address and key and
   has not since been refused. `refused: true` means that the
   provider permanently refused this model on the current interface. Both are read only.
-  `via` and `basis` give the interface in use and why (`owner`, `kept`, `declared`, `family`, `default`), or
+  `via` and `basis` give the interface in use and why (`owner`, `kept`, `declared`, `family`, `default`; with `owner`,
+  `automaticVia` says where 自动 would call it instead), or
   `unavailable` (`interface_off` | `address_changed`) says why the model cannot be called.
   `declared` (read only): for a model with `via`, the declared interfaces it was routed by, when there are any; for an
   unavailable model, every interface its listings declare. Where a model was listed (`sources`) and what was learned of
@@ -4291,23 +4293,26 @@ With `thinkingSwitch` (a site model's configuration, or a provider model whose r
 `openai_chat` call also carries `thinking: {"type": "disabled"}` at `none` and `thinking: {"type": "enabled"}` at any
 other level, next to `reasoning_effort`: the switch that upstreams thinking by default (DeepSeek and others) read —
 without it `none` does not stop them. An upstream that answers 400 or 422 naming `thinking`, or a Responses upstream
-naming the reasoning summary, before anything streamed, is asked once more without it; once that request is answered,
-that site model's later calls, or that provider's through that interface at that address, leave it out until the
-service restarts (at most 1 000 upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
-the second request too, and nothing is remembered.
+naming the reasoning summary, before anything streamed, is asked once more without it; once that request is answered
+(finished as the model meant to, with visible text or a whole tool call), that site model's later calls, or that
+provider's through that interface at that address, leave it out for an hour, in that process only (at most 1 000
+upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
+the second request too, and nothing is remembered. Nothing learned from an upstream's error is ever written anywhere.
 
 A 400 or 422 refusing the reasoning effort before output also gets one retry. Leave out only the refused effort,
 including the disabled switch when the relay describes that as effort `none`. Keep any separate summary or
-enabled switch. The successful omission is remembered for that address, interface, model and value.
-A provider keeps these with the model's other learned facts under `learned[protocol].efforts`. Site models
-have no provider row, so migration 145 keeps their refusals by route. Both survive a restart.
+enabled switch. Once the retry answered, the omission is kept for that address, interface, model and value for an
+hour, in that process only. On Responses the off value is also left out once after a 400 or 422 that names nothing
+(no parameter, no code of its own, no field, length or attachment in its words), unless the model took it within the
+hour. Every fallback of a call — cache hints dropped, a recording replaced, a replay lowered, a field left out, the
+same call made again on Chat or at a smaller window — shares three sends, and an answer teaches only the last
+request's one change. A reply made without its level says so in its line (`via.levelLeftOut`, migration 159).
 
 Older catalogue snapshots and provider editors discarded explicit off. A list of positive levels alone
-cannot say that off is unavailable. Offer off until this model refuses it. The provider view then says
-`offRefused: true` on that interface. Where there are positive levels, the lowest replaces off in the
-picker, new Agent defaults and the effective level of older Agents. Their settings stay as saved. A
-draft and a provider test use the same rule. A model without a known positive level keeps its plain
-output limit and the refused field stays out.
+cannot say that off is unavailable: off is always offered, and a model's levels are what it declares (its
+owner's list, else the catalogue's), never what an upstream's error seemed to say. Migration 159 drops
+`site_effort_refusals` (145), and a provider model's `learned[protocol].efforts` of earlier releases is no
+longer read.
 
 **Tools.** A call may offer tools (`tools`: a name, a description and an input JSON Schema each); none is run by the
 gateway, and each call is one round. They go in the protocol's own shape, the model left to choose (`openai_chat`:
@@ -4330,9 +4335,9 @@ sends it, the gateway does both; matched by the round's place in `steps`, since 
 round). A call without `steps` that an upstream answers 400 or 422 before anything streamed, the body naming tools
 ("tool", "tools", `tool_use`, `tool_choice`, `tool_call(s)`, or "function call…" as Gemini says it) and not speaking of
 the request's length ("context", "too long", "maximum … tokens", "token limit"), is asked once more without them; only
-if that request is answered are tools remembered as refused by that upstream, for 6 hours (`TOOLS_REFUSAL_TTL_MS`;
-until then its calls without `steps` go without them, and after it they are offered again). A call with `steps` always
-sends its tools, is never asked again without them, and marks nothing: a 400 to it is the call's failure. Every call
+if that request is answered are tools remembered as refused by that upstream, for an hour in this process, as every other
+refused field (`ROUTE_MEMORY_MS`; until then its calls without `steps` go without them, and after it they are offered
+again). A call with `steps` always sends its tools, is never asked again without them, and marks nothing: a 400 to it is the call's failure. Every call
 that offered tools and did not send them finishes `toolsRefused`, and was sent, in place of its system text, the one it
 gives for going without them when it gives one (`ModelCall.systemWithoutTools`: a reply's is exactly the text a reply
 offered no tools is sent, saying it has none), so that an answer written with no tools is never told it has some.
@@ -6496,9 +6501,11 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // field and appellation only when proposed, about only when proposed and the
                                        // Agent's memory is on (Persona proposals)
   "via": { "model": { "source": "site", "id": "…", "label": "…" } | { "source": "provider", "model": "…" },
-           "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max", "points": "6.9", "proactive": true },
+           "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max", "levelLeftOut": true, "points": "6.9", "proactive": true },
                                        // an Agent's reply, for the Agent's owner only (absent for everyone else): the
-                                       // model and reasoning level its run used, and what you were charged for it (below);
+                                       // model and reasoning level its run used (`levelLeftOut: true` only when the upstream
+                                       // refused that level and the reply was made without it, at the model's own default;
+                                       // migration 159), and what you were charged for it (below);
                                        // `proactive: true` only when nobody called the Agent for it (otherwise absent)
   "lookups": { "search": 2, "file": 1, "time": 1 },   // an Agent's reply whose tools ran: how many calls of each kind
                                        // (only kinds above 0), to whoever reads the reply (What a reply looked up, below)
@@ -7567,7 +7574,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   Before enabling Responses or paid site audio in `AUDIO_ACCEPTANCE`, check the actual answer, the follow-up,
   a refusal with tools, and reported input against the tariff, hold and settlement at one and fifteen minutes.
   `src/metering/prices.ts` keeps both rates. A modality refusal before any output retries with labels once.
-  A successful retry retires that route's mark for six hours in this process. A bad clip teaches nothing.
+  A successful retry retires that route's mark for an hour in this process. A bad clip teaches nothing. A recording goes once
+  per plan: any other request made again after one that carried it carries its label (`read_failed`, 暂时读不出来).
 - The budget: the model's context, less the call's output limit (at a reasoning level, its thinking allowance included)
   and the system text (and, for a reply offered tools, their reservation: Tools in a reply), less a tenth of what that
   leaves (kept free for what the estimate may be short by), counted in the

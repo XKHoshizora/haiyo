@@ -527,6 +527,8 @@ function viaView(via) {
   return {
     model,
     reasoning: via.reasoning,
+    // The upstream refused that level and the reply was made without it, at the model's own default.
+    ...(via.levelLeftOut === true ? { levelLeftOut: true } : {}),
     points: via.points,
     ...(via.proactive === true ? { proactive: true } : {}),
     ...(isCountAbove0(via.webSearches) ? { webSearches: via.webSearches } : {}),

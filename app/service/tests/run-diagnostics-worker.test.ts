@@ -60,9 +60,12 @@ async function run(models: ScriptedGateway, options: {
     window_tokens: model.contextTokens, window_basis: model.windowBasis, output_cap: model.call.maxOutputTokens, thinking_allowance: model.thinkingAllowance,
     reasoning_asked: "max", system_tokens: systemTokens(system), history_budget: budget, tool_reservation: reserved,
     floor_kept: true, summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
-  }, options.cached === true);
+  });
   const prepared: Prepared = {
-    diagnostics: { record: diagnostics, reasoningBasis: model.reasoningBasis, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
+    diagnostics: {
+      record: diagnostics, reasoningBasis: model.reasoningBasis, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered",
+      ...(options.cached === true ? { cachesPrompts: true as const } : {}),
+    },
     call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages, ...(options.cachePrefix ? { cachePrefix: options.cachePrefix } : {}) },
     tools: options.ordinary ? [] : [tool],
     inputChars: context.tokens + systemTokens(system),
@@ -239,7 +242,7 @@ describe("a reply at the highest level", () => {
     const usage = { inputTokens: 80, outputTokens: 3, cachedInputTokens: 50, cacheWriteTokens: 20 };
     const counts = async (models: ScriptedGateway, ordinary = false) => {
       const { diagnostics: r } = await run(models, { ordinary, cached: true });
-      return r.version === 9 ? [r.cache_read_tokens, r.cache_write_tokens] : r.version;
+      return [r.cache_read_tokens, r.cache_write_tokens];
     };
     expect(await counts(scriptedGateway().callTools([call], { usage }).fail("thinking_exhausted", { usage: { ...usage, cachedInputTokens: 16 } }))).toEqual([66, 40]);
     expect(await counts(scriptedGateway().callTools([call]).reply("1", { usage }))).toEqual([50, 20]);
@@ -248,9 +251,9 @@ describe("a reply at the highest level", () => {
     // Settlement is told both counts over the rounds that reported them, to price what was read (metering/prices.ts `costMicro`).
     const { settled } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage: { inputTokens: 90, outputTokens: 4, cachedInputTokens: 70 } }));
     expect(settled).toEqual([{ inputTokens: 170, outputTokens: 7, cachedInputTokens: 120, cacheWriteTokens: 20 }]);
-    // A deployment that caches nothing keeps the record it always kept, whatever the vendor reports.
+    // A deployment that caches nothing keeps neither count, whatever the vendor reports: the one version nine says so with null.
     const { diagnostics: plain } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage }));
-    expect([plain.version, "cache_read_tokens" in plain, "cache_write_tokens" in plain]).toEqual([8, false, false]);
+    expect([plain.version, plain.cache_read_tokens, plain.cache_write_tokens]).toEqual([9, null, null]);
   });
 
   it("a call that can be made again behind the same text keeps its place in the cache, a one-off call asks for none", async () => {

@@ -364,8 +364,11 @@ export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
  */
 export const DESK_MARK = "在 DeepSeek Harness";
 
-/** How the line under a reply says the thinking level its run was sent: the Agent form's words. */
-const levelWords = (level) => (level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
+/**
+ * How the line under a reply says the thinking level its run was sent: the Agent form's words. `leftOut`: the model refused the level
+ * asked for, the reply was made without one, and the model thought as it does by itself.
+ */
+const levelWords = (level, leftOut = false) => (leftOut ? "思考：模型默认" : level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
 
 /**
  * The muted line under a reply of my own Agent: which model and thinking level its run used (`via`, sent to its owner
@@ -394,7 +397,7 @@ function ReplyVia({ via, agentId = null }) {
   const searched = via.webSearches > 0 ? ` · 联网搜索 ${via.webSearches} 次` : "";
   // Its picture's own cost (pictures in chat): said whatever the reply's points show — the cost of a picture is always visible.
   const drew = via.picture && replyPoints(via.picture.points) ? ` · 画图 · ${replyPoints(via.picture.points)} 点` : "";
-  const rest = ` · ${levelWords(via.reasoning)}${points}${searched}${via.proactive ? " · 主动回复" : ""}${drew}`;
+  const rest = ` · ${levelWords(via.reasoning, via.levelLeftOut === true)}${points}${searched}${via.proactive ? " · 主动回复" : ""}${drew}`;
   if (agentId) {
     return (
       <p className="msg-via">

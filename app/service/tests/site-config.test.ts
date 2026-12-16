@@ -13,7 +13,7 @@ import { pinnedJobs } from "../src/site-store.ts";
 import { signUp } from "./helpers/actors.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
-import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
+import { migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * What the back office says of the site's models becomes the list the site uses (src/site-config.ts, docs/design/2026-12-16-admin-models-
@@ -201,9 +201,8 @@ describe("the running list", () => {
     expect(app.deps.config.siteModels.map((m) => m.id)).toEqual(["d/free", "d/paid"]);
   });
 
-  it("155: applied last; its Down drops both tables and the connections' keys (the deployment's own slots stay), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {
+  it("155: undone with what came after it, its Down drops both tables and the connections' keys (the deployment's own slots stay), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {
     const NAME = "155_site_connections";
-    expect(lastMigration()).toBe(NAME);
     expect(DOWN_REMOVES[NAME] ?? "").toMatch(/site_versions/);
     await connect();
     await db.query("insert into site_secrets (name, sealed, last4, audit_id) values ('chat_models:SC_KEY', '\\x00', null, 1)");

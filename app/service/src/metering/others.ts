@@ -428,7 +428,7 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
  */
 export function othersReplyCeilingMicro(
   config: Pick<Config, "reasoningAllowanceTokens" | "tools"> & Partial<Pick<Config, "siteNumbers">>,
-  site: Pick<SiteModel, "protocol" | "reasoning" | "refusedEfforts" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
+  site: Pick<SiteModel, "protocol" | "reasoning" | "maxOutputTokens" | "contextTokens" | "inputMicroPerToken" | "outputMicroPerToken" | "tools">,
   level: ReasoningLevel,
 ): bigint {
   const run = callLevel(siteLevels(site), level);

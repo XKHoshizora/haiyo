@@ -231,6 +231,8 @@ interface ViaRow {
   via_source: "site" | "provider" | "external" | null;
   via_model: string | null;
   via_reasoning: ReasoningLevel | null;
+  /** The upstream refused that level and the reply was made without it (migration 159). */
+  via_left_out?: boolean | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
   via_points: string | null;
   /** Whether the run spoke unasked (agents/origin.ts `unaskedSql`: by its cause, as 最近做了什么 counts it; never by its lane alone). */
@@ -265,6 +267,8 @@ function toWireVia(r: ViaRow, config: ReadConfig): WireVia | null {
   return {
     model,
     reasoning: r.via_reasoning,
+    // A key of its own, beside the level asked for: a page that does not know it still shows the line and its cost.
+    ...(r.via_left_out === true ? { levelLeftOut: true as const } : {}),
     points: formatPoints(BigInt(r.via_points)),
     ...(r.via_proactive === true ? { proactive: true as const } : {}),
     ...(r.via_web !== null && r.via_web > 0 ? { webSearches: r.via_web } : {}),
@@ -574,7 +578,7 @@ export async function toWireForReaders(
     `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
-            posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
+            posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.left_out as via_left_out, posting.points as via_points,
             posting.remembered, posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
@@ -583,7 +587,7 @@ export async function toWireForReaders(
        left join lateral (
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
-         select run.source, run.model, run.reasoning, ${unaskedSql("run")} as proactive,
+         select run.source, run.model, run.reasoning, run.reasoning_left_out as left_out, ${unaskedSql("run")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
                 case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}

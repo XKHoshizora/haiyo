@@ -18,8 +18,7 @@ export const CONTEXT_TOKENS = { min: 1_000, max: 2_000_000 } as const;
 /** What was learned of a model on one interface (design 2026-12-04 §8): whether its replies there could use tools. */
 export interface LearnedOn {
   tools?: boolean;
-  /** Values actually refused here. A compatible endpoint at another path can serve the same
-   * model quite differently, so even the same interface at a new address starts afresh. */
+  /** Written by releases that kept a refused level here; no longer read, and dropped from the model's next write. */
   efforts?: { baseUrl: string; values: ModelLevel[] };
   /** The last conclusive answer for this model here. A temporary failure can neither grant nor revoke one. */
   reply?: RouteObservation;
@@ -124,7 +123,8 @@ function learnedOf(raw: Partial<Record<Protocol, LearnedOn | undefined>>): Provi
   const out: Partial<Record<Protocol, LearnedOn>> = {};
   for (const protocol of ENDPOINT_ORDER) {
     const on = raw[protocol];
-    if (on && (on.tools !== undefined || on.efforts || on.reply || on.refused)) out[protocol] = withoutUndefined({ ...on });
+    // (`efforts`, what releases before kept of a refused level, is no longer read: left out, it goes with the next write.)
+    if (on && (on.tools !== undefined || on.reply || on.refused)) out[protocol] = withoutUndefined({ ...on, efforts: undefined });
   }
   return Object.keys(out).length === 0 ? undefined : out;
 }

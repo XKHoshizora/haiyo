@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "159_run_reasoning_left_out":
+    "159's Down forgets which replies were made without the thinking level their run asked for (the upstream refused it): their line names the level asked for again. It also puts back the empty table site_effort_refusals, which code from before it reads. Nothing said or charged changes. It must be undone before 158.",
   "158_external_cloud_connectors":
     "158's Down REFUSES while an assistant is connected by URL or an Agent made for one is not deleted. Otherwise it drops external_oauth_requests (every sign-in under way is lost, and such an app signs in again) and external_connections.since_seq (where each connection by URL began). The rows of deleted Agents stay as they are. It must be undone before 157.",
   "157_group_last_slices":

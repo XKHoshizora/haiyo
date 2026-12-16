@@ -320,6 +320,10 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],
   // 「主动」 has one reading: the owner's 「主动回复」 is read by the run's cause, as 最近做了什么 counts it, in the same column.
   [shapeOf(`${unaskedSql("run")} as proactive`), "run.lane = ? as proactive", "the readers' statement reads 「主动回复」 by the run's cause (agents/origin.ts unaskedSql)"],
+  // A reply made without the level its run asked for says so (migration 159): the readers' statement returns the run's flag, one column
+  // more inside and out; no statement more, no lock more.
+  [" run.reasoning_left_out as left_out,", "", "the readers' statement reads whether the run's level was left out (messages/read.ts)"],
+  [" posting.left_out as via_left_out,", "", "the same flag, returned beside the level (messages/read.ts toWireVia)"],
   // A group's first words release the maker's delayed opening in the insert itself. Neither
   // change matches a row in these scenarios. Pin the exact clauses independently of the
   // helpers: a further write here, or another exemption from the minute, must fail again.

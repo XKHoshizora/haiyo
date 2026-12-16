@@ -5,7 +5,7 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream, refusedEffortsOf } from "../models/resolve.ts";
+import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -52,7 +52,12 @@ function routeView(m: RoutableModel & Pick<ProviderModel, "learned">, interfaces
   if (route.via === undefined) return { unavailable: route.unavailable, declared: route.declared };
   const usable = declarationsOf(m, interfaces).usable;
   const learned = m.learned?.[route.via]?.tools;
-  return { via: route.via, basis: route.basis, ...(usable.length > 0 ? { declared: usable } : {}), ...(learned === undefined ? {} : { learnedTools: learned }) };
+  // Where 自动 would send it instead of its owner's choice: what the form previews when that choice is taken back.
+  const automatic = route.basis === "owner" ? modelRoute({ ...m, interface: undefined, interfaceBy: undefined }, interfaces).via : undefined;
+  return {
+    via: route.via, basis: route.basis, ...(usable.length > 0 ? { declared: usable } : {}), ...(learned === undefined ? {} : { learnedTools: learned }),
+    ...(automatic === undefined ? {} : { automaticVia: automatic }),
+  };
 }
 
 // --- the routes ---------------------------------------------------------------------------------------------------
@@ -97,6 +102,8 @@ const modelView = z.object({
   automaticAbilities: z.object({ vision: z.boolean(), pdf: z.boolean(), reasoning: z.boolean() }),
   contextTokens: z.number().optional(),
   effectiveContextTokens: z.number(),
+  /** With `contextTokens`: the size it would have without it (the catalogue's, else the default), for the form's hint. */
+  automaticContextTokens: z.number().optional(),
   reasoningLevels: levelsView.optional(),
   /** Only the model's own levels, never a prefix's. Also shown when the owner has turned reasoning off. */
   reportedLevels: levelsView.optional(),
@@ -109,12 +116,13 @@ const modelView = z.object({
   /** How it is called now (`modelRoute`): `via` and why, or why it cannot be. */
   via: protocolEnum.optional(),
   basis: z.enum(["owner", "kept", "declared", "family", "default"]).optional(),
+  /** With its owner's choice (`basis: "owner"`): where it would be called were that choice taken back (自动), when it could be. */
+  automaticVia: protocolEnum.optional(),
   unavailable: z.enum(["interface_off", "address_changed"]).optional(),
   /** Available: the declarations it is routed by (usable ones); unavailable: every interface it declares. */
   declared: z.array(protocolEnum).optional(),
   /** What a reply through `via` found of tools (read-only; the owner's `tools` wins). */
   learnedTools: z.boolean().optional(),
-  offRefused: z.literal(true).optional(),
   replied: z.array(protocolEnum).optional(),
   refused: z.literal(true).optional(),
 });
@@ -241,6 +249,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         automaticAbilities: { vision, pdf, reasoning },
         contextTokens: m.contextTokens,
         effectiveContextTokens: providerContext(config, m),
+        ...(m.contextTokens === undefined ? {} : { automaticContextTokens: providerContext(config, { name: m.name }) }),
         reasoningLevels: m.reasoningLevels,
         reportedLevels: hints.reasoningLevels,
         tools: m.tools,
@@ -249,7 +258,6 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         interface: m.interface,
         interfaceBy: m.interfaceBy,
         ...route,
-        ...("via" in route && refusedEffortsOf(m, route.via)?.includes("none") ? { offRefused: true as const } : {}),
         ...(replied.length > 0 ? { replied } : {}),
         ...("via" in route && m.learned?.[route.via]?.refused ? { refused: true as const } : {}),
       };
@@ -597,8 +605,8 @@ export function registerProviderRoutes(
         return failed(failure, protocol);
       }
       // The test may name another interface. Use exactly what a reply there would ask for,
-      // including anything learned on that interface, while keeping the test's own short limit.
-      const { reasoning, allowed, refusedEfforts } = providerAbilities(saved ?? { name: model }, protocol);
+      // while keeping the test's own short limit.
+      const { reasoning, allowed } = providerAbilities(saved ?? { name: model }, protocol);
       const signal = AbortSignal.timeout(CHAT_TEST.timeoutMs);
       // Unlike detection and the list-only test, this sends a real chat request for the selected model through
       // the same streaming gateway as a reply. Require actual output AND finish, never just a 200 or a token limit.
@@ -620,8 +628,6 @@ export function registerProviderRoutes(
           system: "",
           messages: [{ role: "user", parts: [{ type: "text", text: CHAT_TEST.text }] }],
           reasoning: callLevel(allowed, "none"),
-          refusedEfforts,
-          ...(saved ? { provider: { ownerId: me.id, providerId: req.params.id } } : {}),
           maxOutputTokens: CHAT_TEST.maxOutputTokens,
           thinkingSwitch: reasoning,
           // As a reply's call says it (`ModelCall.thinks`); the test's own 15 s (`signal`) bound it whatever it allows.

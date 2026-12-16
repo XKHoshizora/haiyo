@@ -5,7 +5,7 @@ import {
   createModelGateway,
   ModelError,
   Refusals,
-  TOOLS_REFUSAL_TTL_MS,
+  ROUTE_MEMORY_MS,
   type ModelCall,
   type ModelEvent,
   type ToolCall,
@@ -823,7 +823,7 @@ describe("a remembered refusal of tools", () => {
     vi.useRealTimers();
   });
 
-  it("is forgotten after TOOLS_REFUSAL_TTL_MS: that upstream is offered them again", async () => {
+  it("is forgotten after an hour (ROUTE_MEMORY_MS): that upstream is offered them again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-20T00:00:00Z"));
     stub.answer(refusing(400, REFUSAL.openai_chat));
@@ -831,7 +831,7 @@ describe("a remembered refusal of tools", () => {
     expect(finishOf(await ask())).toMatchObject({ toolsRefused: true });
     expect(toolsSent()).toEqual([true, false]);
     stub.requests.length = 0;
-    vi.setSystemTime(Date.now() + TOOLS_REFUSAL_TTL_MS - 1);
+    vi.setSystemTime(Date.now() + ROUTE_MEMORY_MS - 1);
     expect(finishOf(await ask())).toMatchObject({ toolsRefused: true });
     expect(toolsSent()).toEqual([false]);
     stub.requests.length = 0;
@@ -843,18 +843,16 @@ describe("a remembered refusal of tools", () => {
     expect(toolsSent()).toEqual([false]);
   });
 
-  it("Refusals forgets tools after the TTL, and nothing else", () => {
+  it("Refusals forgets tools after an hour, as every other field", () => {
     let now = 0;
     const refusals = new Refusals(() => now);
     refusals.add("provider:a", "tools");
     refusals.add("provider:a", "thinking");
-    now = TOOLS_REFUSAL_TTL_MS - 1;
+    now = ROUTE_MEMORY_MS - 1;
     expect([...refusals.of("provider:a")].sort()).toEqual(["thinking", "tools"]);
-    now = TOOLS_REFUSAL_TTL_MS;
-    expect([...refusals.of("provider:a")]).toEqual(["thinking"]);
-    now = 10 * TOOLS_REFUSAL_TTL_MS;
-    expect([...refusals.of("provider:a")]).toEqual(["thinking"]);
-    expect(TOOLS_REFUSAL_TTL_MS).toBe(6 * 60 * 60 * 1000);
+    now = ROUTE_MEMORY_MS;
+    expect([...refusals.of("provider:a")]).toEqual([]);
+    expect(ROUTE_MEMORY_MS).toBe(60 * 60 * 1000);
   });
 });
 

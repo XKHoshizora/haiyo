@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import type { Config, ReasoningLevel, SiteModel } from "./config.ts";
+import type { SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
 import { TOOL_PREAMBLE_TOKENS } from "./metering/tokens.ts";
-import { effortRoute, loadSite, publishSite, type LiveVersion } from "./site-config.ts";
+import { loadSite, type LiveVersion } from "./site-config.ts";
 
 /**
  * The site's models as the rest of the service reads them (docs/design/2026-12-16-admin-models-and-services.md): the list is
@@ -55,21 +55,6 @@ export const onShelf = (m: SiteModel): boolean => m.offShelf !== true && m.onlyF
 
 /** Whether `m` is offered to the person `principalId` for a new choice: to everybody, or only to them; never once 不给新的人选. */
 export const offeredTo = (m: SiteModel, principalId: string): boolean => m.offShelf !== true && (m.onlyFor === undefined || m.onlyFor.includes(principalId));
-
-/**
- * Records that the site model a call was made on refused the thinking level it was sent at — on its ROUTE (`effortRoute`: its id,
- * protocol, address and upstream name), never on the id alone — and rebuilds the list so the next call leaves that level out.
- */
-export async function markSiteEffortRefused(
-  q: Queryable,
-  config: Pick<Config, "siteModels" | "siteJobs">,
-  call: Pick<SiteModel, "protocol" | "baseUrl" | "model"> & { upstreamId?: string; reasoning: ReasoningLevel },
-): Promise<void> {
-  const site = config.siteModels.find((m) => `site:${m.id}` === call.upstreamId);
-  if (!site || site.protocol !== call.protocol || site.baseUrl !== call.baseUrl || site.model !== call.model) return;
-  await q.query("insert into site_effort_refusals (route, effort) values ($1, $2) on conflict do nothing", [effortRoute(site), call.reasoning]);
-  await publishSite(q, config);
-}
 
 /** The list the site uses, from the deployment's `deployed` and what is committed (src/site-config.ts `loadSite`); nothing is assigned. */
 export async function loadSiteModels(q: Queryable, deployed: readonly SiteModel[], log?: { warn(details: Record<string, unknown>, msg: string): void }): Promise<{ models: SiteModel[]; live: LiveVersion | null }> {

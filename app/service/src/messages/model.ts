@@ -760,6 +760,8 @@ const wireShape = {
           z.object({ source: z.literal("provider"), model: z.string() }),
         ]),
         reasoning: z.enum(REASONING_LEVELS),
+        /** Present (true) only when the upstream refused that level and the reply was made without it, at the model's own default. */
+        levelLeftOut: z.literal(true).optional(),
         points: z.string(),
         /** Present (true) only when the Agent spoke unasked (agents/origin.ts `unaskedSql`, the reading 最近做了什么 counts by). Never false. */
         proactive: z.literal(true).optional(),

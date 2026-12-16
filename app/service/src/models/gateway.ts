@@ -141,6 +141,18 @@ export interface ModelCall {
    */
   /** A retry without audio must carry through to this reply's later rounds and its coverage. */
   onAudioOmitted?: (reason: AudioOmission) => void;
+  /**
+   * Told when a request of the call that asked for a thinking level answers without it: the upstream refused that level (now,
+   * or within the hour: `Refusals`), so the model thought as it does by default. What the reply's line then names.
+   */
+  onEffortLeftOut?: () => void;
+  /** Told once a request of the call answered (`answered`): what a fallback before it may then remember (agents/port-impl.ts). */
+  onAnswered?: () => void;
+  /**
+   * The sends left for this call over every fallback (`MAX_SENDS` in all): a call made again in place of a refused one — on
+   * Chat after Responses refused a recording, at a smaller window — is given the same object. Absent: a fresh one.
+   */
+  sends?: SendBudget;
   /** The vendor began a request that carried the recordings: the only one its bill can hold them in. Once per such request. */
   onAudioSent?: () => void;
   messages: Array<{ role: "user" | "assistant" | "tool"; parts: TurnPart[] }>;
@@ -164,10 +176,7 @@ export interface ModelCall {
    * nothing is remembered.
    */
   upstreamId?: string;
-  /** The saved model to which a successful retry belongs, and what it already learned. The
-   * gateway's small cache alone cannot tell a new process what to leave out. */
-  provider?: { ownerId: string; providerId: string };
-  refusedEfforts?: readonly ReasoningLevel[];
+
   /**
    * The worker can rebuild this first request at a smaller window. Only then may a refusal of
    * the input end the call before lowering a replay. A fixed window gets the same second
@@ -180,8 +189,8 @@ export interface ModelCall {
   /**
    * The tools the model may call in this round (none is run here: the caller runs them and sends their results in the
    * next call's `steps`). Absent or empty: the request is exactly a call's without tools. On a call without `steps`, an
-   * upstream that refuses them is asked once more without them, and its later calls without `steps` leave them out for
-   * `TOOLS_REFUSAL_TTL_MS` (`OptionalField` `tools`); a call with `steps` always sends them.
+   * upstream that refuses them is asked once more without them, and once that one answered its later calls without `steps`
+   * leave them out for an hour in this process (`ROUTE_MEMORY_MS`, `OptionalField` `tools`); a call with `steps` always sends them.
    */
   tools?: ToolSpec[];
   /**
@@ -400,8 +409,8 @@ const PROTOCOL_OPTIONS: Readonly<Record<Protocol, ProviderOptions>> = {
  * 422 whose body names it — is asked once more without it, and once that is answered its later calls leave it out
  * (`Refusals`). Tools are never taken for refused on a call with `steps` (an earlier round of the same answer was sent
  * them: such a call always sends them, and a 400 to it is the call's failure), nor by a body that speaks of the
- * request's length (leaving the tools out may only have made it fit); a remembered refusal of them is forgotten after
- * `TOOLS_REFUSAL_TTL_MS`.
+ * request's length (leaving the tools out may only have made it fit); a remembered refusal of them is forgotten after an
+ * hour, as every other (`ROUTE_MEMORY_MS`).
  */
 export type OptionalField = "effort" | "thinking" | "summary" | "tools";
 /**
@@ -465,8 +474,20 @@ function inputRefusal(err: unknown): number | null {
 
 /** Upstreams whose refusals are remembered at most; the one used longest ago is forgotten first. */
 export const MAX_REMEMBERED_UPSTREAMS = 1000;
-/** How long a refusal of tools is remembered: then the upstream is offered them again (6 hours). */
+/** How long cache hints a route refused are left out (`PromptCaches`, 6 hours). A refused field, tools included, is kept `ROUTE_MEMORY_MS`. */
 export const TOOLS_REFUSAL_TTL_MS = 6 * 60 * 60 * 1000;
+/**
+ * How long anything else learned from an upstream's answer is kept, in this process only: a level, the thinking switch or the
+ * summary it refused (a request with it was refused and the same request without it answered), and a model seen to take the off
+ * value. Nothing of it is written anywhere: an error's words may have had another cause.
+ */
+export const ROUTE_MEMORY_MS = 60 * 60 * 1000;
+/** A call is sent at most this many times, whatever made it ask again: a hint, a recording, a replay, a field, another interface. */
+export const MAX_SENDS = 3;
+/** What is left of a call's `MAX_SENDS`, shared by every request made for it. */
+export interface SendBudget {
+  left: number;
+}
 
 /** The optional fields the call sends, given what its upstream refused (`left`: left out). */
 function optionalFields(call: ModelCall, left: ReadonlySet<OptionalField>): OptionalField[] {
@@ -489,21 +510,38 @@ const laterRound = (call: ModelCall): boolean => (call.steps?.length ?? 0) > 0;
 
 /**
  * What upstreams refused, by `ModelCall.upstreamId`, in this process: at most `MAX_REMEMBERED_UPSTREAMS` of them, each
- * field with when it was refused; a refusal of tools is forgotten `TOOLS_REFUSAL_TTL_MS` after it (`now`: the clock).
+ * field with when it was refused, each forgotten `ROUTE_MEMORY_MS` after it (`now`: the clock).
  */
 export class Refusals {
   private readonly byUpstream = new Map<string, Map<OptionalField, number>>();
+  /** When a model was last seen to take the off value on Responses, by route and level (`streamCall`'s `effortId`). */
+  private readonly offTaken = new Map<string, number>();
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
   of(upstreamId: string | undefined): Set<OptionalField> {
     const refused = upstreamId === undefined ? undefined : this.byUpstream.get(upstreamId);
     if (upstreamId === undefined || refused === undefined) return new Set();
-    const tools = refused.get("tools");
-    if (tools !== undefined && this.now() - tools >= TOOLS_REFUSAL_TTL_MS) refused.delete("tools");
+    for (const [field, at] of refused) {
+      if (this.now() - at >= ROUTE_MEMORY_MS) refused.delete(field);
+    }
     this.byUpstream.delete(upstreamId);
     if (refused.size > 0) this.byUpstream.set(upstreamId, refused); // used now: forgotten last
     return new Set(refused.keys());
+  }
+
+  /** The model took the off value here within the hour: a refusal that names nothing is not blamed on it. */
+  tookOff(id: string | undefined): boolean {
+    const at = id === undefined ? undefined : this.offTaken.get(id);
+    return at !== undefined && this.now() - at < ROUTE_MEMORY_MS;
+  }
+
+  /** A request carrying the off value answered (`answered`). */
+  takeOff(id: string | undefined): void {
+    if (id === undefined) return;
+    this.offTaken.delete(id);
+    this.offTaken.set(id, this.now());
+    if (this.offTaken.size > MAX_REMEMBERED_UPSTREAMS) this.offTaken.delete(this.offTaken.keys().next().value!);
   }
 
   add(upstreamId: string | undefined, field: OptionalField): void {
@@ -590,6 +628,35 @@ function refuses(err: unknown, field: OptionalField): boolean {
   if (!e) return false;
   const body = (e.responseBody ?? "").slice(0, REFUSAL_CHARS);
   return (e.statusCode === 400 || e.statusCode === 422) && NAMES[field].test(body) && ((field !== "tools" && field !== "effort") || !TOO_LONG.test(body));
+}
+
+/**
+ * Whether `err` is a 400 or 422 that names nothing: no parameter, no code of its own (a bare status or a generic request error
+ * is none), and words that name no optional field (`NAMES`), not the request's length (`TOO_LONG`) and nothing it carried
+ * (`MEDIA_WORDS`), read without the model's own id (`withoutModel`: "…-thinking" names no field). A relay that wraps its
+ * upstream's refusal says only that (2026-12-16: "the upstream provider rejected the request"). Only read here; never kept.
+ */
+function namesNothing(err: unknown, model: string): boolean {
+  const answer = apiFailure(err);
+  const status = answer?.statusCode;
+  if (status !== 400 && status !== 422) return false;
+  const raw = (answer?.responseBody ?? "").slice(0, REFUSAL_CHARS);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    // A cut-off JSON object or a page may say anything: only plain text is read as the message.
+    if (/^\s*[<{\[]/.test(raw)) return false;
+    body = raw;
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  const named = [error?.param, parsed?.param, error?.code, parsed?.code].some((v) =>
+    (typeof v === "string" || typeof v === "number") && !["", String(status)].includes(String(v).trim()) && !REQUEST_ERRORS.has(String(v).trim()),
+  );
+  if (named) return false;
+  const message = withoutModel([error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string") ?? "", model);
+  return !TOO_LONG.test(message) && !MEDIA_WORDS.test(message) && !Object.values(NAMES).some((name) => name.test(message));
 }
 
 /** The codes that say the model is not served here (design 2026-12-04-provider-endpoints §7). */
@@ -760,8 +827,6 @@ const MODEL_CALL_CEILING_MS = 1_800_000;
 export const mayThink = (call: Pick<ModelCall, "reasoning" | "thinks">): boolean => call.reasoning !== "none" || call.thinks === true;
 
 export interface GatewayOptions {
-  /** Called only when the retry answers. Keep the route and the value, never the request or response. */
-  rememberEffort?: (refusal: Pick<ModelCall, "provider" | "upstreamId" | "protocol" | "baseUrl" | "model" | "reasoning">) => Promise<void>;
   /** Where its calls are counted: the app's one count of calls through the guard (`GuardOptions.calls`). */
   calls: Slots;
   /** Tests only (`BuildOptions`): models may be reached at loopback addresses, over `http:` there. */
@@ -793,7 +858,7 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   const refusals = new Refusals();
   const caches = new PromptCaches();
   return {
-    stream: (call, opening) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals, caches, opening, options.rememberEffort),
+    stream: (call, opening) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals, caches, opening),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -1294,9 +1359,13 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
 
 /**
  * The call as events: one attempt (`attempt`), and when the upstream refused an optional field it sent
- * (`OptionalField`) before anything came back, one more without it — the refusal remembered for the call's upstream
- * once that one shows leaving it out helped (its first event came), so a refusal for some other reason, which fails
- * the retry too, is not. Tools are never left out of a call with `steps`. A call that offered tools and did not send
+ * (`OptionalField`) before anything came back, one more without it — the refusal remembered for the call's upstream, in
+ * this process and for the hour (`ROUTE_MEMORY_MS`), once that one answered: finished as the model meant
+ * to, with visible text or a whole tool call (`learn`). A refusal for some other reason, which fails the retry too, teaches
+ * nothing, and nothing is ever written anywhere. The off value on Responses is also left out once after a 400 or 422 that
+ * names nothing, unless the model took it within the hour (`namesNothing`, `Refusals.tookOff`). Every fallback, a call made
+ * again in this one's place included (`ModelCall.sends`), shares `MAX_SENDS` sends, and an answer teaches only the last
+ * request's one change. Tools are never left out of a call with `steps`. A call that offered tools and did not send
  * them finishes `toolsRefused`. A model that stopped for length with no answer (no text that shows anything, no tool
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
  * `thinking_exhausted`, with the usage it reported, instead of finishing.
@@ -1317,7 +1386,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * is asked again, and on a deployment that caches prompts the failure carries the usage the vendor reported for it (the worker charges
  * it): no error from inside a stream is one any rule here asks again for, so that attempt is the call's last.
  */
-async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void, rememberEffort?: GatewayOptions["rememberEffort"]): AsyncGenerator<ModelEvent> {
+async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
   let reported: ModelUsage | null = null;
   try {
@@ -1328,11 +1397,20 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     const modelId = call.upstreamId === undefined ? undefined : JSON.stringify([call.upstreamId, call.protocol, call.baseUrl, call.model]);
     const effortId = modelId === undefined ? undefined : `${modelId}\0effort:${call.reasoning}`;
     if (refusals.of(modelId).has("thinking")) left.add("thinking");
-    if (call.refusedEfforts?.includes(call.reasoning) || refusals.of(effortId).has("effort")) left.add("effort");
+    if (refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
-    /** The field the first attempt was refused, left out of the retry. */
-    let refused: OptionalField | undefined;
+    /** Whether the call asks for its level in a field of its own: a request that leaves that field out does not say it. */
+    const wantsEffort = optionalFields(call, new Set()).includes("effort");
+    /** A request to Responses that carries the off value, which a reasoning model there may not know. */
+    const offSent = (sent: readonly OptionalField[]) => call.protocol === "openai_responses" && call.reasoning === "none" && sent.includes("effort");
+    /** The sends left for this call, shared with a call made again in its place (`ModelCall.sends`). */
+    const budget = call.sends ?? { left: MAX_SENDS };
+    /**
+     * What the latest request changed from the one before it, the one change it made: a field left out, the recording replaced,
+     * the replay lowered or the cache hints dropped. Only an answer to it can teach, and only that change.
+     */
+    let changed: OptionalField | "audio" | "replay" | "hints" | null = null;
     /** The replay was lowered after the upstream refused the request carrying it. */
     let lowered = false;
     let retry = false;
@@ -1340,6 +1418,20 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     let hints = call.protocol === "anthropic" && !caches.refuses(modelId) ? call.cachePrefix : undefined;
     /** This request is the one made in place of a hinted one that failed: the same in everything but the hints. */
     let unhinted = false;
+    /**
+     * The latest request answered (`answered`): the call's own listener is told, and its one change is kept — a field it left
+     * out, for the hour (`Refusals`), a recording refused as such, for the route (`refusedAudio`). A lowered replay or dropped
+     * hints teach nothing here; nothing is ever written anywhere.
+     */
+    const learn = (): void => {
+      call.onAnswered?.();
+      if (changed === "audio") {
+        if (omitted === "no_audio") refusedAudio(call);
+        return;
+      }
+      if (changed === null || changed === "replay" || changed === "hints") return;
+      refusals.add(changed === "effort" ? effortId : changed === "thinking" ? modelId : call.upstreamId, changed);
+    };
     for (;;) {
       const sent = optionalFields(call, left);
       if (!retry && !lowered && !omitted && !unhinted) opening?.(sent.includes("tools"));
@@ -1355,12 +1447,15 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       // rewrite and before the guarded fetch. Remember a local refusal across the SDK's error
       // wrapping so the sender gets the size reason and no route learns a refusal.
       let tooLarge = false;
+      /** This request went out with the recording in it. */
+      let audioSent = false;
       const send: typeof fetch = hasAudio(call) ? (input, init) => {
         if (typeof init?.body !== "string") throw new ModelError("provider_unavailable");
         if (Buffer.byteLength(init.body) > CALL_ATTACHMENT_MAX_BYTES) {
           tooLarge = true;
           throw new ModelError("provider_unavailable");
         }
+        audioSent = true;
         return fetch(input, init);
       } : fetch;
       // An address the guard refused or a connection that failed never saw the hints.
@@ -1370,6 +1465,9 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         reached = true;
         return answer;
       };
+      // Counted before it goes: a call made again in another's place with nothing left sends nothing.
+      if (budget.left <= 0) throw new ModelError("provider_unavailable");
+      budget.left -= 1;
       try {
         for await (const event of attempt(call, hints ? sendHinted : send, left, native, hints)) {
           if (!started && !begun && hasAudio(call)) call.onAudioSent?.();
@@ -1381,20 +1479,17 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
             if (call.cachePrefix !== undefined) reported = event.usage;
             continue;
           }
-          if (!started && omitted === "no_audio") refusedAudio(call);
-          if (!started && refused !== undefined) {
-            refusals.add(refused === "effort" ? effortId : refused === "thinking" ? modelId : call.upstreamId, refused);
-            if (refused === "effort" && rememberEffort) {
-              const { provider, upstreamId, protocol, baseUrl, model, reasoning } = call;
-              // A failed write must never turn a retry that answered into a failed model call.
-              await rememberEffort({ provider, upstreamId, protocol, baseUrl, model, reasoning }).catch(() => {});
-            }
-          }
+          if (!started && wantsEffort && !sent.includes("effort")) call.onEffortLeftOut?.();
           started = true;
           if (event.type === "finish") {
             reported = null;
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
             if (truncated && !answered && (thought || reasoningTokens > 0)) throw new ModelError("thinking_exhausted", undefined, usage ?? undefined);
+            // An answer: finished as the model meant to, with words or a whole tool call. A finish at the length limit is none.
+            if (answered && !truncated) {
+              if (offSent(sent)) refusals.takeOff(effortId);
+              learn();
+            }
             yield { type: "finish", usage, truncated, toolCalls, assistant, ...(toolsRefused ? { toolsRefused: true as const } : {}) };
             return;
           }
@@ -1405,13 +1500,29 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
+        /** Another request may still be sent for this call: not after it was stopped, and `MAX_SENDS` at most in all. */
+        const another = !call.signal.aborted && budget.left > 0;
+        /**
+         * A recording goes to the upstream once per plan: a request made again in place of one that carried it carries its name
+         * alone (`read_failed`: the model did not hear it this time). Such a request changes more than its own fallback, so no
+         * answer to it teaches anything. True when the recording did not go, and the fallback is the request's one change.
+         */
+        const alone = (): boolean => {
+          if (!audioSent || !hasAudio(call)) return true;
+          omitted = "read_failed";
+          call = { ...call, messages: withoutAudio(call.messages) };
+          call.onAudioOmitted?.("read_failed");
+          return false;
+        };
         const blamed = hints !== undefined && reached && !begun && !call.signal.aborted ? hintsAt(err, caches.takes(modelId)) : null;
-        unhinted = blamed !== null;
+        unhinted = blamed !== null && another;
         if (unhinted) {
           if (blamed === "refused") caches.learned(modelId, false);
           hints = undefined;
+          changed = alone() ? "hints" : null;
           continue;
         }
+        if (blamed !== null) throw err;
         // An audio refusal can carry model_not_supported and echo the entire tools array. Decide it
         // before either classifier and keep the replay and every offered tool on the one label retry.
         // A repeated audio error after the replacement cannot justify another retry or tell us
@@ -1422,11 +1533,12 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // run, or the clip itself was malformed or too large, the ordinary label retry stands.
         const canReturn = call.returnToChat && call.protocol === "openai_responses" && !started && !call.signal.aborted && !omitted && hasAudio(call);
         if (reason !== null) {
-          if (omitted !== null || started || call.signal.aborted) throw err;
+          if (omitted !== null || started || !another) throw err;
           if (canReturn && reason === "no_audio") throw new RecordingRefused(apiFailure(err)!.statusCode!);
           omitted = reason;
           call = { ...call, messages: withoutAudio(call.messages) };
           call.onAudioOmitted?.(reason);
+          changed = "audio";
           continue;
         }
         // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). One rule,
@@ -1446,20 +1558,29 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         // An explicit refusal of the effort needs the same request without that field. Lowering a
         // replay first would spend a request on unrelated history and leave the refused value in it.
-        if (native && !started && !call.signal.aborted && rejected(err) && !refuses(err, "effort")) {
+        if (native && !started && another && rejected(err) && !refuses(err, "effort")) {
           lowered = true;
+          changed = alone() ? "replay" : null;
           yield { type: "replay_lowered" };
           continue;
         }
-        refused = started || retry || call.signal.aborted ? undefined : sent.find((field) => droppable(field) && refuses(err, field));
+        let refused = started || retry || call.signal.aborted ? undefined : sent.find((field) => droppable(field) && refuses(err, field));
         // A relay can refuse the disabled VALUE in the spelling of the switch itself. A bare
         // "unknown parameter thinking" says nothing about whether the model needs a positive level.
         if (!started && !retry && !call.signal.aborted && call.reasoning === "none" && sent.includes("effort") && refuses(err, "thinking")) {
           const body = (apiFailure(err)?.responseBody ?? "").slice(0, REFUSAL_CHARS);
           if (/\b(?:disabled|none|off)\b/i.test(body) && !TOO_LONG.test(body)) refused = "effort";
         }
-        if (refused === undefined) throw err;
+        // A relay can refuse the off value on Responses in words that name nothing (`namesNothing`; seen 2026-12-16 on a model
+        // that cannot stop thinking), and so can a content filter or a passing fault. For a model not seen to take the value
+        // within the hour, one request without it: the reply goes on, and what its answer shows is kept for the hour only.
+        // After a recording was replaced it is not tried: that request already changed something else.
+        if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && offSent(sent) && !refusals.tookOff(effortId) && namesNothing(err, call.model)) {
+          refused = "effort";
+        }
+        if (refused === undefined || !another) throw err;
         left.add(refused);
+        changed = alone() ? refused : null;
         retry = true;
       }
     }

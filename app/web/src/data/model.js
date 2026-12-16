@@ -2511,10 +2511,11 @@ export function publicProvider(answer) {
         ...(m.automaticAbilities ? { automaticAbilities: providerAbilities(m.automaticAbilities) } : {}),
         ...(Number.isInteger(m.contextTokens) ? { contextTokens: m.contextTokens } : {}),
         ...(Number.isInteger(m.effectiveContextTokens) ? { effectiveContextTokens: m.effectiveContextTokens } : {}),
+        // With a saved size: what clearing it would give (the service, read only).
+        ...(Number.isInteger(m.automaticContextTokens) ? { automaticContextTokens: m.automaticContextTokens } : {}),
         ...(levels ? { reasoningLevels: levels } : {}),
         // What the catalogue lists for it (the service, read only): what returning to automatic would use.
         ...(reported ? { reportedLevels: reported } : {}),
-        ...(m.offRefused === true ? { offRefused: true } : {}),
         // Whether its replies may be offered tools, only when its entry says it (absent: not known yet, so they are).
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
         // What the catalogue reports of it (read only, each only as true; never sent back): for the marks (ui/ModelMarks.jsx).
@@ -2523,6 +2524,8 @@ export function publicProvider(answer) {
         // interface it `declared`); the interface stored for it and whose choice that is (`interface`, `interfaceBy`: the page's 高级).
         ...(isInterface(m.via) ? { via: m.via } : {}),
         ...(ROUTE_BASES.includes(m.basis) ? { basis: m.basis } : {}),
+        // With its owner's choice: where 自动 would call it instead (the service's rule; read only).
+        ...(isInterface(m.automaticVia) ? { automaticVia: m.automaticVia } : {}),
         ...(m.unavailable === "interface_off" || m.unavailable === "address_changed" ? { unavailable: m.unavailable } : {}),
         ...(declared.length > 0 ? { declared } : {}),
         ...(isInterface(m.interface) ? { interface: m.interface } : {}),

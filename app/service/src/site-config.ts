@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { PROTOCOLS, REASONING_LEVELS, type Config, type Protocol, type ReasoningLevel, type SiteJobs, type SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
@@ -322,33 +321,7 @@ export async function loadSite(
   const built = buildSite(deployment, live?.body ?? null, connections);
   for (const id of built.dropped.entries) log?.warn({ metric: "site_entry_without_connection", model: id }, "模型与功能: a model's connection is gone; it is the deployment's, or not offered");
   for (const job of built.dropped.jobs) log?.warn({ metric: "site_job_model_gone", job }, "模型与功能: a job's model is not there; the deployment's choice is used");
-  return { models: await withRefusals(q, built.models), jobs: built.jobs, live, connections };
-}
-
-// ---- learned on each route: the thinking levels its address refused (migration 145) ----------------------------------------------
-
-/**
- * A site model's route as what is learned on it is keyed: reusing a site's id for a different model, even at the same address, must not
- * make that model start thinking — so the whole route is in it, as for a provider's saved model.
- */
-export const effortRoute = (m: Pick<SiteModel, "id" | "protocol" | "baseUrl" | "model">): string =>
-  createHash("sha256").update(JSON.stringify([m.id, m.protocol, m.baseUrl, m.model])).digest("hex");
-
-/** `models` with the levels each one's route refused (none read before migration 145). */
-async function withRefusals(q: Queryable, models: SiteModel[]): Promise<SiteModel[]> {
-  if (models.length === 0) return models;
-  let rows: Array<{ route: string; effort: ReasoningLevel }>;
-  try {
-    rows = (await q.query<{ route: string; effort: ReasoningLevel }>("select route, effort from site_effort_refusals where route = any($1::text[])", [models.map(effortRoute)])).rows;
-  } catch (err) {
-    if (noTable(err)) return models;
-    throw err;
-  }
-  return models.map((model) => {
-    const route = effortRoute(model);
-    const refusedEfforts = rows.filter((row) => row.route === route).map((row) => row.effort);
-    return refusedEfforts.length > 0 ? { ...model, refusedEfforts } : model;
-  });
+  return { models: built.models, jobs: built.jobs, live, connections };
 }
 
 /** Each configuration's rebuild in progress: the next one waits for it. */

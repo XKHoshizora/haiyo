@@ -285,10 +285,10 @@ const formModel = (m) => ({
   reasoning: m.reasoning,
   automaticAbilities: m.automaticAbilities,
   context: Number.isFinite(m.contextTokens) ? String(m.contextTokens) : "",
-  automatic: m.contextTokens == null ? m.effectiveContextTokens : undefined,
+  // What a blank size gives: the size it has now when none is saved, else what the service says clearing it would give.
+  automatic: m.contextTokens == null ? m.effectiveContextTokens : m.automaticContextTokens,
   levels: modelLevels(m.reasoningLevels),
   reported: modelLevels(m.reportedLevels),
-  offRefused: m.offRefused === true,
   ...(typeof m.tools === "boolean" ? { tools: m.tools, loadedTools: m.tools } : {}),
   ...reportedOf(m),
   // What replies through its interface learned of tools (design §8, read-only, never sent): beside the owner's `tools`, which wins.
@@ -297,7 +297,7 @@ const formModel = (m) => ({
   // when changed from what was loaded; and how it is called now, as the service said, for its row.
   iface: ownChoice(m),
   loadedIface: ownChoice(m),
-  route: { via: m.via ?? null, basis: m.basis ?? null, unavailable: m.unavailable ?? null, declared: m.declared ?? [], interfaceBy: m.interfaceBy ?? null },
+  route: { via: m.via ?? null, basis: m.basis ?? null, unavailable: m.unavailable ?? null, declared: m.declared ?? [], interfaceBy: m.interfaceBy ?? null, automaticVia: m.automaticVia ?? null },
 });
 /**
  * A model as its 工具 mark reads it (design §8: the owner's `tools`, else what was learned on its interface, else the catalogue's
@@ -551,14 +551,20 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   // What it can do is the marks' (the picker's own); what they cannot say stays here: the thinking levels it is used with, its context.
   const abilities = providerAbilities(model);
   const marks = abilityMarks({ ...withLearnedTools(model), ...abilities });
-  const via = model.iface ?? model.route?.via ?? model.listedVia ?? interfaces[0];
+  // Where its replies go: a choice of interface counts only while that interface is ticked (one no longer ticked keeps its
+  // choice for later, and the model is called through another meanwhile), so the levels shown are the ones that will be sent.
+  // The saved route answers for the saved choice; a choice taken back (自动) goes where the service says 自动 would send it — which
+  // is the saved route itself when the choice was not in effect (its interface off: the service then gives no `automaticVia`).
+  const ticked = (p) => (p && interfaces.includes(p) ? p : null);
+  const routed = (model.iface ?? null) === (model.loadedIface ?? null) ? model.route?.via : (model.route?.automaticVia ?? model.route?.via);
+  const via = ticked(model.iface) ?? ticked(routed) ?? model.listedVia ?? interfaces[0];
   // A saved or synced model has an answer: null means the catalogue lists no levels, so the protocol
   // supplies them. A typed name has no answer yet (reported is absent). Wait for the first save even
   // when the owner says it can think: a single click would save every other tick from a guessed list.
   const automaticLevels = model.reported === undefined ? null : model.reported ?? unlistedLevels(via);
   const levels = model.levels ?? automaticLevels;
   // The boxes edit the model's own list. The summary says what the interface sends, as the picker does.
-  const shownLevels = (list) => sendableLevels(via, list, model.offRefused && via === model.route?.via).map(levelLabel).join("、");
+  const shownLevels = (list) => sendableLevels(via, list).map(levelLabel).join("、");
   const thinking = abilities.reasoning && levels ? `思考档位：${shownLevels(levels)}${model.levels === null ? "（自动）" : ""}` : null;
   const toggleLevel = (level) => {
     const next = MODEL_LEVELS.filter((l) => (l === level ? !levels.includes(l) : levels.includes(l)));

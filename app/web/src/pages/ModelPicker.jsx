@@ -40,12 +40,11 @@ export function effectiveLevel(levels, wanted) {
  * made at. For a provider model `protocol` is the interface it is called through (`via`), which is not always the provider's first one.
  */
 const NO_MAX = ["gemini"];
-export function sendableLevels(protocol, listed, offRefused = false) {
+export function sendableLevels(protocol, listed) {
   const sent = listed.map((level) => (level === "max" && NO_MAX.includes(protocol) ? "xhigh" : level));
-  // Older catalogues and provider editors dropped off from every list. Only a refusal on
-  // this model's current interface tells us the Agent has to think, even at its lowest level.
+  // Older catalogues and provider editors dropped off from every list: off is always offered (the service's rule).
   const positive = ALL_LEVELS.filter((l) => l !== "none" && sent.includes(l));
-  return offRefused && positive.length ? positive : ["none", ...positive];
+  return ["none", ...positive];
 }
 
 /**
@@ -180,7 +179,7 @@ export function modelChoices(state) {
       // has no level to speak of, so its Agent still shows the level it was saved with.
       const abilities = providerAbilities(m);
       const listed = m.reasoningLevels ?? m.reportedLevels ?? unlistedLevels(via);
-      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed, m.offRefused);
+      const levels = why ? null : !abilities.reasoning ? ["none"] : sendableLevels(via, listed);
       // 工具 by the table's one rule (src/ui/ModelMarks.jsx): the owner's own setting, else what was learned on the interface
       // it is called through (what a migrated model's `tools` became: §1), else what the catalogue reports.
       const marks = abilityMarks({ ...reportedOf(m), ...abilities, tools: m.tools ?? m.learnedTools });
