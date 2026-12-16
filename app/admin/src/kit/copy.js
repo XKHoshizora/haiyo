@@ -172,6 +172,8 @@ export const resetLine = (timeZone, time) => `每天按站点时区（${timeZone
 export const OVERSHOOT_LINE = "额度只看已经用掉的：还有剩余就放行，最后一次可能超出一点。";
 /** What a picture made from pictures adds: the deployment's own, not changed here. */
 export const pictureInputLine = (points) => `照着图片画时，每张参考图另加 ${points} 点（部署配置）。`;
+/** How many searches a reply may make: the deployment's number, which the price never changes; each charged at the price. */
+export const searchesLine = (n) => `一条回复最多搜 ${n} 次，不随价格变，每次都按这个价格扣点。`;
 /** When a change takes effect, by kind. */
 export const dailyWhen = (time) => `${time} 起生效，今天谁的点数都不变。在那之前可以撤回。`;
 export const PRICE_WHEN = "从下一条回复起生效；已经开始的回复仍按开始时的价格。";

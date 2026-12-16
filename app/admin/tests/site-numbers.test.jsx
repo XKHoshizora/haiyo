@@ -50,7 +50,7 @@ function numbersServer(extra = {}, { numbers = [FREE, OTHERS, MEMORY, SEARCH, PI
   return fakeServer({
     ...signedInRoutes(permissions),
     ...stepUp(),
-    "GET /api/admin/site-numbers": () => ({ json: { today: TODAY, resetsAt: RESETS_AT, timeZone: "UTC", pictureInputPoints: "1", numbers, history } }),
+    "GET /api/admin/site-numbers": () => ({ json: { today: TODAY, resetsAt: RESETS_AT, timeZone: "UTC", pictureInputPoints: "1", searchesPerReply: 1, numbers, history } }),
     ...extra,
   });
 }
@@ -84,6 +84,8 @@ describe("每日额度: the list", () => {
     expect(buttonsOf(await rowOf("memoryDaily"))).toEqual(["修改"]);
     const search = await rowOf("searchPrice");
     expect(cells(search)[0]).toContain("联网搜索现在没有开启。");
+    // How many searches a reply may make: the price never changes it.
+    expect(cells(search)[0]).toContain("一条回复最多搜 1 次，不随价格变，每次都按这个价格扣点。");
     expect(cells(search).slice(1, 3)).toEqual(["13 点 部署配置", "改了从下一条回复起"]);
     const picture = await rowOf("picturePrice");
     expect(cells(picture)[0]).toContain("画图还没有在部署配置里定价，不能在这里改。");

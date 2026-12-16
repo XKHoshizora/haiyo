@@ -19,6 +19,7 @@ import {
   operationShort,
   pictureInputLine,
   resetLine,
+  searchesLine,
 } from "../kit/copy.js";
 import { formatTime } from "../kit/format.js";
 import { formatPoints, toMicro } from "../kit/points.js";
@@ -93,7 +94,7 @@ export function SiteNumbersScreen() {
   const api = useApi();
   const qc = useQueryClient();
   const list = useQuery({ queryKey: NUMBERS, queryFn: () => api.get("/api/admin/site-numbers") });
-  // Which dialog is open: {kind: "edit" | "back", row}.
+  // Which dialog is open: {kind: "edit" | "back", row, day}.
   const [dialog, setDialog] = useState(null);
   const reread = () => qc.invalidateQueries({ queryKey: NUMBERS });
   const close = () => {
@@ -103,7 +104,7 @@ export function SiteNumbersScreen() {
 
   if (list.isPending) return <Spin style={{ display: "block", marginTop: 64 }} />;
   if (list.isError) return <Result status="warning" title={list.error?.line} extra={<Button onClick={() => list.refetch()}>重试</Button>} />;
-  const { numbers, history, resetsAt, today, timeZone, pictureInputPoints } = list.data;
+  const { numbers, history, resetsAt, today, timeZone, pictureInputPoints, searchesPerReply } = list.data;
 
   const columns = [
     {
@@ -116,6 +117,7 @@ export function SiteNumbersScreen() {
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {numberHint(row.name)}
               {row.name === "picturePrice" && row.available && pictureInputPoints ? pictureInputLine(pictureInputPoints) : ""}
+              {row.name === "searchPrice" && searchesPerReply ? searchesLine(searchesPerReply) : ""}
               {!row.available ? PICTURES_UNPRICED : !row.on && NUMBER_OFF[row.name] ? NUMBER_OFF[row.name] : ""}
             </Typography.Text>
           </div>
@@ -163,11 +165,11 @@ export function SiteNumbersScreen() {
       render: (_, row) =>
         !row.available ? null : (
           <Space size={8}>
-            <Button size="small" onClick={() => setDialog({ kind: "edit", row })}>修改</Button>
+            <Button size="small" onClick={() => setDialog({ kind: "edit", row, day: today })}>修改</Button>
             {row.next ? (
-              <Button size="small" onClick={() => setDialog({ kind: "back", row })}>撤回</Button>
+              <Button size="small" onClick={() => setDialog({ kind: "back", row, day: today })}>撤回</Button>
             ) : row.source === "backOffice" ? (
-              <Button size="small" onClick={() => setDialog({ kind: "back", row })}>恢复</Button>
+              <Button size="small" onClick={() => setDialog({ kind: "back", row, day: today })}>恢复</Button>
             ) : null}
           </Space>
         ),
@@ -206,8 +208,9 @@ export function SiteNumbersScreen() {
         </ul>
       )}
 
-      {dialog?.kind === "edit" ? <EditDialog row={dialog.row} day={today} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
-      {dialog?.kind === "back" ? <BackDialog row={dialog.row} day={today} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
+      {/* (The row and the day as the page showed them when the dialog opened: a list read again meanwhile changes neither.) */}
+      {dialog?.kind === "edit" ? <EditDialog row={dialog.row} day={dialog.day} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
+      {dialog?.kind === "back" ? <BackDialog row={dialog.row} day={dialog.day} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
     </div>
   );
 }
