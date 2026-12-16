@@ -580,7 +580,8 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
   const meta = named || desk || thread || supervisor;
   const who = mine ? "你" : senderName(state, msg.from);
   return (
-    <li className={`msg ${mine ? "mine" : "theirs"}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
+    // (`from-agent`: an Agent's message — said by the row itself, now that no tag over it says so in a chat between two.)
+    <li className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
       {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
       <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
       <Avatar id={msg.from} size={40} />

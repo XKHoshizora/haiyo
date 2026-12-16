@@ -879,14 +879,14 @@ async function settle(chat, maxMs = 15_000) {
  * The first row of the pane after seq `mark` that answers `what`:
  *  report       — X's report (a message drawn as 转述) or an errand's line (how it ended: 没有回答、已结束 …);
  *  question     — a question card, or a message of an Agent (X's supplement, its next question);
- *  agent_reply  — a stored message of an Agent (its 「Agent」 tag), or an errand card in A–X.
+ *  agent_reply  — a stored message of an Agent (its row's `from-agent`: no tag over it in A–X, a chat between two), or an errand card in A–X.
  */
 function newRow(chat, mark, what) {
   return messageList(chat)
     .evaluate(
       (list, { mark, what }) => {
         const seqOf = (li) => Number(/^m(\d+)$/.exec(li.dataset.msg ?? "")?.[1] ?? 0);
-        const agentMsg = (li) => li.matches("li.msg.theirs:not(.streaming)") && [...li.querySelectorAll(".msg-meta .tag")].some((t) => t.textContent.trim() === "Agent");
+        const agentMsg = (li) => li.matches("li.msg.theirs.from-agent:not(.streaming)");
         for (const li of list.querySelectorAll(":scope > li[data-msg]")) {
           const seq = seqOf(li);
           if (seq <= mark) continue;

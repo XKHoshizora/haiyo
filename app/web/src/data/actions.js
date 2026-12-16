@@ -1957,8 +1957,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const ticket = order.send();
       return call(() => api.agentCard(agentId), (card) => setModel(holdLooks(order, getModel(), [card], ticket)));
     },
-    /** Read friends, requests and my Agents' contacts again (a list whose read failed offers it). */
-    refreshSocial: () => request({ social: true }),
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     openAgentContact: (agentId) => call(() => api.openAgentContact(agentId), (answer) => {
       if (answer.state === "live") request({ social: true, sync: true });
@@ -2075,7 +2073,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     refreshConversation: (conversationId) => request({ conversation: conversationId }),
     /** Asks for a full refresh (a conversation the screen expects is not held yet). */
     syncNow: () => request({ sync: true }),
-    /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out. */
+    /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out, or 通讯录's
+        read of my Agents' contacts failed (its 重试). */
     refreshSocial: () => request({ social: true }),
     /** 立即重试: the connection is tried again now instead of after its back-off. */
     retryNow: () => request({ retryNow: true, sync: true }),

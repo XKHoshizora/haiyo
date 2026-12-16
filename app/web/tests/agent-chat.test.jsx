@@ -282,6 +282,9 @@ describe("the header and the list row", () => {
   it("my messages read 已读 up to the Agent's marker (its own replies carry no Agent tag here: the header says whose conversation it is)", async () => {
     await openAgentChat({ messages: [...BASE, wire(A1, 3, ME_ID, "还在吗")], conv: { peerReadSeq: 2 } });
     expect(storedLi(1).querySelector(".tag")).toBeNull();
+    // (The row itself says it is an Agent's: `from-agent`, for what reads the page, the acceptance runner too.)
+    expect(storedLi(1).classList.contains("from-agent")).toBe(true);
+    expect(storedLi(2).classList.contains("from-agent")).toBe(false);
     expect(storedLi(2).querySelector(".receipt").textContent.trim()).toBe("已读");
     expect(storedLi(3).querySelector(".receipt").textContent.trim()).toBe("已发送");
   });
