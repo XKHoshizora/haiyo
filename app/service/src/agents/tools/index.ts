@@ -5,7 +5,7 @@ import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
 import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
-import type { ToolCall, ToolSpec } from "../../models/gateway.ts";
+import { argumentText, type ToolCall, type ToolSpec } from "../../models/gateway.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
@@ -266,7 +266,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
     case SEND_FILE:
-      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal);
+      // (With the arguments' own text where the provider streamed it: a table's numbers are read from it as written.)
+      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal, argumentText(call));
     case GENERATE_IMAGE:
       return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: deps.judge }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:

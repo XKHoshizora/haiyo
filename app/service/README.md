@@ -7972,20 +7972,26 @@ answered busy), with the run's mark and the place's vault notes: EVERYTHING is d
 read, checked, calculated, laid out, written, read back and guarded —, never on the service's thread, which answers one question
 (`MakeQuestion`: the names of the files a table cites and what this reply read of them; it is handed a signal aborted the moment the
 making ends, so that a stop or the deadline looks nothing more up). Nothing is guessed (`checkTable`): a number cell is plain digits
-(`1234.5`) or a JSON number below 10^9 (`decimal.ts` `JSON_NUMBER_MAX`: below it, any number of up to 15 significant digits and 6
-decimals comes back as written; a larger one, whose lost digits could hide, is to be written in quotes), and anything else there — a
+(`1234.5`) or a JSON number, read from the arguments' own text where the provider streamed it (OpenAI's chat and responses, Anthropic:
+models/gateway.ts `argumentText`, kept beside the call and never one of its fields; the worker parses it keeping each number's source,
+table.ts `readWritten`), so a number is taken exactly as written and one of more than 15 significant digits — `999999999.00000001` —
+is refused, never stored as its double; where the provider hands the arguments already parsed (Gemini), a JSON number is a double before
+we see it, and is taken only below 10^9 (`decimal.ts` `JSON_NUMBER_MAX`, where nothing it lost could hide; the model is told so, and to
+quote a larger one), and anything else there — a
 separator, a currency sign, `%`, a space, a full-width digit — is refused, naming the cell (the unit belongs to the column; a percent
 column holds the number of percent); a date is `YYYY-MM-DD` from 1900-03-01 (before it Excel counts a 29 February 1900 that never was);
-at most 15 significant digits; http(s) links; at most 32 767 characters a cell. The run's mark is taken out of text alone, never out of
-a number. Every calculation is exact (`decimal.ts`: rationals of big integers, no binary floating point): a result of more than 15
-significant digits is refused, never rounded; a calc that divides, and an average, is rounded half to even to its column's `decimals`
-(2 when it states none), its formula carrying `ROUND`. Then Excel's own arithmetic is run over the same formulas, on doubles (`excelAgrees`:
+at most 15 significant digits; http(s) links; at most 32 767 characters a cell. The run's mark is taken out only where it stands as
+itself — a server's label, or a token with no letter or digit against it (`mark.ts`) —, never as digits inside other text. Every calculation is exact (`decimal.ts`: rationals of big integers, no binary floating point): a result of more than 15
+significant digits is refused, never rounded; a calc that divides, and an average, is rounded half to even to its column's `decimals` —
+when it states none, as many as what it divides has, at least two, kept with the column —, its formula carrying `ROUND`; a nonzero
+result that would be shown, or rounded, as zero is refused. Then Excel's own arithmetic is run over the same formulas, on doubles (`excelAgrees`:
 its 15 significant digits, its ROUND half away from zero): where Excel would show a value other than ours — a tie that rounds the other
 way, a double that drifts — the cell is refused naming both values, never cached with a value Excel would replace. Every number column
-states its decimals in its format (never Excel's General, which shows a long number in its exponent form). Totals only by declaration:
-we write the totals row; a row the model typed as one — a total word in its label (its first text column; 合计 总计 小计 合計 総計,
-`total`, `subtotal`, `sum` as words, 計 as the whole label; brackets and units aside), or an unlabelled row (no text, link, source or
-date) with a number that is the sum of two or more rows above — is refused. Formulas only from `calc` (a sign read where it stands: a
+states its decimals in its format (never Excel's General, which shows a long number in its exponent form): as many as its numbers have,
+up to Excel's 30, so that nothing is shown rounded unless the model asked for its decimals. Totals only by declaration:
+we write the totals row; a row the model typed as one — a total's label in any of its text cells (合计 总计 小计 合計 総計, `total`,
+`subtotal`, `sum` as words, 計 as the whole label; brackets and units aside; short, as a label is: "Total includes tax" is a note) — is
+refused. By its words only: numbers alone (1, 2, 3; zeros) never make a total. Formulas only from `calc` (a sign read where it stands: a
 title may hold `×`) and `total`. Sheets are named by Excel's rules, unique after NFKC and full case folding. Each problem is one plain fact the
 model can fix in the same reply (at most ten, then how many more); nothing is stored and nothing charged beyond the reply's tokens. A
 calc or total cell is a real formula WITH the exact value we calculated beside it, written as its decimal digits, so a phone's preview

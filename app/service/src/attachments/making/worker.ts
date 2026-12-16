@@ -6,7 +6,8 @@ import { readZip } from "../reading/zip.ts";
 import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkText, pictureRefs, plainOf, storedContent, textsOf, type Doc, type DocumentKind, type DocumentPreview, type MadeDocument } from "./document.ts";
 import type { Picture } from "./docx.ts";
 import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
-import { changesSince, checkTable, citedFiles, previewOf, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Preview, type Problem, type Table } from "./table.ts";
+import { withoutMarkToken } from "./mark.ts";
+import { changesSince, checkTable, citedFiles, previewOf, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
 
 /**
@@ -26,9 +27,10 @@ import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
 export type MakeWork = { kind: "xlsx"; sheets: unknown; earlier: Table | null } | { kind: DocumentKind; content: unknown; earlier: string | null };
 /**
  * The job a worker is given: the work; the file's name (cleaned); the largest the file may be; the run's mark outside the Agent's own
- * conversation (taken out of every string); the place's vault notes (none in the Agent's own conversation).
+ * conversation (taken out of text where it stands as itself); the place's vault notes (none in the Agent's own conversation); the
+ * arguments' own text, where the provider streamed it (gateway.ts `argumentText`).
  */
-export type MakeJob = MakeWork & { name: string; maxBytes: number; mark: string | null; notes: GuardedText[] };
+export type MakeJob = MakeWork & { name: string; maxBytes: number; mark: string | null; notes: GuardedText[]; written?: string };
 
 /** What the worker asks the service, once, before the file is made. */
 export type MakeQuestion = { kind: "table"; cited: string[] } | { kind: "document"; pictures: string[] };
@@ -58,12 +60,8 @@ export type MakeAnswer =
   | { ok: false; why: "vault"; where: GuardWhere }
   | { ok: false; why: "too_big" | "unreadable"; size?: number };
 
-/** The run's mark taken out of a text (the same text where there is no mark). */
-async function cleanerOf(mark: string | null): Promise<(text: string) => string> {
-  if (mark === null) return (text) => text;
-  const { withoutMark } = await import("../../agents/runtime/prompt.ts");
-  return (text) => withoutMark(text, mark);
-}
+/** The run's mark taken out of a text where it stands as itself (mark.ts): never digits out of other text. */
+const cleanerOf = (mark: string | null): ((text: string) => string) => (text) => withoutMarkToken(text, mark);
 
 /** `visible` with more strings the guard reads (what is kept beside the file, and shown to a later reply). */
 const withMore = (visible: Visible, more: readonly Seen[]): Visible => ({ ...visible, kept: [...(visible.kept ?? []), ...more] });
@@ -84,7 +82,10 @@ const documentText = (doc: Doc): string =>
 
 async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQuestion) => Promise<MakeReply>): Promise<MakeAnswer> {
   // (The mark is taken out of text alone: numbers are digits, and a calc names columns by their cleaned titles.)
-  const checked = checkTable(job.sheets, await cleanerOf(job.mark));
+  // The model's own text, where the provider streamed it: every number as written, nothing lost to a double (table.ts `readWritten`).
+  const written = job.written === undefined ? null : readWritten(job.written);
+  const sheets = written !== null && typeof written === "object" && "sheets" in written ? (written as { sheets: unknown }).sheets : job.sheets;
+  const checked = checkTable(sheets, cleanerOf(job.mark));
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
   const reply = await ask({ kind: "table", cited: citedFiles(checked.checked.table) });
   const names = reply.kind === "table" ? reply.names : {};
@@ -123,7 +124,7 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
 }
 
 async function makeDocument(job: Extract<MakeJob, { kind: DocumentKind }>, ask: (q: MakeQuestion) => Promise<MakeReply>): Promise<MakeAnswer> {
-  const clean = await cleanerOf(job.mark);
+  const clean = cleanerOf(job.mark);
   const content = typeof job.content === "string" ? clean(job.content) : job.content;
   const stem = job.name.includes(".") ? job.name.slice(0, job.name.lastIndexOf(".")) : job.name;
   const checked = checkDocument(content, stem);

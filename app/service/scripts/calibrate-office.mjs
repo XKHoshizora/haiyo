@@ -243,7 +243,8 @@ async function runCall(S, req, run, turn, call) {
     }
     return { kind: "table", names, read };
   };
-  const job = { kind: "xlsx", sheets: input.sheets, earlier: earlier?.table ?? null, name: input.name, maxBytes: 50_000_000, mark: null, notes: [] };
+  // (With the arguments' own text, as the service reads a provider that streams it: every number as written.)
+  const job = { kind: "xlsx", sheets: input.sheets, earlier: earlier?.table ?? null, name: input.name, maxBytes: 50_000_000, mark: null, notes: [], ...(typeof call.raw === "string" ? { written: call.raw } : {}) };
   const built = await S.run.makeFile(job, new AbortController().signal, ask);
   if (!built.ok) {
     if (built.why !== "problems") return { error: S.send.FILE_NOT_STORED };
@@ -309,7 +310,7 @@ async function runSet(S, endpoint, set, maxRounds) {
           } catch {
             parsed = null;
           }
-          const output = parsed === null ? { error: UNUSABLE_CALL } : await runCall(S, req, run, turn, { name: c.function.name, input: parsed });
+          const output = parsed === null ? { error: UNUSABLE_CALL } : await runCall(S, req, run, turn, { name: c.function.name, input: parsed, raw: c.function.arguments });
           done.push({ id: c.id, name: c.function.name, raw: c.function.arguments ?? "{}", output });
         }
         rounds.push({ text: typeof message.content === "string" ? message.content : "", calls: done });

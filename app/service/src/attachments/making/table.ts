@@ -108,8 +108,45 @@ export function languageOf(texts: Iterable<string>): "zh" | "ja" | "en" {
 
 // --- reading what the model wrote ---------------------------------------------------------------------------------------------
 
-/** A number cell exactly as the model wrote it — a JSON number or plain digits — or null for anything else. */
+/**
+ * A JSON number as the model wrote it, where its arguments' own text was read (`readWritten`): its source text, before any double was
+ * made of it. Under a key no model writes.
+ */
+export const SOURCE = "\u0000json-number";
+export type Written = { [SOURCE]: string };
+export const isWritten = (v: unknown): v is Written => typeof v === "object" && v !== null && typeof (v as Record<string, unknown>)[SOURCE] === "string";
+
+/**
+ * The model's arguments read from their own text, every number kept as written (`Written`, by JSON.parse's source text): nothing is
+ * lost to a double before we look. Null when the text is not JSON.
+ */
+export function readWritten(text: string): unknown {
+  try {
+    return (JSON.parse as (text: string, reviver: (key: string, value: unknown, context?: { source?: string }) => unknown) => unknown)(text, (_key, value, context) =>
+      typeof value === "number" && typeof context?.source === "string" ? { [SOURCE]: context.source } : value,
+    );
+  } catch {
+    return null;
+  }
+}
+/** A JSON number's source exactly (its exponent too). */
+const sourceDecimal = (source: string): Rat | null => {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(source);
+  if (!m || Math.abs(Number(m[4] ?? 0)) > 400) return null;
+  const digits = BigInt(`${m[2]}${m[3] ?? ""}`) * (m[1] === "-" ? -1n : 1n);
+  const exponent = Number(m[4] ?? 0) - (m[3] ?? "").length;
+  return exponent >= 0 ? rat(digits * 10n ** BigInt(exponent)) : rat(digits, 10n ** BigInt(-exponent));
+};
+/** A whole number from a JSON number however it came (`decimals`, say); NaN for anything else. */
+const wholeOf = (v: unknown): number => (isWritten(v) ? Number(v[SOURCE]) : typeof v === "number" ? v : Number.NaN);
+
+/**
+ * A number cell exactly as the model wrote it — a JSON number or plain digits — or null for anything else. A JSON number read from
+ * its own text is taken as written; one that reached us only as a double (a provider that parses the arguments itself) is taken only
+ * below `JSON_NUMBER_MAX`, where nothing it lost could hide.
+ */
 export function readNumber(v: unknown): Rat | null {
+  if (isWritten(v)) return sourceDecimal(v[SOURCE]);
   if (typeof v === "number") return numberDecimal(v);
   if (typeof v === "string") return parseDecimal(v);
   return null;
@@ -315,16 +352,22 @@ const NUMERIC: ReadonlySet<ColumnType> = new Set(["number", "money", "percent", 
 const TEXTUAL: ReadonlySet<ColumnType> = new Set(["text", "link", "source"]);
 
 /**
- * What a typed total row says of itself: its words, NFKC and case-folded, with what brackets hold (a unit, a note) taken out. A word of
- * a total anywhere in it (合计 总计 小计 合計 総計), English ones as words (total, subtotal, sum), and 計 as the whole label.
+ * Whether a cell's text is a total's label: a word of a total in it (合计 总计 小计 合計 総計, `total`, `subtotal`, `sum` as words, 計
+ * as the whole label) — read with what brackets hold taken out (合计（元）) and with only the brackets taken out ((Total)), NFKC and
+ * case folded — and short, as a label is (at most two Latin words and six East Asian characters beside its digits and signs): a note
+ * that says "Total includes tax" is a note.
  */
 export function totalWord(text: string): boolean {
   const folded = text.normalize("NFKC").toUpperCase().toLowerCase();
-  // Read twice: with what brackets hold taken out (合计（元）), and with only the brackets themselves taken out ((Total)).
+  // (A formula's look-alike — `@SUM(A1)`, `=SUM(…)`, `-B2` — is no label; `- Total`, a dash and a space, is.)
+  if (/^([=+@＝＋＠]|[-－]\S)/.test(folded.trim())) return false;
   for (const s of [folded.replace(/[(（[【〔][^)）\]】〕]*[)）\]】〕]/g, ""), folded.replace(/[(（[【〔)）\]】〕]/g, "")]) {
+    const latin = s.match(/\p{Script=Latin}+/gu) ?? [];
+    const eastAsian = s.match(/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/gu) ?? [];
+    if (latin.length > 2 || eastAsian.length > 6) continue;
     if (/合计|总计|小计|合計|総計|總計|小計/.test(s)) return true;
     if (/(?<![\p{L}\p{N}])(total|subtotal|sum)(?![\p{L}\p{N}])/u.test(s)) return true;
-    if (/^[\p{P}\p{S}\s]*計[\p{P}\p{S}\s]*$/u.test(s)) return true;
+    if (/^[\p{P}\p{S}\s\d]*計[\p{P}\p{S}\s\d]*$/u.test(s)) return true;
   }
   return false;
 }
@@ -372,7 +415,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 /** What a wrong value is said as: its first 20 characters. */
 const shortly = (v: unknown): string => {
-  const s = typeof v === "string" ? v : (JSON.stringify(v) ?? String(v));
+  const s = isWritten(v) ? v[SOURCE] : typeof v === "string" ? v : (JSON.stringify(v) ?? String(v));
   const chars = Array.from(s);
   return chars.length > 20 ? `${chars.slice(0, 20).join("")}…` : s;
 };
@@ -444,9 +487,10 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
         else column.unit = unit;
       }
       if (col.decimals !== undefined && col.decimals !== null) {
+        const decimals = wholeOf(col.decimals);
         if (!numeric) problem("shape", `${sheetLabel}「${title}」不是数字列，不写 decimals。`);
-        else if (!Number.isSafeInteger(col.decimals) || (col.decimals as number) < 0 || (col.decimals as number) > DECIMALS_MAX) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
-        else column.decimals = col.decimals as number;
+        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > DECIMALS_MAX) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
+        else column.decimals = decimals;
       }
       if (col.calc !== undefined && col.calc !== null && col.calc !== "") {
         if (typeof col.calc !== "string") problem("formula", `${sheetLabel}「${title}」的 calc 要写成文字，比如 [单价]*[数量]。`);
@@ -526,24 +570,12 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       }
     }
 
-    // A row the model typed as a total: ours to write, so it is refused — by its label's words (the label: its first text column; a
-    // label is never a formula's look-alike, `@SUM(A1)`; a note in another column may say "total" freely), or, with nothing to tell it
-    // apart — no text, link, source or date in it —, by a number that is the sum of two or more rows above it.
-    const labelAt = columns.findIndex((col) => col.type === "text");
-    for (const [i, row] of rows.entries()) {
-      const label = labelAt >= 0 ? row.cells[labelAt] : null;
-      // (A formula's look-alike — `@SUM(A1)`, `=SUM(…)`, `-B2` — is no label; `- Total`, a dash and a space, is.)
-      const words = typeof label === "string" && !/^([=+@＝＋＠]|[-－]\S)/.test(label.trim()) && totalWord(label);
-      const unlabelled = !row.cells.some((v, c) => columns[c]!.type !== "number" && columns[c]!.type !== "money" && columns[c]!.type !== "percent" && v !== null && String(v).trim() !== "");
-      const summed =
-        unlabelled &&
-        columns.some((col, c) => {
-          if (col.calc !== undefined || !(col.type === "number" || col.type === "money" || col.type === "percent")) return false;
-          const v = exact[i]![c];
-          const above = exact.slice(0, i).map((n) => n[c]).filter((n): n is Rat => n !== null && n !== undefined);
-          return v !== null && v !== undefined && above.length >= 2 && v.p === above.reduce(add, ZERO).p && v.q === above.reduce(add, ZERO).q;
-        });
-      if (words || summed) problem("total_claim", `${sheetLabel}第 ${row.at} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）${summed ? "；如果它不是合计，给它写上名字" : ""}。`);
+    // A row the model typed as a total: ours to write, so it is refused — by a total's label in any of its text cells (a blank SKU
+    // with "Total" under the description is one). By its words only: numbers alone never make a total (1, 2, 3 are numbers).
+    for (const row of rows) {
+      if (row.cells.some((v, c) => columns[c]!.type === "text" && typeof v === "string" && totalWord(v))) {
+        problem("total_claim", `${sheetLabel}第 ${row.at} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`);
+      }
     }
 
     // Empty: nothing in it at all — said only when nothing else was (a row refused for its shape is not an empty table).
@@ -569,15 +601,17 @@ function readCell(col: Column, v: unknown, clean: (text: string) => string): Cel
     case "percent": {
       const n = readNumber(v);
       if (n === null && typeof v === "number" && Number.isFinite(v)) {
-        return { problem: (where) => `${where}的数不加引号写，${JSON_DIGITS} 位以上会丢精度；写成带引号的数字，比如 "${Math.trunc(Math.abs(v)).toString().slice(0, 12)}"。` };
+        // (Only a double came: the model's own digits are gone before we see them, and past this size a lost one cannot be told.)
+        return { problem: (where) => `${where}的 ${String(v)} 不加引号写时，到这里已经变成了二进制小数，${JSON_DIGITS} 位以上的数看不出原来写的每一位；加引号写成 "${String(v)}" 这样。` };
       }
       if (n === null) {
         const example = col.type === "percent" ? "15 表示 15%" : "1234.5";
         return { problem: (where) => `${where}是「${shortly(v)}」：数字列的格子只写数，比如 ${example}；千分位、货币、单位和 % 都不写进格子${col.type === "percent" ? "" : "，单位写在这一列的 unit 上"}。` };
       }
-      if (significantDigits(n) > DIGITS_MAX) return { problem: (where) => `${where}的 ${shortly(v)} 超过 ${DIGITS_MAX} 位有效数字，Excel 存不准；编号这类写进 text 列，加引号写成文字。` };
+      const shownAs = isWritten(v) ? v[SOURCE] : v;
+      if (significantDigits(n) > DIGITS_MAX) return { problem: (where) => `${where}的 ${shortly(shownAs)} 超过 ${DIGITS_MAX} 位有效数字，Excel 存不准；编号这类写进 text 列，加引号写成文字。` };
       const scale = exactScale(n)!;
-      if (col.decimals !== undefined && scale > col.decimals) return { problem: (where) => `${where}的 ${shortly(v)} 有 ${scale} 位小数，这一列的 decimals 是 ${col.decimals}。` };
+      if (col.decimals !== undefined && scale > col.decimals) return { problem: (where) => `${where}的 ${shortly(shownAs)} 有 ${scale} 位小数，这一列的 decimals 是 ${col.decimals}。` };
       return { rat: n };
     }
     case "date": {
@@ -593,10 +627,12 @@ function readCell(col: Column, v: unknown, clean: (text: string) => string): Cel
       return readLink(s) === null ? { problem: (where) => `${where}不是 http:// 或 https:// 开头的网址。` } : s;
     }
     default: {
-      // A number written without quotes in a text column (an id, a phone number) is kept as its digits only while it is exact.
+      // A number written without quotes in a text column (an id, a phone number): as written, where its own text was read; from a
+      // double only while it is exact.
+      if (isWritten(v)) return v[SOURCE];
       if (typeof v === "number") {
         const n = numberDecimal(v);
-        if (n === null || significantDigits(n) > DIGITS_MAX) return { problem: (where) => `${where}写成了不加引号的数字，${JSON_DIGITS} 位以上会丢精度；编号这类加引号写成文字。` };
+        if (n === null || significantDigits(n) > DIGITS_MAX) return { problem: (where) => `${where}的 ${String(v)} 不加引号写时，到这里已经变成了二进制小数，${JSON_DIGITS} 位以上的数看不出原来写的每一位；编号这类加引号写成文字。` };
         return decimalText(n);
       }
       if (typeof v !== "string" && typeof v !== "boolean") return { problem: (where) => `${where}不是文字。` };
@@ -607,8 +643,11 @@ function readCell(col: Column, v: unknown, clean: (text: string) => string): Cel
   }
 }
 
-/** The decimals a division in a column is rounded to: what it states, else `DECIMALS_DEFAULT`. */
+/** The decimals a division in a column is rounded to: what it states (or what `calculate` gave it from its operands). */
 const decimalsOf = (col: Column): number => col.decimals ?? DECIMALS_DEFAULT;
+/** How many decimals a calc's numbers have: the most of the columns and numbers it uses (`places`: a column's), in their own terms. */
+const operandDecimals = (e: Expr, places: (col: number) => number): number =>
+  e.k === "num" ? (e.text.split(".")[1] ?? "").length : e.k === "ref" ? places(e.col) : e.k === "neg" || e.k === "group" ? operandDecimals(e.e, places) : Math.max(operandDecimals(e.a, places), operandDecimals(e.b, places));
 /** Whether a calc divides anywhere: its result is then rounded to its column's decimals, and its formula carries ROUND. */
 const divides = (e: Expr): boolean => (e.k === "op" ? e.op === "/" || divides(e.a) || divides(e.b) : e.k === "neg" || e.k === "group" ? divides(e.e) : false);
 
@@ -665,8 +704,8 @@ export interface Format {
   /** For numbers: how many decimals, always stated (never Excel's General, which shows a long number in its exponent form). */
   decimals: number;
 }
-/** The most decimals a column shows when it states none. */
-export const SHOWN_DECIMALS_MAX = 10;
+/** The most decimals a number format may show (Excel's own limit). */
+export const SHOWN_DECIMALS_MAX = 30;
 
 /** How `col` shows, from its values and its total (in the model's terms): its stated decimals, else as many as its values need. */
 export function formatOf(col: Column, values: readonly number[]): Format {
@@ -745,10 +784,19 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
     );
     const formulas: Array<Array<string | undefined>> = sheet.rows.map(() => sheet.columns.map(() => undefined));
     const before = problems.length;
+    /** A column's decimals in its own terms: what it states, else what its numbers have (a calc's: what it came to, calculated first). */
+    const places = (k: number): number => {
+      const col = sheet.columns[k]!;
+      if (col.decimals !== undefined) return col.decimals;
+      return Math.max(0, ...sheet.rows.map((row) => (typeof row[k] === "number" ? exactScale(ratOf(row[k] as number))! : 0)));
+    };
     for (const c of calcOrder(sheetExprs).order) {
       const col = sheet.columns[c]!;
       const e = sheetExprs[c]!;
       const rounds = divides(e);
+      // A calc that divides and states no decimals gets them from what it divides (at least `DECIMALS_DEFAULT`): kept with the column,
+      // so that what it is rounded to is what it shows and what a later reply reads.
+      if (rounds && col.decimals === undefined) col.decimals = Math.min(DIGITS_MAX, Math.max(DECIMALS_DEFAULT, operandDecimals(e, places)));
       for (const r of sheet.rows.keys()) {
         const what = `${where}「${col.title}」第 ${r + 1} 行`;
         let v: Rat | null;
@@ -763,8 +811,14 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         // In the column's own terms: a percent as its number of percent.
         let own = col.type === "percent" ? mul(v, HUNDRED) : v;
         if (rounds) {
+          const exactly = own;
           own = roundHalfEven(own, decimalsOf(col));
           formula = `ROUND(${formula},${decimalsOf(col) + (col.type === "percent" ? 2 : 0)})`;
+          // (Nothing nonzero comes out as zero.)
+          if (own.p === 0n && exactly.p !== 0n) {
+            problem(`${what}算出来不是 0，按这一列的 ${decimalsOf(col)} 位小数取整成了 0，看不出来。把 decimals 写大。`);
+            continue;
+          }
         } else if (exactScale(own) === null) {
           problem(`${what}算出来是无限小数。`);
           continue;
@@ -801,9 +855,17 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       let own = col.type === "percent" ? mul(sum, HUNDRED) : sum;
       let formula = `SUM(${range})`;
       if (col.total === "avg") {
-        // An average is a division: rounded as one, its formula carrying ROUND.
-        own = roundHalfEven(div(own, rat(BigInt(ns.length))), decimalsOf(col));
-        formula = `ROUND(AVERAGE(${range}),${decimalsOf(col) + (col.type === "percent" ? 2 : 0)})`;
+        // An average is a division: rounded as one — to the column's decimals, else to as many as its numbers have (at least
+        // `DECIMALS_DEFAULT`) —, its formula carrying ROUND; nothing nonzero comes out as zero.
+        const to = col.decimals ?? Math.min(DIGITS_MAX, Math.max(DECIMALS_DEFAULT, places(c)));
+        const exactly = div(own, rat(BigInt(ns.length)));
+        own = roundHalfEven(exactly, to);
+        formula = `ROUND(AVERAGE(${range}),${to + (col.type === "percent" ? 2 : 0)})`;
+        if (own.p === 0n && exactly.p !== 0n) {
+          problem(`${where}「${col.title}」的 total 算出来不是 0，按 ${to} 位小数取整成了 0，看不出来。把 decimals 写大。`);
+          sheetTotals.push(undefined);
+          continue;
+        }
       }
       if (significantDigits(own) > DIGITS_MAX) {
         problem(`${where}「${col.title}」的 total 算出来是 ${decimalText(own)}，有 ${significantDigits(own)} 位有效数字，超过 Excel 能存的 ${DIGITS_MAX} 位；不会四舍五入。`);
@@ -834,6 +896,16 @@ function excelAgrees(sheet: Sheet, exprs: ReadonlyArray<Expr | undefined>, file:
     const m = /^ROUND\(.*,(\d+)\)$/.exec(f);
     return m ? Number(m[1]) : null;
   };
+  // No value is shown as nothing: a nonzero number its format would show as zero is refused.
+  const hidden = (what: string, format: Format, v: Cell): void => {
+    if (typeof v !== "number" || v === 0) return;
+    const seen = shownValue(format, v);
+    if (!/[1-9]/.test(seen)) problem(`${what}是 ${decimalText(ratOf(v))}，按这一列的 ${format.decimals} 位小数会显示成 ${seen}，看不出来。把 decimals 写大，或者不写 decimals。`);
+  };
+  sheet.columns.forEach((col, c) => {
+    if (col.calc !== undefined) sheet.rows.forEach((row, r) => hidden(`${where}「${col.title}」第 ${r + 1} 行`, formats[c]!, row[c] ?? null));
+    if (sheet.totals?.[col.title] !== undefined) hidden(`${where}「${col.title}」的 total`, formats[c]!, sheet.totals[col.title]!);
+  });
   const differs = (what: string, format: Format, ours: string, x: number): boolean => {
     const theirs = excelShown(format, x);
     const shown = ours;

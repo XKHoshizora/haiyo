@@ -1,6 +1,7 @@
 import { newBlobKey, type BlobStore } from "../../attachments/blob.ts";
 import { protectDelimited } from "../../attachments/making/delimited.ts";
 import { DOCX_MIME, PDF_MIME } from "../../attachments/making/document.ts";
+import { withoutMarkToken } from "../../attachments/making/mark.ts";
 import type { Picture } from "../../attachments/making/docx.ts";
 import { makeFile } from "../../attachments/making/run.ts";
 import { isMadeDocument, isTable, madeOf, nameMade, type Made } from "../../attachments/making/store.ts";
@@ -334,7 +335,7 @@ interface SendInput {
  * (`{ error }`); a failure of the database it cannot place rejects (the worker answers the model with its own error), the bytes left to
  * the journal's sweep.
  */
-export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, signal: AbortSignal): Promise<ToolOutcome> {
+export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, signal: AbortSignal, written?: string): Promise<ToolOutcome> {
   const send = scope.send;
   if (!send || typeof input.name !== "string") return error(UNUSABLE);
   const refused = (by: string, text: string): ToolOutcome => {
@@ -344,7 +345,8 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   // Outside its own conversation the run's mark goes from the name and the content, as from its words (conversation.ts `postAsAgent`).
   const mark = scope.place === "own" ? null : scope.mark;
   const clean = (text: string): string => withoutMark(text, mark);
-  let name = sanitizeFileName(clean(input.name));
+  // (A name loses the mark only where it stands as itself, mark.ts: never digits out of the name.)
+  let name = sanitizeFileName(withoutMarkToken(input.name, mark));
   const parts = partsOf(name);
   if (parts === null) return refused("name", name.includes(".") ? FILE_BAD_NAME : fileBadKind(send.office !== undefined));
   const office = send.office !== undefined && Object.hasOwn(OFFICE_MIMES, parts.extension) ? (parts.extension as OfficeKind) : null;
@@ -411,13 +413,14 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   if (signal.aborted) return error(UNUSABLE);
 
   const pictureIds: string[] = [];
-  const common = { name, mark, notes, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER };
+  // (The arguments' own text, where the provider streamed it: the worker reads a table's numbers from it as the model wrote them.)
+  const common = { name, mark, notes, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER, ...(written === undefined ? {} : { written }) };
   const job: MakeJob =
     office === "xlsx"
       ? { kind: "xlsx", sheets: input.sheets, earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null, ...common }
       : { kind: office, content: input.content, earlier: earlier !== null && isMadeDocument(earlier.made) ? earlier.made.content : null, ...common };
   const ask = (q: MakeQuestion, ended: AbortSignal): Promise<MakeReply> =>
-    q.kind === "table" ? answerTable(deps, scope, q, clean, ended) : answerDocument(deps, scope, q, pictureIds, AbortSignal.any([signal, ended]));
+    q.kind === "table" ? answerTable(deps, scope, q, (t) => withoutMarkToken(t, mark), ended) : answerDocument(deps, scope, q, pictureIds, AbortSignal.any([signal, ended]));
   const built = await makeFile(job, signal, ask).catch((err: unknown) => {
     if (signal.aborted) return null;
     throw err;
