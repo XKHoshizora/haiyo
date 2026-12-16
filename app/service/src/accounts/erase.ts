@@ -95,6 +95,8 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes is cleared (step: runs)" },
   { column: "agent_runs.caller_id", act: "keep", why: "a reply of someone else's Agent they asked for: the other owner's record" },
   { column: "agent_runs.owner_id", act: "keep", why: "as agent_runs.agent_id" },
+  { column: "agent_timers.agent_id", act: "delete", why: "what they asked their Agents to do at a set time, their words with it (the replies it made stay as messages)" },
+  { column: "agent_timers.owner_id", act: "delete", why: "as above" },
   { column: "agents.kind", act: "step", why: "their Agents: deleted, persona, profile and model cleared (step: Agents)" },
   { column: "agents.principal_id", act: "step", why: "as agents.kind" },
   { column: "allowance_reminders.owner_id", act: "delete", why: OWN },

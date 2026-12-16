@@ -1573,6 +1573,17 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
             : null,
         text: commonErrorText,
       }),
+    /**
+     * Timers (pages/Timers.jsx): a conversation's (the lines under its answers) and an Agent's (its page) → value: the list; 停掉, 继续 and
+     * 改 → value: the timer as it is now. 改 to a moment already past says so.
+     */
+    loadRoomTimers: (conversationId) =>
+      attempt(() => api.getConversationTimers(conversationId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
+    loadAgentTimers: (agentId) => attempt(() => api.getAgentTimers(agentId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
+    stopTimer: (timerId) => attempt(() => api.stopTimer(timerId), { text: commonErrorText }),
+    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: commonErrorText }),
+    changeTimer: (timerId, body) =>
+      attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : error.code === "timer_same" ? "这个时间已经有同样的一件了" : commonErrorText(error)) }),
     confirmManner: (agentId, mannerId) => attempt(() => api.confirmManner(agentId, mannerId), memoryWrite(agentId)),
     forgetManner: (agentId, mannerId) => attempt(() => api.forgetManner(agentId, mannerId), memoryWrite(agentId)),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */

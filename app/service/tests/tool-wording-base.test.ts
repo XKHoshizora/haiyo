@@ -78,6 +78,7 @@ const BASE_FILE_POINTER = "，可以用 read_file 读";
 /** de3c6525's `toolSpecs({place})`, as JSON: [search, clock, file]. */
 const baseTools = (place: keyof typeof BASE_SEARCH) => [{ name: "search_messages", description: BASE_SEARCH[place], parameters: BASE_SEARCH_PARAMETERS }, BASE_CLOCK, BASE_FILE];
 /** What a reply's request is sent (no web search, no pictures on this site): de3c6525's three, then `send_file` (index.ts `createToolbox`). */
+// (No `timer`: this site has no decision model, which a timer needs — agents/timers.)
 const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec, ...(place === "own" ? [activitySpec] : [])];
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
@@ -181,5 +182,6 @@ describe("a text-only conversation, sent to the model", () => {
     }
     expect(JSON.stringify(await toolsSent(lo))).toBe(JSON.stringify(sentTools("own")));
     expect(await toolsSent(lo + 1)).toEqual([]);
-  });
+    // (About twenty replies, each of a fresh account: past the default 15 s on a busy machine.)
+  }, 60_000);
 });

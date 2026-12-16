@@ -9,7 +9,9 @@ import { releaseJudgement, reserveOptional } from "../judge/day.ts";
  * model's whole conversation in place of the last message, would no longer be what was measured.
  */
 const TOOL: Readonly<Record<string, string>> = { generate_image: "画图", search_web: "联网搜索", search_messages: "查聊天记录", send_file: "写文件并发送", read_file: "读文件", current_time: "看时间",
-  ask_agent: "请其他 Agent 帮忙", consult_owner: "请示主人", my_activity: "查看自己的动态", search_own_words: "查自己说过的话" };
+  ask_agent: "请其他 Agent 帮忙", consult_owner: "请示主人", my_activity: "查看自己的动态", search_own_words: "查自己说过的话",
+  // (Timers, agents/timers: an Agent that says it will remind or report at a time and sets nothing is the promise this question finds.)
+  timer: "定时做事" };
 const abilities = (tools: readonly string[]) => tools.flatMap((tool) => TOOL[tool] ?? []);
 const stateOf = (s: { tools: string[]; owner: string; reply: string; used: readonly string[] }) => ({
   agent_can: abilities(s.tools), person_said: s.owner, agent_reply: s.reply, tools_used_in_this_reply: abilities(s.used),

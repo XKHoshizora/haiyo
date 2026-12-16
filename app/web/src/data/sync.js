@@ -43,7 +43,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
-  applyWaiting,
+  applyWaiting, applyTimers,
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
@@ -698,8 +698,11 @@ export function start(
         return;
       }
       case "conversation":
-        if (model.conversations[event.id]) need.convs.add(event.id);
-        else need.sync = true; // added (again)
+        if (model.conversations[event.id]) {
+          need.convs.add(event.id);
+          // (Its members changed: an Agent taken out ends its timers there at that moment — the lines read them again.)
+          setModel(applyTimers(model, event.id));
+        } else need.sync = true; // added (again)
         return;
       case "gone":
         setModel(applyGone(model, event.id));
@@ -759,6 +762,10 @@ export function start(
       case "whisper":
         // A whisper of mine made, answered or expired (one of a conversation not held is left to the sync that brings it).
         setModel(applyWhisper(model, event.whisper));
+        return;
+      case "timers":
+        // The timers of a conversation changed (set, moved on, stopped): read again where they are shown (pages/Timers.jsx).
+        setModel(applyTimers(model, event.conversationId));
         return;
       case "waiting":
         // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open

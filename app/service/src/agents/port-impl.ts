@@ -87,6 +87,9 @@ import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, 
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
+import { timedOfRun, timedRunEnded } from "./timers/store.ts";
+import { timerTool } from "./timers/tool.ts";
+import { saidShown, TIMER, timedTurn, type Timed } from "./timers/words.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { finalLineTokens, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -244,6 +247,11 @@ export interface AgentPortDeps {
    * waited may be queued now). Read only by a friend-chat run.
    */
   friends?: Pick<FriendsWorker, "wake" | "posted" | "checking"> | null;
+  /**
+   * Timers (agents/timers): whom to tell after a commit that changed a timer of a conversation (announce.ts), and the clock the `timer`
+   * tool counts by (default the port's). None: nobody is told.
+   */
+  timers?: { changed: (conversationId: string) => void; now?: () => Date };
 }
 
 /**
@@ -270,7 +278,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean },
+    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[] };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -489,8 +497,8 @@ interface RunState {
   marked: boolean;
   /** Its owner asked it to stop while it ran (runs.ts `stopRun`). */
   stop_asked: boolean;
-  /** Whose message called for it. A group opening answers a notice, never a person's words. */
-  triggered_by: "human" | "agent" | "notice";
+  /** Whose message called for it. A group opening answers a notice, never a person's words; a timer's reply, the clock (agents/timers). */
+  triggered_by: "human" | "agent" | "notice" | "timed";
   /**
    * A reply `告诉他们` queued (`whisper_id`): it answers nobody's call — what it covers is merely the group's latest message
    * when it was queued, anyone's — so `begin` holds none of it to the block rule; a call meanwhile waits behind it.
@@ -662,8 +670,14 @@ function countRetry(log: Partial<Pick<FastifyBaseLogger, "info">>, retried: Auto
  * Agent message, and the client's hint invites its owner to write (principle P2: never a fixed line in its place). A set-up greeting's
  * failure is recorded as it was (`setUp`). Settlement reads the end as it was.
  */
-const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets" | "confirms">, agent: { persona: string } | null): RunEnd =>
-  ((state.greets && !setUp(agent)) || state.confirms) && end.status === "failed" ? { status: "cancelled" } : end;
+const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets" | "confirms" | "triggered_by">, agent: { persona: string } | null): RunEnd =>
+  (((state.greets && !setUp(agent)) || state.confirms) && end.status === "failed") || quietTimed(end, state) ? { status: "cancelled" } : end;
+
+/**
+ * A timer's reply its owner's points could not pay (agents/timers): nothing is shown in the room — no failure, no 重试 — and the timer
+ * remembers that its moment did not run for want of points (its list says so: `missedForPoints`). Its next moment comes as usual.
+ */
+const quietTimed = (end: RunEnd, state: Pick<RunState, "triggered_by">): boolean => state.triggered_by === "timed" && end.status === "failed" && end.error === "no_quota";
 
 /**
  * Whether a greeting starts the set-up (no persona yet): its failure IS shown (owner, 2026-12-04) — the person who just pressed 创建 is
@@ -683,6 +697,10 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
+  /** A reply a timer made (agents/timers): the fact it was made from, for its last turn and its post's mark. */
+  timed?: Timed;
+  /** The timers this reply's `timer` calls set or changed: its post carries them, and the line goes under it. */
+  timers?: string[];
   /** Only for an ordinary answer to a person or a turn kept by an Agent room. The last
    * round and the actual post supply the remaining two facts. None goes in diagnostics. */
   ending?: {
@@ -2383,6 +2401,10 @@ export class DbAgentPort implements AgentPort {
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       // (With its current stay there, which its notes keep to: `notesFor` `stay`.)
       const groupScene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
+      // A reply a timer made (agents/timers): the fact it was made from, read for it alone (one statement, no other run pays it). It answers
+      // no call: none is dropped, and an empty assignment is no reason to end it.
+      const timed = state.triggered_by === "timed" ? await timedOfRun(t, run.id) : null;
+      if (timed !== null) flagsOf().timed = timed;
       if (group && groupScene === null) return { end: REMOVED };
       const scene = groupScene?.scene ?? null;
       const socialScene = social ? await loadSocialScene(t, agent, run.conversationId) : null;
@@ -2393,7 +2415,7 @@ export class DbAgentPort implements AgentPort {
       // stay as they were made. Not asked (no query) in the Agent's own conversation, where every call is its owner's and nobody has a
       // block with themselves — nor for a reply `告诉他们` queued (`told`): it is its owner's own tell and answers nobody's call (what it
       // covers is merely the group's latest message then, anyone's).
-      if (group && !state.told && !originOnly(state)) {
+      if (group && !state.told && !originOnly(state) && timed === null) {
         const before = open === "queued" ? effectivePlannedSeqs(state) : null;
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE, open) };
@@ -2651,7 +2673,7 @@ export class DbAgentPort implements AgentPort {
       const invitation = group && inSite && calls.length === 0 && state.origin_seq !== null
         ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true)
         : null;
-      if (away && calls.length === 0 && told === null && !invitation) return { end: NOTHING_LEFT };
+      if (away && calls.length === 0 && told === null && !invitation && timed === null) return { end: NOTHING_LEFT };
       const cap = group
         ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls }
         : social
@@ -2667,6 +2689,7 @@ export class DbAgentPort implements AgentPort {
         ownerId: agent.ownerId,
         conversationId: run.conversationId,
         coversSeq: covers,
+        timeZone: zone,
         group: cap,
         ...(activity ? { ownerTurn: true as const } : {}),
         skipSummary,
@@ -2731,6 +2754,8 @@ export class DbAgentPort implements AgentPort {
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
               ...(answering ? { errand: "answer" as const } : {}),
+              // (A timer's own reply is offered no `timer`: the owner's sentence it is given again sets nothing.)
+              ...(timed !== null ? { timed: true as const } : {}),
               // Milestone 2, R2 (D4): Y's answer may consult B once steps are built (clamped: milestone 1's offer exactly).
               ...(answering && reportsBuilt(this.deps.built) ? { consult: true } : {}),
             })
@@ -2779,6 +2804,9 @@ export class DbAgentPort implements AgentPort {
           finishAction(loaded.entries, loaded.places);
         }
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
+        // A timer's moment: the fact, last, in the system's voice (never as if the owner had just written).
+        // (Its present on the timers' clock — the worker's: `AgentPortDeps.timers.now`, the wall clock unless a test gives one.)
+        if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, line, place === "own")), attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
@@ -2814,7 +2842,7 @@ export class DbAgentPort implements AgentPort {
       if (state.confirms && place === "own" && loaded.entries.at(-1)?.role !== "user") loaded.entries.push({ role: "user", text: CONFIRMED_TURN, attachments: [] });
       // The system's fact is deliberately marked created. It supplies this turn without ever
       // counting as something the owner wrote (hasOwnerTurn excludes exactly such entries).
-      if (!invitation && !hasOwnerTurn(loaded)) return { end: loaded.topicStart > 0 && covers <= loaded.topicStart ? STARTED_OVER : BUSY };
+      if (!invitation && timed === null && !hasOwnerTurn(loaded)) return { end: loaded.topicStart > 0 && covers <= loaded.topicStart ? STARTED_OVER : BUSY };
       if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
       // A reply offered tools also carries the text a reply offered none is sent (the same mark and roster), for whenever
       // its tools are not sent: an upstream that refuses them, or the ordinary call after a later round it refused
@@ -4951,6 +4979,26 @@ export class DbAgentPort implements AgentPort {
         .finally(() => void (flags.drawing! -= 1))
         .then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined || (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
+    // A timer (agents/timers/tool.ts): set, listed, changed or stopped in its own transactions, for the run's owner alone; the timers it
+    // set or changed go with the reply (`RunFlags.timers`), and whoever sees them is told once each has committed.
+    if (call.name === TIMER) {
+      const place = flags.place;
+      if (flags.errand !== null || flags.friend !== undefined || flags.timed !== undefined || (place !== "own" && place !== "group") || !this.deps.judge) return { output: { error: UNUSABLE } };
+      return timerTool(
+        {
+          db: this.deps.db,
+          now: this.deps.timers?.now ?? (() => this.now()),
+          judge: { judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log },
+          ...(this.deps.timers ? { changed: this.deps.timers.changed } : {}),
+        },
+        { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
+        call.input,
+        (id) => {
+          const set = (flags.timers ??= []);
+          if (!set.includes(id)) set.push(id);
+        },
+      );
+    }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
     // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
@@ -5621,7 +5669,10 @@ export class DbAgentPort implements AgentPort {
       // Diagnostics are written after fan-out and expire. Keep just the fact with the final message so its owner
       // sees the same caption on first delivery and on reopening. Only the posting run's owner can read it.
       const remembered = as === "reply" && flags?.gist === "made" ? { remembered: true as const } : {};
-      const reply: AgentReply = { ...written, ...remembered, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote };
+      // (A timer's reply is marked as one, and a reply that set or changed a timer names it: the line goes under it. Never an acknowledgement.)
+      const timers = as === "reply" && flags?.timed ? { timed: { id: flags.timed.id, at: flags.timed.at, ...(flags.timed.stop ? { stop: true as const } : {}) } } : {};
+      const set = as === "reply" && flags?.timers?.length ? { timers: [...flags.timers] } : {};
+      const reply: AgentReply = { ...written, ...remembered, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
       if (as === "reply" && flags?.lookOffer && !written.stopped && !written.truncated) {
@@ -6260,6 +6311,11 @@ export class DbAgentPort implements AgentPort {
       const reminder = await remindInSettlement(t, config, run.ownerId, settled, now, agent.deleted ? null : agent.id);
       // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
       const kept = quietGreeting(final, state.rows[0], agent);
+      // (A timer's reply that came to nothing: its timer remembers why — its owner's page says so; the members of a group are told nothing.
+      // One that came, a 重试's: that is forgotten.)
+      if (s.triggered_by === "timed" && (reply !== undefined || final.status === "failed" || quietTimed(final, s))) {
+        await timedRunEnded(t, run.id, reply !== undefined ? "posted" : quietTimed(final, s) ? "points" : "failed");
+      }
       const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
       const resetsAt = kept.status === "failed" && kept.resetsAt !== undefined ? kept.resetsAt : null;
       // Fix round 2, ruling 5: any other reply's end, while errands are on, learns in this statement it makes anyway whether its

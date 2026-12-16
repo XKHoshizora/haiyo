@@ -85,6 +85,9 @@ if (why !== null) {
 }
 
 const config = e2eConfig(process.env);
+// The browser suite moves a timer's moment to now and waits for it (app/web/e2e/agents-timers.spec.mjs): its worker looks every second
+// unless the run says otherwise.
+if (!process.env.AGENT_TIMERS_POLL_MS) config.agentTimersPollMs = 1000;
 // (NODE_ENV=test silences the app's own log; the suite keeps it, as src/server.ts would write it.)
 const app = await buildApp({ config }, { allowInsecureLocal: true, logStream: process.stdout });
 

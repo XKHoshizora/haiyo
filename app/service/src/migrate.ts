@@ -154,6 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "154_agent_timers":
+    "154's Down drops agent_timers (every timer an Agent was set: the owner's sentence, its rule, its next moment and its state) agent_runs.timed (the fact a timed reply was made from) and the trigger that ends an Agent's timers when its stay in a room ends. A timed reply still queued or running is cancelled; every timed run's cause becomes `human`. Their messages remain. Stop the service first. It must be undone before the migration right under it in migrations/.",
   "153_judge_picture_calls":
     "153's Down drops judge_usage.picture_calls: of today's judgements, how many were a picture's questions. The day's total stays, and nothing said or charged changes; pictures' questions are refused at their share only while it is there, so stop the service before undoing it. It must be undone before 152.",
   "152_judge_day_parts":
