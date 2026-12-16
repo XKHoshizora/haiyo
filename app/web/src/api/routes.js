@@ -316,6 +316,11 @@ export const putBar = (personId) => request("PUT", `/api/bars/${seg(personId)}`)
 export const deleteBar = (personId) => request("DELETE", `/api/bars/${seg(personId)}`);
 /** body: {agentId, reason: "spam" | "harassment" | "privacy" | "other", note?} → 201 {id}. */
 export const reportAgent = (body) => request("POST", "/api/reports", body);
+/**
+ * Reports a person, a group or one message (migration 157): `{kind: "person", personId}` | `{kind: "group", conversationId}` |
+ * `{kind: "message", conversationId, seq, attach}`, each with `reason` and an optional `note` → {id}; 404 not_found.
+ */
+export const reportContent = (body) => request("POST", "/api/reports/content", body);
 /** Answers the persona-fact card at message `seq` → {ok: true, moved}; 409 answered | expired. */
 export const answerPersonaFact = (agentId, seq, move) => request("POST", `/api/agents/${seg(agentId)}/persona-facts/${seg(seq)}`, { move });
 /** What others' use of my Agents has used today against my one number → {limit, used, proactive, ownKeyPoints, reached, byPerson, stopped, notice}. */

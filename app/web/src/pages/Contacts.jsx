@@ -290,6 +290,12 @@ export function ContactCard() {
             <Reason>只有你可以解除自己的拉黑。</Reason>
           </div>
         )}
+        {/* 举报 (migration 157): the store's report dialog (ReportModal.jsx), which offers blocking right after. */}
+        {!isAgent(state, id) && (
+          <div className="stack-actions">
+            <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: id } })}>举报{who.name}</Btn>
+          </div>
+        )}
         <DealingsSection key={id} personId={id} name={who.name} />
       </div>
       {dialog === "block" && <BlockModal target={id} onClose={() => setDialog(null)} />}

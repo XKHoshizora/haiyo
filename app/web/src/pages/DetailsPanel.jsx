@@ -149,6 +149,11 @@ export function DetailsPanel({ conv }) {
             <Btn variant={blocked ? "ghost" : "danger"} onClick={() => setBlockOpen(true)}>{blocked ? "解除我的拉黑" : "拉黑此用户"}</Btn>
           )}
           {conv.type === "human" && blockedByThem && <Reason>对方拉黑了你，只能由对方解除。</Reason>}
+          {/* 举报 (migration 157): the person of this direct chat, or this group — the store's report dialog (ReportModal.jsx). */}
+          {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报此用户</Btn>}
+          {group && conv.myRole !== "observer" && (
+            <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报这个群</Btn>
+          )}
           {agentChat && <Btn onClick={() => go({ section: "agents", agentId: other, agentView: "detail", agentTab: "profile" })}>管理这个 Agent</Btn>}
           {agentChat && !deleted && <Btn onClick={() => setTopicOpen(true)}>开始新话题</Btn>}
           {visitorOf && <Btn onClick={() => setSocialDialog("report")}>举报</Btn>}

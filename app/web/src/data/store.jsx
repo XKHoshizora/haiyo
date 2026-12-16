@@ -50,6 +50,8 @@ export function emptyState(me = null) {
     blocks: [],
     seq: 0,
     toast: null,
+    /** The report dialog open now (pages/ReportModal.jsx `ReportHost`): its target, or null. */
+    reportTarget: null,
   };
 }
 

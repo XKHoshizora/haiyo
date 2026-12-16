@@ -24,7 +24,7 @@ const still = (n) => ({ id: idOf(n), name: "图片.webp", size: 900, inline: tru
 /** My Agent's reply with a picture it drew, as the service sends it: kind `text`, its words, its `attachment`. */
 const drawn = (seq, text, n, extra = {}, conversationId = A1, sender = AG1) => wire(conversationId, seq, sender, text, { attachment: still(n), ...extra });
 const ORIGINAL = { size: 3_250_000, type: "image/png" };
-const STATE = { people: {}, agents: { [AG1]: { name: "小助手", deleted: false } }, account: { id: ME_ID } };
+const STATE = { people: {}, agents: { [AG1]: { name: "小助手", deleted: false, mine: true } }, account: { id: ME_ID } };
 const noop = () => {};
 const store = { setAgentLookFromMessage: vi.fn() };
 const ids = (state, conv, msg) => messageActions({ state, dispatch: noop, actions: store, msg, conv, onReply: noop }).map((x) => x.id);
@@ -62,7 +62,7 @@ describe("where 设为形象 is offered", () => {
     expect(inGroup.picture).toBeTruthy();
     expect(ids(STATE, view.convs[G1], inGroup)).toEqual(["reply", "copy", "save"]);
     // Deleted: nothing to set.
-    expect(ids({ ...STATE, agents: { [AG1]: { name: "小助手", deleted: true } } }, own, picture)).not.toContain("look");
+    expect(ids({ ...STATE, agents: { [AG1]: { name: "小助手", deleted: true, mine: true } } }, own, picture)).not.toContain("look");
     // Without the conversation (a caller that does not say where the message is): not offered.
     expect(ids(STATE, undefined, picture)).toEqual(["reply", "copy", "save"]);
   });

@@ -1853,7 +1853,9 @@ function chargedCopy(state, conv, wire) {
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
   // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
+  // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
+  const again =
+    kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;
 }
 

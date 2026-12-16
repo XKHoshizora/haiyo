@@ -35,8 +35,15 @@ const ACTIONS = {
   "report.material": {
     title: "查看举报材料",
     submit: "确认查看",
-    consequence: "这次查看会记入操作记录。只能查看举报人提交的说明和被举报的形象图片。",
+    consequence: "这次查看会记入操作记录。只能查看举报人提交的说明，以及举报人附上的那一条消息或被举报的形象图片。",
     result: () => "已记录本次查看",
+  },
+  // A message report (migration 157): the message goes for everybody, and its writer is told by mail.
+  "message.hide": {
+    title: "移除这条消息",
+    submit: "确认移除",
+    consequence: "会同时处理这条消息的所有举报。所有人看到的都会是“已被管理员移除”，内容和文件会删除，不能恢复。发消息的人（Agent 的消息则是它的主人）会收到一封邮件。",
+    result: ({ told }) => (told ? "已移除这条消息，并已发邮件告诉发消息的人" : "已移除这条消息"),
   },
 };
 
@@ -48,10 +55,13 @@ const RECORD_DISABLED = { title: "记为已停用", consequence: "这个 Agent �
  * as text, never markup; its id beneath, as secondary text, whatever the operator may see.
  */
 function Title({ text, row }) {
+  // Whom it is about: the Agent; else the person (of a person's report or their message); else the group.
+  const name = row.agent?.name ?? row.person?.name ?? row.groupTitle ?? null;
+  const id = row.agentId ? `Agent ID：${row.agentId}` : row.personId ? `用户 ID：${row.personId}` : row.conversationId ? `群 ID：${row.conversationId}` : null;
   return (
     <Flex vertical gap={2} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-      <span>{text}{row.agent ? <>：{row.agent.name}</> : null}</span>
-      <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: "normal" }}>Agent ID：{row.agentId}</Typography.Text>
+      <span>{text}{name ? <>：{name}</> : null}</span>
+      {id ? <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: "normal" }}>{id}</Typography.Text> : null}
     </Flex>
   );
 }
@@ -78,7 +88,7 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
       command={command}
       // The colour says what the decision does: only a disable stops someone (a restore, a dismissal and a reading do not). Every one
       // of them asks for the proof all the same (DecisionDialog), and the service refuses each without it.
-      danger={command === "agent.disable" && !row.disabled ? "stops-someone" : "normal"}
+      danger={(command === "agent.disable" && !row.disabled) || command === "message.hide" ? "stops-someone" : "normal"}
       target={restore ? row.agentId : row.id}
       title={<Title text={action.title} row={row} />}
       fields={restore ? null : <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>举报 ID：{row.id}</Typography.Paragraph>}
@@ -106,6 +116,15 @@ function Material({ value }) {
           <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.note}</Typography.Paragraph>
         </>
       ) : <Typography.Paragraph>举报人没有填写说明</Typography.Paragraph>}
+      {value.kind === "message" ? (
+        value.message ? (
+          <>
+            <Typography.Text strong>举报人附上的消息：</Typography.Text>
+            <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.message.text || "（没有文字）"}</Typography.Paragraph>
+            {value.message.files.length > 0 ? <Typography.Paragraph type="secondary">附带的文件：{value.message.files.join("、")}</Typography.Paragraph> : null}
+          </>
+        ) : <Typography.Text type="secondary">举报人没有附上这条消息，或这条消息已被移除</Typography.Text>
+      ) : null}
       {value.kind === "look" ? (
         value.picture && !missing ? (
           <img src={value.picture} alt="被举报的形象图片" referrerPolicy="no-referrer" style={{ maxWidth: "100%", height: "auto" }} onError={() => setMissing(true)} />

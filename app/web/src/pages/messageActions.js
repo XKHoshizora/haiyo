@@ -1,6 +1,7 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
-import { agentDeleted, copiedTextOf, drawnTextOf } from "../state/selectors.js";
-import { Copy, Download, ImageDown, Reply, User } from "../icons.js";
+import { agentDeleted, copiedTextOf, drawnTextOf, isMyAgent } from "../state/selectors.js";
+import { ME } from "../data/identities.js";
+import { CircleAlert, Copy, Download, ImageDown, Reply, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
 import { savePicture } from "../ui/photoSave.js";
 
@@ -50,7 +51,7 @@ function save(url, name) {
 const REPLIABLE = new Set(["text", "image", "file", "album"]);
 
 /** Whether 回复 is offered for `msg` (the button under it and its menu alike). */
-export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending";
+export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && !msg.removed;
 
 /**
  * What 回复 hands the composer for `msg`: the message itself; a file's without its caption's mentions, since what the reply chip
@@ -89,7 +90,8 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
     run: () => (shellOffers("photo.save") ? savePicture(url, name, type, dispatch) : save(url, name)),
   });
   if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
-  if (msg.kind === "text" && plainText(state, msg).trim() !== "") {
+  // (A message an operator removed has nothing left to quote or copy.)
+  if (msg.kind === "text" && !msg.removed && plainText(state, msg).trim() !== "") {
     out.push({
       id: "copy",
       label: "复制",
@@ -120,5 +122,25 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
   if (msg.kind === "album") {
     for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });
   }
+  // 举报 (migration 157): someone else's stored message, a person's or an Agent's, not one already removed — the store's report dialog
+  // (pages/ReportModal.jsx `ReportHost`), which offers blocking its writer once it is reported.
+  if (canReport(state, msg, conv)) {
+    out.push({
+      id: "report",
+      label: "举报",
+      icon: CircleAlert,
+      run: () => dispatch({ type: "report/open", target: { kind: "message", conversationId: conv.id, seq: msg.seq, senderId: msg.from } }),
+    });
+  }
   return out;
 }
+
+/** The kinds of stored message 举报 is offered for. */
+const REPORTABLE = new Set(["text", "image", "file", "album"]);
+
+/**
+ * Whether 举报 is offered for `msg` in `conv`: someone else's (not mine, not my own Agent's) stored message, not removed — never in my own
+ * Agent's conversation, where nobody else writes.
+ */
+export const canReport = (state, msg, conv) =>
+  Boolean(conv?.id) && conv.type !== "agent" && REPORTABLE.has(msg.kind) && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME && !isMyAgent(state, msg.from);

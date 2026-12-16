@@ -820,6 +820,9 @@ function errandThreads(model) {
   return ids;
 }
 
+/** What a message an operator removed reads as, to everybody (the service's `removed`). */
+export const REMOVED_TEXT = "已被管理员移除";
+
 function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
@@ -830,6 +833,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
+  // An operator removed it for everybody (message.hide): nothing of it is left but the fact.
+  else if (m.removed === true) text = REMOVED_TEXT;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
     const said = noticeText(system, text, nameOf, { agentId, social, groups, group: social_?.kind === "group" });
@@ -858,6 +863,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     via: m.via !== undefined && keepsOwners(m.senderId) ? viaView(m.via) : null,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
+    ...(m.removed === true ? { removed: true } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no
     // more), and the words searched for — only in my Agent's own conversation, whatever a message carries elsewhere.

@@ -1994,6 +1994,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     getAgentFriends: (agentId) => call(() => friendRoute("getAgentFriends")(agentId)),
     listAgentFriends: () => call(() => friendRoute("listAgentFriends")()),
     reportAgent: (body) => call(() => api.reportAgent(body)),
+    /** A person, a group or one message reported (pages/ReportModal.jsx): the service's answer; a refusal's code for its words. */
+    reportContent: (body) => call(() => api.reportContent(body)),
     /**
      * 举报这张形象 (design 2026-12-07 §5): the revision shown, and a note when one was written. Not Agent social's: it is offered whether
      * the site's switch is on or off.

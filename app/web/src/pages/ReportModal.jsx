@@ -1,13 +1,16 @@
-// Report an Agent (plan A12b; design §1.3): one of four reasons and an optional note of at most 500 characters. Nothing the Agent's owner
-// does or sees changes, and nothing is told to them. Opened only while the site's Agent social switch is on (its caller shows no control otherwise).
+// Report someone: an Agent (plan A12b; design §1.3), a person, a group or one message (migration 157; the owner's rulings of 2026-12-16).
+// One of four reasons and an optional note of at most 500 characters; a message may be attached, so the operator can read it. Whoever is
+// reported is told nothing, and never who reported. After a person or a message is reported, blocking that person is offered at once.
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { socialErrorText } from "../data/errorTexts.js";
-import { nameOf } from "../state/selectors.js";
+import { friendErrorText, socialErrorText } from "../data/errorTexts.js";
+import { iBlocked } from "../state/social.js";
+import { nameOf, ownerOf } from "../state/selectors.js";
+import { ME } from "../data/identities.js";
 import { Btn, Modal } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 
-/** The four reasons of `POST /api/reports`, with their words. */
+/** The four reasons of `POST /api/reports` and `POST /api/reports/content`, with their words. */
 export const REPORT_REASONS = [
   ["spam", "垃圾信息或广告"],
   ["harassment", "骚扰"],
@@ -15,25 +18,84 @@ export const REPORT_REASONS = [
   ["other", "其他"],
 ];
 export const REPORT_NOTE_MAX = 500;
+/** Beside a message's report: whether the operator may read the message itself. */
+export const ATTACH_LINE = "附上这条消息（管理员会看到这条消息的内容）";
 
-/** @param {{agentId: string, onClose: () => void, returnTo?: () => (HTMLElement | null)}} props */
-export function ReportModal({ agentId, onClose, returnTo }) {
+/** The dialog's title for each kind of target. */
+const titleOf = (target, name) =>
+  target.kind === "message" ? "举报这条消息" : target.kind === "group" ? `举报群“${name}”` : `举报${name}`;
+
+/**
+ * `target`: `{kind: "agent", agentId}` | `{kind: "person", personId}` | `{kind: "group", conversationId, title}` |
+ * `{kind: "message", conversationId, seq, senderId}`; `agentId` alone is the Agent kind (the social chat's own entry, DetailsPanel.jsx).
+ * @param {{target?: object, agentId?: string, onClose: () => void, returnTo?: () => (HTMLElement | null)}} props
+ */
+export function ReportModal({ target: given, agentId, onClose, returnTo }) {
   const { state, actions, dispatch } = useStore();
   const { busy, run } = useAction();
+  const target = given ?? { kind: "agent", agentId };
   const [reason, setReason] = useState("spam");
   const [note, setNote] = useState("");
-  const name = nameOf(state, agentId);
+  const [attach, setAttach] = useState(true);
+  const [offer, setOffer] = useState(null);
+  const name =
+    target.kind === "agent" ? nameOf(state, target.agentId) : target.kind === "person" ? nameOf(state, target.personId) : target.kind === "group" ? target.title ?? "" : "";
+  // Whom blocking is offered for once it is reported: the person reported, or the person behind the message (an Agent's: its owner).
+  const writer = target.kind === "person" ? target.personId : target.kind === "message" ? ownerOf(state, target.senderId) : null;
+  const blockable = writer && writer !== ME && !iBlocked(state, writer) ? writer : null;
+
   const submit = async () => {
-    const body = { agentId, reason, ...(note.trim() ? { note: note.trim() } : {}) };
-    const text = (e) => (e?.code === "not_found" ? "举报没有提交成功，这个 Agent 可能已被删除。" : socialErrorText(e));
-    const res = await run("report", () => actions.reportAgent(body), text);
+    const extra = note.trim() ? { note: note.trim() } : {};
+    let res;
+    if (target.kind === "agent") {
+      const text = (e) => (e?.code === "not_found" ? "举报没有提交成功，这个 Agent 可能已被删除。" : socialErrorText(e));
+      res = await run("report", () => actions.reportAgent({ agentId: target.agentId, reason, ...extra }), text);
+    } else {
+      const body =
+        target.kind === "person"
+          ? { kind: "person", personId: target.personId }
+          : target.kind === "group"
+            ? { kind: "group", conversationId: target.conversationId }
+            : { kind: "message", conversationId: target.conversationId, seq: target.seq, attach };
+      const text = (e) => (e?.code === "not_found" ? "举报没有提交成功，可能已经看不到了。" : socialErrorText(e));
+      res = await run("report", () => actions.reportContent({ ...body, reason, ...extra }), text);
+    }
     if (!res.ok) return;
     dispatch({ type: "toast", text: "已提交举报" });
-    onClose();
+    if (blockable) setOffer(blockable);
+    else onClose();
   };
+
+  const block = async () => {
+    const res = await run("block", () => actions.blockPrincipal(offer), (e) => friendErrorText("block", e));
+    if (res.ok) {
+      dispatch({ type: "toast", text: `已拉黑${nameOf(state, offer)}` });
+      onClose();
+    }
+  };
+
+  if (offer) {
+    const who = nameOf(state, offer);
+    return (
+      <Modal
+        title={`要拉黑${who}吗？`}
+        onClose={onClose}
+        returnTo={returnTo}
+        locked={busy !== null}
+        footer={
+          <>
+            <Btn data-autofocus disabled={busy !== null} onClick={onClose}>不用</Btn>
+            <Btn variant="danger" disabled={busy !== null} onClick={block}>{busy !== null ? "处理中…" : "拉黑"}</Btn>
+          </>
+        }
+      >
+        <p>举报已经提交。拉黑后，你们不能再私聊，也不能互相申请好友；以后可以在“设置 → 拉黑”里解除。</p>
+      </Modal>
+    );
+  }
   return (
     <Modal
-      title={`举报${name}`}
+      title={titleOf(target, name)}
       onClose={onClose}
       returnTo={returnTo}
       locked={busy !== null}
@@ -62,6 +124,20 @@ export function ReportModal({ agentId, onClose, returnTo }) {
           {note.length} / {REPORT_NOTE_MAX}
         </small>
       </label>
+      {target.kind === "message" && (
+        <label className="check">
+          <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} />
+          {ATTACH_LINE}
+        </label>
+      )}
+      <p className="muted">被举报的人不会知道是谁举报的。</p>
     </Modal>
   );
+}
+
+/** The report dialog the store holds open (`report/open`): from a message's menu, a person's sheet or a group's page. */
+export function ReportHost() {
+  const { state, dispatch } = useStore();
+  if (!state.reportTarget) return null;
+  return <ReportModal target={state.reportTarget} onClose={() => dispatch({ type: "report/close" })} />;
 }
