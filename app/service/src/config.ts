@@ -128,6 +128,14 @@ const siteModelSchema = z.strictObject({
   tools: z.boolean().default(true),
 });
 
+/**
+ * The site's day of judgements (`JUDGE.dailyLimit`) is shared out, each kind held to a share of its own (judge/day.ts): errands
+ * (`ERRANDS.judgeShare`, 0.3), friend chats' turns and privacy guards (`FRIENDS.judgeShare`, 0.2), memory (`MEMORY.judgeShare`, 0.25),
+ * everything said in groups that no one asked an Agent about (`PROACTIVE.judgeShare`, 0.2), and the optional question after a reply
+ * (this, 0.05). Together at most the whole day (checked at start), so that no kind, however busy, can take what another needs.
+ */
+export const OPTIONAL_JUDGE_SHARE = 0.05;
+
 /** The judgement model's configuration (`JUDGE`): where to ask, with which keys, and how long and how often. */
 export interface JudgeConfig {
   model: string;
@@ -205,10 +213,11 @@ export interface ProactiveConfig {
   perGroupHour: number;
   perSenderHour: number;
   /**
-   * The judgements that ask whether an Agent volunteers a reply: at most this share of the site's daily judge limit (`JUDGE.dailyLimit`),
-   * every group's together. A quarter: what errands' (0.3), friend chats' (0.2) and memory's (0.25) shares leave of it, so that however
-   * much is said in groups, this alone never takes what the privacy guards of the first two need. Past it no Agent volunteers; whoever
-   * calls one is answered as ever.
+   * The judgements about what is said in groups that nobody asked an Agent about — whether an Agent volunteers a reply, and what Agents
+   * that listen for their owners hear (`MEMORY.listenShare` of this) —: at most this share of the site's daily judge limit
+   * (`JUDGE.dailyLimit`), every group's together. A fifth: what errands' (0.3), friend chats' (0.2), memory's (0.25) and the optional
+   * question's (0.05) shares leave of it, so that however much is said in groups, this never takes what the privacy guards and errands
+   * need. Past it no Agent volunteers or listens; whoever calls one is answered as ever.
    */
   judgeShare: number;
 }
@@ -235,7 +244,7 @@ const proactiveSchema = z.strictObject({
   fuse: defaulted({ perSeconds: positive(10, 3600), perHour: positive(30, 100_000) }),
   perGroupHour: positive(600, 100_000),
   perSenderHour: positive(300, 100_000),
-  judgeShare: probability(0.25),
+  judgeShare: probability(0.2),
 });
 
 /**
@@ -1055,8 +1064,9 @@ export interface MemoryConfig {
    */
   hearsayMute: "off" | "observe" | "on";
   /**
-   * Listening for memory (a judgement with no Agent to pick, only listeners) is skipped once the day's judgements have
-   * reached this share of the judge's daily limit, so that it never uses up what unasked replies need.
+   * Listening for memory (a judgement with no Agent to pick, only listeners; a catch-up) is one of the groups' judgements
+   * (`PROACTIVE.judgeShare`): it is skipped once they have reached this share of the groups' share, so that it never uses up what
+   * unasked replies need.
    */
   listenShare: number;
   /**
@@ -1979,9 +1989,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   // (Flip review: an operator who set one side of a cross-check can meet the other's default — the error says which value is a default.)
   const errandsValue = (key: string, v: unknown) => shownSetting(env.ERRANDS, key, v);
-  if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare > 1) {
+  // The judgements' shares (OPTIONAL_JUDGE_SHARE above): more than the whole day, and a busy kind could take what another needs. (A
+  // billionth's room for binary fractions: 0.3 + 0.2 + 0.25 + 0.2 + 0.05 is the whole day.)
+  if (e.ERRANDS.judgeShare + e.FRIENDS.judgeShare + e.MEMORY.judgeShare + e.PROACTIVE.judgeShare + OPTIONAL_JUDGE_SHARE > 1 + 1e-9) {
+    const of = (name: "FRIENDS" | "MEMORY" | "PROACTIVE", v: number) => `${name} judgeShare (${shownSetting(env[name], "judgeShare", v)})`;
     throw new Error(
-      `Invalid configuration: ERRANDS: judgeShare (${errandsValue("judgeShare", e.ERRANDS.judgeShare)}) and MEMORY's judgeShare (${shownSetting(env.MEMORY, "judgeShare", e.MEMORY.judgeShare)}) together are more than 1`,
+      `Invalid configuration: the shares of JUDGE's dailyLimit together are more than 1: ERRANDS judgeShare (${errandsValue("judgeShare", e.ERRANDS.judgeShare)}), ${of("FRIENDS", e.FRIENDS.judgeShare)}, ${of("MEMORY", e.MEMORY.judgeShare)}, ${of("PROACTIVE", e.PROACTIVE.judgeShare)} and the optional question's ${OPTIONAL_JUDGE_SHARE}`,
     );
   }
   if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {

@@ -24,7 +24,7 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  * Whether one Agent replies unasked to a person's message in a group (batch 2D, design rules 3–15), in three phases:
  * 1. read, without locks: the message is still one to judge and has led to no proactive reply yet, the Agents that may
  *    answer it, the site's judgements today
- *    under its daily limit and the unasked replies' under their share of it (`judge_usage`, judge/day.ts), the transcript and questions (candidates.ts);
+ *    under its daily limit and the groups' under their share of it (`judge_usage`, judge/day.ts), the transcript and questions (candidates.ts);
  * 2. ask the judgement model once, outside any transaction (bounded by its time limit), then count the call and stamp the
  *    options as judged, each in a statement of its own;
  * 3. unless nothing can come of the answers (the winner under the lowest threshold there is, no quiet answer raising
@@ -42,8 +42,8 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  * Task 8): per owner whether someone else just said something lasting about them (`hearsay`), and whether they did
  * (`own`). The answers raise rows of `memory_flags`, written right after the answer (a failed write drops the flags only,
  * never the pick) and returned as `flags` when any were new. A judgement with no proactive Agent, only listeners, asks no
- * pick and can trigger nothing; it is skipped once the day's judgements have reached `memory.listenShare` of the limit,
- * so that listening never uses up what unasked replies need. The transcript starts after the latest join among the
+ * pick and can trigger nothing; it is one of the groups' judgements all the same, and is skipped once they have reached
+ * `memory.listenShare` of their share, so that listening never uses up what unasked replies need. The transcript starts after the latest join among the
  * options (among the listeners when there are none): a listener never narrows what the options are shown, and what it
  * is asked about and flagged is only what came after its own join.
  * Every failure means nobody replies to a message. Only a new group has a fallback (2026-12-14):
@@ -118,7 +118,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
     deps.onAsk?.();
   };
   const ask = async (r: JudgeRequest) => {
-    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day, invitation !== null || options.length > 0);
+    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day);
     if (!config.friends) return null;
     const friends = { db, judge, config: { ...config, friends: config.friends }, log };
     if (await reserveFriendCalls(friends, invitation.senderId, 1, "continue")) return null;
@@ -168,12 +168,12 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
 
 /**
  * Whether a judgement that only listens (no Agent to pick: the listener questions alone, or a catch-up, memory/catchup.ts) may be
- * asked on site day `day`: under the day's limit, and — so that listening never uses up what unasked replies need — under
- * `listenShare` of it (past it: counted `judge_memory_skipped_share`).
+ * asked on site day `day`: under the day's limit, and — so that listening never uses up what unasked replies need — while the groups'
+ * judgements are under `listenShare` of their share (past it: counted `judge_memory_skipped_share`).
  */
-export async function mayListen(db: Queryable, day: string, config: Pick<DecideDeps["config"], "judge" | "memory">, log: DecideDeps["log"]): Promise<boolean> {
+export async function mayListen(db: Queryable, day: string, config: Pick<DecideDeps["config"], "judge" | "memory" | "proactive">, log: DecideDeps["log"]): Promise<boolean> {
   if (config.judge === null || (await atDailyLimit(db, day, config.judge.dailyLimit, log))) return false;
-  if ((await judgementsOn(db, day)) >= config.memory.listenShare * config.judge.dailyLimit) {
+  if ((await unaskedJudgementsOn(db, day)) >= config.memory.listenShare * config.proactive.judgeShare * config.judge.dailyLimit) {
     count(db, "judge_memory_skipped_share");
     return false;
   }
@@ -182,11 +182,10 @@ export async function mayListen(db: Queryable, day: string, config: Pick<DecideD
 
 /**
  * Asks the judgement model `request` once, each channel for at most `timeoutMs` and nothing longer than all of them together, and
- * counts one more of the site's judgements of `day` whatever came of it (`unasked`: also of the unasked replies', when it asks whether an
- * Agent volunteers one; a judgement that only listens does not). The answers, or null when there were none (logged, why coarsely:
- * `judge_failed`).
+ * counts one more of the site's judgements of `day`, and of the groups' share of it, whatever came of it — whether it asks if an Agent
+ * volunteers or only listens. The answers, or null when there were none (logged, why coarsely: `judge_failed`).
  */
-export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "config" | "log" | "onAsk">, request: JudgeRequest, conversationId: string, day: string, unasked = false): Promise<Map<string, Answer> | null> {
+export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "config" | "log" | "onAsk">, request: JudgeRequest, conversationId: string, day: string): Promise<Map<string, Answer> | null> {
   const { db, judge, config, log } = deps;
   if (judge === null || config.judge === null) return null;
   let answers: Map<string, Answer> | null = null;
@@ -199,7 +198,7 @@ export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "conf
     const reason = err instanceof JudgeError ? err.reason : deadline.aborted ? "timeout" : "network";
     log.info({ metric: "judge_failed", reason, conversationId }, "the judgement model gave no answer: nothing comes of this judgement");
   }
-  await countJudgement(db, day, unasked);
+  await countJudgement(db, day, true);
   return answers;
 }
 
@@ -241,9 +240,9 @@ export async function atDailyLimit(q: Queryable, day: string, limit: number, log
 }
 
 /**
- * Whether the judgements that asked if an Agent volunteers a reply have reached their share of the site's day (`PROACTIVE.judgeShare`),
- * so that what the privacy guards, errands and memory may use is never theirs; logged once a day when they have. Nobody is refused
- * anything by it: an Agent that is called answers as ever, it only offers nothing by itself.
+ * Whether the groups' judgements (whether an Agent volunteers, what listening Agents hear) have reached their share of the site's day
+ * (`PROACTIVE.judgeShare`), so that what the privacy guards, errands and memory may use is never theirs; logged once a day when they
+ * have. Nobody is refused anything by it: an Agent that is called answers as ever, it only offers nothing by itself.
  */
 async function unaskedShareSpent(q: Queryable, day: string, config: Pick<DecideDeps["config"], "judge" | "proactive">, log: DecideDeps["log"]): Promise<boolean> {
   if (config.judge === null || (await unaskedJudgementsOn(q, day)) < config.proactive.judgeShare * config.judge.dailyLimit) return false;

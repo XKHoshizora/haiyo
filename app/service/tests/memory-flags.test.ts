@@ -283,10 +283,12 @@ describe("listeners", () => {
     expect(await flagsOf(w.g)).toEqual([{ agent_id: bot.id, seq: said, kind: "hearsay" }]);
   });
 
-  it("a judgement with no proactive option is skipped once the day's judgements reach listenShare of the limit; one with options is not", async () => {
+  it("a judgement with no proactive option is skipped once the groups' judgements reach listenShare of their share of the day; one with options is not", async () => {
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    // The groups' share of 10 a day: 2 (PROACTIVE.judgeShare 0.2); listening alone may use 1 of them (MEMORY.listenShare 0.5).
     const over = { judge: { ...JUDGE, dailyLimit: 10 } };
-    const used = (calls: number) => db.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = $2", [day, calls]);
+    const used = (calls: number) =>
+      db.query("insert into judge_usage (day, calls, unasked_calls) values ($1::date, $2, $2) on conflict (day) do update set calls = $2, unasked_calls = $2", [day, calls]);
     const only = await world();
     await agentOf(only.owner, "memo", only.g);
     const both = await world("2");
@@ -294,21 +296,23 @@ describe("listeners", () => {
     await agentOf(both.owner, "anna", both.g, { proactive: true });
     judge.answer(answering({ h1: 0.9, h1o: 0.9 }));
 
-    await used(5);
+    await used(1);
     expect(await decide(only.g, await say(only.member, only.g, "owner 喜欢跑步"), over)).toEqual({ runs: [], callerLimited: [], notices: [], refused: [], reached: [], stopped: [] });
     expect(judge.calls).toHaveLength(0);
     expect(await flagsOf(only.g)).toEqual([]);
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 5 }]);
+    expect((await db.query("select calls, unasked_calls from judge_usage")).rows).toEqual([{ calls: 1, unasked_calls: 1 }]);
     await decide(both.g, await say(both.member, both.g, "owner 喜欢跑步"), over);
     expect(judge.calls).toHaveLength(1);
     expect(keys(judge.calls[0]!.questions)).toContain("pick");
-    expect((await db.query("select calls from judge_usage")).rows).toEqual([{ calls: 6 }]);
+    expect((await db.query("select calls, unasked_calls from judge_usage")).rows).toEqual([{ calls: 2, unasked_calls: 2 }]);
 
+    // A judgement that only listens is one of the groups' too: counted in their share.
     judge.calls.splice(0);
-    await used(4);
+    await used(0);
     await decide(only.g, await say(only.member, only.g, "owner 喜欢游泳"), over);
     expect(judge.calls).toHaveLength(1);
     expect((await flagsOf(only.g)).length).toBeGreaterThan(0);
+    expect((await db.query("select calls, unasked_calls from judge_usage")).rows).toEqual([{ calls: 1, unasked_calls: 1 }]);
   });
 
   it("a flag that cannot be written never drops the pick that was answered", async () => {

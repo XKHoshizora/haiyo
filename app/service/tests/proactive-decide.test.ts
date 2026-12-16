@@ -796,23 +796,23 @@ describe.each([false, true])("when the judgement model is not asked (memory %s)"
     if (!memory) expect(lines.filter((l) => l.metric === "judge_daily_limit")).toHaveLength(1);
   });
 
-  it("unasked replies keep to their own share of the site's day (a quarter): past it no Agent volunteers, however much of the day is left; whatever the others used is none of it", async () => {
-    expect(app.deps.config.proactive.judgeShare).toBe(0.25);
+  it("unasked replies keep to their own share of the site's day (a fifth): past it no Agent volunteers, however much of the day is left; whatever the others used is none of it", async () => {
+    expect(app.deps.config.proactive.judgeShare).toBe(0.2);
     const w = await world();
     const anna = await agentOf(w.owner, "anna", w.g);
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
     const twenty = { judge: { ...JUDGE, dailyLimit: 20 } };
     const of = async () => (await db.query("select calls, unasked_calls from judge_usage")).rows;
-    // 4 of their 5, and 14 of everyone else's: the fifth is asked.
-    await db.query("insert into judge_usage (day, calls, unasked_calls) values ($1::date, 18, 4)", [day]);
+    // 3 of their 4, and 14 of everyone else's: the fourth is asked.
+    await db.query("insert into judge_usage (day, calls, unasked_calls) values ($1::date, 17, 3)", [day]);
     judge.answer(byName({ nobody: 0.9 }));
     await decide(w.g, await say(w.member, w.g, "一"), twenty);
-    expect([judge.calls.length, await of()]).toEqual([1, [{ calls: 19, unasked_calls: 5 }]]);
+    expect([judge.calls.length, await of()]).toEqual([1, [{ calls: 18, unasked_calls: 4 }]]);
     // Their share is used, the day is not: nobody volunteers, and it is said once.
     judge.answer(byName({ anna: 0.99 }));
     expect(await decide(w.g, await say(w.member, w.g, "二"), twenty)).toEqual(noneTriggered());
     expect(await decide(w.g, await say(w.member, w.g, "三"), twenty)).toEqual(noneTriggered());
-    expect([judge.calls.length, await of()]).toEqual([1, [{ calls: 19, unasked_calls: 5 }]]);
+    expect([judge.calls.length, await of()]).toEqual([1, [{ calls: 18, unasked_calls: 4 }]]);
     if (!memory) expect(lines.filter((l) => l.metric === "judge_unasked_share")).toHaveLength(1);
     // Whoever calls the Agent is answered as ever: a call asks no judge.
     await say(w.member, w.g, `@${anna.handle} 在吗`);

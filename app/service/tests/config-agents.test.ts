@@ -397,7 +397,7 @@ describe("the proactive replies' configuration", () => {
     fuse: { perSeconds: 10, perHour: 30 },
     perGroupHour: 600,
     perSenderHour: 300,
-    judgeShare: 0.25,
+    judgeShare: 0.2,
   };
 
   test("unset or empty: every default", () => {
@@ -774,7 +774,7 @@ describe("the memory configuration", () => {
     for (const bad of ['{"roomOwner":3001}', '{"roomSelf":3001}', '{"roomHearsay":3001}', '{"modelEntryMax":201}']) expect(() => loadConfig({ ...base, MEMORY: bad }), bad).toThrow(/MEMORY/);
     expect(loadConfig({ ...base, MEMORY: '{"roomOwner":3000,"modelEntryMax":100}' }).memory).toMatchObject({ roomOwner: 3000, modelEntryMax: 100 });
     // (An override other than the default, 0.25 since I3's flip.)
-    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.4}' }).memory.judgeShare).toBe(0.4);
+    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.2}' }).memory.judgeShare).toBe(0.2);
     expect(loadConfig({ ...base, MEMORY: '{"explicitAt":0.85}' }).memory.explicitAt).toBe(0.85);
     expect(loadConfig({ ...base, MEMORY: '{"explicitAt":1}' }).memory.explicitAt).toBe(1);
     for (const bad of ['{"explicitAt":0}', '{"explicitAt":1.5}', '{"explicitAt":-0.1}', '{"explicitAt":"0.7"}', '{"judgeShare":1.5}', '{"judgeShare":-0.1}', '{"listenShare":1.5}', '{"shareAt":1.5}', '{"sameAt":-0.1}', '{"personaFactAt":1.5}', '{"personaFactAt":-0.1}', '{"personaFactAt":"0.4"}', '{"quietMs":0}', '{"hearsayPerHour":0}', '{"hearsayPerHour":1.5}', '{"hearsayAbuseAt":2}', '{"hearsayMuteMs":0}', '{"hearsayMute":"yes"}', '{"maxReplies":1.5}', '{"roomOwner":"2000"}', '{"judgePerOwnerDay":0}', '{"roomNotes":1.5}', '{"passageShare":0}', '{"passageShare":1.5}', '{"freeDailyPoints":-1}', '{"freeDailyPoints":1.5}', '{"model":""}', '{"nope":1}', "[]", "nope"]) {

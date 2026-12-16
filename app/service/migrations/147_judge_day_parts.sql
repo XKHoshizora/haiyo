@@ -1,7 +1,8 @@
 -- Up Migration
 -- Of the judgements the site asked for on a site day (`calls`, everyone's), how many two kinds of call took that no table of their own
--- counts: whether an Agent volunteers a reply in a group (`unasked_calls`, held to PROACTIVE.judgeShare), and the question asked after a
--- reply that called no tool (`optional_calls`). Before this the second was counted as friend chats', and the first as memory's.
+-- counts: what is said in groups that nobody asked an Agent about — whether one volunteers a reply, what listening Agents hear —
+-- (`unasked_calls`, held to PROACTIVE.judgeShare), and the question asked after a reply that called no tool (`optional_calls`, held to
+-- its own twentieth of the day). Before this the second was counted as friend chats', and the first as memory's.
 alter table judge_usage
   add column unasked_calls integer not null default 0 check (unasked_calls >= 0),
   add column optional_calls integer not null default 0 check (optional_calls >= 0);

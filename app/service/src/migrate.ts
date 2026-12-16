@@ -155,7 +155,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "147_judge_day_parts":
-    "147's Down drops judge_usage.unasked_calls and optional_calls: of today's judgements, how many asked whether an Agent volunteers a reply, and how many were the question after a reply that called no tool. The day's total stays, and nothing said or charged changes. It must be undone before 146.",
+    "147's Down drops judge_usage.unasked_calls and optional_calls: of today's judgements, how many were about what is said in groups that nobody asked an Agent about (whether one volunteers, what listening Agents hear), and how many were the question after a reply that called no tool. The day's total stays, and nothing said or charged changes. It must be undone before 146.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":

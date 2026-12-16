@@ -451,8 +451,8 @@ describe("a reply that says it will act and ends without doing so", () => {
 
   it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "slow"])("leaves the post alone when the answer is %s", async (why) => {
     const { id, run } = await own();
-    // (Half the site's day used, by anybody.)
-    if (why === "spent") await db.query("insert into judge_usage (day, calls) values ($1::date, $2)", [siteDay(new Date(), app.deps.config.siteTimezone), app.deps.config.judge!.dailyLimit / 2]);
+    // (Its own twentieth of the site's day used.)
+    if (why === "spent") await db.query("insert into judge_usage (day, calls, optional_calls) values ($1::date, $2, $2)", [siteDay(new Date(), app.deps.config.siteTimezone), app.deps.config.judge!.dailyLimit / 20]);
     const mode = app.deps.config.reply.unkeptPromise;
     if (why === "observe" || why === "off") app.deps.config.reply.unkeptPromise = why;
     judge.answer((): ScriptedAnswers | Error | "hang" => why === "slow" ? "hang" : why === "failed" ? new Error() : why === "unanswered" ? {} : { unkept_b: why === "no" ? 0 : why === "threshold" ? 0.699 : 1 });
