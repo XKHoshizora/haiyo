@@ -5,7 +5,7 @@ import { readXlsx } from "../reading/xlsx.ts";
 import { readZip } from "../reading/zip.ts";
 import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkText, pictureRefs, plainOf, storedContent, textsOf, type Doc, type DocumentKind, type DocumentPreview, type MadeDocument } from "./document.ts";
 import type { Picture } from "./docx.ts";
-import { documentStrings, flowOf, guardFile, partStrings, workbookTogether, type GuardWhere } from "./guard.ts";
+import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
 import { changesSince, checkTable, citedFiles, previewOf, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
 
@@ -58,14 +58,15 @@ export type MakeAnswer =
   | { ok: false; why: "vault"; where: GuardWhere }
   | { ok: false; why: "too_big" | "unreadable"; size?: number };
 
-/** `value` with the run's mark taken out of every string in it: the same shape, nothing else changed. */
-async function withoutMarkIn(value: unknown, mark: string | null): Promise<unknown> {
-  if (mark === null) return value;
+/** The run's mark taken out of a text (the same text where there is no mark). */
+async function cleanerOf(mark: string | null): Promise<(text: string) => string> {
+  if (mark === null) return (text) => text;
   const { withoutMark } = await import("../../agents/runtime/prompt.ts");
-  const clean = (v: unknown): unknown =>
-    typeof v === "string" ? withoutMark(v, mark) : Array.isArray(v) ? v.map(clean) : typeof v === "object" && v !== null ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) : v;
-  return clean(value);
+  return (text) => withoutMark(text, mark);
 }
+
+/** `visible` with more strings the guard reads (what is kept beside the file, and shown to a later reply). */
+const withMore = (visible: Visible, more: readonly Seen[]): Visible => ({ ...visible, kept: [...(visible.kept ?? []), ...more] });
 
 /** The outgoing guard over the job's notes, or null where there are none (the Agent's own conversation). */
 async function guardOf(notes: readonly GuardedText[]): Promise<((text: string) => boolean) | null> {
@@ -82,7 +83,8 @@ const documentText = (doc: Doc): string =>
     .replace(/\s+/g, "");
 
 async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQuestion) => Promise<MakeReply>): Promise<MakeAnswer> {
-  const checked = checkTable(await withoutMarkIn(job.sheets, job.mark));
+  // (The mark is taken out of text alone: numbers are digits, and a calc names columns by their cleaned titles.)
+  const checked = checkTable(job.sheets, await cleanerOf(job.mark));
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
   const reply = await ask({ kind: "table", cited: citedFiles(checked.checked.table) });
   const names = reply.kind === "table" ? reply.names : {};
@@ -103,7 +105,9 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
   // The place's guard, last, over the file as written.
   const hit = await guardOf(job.notes);
   if (hit !== null) {
-    const where = guardFile(hit, job.name, await partStrings(bytes), workbookTogether(table, book));
+    // What the file shows, and what is kept beside it that it does not show (a calc no row uses, a unit its title already says).
+    const kept: Seen[] = table.sheets.flatMap((s) => s.columns.flatMap((c): Seen[] => [...(c.calc === undefined ? [] : [{ where: "formula" as const, text: c.calc }]), ...(c.unit === undefined ? [] : [{ where: "cell" as const, text: c.unit }])]));
+    const where = guardFile(hit, job.name, withMore(await workbookVisible(bytes), kept));
     if (where !== null) return { ok: false, why: "vault", where };
   }
   const totals = totalsSaid(table);
@@ -119,7 +123,8 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
 }
 
 async function makeDocument(job: Extract<MakeJob, { kind: DocumentKind }>, ask: (q: MakeQuestion) => Promise<MakeReply>): Promise<MakeAnswer> {
-  const content = await withoutMarkIn(job.content, job.mark);
+  const clean = await cleanerOf(job.mark);
+  const content = typeof job.content === "string" ? clean(job.content) : job.content;
   const stem = job.name.includes(".") ? job.name.slice(0, job.name.lastIndexOf(".")) : job.name;
   const checked = checkDocument(content, stem);
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
@@ -130,11 +135,12 @@ async function makeDocument(job: Extract<MakeJob, { kind: DocumentKind }>, ask: 
   const pictures = reply.kind === "document" ? (reply.pictures ?? []) : [];
   let bytes: Buffer;
   let pages: number | undefined;
+  let drawn: Visible | null = null;
   if (job.kind === "docx") bytes = await (await import("./docx.ts")).writeDocx(doc, pictures);
   else {
     const pdf = await (await import("./pdf.ts")).writePdf(doc, pictures);
     if (!pdf.ok) return { ok: false, why: "problems", problems: [{ check: "glyphs", text: glyphsMissing(pdf.missing.slice(0, 20)) }] };
-    ({ bytes, pages } = pdf);
+    ({ bytes, pages, drawn } = pdf);
   }
   if (bytes.length > job.maxBytes) return { ok: false, why: "too_big", size: bytes.length };
   if (job.kind === "docx") {
@@ -146,12 +152,12 @@ async function makeDocument(job: Extract<MakeJob, { kind: DocumentKind }>, ask: 
     }
     if (out.page.replace(/\s+/g, "") !== documentText(doc)) return { ok: false, why: "unreadable" };
   } else if (!bytes.subarray(0, 5).equals(Buffer.from("%PDF-")) || !bytes.subarray(-8).toString("latin1").includes("%%EOF")) return { ok: false, why: "unreadable" };
-  // The place's guard, last: a Word file read back from its parts; a PDF by what it draws (its text is drawn from these strings alone,
-  // in subset fonts whose bytes read back as nothing a guard could hold) — each, then all of it joined.
+  // The place's guard, last: a Word file read back from its parts; a PDF by every string it drew (its glyph subsets read back as
+  // nothing a guard could hold, so what it drew is what it shows); and the Markdown kept beside the file, which a later reply is shown.
   const hit = await guardOf(job.notes);
   if (hit !== null) {
-    const strings = job.kind === "docx" ? await partStrings(bytes) : documentStrings(doc);
-    const where = guardFile(hit, job.name, strings, [flowOf(strings)]);
+    const visible = job.kind === "docx" ? await documentVisible(bytes) : drawn!;
+    const where = guardFile(hit, job.name, withMore(visible, [{ where: "words", text: content as string }]));
     if (where !== null) return { ok: false, why: "vault", where };
   }
   const stored = storedContent(content as string, (s) => s, refs);

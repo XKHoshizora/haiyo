@@ -87,9 +87,11 @@ export const plainOf = (runs: readonly Run[]): string => runs.map(linkText).join
 
 // --- blocks -------------------------------------------------------------------------------------------------------------------
 
-const HEADING = /^(#{1,3})\s+(.*?)\s*#*\s*$/;
+/** A heading: one to three `#` and a space; a closing run of `#` only after a space (`# C#` is the heading C#). */
+const HEADING = /^(#{1,3})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const BULLET = /^\s*[-*+•・]\s+(.*)$/;
-const NUMBERED = /^\s*\d{1,3}[.)、．]\s*(.*)$/;
+/** A numbered item: a number and `.` or `)` followed by a space (`12.50 USD` is a number, not an item), or Chinese `1、`. */
+const NUMBERED = /^\s*\d{1,3}(?:[.)．]\s+|、\s*)(.*)$/;
 const PICTURE = /^!\[([^\]\n]*)\]\(\s*([^)\s]+)\s*\)$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s*(```|~~~)/;
@@ -209,11 +211,17 @@ export type DocumentOutcome = { ok: true; doc: Doc } | { ok: false; problems: Pr
  * taken out), its blocks, its title (from the file's `stem` when it has no heading) and language. A document with no text and no picture
  * is not made. Its pictures are the caller's to find (send-file.ts): each is said by its own fact there.
  */
+/** The most columns a document's table has: more do not fit across a page. */
+export const TABLE_COLUMNS_MAX = 12;
+
 export function checkDocument(content: unknown, stem: string, clean: (s: string) => string = (s) => s): DocumentOutcome {
   if (typeof content !== "string") return { ok: false, problems: [{ check: "shape", text: ".docx 和 .pdf 的内容写在 content 里，用 Markdown。" }] };
   const blocks = parseMarkdown(cellText(clean(content)));
   const texts = textsOf(blocks);
   if (!blocks.some((b) => b.k === "picture") && texts.every((t) => t.trim() === "")) return { ok: false, problems: [{ check: "empty", text: "文档是空的，没有发：content 里没有内容。" }] };
+  // A table as wide as a page can show: at most `TABLE_COLUMNS_MAX` columns.
+  const wide = blocks.find((b) => b.k === "table" && b.header.length > TABLE_COLUMNS_MAX);
+  if (wide) return { ok: false, problems: [{ check: "shape", text: `有一张表有 ${(wide as Extract<Block, { k: "table" }>).header.length} 列，一页最多放 ${TABLE_COLUMNS_MAX} 列；列多的表用 .xlsx 发。` }] };
   const heading = blocks.find((b) => b.k === "heading");
   const title = heading ? plainOf(heading.runs).trim() : stem;
   return { ok: true, doc: { title, language: languageOf(texts), blocks } };

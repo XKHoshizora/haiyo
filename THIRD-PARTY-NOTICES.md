@@ -50,7 +50,7 @@ app/service 生成 Word 和 PDF 文件用到的包（docx、pdfkit 和它们带�
 | fflate | 0.8.4 | MIT |
 | fontkit | 3.1.1 | MIT |
 | linebreak | 2.2.0 | MIT |
-| nanoid | 3.3.20 | MIT |
+| nanoid | 6.0.2 | MIT |
 | pdfkit | 0.21.0 | MIT |
 | png-js | 3.0.0 | MIT |
 | restructure | 3.0.2 | MIT |

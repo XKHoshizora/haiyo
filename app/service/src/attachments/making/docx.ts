@@ -1,12 +1,13 @@
 import { AlignmentType, BorderStyle, Document, HeadingLevel, ImageRun, LevelFormat, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
-import { linkText, type Block, type Doc, type Run } from "./document.ts";
+import { linkText, textsOf, type Block, type Doc, type Run } from "./document.ts";
 
 /**
  * The Word writer (design 2026-12-16 §1, §2): a checked document (document.ts) as a .docx, by the `docx` package. Loaded only inside the
  * making worker (worker.ts imports it when a Word file is asked for), never by the service at start.
  *
- *  - Every run carries the East Asian font and language of the document's language (`w:rFonts w:eastAsia`, `w:lang w:eastAsia`), so Word
- *    wraps and substitutes by that language; the document's defaults say the same.
+ *  - Every run carries an East Asian font and language (`w:rFonts w:eastAsia`, `w:lang w:eastAsia`): the document's, or — for the
+ *    characters of it that the document's language's font lacks (a simplified 张 in Japanese, kana in Chinese) — the other's, chosen as
+ *    the PDF writer chooses (pdf.ts `glyphPicker`), so that Word never shows them in a font without them; the defaults say the same.
  *  - Nothing reaches outside the file: no external relationship (a link is written as its words and its address, never a hyperlink),
  *    no field, no template, no macro. Pictures are the chat's own, already shrunk and re-encoded (send-file.ts).
  *  - Headings are Word's own Heading 1–3, lists Word's own numbering (one level), tables with thin borders across the page.
@@ -31,26 +32,48 @@ export interface Picture {
 
 /** The most a picture is shown wide: A4's text width at Word's margins (about 16 cm). */
 export const PICTURE_MAX_WIDTH = 600;
+/** The most a picture is shown tall: A4's text height at Word's margins (about 24 cm), less a line for its caption. */
+export const PICTURE_MAX_HEIGHT = 860;
 
 export async function writeDocx(doc: Doc, pictures: readonly Picture[]): Promise<Buffer> {
   const { font, lang } = FONTS[doc.language];
   const face = { ascii: font, hAnsi: font, eastAsia: font, cs: font };
   const language = { value: doc.language === "en" ? lang : "en-US", eastAsia: lang };
+  // The East Asian font of each character, as the PDF writer picks it (its fonts opened only where a document has East Asian text).
+  const eastAsian = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+  const picker = textsOf(doc.blocks).some((t) => eastAsian.test(t)) ? (await import("./pdf.ts")).glyphPicker(doc.language) : null;
+  const byScript = { jp: FONTS.ja, sc: FONTS.zh } as const;
+  /** `text` as stretches of one East Asian font each: a stretch's font the document's, or the other where its characters need it. */
+  const stretches = (text: string): Array<{ text: string; east: { font: string; lang: string } }> => {
+    const own = picker === null ? FONTS[doc.language] : byScript[picker.main];
+    const other = picker === null ? own : byScript[picker.main === "jp" ? "sc" : "jp"];
+    const out: Array<{ text: string; east: { font: string; lang: string } }> = [];
+    for (const ch of text) {
+      // (Only an East Asian character decides; anything else goes with the stretch it is in.)
+      const east = picker !== null && eastAsian.test(ch) ? (picker.pick(ch) === "S" ? other : own) : (out.at(-1)?.east ?? own);
+      const last = out.at(-1);
+      if (last && last.east === east) last.text += ch;
+      else out.push({ text: ch, east });
+    }
+    return out;
+  };
   const runsOf = (runs: readonly Run[], extra: { bold?: boolean } = {}): TextRun[] =>
     runs.flatMap((r) =>
       linkText(r)
         .split("\n")
-        .map(
-          (line, i) =>
-            new TextRun({
-              text: line,
-              ...(i > 0 ? { break: 1 } : {}),
-              ...(r.bold || extra.bold ? { bold: true } : {}),
-              ...(r.italic ? { italics: true } : {}),
-              ...(r.link !== undefined ? { underline: {}, color: "0563C1" } : {}),
-              font: face,
-              language,
-            }),
+        .flatMap((line, i) =>
+          (line === "" ? [{ text: "", east: FONTS[doc.language] as { font: string; lang: string } }] : stretches(line)).map(
+            (s, k) =>
+              new TextRun({
+                text: s.text,
+                ...(i > 0 && k === 0 ? { break: 1 } : {}),
+                ...(r.bold || extra.bold ? { bold: true } : {}),
+                ...(r.italic ? { italics: true } : {}),
+                ...(r.link !== undefined ? { underline: {}, color: "0563C1" } : {}),
+                font: { ...face, eastAsia: s.east.font },
+                language: { ...language, eastAsia: s.east.lang },
+              }),
+          ),
         ),
     );
   let lists = 0;
@@ -87,7 +110,7 @@ export async function writeDocx(doc: Doc, pictures: readonly Picture[]): Promise
       case "picture": {
         const p = pictures[picture++];
         if (p === undefined) return;
-        const scale = Math.min(1, PICTURE_MAX_WIDTH / p.width);
+        const scale = Math.min(1, PICTURE_MAX_WIDTH / p.width, PICTURE_MAX_HEIGHT / p.height);
         children.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,

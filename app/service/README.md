@@ -7957,8 +7957,12 @@ line break, and the full-width `＝＋－＠`) gets a `'` in front, a plain numb
 and the tool's answer says how many (`cells`).
 
 **An Agent makes a table** (`tools/send-file.ts`; `attachments/making/`: `table.ts`, `decimal.ts`, `xlsx.ts`, `guard.ts`, `run.ts`,
-`worker.ts`, `store.ts`; migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`; design
-`docs/design/2026-12-16-office-files.md`). A reply whose model may make tables — a person's own model always, a site model where
+`worker.ts`, `store.ts`; migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`, and the
+property tests `tests/made-properties.test.ts` (random tables against an exact reference written there: the preview, the cached values
+and Excel's own recalculation agree, or the table is refused for the reference's reason; dates around 1900-03-01 and the 1904 system)
+and `tests/made-guard.test.ts` (random secrets leaked any way a person would see them are caught, random clean workbooks never refused;
+awkward Markdown; Stop and the deadline at each step) — a fixed seed and 200 cases in CI, `PROPERTY_CASES=3000` (and `PROPERTY_SEED`)
+for more; design `docs/design/2026-12-16-office-files.md`). A reply whose model may make tables — a person's own model always, a site model where
 `SITE_MODEL_OFFICE` is `on` (`officeAllowed`) — is offered `send_file` with two more keys (`sendFileOfficeSpec`): a `.xlsx` is written
 as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` —, a number column's `unit` and `decimals`,
 and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`; `total` `sum` on numbers and money, `avg` on a percentage),
@@ -7966,24 +7970,31 @@ never as content, and `from` names the earlier table it replaces. The model's in
 (`run.ts` `makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth
 answered busy), with the run's mark and the place's vault notes: EVERYTHING is done there (`worker.ts`) — the mark taken out, the input
 read, checked, calculated, laid out, written, read back and guarded —, never on the service's thread, which answers one question
-(`MakeQuestion`: the names of the files a table cites and what this reply read of them). Nothing is guessed (`checkTable`): a number
-cell is a JSON number or plain digits (`1234.5`), and anything else there — a separator, a currency sign, `%`, a space, a full-width
-digit — is refused, naming the cell (the unit belongs to the column; a percent column holds the number of percent); a date is
-`YYYY-MM-DD`; at most 15 significant digits, and an id written as a JSON number too long to hold exactly is refused; http(s) links;
-at most 32 767 characters a cell. Every calculation is exact (`decimal.ts`: rationals of big integers, no binary floating point): a
-result of more than 15 significant digits is refused, never rounded; only a division can leave a result with no exact decimal, and it
-is rounded half to even to the column's `decimals` (2 when it states none) — such a result is never exactly halfway, so the formula,
-which then carries `ROUND`, gives the same in Excel. Totals only by declaration: we write the totals row; a row the model typed as one
-— a total word in its label (合计 总计 小计 合計 総計, `total`, `subtotal`, `sum` as words, 計 as the whole label; brackets and units
-aside), or, in a table with labels, an unlabelled row with a number that is the sum of two or more rows above — is refused. Formulas
-only from `calc` and `total`. Sheets are named by Excel's rules, unique after NFKC and case folding. Each problem is one plain fact the
+(`MakeQuestion`: the names of the files a table cites and what this reply read of them; it is handed a signal aborted the moment the
+making ends, so that a stop or the deadline looks nothing more up). Nothing is guessed (`checkTable`): a number cell is plain digits
+(`1234.5`) or a JSON number below 10^9 (`decimal.ts` `JSON_NUMBER_MAX`: below it, any number of up to 15 significant digits and 6
+decimals comes back as written; a larger one, whose lost digits could hide, is to be written in quotes), and anything else there — a
+separator, a currency sign, `%`, a space, a full-width digit — is refused, naming the cell (the unit belongs to the column; a percent
+column holds the number of percent); a date is `YYYY-MM-DD` from 1900-03-01 (before it Excel counts a 29 February 1900 that never was);
+at most 15 significant digits; http(s) links; at most 32 767 characters a cell. The run's mark is taken out of text alone, never out of
+a number. Every calculation is exact (`decimal.ts`: rationals of big integers, no binary floating point): a result of more than 15
+significant digits is refused, never rounded; a calc that divides, and an average, is rounded half to even to its column's `decimals`
+(2 when it states none), its formula carrying `ROUND`. Then Excel's own arithmetic is run over the same formulas, on doubles (`excelAgrees`:
+its 15 significant digits, its ROUND half away from zero): where Excel would show a value other than ours — a tie that rounds the other
+way, a double that drifts — the cell is refused naming both values, never cached with a value Excel would replace. Every number column
+states its decimals in its format (never Excel's General, which shows a long number in its exponent form). Totals only by declaration:
+we write the totals row; a row the model typed as one — a total word in its label (its first text column; 合计 总计 小计 合計 総計,
+`total`, `subtotal`, `sum` as words, 計 as the whole label; brackets and units aside), or an unlabelled row (no text, link, source or
+date) with a number that is the sum of two or more rows above — is refused. Formulas only from `calc` (a sign read where it stands: a
+title may hold `×`) and `total`. Sheets are named by Excel's rules, unique after NFKC and full case folding. Each problem is one plain fact the
 model can fix in the same reply (at most ten, then how many more); nothing is stored and nothing charged beyond the reply's tokens. A
 calc or total cell is a real formula WITH the exact value we calculated beside it, written as its decimal digits, so a phone's preview
 shows the right number; text is a shared string in a column formatted as Text, so no text ever becomes a formula. Outside the Agent's
-own conversation the place's guard (`guard.ts`) runs last, in the worker, over the file as written: every text and every attribute of
-every part, read back from its bytes — values, formula texts, sheet names, headers, links —, the file's name, then each row (as shown,
-as held, with its formulas) and each sheet joined, so that nothing split across cells passes (`vault/verbatim.ts` `guardFor`, the
-outgoing guard). Any hit and the whole file is not sent — never a file with holes — and the model is told only where (`fileNotHere`:
+own conversation the place's guard (`guard.ts`) runs last, in the worker, over what a person can see of the file as written, read back
+from its bytes and only that — never a namespace, a schema's address or a part's internal name: each cell as its format shows it, its
+value and its formula, each sheet's name and each link's address, the file's name, what is kept beside the file (a calc no row uses);
+then each row, each column and each sheet joined as a person reads them, so that nothing split across cells or rows passes
+(`vault/verbatim.ts` `guardFor`, the outgoing guard). Any hit and the whole file is not sent — never a file with holes — and the model is told only where (`fileNotHere`:
 a cell, a formula, a sheet's name, the file's name, several cells together), never what. A source cell's file numbers become the
 files' names (guarded with the rest); a number in a row citing a file read in this reply that is not in what it read is counted
 (`source_misses`), never refused. The workbook is written by our own code (no package: ECMA-376's parts in their schema's order, the
@@ -8006,8 +8017,14 @@ which we read a small part ourselves (`parseMarkdown`: `#`–`###` headings, par
 lists one level deep, pipe tables, a picture from the chat as `![说明](f3)` on its own line); anything else is shown as written. The
 worker's one question gives the service its pictures' numbers: each must be one the reply can see now (`visibleFile`, as `read_file`
 asks) and a picture, shrunk to 1600 px and re-encoded as JPEG by the service (`reencodeImage`) and handed back. The place's guard is the
-table's (`guard.ts`), last, in the worker: a Word file read back from its parts, a PDF by every string it draws (its text, captions,
-links and title), each, then the whole document joined; any hit and nothing is sent, the model told only where. Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+table's (`guard.ts`), last, in the worker: a Word file read back from its parts (each paragraph's runs together, so a date with a bold
+day is one date; table rows; pictures' descriptions; the title and author), a PDF by every string it drew (pdf.ts records them), the
+Markdown kept beside the file; each, then joined; any hit and nothing is sent, the model told only where. Markdown is read as the subset
+says and no further: `12.50 USD` is a number, not an item; `# C#` is the heading C#; a table has at most 12 columns. Every stretch of
+East Asian text is in the font that has it, in Word as in a PDF (pdf.ts `glyphPicker`: Noto Sans JP or SC; a simplified 张 in a Japanese
+document in 等线), a table cell too; a tab is drawn as spaces; a table row taller than a page is split between pages, its header drawn
+again; a picture no taller than the page. A reply that was writing a file for its owner and ended — stopped, out of time, its last
+round lost — with nothing of it reaching them is charged nothing (port-impl.ts `fileUndelivered`). Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
 no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
 is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
 embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).

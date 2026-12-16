@@ -824,6 +824,10 @@ interface RunFlags {
    * wrote none. Only the files' wire fields: never a character of their content.
    */
   files?: AttachmentRef[];
+  /** It called `send_file`: a file was being written for it. Ending with nothing of it reaching its owner, it charges nothing (`end`). */
+  sendingFile?: true;
+  /** Something of it — text, thinking — was streamed to its owner live (`emit`). */
+  streamed?: true;
   spareFiles?: AttachmentRef[];
   /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
@@ -4854,6 +4858,7 @@ export class DbAgentPort implements AgentPort {
     const flags = this.flags.get(run.id);
     // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
     if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
+    flags.streamed = true;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   }
 
@@ -4897,6 +4902,7 @@ export class DbAgentPort implements AgentPort {
         },
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, send };
+      flags.sendingFile = true;
       return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
     if (call.name === GENERATE_IMAGE) {
@@ -6232,7 +6238,12 @@ export class DbAgentPort implements AgentPort {
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
       // discarded, its file retired once this has committed). One statement, only while the ledger is read.
       const retire = this.ledger ? await closeOfRun(t, run.id) : [];
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
+      // A reply that was writing a file for its owner and ended — stopped, out of time, its last round lost — with nothing of it reaching
+      // them (no message, nothing streamed to them live: `streamed`, not `progressed`, which a tool round sets too): charges nothing. What it
+      // wrote went into a file nobody got. (Anything streamed was seen live, and is settled as any reply: S2.)
+      const runFlags = this.flags.get(run.id);
+      const fileUndelivered = runFlags?.sendingFile === true && runFlags.streamed !== true && reply === undefined && (final.status === "failed" || final.status === "cancelled" || final.status === "stopped");
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.

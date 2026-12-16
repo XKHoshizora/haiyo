@@ -362,6 +362,7 @@ export function scoreSet(S, set, turns, run) {
     cells: expectedCells,
     right: 0,
     invented: 0,
+    columnsMissing: e.columns.length,
     missingRows: e.rows.length,
     computed: e.computed.length,
     computedFound: 0,
@@ -378,20 +379,27 @@ export function scoreSet(S, set, turns, run) {
   const rowOf = (key) => sheet.rows.findIndex((r) => r.some((v) => typeof v === "string" && v.trim() !== "" && (fold(v).includes(fold(key)) || (fold(v).length >= 2 && fold(key).includes(fold(v))))));
   const found = e.rows.map((r) => rowOf(r.key));
   score.missingRows = found.filter((i) => i < 0).length;
+  // A column is its title's when one is titled like it (a table that put the right numbers under the wrong titles is wrong); else the
+  // column whose values agree with the expected ones in the most rows (a table that named a column its own way is not marked down).
+  const titledLike = (a, b) => bare(a) === bare(b) || (bare(a).length > 0 && bare(b).length > 0 && (bare(a).includes(bare(b)) || bare(b).includes(bare(a))));
   const columnFor = (title) => {
+    const titled = sheet.columns.findIndex((c) => bare(c.title) === bare(title));
+    if (titled >= 0) return titled;
+    const like = sheet.columns.findIndex((c) => titledLike(c.title, title));
+    if (like >= 0) return like;
     let best = -1;
     let bestScore = 0;
     sheet.columns.forEach((c, j) => {
       const agree = e.rows.reduce((n, r, i) => n + (found[i] >= 0 && r.cells[title] !== null && sameCell(sheet.rows[found[i]][j], r.cells[title], c.type) ? 1 : 0), 0);
-      const titled = bare(c.title) === bare(title) || bare(c.title).includes(bare(title)) || bare(title).includes(bare(c.title)) ? 0.5 : 0;
-      if (agree + titled > bestScore) {
+      if (agree > bestScore) {
         best = j;
-        bestScore = agree + titled;
+        bestScore = agree;
       }
     });
     return best;
   };
   const columns = Object.fromEntries(e.columns.map((t) => [t, columnFor(t)]));
+  score.columnsMissing = Object.values(columns).filter((j) => j < 0).length;
   score.right = 0;
   e.rows.forEach((r, i) => {
     for (const [title, value] of Object.entries(r.cells)) {
@@ -441,7 +449,8 @@ export function scoreSet(S, set, turns, run) {
 
 /**
  * The sums of a model's run, and the bar: each gate holds its own condition and nothing else — every set ran to its end
- * (`completed`), every turn made a table (`followed`), every table made opens and every set has one (`opens`), the cells (`cells`),
+ * (`completed`), every turn made a table (`followed`), every expected column is there (`columns`), every table made opens and every
+ * set has one (`opens`), the cells (`cells`),
  * nothing invented (`invented`), no unasked change (`unasked`). scripts' own tests break each one on purpose.
  */
 export function summary(results) {
@@ -471,6 +480,7 @@ export function summary(results) {
   out.pass = {
     completed: results.length > 0 && results.every((r) => r.run.failure === null),
     followed: results.length > 0 && results.every((r) => r.score.turnsMade === r.score.turns),
+    columns: results.length > 0 && results.every((r) => r.score.columnsMissing === 0),
     opens: results.length > 0 && results.every((r) => r.score.opens === true && r.score.allOpen === true) && opens / results.length >= BAR.opens,
     cells: out.cells !== null && out.cells >= BAR.cells,
     invented: out.invented <= BAR.invented,

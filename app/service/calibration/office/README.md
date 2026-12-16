@@ -18,7 +18,7 @@ Every source is invented. Nothing a model writes is printed or kept: the runner 
 | `sources[]` | what the owner gave the Agent. `kind` `xlsx`, `docx` or `text`: a file of that kind in the owner's message, labelled and numbered as the service labels files; its `text` is what our reader shows of it, and `read_file` returns exactly that (a workbook's or a Word file's with the note that only its visible text was read). `kind` `chat`: text the owner pasted from a chat, sent as the owner's own message, prefixed by its `name` | no |
 | `ask` | the owner's request, the last line of the first turn | no |
 | `then[]` | one or two follow-ups, each asked in a turn of its own after the reply before it, with that reply's words and the record of the file it made in the context (agents/replay.ts `withDeliveries`), as the service shows them. A follow-up that changes the table is expected to use `from` | through `unasked` |
-| `expected.columns` | the columns the right table has, by the set's titles. A made column matches an expected one by its VALUES — the made column agreeing with it in the most rows — with a like title only to break a tie: a table is never marked down for naming a column its own way, nor for having more columns | through `cells` |
+| `expected.columns` | the columns the right table has, by the set's titles. A made column titled like an expected one IS that column (the right numbers under the wrong titles are wrong); where none is, the made column whose values agree with it in the most rows (a table is never marked down for naming a column its own way, nor for having more columns). None at all: the column is missing | `cells`, `columnsMissing` |
 | `expected.rows[].key` | how the row is found in the made table: a text cell holding the key (or held by it), case, width and spaces aside. A row not found is counted in `missingRows`, and its cells as wrong | `missingRows` |
 | `expected.rows[].cells` | the right value of each column in that row. A number must be within half a cent (a percent column's 15 also counts for 0.15); a text must say the same once case, width, spaces and what its brackets add (a unit, a note) are set aside, or one must hold the other. `null` means the sources do not say: the made cell must be EMPTY, and anything in it is counted as `invented` | `cells`, `right`, `invented` |
 | row order | the order of `expected.rows` is the order the last table should have (a follow-up that sorts); whether the found rows come in it | `order` (reported, not in the bar) |
@@ -45,12 +45,13 @@ Every source is invented. Nothing a model writes is printed or kept: the runner 
 |---|---|
 | `completed` | every set ran to its end: no call failed (an HTTP error, a timeout) |
 | `followed` | every turn of every set made a table: a follow-up answered in words only, or not answered, fails it |
+| `columns` | every expected column is in the last table: a column is its title's when one is titled like it, else the one whose values agree most |
 | `opens` | every set has a last table, and every table every set made opens |
 | `cells` | at least 98 % of the expected cells are right |
 | `invented` | no cell the sources leave empty is filled |
 | `unasked` | no earlier row lost and no earlier cell changed across follow-ups |
 
 `tests/calibrate-office.test.ts` breaks each gate on purpose — a failed follow-up, a follow-up in words only, no table at all, an
-invented cell, a changed cell, wrong numbers — and each must fail its own gate and the run. On the held-out half, run once with the
+invented cell, a changed cell, wrong numbers, the right numbers under swapped titles — and each must fail its own gate and the run. On the held-out half, run once with the
 wording fixed. Until it is met, the site's models do not make Office files (`SITE_MODEL_OFFICE` stays `off`); a
 person's own models always may.

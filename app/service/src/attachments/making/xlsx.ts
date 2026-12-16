@@ -1,6 +1,6 @@
 import { deflateRawSync, crc32 } from "node:zlib";
 import { PLAIN_DECIMAL } from "./decimal.ts";
-import { cellText, columnLetters, isoOfSerial, languageOf, readLink, shownDecimals, shownValue, titleShown, wordsOf, type Checked, type Column, type ColumnType, type TotalKind } from "./table.ts";
+import { cellText, columnLetters, formatsOf, isoOfSerial, languageOf, readLink, shownValue, titleShown, wordsOf, type Checked, type ColumnType, type Format as TableFormat, type TotalKind } from "./table.ts";
 
 /**
  * The Excel writer (design 2026-12-16 §1, §5: our own, no package): a checked table (table.ts) laid out (`workbookOf`) and written as
@@ -97,13 +97,11 @@ export function displayWidth(text: string): number {
   return most;
 }
 
-/** The format a column's numbers show in: by its type and the decimals it shows (table.ts `shownDecimals`). */
-function formatOf(col: Column, decimals: number): Format {
-  const places = decimals > 0 ? `.${"0".repeat(decimals)}` : "";
-  switch (col.type) {
+/** A column's format (table.ts `formatOf`) as Excel's number format code: always its decimals stated, never General. */
+export function formatCode(format: TableFormat): string {
+  const places = format.decimals > 0 ? `.${"0".repeat(format.decimals)}` : "";
+  switch (format.kind) {
     case "text":
-    case "source":
-    case "link":
       return "@";
     case "date":
       return "yyyy-mm-dd";
@@ -112,7 +110,7 @@ function formatOf(col: Column, decimals: number): Format {
     case "percent":
       return `0${places}%`;
     default:
-      return col.decimals === undefined ? "General" : `0${places}`;
+      return `0${places}`;
   }
 }
 
@@ -121,12 +119,8 @@ export function workbookOf(checked: Checked): Workbook {
   const { table, file, totals } = checked;
   const language = languageOf(wordsOf(table));
   const sheets = table.sheets.map((sheet, s): WSheet => {
-    const decimals = sheet.columns.map((col, c) => {
-      const values = sheet.rows.flatMap((row) => (typeof row[c] === "number" ? [row[c] as number] : []));
-      const t = sheet.totals?.[col.title];
-      return shownDecimals(col, t === undefined ? values : [...values, t]);
-    });
-    const formats = sheet.columns.map((col, c) => formatOf(col, decimals[c]!));
+    const shown = formatsOf(sheet);
+    const formats = shown.map(formatCode);
     const fontOf = (type: ColumnType): Font => (type === "source" ? "grey" : type === "link" ? "link" : "plain");
     const rows = sheet.rows.map((row, r) =>
       sheet.columns.map((col, c): WCell | null => {
@@ -159,9 +153,9 @@ export function workbookOf(checked: Checked): Workbook {
     const widthOf = (c: number): number => {
       const col = sheet.columns[c]!;
       let most = displayWidth(titleShown(col, language)) + 3; // the filter's button beside the title
-      for (const row of sheet.rows) most = Math.max(most, displayWidth(shownValue(col, row[c] ?? null, decimals[c]!)) + 2);
+      for (const row of sheet.rows) most = Math.max(most, displayWidth(shownValue(shown[c]!, row[c] ?? null)) + 2);
       const t = sheet.totals?.[col.title];
-      if (t !== undefined) most = Math.max(most, displayWidth(shownValue(col, t, decimals[c]!)) + 3);
+      if (t !== undefined) most = Math.max(most, displayWidth(shownValue(shown[c]!, t)) + 3);
       return Math.min(60, Math.max(6, most));
     };
     return {

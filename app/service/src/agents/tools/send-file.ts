@@ -166,9 +166,9 @@ export const sendFileOfficeSpec: ToolSpec = {
                 type: "object",
                 properties: {
                   title: { type: "string" },
-                  type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：格子只写数；percent 写 15 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
+                  type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：格子只写数，10 位以上的数加引号；percent 写 15 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
                   unit: { type: "string", description: "数字或金额列的单位或货币，如 元、kg、USD" },
-                  decimals: { type: "integer", minimum: 0, maximum: DECIMALS_MAX, description: "数字列显示几位小数；除法算出的数按它四舍五入" },
+                  decimals: { type: "integer", minimum: 0, maximum: DECIMALS_MAX, description: "数字列显示几位小数；有除法的 calc 按它取整" },
                   calc: { type: "string", description: "按算式算这一列：[列名]、数字、+ - * / ( )，如 [单价]*[数量]；格子写 null" },
                   total: { type: "string", enum: [...TOTAL_KINDS], description: "在表下面合计这一列：数字和金额列 sum，百分比列 avg" },
                 },
@@ -416,7 +416,8 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     office === "xlsx"
       ? { kind: "xlsx", sheets: input.sheets, earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null, ...common }
       : { kind: office, content: input.content, earlier: earlier !== null && isMadeDocument(earlier.made) ? earlier.made.content : null, ...common };
-  const ask = (q: MakeQuestion): Promise<MakeReply> => (q.kind === "table" ? answerTable(deps, scope, q, clean) : answerDocument(deps, scope, q, pictureIds, signal));
+  const ask = (q: MakeQuestion, ended: AbortSignal): Promise<MakeReply> =>
+    q.kind === "table" ? answerTable(deps, scope, q, clean, ended) : answerDocument(deps, scope, q, pictureIds, AbortSignal.any([signal, ended]));
   const built = await makeFile(job, signal, ask).catch((err: unknown) => {
     if (signal.aborted) return null;
     throw err;
@@ -459,10 +460,12 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
 const CITED_MAX = 20;
 
 /** The worker's question for a table: the files its source cells cite — each one's name, and what this reply read of it. */
-async function answerTable(deps: Deps, scope: Scope, q: Extract<MakeQuestion, { kind: "table" }>, clean: (s: string) => string): Promise<MakeReply> {
+async function answerTable(deps: Deps, scope: Scope, q: Extract<MakeQuestion, { kind: "table" }>, clean: (s: string) => string, ended: AbortSignal): Promise<MakeReply> {
   const names: Record<string, string> = {};
   const read: Record<string, string> = {};
   for (const f of q.cited.slice(0, CITED_MAX)) {
+    // (The making is over — stopped, out of time —: nothing more is looked up.)
+    if (ended.aborted) break;
     const id = scope.refs.fileOf(f);
     const found = id === null ? null : await visibleFile(deps, scope, id);
     if (found === null) continue;
@@ -484,6 +487,7 @@ async function answerDocument(deps: Deps, scope: Scope, q: Extract<MakeQuestion,
   const problems: Problem[] = [];
   const pictures: Picture[] = [];
   for (const ref of q.pictures) {
+    if (signal.aborted) break;
     const id = scope.refs.fileOf(ref);
     const found = id === null ? null : await visibleFile(deps, scope, id);
     if (id === null) problems.push({ check: "picture", text: pictureUnknown(ref) });

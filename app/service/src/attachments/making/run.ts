@@ -65,11 +65,12 @@ function turn(signal: AbortSignal): Promise<(() => void) | null> {
 }
 
 /**
- * Makes one file in a worker of its own, answering the worker's one question with `ask` (the place's guard, the cited files' names, a
- * document's pictures: what only the service can say). Rejects only when `signal` aborts (with its reason) or `ask` fails (the service's
+ * Makes one file in a worker of its own, answering the worker's one question with `ask` (the cited files' names, a document's
+ * pictures: what only the service can say), which is handed a signal aborted the moment the making ends — a stop, the deadline, the
+ * worker's end — so that it looks nothing more up. Rejects only when `signal` aborts (with its reason) or `ask` fails (the service's
  * own trouble, with its error); every other end is an outcome. The deadline counts from the worker's start, `ask` included.
  */
-export async function makeFile(job: MakeJob, signal: AbortSignal, ask: (q: MakeQuestion) => Promise<MakeReply>, deadlineMs = MAKE_DEADLINE_MS): Promise<MakeOutcome> {
+export async function makeFile(job: MakeJob, signal: AbortSignal, ask: (q: MakeQuestion, ended: AbortSignal) => Promise<MakeReply>, deadlineMs = MAKE_DEADLINE_MS): Promise<MakeOutcome> {
   const release = await turn(signal);
   if (release === null) return { ok: false, why: "busy" };
   try {
@@ -77,9 +78,12 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, ask: (q: MakeQ
     return await new Promise<MakeOutcome>((resolve, reject) => {
       const worker = new Worker(workerScript(), { workerData: job, resourceLimits: { maxOldGenerationSizeMb: MAKE_HEAP_MB }, stdout: true, stderr: true });
       let settled = false;
+      // Aborted the moment the making ends, however it ends: the service's answer to the worker's question stops looking anything up.
+      const over = new AbortController();
       const end = (fn: () => void) => {
         if (settled) return;
         settled = true;
+        over.abort();
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
         void worker.terminate();
@@ -90,7 +94,7 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, ask: (q: MakeQ
       signal.addEventListener("abort", onAbort, { once: true });
       worker.on("message", (message: { step?: unknown; question?: MakeQuestion; answer?: MakeAnswer }) => {
         if (message?.step === "ask" && message.question !== undefined) {
-          ask(message.question).then(
+          ask(message.question, over.signal).then(
             (reply) => {
               if (!settled) worker.postMessage(reply);
             },
