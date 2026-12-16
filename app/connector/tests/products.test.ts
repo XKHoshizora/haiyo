@@ -1171,6 +1171,19 @@ describe("what the window says when a reply could not be made", () => {
     await w.close();
   });
 
+  it("the start-up check failed: before anything of the run was given (said as costing nothing), the message never reached the product; at a launch, it had (review BLOCK 1)", async () => {
+    const { record, built } = fakeRecord("fake_one", null);
+    const w = await window(planOf(record));
+    await readyOn(w.of(conn(1)), "fake_one");
+    built[0]!.end = { ok: false, code: "self_check_failed", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", false));
+    built[0]!.end = { ok: false, code: "self_check_failed" };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", true));
+    await w.close();
+  });
+
   it("the plan's limit reached: said as that, with nothing to fix", async () => {
     const { record, built } = fakeRecord("fake_one", null);
     const w = await window(planOf(record));

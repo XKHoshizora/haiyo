@@ -206,12 +206,15 @@ describe("the launch block, every launch", () => {
     h.kill("cancel");
     assert.deepEqual(await h.done, { ok: false, code: "cancelled" });
     assert.equal(hanging.fake.records().length, 1);
-    // The site's cancel arrives as the first launch ends with nothing (stood in for: at its tree's kill): no second launch.
+    // The site's cancel arrives as the first launch ends with nothing (stood in for: at its tree's kill): no second launch. (The combination
+    // proven first, by a window with no such race: the kill stood in for is the launch's, not its probe's.)
     let ending: RunHandle | null = null;
-    const racing = setup({ init: GOOD_INIT, texts: ["", "x"], cost: 0.25 }, { killTree: async (c) => (ending?.kill("cancel"), killTree(c)) });
-    ending = racing.product.start(run(1));
+    const racing = setup({ init: GOOD_INIT, texts: ["proven", "", "x"], cost: 0.25 });
+    assert.equal((await racing.product.start(run(1)).done).ok, true);
+    const racer = new ClaudeProduct({ binary: racing.fake.command, root: racing.root, site: SITE, model: "sonnet", env: PARENT, killTree: async (c) => (ending?.kill("cancel"), killTree(c)) });
+    ending = racer.start(run(2));
     assert.deepEqual(await ending.done, { ok: false, code: "cancelled", costUsd: 0.25 });
-    assert.equal(racing.fake.records().length, 1);
+    assert.equal(racing.fake.records().length, 2);
   });
 
   it("a missing binary is a failure of its own", async () => {
@@ -279,10 +282,11 @@ describe("the key launch and who pays (key billing)", () => {
 
   it("the init must name the payer: a key launch not on the env key, or a login launch on it, is killed before anything is used; a Console login passes", async () => {
     const wrongKey = keySetup({ init: GOOD_INIT, bare: { init: { ...GOOD_INIT, apiKeySource: "none" } }, text: "x" });
-    // (No cost said: the message was handed over at once — EXT-INITWAIT — so what the launch spent before its init was read is not known.)
-    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed" });
+    // (Found by the probe — review BLOCK 1 — before anything of the run was given: it cost nothing.)
+    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+    assert.deepEqual(wrongKey.fake.records(), []);
     const keyOnLogin = keySetup({ init: KEY_INIT, text: "x" });
-    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed" });
+    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
     const console = keySetup({ init: { ...GOOD_INIT, apiKeySource: "/login managed key" }, text: "OK" });
     assert.deepEqual(await console.product.start(keyRun(1, "subscription")).done, { ok: true, text: "OK", truncated: false, seen: "subscription" });
   });

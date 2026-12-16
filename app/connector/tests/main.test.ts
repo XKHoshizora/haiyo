@@ -418,13 +418,17 @@ describe("haiyo-connect", () => {
     assert.match(said.at(-1)!, /Ctrl\+C/);
   });
 
-  it("review B7 — a failed startup check says what is true: the message had been handed to Claude Code, its reply was discarded and it was stopped at once", () => {
-    const selfCheck = ON_LINE.selfCheck("Claude Code");
-    assert.doesNotMatch(selfCheck, /没有交给/);
-    assert.match(selfCheck, /已经交给了 Claude Code/);
-    assert.match(selfCheck, /一概没有采用/);
-    assert.match(selfCheck, /进程已经停止/);
-    assert.match(selfCheck, /请确认/);
+  it("review B7, BLOCK 1 — a failed startup check says what is true: found before anything was given (the probe), the message never reached the product; found later, it had, its reply was discarded and it was stopped at once", () => {
+    const before = ON_LINE.selfCheck("Claude Code", false);
+    assert.match(before, /没有交给 Claude Code/);
+    assert.doesNotMatch(before, /已经交给/);
+    assert.match(before, /请确认/);
+    const after = ON_LINE.selfCheck("Claude Code", true);
+    assert.doesNotMatch(after, /没有交给/);
+    assert.match(after, /已经交给了 Claude Code/);
+    assert.match(after, /一概没有采用/);
+    assert.match(after, /进程已经停止/);
+    assert.match(after, /请确认/);
   });
 
   it("review B6 — --forget-key with nothing saved says so, never 「已删除」", async () => {

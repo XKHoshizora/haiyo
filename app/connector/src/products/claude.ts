@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AUTH_STATUS_ARGS, launchArgs, launchEnv, readLoggedIn, SHIM_SERVER, SITE_TOOL, toolName, type Binary, type Launch } from "../cli/claude.ts";
 import { DETACH, killTree } from "../proc.ts";
@@ -15,10 +16,15 @@ import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCod
  * (cli/claude.ts) in a fresh directory (runroot.ts), with:
  *  - the envelope's system text in the `--system-prompt-file`, the MCP config naming only the local shim (no token: relay.ts holds it);
  *  - THE `init` ASSERTION: unless the stream's `system/init` shows exactly the site's tools, exactly the shim and no `memory_paths`, the
- *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used. The message is written AT ONCE
- *    (EXT-INITWAIT: Claude Code reads its whole stdin before it shows its init, so waiting for the init first was paid on every reply for
- *    nothing); whatever the order, a passing init must come before any answer or tool call is used (review #10). After init, a tool call
- *    outside the site's tools is killed the same way;
+ *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used; a passing init must come before
+ *    any answer or tool call is used (review #10). After init, a tool call outside the site's tools is killed the same way;
+ *  - THE PROOF BEFORE ANY MESSAGE (review BLOCK 1; the absolute rule: words of other people never reach a product process before its
+ *    confinement is proven): Claude Code reads its whole stdin before it shows its init (EXT-INITWAIT), so no launch can be checked before
+ *    it has its message. The FIRST launch of an executable with its arguments is therefore a PROBE (`probe`): the very same launch — program,
+ *    block, environment, run folder, MCP config and relay — given only our own neutral system text and line (`PROBE_SYSTEM`, `PROBE_LINE`),
+ *    its init checked as above, its whole tree killed at once. Only a combination it proved (`proofOf`, kept for the window's process) is
+ *    ever given a run's words — then AT ONCE, as before (no wait per reply), its init still checked; one that then fails it forgets its
+ *    proof. Not proven: the run fails `self_check_failed` and no process ever had anything of it (said as costing nothing);
  *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv — with EVERY `@` followed by a
  *    non-space character written ＠ (S4-1: measured 2026-12-09 on Claude Code 2.1.339, an absolute `@path` and a bare relative `@name` in
  *    a `-p` prompt are both read into the prompt with no tool call; ＠ is not);
@@ -82,6 +88,47 @@ export function writeShimConfig(ctl: string, relayAddress: string): string {
 
 /** The message a run sends (products/message.ts: every product's, the `@` written ＠ there — S4-1), as this module always exported it. */
 export { composeMessage };
+
+/** The probe's system text and its one line (THE PROOF, above): ours alone — nothing of any run, nobody's words. */
+export const PROBE_SYSTEM = "haiyo-connect: a start-up check. There is nothing to do.";
+export const PROBE_LINE = "ok\n";
+
+/**
+ * The combinations of executable, launch block and environment this window's process has PROVEN (THE PROOF, above). What it costs: one more
+ * start of Claude Code, until its init (about as long as a reply's own start), the first time a window launches each combination — in
+ * practice once on the login and once on the key, and again after the product updates itself or the site's tools change; never per reply.
+ * Our neutral line reaches the model only when Claude Code sends its first request before the kill lands (it sends it after its init):
+ * then one tiny request of ours, on the owner's plan or key — no run's words, no tool. Kept for the process alone: a new window proves anew.
+ */
+const PROVEN = new Set<string>();
+
+/** A file's identity for a proof: its real path, size and time — another version of the product is another file. Null: none to read. */
+function fileId(path: string): string | null {
+  try {
+    const real = realpathSync.native(path);
+    const st = statSync(real);
+    return st.isFile() ? `${real}\n${st.size}\n${st.mtimeMs}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a proof is for: exactly this executable (`binary`: its command and every argument that is a file, by `fileId`), exactly this launch
+ * block and environment — but for what differs on every run and decides no tool, read as placeholders: the run's own two files, the key
+ * launch's budget, its own config folder and the key itself (never kept). Null: the program cannot be identified — every launch is then
+ * probed, and nothing is kept.
+ */
+function proofOf(binary: Binary, args: readonly string[], env: Readonly<Record<string, string>>, files: { mcpConfig: string; systemPromptFile: string }): string | null {
+  const program = [binary.command, ...binary.args].map((a) => fileId(a) ?? `arg:${a}`);
+  if (program[0]!.startsWith("arg:")) return null;
+  const budget = args.indexOf("--max-budget-usd");
+  const block = args.map((a, i) => (a === files.mcpConfig ? "<mcp-config>" : a === files.systemPromptFile ? "<system-prompt>" : budget >= 0 && i === budget + 1 ? "<budget>" : a));
+  const scene = Object.entries(env)
+    .map(([k, v]) => [k, k === "CLAUDE_CONFIG_DIR" ? "<config>" : k === "ANTHROPIC_API_KEY" ? "<key>" : v])
+    .sort(([a], [b]) => (a! < b! ? -1 : a! > b! ? 1 : 0));
+  return createHash("sha256").update(JSON.stringify([program, block, scene]), "utf8").digest("hex");
+}
 
 /**
  * The init's payer (key billing D2, D7): a key launch must name the env key (`apiKeySource: "ANTHROPIC_API_KEY"`, Agent SDK `ApiKeySource`);
@@ -324,19 +371,87 @@ export class ClaudeProduct implements Product {
       key = { apiKey: r.apiKey!, configDir };
     }
     const args = launchArgs({ model: this.o.model, mcpConfig: r.mcpConfig, systemPromptFile: r.systemPromptFile, tools: r.tools, launch, budgetUsd: r.budgetUsd });
-    const child = spawn(this.o.binary.command, [...this.o.binary.args, ...args], {
-      cwd: r.dirs.cwd,
-      env: launchEnv(this.o.env ?? process.env, process.platform, key),
-      stdio: ["pipe", "pipe", "ignore"],
-      detached: DETACH,
-      windowsHide: true,
-    });
+    const env = launchEnv(this.o.env ?? process.env, process.platform, key);
+    // THE PROOF (review BLOCK 1): a combination not proven in this window is probed first; nothing of the run is given before it holds.
+    const proof = proofOf(this.o.binary, args, env, r);
+    if (proof === null || !PROVEN.has(proof)) {
+      const refused = await this.probe(args, env, launch, r, k);
+      if (refused !== null) return refused;
+      // (A probe not seen gone: the run ends `kill_failed` — start's `done` — and nothing more is launched.)
+      if (!k.tree.gone) return { ok: false, code: "product_error", costUsd: 0 };
+      if (proof !== null) PROVEN.add(proof);
+    }
+    if (k.killed() !== null) return { ok: false, code: "cancelled", costUsd: 0 };
+    if (Date.now() >= r.until) return { ok: false, code: "timeout", costUsd: 0 };
+    const child = spawn(this.o.binary.command, [...this.o.binary.args, ...args], { cwd: r.dirs.cwd, env, stdio: ["pipe", "pipe", "ignore"], detached: DETACH, windowsHide: true });
     k.spawned(child);
     try {
-      return await this.drive(child, r.message, r.tools, launch, r.until, k);
+      const end = await this.drive(child, r.message, r.tools, launch, r.until, k);
+      // A proven combination that fails its check after all (the product changed under the same file, its managed settings…): proven no
+      // more — the next run is probed again before it is given anything.
+      if (!end.ok && end.code === "self_check_failed" && proof !== null) PROVEN.delete(proof);
+      return end;
     } finally {
       // The whole tree, CHECKED (review #13): a tree not seen gone ends the run `kill_failed` (start's `done`) — and is not waited on.
       const gone = await kill(child);
+      if (!gone) k.tree.gone = false;
+      else await exited(child);
+    }
+  }
+
+  /**
+   * THE PROBE (THE PROOF, above): the launch `args` with our own system text in place of the run's, in `env` and the run's folder, given our
+   * own line and nothing more; its init read and checked as a launch's is (`initHolds`, `payerHolds`); then its whole tree killed at once,
+   * whatever it was doing, and CHECKED (a tree not seen gone: `k.tree.gone`). Null: the combination holds. Otherwise the run's end — the
+   * check failed (a failing init, none before the stream ended or the reply time, an answer before it), the product missing, or the run
+   * cancelled meanwhile — at no cost: nothing of the run was given to any process.
+   */
+  private async probe(args: readonly string[], env: Record<string, string>, launch: Launch, r: LaunchWith, k: RunCtl): Promise<Driven | null> {
+    const refused = (code: FailCode): Driven => ({ ok: false, code, costUsd: 0 });
+    if (k.killed() !== null) return refused("cancelled");
+    const file = join(r.dirs.ctl, "probe.txt");
+    writeFileSync(file, PROBE_SYSTEM, { mode: 0o600 });
+    let child: ChildProcess;
+    try {
+      child = spawn(this.o.binary.command, [...this.o.binary.args, ...args.map((a) => (a === r.systemPromptFile ? file : a))], {
+        cwd: r.dirs.cwd,
+        env,
+        stdio: ["pipe", "pipe", "ignore"],
+        detached: DETACH,
+        windowsHide: true,
+      });
+    } catch {
+      return refused("product_error");
+    }
+    k.spawned(child);
+    try {
+      return await new Promise<Driven | null>((resolve) => {
+        let settled = false;
+        const done = (v: Driven | null): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(v);
+        };
+        const timer = setTimeout(() => done(refused("self_check_failed")), Math.max(0, r.until - Date.now()));
+        k.onKill(() => done(refused("cancelled")));
+        if (k.killed() !== null) return done(refused("cancelled"));
+        child.on("error", (e: NodeJS.ErrnoException) => done(refused(e.code === "ENOENT" ? "product_missing" : "product_error")));
+        child.stdin?.on("error", () => {});
+        child.on("close", () => done(refused("self_check_failed")));
+        readEvents(
+          child,
+          (e) => {
+            if (e.type === "system" && e.subtype === "init") done(initHolds(e, r.tools) && payerHolds(e, launch) ? null : refused("self_check_failed"));
+            else if (e.type === "result" || e.type === "assistant") done(refused("self_check_failed"));
+          },
+          () => done(refused("self_check_failed")),
+          () => !settled,
+        );
+        child.stdin?.end(PROBE_LINE, "utf8");
+      });
+    } finally {
+      const gone = await (this.o.killTree ?? killTree)(child);
       if (!gone) k.tree.gone = false;
       else await exited(child);
     }
@@ -383,30 +498,7 @@ export class ClaudeProduct implements Product {
         end(initSeen ? { ok: false, code: "product_error" } : unsent("self_check_failed"));
       });
 
-      let buf = "";
-      child.stdout?.setEncoding("utf8");
-      child.stdout?.on("data", (chunk: string) => {
-        if (ended) return;
-        buf += chunk;
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line !== "") event(line);
-          if (ended) return;
-        }
-        // One event longer than a frame could never be sent on: not a stream this connector reads.
-        if (buf.length > MAX_FRAME) end({ ok: false, code: "product_error" });
-      });
-
-      const event = (line: string): void => {
-        let e: Record<string, unknown>;
-        try {
-          e = JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          return;
-        }
-        if (typeof e !== "object" || e === null) return;
+      const event = (e: Record<string, unknown>): void => {
         if (!initSeen) {
           if (e.type === "system" && e.subtype === "init") {
             if (!initHolds(e, tools) || !payerHolds(e, launch)) return end(unsent("self_check_failed"));
@@ -441,11 +533,41 @@ export class ClaudeProduct implements Product {
           end(answer);
         }
       };
-      // THE MESSAGE, AT ONCE (EXT-INITWAIT), once every handler above is attached: on stdin, then closed. Whatever order the build shows
-      // its init in, nothing it produces is used before a passing init (above).
+      readEvents(child, event, () => end({ ok: false, code: "product_error" }), () => !ended);
+      // THE MESSAGE, AT ONCE (EXT-INITWAIT) — this combination was proven (`launchOnce`) — once every handler above is attached: on stdin,
+      // then closed. Whatever order the build shows its init in, nothing it produces is used before a passing init (above).
       write();
     });
   }
+}
+
+/**
+ * `child`'s stream-json events, one a line, each an object handed to `onEvent` while `open()` says so; a line longer than a frame (it could
+ * never be sent on) is no stream this connector reads: `tooLong`.
+ */
+function readEvents(child: ChildProcess, onEvent: (e: Record<string, unknown>) => void, tooLong: () => void, open: () => boolean): void {
+  let buf = "";
+  child.stdout?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    if (!open()) return;
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line !== "") {
+        let e: unknown;
+        try {
+          e = JSON.parse(line);
+        } catch {
+          e = null;
+        }
+        if (typeof e === "object" && e !== null) onEvent(e as Record<string, unknown>);
+      }
+      if (!open()) return;
+    }
+    if (buf.length > MAX_FRAME) tooLong();
+  });
 }
 
 const exited = (c: ChildProcess): Promise<void> =>

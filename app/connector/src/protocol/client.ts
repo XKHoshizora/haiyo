@@ -415,7 +415,12 @@ export class ConnectorClient {
       ? { type: "run.result", ...ref, text: end.text, truncated: end.truncated, ...(end.seen !== undefined ? { seen: end.seen } : {}), ...cost }
       : { type: "run.failed", ...ref, code: end.code, ...cost };
     // (K7: which payer an answer's launch used — the window remembers a typed key once a launch on it was accepted. Never a key: a word.)
-    this.emit({ type: end.ok ? "answered" : "run_failed", offerId, ...(end.ok ? (end.seen !== undefined ? { seen: end.seen } : {}) : { code: end.code }) });
+    // (A failure said to have cost nothing never reached the product with the run's words: `unsent`, which the window's words follow.)
+    this.emit({
+      type: end.ok ? "answered" : "run_failed",
+      offerId,
+      ...(end.ok ? (end.seen !== undefined ? { seen: end.seen } : {}) : { code: end.code, ...(end.costUsd === 0 ? { unsent: true } : {}) }),
+    });
     const kept = { frame, sentOn: null as WsSocket | null };
     this.results.set(offerId, kept);
     if (this.socket && this.ready) this.sendResult(offerId, kept);

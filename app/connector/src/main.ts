@@ -363,11 +363,14 @@ export const ON_LINE = {
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
   tooOld: "这个 haiyo-connect 版本太旧了。请在 Haiyo 上打开你的 Agent，在「连接」里重新下载 haiyo-connect，换掉原来的文件，再运行这一行。",
   /**
-   * (Review B7) The message is written at once (EXT-INITWAIT), before the check reads the product's `init`: when the check then fails, the
-   * message HAD been handed over — what it produced is not used, and the product is stopped at once.
+   * (Review B7, BLOCK 1) What is true of the message when the check fails: found before anything of the run was given (`given` false: the
+   * probe a product makes first — the run said to have cost nothing), the product never had it; found at a launch of a proven combination
+   * (`given`), the message HAD been handed over — what it produced is not used, and the product is stopped at once.
    */
-  selfCheck: (product: string) =>
-    `${product} 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 ${product}；${product} 输出的内容一概没有采用，进程已经停止。请确认 ${product} 是正常安装的版本。`,
+  selfCheck: (product: string, given: boolean) =>
+    given
+      ? `${product} 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 ${product}；${product} 输出的内容一概没有采用，进程已经停止。请确认 ${product} 是正常安装的版本。`
+      : `${product} 的启动检查没有通过，这次没有回复。这条消息没有交给 ${product}。请确认 ${product} 是正常安装的版本。`,
   /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key; review B6: only when it really was). */
   keyRefused: (v: Vendor) =>
     `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。`,
@@ -598,7 +601,7 @@ export function connectForReal(
                 away = true;
                 if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
               } else if (e.type === "run_failed" && e.code === "self_check_failed") {
-                print(ON_LINE.selfCheck(own.record.name));
+                print(ON_LINE.selfCheck(own.record.name, e.unsent !== true));
               } else if (e.type === "answered") {
                 for (const s of [...said]) if (s.startsWith(`${own.record.id} `)) said.delete(s);
               } else if (e.type === "run_failed" && e.code === "not_logged_in") {
