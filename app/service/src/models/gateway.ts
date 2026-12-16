@@ -1238,7 +1238,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           }
           if (event.type === "text") answered ||= hasVisibleText(event.delta);
           else if (event.type === "tool_call") answered ||= event.call.input !== null; // a call cut short is no answer
-          else thought = true;
+          // (A call being written is neither an answer nor thought: only what the status shows meanwhile.)
+          else if (event.type === "reasoning") thought = true;
           yield event;
         }
         return;

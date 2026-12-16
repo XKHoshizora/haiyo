@@ -92,26 +92,6 @@ export function displayWidth(text: string): number {
   return most;
 }
 
-/** Excel's sheet-name rules applied to `wanted`, unique among `taken` (compared without case). */
-export function sheetName(wanted: string, index: number, taken: Set<string>): string {
-  let name = wanted.replace(/[\\/?*[\]:]/g, "_").replace(/[\t\n]/g, " ").trim().replace(/^'+|'+$/g, "").trim();
-  if (name === "") name = `Sheet${index + 1}`;
-  if (name.toUpperCase() === "HISTORY") name = `${name}_`;
-  const fit = (s: string, max: number): string => {
-    // At most `max` UTF-16 units (Excel counts them), never splitting a pair.
-    let out = "";
-    for (const ch of s) {
-      if (out.length + ch.length > max) break;
-      out += ch;
-    }
-    return out.replace(/'+$/, "");
-  };
-  let candidate = fit(name, 31);
-  for (let n = 2; taken.has(candidate.toUpperCase()); n++) candidate = `${fit(name, 31 - ` (${n})`.length)} (${n})`;
-  taken.add(candidate.toUpperCase());
-  return candidate;
-}
-
 /**
  * The format a column's numbers show in: by its type and whether every value of it is whole (or how many decimals a percent needs).
  * `values` as the file holds them (a percent as a fraction of one).
@@ -148,7 +128,6 @@ export function workbookOf(checked: Checked): Workbook {
     for (const row of s.rows) for (const v of row) if (typeof v === "string") texts.push(v);
   }
   const language = languageOf(texts);
-  const taken = new Set<string>();
   const sheets = table.sheets.map((sheet, s): WSheet => {
     const values = calculated[s]!;
     const formats = sheet.columns.map((col, c) => {
@@ -211,16 +190,15 @@ export function workbookOf(checked: Checked): Workbook {
     const widthOf = (c: number): number => {
       const col = sheet.columns[c]!;
       let most = displayWidth(col.title) + 3; // the filter's button beside the title
-      for (const [r, row] of sheet.rows.entries()) {
-        const v = col.calc !== undefined ? (values[r]![c] ?? null) : row[c] ?? null;
-        most = Math.max(most, displayWidth(shownValue(col.type, v, col.calc !== undefined)) + 2);
-      }
-      const t = totals[s]![c];
-      if (t !== undefined) most = Math.max(most, displayWidth(shownValue(col.type, t, true)) + 3);
+      // (The stored rows hold every calc cell's value as it shows, and the totals likewise.)
+      for (const row of sheet.rows) most = Math.max(most, displayWidth(shownValue(col.type, row[c] ?? null)) + 2);
+      const t = sheet.totals?.[col.title];
+      if (t !== undefined) most = Math.max(most, displayWidth(shownValue(col.type, t)) + 3);
       return Math.min(60, Math.max(6, most));
     };
     return {
-      name: sheetName(sheet.name, s, taken),
+      // (Excel's rules and unique: table.ts `sheetName` named it so when it was checked.)
+      name: sheet.name,
       columns: sheet.columns.map((col, c) => ({ width: widthOf(c), format: formats[c]!, font: fontOf(col.type) })),
       header: sheet.columns.map((c) => c.title),
       rows,
@@ -318,8 +296,11 @@ class Strings {
   }
 }
 
-/** A number as a cell's `<v>` holds it: 15 significant digits, the exponent Excel reads. */
-const numberText = (n: number): string => String(tidy(n)).replace("e+", "E+").replace("e-", "E-");
+/** A number as a cell's `<v>` holds it: 15 significant digits, the exponent Excel reads. Never anything but a finite number. */
+const numberText = (n: number): string => {
+  if (!Number.isFinite(n)) throw new Error("a number that is not finite");
+  return String(tidy(n)).replace("e+", "E+").replace("e-", "E-");
+};
 
 function sheetXml(sheet: WSheet, index: number, styles: Styles, strings: Strings): { xml: string; links: string[] } {
   const width = sheet.header.length;
@@ -485,9 +466,13 @@ export function expectedText(book: Workbook): string {
   const shown = (c: WCell | null): string => {
     if (c === null) return "";
     if (c.s !== undefined) return oneLine(xmlSafe(escapeUnderscores(c.s)));
+    // A day as our reader reads it (attachments/reading/xlsx.ts `isoDate`): a whole serial its date, a fraction its date and time.
     if (c.format === "date") {
-      const at = new Date(Date.UTC(1899, 11, 30) + (c.n! < 61 ? c.n! + 1 : c.n!) * 86_400_000).toISOString();
-      return at.slice(0, 10);
+      // (The serial as the cell holds it: 15 digits.)
+      const serial = Number(numberText(c.n!));
+      const days = serial < 61 ? serial + 1 : serial;
+      const at = new Date(Date.UTC(1899, 11, 30) + Math.round((days * 86_400_000) / 1000) * 1000).toISOString();
+      return Number.isInteger(serial) ? at.slice(0, 10) : `${at.slice(0, 10)}T${at.slice(11, 19)}`;
     }
     return numberText(c.n!);
   };

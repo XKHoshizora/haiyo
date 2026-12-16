@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
-import { parseMarkdown, plainOf, type MadeDocument } from "../attachments/making/document.ts";
+import type { MadeDocument } from "../attachments/making/document.ts";
 import type { Made } from "../attachments/making/store.ts";
 import { modelView, type Table } from "../attachments/making/table.ts";
 import { cutToWeight, weight } from "../metering/tokens.ts";
@@ -565,8 +565,8 @@ export function tableFact(table: Table): { sheets: unknown } | { outline: unknow
  */
 export function documentFact(made: MadeDocument): { content: string } | { outline: unknown; note: string } {
   if (made.pictures.length === 0 && weight(JSON.stringify(made.content)) <= TABLE_FACT_MAX_WEIGHT) return { content: made.content };
-  const blocks = parseMarkdown(made.content);
-  const headings = blocks.flatMap((b) => (b.k === "heading" ? [keptText(plainOf(b.runs), null, 30)] : [])).slice(0, 20);
+  // (Its headings were worked out when it was made, in the making worker: nothing of it is parsed here.)
+  const headings = (made.headings ?? []).slice(0, 20).map((h) => keptText(h, null, 30));
   return { outline: { headings, characters: made.content.length, pictures: made.pictures.length }, note: "文档的内容在文件里，要改先用 read_file 读它" };
 }
 

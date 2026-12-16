@@ -7962,23 +7962,36 @@ migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/sen
 `SITE_MODEL_OFFICE` is `on` (`officeAllowed`) — is offered `send_file` with two more keys (`sendFileOfficeSpec`): a `.xlsx` is written
 as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` — and rows; `calc` with `[column titles]`,
 numbers and `+ - * / ( )`; `total` `sum`, `average`, `min`, `max` or `count`), never as content, and `from` names the earlier table it
-replaces. Everything is checked before anything is stored (`checkTable`): the shape, each cell of its type (numbers as people write
-them: `12,300`, `¥12,300`, full-width digits; at most 15 significant digits; dates; http(s) links; at most 32 767 characters a cell),
-formulas that point nowhere (an unknown title, a text column, a loop, division by zero), a total row the model typed itself (equal to
-the rows: quietly a real total; else both numbers said), an empty table. Each problem is one plain fact the model can fix in the same
-reply (at most ten, then how many more); nothing is stored and nothing charged beyond the reply's tokens. The numbers are ours: a calc
-or total cell is a real formula WITH the value we calculated beside it, so a phone's preview shows the right number; text is a shared
-string in a column formatted as Text, so no text ever becomes a formula. A source cell's file numbers become the files' names; a number
-in a row citing a file read in this reply that is not in what it read is counted (`source_misses`), never refused, until the bench has
-measured that judgement. The workbook is written by our own code (no package: ECMA-376's parts in their schema's order, the 1900 date
-system, number formats by type, widths counting East Asian characters twice, the language's Office font, Excel's sheet-name rules) in a
-worker thread of its own (`run.ts`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four
-waiting, a fifth answered busy), which reads the file back with our own reader and refuses one that reads differently. Beside the file
-the structure and the first five rows of six columns are kept (`attachments.made`, `preview`): the wire's `files[].preview` (one more
-query, only when a reply carries a file it wrote), `read_file` on the file (the structure, calc cells and totals filled in, with
-`MADE_NOTE`), and a later reply's record of the reply that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800,
-else its outline). A change is a new structure with `from`: a new file beside the earlier one (the same name gets the next number), and
-the answer says what changed, counted by us (`changesSince`), so that a row dropped without being asked is the model's to see. While the
+replaces. The model's input goes, as it came (the run's mark taken out of its strings), to a worker thread of its own (`run.ts`
+`makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth answered busy):
+EVERYTHING it wrote is read, checked, calculated, laid out and written there (`worker.ts`), never on the service's thread; the worker asks
+the service one question (`MakeQuestion`: the place's guard, the names of the files a table cites and what this reply read of them).
+Everything is checked before anything is stored (`checkTable`): the shape, each cell of its type (numbers as people write them:
+`12,300`, `¥12,300`, full-width digits; a value whose marks could be read two ways — `12,50`, `1.234,56` — is refused with its readings
+named, never read one way; at most 15 significant digits, and an id written as a JSON number too long to hold exactly is refused rather
+than stored rounded; dates; http(s) links; at most 32 767 characters a cell; nothing invisible before a cell's first character),
+formulas that point nowhere (an unknown title, a text column, a loop, division by zero), every calculated result finite and below 10^15
+(beyond it 15 digits no longer hold it: refused, never rounded), a total row the model typed itself (by its label in any text column; it
+must be the last row; equal to the rows above: quietly a real total — a percentage column never summed, given their average instead, said;
+else both numbers said), an empty table, and sheets given unique names (Excel's rules) before anything compares them. Each problem is one
+plain fact the model can fix in the same reply (at most ten, then how many more); nothing is stored and nothing charged beyond the
+reply's tokens. The numbers are ours: a calc or total cell is a real formula WITH the value we calculated beside it, so a phone's preview
+shows the right number; text is a shared string in a column formatted as Text, so no text ever becomes a formula. Outside the Agent's own
+conversation the place's guard (`guardHit`, the owner's and the Agent's vault notes) reads the whole table, every place as it is written
+and as it shows (`guardForms`: a number as `884212` and `884,212`, calculated ones and totals too); where it finds something, each place
+alone: a cell or total that holds it is left out of the file with what was calculated from it (`withhold`) and the answer says which
+(`left_out`); a title, a sheet's name, the file's name, or something no one place holds by itself keeps the whole file from being sent.
+A source cell's file numbers become the files' names; a number in a row citing a file read in this reply that is not in what it read is
+counted (`source_misses`), never refused, until the bench has measured that judgement. The workbook is written by our own code (no
+package: ECMA-376's parts in their schema's order, the 1900 date system, number formats by type, widths counting East Asian characters
+twice, the language's Office font) and read back with our own reader; one that reads differently is refused. Beside the file the
+structure as it was made — calc cells and totals in it, what the guard saw — and the first five rows of six columns are kept
+(`attachments.made`, `preview`): the wire's `files[].preview` (one more query, only when a reply carries a file it wrote, each file only as
+the message that carries it), `read_file` on the file (that structure, with `MADE_NOTE`, by pages from `from` like any file), and a later
+reply's record of the reply that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). A change
+is a new structure with `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed,
+counted by us per sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the
+model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,
 never a word of it: `office_checked` with `kind`, `outcome` `made` or `refused`, the checks that failed and the model's kind (site or
 provider).

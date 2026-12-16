@@ -46,7 +46,7 @@ const uuids = (ids: readonly string[]): string[] => ids.filter((id) => /^[0-9a-f
 
 /** Whether `v` is a document `nameMade` writes. */
 export function isMadeDocument(v: unknown): v is MadeDocument {
-  return isRecord(v) && (v.kind === "docx" || v.kind === "pdf") && typeof v.content === "string" && strings(v.pictures);
+  return isRecord(v) && (v.kind === "docx" || v.kind === "pdf") && typeof v.content === "string" && strings(v.pictures) && (v.headings === undefined || strings(v.headings));
 }
 /** Whether `v` is anything `nameMade` writes. */
 export const isMade = (v: unknown): v is Made => isTable(v) || isMadeDocument(v);
@@ -86,11 +86,15 @@ export async function madeFiles(q: Queryable, ids: readonly string[]): Promise<M
 }
 
 /** The previews of those of `ids` that have one, by id (lower case). One statement. */
-export async function previewsOf(q: Queryable, ids: readonly string[]): Promise<Map<string, Preview | DocumentPreview>> {
+export async function previewsOf(q: Queryable, files: ReadonlyArray<{ id: string; messageId: string }>): Promise<Map<string, Preview | DocumentPreview>> {
   const out = new Map<string, Preview | DocumentPreview>();
-  const wanted = uuids(ids);
+  // Each file only as the message that carries it: a body naming another message's file is shown no preview of it.
+  const wanted = files.filter((f) => uuids([f.id, f.messageId]).length === 2);
   if (wanted.length === 0) return out;
-  const { rows } = await q.query<{ id: string; preview: unknown }>("select id, preview from attachments where id = any($1::uuid[]) and preview is not null", [wanted]);
-  for (const r of rows) if (isPreview(r.preview)) out.set(r.id.toLowerCase(), r.preview);
+  const { rows } = await q.query<{ id: string; message_id: string; preview: unknown }>(
+    "select a.id, a.message_id, a.preview from attachments a join unnest($1::uuid[], $2::uuid[]) as w(id, message_id) on a.id = w.id and a.message_id = w.message_id where a.preview is not null",
+    [wanted.map((f) => f.id), wanted.map((f) => f.messageId)],
+  );
+  for (const r of rows) if (isPreview(r.preview)) out.set(`${r.message_id.toLowerCase()}/${r.id.toLowerCase()}`, r.preview);
   return out;
 }

@@ -933,6 +933,13 @@ describe("thinking_exhausted", () => {
     expect(error).toMatchObject({ code: "thinking_exhausted", usage: CANNED_REASONING_USAGE });
   });
 
+  it("a round cut off at its limit WITHOUT thinking whose call was only being written is a truncated finish, never thinking_exhausted: a call being written is no thought", async () => {
+    stub.answer(sending(cannedStream("anthropic", "tool", { toolArgs: ['{"query":', '"川'] }).replace('"stop_reason":"tool_use"', '"stop_reason":"max_tokens"')));
+    const events = await collect(gateway.stream(call("anthropic", { tools: TOOLS })));
+    expect(events.some((e) => e.type === "tool_input")).toBe(true);
+    expect(finishOf(events)).toMatchObject({ truncated: true });
+  });
+
   it("a round cut off at its limit after thinking that made a tool call is a truncated finish naming the call, not thinking_exhausted", async () => {
     stub.answer((_req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });

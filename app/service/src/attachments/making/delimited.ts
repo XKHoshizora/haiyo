@@ -10,15 +10,25 @@
 
 const TRIGGER = /^[=+\-@\t\r\n＝＋－＠]/;
 const PLAIN_NUMBER = /^[+-]?(\d+([.,]\d+)*|\.\d+)([eE][+-]?\d+)?%?$/;
+/** What shows nothing before a cell's first character — a byte-order mark, zero-width and direction marks — and spaces, which a program may trim. */
+const HIDDEN_START = /^[\p{Cf}\p{Zs} ]+/u;
 
-/** Whether a cell's text would be read as a formula. */
-export const formulaLike = (cell: string): boolean => TRIGGER.test(cell) && !PLAIN_NUMBER.test(cell) && cell !== "-" && cell !== "－";
+/** Whether a cell's text would be read as a formula: once what shows nothing before it is set aside, as a program reading it may. */
+export const formulaLike = (raw: string): boolean => {
+  const cell = raw.replace(HIDDEN_START, "");
+  return TRIGGER.test(cell) && !PLAIN_NUMBER.test(cell) && cell !== "-" && cell !== "－";
+};
 
 /** `text` with every cell that `formulaLike` holds for starting with `'`; and how many there were. */
 export function protectDelimited(text: string, delimiter: "," | "\t"): { text: string; protectedCells: number } {
   let out = "";
   let count = 0;
   let i = 0;
+  // A byte-order mark says how the file is encoded (Excel reads a CSV as UTF-8 by it): kept, and the first cell read after it.
+  if (text.startsWith("\uFEFF")) {
+    out = "\uFEFF";
+    i = 1;
+  }
   const n = text.length;
   const endOfField = (from: number): number => {
     let j = from;

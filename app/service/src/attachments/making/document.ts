@@ -12,6 +12,8 @@ import { cellText, fileNumbersIn, languageOf, type Problem } from "./table.ts";
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const PDF_MIME = "application/pdf";
+/** Characters neither of a PDF's fonts can draw (at most 20, each at most two code points), said as one fact. */
+export const glyphsMissing = (chars: readonly string[]): string => `PDF 里显示不出这些字：${chars.slice(0, 20).map((c) => Array.from(c).slice(0, 2).join("")).join(" ")}。去掉或换成文字再发。`;
 export type DocumentKind = "docx" | "pdf";
 
 /** A piece of text as it shows: bold, italic, or a link (http or https only). */
@@ -44,6 +46,8 @@ export interface MadeDocument {
   kind: DocumentKind;
   content: string;
   pictures: string[];
+  /** Its headings (plain, in order), worked out when it was made: what a later reply's record shows of a long one. */
+  headings?: string[];
 }
 
 // --- inline -------------------------------------------------------------------------------------------------------------------

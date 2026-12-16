@@ -5,6 +5,7 @@ import {
   checkDocument,
   documentChanges,
   documentPreview,
+  glyphsMissing,
   inline,
   parseMarkdown,
   pictureRefs,
@@ -13,6 +14,7 @@ import {
   type Doc,
 } from "../src/attachments/making/document.ts";
 import { makeFile } from "../src/attachments/making/run.ts";
+import type { MakeQuestion, MakeReply } from "../src/attachments/making/worker.ts";
 import { Emitter } from "../src/attachments/reading/scan.ts";
 import { readDocx } from "../src/attachments/reading/docx.ts";
 import { readZip } from "../src/attachments/reading/zip.ts";
@@ -29,7 +31,9 @@ const doc = (markdown: string, stem = "文档"): Doc => {
   if (!out.ok) throw new Error(JSON.stringify(out.problems));
   return out.doc;
 };
-const make = (kind: "docx" | "pdf", d: Doc) => makeFile({ kind, doc: d, pictures: [], maxBytes: 50_000_000 }, new AbortController().signal);
+/** The service's side of the worker's one question, as in its own conversation: the words may be sent, no picture. */
+const answer = async (q: MakeQuestion): Promise<MakeReply> => (q.kind === "document" ? { kind: "document", pictures: [] } : { kind: "table", withheld: [], names: {}, read: {} });
+const make = (kind: "docx" | "pdf", markdown: string, stem = "文档") => makeFile({ kind, content: markdown, stem, earlier: null, maxBytes: 50_000_000 }, new AbortController().signal, answer);
 
 const REPORT = [
   "# 出張報告書",
@@ -124,8 +128,7 @@ describe("what is kept and shown again", () => {
 
 describe("made in the worker", () => {
   it("Word: a package with nothing reaching outside it — no external relationship, field or template — read back by our own reader as its text", async () => {
-    const d = doc(REPORT.replace("![工場の写真](〔f3〕)", ""));
-    const made = await make("docx", d);
+    const made = await make("docx", REPORT.replace("![工場の写真](〔f3〕)", ""));
     if (!made.ok) throw new Error(JSON.stringify(made));
     const { parts, document } = checkDocx(made.bytes);
     expect(parts.has("word/document.xml") && parts.has("word/numbering.xml")).toBe(true);
@@ -143,14 +146,14 @@ describe("made in the worker", () => {
   });
 
   it("Chinese Word files say so in every run", async () => {
-    const made = await make("docx", doc("# 会议纪要\n\n今天定了三件事。"));
+    const made = await make("docx", ("# 会议纪要\n\n今天定了三件事。"));
     if (!made.ok) throw new Error("not made");
     const xml = checkDocx(made.bytes).parts.get("word/document.xml")!.toString("utf8");
     expect([xml.includes('w:eastAsia="等线"'), xml.includes('w:eastAsia="zh-CN"')]).toEqual([true, true]);
   });
 
   it("PDF: its pages counted, its fonts embedded as subsets of only the glyphs used, Japanese in the JP font and a character it lacks in the SC one", async () => {
-    const made = await make("pdf", doc(`${REPORT.replace("![工場の写真](〔f3〕)", "")}\n\n这是简体中文的「这」。`));
+    const made = await make("pdf", (`${REPORT.replace("![工場の写真](〔f3〕)", "")}\n\n这是简体中文的「这」。`));
     if (!made.ok) throw new Error(JSON.stringify(made));
     expect(made.pages).toBe(1);
     const text = made.bytes.toString("latin1");
@@ -166,14 +169,14 @@ describe("made in the worker", () => {
   });
 
   it("PDF: a character neither font can draw is never an empty box — the file is not made, and the characters are said", async () => {
-    expect(await make("pdf", doc("# 旅行\n\n玩得很开心😀，下次再去🎉。"))).toEqual({ ok: false, why: "glyphs", missing: ["😀", "🎉"] });
+    expect(await make("pdf", "# 旅行\n\n玩得很开心😀，下次再去🎉。")).toEqual({ ok: false, why: "problems", problems: [{ check: "glyphs", text: glyphsMissing(["😀", "🎉"]) }] });
   });
 
   it("a long Japanese PDF runs onto its pages within the worker's heap and time", async () => {
     const paragraph = "本日の会議では、来期の計画について議論しました。売上目標、人員配置、新製品の発売時期について、各部署から意見が出され、全体として合意に至りました。";
     const markdown = Array.from({ length: 10 }, (_, i) => `## 第${i + 1}章\n\n${Array.from({ length: 14 }, () => paragraph).join("\n\n")}`).join("\n\n");
     const started = Date.now();
-    const made = await make("pdf", doc(`# 議事録\n\n${markdown}`));
+    const made = await make("pdf", (`# 議事録\n\n${markdown}`));
     if (!made.ok) throw new Error(JSON.stringify(made));
     expect(made.pages).toBeGreaterThanOrEqual(10);
     expect(Date.now() - started).toBeLessThan(15_000);
@@ -201,6 +204,11 @@ describe("the fonts and the two packages, only where a file is made", () => {
     expect(lines.filter((l) => !l.startsWith("import type "))).toEqual([]);
     expect(making(importers(/import\("\.\/(docx|pdf)\.ts"\)/))).toEqual(["attachments/making/worker.ts"]);
     expect(importers(/assets.*fonts|NotoSans/)).toEqual(["attachments/making/pdf.ts"]);
+    // (9) Everything the model wrote is read, checked, calculated and laid out in the making worker: the service's own code calls none of
+    // it (it hands the input over as it came, attachments/making/run.ts `makeFile`).
+    const outside = files.filter((f) => !f.includes(`${join("attachments", "making")}`));
+    const used = /\b(checkTable|workbookOf|writeXlsx|checkDocument|parseMarkdown|changesSince|documentChanges|previewOf|documentPreview|withhold|sourceMisses)\(/;
+    expect(outside.filter((f) => used.test(readFileSync(f, "utf8"))).map((f) => f.slice(src.length + 1))).toEqual([]);
     // (The helper that reads the XML of what is made is the tests', not the service's.)
     expect(parseXml('<?xml version="1.0" encoding="UTF-8"?><a/>', "t", "any").name).toBe("a");
   });

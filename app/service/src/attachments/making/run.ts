@@ -2,7 +2,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { BLOB_READ_TIMEOUT_MS } from "../../agents/context.ts";
-import type { MakeAnswer, MakeJob } from "./worker.ts";
+import type { Problem } from "./table.ts";
+import type { MadeFile, MakeAnswer, MakeJob, MakeQuestion, MakeReply } from "./worker.ts";
 
 /**
  * Making a file, from the service's side (design 2026-12-16 §3): one fresh worker thread per file (worker.ts), its V8 heap held to
@@ -17,9 +18,10 @@ export const MAKE_DEADLINE_MS = BLOB_READ_TIMEOUT_MS;
 export const MAKING_WAITING_MAX = 4;
 
 export type MakeOutcome =
-  | { ok: true; bytes: Buffer; pages?: number }
-  | { ok: false; why: "busy" | "too_big" | "unreadable" | "failed" | "timeout"; size?: number }
-  | { ok: false; why: "glyphs"; missing: string[] };
+  | ({ ok: true; bytes: Buffer } & Omit<MadeFile, "bytes">)
+  | { ok: false; why: "problems"; problems: Problem[] }
+  | { ok: false; why: "vault" | "busy" | "unreadable" | "failed" | "timeout" }
+  | { ok: false; why: "too_big"; size: number };
 
 /** The worker's entry beside this module: `worker.js` in the build, `worker.ts` when the service runs from its sources. */
 export function workerScript(): string {
@@ -58,8 +60,12 @@ function turn(signal: AbortSignal): Promise<(() => void) | null> {
   });
 }
 
-/** Makes one file in a worker of its own. Rejects only when `signal` aborts (with its reason); every other end is an outcome. */
-export async function makeFile(job: MakeJob, signal: AbortSignal, deadlineMs = MAKE_DEADLINE_MS): Promise<MakeOutcome> {
+/**
+ * Makes one file in a worker of its own, answering the worker's one question with `ask` (the place's guard, the cited files' names, a
+ * document's pictures: what only the service can say). Rejects only when `signal` aborts (with its reason) or `ask` fails (the service's
+ * own trouble, with its error); every other end is an outcome. The deadline counts from the worker's start, `ask` included.
+ */
+export async function makeFile(job: MakeJob, signal: AbortSignal, ask: (q: MakeQuestion) => Promise<MakeReply>, deadlineMs = MAKE_DEADLINE_MS): Promise<MakeOutcome> {
   const release = await turn(signal);
   if (release === null) return { ok: false, why: "busy" };
   try {
@@ -78,14 +84,18 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, deadlineMs = M
       const timer = setTimeout(() => end(() => resolve({ ok: false, why: "timeout" })), deadlineMs);
       const onAbort = () => end(() => reject(signal.reason));
       signal.addEventListener("abort", onAbort, { once: true });
-      worker.on("message", (answer: MakeAnswer) => {
-        if (answer && answer.ok === true && answer.bytes instanceof Uint8Array) {
-          const pages = Number.isSafeInteger(answer.pages) && answer.pages! > 0 ? { pages: answer.pages! } : {};
-          end(() => resolve({ ok: true, bytes: Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength), ...pages }));
-        } else if (answer && answer.ok === false && (answer.why === "too_big" || answer.why === "unreadable")) end(() => resolve({ ok: false, why: answer.why, ...(Number.isSafeInteger(answer.size) ? { size: answer.size } : {}) }));
-        else if (answer && answer.ok === false && answer.why === "glyphs" && Array.isArray(answer.missing) && answer.missing.every((c) => typeof c === "string")) {
-          end(() => resolve({ ok: false, why: "glyphs", missing: answer.missing.slice(0, 20).map((c) => Array.from(c).slice(0, 2).join("")) }));
-        } else end(() => resolve({ ok: false, why: "failed" }));
+      worker.on("message", (message: { step?: unknown; question?: MakeQuestion; answer?: MakeAnswer }) => {
+        if (message?.step === "ask" && message.question !== undefined) {
+          ask(message.question).then(
+            (reply) => {
+              if (!settled) worker.postMessage(reply);
+            },
+            (err: unknown) => end(() => reject(err)),
+          );
+          return;
+        }
+        const answer = message?.step === "done" ? message.answer : undefined;
+        end(() => resolve(outcomeOf(answer)));
       });
       // (Its own words — a stack, a message — go nowhere: they could quote what the file holds.)
       worker.on("error", () => end(() => resolve({ ok: false, why: "failed" })));
@@ -94,4 +104,18 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, deadlineMs = M
   } finally {
     release();
   }
+}
+
+/** The worker's answer, held to its shape: nothing it says is trusted beyond that. */
+function outcomeOf(answer: MakeAnswer | undefined): MakeOutcome {
+  if (!answer || typeof answer !== "object") return { ok: false, why: "failed" };
+  if (answer.ok === true) {
+    if (!(answer.bytes instanceof Uint8Array) || typeof answer.made !== "object" || typeof answer.preview !== "object") return { ok: false, why: "failed" };
+    const { bytes, ...rest } = answer;
+    return { ...rest, ok: true, bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), ...(Number.isSafeInteger(answer.pages) && answer.pages! > 0 ? { pages: answer.pages! } : {}) };
+  }
+  if (answer.why === "problems" && Array.isArray(answer.problems) && answer.problems.every((p) => typeof p?.text === "string" && typeof p?.check === "string")) return { ok: false, why: "problems", problems: answer.problems };
+  if (answer.why === "too_big") return { ok: false, why: "too_big", size: Number.isSafeInteger(answer.size) ? answer.size! : 0 };
+  if (answer.why === "vault" || answer.why === "unreadable") return { ok: false, why: answer.why };
+  return { ok: false, why: "failed" };
 }

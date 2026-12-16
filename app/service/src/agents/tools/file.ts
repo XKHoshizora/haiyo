@@ -182,14 +182,15 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // structure; a document's Markdown, each picture by its number in this run (one it can see now) or said to be gone.
   const made = !found.inline && MADE_MIMES.has(found.mime) ? await madeOf(deps.db, attachmentId) : null;
   if (made !== null) {
-    if (made.kind === "xlsx") return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))), false, MADE_NOTE);
+    // (`paged` is given the characters from `from` on, as for every other file: a later page never repeats an earlier one.)
+    if (made.kind === "xlsx") return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))).slice(from), false, MADE_NOTE);
     const numbers = new Map<string, string>();
     for (const id of new Set(made.pictures)) {
       const seen = await visibleFile(deps, scope, id);
       const token = seen === null ? null : scope.refs.file(id, { conversationId: scope.conversationId, seq: 0 });
       if (token !== null) numbers.set(id, fileNumber(token));
     }
-    return paged(deps, scope, { attachmentId, found, from }, Array.from(shownContent(made, (id) => numbers.get(id) ?? null)), false, MADE_DOCUMENT_NOTE);
+    return paged(deps, scope, { attachmentId, found, from }, Array.from(shownContent(made, (id) => numbers.get(id) ?? null)).slice(from), false, MADE_DOCUMENT_NOTE);
   }
   if (found.inline || found.mime === "application/pdf") return { output: { error: CANNOT_READ } };
 

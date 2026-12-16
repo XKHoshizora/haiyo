@@ -1,29 +1,12 @@
 import { newBlobKey, type BlobStore } from "../../attachments/blob.ts";
 import { protectDelimited } from "../../attachments/making/delimited.ts";
-import { checkDocument, documentChanges, documentPreview, DOCX_MIME, PDF_MIME, pictureRefs, storedContent, textsOf, type DocumentKind, type DocumentPreview, type MadeDocument } from "../../attachments/making/document.ts";
+import { DOCX_MIME, PDF_MIME } from "../../attachments/making/document.ts";
 import type { Picture } from "../../attachments/making/docx.ts";
 import { makeFile } from "../../attachments/making/run.ts";
-import { madeOf, nameMade, type Made } from "../../attachments/making/store.ts";
-import type { MakeWork } from "../../attachments/making/worker.ts";
+import { isMadeDocument, isTable, madeOf, nameMade, type Made } from "../../attachments/making/store.ts";
+import type { MakeJob, MakeQuestion, MakeReply } from "../../attachments/making/worker.ts";
 import { reencodeImage } from "../../attachments/reencode.ts";
-import {
-  changesSince,
-  checkTable,
-  COLUMN_TYPES,
-  TOTAL_KINDS,
-  citedFiles,
-  previewOf,
-  problemLines,
-  sizeSaid,
-  sourceMisses,
-  totalsSaid,
-  withFileNames,
-  XLSX_MIME,
-  type Preview,
-  type Problem,
-  type Table,
-} from "../../attachments/making/table.ts";
-import { workbookOf } from "../../attachments/making/xlsx.ts";
+import { COLUMN_TYPES, problemLines, TOTAL_KINDS, XLSX_MIME, type Problem } from "../../attachments/making/table.ts";
 import { sanitizeFileName } from "../../attachments/names.ts";
 import { discardBlob, holdBlob } from "../../attachments/pending.ts";
 import { storeGenerated } from "../../attachments/store.ts";
@@ -247,6 +230,8 @@ export const TABLE_NEEDS_SHEETS = ".xlsx 不写 content，写 sheets：每张表
 /** Checks failed: nothing stored, nothing charged; the problems follow, each a fact. */
 export const TABLE_NOT_MADE = "表格没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
 export const DOCUMENT_NOT_MADE = "文档没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
+/** A document written as `sheets`. */
+export const DOCUMENT_NEEDS_CONTENT = ".docx 和 .pdf 写 content（Markdown），不写 sheets；要表格就在 content 里写表格，或者发 .xlsx。";
 /** One is being made already, and as many wait as may: busy, said as such. */
 export const MAKING_BUSY = "现在要做的文件太多，这个文件没有做。过一会儿再试。";
 /** The built file is larger than one upload may be. */
@@ -256,7 +241,6 @@ export const fromUnknown = (ref: string): string => `from 写的 ${ref} 不是�
 /** `from` named a file somebody sent: there is no structure to compare with. */
 export const fromNotMade = (ref: string): string => `${ref} 不是你做的文件，新文件是重新做的，原来的格式没有保留。`;
 /** A row the model wrote as its own total matched the rows above it: made a real total, said so. */
-export const claimedTotal = (titles: readonly string[]): string => `你写的合计行改成了表下面算出来的合计：${titles.map((t) => `「${t}」`).join("")}。`;
 /** Cells of a .csv or .tsv that a spreadsheet would read as a formula now start with `'`. */
 export const delimitedProtected = (n: number): string => `有 ${n} 个以 = + - @ 这类符号开头的格子前面加了 '，免得被表格软件当成公式。`;
 /** A document's picture: each a fact of its own. */
@@ -265,7 +249,7 @@ export const pictureNotSeen = (ref: string): string => `${ref} 现在看不到�
 export const pictureNotPicture = (ref: string): string => `${ref} 不是图片，放不进文档。`;
 export const pictureUnreadable = (ref: string): string => `${ref} 这张图片读不出来，放不进文档。`;
 /** A PDF whose characters its fonts cannot draw (a colour emoji, a script they lack). */
-export const glyphsMissing = (chars: readonly string[]): string => `PDF 里显示不出这些字：${chars.join(" ")}。去掉或换成文字再发。`;
+export { glyphsMissing } from "../../attachments/making/document.ts";
 
 /** What a run that may send files gives its tool call (port-impl.ts `tool`): the site's limits and the run's own hands. */
 export interface SendScope {
@@ -373,30 +357,31 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     return { output: { ...(out.ref === null ? {} : { file: out.ref }), note: FILE_ATTACHED, ...(protectedCells > 0 ? { cells: delimitedProtected(protectedCells) } : {}) } };
   }
 
-  // An Excel, Word or PDF file (design 2026-12-16): checked and laid out before anything else; nothing stored while a problem stands.
+  // An Excel, Word or PDF file (design 2026-12-16). The model's input goes to a making worker as it came (the run's mark taken out of
+  // its strings): read, checked, calculated, laid out and written there, under its heap, its deadline and the reply's Stop. Here: only
+  // what the service alone knows — the file it replaces, the place's guard, the files a table cites, a document's pictures.
   const counted = (outcome: string, extra: Record<string, unknown>) =>
     deps.log.info({ metric: "office_checked", kind: office, outcome, model: send.office, ...extra }, "send_file: an Office file was checked");
-  const prepared = office === "xlsx" ? await prepareTable(deps, scope, input, clean) : await prepareDocument(deps, scope, input, clean, office, parts.stem, signal);
-  if ("problems" in prepared) {
-    counted("refused", { checks: [...new Set(prepared.problems.map((p) => p.check))], problems: prepared.problems.length });
-    return { output: { error: office === "xlsx" ? TABLE_NOT_MADE : DOCUMENT_NOT_MADE, problems: problemLines(prepared.problems) } };
-  }
-  if ("refusal" in prepared) return refused(prepared.by, prepared.refusal);
+  const notMade = (problems: readonly Problem[]): ToolOutcome => {
+    counted("refused", { checks: [...new Set(problems.map((p) => p.check))], problems: problems.length });
+    return { output: { error: office === "xlsx" ? TABLE_NOT_MADE : DOCUMENT_NOT_MADE, problems: problemLines(problems) } };
+  };
+  if (office === "xlsx" && (input.sheets === undefined || input.sheets === null)) return refused("table_sheets", TABLE_NEEDS_SHEETS);
+  if (office !== "xlsx" && input.content === undefined && input.sheets !== undefined) return notMade([{ check: "shape", text: DOCUMENT_NEEDS_CONTENT }]);
 
-  // The file it replaces (`from`): one this reply can see, of the same family, and what changed since — counted by us, so that a change
-  // nobody asked for is the model's to see before it speaks.
-  let changes: string | null = null;
+  // The file it replaces (`from`): one this reply can see, of the same family, made here.
+  let earlier: { ref: string; made: Made } | null = null;
+  let fromSaid: string | null = null;
   const from = typeof input.from === "string" ? input.from.trim() : "";
   if (from !== "") {
     const id = scope.refs.fileOf(from);
     const found = id === null ? null : await visibleFile(deps, scope, id);
     const family = (m: string) => (m === XLSX_MIME ? "table" : m === DOCX_MIME || m === PDF_MIME ? "document" : null);
-    const earlier = found === null || family(found.mime) !== family(mime) ? null : await madeOf(deps.db, id!);
-    if (found === null || family(found.mime) !== family(mime)) changes = fromUnknown(from);
-    else if (earlier === null) changes = fromNotMade(from);
+    const made = found === null || family(found.mime) !== family(mime) ? null : await madeOf(deps.db, id!);
+    if (found === null || family(found.mime) !== family(mime)) fromSaid = fromUnknown(from);
+    else if (made === null) fromSaid = fromNotMade(from);
     else {
-      const facts = earlier.kind === "xlsx" ? changesSince(earlier, prepared.made as Table) : documentChanges((earlier as MadeDocument).content, (prepared.made as MadeDocument).content);
-      changes = `比 ${from}：${facts.join("；")}。`;
+      earlier = { ref: from, made };
       // The same name as the file it replaces: the next number, so that both stay apart in the chat.
       if (name.toLowerCase() === sanitizeFileName(found.name).toLowerCase()) name = nextName(name);
     }
@@ -404,37 +389,51 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
 
   const noRoom = full();
   if (noRoom !== null) return refused("count", noRoom);
-  if (await guarded(prepared.words)) return refused("vault", FILE_NOT_HERE);
+  // The place's guard: its items once; the name itself, before anything is made.
+  const items = scope.place === "own" ? null : await vaultItems(deps.db, scope.ownerId, scope.agentId);
+  if (items !== null && guardHit(name, items)) return refused("vault", FILE_NOT_HERE);
   if (signal.aborted) return error(UNUSABLE);
 
-  const built = await makeFile({ ...prepared.job, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER }, signal).catch((err: unknown) => {
+  const pictureIds: string[] = [];
+  const job: MakeJob =
+    office === "xlsx"
+      ? { kind: "xlsx", sheets: cleaned(input.sheets, clean), earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER }
+      : {
+          kind: office,
+          content: typeof input.content === "string" ? clean(input.content) : input.content,
+          stem: parts.stem,
+          earlier: earlier !== null && isMadeDocument(earlier.made) ? earlier.made.content : null,
+          maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER,
+        };
+  const ask = (q: MakeQuestion): Promise<MakeReply> => (q.kind === "table" ? answerTable(deps, scope, items, q, clean) : answerDocument(deps, scope, items, q, pictureIds, signal));
+  const built = await makeFile(job, signal, ask).catch((err: unknown) => {
     if (signal.aborted) return null;
     throw err;
   });
   if (built === null) return error(UNUSABLE);
   if (!built.ok) {
+    if (built.why === "problems") return notMade(built.problems);
+    if (built.why === "vault") return refused("vault", FILE_NOT_HERE);
     if (built.why === "busy") return refused("busy", MAKING_BUSY);
     if (built.why === "too_big") {
       counted("refused", { checks: ["size"], problems: 1 });
-      return refused("size", madeTooBig(built.size ?? 0));
-    }
-    if (built.why === "glyphs") {
-      counted("refused", { checks: ["glyphs"], problems: 1 });
-      return { output: { error: DOCUMENT_NOT_MADE, problems: [glyphsMissing(built.missing)] } };
+      return refused("size", madeTooBig(built.size));
     }
     // Ours to mend, never the model's: one line, how it ended.
     deps.log.error({ outcome: built.why, kind: office }, "send_file: an Office file could not be made");
     return error(FILE_NOT_STORED);
   }
-  const preview = prepared.preview(built.pages);
-  const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, (t, id) => nameMade(t, id, prepared.made, preview));
+  // A document's pictures are the attachments the service found for it, in order.
+  const made: Made = isMadeDocument(built.made) ? { ...built.made, pictures: pictureIds } : built.made;
+  const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, (t, id) => nameMade(t, id, made, built.preview));
   if ("output" in out) return out;
-  counted("made", { ...prepared.counts, ...(built.pages === undefined ? {} : { pages: built.pages }) });
+  counted("made", { ...built.counts, ...(built.pages === undefined ? {} : { pages: built.pages }) });
+  const changes = fromSaid ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
   return {
     output: {
       ...(out.ref === null ? {} : { file: out.ref }),
       name,
-      ...prepared.said,
+      ...built.said,
       ...(built.pages === undefined ? {} : { pages: built.pages }),
       ...(changes === null ? {} : { changes }),
       note: office === "xlsx" ? TABLE_ATTACHED : DOCUMENT_ATTACHED,
@@ -442,64 +441,62 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   };
 }
 
-/** An Office file ready to be made: its worker job, what is stored beside it, its preview, what the answer says and the guard reads. */
-interface Prepared {
-  job: MakeWork;
-  made: Made;
-  preview: (pages?: number) => Preview | DocumentPreview;
-  /** What the answer tells the model of it, beside its number. */
-  said: Record<string, unknown>;
-  /** What is counted of it (never a word of it). */
-  counts: Record<string, number>;
-  /** Every word in it, for the place's guard. */
-  words: string;
+/** `value` with the run's mark taken out of every string in it (outside its own conversation): the same shape, nothing else read. */
+function cleaned(value: unknown, clean: (s: string) => string): unknown {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((v) => cleaned(v, clean));
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleaned(v, clean)]));
+  return value;
 }
-type Preparation = Prepared | { problems: Problem[] } | { refusal: string; by: string };
 
-/** A table (`sheets`): checked and calculated (table.ts); its source cells' file numbers named. */
-async function prepareTable(deps: Deps, scope: Scope, input: SendInput, clean: (s: string) => string): Promise<Preparation> {
-  if (input.sheets === undefined || input.sheets === null) return { refusal: TABLE_NEEDS_SHEETS, by: "table_sheets" };
-  const checked = checkTable(input.sheets, clean);
-  if (!checked.ok) return { problems: checked.problems };
-  // What the model says came from a file it read in this reply, compared with what it was shown of that file: counted, never refused
-  // (a judgement that can be wrong until a bench has measured it; design §1 "Sources").
-  const misses = sourceMisses(checked.checked.table, (f) => scope.refs.readText(f));
-  // Its source cells name files by their names, never by a number that meant something only in this reply.
-  const names = new Map<string, string>();
-  for (const f of citedFiles(checked.checked.table).slice(0, 20)) {
+/** The most cited files a table's source cells are named by (their names, and what this reply read of them). */
+const CITED_MAX = 20;
+
+/**
+ * The worker's question for a table: which of its places may not be sent here, and the files its source cells cite. The guard reads
+ * all of the table at once first (so that nothing split across cells passes it); where that finds something, each place alone —
+ * a cell or a total that holds it is left out of the file; anything else that does (a title, a sheet's name), or what no one place
+ * holds by itself, keeps the whole file from being sent.
+ */
+async function answerTable(deps: Deps, scope: Scope, items: Awaited<ReturnType<typeof vaultItems>> | null, q: Extract<MakeQuestion, { kind: "table" }>, clean: (s: string) => string): Promise<MakeReply> {
+  const withheld: number[] = [];
+  if (items !== null && guardHit(q.forms.join("\n"), items)) {
+    q.forms.forEach((form, i) => guardHit(form, items) && withheld.push(i));
+    if (withheld.length === 0) return { kind: "table", refuse: true, withheld, names: {}, read: {} };
+  }
+  const names: Record<string, string> = {};
+  const read: Record<string, string> = {};
+  for (const f of q.cited.slice(0, CITED_MAX)) {
     const id = scope.refs.fileOf(f);
     const found = id === null ? null : await visibleFile(deps, scope, id);
-    if (found !== null) names.set(f, clean(found.name));
+    if (found === null) continue;
+    names[f] = clean(found.name);
+    const text = scope.refs.readText(f);
+    if (text !== null) read[f] = text;
   }
-  const table: Table = withFileNames(checked.checked.table, (f) => names.get(f) ?? null);
-  const done = { ...checked.checked, table };
-  const totals = totalsSaid(done);
-  return {
-    job: { kind: "xlsx", book: workbookOf(done) },
-    made: table,
-    preview: () => previewOf(done),
-    said: { table: sizeSaid(table), ...(totals.length > 0 ? { totals } : {}), ...(done.claimed.length > 0 ? { claimed: claimedTotal(done.claimed.flatMap((c) => c.titles)) } : {}) },
-    counts: { sheets: table.sheets.length, rows: table.sheets.reduce((n, sh) => n + sh.rows.length, 0), source_misses: misses },
-    words: table.sheets.flatMap((sh) => [sh.name, ...sh.columns.map((c) => c.title), ...sh.rows.flatMap((r) => r.filter((v): v is string => typeof v === "string"))]).join("\n"),
-  };
+  return { kind: "table", withheld, names, read };
 }
 
 /** The longest side a picture in a document is given (pixels): more than either writer shows it at, never the original's size. */
 const PICTURE_LONG_SIDE = 1600;
 
 /**
- * A document (`content`, Markdown): read and checked (document.ts); each picture one the reply could show today (`visibleFile`, as
- * `read_file` asks) and a picture, shrunk and re-encoded here (attachments/reencode.ts) before it goes to the worker.
+ * The worker's question for a document: whether its words may be sent here (all of them, or not at all), and its pictures — each one
+ * the reply could show today (`visibleFile`, as `read_file` asks) and a picture, shrunk and re-encoded here (attachments/reencode.ts).
+ * The pictures' attachments go into `ids`, in order.
  */
-async function prepareDocument(deps: Deps, scope: Scope, input: SendInput, clean: (s: string) => string, kind: DocumentKind, stem: string, signal: AbortSignal): Promise<Preparation> {
-  if (input.content === undefined && input.sheets !== undefined) return { problems: [{ check: "shape", text: ".docx 和 .pdf 写 content（Markdown），不写 sheets；要表格就在 content 里写表格，或者发 .xlsx。" }] };
-  const checked = checkDocument(input.content, stem, clean);
-  if (!checked.ok) return { problems: checked.problems };
-  const refs = pictureRefs(checked.doc);
+async function answerDocument(
+  deps: Deps,
+  scope: Scope,
+  items: Awaited<ReturnType<typeof vaultItems>> | null,
+  q: Extract<MakeQuestion, { kind: "document" }>,
+  ids: string[],
+  signal: AbortSignal,
+): Promise<MakeReply> {
+  if (items !== null && guardHit(q.words, items)) return { kind: "document", refuse: true };
   const problems: Problem[] = [];
   const pictures: Picture[] = [];
-  const ids: string[] = [];
-  for (const ref of refs) {
+  for (const ref of q.pictures) {
     const id = scope.refs.fileOf(ref);
     const found = id === null ? null : await visibleFile(deps, scope, id);
     if (id === null) problems.push({ check: "picture", text: pictureUnknown(ref) });
@@ -519,18 +516,7 @@ async function prepareDocument(deps: Deps, scope: Scope, input: SendInput, clean
       }
     }
   }
-  if (problems.length > 0) return { problems };
-  const doc = checked.doc;
-  const made: MadeDocument = { kind, content: storedContent(input.content as string, clean, refs), pictures: ids };
-  const texts = textsOf(doc.blocks);
-  return {
-    job: { kind, doc, pictures },
-    made,
-    preview: (pages) => documentPreview(doc, kind === "pdf" ? pages : undefined),
-    said: {},
-    counts: { blocks: doc.blocks.length, pictures: pictures.length, chars: texts.reduce((n, t) => n + t.length, 0) },
-    words: [doc.title, ...texts, ...doc.blocks.flatMap((b) => (b.k === "picture" ? [b.alt] : []))].join("\n"),
-  };
+  return problems.length > 0 ? { kind: "document", problems } : { kind: "document", pictures };
 }
 
 /** `报价.xlsx` → `报价 2.xlsx`, `报价 2.xlsx` → `报价 3.xlsx`: the next number of a name used before. */

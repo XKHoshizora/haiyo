@@ -3,8 +3,9 @@ import { Emitter } from "../src/attachments/reading/scan.ts";
 import { readXlsx } from "../src/attachments/reading/xlsx.ts";
 import { readZip } from "../src/attachments/reading/zip.ts";
 import { makeFile, MAKING_WAITING_MAX } from "../src/attachments/making/run.ts";
-import { checkTable, type Checked } from "../src/attachments/making/table.ts";
-import { displayWidth, escapeUnderscores, expectedText, sheetName, workbookOf, writeXlsx, xlsxParts, type Workbook } from "../src/attachments/making/xlsx.ts";
+import { checkTable, sheetName, type Checked } from "../src/attachments/making/table.ts";
+import type { MakeQuestion, MakeReply } from "../src/attachments/making/worker.ts";
+import { displayWidth, escapeUnderscores, expectedText, workbookOf, writeXlsx, xlsxParts, type Workbook } from "../src/attachments/making/xlsx.ts";
 import { checkWorkbook, type XmlNode } from "./helpers/ooxml.ts";
 
 /**
@@ -198,35 +199,73 @@ describe("a workbook Excel opens without a repair", () => {
   });
 });
 
+/** The service's side of the worker's one question, as it answers in its own conversation: nothing withheld, no file cited. */
+const asked: MakeQuestion[] = [];
+const answer = async (q: MakeQuestion): Promise<MakeReply> => {
+  asked.push(q);
+  return q.kind === "table" ? { kind: "table", withheld: [], names: {}, read: {} } : { kind: "document", pictures: [] };
+};
+const job = (sheets: unknown = ZH, maxBytes = 10_000_000) => ({ kind: "xlsx" as const, sheets, earlier: null, maxBytes });
+
 describe("made in a worker of its own", () => {
-  it("the bytes come back from the worker, read back there before they are handed over", async () => {
-    const book = workbookOf(checked(ZH));
-    const made = await makeFile({ kind: "xlsx", book, maxBytes: 10_000_000 }, new AbortController().signal);
+  it("the model's input goes to the worker as it came: checked, calculated, laid out, written and read back there", async () => {
+    asked.length = 0;
+    const made = await makeFile(job(), new AbortController().signal, answer);
     expect(made.ok).toBe(true);
-    if (made.ok) expect(await readBack(made.bytes)).toBe(expectedText(book));
+    if (made.ok) expect(await readBack(made.bytes)).toBe(expectedText(workbookOf(checked(ZH))));
+    // Its one question: every place it shows, as the guard reads it, and what it cites.
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ kind: "table", cited: [] });
+  });
+
+  it("a problem is found in the worker and said; nothing is asked", async () => {
+    asked.length = 0;
+    const made = await makeFile(job([{ columns: [{ title: "a", type: "number" }], rows: [["x"]] }]), new AbortController().signal, answer);
+    expect(made).toEqual({ ok: false, why: "problems", problems: [{ check: "value", text: "「a」第 1 行是「x」，不是数字。说明放进文字列，数字列只写数。" }] });
+    expect(asked).toEqual([]);
+  });
+
+  it("(9) what a short input expands to is laid out in the worker, under its deadline: never on the service's thread", async () => {
+    const columns = Array.from({ length: 60 }, (_, i) => ({ title: `c${i}`, type: "number", calc: i === 0 ? undefined : `[c${i - 1}]+1` }));
+    const rows = Array.from({ length: 200 }, () => [1]);
+    expect(await makeFile(job([{ columns, rows }]), new AbortController().signal, answer, 1)).toEqual({ ok: false, why: "timeout" });
   });
 
   it("larger than one file may be: said, with its size, and nothing handed over", async () => {
-    const made = await makeFile({ kind: "xlsx", book: workbookOf(checked(ZH)), maxBytes: 100 }, new AbortController().signal);
+    const made = await makeFile(job(ZH, 100), new AbortController().signal, answer);
     expect(made).toMatchObject({ ok: false, why: "too_big" });
     expect((made as { size: number }).size).toBeGreaterThan(100);
   });
 
   it("past its deadline the worker is ended and the call answered", async () => {
-    expect(await makeFile({ kind: "xlsx", book: workbookOf(checked(ZH)), maxBytes: 10_000_000 }, new AbortController().signal, 1)).toEqual({ ok: false, why: "timeout" });
+    expect(await makeFile(job(), new AbortController().signal, answer, 1)).toEqual({ ok: false, why: "timeout" });
   });
 
   it("an aborted call rejects with its reason, and the next call is made as ever", async () => {
     const abort = new AbortController();
-    const made = makeFile({ kind: "xlsx", book: workbookOf(checked(ZH)), maxBytes: 10_000_000 }, abort.signal);
+    const made = makeFile(job(), abort.signal, answer);
     abort.abort(new Error("stopped"));
     await expect(made).rejects.toThrow("stopped");
-    expect((await makeFile({ kind: "xlsx", book: workbookOf(checked(ZH)), maxBytes: 10_000_000 }, new AbortController().signal)).ok).toBe(true);
+    expect((await makeFile(job(), new AbortController().signal, answer)).ok).toBe(true);
+  });
+
+  it("a place the guard refuses is left out of the file and said; a title it refuses keeps the whole file from being made", async () => {
+    const withheld = async (q: MakeQuestion): Promise<MakeReply> => {
+      if (q.kind !== "table") throw new Error("a table");
+      return { kind: "table", withheld: q.forms.flatMap((f, i) => (f.includes("12000") ? [i] : [])), names: {}, read: {} };
+    };
+    const made = await makeFile(job(), new AbortController().signal, withheld);
+    if (!made.ok) throw new Error(made.why);
+    expect(await readBack(made.bytes)).not.toContain("12000");
+    expect(JSON.stringify(made.made)).not.toContain("12000");
+    expect(JSON.stringify(made.preview)).not.toMatch(/12,?000/);
+    expect(made.said.left_out).toMatch(/^这些格子的内容这里不能发，文件里空着：「单价（元）」第 1 行/);
+    const title = async (q: MakeQuestion): Promise<MakeReply> => ({ kind: "table", withheld: q.kind === "table" ? [1] : [], names: {}, read: {} });
+    expect(await makeFile(job(), new AbortController().signal, title)).toEqual({ ok: false, why: "vault" });
   });
 
   it("one at a time in a process: a few calls wait their turn, and one more is answered busy at once", async () => {
-    const book = workbookOf(checked(ZH));
-    const calls = Array.from({ length: MAKING_WAITING_MAX + 2 }, () => makeFile({ kind: "xlsx", book, maxBytes: 10_000_000 }, new AbortController().signal));
+    const calls = Array.from({ length: MAKING_WAITING_MAX + 2 }, () => makeFile(job(), new AbortController().signal, answer));
     const outcomes = await Promise.all(calls);
     expect(outcomes.map((o) => (o.ok ? "ok" : o.why))).toEqual([...Array.from({ length: MAKING_WAITING_MAX + 1 }, () => "ok"), "busy"]);
   });
