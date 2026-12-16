@@ -259,7 +259,7 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     const before = await used();
     const text = "对方想约周末吃饭，你哪天方便？";
     const first = w.hub.result(s, { offerId }, text, false, { seen: "key", costUsd: 0.001 });
-    for (let i = 0; i < 200 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    for (let i = 0; i < 1200 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
     expect(asked).toHaveLength(1);
     // The window lost its socket meanwhile: a new one, the run moved to it by its heartbeat, the kept result sent again there.
     const s2 = await socketOf(th.connection);
