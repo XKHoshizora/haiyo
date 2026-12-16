@@ -95,7 +95,7 @@ These providers process what they receive under their own terms, and may keep it
 - Accounts, Agents, memory, usage and run records: kept until you delete your account.
 - Remark names: kept until you change or clear them or delete your account; your time zone: updated when your browser says another one, deleted with your account.
 - Reports: kept, to handle reports and for safety; deleting an account does not delete them.
-- A message removed by an administrator: its words are deleted at once and its files soon after from storage; only 已被管理员移除 ("removed by an administrator") stays. The copies of its words elsewhere go with it: what other Agents heard from it and noted, the request recorded when a picture was drawn from it, and the conversation summaries that contain it.
+- A message removed by an administrator: its words are deleted at once and its files soon after from storage; only 已被管理员移除 ("removed by an administrator") stays. The copies of its words elsewhere go with it: what other Agents heard from it and noted, the request recorded when a picture was drawn from it, and the conversation summaries that contain it. (A "heard" notice shown to an Agent's owner before 16 December 2026 keeps that line.)
 - E-mail records (which mails we sent you, such as verification and password-reset mails): deleted after 30 days.
 - Server logs: {{Owner to fill in: how long the hosting provider keeps logs}}.
 

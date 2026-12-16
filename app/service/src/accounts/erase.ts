@@ -378,8 +378,7 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   // Step "names": where another person's record keeps their name as text — the hearsay entries, and what links to them in other owners'
   // memory: the changes' operations and the notices' lines (memory/heard-notices.ts).
   await t.query("update agent_hearsay set speaker_name = $2 where speaker_id = any($1::uuid[])", [ids, ERASED_NAME]);
-  const spoken = (await t.query<{ n: string }>("select display_name as n from principals where id = any($1::uuid[])", [ids])).rows.map((r) => r.n);
-  const notices = await forgetSpeakers(t, ids, spoken, ERASED_NAME);
+  const notices = await forgetSpeakers(t, ids, ERASED_NAME);
   await t.query("update errands set owner_name = $2 where owner_id = any($1::uuid[]) and owner_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set target_owner_name = $2 where target_owner_id = any($1::uuid[]) and target_owner_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set initiator_name = $2 where initiator_id = any($1::uuid[]) and initiator_name is not null", [ids, ERASED_NAME]);
@@ -456,6 +455,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * One string of a receipt about an erased person, scrubbed: an id stays as it is; a value that is exactly one of their names or handles
+ * becomes 已注销用户; their e-mail goes; a handle of theirs goes only as a whole token — `@handle` neither preceded by a word or address
+ * character nor followed by a handle character (so `someone@alex.com`, `@alexander` and a year stay intact).
+ */
+export function scrubReceiptValue(v: string, o: { handles: readonly string[]; names: readonly string[]; email: string | null }): string {
+  if (UUID.test(v)) return v;
+  if (o.names.includes(v) || o.handles.includes(v)) return ERASED_NAME;
+  let s = o.email ? v.replace(new RegExp(escapeRe(o.email), "gi"), "") : v;
+  // Longest first: an Agent's full handle (`owner.part`) before its owner's.
+  for (const h of [...o.handles].sort((a, b) => b.length - a.length)) {
+    s = s.replace(new RegExp(`(?<![A-Za-z0-9_.%+@-])@${escapeRe(h)}(?![A-Za-z0-9_])`, "g"), `@${ERASED_NAME}`);
+  }
+  return s;
+}
+
+/**
  * The back office's receipts (`admin_operations.receipt`: a grant's, a link's) name the person by handle in their words; at erasure each
  * string in a receipt that is about them — it names an id of theirs or their e-mail — loses the e-mail, every handle of theirs
  * and their Agents' (whole words only: never inside an id) and a value that is exactly one of their names; ids stay as they were.
@@ -471,18 +486,8 @@ async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId:
   const self = names.find((n) => n.full === null);
   const handles = [...names.flatMap((n) => (n.full ? [n.full] : [])), ...(self ? [self.handle] : []), ...given].sort((a, b) => b.length - a.length);
   const exact = new Set(names.map((n) => n.display_name));
-  // (A handle is replaced where a receipt's words name it — `@handle` — and as a whole value; never as a bare token, which can be a year.)
-  const exactHandles = new Set(handles);
-  const words = handles.map((h) => new RegExp(`@${escapeRe(h)}(?![A-Za-z0-9_])`, "g"));
-  const mail = email ? new RegExp(escapeRe(email), "gi") : null;
   const scrub = (v: unknown): unknown => {
-    if (typeof v === "string") {
-      if (UUID.test(v)) return v;
-      if (exact.has(v) || exactHandles.has(v)) return ERASED_NAME;
-      let s = mail ? v.replace(mail, "") : v;
-      for (const w of words) s = s.replace(w, `@${ERASED_NAME}`);
-      return s;
-    }
+    if (typeof v === "string") return scrubReceiptValue(v, { handles, names: [...exact], email });
     if (Array.isArray(v)) return v.map(scrub);
     if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]));
     return v;

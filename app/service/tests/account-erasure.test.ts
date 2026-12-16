@@ -100,6 +100,12 @@ describe("the erasure completes whatever the person did", () => {
     const after = await receipts();
     for (const plain of [p.handle, p.email]) expect([plain, after.includes(plain)]).toEqual([plain, false]);
     expect(after).toContain(p.id);
+    // A handle goes only as a whole token: an address that merely ends in it stays intact.
+    const other = `someone@${p.handle}.com`;
+    const { scrubReceiptValue } = await import("../src/accounts/erase.ts");
+    expect(scrubReceiptValue(`${other} · @${p.handle} 现在有 5 点 · @${p.handle}x`, { handles: [p.handle], names: [], email: null })).toBe(
+      `${other} · @${ERASED_NAME} 现在有 5 点 · @${p.handle}x`,
+    );
   });
 });
 
@@ -237,7 +243,7 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     expect(handles.some((h) => h.includes("secretname"))).toBe(false);
   });
 
-  it("another owner's memory: the speaker's name in a change's operations and in its notices becomes 已注销用户 — and in an older notice whose record has gone", async () => {
+  it("another owner's memory: the speaker's name becomes 已注销用户 in a change's operations and in a notice's linked line; an older notice without a per-line link stays as it is", async () => {
     const p = await person();
     const o = await person();
     const z = (await mustCreateAgent(people, o)) as { id: string; conversationId: string };
@@ -261,6 +267,6 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     const ops = (await db.query<{ ops: Array<{ speakerName: string }> }>("select ops from memory_changes where id = $1", [change])).rows[0]!.ops;
     expect(ops.map((op) => op.speakerName)).toEqual([ERASED_NAME]);
     const notices = (await db.query<{ body: { lines: string[] } }>("select body from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'memory_changed' order by seq", [z.conversationId])).rows;
-    expect(notices.map((n) => n.body.lines[0])).toEqual([`听说：「${ERASED_NAME}」在「群」里说：说了一句`, `听说：「${ERASED_NAME}」在「群」里说：更早的一句`]);
+    expect(notices.map((n) => n.body.lines[0])).toEqual([`听说：「${ERASED_NAME}」在「群」里说：说了一句`, `听说：「${name}」在「群」里说：更早的一句`]);
   });
 });

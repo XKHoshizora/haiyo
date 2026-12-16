@@ -247,6 +247,27 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     expect(JSON.stringify(again)).not.toContain("HEARD_CANARY");
   }, 120_000);
 
+  it("an older notice with no per-line link stays as it is, even when its change's record still names the message (never matched by position or name)", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const x = (await mustCreateAgent(people, w.a, { handle: `co${w.tag}` })) as { id: string; conversationId: string };
+    const seq = Number(await say(w.c, w.g, "OLD_CANARY 一句话"));
+    const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [w.g, seq])).rows[0]!.at;
+    const change = (await db.query<{ id: string }>(
+      "insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, 'applied', $4::jsonb) returning id::text",
+      [w.a.id, x.id, x.conversationId, JSON.stringify([{ op: "hearsay_add", hearsayId: randomUUID(), conversationId: w.g, speakerId: w.c.id, speakerName: "cc", text: "OLD_CANARY 一句话", saidAt: at.toISOString(), createdAt: null }])],
+    )).rows[0]!.id;
+    await put(x.conversationId, x.id, "system", {
+      event: "memory_changed", actorId: x.id, changeId: change, lines: ["听说：「cc」在「读书会」里说：OLD_CANARY 一句话"], vaultLines: [false],
+      pending: false, unlock: false, full: false, status: "applied", text: "记忆已更新",
+    });
+    const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
+    expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
+    // The change's record (its stable link) loses the words; the unlinked notice is left as it was.
+    expect(JSON.stringify((await db.query("select ops from memory_changes where id = $1", [change])).rows[0].ops)).not.toContain("OLD_CANARY");
+    expect((await db.query("select count(*)::int as n from messages where conversation_id = $1 and body::text like '%OLD_CANARY%'", [x.conversationId])).rows[0].n).toBe(1);
+  }, 120_000);
+
   it("a summary covering an Agent's reply by the place of the question it answered is dropped with the reply", async () => {
     const owner = await enrolledOwner(app, db);
     const w = await world();
