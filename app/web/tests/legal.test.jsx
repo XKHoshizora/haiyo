@@ -65,8 +65,9 @@ describe("the documents' versions", () => {
   it("both were raised on 2026-12-16: the texts now say where recordings, pictures, pushes and external Agents' content go, and what others' calls cost", () => {
     // A new use of what people send (an earlier raise: the errands' check, plan W7) and a new cost are things people agree to again
     // (src/legal/versions.js): everyone is asked at their next sign-in while the site requires the terms.
-    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.2");
-    expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.2");
+    // (.3: reporting a person, a group and a message in the app, and the attached message the operator may read.)
+    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.3");
+    expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.3");
   });
 });
 
@@ -186,15 +187,31 @@ describe("the texts", () => {
     for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
-  // The app now has report buttons for someone else's Agent and for an Agent's look; a person, a group or a message is still reported by mail.
-  const NO_BUTTON = { zh: "还没有举报按钮", en: "There is no report button", ja: "通報ボタンはありません" };
-  const BUTTONS = { zh: "举报别人的 Agent", en: "report someone else's Agent", ja: "他の人の Agent" };
-  it.each(LANGS)("the terms and the contact page (%s) say what can be reported in the app, and what still by mail", (lang) => {
+  // The app reports someone else's Agent, an Agent's look, and (migration 157) a person, a group and a message: nothing is "still by mail".
+  const NO_BUTTON = { zh: ["还没有举报按钮", "还要写信"], en: ["There is no report button", "please still write"], ja: ["通報ボタンはありません", "現在はメールでお願いします"] };
+  const BUTTONS = {
+    zh: ["别人的 Agent", "某个人", "某个群", "某条消息"],
+    en: ["someone else's Agent", "a person", "a group", "a message"],
+    ja: ["他の人の Agent", "その人との 1 対 1 のチャットの詳細から", "グループ", "メッセージのメニュー"],
+  };
+  it.each(LANGS)("the terms and the contact page (%s) say what can be reported in the app — an Agent, a look, a person, a group, a message", (lang) => {
     for (const doc of ["terms", "contact"]) {
       const text = readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8");
-      expect([doc, lang, text.includes(NO_BUTTON[lang])]).toEqual([doc, lang, false]);
-      expect([doc, lang, text.includes(BUTTONS[lang])]).toEqual([doc, lang, true]);
+      for (const gone of NO_BUTTON[lang]) expect([doc, lang, gone, text.includes(gone)]).toEqual([doc, lang, gone, false]);
+      for (const term of BUTTONS[lang]) expect([doc, lang, term, text.includes(term)]).toEqual([doc, lang, term, true]);
     }
+  });
+
+  // What an operator may read of a report (the one message attached, recorded), what a removed message leaves, and that an erased
+  // account's user name is nobody's again (only its digest is kept).
+  const REPORTING = {
+    zh: ["附上的那一条消息", "已被管理员移除", "无法还原的摘要"],
+    en: ["the one message the reporter attached", "已被管理员移除", "one-way digest"],
+    ja: ["添付した 1 件のメッセージ", "已被管理员移除", "元に戻せない要約値"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says what of a report the operator reads, what a removed message leaves, and that the user name is kept only as a digest", (lang) => {
+    const text = privacyText(lang);
+    for (const term of REPORTING[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
   // What costs the owner points (terms §7): drawing, and the replies other people call for.

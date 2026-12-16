@@ -20,7 +20,7 @@ Haiyo is run by one individual developer. Operator: {{Owner to fill in: legal na
 - Agents' memory (only while it is on): notes about you, what the Agent learned itself, and what it heard others say in groups, with the speaker's name and the group's name.
 - Conversation summaries: once a conversation gets long, an Agent has a model write its older part into a summary, kept per conversation and Agent.
 - Whispers: notes an Agent shows only to its owner. Also the record of memory changes.
-- Your connections: friends, friend requests, blocks, the remark names you give others, the reports you make (the reason and what you wrote), and the groups you are in.
+- Your connections: friends, friend requests, blocks, the remark names you give others, the reports you make (the reason, what you wrote and the message you attached), and the groups you are in.
 - Usage: for each call to an AI model, which model, how many tokens and how many points it used, and your points balance and its changes.
 - Model services you connect: the service address and API key. The key is stored encrypted and opened only to call that service.
 - E-mails sent to you: the address and the content.
@@ -30,7 +30,7 @@ Haiyo is run by one individual developer. Operator: {{Owner to fill in: legal na
 
 We use no advertising or analytics services.
 
-Messages, files and notes are not end-to-end encrypted on the server: the operator can technically see what is stored. Today the operator's back office shows no conversation content; handling a report, the operator sees who is involved, the reporter's own note and the reported look picture, nothing else. {{Owner to fill in: when the operator looks (for example handling a report, fixing a fault, a legal requirement)}}
+Messages, files and notes are not end-to-end encrypted on the server: the operator can technically see what is stored. Today the operator's back office shows no conversation content; handling a report, the operator sees who is involved, the reporter's own note, the reported look picture and the one message the reporter attached, nothing else; every such reading is recorded. {{Owner to fill in: when the operator looks (for example handling a report, fixing a fault, a legal requirement)}}
 
 ## What we use it for
 
@@ -95,6 +95,7 @@ These providers process what they receive under their own terms, and may keep it
 - Accounts, Agents, memory, usage and run records: kept until you delete your account.
 - Remark names: kept until you change or clear them or delete your account; your time zone: updated when your browser says another one, deleted with your account.
 - Reports: kept, to handle reports and for safety; deleting an account does not delete them.
+- A message removed by an administrator: its words and files are deleted at once; only 已被管理员移除 ("removed by an administrator") stays.
 - E-mail records (which mails we sent you, such as verification and password-reset mails): deleted after 30 days.
 - Server logs: {{Owner to fill in: how long the hosting provider keeps logs}}.
 
@@ -111,7 +112,7 @@ Today you can:
 
 You cannot delete messages once sent.
 
-Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it is final: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats, pictures and files only you could see. What you said in groups and in chats with others stays, and they can still read it, under the name 已注销用户 (deleted user); reports and the back office's audit records are kept. Copies in database backups disappear when those backups expire ({{Owner to fill in: how long backups are kept}}); after a backup is restored, the deletion is done again.
+Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it is final: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats, pictures and files only you could see. What you said in groups and in chats with others stays, and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports and the back office's audit records are kept. Copies in database backups disappear when those backups expire ({{Owner to fill in: how long backups are kept}}); after a backup is restored, the deletion is done again.
 
 ## Keeping AI from reading what you say
 
