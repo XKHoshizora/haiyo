@@ -477,6 +477,15 @@ describe("what an Agent did", () => {
     expect((await outgoing()).at === asked.at).toBe(true);
   });
 
+  it("when both sides consult, each side's entry says waiting, as each side's card does (did review #8)", async () => {
+    const { a, b, x, y, errand } = await consult();
+    await db.query("update errands set target_consults = 1 where id = $1", [errand.id]);
+    // X consults A after Y consulted B: the later writer takes `consulting`; B's question stays open (B's card still asks).
+    await db.tx((t) => countRoute(t, errand.id, { consulting: "initiator", consults: { initiator: "add" } }));
+    expect((await api(app, b, "GET", page(y))).json.items[0].state).toBe("waiting");
+    expect((await api(app, a, "GET", page(x))).json.items[0].state).toBe("waiting");
+  });
+
   it("pages through equal times without skipping or repeating an errand", async () => {
     const { a, b, x } = await visit();
     await seedErrand(app, { a, b, x, state: "open" });

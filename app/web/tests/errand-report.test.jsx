@@ -119,7 +119,7 @@ describe("the live region (fix round 1, finding 9)", () => {
  * The lines delivered to B alone (milestone 2, plan revision 3 §4: `_b`, and `peer_stopped`): never in A's own conversation, drawn in B's
  * with Y (W2's page and tests). Every other code reaches A.
  */
-const TO_B_ONLY = new Set(["provisional_b", "done_b", "ended_b", "peer_stopped", "stopped_b", "no_summary_b"]);
+const TO_B_ONLY = new Set(["provisional_b", "unsettled_b", "done_b", "ended_b", "peer_stopped", "stopped_b", "no_summary_b"]);
 const TO_A = LINE_CODES.filter((code) => !TO_B_ONLY.has(code));
 
 describe("the errand's lines", () => {

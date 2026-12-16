@@ -163,6 +163,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
+import { errandGuardCount } from "../errands/judge.ts";
 import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer } from "../errands/person-thread.ts";
@@ -5646,11 +5647,13 @@ export class DbAgentPort implements AgentPort {
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
       // B's words were given privately to Y. Unlike X's extensions, no notes are released by answering. Use the
       // no-release guard (including reveals) before even asking the router, then verify its snapshot at the write.
+      // Its calls are the errand's: counted on the errands' allowance, never on B's friend chats' (er review #8).
       let replyBasis: string | undefined;
       if (flags?.answerMarks) {
         const text = turnText(reply, mark);
         if (text === null) return "empty";
-        const checked = await friendGuard({ db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log }, run, text);
+        const judging = { db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log };
+        const checked = await friendGuard(judging, run, text, undefined, errandGuardCount(judging));
         if (checked.verdict !== "clean") return "refused";
         replyBasis = checked.basis;
       }
@@ -5860,7 +5863,8 @@ export class DbAgentPort implements AgentPort {
    * (`turnText`) and the items of the run's snapshot (`StepBasis`): the verbatim guard (`guardHit`), then — clean — `reveals` through the
    * site judge on A's count (`reveals`: fail closed; no judge, every eligible item a hit). The verdict goes to the post, which acts on it only
    * under its locks with the basis unchanged. Null: nothing visible to post. Counted `errand_guard {at: step}` on a guard hit; nothing of
-   * the text is logged.
+   * the text is logged. (The web pages it stores are held to the same items by the post, which leaves out a page that hits: only X's own
+   * words end the thread — agents/conversation.ts `postAsAgent`, errands/guard.ts `shownFields`.)
    */
   private async stepChecks(run: RunTicket, reply: AgentReply, mark: string | null, step: StepBasis): Promise<StepPost | null> {
     const text = turnText(reply, mark);

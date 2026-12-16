@@ -349,6 +349,47 @@ describe("R6 (D11): X's query passes the guard against every listed note and the
   });
 });
 
+/** `s` percent-encoded character by character: an address whose path a reader decodes to `s`, holding none of it as stored. */
+const percent = (s: string) => [...s].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join("");
+
+describe("X's step shows its other reader the pages it was handed: a page that holds what A keeps back is left out, the step goes (etp-INT review #5; its review)", () => {
+  test.each(["title", "url"] as const)("a vault number in one page's %s (an address percent-encoded): that page is left out of the stored message, the other kept; only X's words could end the thread", async (field) => {
+    const e = await stepDue(`page${field}`);
+    // The query and the answer carry none of it: only a page the run was handed, stored beside the text for B to read.
+    const digits = "314159265358979";
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [e.a.id, digits]);
+    const url = field === "url" ? `https://example.org/${percent(digits)}` : "https://example.org/";
+    const r = rig(LIFTED, {
+      results: [
+        { url, title: field === "title" ? digits : "日历", snippet: "日期" },
+        { url: "https://weather.example.test/b", title: "成都天气", snippet: "晴" },
+      ],
+    });
+    r.gateway.callTools(search("成都 周六 天气预报")).reply("好的，我们定周六。〔w1〕〔w2〕");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.queries).toEqual(["成都 周六 天气预报"]);
+    expect((await db.query("select state from errands where id = $1", [e.errand.id])).rows).toEqual([{ state: "open" }]);
+    const posted = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [e.s, e.x])).rows[0]!.body;
+    expect(posted.text).toBe("好的，我们定周六。");
+    expect(posted.webSources).toEqual([{ n: 2, url: "https://weather.example.test/b", title: "成都天气" }]);
+    expect((posted.webCites as Array<{ n: number }>).map((c) => c.n)).toEqual([2]);
+    expect(JSON.stringify(posted).includes(digits) || JSON.stringify(posted).includes(percent(digits))).toBe(false);
+    await dropQueued(e.errand.id);
+  });
+
+  test("every page left out: none is stored, and the message still says its run was handed pages (its own links stay plain text)", async () => {
+    const e = await stepDue("pagesall");
+    const digits = "271828182845904";
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [e.a.id, digits]);
+    const r = rig(LIFTED, { results: [{ url: `https://example.org/${digits}`, title: "日历", snippet: "日期" }] });
+    r.gateway.callTools(search("成都 周六 天气预报")).reply("好的，我们定周六。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const posted = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [e.s, e.x])).rows[0]!.body;
+    expect([posted.text, posted.webSources, posted.webCites, posted.plainLinks]).toEqual(["好的，我们定周六。", undefined, undefined, true]);
+    await dropQueued(e.errand.id);
+  });
+});
+
 describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
   test("finding 1: a note A's card lists is guarded even after X lost the right to read it (shared notes off; memory off)", async () => {
     for (const [i, off] of ["shared_notes = false", "memory = false"].entries()) {

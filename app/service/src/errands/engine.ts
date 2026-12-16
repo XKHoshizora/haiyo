@@ -12,14 +12,8 @@ import {
   type WithExternal,
 } from "../agents/external/authority.ts";
 import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type Lane, type RunRow, type TriggeredBy } from "../agents/runs.ts";
-import { nextSiteMidnight } from "../accounts/store.ts";
-import { lockAgent, lockAgentsOf } from "../agents/store.ts";
-import type { Config } from "../config.ts";
-import { lockConversation } from "../conversations/store.ts";
+import { lockAgentsOf } from "../agents/store.ts";
 import { AppError } from "../errors.ts";
-import { classOfCall } from "../metering/admit.ts";
-import { lockPots } from "../metering/wallet.ts";
-import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
@@ -28,7 +22,7 @@ import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { closePerson, type How } from "./person-close.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -1357,48 +1351,6 @@ export async function requeueReport(t: Tx, e: ErrandRow, runId: string, report: 
 }
 
 /**
- * R1S (S4), R5 (D12: "A press queues that final as the owner's own run: lane `own`, caller that owner, on the owner's own points — B's
- * press is B's points, not the share"): A's press of 「让 {X} 总结一下」 or B's press of 「让 {Y} 总结一下」 — that owner's side's refused
- * final queued as that owner's own run (store.ts `queueSummary`) and, in the same transaction, held to what admission will ask of it: on a
- * site model, that owner's pots (`classOfCall`) must have something left, else 402 `no_quota` inline (rolling back; the button stays). On
- * the owner's own provider key nothing is checked. Null for anything else (stranger, stale version, no refused final on that owner's side,
- * Agent busy in S): the route's `not_found`. Same-owner matches initiator (one final in all: X's).
- * Locks: S's row, both Agents', the errand's (`queueSummary`), the run it writes, then the account.
- */
-export async function pressSummary(
-  t: Tx,
-  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
-  o: { errandId: string; by: string; version: number; now: Date },
-): Promise<QueuedTurn | null> {
-  const head = await t.query<{ conversation_id: string | null }>("select conversation_id from errands where id = $1", [o.errandId]);
-  const s = head.rows[0]?.conversation_id ?? null;
-  if (s === null) return null;
-  if (!(await lockConversation(t, s))) return null;
-  await lockAgentsOf(t, s);
-  const e = await lockErrand(t, o.errandId);
-  if (!e) return null;
-  const side: Side | null = e.ownerId === o.by ? "initiator" : e.targetOwnerId === o.by ? "target" : null;
-  if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
-  const queued = await queueSummary(t, e.id, side);
-  if (queued === null) return null;
-  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
-  const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
-  let resolved: Awaited<ReturnType<typeof resolveModel>> = null;
-  try {
-    resolved = await resolveModel(t, config, { ...(await lockAgent(t, agentId, s)), reasoning: "none" });
-  } catch {
-    return queued; // (A key that cannot be read: the run's own begin says so.)
-  }
-  if (resolved === null || resolved.source === "provider") return queued;
-  const tier = resolved.tier === "free" ? "free" : "paid";
-  const { pots } = await lockPots(t, config, ownerId, o.now);
-  if ((await classOfCall(t, { freeTier: tier === "free", freeLeft: pots.A, balance: pots.B })) === null) {
-    throw new AppError(402, "no_quota", tier === "free" ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(o.now, config.siteTimezone).toISOString() } : { reason: "balance" });
-  }
-  return queued;
-}
-
-/**
  * R1S, R2S, R5: the `line` delivery that tells errand `e`'s `side` owner (A for initiator, B for target) `code` (number `n`) FOR the
  * obligation whose delivery key is `owedKey` (store.ts `lineFor`) — its id, which that obligation's refusal names (`line_id`). One statement.
  */
@@ -1417,20 +1369,41 @@ function lineTo(
 
 /**
  * R1S (S3), R5: the line a refused report of `side` tells its owner, and its number —
- *  - initiator (X → A): late → `late_spent` (n = upto); done final → `closingLine(e, "initiator")` (n = 0); ended final → `unavailable_self` (n = upto);
+ *  - initiator (X → A): late → `late_spent` (n = upto); done final → `closingLine(e, "initiator")` (n = 0) — but never `provisional`
+ *    (「…{X} 在总结里写了」: the summary it names is not written) → `unsettled`; ended final → `unavailable_self` (n = upto);
  *  - target (Y → B): late (any cause, its owner's money too) → `stopped_b` (n = upto; frozen table has no `late_spent_b`); done final →
- *    `closingLine(e, "target")` (n = 0) — but never `provisional_b` (「…{Y} 在总结里写了」: the summary it names was not written; R5 fix
- *    round 1, finding 6) → `done_b`; ended final → `stopped_b` (n = upto).
+ *    `closingLine(e, "target")` (n = 0) — never `provisional_b` (R5 fix round 1, finding 6) → `unsettled_b`; ended final → `stopped_b`
+ *    (n = upto).
  */
 function refusedLine(e: Pick<ErrandRow, "state" | "provisional" | "fuse">, side: Side, kind: "final" | "late", upto: number): { code: LineCode; n: number } {
   if (side === "target") {
     if (kind === "late") return { code: "stopped_b", n: upto };
     if (e.state !== "done") return { code: "stopped_b", n: upto };
     const closing = closingLine(e, "target");
-    return { code: closing === "provisional_b" ? "done_b" : closing, n: 0 };
+    return { code: closing === "provisional_b" ? "unsettled_b" : closing, n: 0 };
   }
   if (kind === "late") return { code: "late_spent", n: upto };
-  return e.state === "done" ? { code: closingLine(e, "initiator"), n: 0 } : { code: "unavailable_self", n: upto };
+  if (e.state !== "done") return { code: "unavailable_self", n: upto };
+  const closing = closingLine(e, "initiator");
+  return { code: closing === "provisional" ? "unsettled" : closing, n: 0 };
+}
+
+/**
+ * `side`'s final refused (no summary of that side is written now): its closing line that names the summary — `provisional` /
+ * `provisional_b`, 「先谈到这里，还有没定的，{X} 在总结里写了。」 — is told without it, `unsettled` / `unsettled_b`, 「先谈到这里，还有没定的。」:
+ * a sentence never promises what is not there. Whatever line the refusal itself tells (the closing line adopted, its own, or the money's
+ * `points_self` and `no_summary` beside the closing line). A closing line is held until its side's final or its refusal (deliver.ts
+ * `CLOSING_HELD`), so it is still unwritten here; a summary the owner's press writes later adds to a line that promised nothing. One
+ * statement.
+ */
+async function withoutSummary(t: Tx, e: Pick<ErrandRow, "id" | "ownerId" | "targetOwnerId">, side: Side): Promise<void> {
+  const [from, to] = side === "initiator" ? ["provisional", "unsettled"] : ["provisional_b", "unsettled_b"];
+  await t.query(
+    `update errand_deliveries d set code = $4
+      where d.errand_id = $1 and d.owner_id = $2 and d.kind = 'line' and d.code = $3 and d.message_id is null
+        and not exists (select 1 from errand_deliveries x where x.errand_id = d.errand_id and x.owner_id = d.owner_id and x.kind = 'line' and x.code = $4 and x.n = d.n)`,
+    [e.id, side === "initiator" ? e.ownerId : e.targetOwnerId, from, to],
+  );
 }
 
 /**
@@ -1497,13 +1470,12 @@ async function refuseTold(
     }
   }
   const named = refusedLine(e, side, kind, Number(upto));
-  // Slice B (D6's lost-final line): an EXTERNAL X's final lost for good on a thread settled provisionally is never told `provisional`
-  // (「…{X} 在总结里写了」: the summary it names was not written) — A reads `unavailable_self` (「{X} 现在没法继续，这次已结束。」). Read only
-  // where that line would be told. (PARKED for an in-site X, whose refused final on such a thread still reads `provisional`: a copy
-  // decision outside this slice.)
-  const lost = o.line === undefined && named.code === "provisional" && side === "initiator" && (await externalParty(t, e.initiatorId));
+  // Slice B (D6's lost-final line): an EXTERNAL X's final lost for good on a thread settled provisionally is told `unavailable_self`
+  // (「{X} 现在没法继续，这次已结束。」). Read only where that line would be told. (An in-site X's reads `unsettled`, `refusedLine`.)
+  const lost = o.line === undefined && named.code === "unsettled" && side === "initiator" && (await externalParty(t, e.initiatorId));
   const told: { code: LineCode; n: number } = lost ? { code: "unavailable_self", n: named.n } : named;
   const line = o.line ? await o.line(key, Number(upto)) : (((kind === "final" ? await adoptClosing(t, e, side, key, lost) : null)) ?? (await lineTo(t, e, side, told.code, told.n, key)));
+  if (kind === "final") await withoutSummary(t, e, side);
   if (at !== undefined) {
     await t.query("update errand_obligations set refused_at = now(), tries = tries + 1, line_id = $2, upto_seq = coalesce(upto_seq, $3::bigint) where id = $1", [at.id, line, upto]);
   } else {
@@ -1520,10 +1492,10 @@ async function refuseTold(
  * I3 step 4 (design v3, "one held delivery per side"): the line that tells `side`'s owner its FINAL was refused is that side's closing
  * line itself when it is still held (written by the ending or the settling, not yet in the owner's chat, naming no obligation yet) — it
  * is made the refusal's line (its `owed_key` the obligation's), so the owner reads ONE line for the thread's end, never the ending's and
- * then the refusal's with the same words. Worded truthfully: B's `provisional_b` (「…{Y} 在总结里写了」) becomes `done_b` — no summary
- * was written; and (slice B, `lost`) A's `provisional` (「…{X} 在总结里写了」) of an external X whose final is lost becomes
- * `unavailable_self`, for the same reason. Its id; null when no closing line is held (delivered already, an errand closed while clamped):
- * the caller writes the refusal's own line then, as before.
+ * then the refusal's with the same words. Worded truthfully: a line that names the summary is told without it by the refusal
+ * (`withoutSummary`); and (slice B, `lost`) A's `provisional` of an external X whose final is lost becomes `unavailable_self` here. Its
+ * id; null when no closing line is held (delivered already, an errand closed while clamped): the caller writes the refusal's own line
+ * then, as before.
  */
 async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string, lost = false): Promise<string | null> {
   const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
@@ -1540,8 +1512,8 @@ async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string, lost =
                      order by c.id limit 1)
         and not exists (select 1 from errand_deliveries m where m.errand_id = $1 and m.owner_id = $2 and m.kind = 'line' and m.owed_key = $4)
       returning d.id`,
-    // (What a held line that names an unwritten summary is told as instead: B's always, A's only for an external X's lost final.)
-    [e.id, ownerId, agentId, key, [...CLOSING], side === "target" ? "provisional_b" : lost ? "provisional" : null, side === "target" ? "done_b" : lost ? "unavailable_self" : null],
+    // (An external X's lost final: its held `provisional` is told `unavailable_self`. Every other rewording is `withoutSummary`'s.)
+    [e.id, ownerId, agentId, key, [...CLOSING], lost ? "provisional" : null, lost ? "unavailable_self" : null],
   );
   return rows[0]?.id ?? null;
 }
