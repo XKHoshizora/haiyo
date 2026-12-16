@@ -17,7 +17,8 @@ export type MailKind =
   | "account_disabled"
   | "report_received"
   | "account_deletion"
-  | "content_removed";
+  | "content_removed"
+  | "site_health";
 
 /** How long a mail is worth sending: until the link in it stops working (the routes' own constants); a mail with no such link, a day. */
 const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
@@ -37,6 +38,8 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   account_deletion: 14 * 24 * 60 * 60,
   // A message of theirs an operator removed (src/admin/mail.ts `contentRemovedMail`): their one word of it, worth delivering for a week.
   content_removed: 7 * 24 * 60 * 60,
+  // The daily health mail (src/admin/health.ts): tomorrow's says the next day's numbers; one older than a day tells nothing new.
+  site_health: 24 * 60 * 60,
 };
 
 /**

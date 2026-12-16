@@ -121,6 +121,7 @@ import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
+import { mailSiteHealth } from "./admin/health.ts";
 import { registerAdminClient } from "./admin/files.ts";
 import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
@@ -420,6 +421,12 @@ export async function changeSweep(
   // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
   // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
+  // ... and once a site day, the health mail to the owners when something is wrong or it is Monday (src/admin/health.ts).
+  if (config.admin) {
+    await mailSiteHealth(deps.db, config, mailPolicy(config), log).catch((err: unknown) =>
+      log.warn({ code: (err as { code?: string }).code }, "the daily health mail failed; trying again next interval"),
+    );
+  }
   if (hub) pushWhispers(hub, [...expired, ...reminded.flatMap((r) => (r.whisper ? [r.whisper] : []))]);
   return { unsent: 0, abandoned: 0 };
 }

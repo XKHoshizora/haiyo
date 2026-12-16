@@ -556,6 +556,19 @@ lists every report whatever was mailed. With no active owner nothing is written 
 group or a message (`POST /api/reports/content`) says 「有人举报了一个人。」, 「…一个群。」 or 「…一条消息。」 the same way. The mail that
 reaches the hour's cap says that more may come without one.
 
+**The daily health mail** (`src/admin/health.ts`; the owner's ruling of 2026-12-16). Once a site day (`SITE_TIMEZONE`), at the first
+change sweep after the day begins, the numbers of the day that closed and the queues as they are now are read; when something is wrong,
+or today is a Monday, one `site_health` mail (worth sending for 24 hours) goes to every active owner, once a day whatever restarts or
+processes there are (an advisory lock and the day's outbox row). Numbers only — no name, address, handle, message or id: replies that
+ended and failed, by `error`; replies still queued `WAIT_REPLY_MINUTES` (10) after they could start (the site's own Agents; an
+external Agent waits for its computer) and mails waiting `WAIT_MAIL_MINUTES` (60); the judgement model's calls of the day against
+`JUDGE.dailyLimit` and web search's money against `TOOLS.web.siteUsdPerDay`; mails that failed or expired; the database's size; the
+file disk's free and total bytes (`BLOB_DIR`; not with S3); new accounts; the free allowance's points used and web search's money.
+Push failures (log lines only) and backups (the host's) are said to be unknown. Wrong means: a reply or a mail waiting as above, a mail
+failed, failed replies at least `FAILED_MIN` (5) and `FAILED_SHARE` (20 %) of those that ended, the judgement model or web search at
+`NEAR_LIMIT` (80 %) of the day's, or less than `DISK_FREE_MIN` (10 %) of the disk free. Only with `ADMIN_ORIGIN` (owners are the back
+office's). Counter `site_health` (the number of troubles and of mails, nothing else). `tests/site-health.test.ts`.
+
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
 report's ids, reason, time, decision and the Agent's state now. To an operator who also holds `people.read` (the owner's ruling of
 2026-12-12) it says who is involved too: `agent` `{name, handle}` (its full handle), `owner` `{id, name, handle}` (the Agent's owner,
