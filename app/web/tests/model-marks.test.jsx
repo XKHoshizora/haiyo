@@ -11,7 +11,7 @@ import { ModelSelect, rowDescription } from "../src/pages/ModelSelect.jsx";
 import { modelChoices, pickerGroups } from "../src/pages/ModelPicker.jsx";
 import { ABILITIES, ModelMarks, abilityMarks } from "../src/ui/ModelMarks.jsx";
 import { parseCss, read, rulesFor } from "./css-rules.js";
-import { pickerPanel, pickerRow, rowMarks, rowName, typeInPicker } from "./model-select-helpers.js";
+import { pickerPanel, pickerRow, rowMarks, rowName, rowNote, typeInPicker } from "./model-select-helpers.js";
 
 afterEach(cleanup);
 
@@ -245,6 +245,22 @@ describe("the picker's rows (the words under a model's name)", () => {
     expect(marksUnder("qwen-omni-turbo")).toEqual(["看图", "工具", "听语音"]);
   });
 
+  it("a site model says who processes it (the service's vendor) under its name in the picker, and is found by it; one at no named vendor says nothing", () => {
+    const state = {
+      ...STATE,
+      siteModels: [
+        { id: "zhipu_zai/glm", label: "GLM", tier: "free", vision: false, pdf: false, reasoning: [], tools: true, vendor: "Zhipu AI" },
+        { id: "other/relayed", label: "Relayed", tier: "free", vision: false, pdf: false, reasoning: [], tools: true },
+      ],
+      providers: {},
+    };
+    const [choice] = modelChoices(state).site;
+    expect(choice.terms.includes("zhipu ai")).toBe(true);
+    render(<ModelSelect label="模型" groups={pickerGroups({ choices: modelChoices(state), modelsKnown: true, providersKnown: true })} onChange={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    expect([rowNote(pickerRow("GLM")), rowNote(pickerRow("Relayed"))]).toEqual(["由 Zhipu AI 处理", ""]);
+  });
+
   it("a site model keeps its own boolean tools (the operator's word); audio is the server's answer too", () => {
     const state = { ...STATE, siteModels: [{ id: "omni", label: "Omni", tier: "free", vision: true, pdf: false, reasoning: [], tools: false, audioIn: true, videoOut: true }], providers: {} };
     expect(modelChoices(state).site[0].marks).toEqual(["free", "vision", "audioIn"]);
@@ -272,6 +288,8 @@ describe("the picker's rows (the words under a model's name)", () => {
     expect(pickerPanel().querySelector(".model-legend").textContent).toBe("看图工具");
     expect(rowDescription({ name: "x", marks: ["tools", "vision", "free"] })).toBeUndefined();
     expect(rowDescription({ name: "x", marks: ["vision"], disabled: true, reason: "上下文太小" })).toBe("上下文太小");
+    // A site model says who processes what is said to it.
+    expect(rowDescription({ name: "x", marks: ["free"], processor: "Zhipu AI" })).toBe("由 Zhipu AI 处理");
   });
 
   it("the money only where a site model has a price: a provider's rows never say one", () => {

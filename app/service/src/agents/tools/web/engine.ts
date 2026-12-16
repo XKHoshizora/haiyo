@@ -23,12 +23,13 @@ export interface WebResult {
 
 /**
  * Why a search brought nothing back: the vendor could not be reached or answered with nothing usable (`unavailable`: the
- * network, a bad or too large body), took longer than its time (`timeout`), refused this query (`refused`), or found
- * nothing — also when it answered without searching (`no_results`); or it answered with an error status
- * (`statusError`): it refused the site's key or account — 401, 402 (out of credits or past its spending budget), 403 —
- * (`engine_refused`), it is overloaded — 429, 503 — (`engine_busy`), any other (`engine_failed`).
+ * network, a bad or too large body), took longer than its time (`timeout`), refused this query (`refused`), searched and found
+ * nothing (`no_results`), or answered in words without running a search at all (`not_searched`: no search happened, so there is
+ * no answer to one); or it answered with an error status (`statusError`): it refused the site's key or account — 401, 402 (out of
+ * credits or past its spending budget), 403 — (`engine_refused`), it is overloaded — 429, 503 — (`engine_busy`), any other
+ * (`engine_failed`).
  */
-export type WebSearchError = "unavailable" | "timeout" | "refused" | "no_results" | "engine_refused" | "engine_busy" | "engine_failed";
+export type WebSearchError = "unavailable" | "timeout" | "refused" | "no_results" | "not_searched" | "engine_refused" | "engine_busy" | "engine_failed";
 
 /** What one engine call answered, and what it says the call cost the site in micro-USD when it says so (Exa's `costDollars`). */
 export type WebSearchAnswer = ({ results: WebResult[] } | { error: WebSearchError }) & { costMicroUsd?: bigint };
@@ -193,8 +194,9 @@ async function postSearch(
 
 /**
  * The results of a DeepSeek messages answer (as measured on 2026-11-22: a `server_tool_use` block, then a
- * `web_search_tool_result` whose `content` lists `web_search_result`s): `refused` for a refusal; `no_results` without a
- * result block (it answered without searching), or with none usable; else the first `maxResults` usable ones — an https
+ * `web_search_tool_result` whose `content` lists `web_search_result`s): `refused` for a refusal; `not_searched` without a
+ * result block (it answered without searching: no search happened); `no_results` with a result block holding none usable; else the
+ * first `maxResults` usable ones — an https
  * address without credentials (`webUrlOf`), the title and snippet cleaned (text.ts), the page's age when it parses — in
  * the vendor's order. The vendor's own rewritten queries, site names, icons and encrypted content are never read.
  */
@@ -203,7 +205,7 @@ export function deepseekResults(body: unknown, maxResults: number): WebSearchAns
   if (body.stop_reason === "refusal") return { error: "refused" };
   const content = Array.isArray(body.content) ? body.content : [];
   const block = content.find((b) => isRecord(b) && b.type === "web_search_tool_result");
-  if (!isRecord(block)) return { error: "no_results" };
+  if (!isRecord(block)) return { error: "not_searched" };
   if (!Array.isArray(block.content)) return { error: "unavailable" };
   const results: WebResult[] = [];
   const seen = new Set<string>();

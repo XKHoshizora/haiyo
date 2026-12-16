@@ -135,7 +135,20 @@ const memory = `
    where h.status = 'applied' and coalesce(h.resolved_at, h.created_at) > s.since and coalesce(h.resolved_at, h.created_at) < s.until
      and op ->> 'kind' in ('owner', 'self') and op ->> 'op' in ('add', 'replace', 'remove', 'lock', 'unlock', 'merge', 'split')`;
 
-const queries = { errand: errands, talk: talks, group: groups, made, memory };
+// What a timer made (agents/timers): its answers, counted per timer and room within the interval, by the run that posted each. The
+// Agent's note of the timer (`what`) names it; never the owner's sentence.
+const timed = `
+  select max(m.created_at) as at, 'd.' || tm.id || '.' || c.id as key,
+         jsonb_build_object('kind', 'timed', 'what', tm.what, 'room', case when c.id = s.own then 'own' else c.type end,
+                            'where', ${visible.room}, 'count', count(*)) as fact
+    from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
+    join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
+    join agent_timers tm on tm.id = (r.timed ->> 'id')::uuid and tm.agent_id = s.agent
+    join conversations c on c.id = m.conversation_id
+   where m.kind = 'text' and r.triggered_by = 'timed'
+   group by tm.id, c.id, s.own, s.owner`;
+
+const queries = { errand: errands, talk: talks, group: groups, made, memory, timed };
 export type ActivityKind = keyof typeof queries;
 export interface ActivityRow {
   at: string;

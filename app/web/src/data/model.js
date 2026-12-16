@@ -184,6 +184,16 @@ export function applyWaiting(state, agentId) {
   return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
+/**
+ * The timers of a conversation changed (the service's `timers` push: set, moved on, stopped): counted per conversation and in all
+ * (`*`), so the line under an answer (pages/Timers.jsx) and an Agent's page read them again. Nothing of a timer comes with it.
+ */
+export function applyTimers(state, conversationId) {
+  if (typeof conversationId !== "string" || conversationId === "") return state;
+  const timers = state.timers ?? {};
+  return { ...state, timers: { ...timers, [conversationId]: (timers[conversationId] ?? 0) + 1, "*": (timers["*"] ?? 0) + 1 } };
+}
+
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
 export const stayOf = (state, conversationId) => state.stays[conversationId] ?? 0;
 
@@ -1853,7 +1863,9 @@ function chargedCopy(state, conv, wire) {
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
   // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
+  // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
+  const again =
+    kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
@@ -1872,6 +1884,38 @@ export function applyMessageUpdate(state, wire) {
   let next = state;
   if (list !== held) next = { ...next, messages: { ...next.messages, [id]: list } };
   if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [id]: { ...win, messages: shown } } };
+  return next;
+}
+
+/**
+ * A message an operator removed (the service's `removed` push, after `message.hide`): the copy held — and a detached window's — keeps its
+ * place and its sender but nothing of what it said (`removed`, read as 已被管理员移除), and a quote of it in another message held reads as
+ * one I cannot see. Whatever was delivered before: the words leave this client too.
+ */
+export function applyRemoved(state, conversationId, seq) {
+  if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
+  const strip = (list) => {
+    let changed = false;
+    const next = list.map((m) => {
+      if (m.seq === seq && !m.removed) {
+        changed = true;
+        return { conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text", text: "", createdAt: m.createdAt, removed: true };
+      }
+      if (m.replyTo?.seq === seq && m.replyTo.visible) {
+        changed = true;
+        return { ...m, replyTo: { seq, visible: false } };
+      }
+      return m;
+    });
+    return changed ? next : list;
+  };
+  const held = state.messages[conversationId] ?? [];
+  const list = strip(held);
+  const win = state.windows?.[conversationId];
+  const shown = win ? strip(win.messages) : null;
+  let next = state;
+  if (list !== held) next = { ...next, messages: { ...next.messages, [conversationId]: list } };
+  if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [conversationId]: { ...win, messages: shown } } };
   return next;
 }
 

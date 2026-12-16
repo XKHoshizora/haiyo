@@ -245,7 +245,7 @@ describe("which uses the configuration has (revision 3: slots; 3b: their ids are
       await keys.reload();
       const channelSlots = judgeSlots(c.judge!.channels);
       return {
-        models: Object.fromEntries(c.siteModels.map((m) => [m.baseUrl, keys.siteKey(chatModelSlot(m.apiKeyEnv))])),
+        models: Object.fromEntries(c.siteModels.map((m) => [m.baseUrl, keys.siteKey(chatModelSlot(m.apiKeyEnv!))])),
         channels: Object.fromEntries(c.judge!.channels.map((ch, i) => [ch.url, keys.siteKey(channelSlots[i]!)])),
         uses: keys.uses().map((u) => [u.slot, u.purpose, u.ordinal]),
       };

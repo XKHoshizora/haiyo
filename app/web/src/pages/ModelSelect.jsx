@@ -36,8 +36,12 @@ const SITE_ICON = { iconUrl: asset("assets/agent-family-mark-v2.png"), mark: SIT
 /** A source without a logo: the first character of its name, a leading 我的 aside (so 「我的中转站」 shows 中, not the 我 of every 我的…). */
 const tabInitial = (name) => [...bareProviderName(name)][0] ?? "";
 
-/** What stands under a row's name: why it cannot be chosen (its marks are icons in the row: `decorate` below); none. */
-export const rowDescription = (row) => (row.disabled && row.reason ? row.reason : undefined);
+/**
+ * What stands under a row's name: why it cannot be chosen (its marks are icons in the row: `decorate` below); else, for a site model, who
+ * processes what is said to it (`processor`: docs/design/2026-12-16-admin-models-and-services.md — the picker says who processes it);
+ * none.
+ */
+export const rowDescription = (row) => (row.disabled && row.reason ? row.reason : row.processor ? `由 ${row.processor} 处理` : undefined);
 
 /** Ids from names: each name once, a second of the same name with a zero-width space more. */
 function namer() {
@@ -86,7 +90,8 @@ function catalogueOf(groups, status, levelsOf, levelOf) {
       // without opening a slider with nowhere to move or making a choice take another press.
       const offered = levelsOf(row);
       const levels = offered?.length > 1 ? offered : null;
-      const description = offered?.length === 1 && offered[0].id !== "none" ? `思考：${offered[0].label}` : rowDescription(row);
+      const description =
+        offered?.length === 1 && offered[0].id !== "none" ? [`思考：${offered[0].label}`, row.processor ? `由 ${row.processor} 处理` : null].filter(Boolean).join(" · ") : rowDescription(row);
       models.push({
         id: mid,
         provider: id,

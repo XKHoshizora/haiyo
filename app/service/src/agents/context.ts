@@ -41,6 +41,7 @@ import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
+import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
   ALBUM_NOTE,
@@ -119,6 +120,8 @@ export interface ContextRun {
   ownerId: string;
   conversationId: string;
   coversSeq: number;
+  /** The zone the run's facts are dated in (a timer's answer's moment, agents/timers): its hearer's. Absent: the replay's, else UTC. */
+  timeZone?: string;
   /**
    * The run's conversation is a group, not the Agent's own conversation with its owner (null): the most of the group's
    * history its model is shown — `maxTokens` tokens, counted as the plan counts them (text in weight, attachments at their
@@ -603,6 +606,8 @@ interface MessageRow {
   placed: boolean;
   /** Posted by a new Agent's greeting (`agent_runs.greets`): it answers the creation (covers 0), not a message. */
   greeting: boolean;
+  /** Posted by a timer's reply (`agent_runs.timed`, agents/timers): the fact it was made from; null for any other. */
+  timed: unknown;
   /** The persona proposal the Agent's reply made, if any (`persona_proposals` by `message_id`). */
   proposal_persona: string | null;
   proposal_intro: string | null;
@@ -855,7 +860,7 @@ async function loadPage(
             case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
               (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
               then ${ownFilesSql("m")} end as own_files,
-            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
+            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting, r.timed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
@@ -1060,6 +1065,16 @@ async function loadPage(
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user") loadedOne.personSaid = r.text ?? "";
+    // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
+    // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
+    // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both). The owner's
+    // sentence in it is history at its own place: a reply whose reader came after it (its line, `group.after`) is not shown it.
+    const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
+    if (timed !== null) {
+      const shownSaid = saidShown(timed, run.group?.after ?? 0, run.group === null);
+      const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC", shownSaid), attachments: [], created: true };
+      return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
+    }
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both

@@ -836,6 +836,9 @@ function errandThreads(model) {
   return ids;
 }
 
+/** What a message an operator removed reads as, to everybody (the service's `removed`). */
+export const REMOVED_TEXT = "已被管理员移除";
+
 function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
@@ -846,6 +849,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
+  // An operator removed it for everybody (message.hide): nothing of it is left but the fact.
+  else if (m.removed === true) text = REMOVED_TEXT;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
     const said = noticeText(system, text, nameOf, { agentId, social, groups, group: social_?.kind === "group" });
@@ -875,6 +880,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     via: m.via !== undefined && keepsOwners(m.senderId) ? viaView(m.via) : null,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
+    ...(m.removed === true ? { removed: true } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no
     // more), and the words searched for — only in my Agent's own conversation, whatever a message carries elsewhere.
@@ -957,6 +963,13 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // An Agent's acknowledgement: shown as any message, including in the chat list (rowMessage).
   if (m.ack === true) view.ack = true;
+  // A reply a timer made (`timed`: it came by itself at its time; `stop`: its answers went unread and it stopped there), and the timers a
+  // reply set or changed (`timers`): its small mark and the line under it (pages/Timers.jsx). No key on any other message.
+  if (m.kind === "text" && m.timed && typeof m.timed.id === "string") view.timed = { id: m.timed.id, at: m.timed.at, ...(m.timed.stop === true ? { stop: true } : {}) };
+  if (m.kind === "text" && Array.isArray(m.timers)) {
+    const ids = m.timers.filter((id) => typeof id === "string");
+    if (ids.length > 0) view.timers = ids;
+  }
   // Said at the desk (`desk`: mine or my Agent's, recorded from my DeepSeek Harness session with it): its small mark by the time
   // (pages/Messages.jsx). No key on any other message, so an old view is unchanged.
   if (m.kind === "text" && m.desk === true) {
@@ -1249,6 +1262,8 @@ function holdOf(conv, social, people) {
   if (reason === "agent_deleted") {
     return { kind: "agentDeleted", reason, text: "这个 Agent 已删除，会话只能查看，不能再发送消息。", pending: [], canRestore: false };
   }
+  // The other person deleted their account (accounts/deletion.ts): nobody can write to them; the history stays.
+  if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
   if (reason === "blocked") {
     const name = people[conv.peerId]?.name ?? "对方";
     const lines = [];
@@ -1280,6 +1295,8 @@ function personView(p, version) {
     displayName: p.displayName,
     ...(remark ? { remark } : {}),
     avatar: avatarUrl(p.id, version),
+    // An erased account (accounts/erase.ts): its name, 已注销用户, and no face, nothing to open.
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
   };
 }
 
@@ -1634,6 +1651,7 @@ function othersAgentView(p, version, ownerId) {
     ownerId,
     mine: false,
     avatar: avatarUrl(p.id, version),
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
     loaded: false,
     /** An external Agent's mark, from its public profile (`external {product}`); absent for an in-site one. */
     ...externalKey(p.external),
@@ -1918,6 +1936,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
     waitingNews: model.waiting ?? {},
+    /** Conversation id (and `*`, all) → how many `timers` pushes came (model.js `applyTimers`): the lines and the Agent's page read again. */
+    timersNews: model.timers ?? {},
   };
 }
 

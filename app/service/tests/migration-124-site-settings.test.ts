@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
-import { publishSiteModels } from "../src/site-models.ts";
+import { publishSite } from "../src/site-config.ts";
 import { signUp } from "./helpers/actors.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -71,8 +71,9 @@ describe("124: the back office's settings, and the prices a run was admitted at"
   });
 
   it("Down drops the table and the two columns and nothing else, and the running app goes on with the deployment's models; Up brings them back empty", async () => {
-    await put("site_model_overrides");
-    await publishSiteModels(db, app.deps.config);
+    // (What the back office says of a model is read from site_versions since migration 155, which goes first when 124 is undone.)
+    await db.query("insert into site_versions (body, audit_id) values ($1::jsonb, 1)", [JSON.stringify({ models: [{ id: MODEL.id, inputMicroPerToken: 9 }], jobs: {} })]);
+    await publishSite(db, app.deps.config);
     expect(app.deps.config.siteModels[0]!.inputMicroPerToken).toBe(9);
     const tables = async () => (await db.query<{ n: number }>("select count(*)::int as n from information_schema.tables where table_schema = 'public'")).rows[0]!.n;
     try {
@@ -84,7 +85,7 @@ describe("124: the back office's settings, and the prices a run was admitted at"
       expect(await priceColumns()).toEqual([]);
       expect(await tables()).toBe(before - 1);
       // The app on the older schema: the table read again is "no change", never an error; a core path answers.
-      await publishSiteModels(db, app.deps.config);
+      await publishSite(db, app.deps.config);
       expect(app.deps.config.siteModels[0]!.inputMicroPerToken).toBe(1);
       expect((await app.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(200);
       await runMigrations(url, { quiet: true });
@@ -93,7 +94,7 @@ describe("124: the back office's settings, and the prices a run was admitted at"
       expect(await priceColumns()).toEqual(["input_micro_per_token", "output_micro_per_token"]);
     } finally {
       await runMigrations(url, { quiet: true });
-      await publishSiteModels(db, app.deps.config);
+      await publishSite(db, app.deps.config);
     }
   });
 });

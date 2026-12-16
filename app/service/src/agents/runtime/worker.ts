@@ -691,7 +691,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * finished whole (not stopped, cut or failed) and whose text is a proposal's block with nothing of its own beside it
    * (agents/persona.ts `parseProposalBlock`: no visible text) is asked ONCE more, with no tools (`request`), for the sentence the card
    * comes with: the conversation, the reply as it was, and `OWN_WORDS_TURN` in the system's voice — the call held first (`extend`) at
-   * its text's bytes and its images, and what it used added to `meter`. Nothing of it is streamed: it arrives with the stored message.
+   * its text's bytes and its images, and never made when nothing is left of its owner's points: the reply has its card —, and what it used
+   * added to `meter`. Nothing of it is streamed: it arrives with the stored message.
    * What it says, up to any block of its own, goes before the card (`out.text`); a whole proposal of its own WITH words replaces the
    * first; nothing visible (or a failure, a stop, a refused hold): the reply stays as it was — never a fixed sentence in its place
    * (principle P2). Whether the call was made.
@@ -713,7 +714,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const texts = request.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
     let next: "ok" | "final" | "stop";
     try {
-      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, OWN_WORDS_TURN], room.contextTokens, request.maxOutputTokens) + room.fixedTokens);
+      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, OWN_WORDS_TURN], room.contextTokens, request.maxOutputTokens) + room.fixedTokens, "optional");
     } catch (err) {
       log.error({ err, runId: run.id }, "agent run: could not hold what asking for its own words can cost; its proposal is posted as it is");
       return false;

@@ -21,6 +21,11 @@ export const register = (body) => request("POST", "/api/register", body); // {in
 export const acceptTerms = (body) => request("POST", "/api/me/terms", body); // {termsVersion, privacyVersion, adult: true}
 export const signIn = (body) => request("POST", "/api/auth/sign-in/email", body); // {email, password, rememberMe?}
 export const signOut = () => request("POST", "/api/auth/sign-out");
+/**
+ * Deleting my account (accounts/deletion.ts): with my password → {ok: true, finalAt} (ISO: when it becomes final; a sign-in before then
+ * brings it back); every session of mine ends with it. 403 wrong_password.
+ */
+export const deleteAccount = (password) => request("POST", "/api/me/delete", { password });
 export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify-email", { token }));
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
 export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token}
@@ -231,12 +236,27 @@ export const addMemoryNote = (body) => request("POST", "/api/memory/notes", body
 /** patch: {text?, vault?} → Note */
 export const patchMemoryNote = (noteId, patch) => request("PATCH", `/api/memory/notes/${seg(noteId)}`, patch);
 export const deleteMemoryNote = (noteId) => request("DELETE", `/api/memory/notes/${seg(noteId)}`);
+// ───────── timers (an Agent does something at a set time): the line under an answer, an Agent's page, and 停掉 / 继续 / 改
+/** → {timers: [{id, agentId, conversationId, where: {own, title}, words, repeat, time, date, what, state, why, next, last, missed, mine}]} */
+export const getConversationTimers = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/timers`);
+export const getAgentTimers = (agentId) => request("GET", `/api/agents/${seg(agentId)}/timers`);
+export const stopTimer = (timerId) => request("POST", `/api/timers/${seg(timerId)}/stop`, {});
+export const resumeTimer = (timerId) => request("POST", `/api/timers/${seg(timerId)}/resume`, {});
+/** body: {time: "HH:MM", date?: "YYYY-MM-DD"} (a once's day) → the timer */
+export const changeTimer = (timerId, body) => request("PATCH", `/api/timers/${seg(timerId)}`, body);
 /** → {items, next}. The cursor is opaque and belongs to this Agent's list. */
 export const getAgentActivity = (agentId, before) => request("GET", withQuery(`/api/agents/${seg(agentId)}/activity`, { before }));
 /** → {notes, used, limit, hearsay: [{id, text, speakerName, speakerHandle: string | null, group: {id, title} | null, saidAt}], hearsayUsed, hearsayLimit} */
 export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(agentId)}/memory`);
-/** 最近学到的 → {items: [{kind, noteId, text, vault, how: "add" | "replace" | "manual", at, changeId: string | null}], week, keepDays} */
+/**
+ * 最近学到的 → {items: [{kind, noteId, text, vault, how: "add" | "replace" | "manual", at, changeId: string | null}], week, keepDays, manners?}.
+ * `manners` (怎么跟你说话; absent while the service only observes it): {active, watching}, each [{id, text, said: [my own words]}].
+ */
 export const getAgentLearned = (agentId) => request("GET", `/api/agents/${seg(agentId)}/learned`);
+/** 对，就这样 → {ok}; 404 once it is gone. */
+export const confirmManner = (agentId, mannerId) => request("POST", `/api/agents/${seg(agentId)}/manners/${seg(mannerId)}/confirm`);
+/** 不是, or 撤销 of one the Agent speaks by → {ok}; 404 once it is gone. */
+export const forgetManner = (agentId, mannerId) => request("DELETE", `/api/agents/${seg(agentId)}/manners/${seg(mannerId)}`);
 export const addAgentMemoryNote =(agentId, body) => request("POST", `/api/agents/${seg(agentId)}/memory/notes`, body);
 export const patchAgentMemoryNote = (agentId, noteId, patch) => request("PATCH", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`, patch);
 export const deleteAgentMemoryNote = (agentId, noteId) => request("DELETE", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`);
@@ -311,6 +331,11 @@ export const putBar = (personId) => request("PUT", `/api/bars/${seg(personId)}`)
 export const deleteBar = (personId) => request("DELETE", `/api/bars/${seg(personId)}`);
 /** body: {agentId, reason: "spam" | "harassment" | "privacy" | "other", note?} → 201 {id}. */
 export const reportAgent = (body) => request("POST", "/api/reports", body);
+/**
+ * Reports a person, a group or one message (migration 150): `{kind: "person", personId}` | `{kind: "group", conversationId}` |
+ * `{kind: "message", conversationId, seq, attach}`, each with `reason` and an optional `note` → {id}; 404 not_found.
+ */
+export const reportContent = (body) => request("POST", "/api/reports/content", body);
 /** Answers the persona-fact card at message `seq` → {ok: true, moved}; 409 answered | expired. */
 export const answerPersonaFact = (agentId, seq, move) => request("POST", `/api/agents/${seg(agentId)}/persona-facts/${seg(seq)}`, { move });
 /** What others' use of my Agents has used today against my one number → {limit, used, proactive, ownKeyPoints, reached, byPerson, stopped, notice}. */

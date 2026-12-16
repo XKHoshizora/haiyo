@@ -324,7 +324,8 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     // The owner mentioning a note again is no change (the review counts it, pipeline.ts); a merge is never applied here (pipeline.ts joins
     // its notes and applies it as a dream's merge, `applyDream`).
     // (A `used` changes no note either: the pipeline sets it apart before anything reaches here, memory/used.ts.)
-    if (op.op === "seen" || op.op === "merge" || op.op === "used") return;
+    // (Nor does a `manner`, which is about no note at all: memory/manners.ts.)
+    if (op.op === "seen" || op.op === "merge" || op.op === "used" || op.op === "manner") return;
     if (op.op === "add") {
       if (!allowed(op.kind)) return;
       const text = modelNote(op.text);

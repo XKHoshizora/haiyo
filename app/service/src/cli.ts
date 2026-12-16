@@ -267,13 +267,13 @@ if (command === "migrate") {
     await db.close();
   }
 } else if (command === "models:list") {
-  // The list the site uses (src/site-models.ts: the deployment's SITE_MODELS with the back office's changes per model), each price
-  // with where it comes from. Prices are micro-points per token. The upstream key (apiKeyEnv) is deliberately never read or printed.
+  // The list the site uses (src/site-config.ts: the deployment's SITE_MODELS with what the back office says, and the models it added),
+  // each with where it comes from. Prices are micro-points per token. No key (nor its variable) is ever read or printed.
   const config = loadConfig();
   const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   try {
-    const { models, overrides } = await loadSiteModels(db, config.siteModels, { warn: (_details, msg) => console.error(msg) });
-    for (const line of describeSiteModels(models, overrides)) console.log(line);
+    const { models, live } = await loadSiteModels(db, config.siteModels, { warn: (_details, msg) => console.error(msg) });
+    for (const line of describeSiteModels(models, live)) console.log(line);
   } finally {
     await db.close();
   }
@@ -354,6 +354,7 @@ if (command === "migrate") {
         r.refused === "short" ? "give at least 8 characters of the report's id (see reports:list)"
         : r.refused === "not_found" ? "no report starts with that"
         : r.refused === "ambiguous" ? "more than one report starts with that; give more of it"
+        : r.refused === "not_an_agent" ? "that report is not of an Agent: close it as dismissed, or in the back office"
         : "that report is closed already",
       );
     }

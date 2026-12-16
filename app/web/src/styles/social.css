@@ -52,6 +52,8 @@
 /* 用上了, under a reply of my own Agent: the same quiet line; the note it names is cut to one line until it is opened. */
 .used-notes .shown-notes-toggle { max-width: 100%; }
 .used-notes-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 最近学到的 (pages/LearnedStrip.jsx): the two headings under the notes, how it speaks to me and what it only noticed. */
+.learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
 /* 每周小结 (pages/LearnedWeek.jsx): the Agent's words at a message's size, then the notes they are about, quiet; nothing wider than its column. */
 .learned-week { min-width: 0; overflow-wrap: anywhere; }
 .learned-week-words { margin: 0 0 8px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; }

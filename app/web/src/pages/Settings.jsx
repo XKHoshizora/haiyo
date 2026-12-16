@@ -8,7 +8,7 @@ import { ME } from "../data/identities.js";
 import { dayText, profileErrorText } from "../data/errorTexts.js";
 import { displayName as displayNameProblem, handle as handleProblem } from "../auth/validation.js";
 import { entity, nameOf } from "../state/selectors.js";
-import { Avatar, Btn, Field, KV, Reason, Switch, Tag } from "../ui/primitives.jsx";
+import { Avatar, Btn, Field, KV, Modal, Reason, Switch, Tag } from "../ui/primitives.jsx";
 import { ListHeader } from "./ChatList.jsx";
 import { BlockModal } from "./BlockModal.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
@@ -297,6 +297,75 @@ function HandleForm({ account }) {
   );
 }
 
+/**
+ * 删除账号 (accounts/deletion.ts; the owner's rulings of 2026-12-16, after WeChat's 注销): what goes and what stays, in four plain lines,
+ * before anything is asked; then the password. Once done, every device of mine is signed out (this one too, after the person has read until
+ * when a sign-in brings it back).
+ */
+export const DELETE_LINES = [
+  "你的账号、Agent、记忆和保险箱、点数、模型服务的密钥、形象，以及只有你能看到的聊天、图片和文件，都会被删除。",
+  "你在群里和别人聊天时说过的话会留下，别人仍能看到，名字显示为“已注销用户”。",
+  "提交后，所有设备立刻退出登录；别人搜不到你，也不能再给你发消息或叫你的 Agent。",
+  "14 天内用原来的邮箱和密码登录，就会取消删除，一切照旧；14 天后彻底删除，不能恢复。",
+];
+
+function DeleteAccount({ onDone }) {
+  const { actions } = useStore();
+  const { busy, run } = useAction();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [until, setUntil] = useState(null);
+  const submit = async (event) => {
+    event?.preventDefault();
+    if (busy !== null || !password) return;
+    setError("");
+    const res = await run("delete", () => settled(actions.deleteAccount(password)), () => "");
+    if (!res.ok) {
+      if (res.error?.code !== "busy_here") setError(refusalText(res.error));
+      return;
+    }
+    setUntil(res.value);
+  };
+  if (until !== null) {
+    const day = dayText(until);
+    return (
+      <Modal title="已申请删除账号" onClose={onDone} footer={<Btn variant="primary" onClick={onDone}>好</Btn>}>
+        <p>{day ? `${day}之前用原来的邮箱和密码登录，就会取消删除。` : "14 天内用原来的邮箱和密码登录，就会取消删除。"}所有设备都已退出登录。</p>
+      </Modal>
+    );
+  }
+  return (
+    <>
+      <Btn variant="danger" onClick={() => setOpen(true)}>删除账号</Btn>
+      {open && (
+        <Modal
+          title="删除账号"
+          onClose={() => busy === null && setOpen(false)}
+          locked={busy !== null}
+          footer={
+            <>
+              <Btn onClick={() => setOpen(false)} disabled={busy !== null}>取消</Btn>
+              <Btn variant="danger" onClick={submit} disabled={busy !== null || !password}>{busy !== null ? "提交中…" : "删除账号"}</Btn>
+            </>
+          }
+        >
+          <ul className="plain-list">
+            {DELETE_LINES.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <form onSubmit={submit}>
+            <Field label="密码" error={error} hint="确认是你本人。">
+              <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function ProfilePage() {
   const { state, dispatch, actions } = useStore();
   const signOut = useSignOut();
@@ -323,6 +392,7 @@ function ProfilePage() {
         {signOut && (
           <div className="stack-actions row-actions">
             <Btn variant="danger" onClick={signOut}>退出登录</Btn>
+            <DeleteAccount onDone={signOut} />
           </div>
         )}
       </div>

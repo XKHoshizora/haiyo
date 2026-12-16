@@ -204,7 +204,7 @@ export async function runPersonaAid(deps: PersonaAidDeps, agent: Claimed, closin
   let cut = false;
   const candidates: Candidate[] = [];
   for (const [order, s] of sentences.entries()) {
-    const asked = await askAllOutcome(sort, personaState(s.asked, agent.names), [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE, chargeUnsent: false });
+    const asked = await askAllOutcome(sort, personaState(s.asked, agent.names), [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE });
     if (asked.started) started++;
     if (asked.answers === null) {
       // A moment's refusal, the limits unreadable, the stop: the version is read whole at a later pass.

@@ -249,7 +249,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter" | "timersTimer"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -257,7 +257,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, timersNow, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -288,6 +288,9 @@ export function useApp(
     noteJudgeTimer: false,
     // Nor Agent friends' worker (`app.friends.tick()` works by hand).
     friendsTimer: false,
+    // Nor the timers' worker (`app.timers.tick(now)` works by hand, at a given clock); and the `timer` tool's clock, when a file gives one.
+    timersTimer: false,
+    ...(timersNow ? { timersNow } : {}),
     // Nor the look's description writer (`app.lookWriter.runOnce()` writes by hand).
     lookWriter: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
@@ -371,10 +374,12 @@ export function useApp(
       // So do external Agents' rows: the next file's app would be built WIRED by them (src/agents/external/wire.ts reads, at build,
       // whether any exists) — a file that made none of them must not get the seam, the hub and their routes from a neighbour's last test.
       const external = await externalRowsExist(database).catch(() => false);
-      // So do the back office's settings (站点模型): the next file's app reads them when it is built, before its first clean-up (a schema
-      // below 124 has no such table: nothing to do).
+      // So do the back office's settings (站点模型) and what 模型与功能 and 供应商 wrote (site_versions, site_connections, migration 155):
+      // the next file's app reads them when it is built, before its first clean-up (a schema below 124 or 155 has no such table: nothing
+      // to do for it).
       const settings = await database.query("select exists (select 1 from site_settings) as found").then((r) => r.rows[0]?.found === true, () => false);
-      if (left || audited || external || settings) await truncateAll(database, true);
+      const site = await database.query("select exists (select 1 from site_versions) or exists (select 1 from site_connections) as found").then((r) => r.rows[0]?.found === true, () => false);
+      if (left || audited || external || settings || site) await truncateAll(database, true);
     }
     await database?.close();
     for (const [name, value] of previous) {

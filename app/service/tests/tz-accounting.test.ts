@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { freeUsedToday, freshAccountingDay, memoryUsedToday, nextSiteMidnight, siteDay } from "../src/accounts/store.ts";
 import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import type { Db, Queryable, Tx } from "../src/db.ts";
-import { siteAndErrandJudgementsOn } from "../src/errands/judge.ts";
+import { errandJudgementsOn } from "../src/errands/judge.ts";
+import { judgementsOn, memoryJudgementsOn } from "../src/judge/day.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -95,16 +96,15 @@ describe("the day the default changes (Asia/Shanghai → UTC) on an existing dat
     expect(await freeUsedToday(db, p.id, new Date("2026-12-09T00:00:00Z"), "UTC")).toBe(0n);
   });
 
-  it("the fresh day leaves the errands' judgements: their sum is errands' share of the site's judge budget (as `judge_usage` is the site's), so memory's own count stays what it was", async () => {
+  it("the fresh day leaves the errands' judgements: their sum is errands' share of the site's judge budget (as `judge_usage` is the site's); memory's, each owner's own day, starts afresh under the site's total", async () => {
     const p = await signUp(app, "acc_errand_judge");
     const day = "2026-12-07";
     await db.query("insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, 40)", [p.id, day]);
     await db.query("insert into judge_usage (day, calls) values ($1::date, 100) on conflict (day) do update set calls = excluded.calls", [day]);
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 7)", [p.id, day]);
-    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40, friends: 0 });
+    expect([await judgementsOn(db, day), await errandJudgementsOn(db, day), await memoryJudgementsOn(db, day)]).toEqual([100, 40, 7]);
     await freshAccountingDay(db, new Date("2026-12-07T20:00:00Z"), "UTC");
-    // Memory's own judgements are the site's less errands': 60 before, 60 after (erasing errands' 40 would have made it 100).
-    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40, friends: 0 });
+    expect([await judgementsOn(db, day), await errandJudgementsOn(db, day), await memoryJudgementsOn(db, day)]).toEqual([100, 40, 0]);
     // The owner's own memory judgements of the day start afresh.
     expect((await db.query("select count(*)::int as n from memory_judge_usage where owner_id = $1", [p.id])).rows[0].n).toBe(0);
   });

@@ -35,6 +35,7 @@ import {
   applyModels,
   applyPrincipals,
   applyRemark,
+  applyRemoved,
   applyRun,
   applyAgentContacts,
   holdsGroupRuns,
@@ -42,7 +43,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
-  applyWaiting,
+  applyWaiting, applyTimers,
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
@@ -697,8 +698,11 @@ export function start(
         return;
       }
       case "conversation":
-        if (model.conversations[event.id]) need.convs.add(event.id);
-        else need.sync = true; // added (again)
+        if (model.conversations[event.id]) {
+          need.convs.add(event.id);
+          // (Its members changed: an Agent taken out ends its timers there at that moment — the lines read them again.)
+          setModel(applyTimers(model, event.id));
+        } else need.sync = true; // added (again)
         return;
       case "gone":
         setModel(applyGone(model, event.id));
@@ -729,6 +733,10 @@ export function start(
         if (typeof event.id === "string") order.word(lookKey(event.id));
         setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
+      case "removed":
+        // A message an operator removed (`message.hide`): its words leave the copy held and every quote of it, at once.
+        setModel(applyRemoved(model, event.conversationId, event.seq));
+        return;
       case "remark":
         // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own
         // sockets are ever told one (the service's `pushRemark`).
@@ -754,6 +762,10 @@ export function start(
       case "whisper":
         // A whisper of mine made, answered or expired (one of a conversation not held is left to the sync that brings it).
         setModel(applyWhisper(model, event.whisper));
+        return;
+      case "timers":
+        // The timers of a conversation changed (set, moved on, stopped): read again where they are shown (pages/Timers.jsx).
+        setModel(applyTimers(model, event.conversationId));
         return;
       case "waiting":
         // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open

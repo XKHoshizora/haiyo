@@ -12,6 +12,8 @@ import { sweepOrphans } from "../src/attachments/store.ts";
 import { capture, closeRecord, closeOfRun, dispatch, markDispatched, markStored, openPictureParts, PictureNotStored, reconcile, recordFor, reserve, storeGenerated, type PictureRecord } from "../src/images/records.ts";
 import { getMessage } from "../src/messages/read.ts";
 import { room } from "../src/metering/pool.ts";
+import { remindInSettlement } from "../src/metering/reminders.ts";
+import { settle } from "../src/metering/settle.ts";
 import { lockPots, readParts } from "../src/metering/wallet.ts";
 import type { AttachmentRef } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -463,6 +465,46 @@ describe("recovery and reconciliation", () => {
     expect(await reconcile({ db, blobs: app.deps.blobs }, app.log)).toEqual({ void: 0, unknown: 0, discarded: 1 });
     expect(await stateOf(record.id)).toMatchObject({ state: "discarded", free: "0", balance: "0" });
     expect((await db.query("select 1 from attachments where id = $1", [picture.id])).rowCount).toBe(0);
+  });
+});
+
+describe("a picture by an Agent on its owner's own key", () => {
+  // Its model costs its owner nothing, so its settlement read nothing of the pots and never said that a day runs low.
+  it("is spent as any other points are: its owner is told at 80 % of the day's allowance, and when it takes the last of the balance", async () => {
+    const own = async (name: string) => {
+      const w = await world(name);
+      await db.query("update agent_runs set source = 'provider', model = 'own-1', money_rule = 1 where id = $1", [w.runId]);
+      return w;
+    };
+    const told = async (w: World) => (await db.query("select threshold from allowance_reminders where owner_id = $1", [w.owner.id])).rows;
+    /** The reply ends: settled and, in the same transaction, the reminder its settlement calls for. */
+    const end = (w: World) =>
+      db.tx(async (t) => {
+        const settled = await settle(t, app.deps.config, w.runId, { inputTokens: 900, outputTokens: 20 }, { inputChars: 0, outputChars: 0 }, "done", NOON, { log: app.log });
+        await remindInSettlement(t, app.deps.config, w.owner.id, settled, NOON, w.agentId);
+        return settled;
+      });
+    const drew = async (w: World) => {
+      const record = await mustReserve(w);
+      await post(w, "好了", { recordId: record.id, attachment: await store(w, record) });
+    };
+    // 2 of the day's 10 used, then the picture's 6: 80 %.
+    const a = await own("il_key_warn");
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 2000000)", [a.owner.id, siteDay(NOON, "Asia/Shanghai")]);
+    await drew(a);
+    expect(await end(a)).toMatchObject({ cls: null, balanceMicro: 0n, drawnMicro: 0n, after: { freeUsedMicro: 8_000_000n, balanceMicro: 0n } });
+    expect(await told(a)).toEqual([{ threshold: "warn" }]);
+    // 7 used, and a balance of 3: the picture takes the last of both.
+    const b = await own("il_key_empty");
+    await grant(db, b.owner.id, 3_000_000n);
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 7000000)", [b.owner.id, siteDay(NOON, "Asia/Shanghai")]);
+    await drew(b);
+    expect(await end(b)).toMatchObject({ drawnMicro: 3_000_000n, after: { freeUsedMicro: 10_000_000n, balanceMicro: 0n } });
+    expect(await told(b)).toEqual(expect.arrayContaining([{ threshold: "empty" }]));
+    // A reply on the same key that drew nothing reads nothing of the pots and says nothing.
+    const c = await own("il_key_none");
+    expect(await end(c)).toMatchObject({ drawnMicro: 0n, after: null });
+    expect(await told(c)).toEqual([]);
   });
 });
 

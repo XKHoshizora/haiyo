@@ -59,6 +59,20 @@ export async function listRoomVersioned(q: Queryable, room: Room): Promise<Array
   return rows.map((r) => ({ note: toNote(room.kind, r), version: r.version }));
 }
 
+/**
+ * `listRoomVersioned`, and in the same statement `value`: one more thing about whose room it is (`$1`), as SQL. It is there also when the
+ * room is empty.
+ */
+export async function listRoomWith(q: Queryable, room: Room, value: string): Promise<{ notes: Array<{ note: Note; version: string }>; value: unknown }> {
+  const { rows } = await q.query<{ value: unknown } & ((NoteRow & { version: string }) | { id: null })>(
+    `select asked.value, n.* from (select ${value} as value) asked
+       left join (select ${NOTE_COLUMNS}, ${exactTs("updated_at")} as version from ${TABLE[room.kind]} where ${COLUMN[room.kind]} = $1) n on true
+      order by n.created_at, n.id`,
+    [keyOf(room)],
+  );
+  return { notes: rows.flatMap((r) => (r.id === null ? [] : [{ note: toNote(room.kind, r), version: r.version }])), value: rows[0]!.value };
+}
+
 /** What a write left of the notes `ids` of `room`, by id: the exact `updated_at` and `seen_at`, and the strength. */
 export async function stampsOf(q: Queryable, room: Room, ids: ReadonlyArray<string>): Promise<Map<string, { updatedAt: string; seenAt: string; strength: number }>> {
   if (ids.length === 0) return new Map();

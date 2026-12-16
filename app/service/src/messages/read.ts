@@ -429,6 +429,8 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
+  // Removed by an operator (`message.hide`): nothing of what it said is left to show — no quote, no file, no lookup.
+  if ((msg.body as { removed?: unknown }).removed === true) return { ...wire, text: "", removed: true };
   const { album, one } = filesOf(msg);
   if (album) {
     // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
@@ -441,7 +443,8 @@ function toWire(
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
-    const q = visibleQuote;
+    // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
+    const q = visibleQuote && (visibleQuote.body as { removed?: unknown }).removed !== true ? visibleQuote : null;
     if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
       const quote: Extract<NonNullable<WireMessage["replyTo"]>, { visible: true }> = {
         seq: replyToSeq,
@@ -496,6 +499,13 @@ function toWire(
     const wrote = replyFilesOf(msg.body);
     if (wrote.length > 0) wire.files = wrote.map(wireFile);
     if (msg.body.stopped === true) wire.stopped = true;
+    // A reply a timer made, and the timers a reply set or changed (agents/timers): to every reader of the reply.
+    const timed = msg.body.timed as { id?: unknown; at?: unknown; stop?: unknown } | undefined;
+    if (timed && typeof timed.id === "string" && typeof timed.at === "string") wire.timed = { id: timed.id, at: timed.at, ...(timed.stop === true ? { stop: true as const } : {}) };
+    if (Array.isArray(msg.body.timers)) {
+      const ids = (msg.body.timers as unknown[]).filter((id): id is string => typeof id === "string");
+      if (ids.length > 0) wire.timers = ids;
+    }
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;
     if (proposal) wire.proposal = toWireProposal(proposal);

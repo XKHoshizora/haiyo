@@ -181,6 +181,13 @@ export async function refreshCatalog(fetcher: typeof fetch, log: { warn(fields: 
 }
 
 /**
+ * When this process last refreshed the catalogue and when it will next (null: not yet / no refresh runs): what 模型与功能 tells an
+ * operator about a price not known yet (docs/design/2026-12-16-admin-models-and-services.md: points follow the catalogue's official prices).
+ */
+const schedule: { lastAt: Date | null; nextAt: Date | null } = { lastAt: null, nextAt: null };
+export const catalogSchedule = (): { lastAt: Date | null; nextAt: Date | null } => ({ ...schedule });
+
+/**
  * Each process keeps its own pair. A rollout can make every instance ready together, before the hourly jitter
  * has had a chance to spread them out. Serve the vendored pair while waiting a random part of the first minute.
  * One guarded connection of its own (no user's key, no slot taken from a reply), one attempt at a time. Tests
@@ -193,10 +200,17 @@ export function registerCatalogRefresh(app: FastifyInstance, config: Config["cat
   let timer: NodeJS.Timeout | undefined;
   const tick = async () => {
     await refreshCatalog(get, app.log, stop.signal);
-    if (!stop.signal.aborted) timer = setTimeout(tick, Math.round(config.intervalMs * (0.95 + random() * 0.1))).unref();
+    schedule.lastAt = new Date();
+    if (stop.signal.aborted) return;
+    const wait = Math.round(config.intervalMs * (0.95 + random() * 0.1));
+    schedule.nextAt = new Date(Date.now() + wait);
+    timer = setTimeout(tick, wait).unref();
   };
+  // Once at start (within its first minute), then about hourly.
   app.addHook("onReady", async () => {
-    timer = setTimeout(tick, Math.floor(random() * 60_000)).unref();
+    const wait = Math.floor(random() * 60_000);
+    schedule.nextAt = new Date(Date.now() + wait);
+    timer = setTimeout(tick, wait).unref();
   });
   app.addHook("onClose", async () => {
     clearTimeout(timer);

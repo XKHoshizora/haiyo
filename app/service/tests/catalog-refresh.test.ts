@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { providerContext, unlistedLevels } from "../src/models/resolve.ts";
 import { API_URL, MAX_DOWNLOAD_BYTES, MODELS_URL, type CatalogProvider } from "../src/providers/catalog-reduction.ts";
-import { refreshCatalog, registerCatalogRefresh } from "../src/providers/catalog-refresh.ts";
+import { catalogSchedule, refreshCatalog, registerCatalogRefresh } from "../src/providers/catalog-refresh.ts";
 import { catalogue, catalogueModels, replaceCatalogue } from "../src/providers/catalogue.ts";
 import * as hints from "../src/providers/hint-index.ts";
 import { modelHints } from "../src/providers/hints.ts";
@@ -239,8 +239,12 @@ describe("the catalogue timer", () => {
     registerCatalogRefresh(app, config, true, fetcher, () => 0);
     await app.ready();
     expect(fetcher).not.toHaveBeenCalled();
+    // Once at start: 模型与功能 can say when an unknown price is looked up (`catalogSchedule`).
+    expect(catalogSchedule().nextAt?.getTime()).toBe(Date.now());
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(catalogSchedule().lastAt?.getTime()).toBe(Date.now());
+    expect(catalogSchedule().nextAt?.getTime()).toBe(Date.now() + intervalMs * 0.95);
     await vi.advanceTimersByTimeAsync(intervalMs * 0.95 - 1);
     expect(fetcher).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);

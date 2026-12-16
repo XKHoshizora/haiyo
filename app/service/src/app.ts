@@ -20,6 +20,8 @@ import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
 import { errSerializer } from "./log-errors.ts";
 import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
+import { registerDeletionRoutes } from "./accounts/deletion.ts";
+import { eraseDue, reapplyErasureList } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
@@ -34,7 +36,7 @@ import { announceEnded, leaveGroupsOfDeleted } from "./agents/group-leave.ts";
 import { endMemoryCalls } from "./memory/call.ts";
 import { startNoteJudge, type NoteJudge } from "./memory/judge.ts";
 import { runSummary } from "./agents/summary/job.ts";
-import { createLookWriter, type LookWriter } from "./agents/look-writer.ts";
+import { createLookWriter, lookWriterModel, type LookWriter } from "./agents/look-writer.ts";
 import { listenLookChanges } from "./agents/look-signal.ts";
 import pg from "pg";
 import { runDigestJob } from "./memory/digest.ts";
@@ -79,9 +81,13 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerContentReportRoutes } from "./social/content-reports.ts";
 import { registerAgentGroups } from "./social/agent-groups.ts";
 import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
 import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
+import { announceTimers } from "./agents/timers/announce.ts";
+import { registerTimerRoutes } from "./agents/timers/routes.ts";
+import { createTimersWorker, type TimersWorker } from "./agents/timers/worker.ts";
 import { askOfExternalRun } from "./errands/ask.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
@@ -98,7 +104,8 @@ import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
-import { markSiteEffortRefused, publishSiteModels } from "./site-models.ts";
+import { publishSite } from "./site-config.ts";
+import { markSiteEffortRefused } from "./site-models.ts";
 import { publishSiteNumbers } from "./site-numbers.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
@@ -116,10 +123,12 @@ import { registerPushRoutes } from "./push/routes.ts";
 import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
 import { expireWhispers, removeOldWhispers } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
+import { siteSpendWatch } from "./metering/site-spend.ts";
 import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
+import { mailSiteHealth } from "./admin/health.ts";
 import { registerAdminClient } from "./admin/files.ts";
 import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
@@ -245,6 +254,8 @@ declare module "fastify" {
     noteJudge: NoteJudge;
     /** Agent friends' worker (src/agents/friends/worker.ts): queues the turns that wait in pair chats; `wake()` after a commit that made one wait. */
     friends: FriendsWorker;
+    /** Timers' worker (src/agents/timers/worker.ts): at a timer's moment, its reply; `tick(now)` does one pass. */
+    timers: TimersWorker;
     /** The look's description writer (src/agents/look-writer.ts): `runOnce()` does one job; woken by an upload. */
     lookWriter: LookWriter;
     /** The operators' login (src/admin/auth.ts), or null when `ADMIN_ORIGIN` is unset: then nothing of the back office exists. */
@@ -256,6 +267,8 @@ const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** What is not a dependency of the routes: where the log goes. */
 export interface BuildOptions {
+  /** The first wait before the erasure list outside the database is asked again when it cannot be read (doubling, at most 30 s); tests shorten it. */
+  erasureListRetryMs?: number;
   /** JSON log lines at info level go here (tests capture them). Default: stdout, and nothing under test. */
   logStream?: { write(line: string): void };
   /** Delay before the first scheduled attachment sweep (default one minute); tests shorten it. */
@@ -352,6 +365,13 @@ export interface BuildOptions {
    */
   friendsTimer?: false;
   /**
+   * The timers' worker by itself (its timer every `AGENT_TIMERS_POLL_MS`, src/agents/timers/worker.ts). Tests: `false` turns it off
+   * (`app.timers.tick(now)` does one pass by hand, at a given clock), as the harness does, for the same reason as `heartbeat`.
+   */
+  timersTimer?: false;
+  /** The clock the `timer` tool counts by (src/agents/timers/tool.ts); default the wall clock. Tests fake it. */
+  timersNow?: () => Date;
+  /**
    * What errands milestone 2 has built (errands/basis.ts `Built`), for the errands service and the reply worker's port alike. Default the
    * constants (`BUILT`: clamped until I3's flip). Tests: lifted, to run a milestone-2 path through the application as it is put together.
    */
@@ -380,7 +400,12 @@ export interface BuildOptions {
  * off never keeps them.)
  * `hub` null: nobody to tell yet.
  */
-export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: FastifyBaseLogger, hub: Pick<Hub, "pushWhisper"> | null): Promise<{ unsent: number; abandoned: number }> {
+export async function changeSweep(
+  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built" | "blobs">>,
+  config: Config,
+  log: FastifyBaseLogger,
+  hub: Pick<Hub, "pushWhisper" | "pushNoticeAgain"> | null,
+): Promise<{ unsent: number; abandoned: number }> {
   await sweepMemoryChanges(deps.db).catch((err: unknown) => log.warn({ code: (err as { code?: string }).code }, "memory change sweep failed; trying again next interval"));
   await sweepDiagnostics(deps.db).catch(() => log.warn({ code: "run_diagnostics_sweep_failed" }));
   const expired = await expireWhispers(deps.db, new Date(), { elsewhereTtlHours: config.whispers.elsewhereTtlHours }).catch((err: unknown) => {
@@ -404,9 +429,23 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return { mails: 0, links: 0 };
   });
   if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
+  // Accounts whose 14 days after their person asked to delete them are over (and ids on the erasure list a restore brought back) are
+  // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
+  if (deps.conversations && deps.blobs) {
+    const noticeAgain = hub ? (conversationId: string, ownerId: string, seq: number) => void hub.pushNoticeAgain(conversationId, ownerId, seq) : undefined;
+    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}), ...(noticeAgain ? { noticeAgain } : {}) }).catch((err: unknown) =>
+      log.warn({ code: (err as { code?: string }).code }, "account erasure sweep failed; trying again next interval"),
+    );
+  }
   // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
   // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
+  // ... and once a site day, the health mail to the owners when something is wrong or it is Monday (src/admin/health.ts).
+  if (config.admin) {
+    await mailSiteHealth(deps.db, config, mailPolicy(config), log).catch((err: unknown) =>
+      log.warn({ code: (err as { code?: string }).code }, "the daily health mail failed; trying again next interval"),
+    );
+  }
   if (hub) pushWhispers(hub, [...expired, ...reminded.flatMap((r) => (r.whisper ? [r.whisper] : []))]);
   return { unsent: 0, abandoned: 0 };
 }
@@ -638,11 +677,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     siteKeys,
     pictureLedger: () => agentPort.ledger,
   };
-  // 站点模型 (src/site-models.ts): the back office's changes per model over the deployment's SITE_MODELS, read once here — a schema
-  // without the table yet reads as none —; from then on each committed change rebuilds this list. What could not be read is said once
-  // the app's log is there (below).
+  // 模型与功能 and 供应商 (src/site-config.ts): what the back office says of the deployment's SITE_MODELS, the models it added and the
+  // jobs it pinned, read once here — a schema without the tables yet reads as none —; from then on each committed change rebuilds this
+  // list. What could not be read is said once the app's log is there (below); it never stops the start.
   const unreadModels: Array<[Record<string, unknown>, string]> = [];
-  await publishSiteModels(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
+  await publishSite(db, config, { warn: (details, msg) => void unreadModels.push([details, msg]) }).catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });
@@ -748,8 +787,29 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  // The erasure list's copy outside the database (accounts/erase.ts), put back FIRST — the first onReady hook, so before any worker, mail
+  // or connection starts and before the server listens: a restored backup cannot let an erased account sign in, be found or be served
+  // for a moment. When the file store cannot be read the server does not start; it asks again, waiting longer each time (at most 30 s),
+  // and logs each try — during a deploy the instance before stays up meanwhile.
+  app.addHook("onReady", async () => {
+    for (let wait = options.erasureListRetryMs ?? 1000; ; wait = Math.min(wait * 2, 30_000)) {
+      try {
+        const back = await reapplyErasureList(deps);
+        if (back > 0) app.log.warn({ metric: "erasures_reapplied", count: back }, "accounts on the erasure list were back in the database; they are erased again");
+        return;
+      } catch (err) {
+        app.log.error({ code: (err as { code?: string }).code ?? "erasure_list_unread" }, "the erasure list outside the database could not be read; not serving until it can");
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  });
   registerErrorHandling(app);
   for (const [details, msg] of unreadModels) app.log.warn(details, msg);
+  // A look writer the deployment names that is no site model with vision (docs/design/2026-12-16-admin-models-and-services.md, After
+  // review 6): only its starting value — said once, and no description is written until 模型与功能 names one. It no longer stops the start.
+  if (config.siteJobs?.look === undefined && config.look.model !== null && lookWriterModel(config) === null) {
+    app.log.warn({ metric: "look_model_missing" }, "LOOK.model names no site model with vision; no description is written until the back office names one");
+  }
   // A site model's, the judgement model's, the mail's or push's key that is nowhere — not in the back office, not in its variable — no
   // longer stops the start (config.ts `checkKeyVariable`, `mailSettings`): said once here, by its name; such a model is not there to
   // call, mail waits in the outbox, and nothing is pushed, until a key is set.
@@ -1036,6 +1096,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const memory = deps.memory;
   // Agent friends' worker (src/agents/friends/worker.ts) is built right after the port it announces through; the port wakes it by name.
   let friendsWorker: FriendsWorker | null = null;
+  // Who sees a conversation's timers is told when they change (src/agents/timers/announce.ts): by the tool, the routes and the worker.
+  const timersChanged = (conversationId: string): void => announceTimers(deps.db, app.realtime, app.log, conversationId);
   const agentPort = createAgentPort({
     db: deps.db,
     config,
@@ -1077,6 +1139,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       return options.tools === false ? null : deps.pictures;
     },
     firstPicture: (runId) => finishFirstLooks(app, runId),
+    timers: { changed: timersChanged, ...(options.timersNow ? { now: options.timersNow } : {}) },
   });
   const agentWorker = createAgentWorker({
     port: agentPort,
@@ -1117,6 +1180,20 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.decorate("friends", friends);
   app.addHook("onReady", async () => friends.start());
   app.addHook("onClose", async () => friends.stop());
+  // Timers' worker (src/agents/timers/worker.ts): at a timer's moment, its reply, announced through the port. Its timer starts once the
+  // app is ready (what a restart left due fires then, once, late); closing the app stops it and waits for the pass under way.
+  const timers = createTimersWorker({
+    db: deps.db,
+    config,
+    log: app.log,
+    announce: (run) => agentPort.announce(run),
+    changed: timersChanged,
+    pollMs: config.agentTimersPollMs,
+    background: options.timersTimer !== false,
+  });
+  app.decorate("timers", timers);
+  app.addHook("onReady", async () => timers.start());
+  app.addHook("onClose", async () => timers.stop());
   // The look's description writer: the site's vision model, woken by an upload; its outcome goes to the owner's tabs.
   const lookWriter = createLookWriter({
     db: deps.db,
@@ -1170,6 +1247,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // The post already paid for the picture. An unavailable file store or a lost read here may delay a copy but must
   // never keep the rest of the site from starting, or make the owner pay to draw the picture a second time.
   const copyFirstLooks = () => finishFirstLooks(app).catch(() => app.log.warn({ metric: "first_look_pending" }, "the next sweep will check for first pictures"));
+  const watchSiteSpend = siteSpendWatch({ db: deps.db, config, log: app.log });
   const staleRunSweep = {
     run: async (): Promise<number> => {
       const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
@@ -1177,6 +1255,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       // and the ledger is read again — let go once nothing is open and the switch is off (`ledgerRead`, IMG-16).
       if (agentPort.ledger) await reconciled();
       await copyFirstLooks();
+      await watchSiteSpend().catch((err: unknown) => app.log.warn({ metric: "site_spend_unread", code: (err as { code?: string }).code }, "site models: today's spending could not be read; the next sweep reads it again"));
       return released;
     },
   };
@@ -1268,9 +1347,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerRegistrationRoutes(app, perMinute, answerFloor);
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
+  registerDeletionRoutes(app);
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerContentReportRoutes(app);
   registerFriendshipRoutes(app);
   // The creation route is shared. Making a group of Agents still spends one of the same changes as a later pull.
   const agentGroupChanges = perPrincipalLimit(app, 20);
@@ -1288,6 +1369,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const { endDrafts } = registerAgentRoutes(app, { draftRuns, readLimit: ownReads, greeting: options.greeting !== false });
   registerMemoryRoutes(app, { readLimit: ownReads });
   registerWhisperRoutes(app);
+  registerTimerRoutes(app, options.timersNow ? { now: options.timersNow } : {});
   // The service's stop ends what this process was working on — the worker's replies and the persona drafts under way —
   // together, within SHUTDOWN_GRACE_MS (agentWorker.stop bounds itself). First of all the proactive scheduler is closed,
   // so that no debounce ends in a judgement once the stop has begun; a decision in flight is waited for as long (what it
@@ -1393,7 +1475,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   );
 
   // The back office's routes (src/admin/routes.ts): only with `ADMIN_ORIGIN`, and on the admin host only (src/admin/host.ts).
-  if (operatorAuth) registerAdminRoutes(app, operatorAuth);
+  if (operatorAuth) registerAdminRoutes(app, operatorAuth, { allowInsecureLocal: options.allowInsecureLocal === true });
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.
   registerAppLinks(app);
   // Last: the wildcard must never get ahead of an API route (a more specific route always wins, but be explicit).
