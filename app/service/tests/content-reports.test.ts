@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS } from "../src/admin/commands.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
+import { closeAllSockets, issueTicket, tryConnect, type TestSocket } from "./helpers/ws.ts";
 
 /**
  * Reporting a person, a group and one message inside the app (migration 157; the owner's rulings of 2026-12-16): the same quiet form as an
@@ -22,6 +23,9 @@ const people = new Proxy(app, {
 });
 beforeEach(async () => {
   await clearOperators(db);
+});
+afterEach(async () => {
+  await closeAllSockets();
 });
 
 let n = 0;
@@ -146,6 +150,50 @@ describe("message.hide {reportId}", () => {
     expect((await db.query("select agent_id, person_id from agent_reports where id = $1", [id])).rows[0]).toEqual({ agent_id: x.id, person_id: null });
     expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
     expect((await mails("content_removed")).map((m) => m.recipient)).toEqual([w.c.email]);
+  }, 120_000);
+});
+
+describe("a removed message leaves every copy (the review of 2026-12-16, BLOCKS 8 and 9)", () => {
+  /** A socket of `who`'s, on the people's host. */
+  async function socketOf(who: Actor): Promise<TestSocket> {
+    const r = await tryConnect(people, { ticket: await issueTicket(people, who), headers: { host: new URL(app.deps.config.appOrigin).host } });
+    if (!("socket" in r)) throw new Error(`socket refused: ${r.status}`);
+    return r.socket;
+  }
+
+  it("every reader connected now is told at once (removed: the conversation and the seq), whatever was delivered before", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const sock = await socketOf(w.a);
+    const seq = Number(await say(w.c, w.g, "马上被移除"));
+    await sock.next((e) => e.type === "message" && e.message?.seq === seq);
+    const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
+    expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
+    expect(await sock.next((e) => e.type === "removed")).toEqual({ type: "removed", conversationId: w.g, seq });
+  }, 120_000);
+
+  it("its words leave the picture record of it, other Agents' hearsay of it and the flags on it, and the conversation's summaries", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const x = (await mustCreateAgent(people, w.a, { handle: `cy${w.tag}` })) as { id: string };
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: x.id })).status).toBe(201);
+    const seq = Number(await say(w.c, w.g, "画一只猫 WORDS_CANARY"));
+    const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [w.g, seq])).rows[0]!.at;
+    await db.query(
+      `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, state, model, price_version, reserved_micro, subject, closed_at)
+       values ($1, $2, $3, $4, $5, 'failed', 'm', 'v', 0, '画一只猫 WORDS_CANARY', now())`,
+      [w.a.id, x.id, w.g, seq, w.c.id],
+    );
+    await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, 'cc', '他想要猫 WORDS_CANARY', $4)", [x.id, w.g, w.c.id, at]);
+    await db.query("insert into memory_flags (agent_id, conversation_id, seq, kind) values ($1, $2, $3, 'hearsay')", [x.id, w.g, seq]);
+    await db.query("insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, text) values ($1, $2, 1, $3, '有人说 WORDS_CANARY')", [w.g, x.id, seq]);
+    const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
+    expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
+    for (const [table, col] of [["image_generations", "subject"], ["agent_hearsay", "text"], ["conversation_summaries", "text"], ["messages", "body::text"]] as const) {
+      const left = (await db.query(`select count(*)::int as n from ${table} where ${col} like '%WORDS_CANARY%'`)).rows[0].n;
+      expect([table, left]).toEqual([table, 0]);
+    }
+    expect((await db.query("select count(*)::int as n from memory_flags where conversation_id = $1 and seq = $2", [w.g, seq])).rows[0].n).toBe(0);
   }, 120_000);
 });
 

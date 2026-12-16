@@ -1,4 +1,3 @@
-import type { ConversationEvents } from "../conversations/events.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { z } from "zod";
 import type { DbAgentPort } from "../agents/port-impl.ts";
@@ -28,8 +27,8 @@ export interface CommandServices {
   errands: Pick<ErrandsDeps, "afterCommit">;
   /** "A session ended": its socket tickets revoked and its sockets closed (sync/routes.ts). */
   sessions: SessionEvents;
-  /** A message changed for its readers (`message.hide`): pushed again to whoever reads it (conversations/events.ts). Absent: nobody is told now. */
-  conversations?: Pick<ConversationEvents, "publish">;
+  /** A message an operator removed (`message.hide`): every reader connected now is told (sync/hub.ts `pushRemoved`). Absent: nobody now. */
+  removed?: (conversationId: string, seq: number) => void;
   log: Pick<FastifyBaseLogger, "error">;
   /**
    * The site's keys for outside services (src/site-keys.ts): which uses (slots) may be given a key, where each one's comes from now,

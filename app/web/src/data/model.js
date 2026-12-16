@@ -1877,6 +1877,38 @@ export function applyMessageUpdate(state, wire) {
   return next;
 }
 
+/**
+ * A message an operator removed (the service's `removed` push, after `message.hide`): the copy held — and a detached window's — keeps its
+ * place and its sender but nothing of what it said (`removed`, read as 已被管理员移除), and a quote of it in another message held reads as
+ * one I cannot see. Whatever was delivered before: the words leave this client too.
+ */
+export function applyRemoved(state, conversationId, seq) {
+  if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
+  const strip = (list) => {
+    let changed = false;
+    const next = list.map((m) => {
+      if (m.seq === seq && !m.removed) {
+        changed = true;
+        return { conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text", text: "", createdAt: m.createdAt, removed: true };
+      }
+      if (m.replyTo?.seq === seq && m.replyTo.visible) {
+        changed = true;
+        return { ...m, replyTo: { seq, visible: false } };
+      }
+      return m;
+    });
+    return changed ? next : list;
+  };
+  const held = state.messages[conversationId] ?? [];
+  const list = strip(held);
+  const win = state.windows?.[conversationId];
+  const shown = win ? strip(win.messages) : null;
+  let next = state;
+  if (list !== held) next = { ...next, messages: { ...next.messages, [conversationId]: list } };
+  if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [conversationId]: { ...win, messages: shown } } };
+  return next;
+}
+
 /** My confirmation or discard was answered: the card says so at once (the `agent` push refetches the others). */
 export function setProposalStatus(state, conversationId, proposalId, status) {
   const mark = (list) => list.map((m) => (m.proposal?.id === proposalId ? { ...m, proposal: { ...m.proposal, status } } : m));

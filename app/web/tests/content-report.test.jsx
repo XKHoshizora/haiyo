@@ -5,8 +5,8 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ANN, D1, G1, ME_ID, apiError, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
-import { PEOPLE, click, flush, goContacts, installBrowser, openApp, toastText } from "./harness.jsx";
+import { ANN, BO, D1, G1, ME_ID, apiError, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
+import { PEOPLE, click, flush, goContacts, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { canReport } from "../src/pages/messageActions.js";
 
 beforeEach(() => installBrowser());
@@ -146,5 +146,18 @@ describe("a message an operator removed", () => {
     await rightClick(row.querySelector(".bubble"));
     expect(screen.queryByRole("menuitem", { name: "举报" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "复制" })).toBeNull();
+  });
+});
+
+describe("a message removed while it is open (the `removed` push: the review of 2026-12-16, BLOCK 8)", () => {
+  it("the copy held loses its words at once, and a quote of it in another message no longer shows them", async () => {
+    const quoted = { seq: 1, visible: true, senderId: ANN, text: "过分的话", kind: "text" };
+    const { transport } = await openChat("周末小组", groupSync([wire(G1, 1, ANN, "过分的话"), wire(G1, 2, BO, "回一句", { replyTo: quoted })]), routes());
+    expect(document.querySelector(".main-col").textContent).toContain("过分的话");
+    await push(transport, { type: "removed", conversationId: G1, seq: 1 });
+    await flush();
+    expect(document.querySelector("li[data-msg='m1']").textContent).toContain("已被管理员移除");
+    expect(document.querySelector(".main-col").textContent).not.toContain("过分的话");
+    expect(document.querySelector("li[data-msg='m2']").textContent).toContain("回一句");
   });
 });

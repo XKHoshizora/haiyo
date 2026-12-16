@@ -578,10 +578,13 @@ erased: `erasures`), the ids as they are. Without `people.read` the three fields
 list writes no audit row: what it adds is what `people.read` opens on a person's page anyway. No note, conversation or picture is in it.
 `message.hide {reportId}` (`agents.moderate`, `stops-someone`; migration 157) removes the message a message report names for everybody, in one
 transaction: its body becomes `{"removed": true}` (its words gone from every reader, model, memory and search; a file message becomes a text
-one), its files are held for the blob sweep, `messages.removed_at` is set, every open report of that message closes `hidden`, and its writer
-— a person, or an Agent's owner — gets one plain mail (`content_removed`: that a message of theirs broke the terms and was removed, where to
-reply; never which message or its words). After commit the message is pushed again: open chats show 「已被管理员移除」 at once (`removed: true`
-on the wire). Refused: 400 `not_a_message_report`, 409 `already_handled`. A person's report is acted on from their page (停用账号); any
+one), its files are held for the blob sweep, `messages.removed_at` is set, and its words leave every copy the site keeps
+(`src/messages/removed.ts`): a picture's record of the request (`image_generations.subject`), what other Agents heard from it in a group
+(`agent_hearsay`, retired; their memory changes and their owners' memory notices lose the line), the flags on it not yet heard, and the
+conversation's summaries that cover it. Every open report of that message closes `hidden`, and its writer — a person, or an Agent's owner —
+gets one plain mail (`content_removed`: that a message of theirs broke the terms and was removed, where to reply; never which message or its
+words). After commit every current member connected now is pushed `{"type": "removed", "conversationId", "seq"}`: a client drops the copy
+it holds and every quote of it (「已被管理员移除」; `removed: true` on the wire when read again). Refused: 400 `not_a_message_report`, 409 `already_handled`. A person's report is acted on from their page (停用账号); any
 report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
@@ -6301,6 +6304,8 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // leaving the handle and avatar as they were. The opener may have lost access.
 { "type": "remark", "id": "…", "remark": "…" | null }   // your own 备注名 for principal `id` is now this (null: removed), set on
                                         // one of your devices: show it where you show their name. To your sockets alone.
+{ "type": "removed", "conversationId": "…", "seq": 7 }   // an operator removed this message (message.hide): drop its words from
+                                        // the copy you hold and from every quote of it; show 已被管理员移除. To current members.
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of

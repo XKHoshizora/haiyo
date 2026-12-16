@@ -241,13 +241,16 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
-  const { config, built, errands, sessions, conversations } = app.deps;
+  const { config, built, errands, sessions } = app.deps;
+  const removed = (conversationId: string, seq: number) => {
+    if (app.hasDecorator("realtime")) void app.realtime.pushRemoved(conversationId, seq);
+  };
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
   // (外部服务: the app's key lookup, and `secret.test`'s one cheap call per use of a name.)
   const { siteKeys, testSiteKey } = app.deps;
   // (站点模型: the app's list rebuilt from what is committed, src/site-models.ts.)
   const siteModels = { publish: () => publishSiteModels(db, config, app.log) };
-  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, conversations, log: app.log, siteKeys, testSiteKey, siteModels };
+  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, removed, log: app.log, siteKeys, testSiteKey, siteModels };
   const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();

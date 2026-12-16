@@ -4,6 +4,7 @@ import { holdBlob } from "../../attachments/pending.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
+import { forgetRemovedWords } from "../../messages/removed.ts";
 import { closeReport, enableAgent } from "../../social/reports.ts";
 import { contentRemovedMail } from "../mail.ts";
 import { CommandRefused, type Command } from "../registry.ts";
@@ -205,6 +206,8 @@ export const messageHide: Command<ReportInput> = {
       [report.message_id],
     );
     const message = removed.rows[0] ? toStored(removed.rows[0]) : null;
+    // ... and from every copy of its words: a picture's record, other Agents' hearsay of it, summaries (messages/removed.ts).
+    if (message) await forgetRemovedWords(t, message);
     await t.query(
       "update agent_reports set handled_at = now(), outcome = 'hidden' where message_id = $1 and target_kind = 'message' and handled_at is null",
       [report.message_id],
@@ -223,8 +226,9 @@ export const messageHide: Command<ReportInput> = {
         const mail = contentRemovedMail(to.agent);
         told = await sendMail(t, "content_removed", to.email, mail.subject, mail.body, ctx.mailPolicy);
       }
-      const conversations = ctx.services?.conversations;
-      if (conversations) ctx.afterCommit(() => conversations.publish({ messages: [message], conversations: [] }, ctx.services!.log));
+      // Every reader connected now drops the copy they hold and its quotes (a message once delivered is never sent again).
+      const removedPush = ctx.services?.removed;
+      if (removedPush) ctx.afterCommit(() => removedPush(message.conversationId, message.seq));
     }
     return {
       result: { reportId: report.id, messageRemoved: message !== null, files: files.rows.length, told },
