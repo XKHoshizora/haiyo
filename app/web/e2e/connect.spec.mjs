@@ -58,7 +58,7 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   // The connector learns it by its signed question, and connects: what the test turn is offered to.
   let state = { ok: false };
   await expect.poll(async () => (state = await status(post, code, key)).state, { timeout: 15_000 }).toBe("confirmed");
-  const stub = new StubClient({ url: `${origin.replace(/^http/, "ws")}/api/connector/ws`, key: { connectionId: state.connectionId, generation: state.generation, privateKey: key.privateKey }, vendorMs: 200 });
+  const stub = new StubClient({ url: `${origin.replace(/^http/, "ws")}/api/connector/ws`, key: { connectionId: state.connectionId, generation: state.generation, privateKey: key.privateKey }, vendorMs: 200, version: "1.4.0" }); // (the command-line connector that proves its confinement: socket.ts CONNECTOR_PROOF_VERSION)
   stubs.push(stub);
   await stub.start();
   await stub.until(() => stub.ready, 10_000, "the connector's socket ready");
@@ -125,7 +125,7 @@ test("全部功能 on a subscription: Bob @s it in a group — a 留言 for Ann,
   const { connectionId } = await asAnn("POST", `/api/external/pairings/${code}/confirm`, { check: claimed.check });
   let state = { ok: false };
   await expect.poll(async () => (state = await status(post, code, key)).state, { timeout: 15_000 }).toBe("confirmed");
-  const stub = new StubClient({ url: `${origin.replace(/^http/, "ws")}/api/connector/ws`, key: { connectionId: state.connectionId, generation: state.generation, privateKey: key.privateKey }, vendorMs: 200 });
+  const stub = new StubClient({ url: `${origin.replace(/^http/, "ws")}/api/connector/ws`, key: { connectionId: state.connectionId, generation: state.generation, privateKey: key.privateKey }, vendorMs: 200, version: "1.4.0" }); // (the command-line connector that proves its confinement: socket.ts CONNECTOR_PROOF_VERSION)
   stubs.push(stub);
   await stub.start();
   await stub.until(() => stub.ready, 10_000, "the connector's socket ready");
