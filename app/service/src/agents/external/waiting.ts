@@ -919,6 +919,50 @@ async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"
   return rows.flatMap((r) => (r.receipt_to === null ? [] : [{ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }]));
 }
 
+/** SQL: the call `c` (an `external_waiting` alias) is of an Agent still in its conversation (a current stay). */
+const STILL_THERE = (c: string): string =>
+  `exists (select 1 from memberships sm where sm.conversation_id = ${c}.conversation_id and sm.principal_id = ${c}.agent_id and sm.left_seq is null)`;
+
+/**
+ * 留言 NOBODY CAN ANSWER ANY MORE (the audit of 2026-12-16): the calls `where` names — SQL over `r`, an `external_waiting` alias, the alias
+ * the in-site waiting calls are dropped by (runs.ts `dropWaiting`), so one predicate serves both — ended in the caller's transaction, the
+ * one in which their Agent left the conversation, its access there ended, or its owner's account was disabled, and in which the runs they
+ * were released into were ended too (cancelled, or marked so that they cannot post). Nothing is left behind for the owner's list, the
+ * Agent's envelope (which carries the text and the group's name) or a later release: a waiting call is set aside as one its owner ignored
+ * (`dismissed`), and its sender reads what an ignored 留言 reads (`receiptsFor`: the neutral line until its seven days are over, then the
+ * expiry line — never who left or why); a released one is `answered` when its run's reply is there (`ANSWERED`), else retired with its
+ * successor set aside the same way (`succeed`: 101 lets a released call end no other way). Locks the calls after whatever the caller
+ * holds (conversation, Agents, runs: the lock order). How many calls were ended.
+ */
+export async function endWaitingWhere(t: Tx, where: string, params: readonly unknown[]): Promise<number> {
+  const { rows } = await t.query<{ id: string; state: "waiting" | "released"; answered: boolean }>(
+    `select r.id, r.state, (r.state = 'released' and x.id is not null and ${ANSWERED("r", "x")}) as answered
+       from external_waiting r left join agent_runs x on x.id = r.run_id
+      where r.state in ('waiting', 'released') and (${where})
+      order by r.id for update of r`,
+    [...params],
+  );
+  if (rows.length === 0) return 0;
+  const answered = rows.filter((r) => r.answered).map((r) => r.id);
+  if (answered.length > 0) await t.query("update external_waiting set state = 'answered' where id = any($1::uuid[]) and state = 'released'", [answered]);
+  const successors = await succeed(
+    t,
+    rows.filter((r) => r.state === "released" && !r.answered).map((r) => r.id),
+  );
+  const aside = [...rows.filter((r) => r.state === "waiting").map((r) => r.id), ...successors];
+  if (aside.length > 0) {
+    const set = await t.query<ErrandCallRow>(`update external_waiting set state = 'dismissed' where id = any($1::uuid[]) and state = 'waiting' returning ${ERRAND_CALL_COLUMNS}`, [aside]);
+    await errandCallsSettled(t, set.rows, "dismissed");
+  }
+  return rows.length;
+}
+
+/** `endWaitingWhere` for Agents `agentIds` leaving conversation `conversationId` (taken out, with their owner, or deleted). */
+export function endWaitingIn(t: Tx, conversationId: string, agentIds: readonly string[]): Promise<number> {
+  if (agentIds.length === 0) return Promise.resolve(0);
+  return endWaitingWhere(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[])", [conversationId, [...agentIds]]);
+}
+
 /** What became of an errand's call to an external Agent (R3): kept waiting (a fresh call or a successor), released, ignored, expired. */
 export type ErrandCallOutcome = "waiting" | "released" | "dismissed" | "expired";
 /** An errand's call as the seam is told of it: the call, its Agent and its OWN errand tuple (fixed when it was kept). */
@@ -960,6 +1004,9 @@ export async function expireWaiting(t: Tx): Promise<number> {
 
 /** `expireWaiting`, and whose receipt it changed (each caller message once: two Agents' calls on one message are one push). */
 async function expireDue(t: Tx): Promise<{ expired: number; receipts: ReceiptTarget[] }> {
+  // A call whose Agent is no longer in its conversation — one a departure left behind before 2026-12-16, or that any path missed — is
+  // ended as a departure ends it (`endWaitingWhere`); its sender's receipt does not change (the neutral line), so nothing is pushed.
+  await endWaitingWhere(t, `not ${STILL_THERE("r")}`, []);
   const errand = await t.query<{ id: string }>(
     `select c.id from external_waiting c
       where c.errand_id is not null and (c.state = 'waiting' or (c.state = 'released' and c.run_id is null)) and not ${ERRAND_LIVE("c.errand_id")}
@@ -1151,7 +1198,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     `with g as (
        select c.conversation_id, c.receipt_to as sender_id, max(c.arrived_at) as at
          from external_waiting c
-        where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid)
+        where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid) and ${STILL_THERE("c")}
         group by c.conversation_id, c.receipt_to
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         ${limit === null ? "" : `limit ${limit}`})
@@ -1159,7 +1206,8 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
             (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
-              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id) as calls
+              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id
+                and ${STILL_THERE("c")}) as calls
        from g join conversations cv on cv.id = g.conversation_id left join principals ps on ps.id = g.sender_id
       order by g.at desc, g.conversation_id, g.sender_id`,
     [agentId, ownerId],

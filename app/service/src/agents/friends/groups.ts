@@ -44,7 +44,17 @@ export interface GroupCause {
   seq: number;
   writer: "person" | "agent" | "notice";
   why: "called" | "addressed" | "adds" | "opening";
+  /**
+   * The people's lines this place still answers (their seqs), whatever line caused it last: an Agent's line that becomes the cause of a
+   * place owed to a person's question keeps that question here, so the turn still reads only what those people can see (agents/context.ts
+   * `causeLine`, the strictest of them). Absent (a cause written before 2026-12-16): the cause's own line when a person wrote it.
+   */
+  asked?: number[];
 }
+
+/** The people's lines a place answers (`GroupCause.asked`; for an older cause, its own line when a person wrote it). */
+export const askedOf = (cause: GroupCause | null | undefined): number[] =>
+  cause == null ? [] : cause.asked ?? (cause.writer === "person" ? [cause.seq] : []);
 
 interface Member extends Candidate {
   ownerId: string;
@@ -253,8 +263,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   }
   const decision = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const current = await t.query<{ waiting: string[] }>(
-      `select waiting from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
+    const current = await t.query<{ waiting: string[]; causes: Record<string, GroupCause> }>(
+      `select waiting, causes from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
          select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
     );
     if (!current.rows[0]) return null;
@@ -263,9 +273,16 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const dropped = owed.length - kept.length;
     const waiting = [...new Set([...fresh, ...kept])];
     // The speaker answering second can still be answering the person, even though the last line is now
-    // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front.
-    const causes = Object.fromEntries(picks.filter((m) => message.causes[m.id]?.why !== "called")
-      .map(({ id, why }) => [id, { seq, writer: message.human ? "person" : "agent", why }]));
+    // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front —
+    // and then keep the people it still answers: an Agent's line keeps the list, so the questions owed on it
+    // stay owed, and the turn still reads only what those people can see (`GroupCause.asked`). A person's
+    // line starts a new list, so its cause answers that person alone.
+    const before = current.rows[0].causes ?? {};
+    const causes = Object.fromEntries(picks.filter((m) => before[m.id]?.why !== "called")
+      .map(({ id, why }) => [id, {
+        seq, writer: message.human ? "person" : "agent", why,
+        asked: message.human ? [seq] : askedOf(kept.includes(id) ? before[id] : undefined),
+      } satisfies GroupCause]));
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(

@@ -382,7 +382,7 @@ it("the first guard hit leaves the same Agent first and a clean redraft pays onl
   await answersAlone(id, y.id);
   const cause = (await db.query("select min(seq)::int as seq from messages where conversation_id = $1 and kind = 'text'", [id])).rows[0];
   const turns = await db.query("select group_cause, triggered_by from agent_runs where conversation_id = $1", [id]);
-  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed" }, triggered_by: "human" }));
+  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed", asked: [cause.seq] }, triggered_by: "human" }));
 });
 
 it("a second guard hit tells only that owner and lets the next Agent answer without a redraft", async () => {
@@ -992,4 +992,56 @@ it("a share spent between queueing and admission gives way to the next owner wit
   expect(gateway.calls.length).toBe(calls);
   expect(await eventCount(id, "friend_idle")).toBe(1);
   await answersAlone(id, y.id);
+});
+
+// docs/design/2026-12-12-one-kind-of-group.md, the owner's ruling 4: for a person's request an Agent reads what THAT person can
+// see in the group. An owner who came in with their Agent later asks about earlier talk: the reply is planned from their arrival on.
+// (Nobody volunteers here, so that each answer is the one called: the two calls name the Agent.)
+it("an Agent asked by an owner who came in later is shown nothing said before they arrived; asked by an owner who was there, it is", async () => {
+  const { a, x, y, id } = await group();
+  await db.query("update agents set proactive = false where principal_id = any($1::uuid[])", [[x.id, y.id]]);
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  const z = await mustCreateAgent(app, c, { handle: `gmember${++n}`, name: `成员${n}`, proactive: false, model: { source: "site", id: "fast" } });
+  const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: z.id });
+  expect(f.status).toBe(201);
+  await db.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [f.json.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  expect((await api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [z.id] })).status).toBe(200);
+  const call = async (who: Actor, text: string) => {
+    // (A stop ruled out: an owner's message only starts a new list once it is.)
+    judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+    const at = `@${x.name as string} `;
+    const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: `${at}${text}`, clientTxn: `asks${++n}`, mentions: [{ id: x.id, start: 0, length: at.length - 1 }] });
+    expect(sent.status).toBe(201);
+    await app.friends.idle();
+    await answersAlone(id, x.id);
+    return JSON.stringify(gateway.calls.at(-1)!.messages);
+  };
+  const late = await call(c, "LATER-QUESTION 上面大家聊了什么？");
+  expect([late.includes("LATER-QUESTION"), late.includes("EARLIER-LINE")]).toEqual([true, false]);
+  const early = await call(a, "EARLY-QUESTION 上面大家聊了什么？");
+  expect([early.includes("EARLY-QUESTION"), early.includes("EARLIER-LINE")]).toEqual([true, true]);
+});
+
+// The review of 2026-12-16 (BLOCK 1): a newcomer asks both Agents; the first answers and its line asks the second, whose place now has
+// an Agent's line as its cause. That place still answers the newcomer: it keeps the newcomer's floor.
+it("a turn that still answers a newcomer keeps the newcomer's floor when an Agent's line becomes its cause", async () => {
+  const { a, x, y, id } = await group();
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  const c = await signUp(app, `gmc${++n}`);
+  await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'observer', seq from conversations where id = $1", [id, c.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id, "NEWCOMER-QUESTION 你们俩都说说？");
+  expect((await row(id)).waiting).toEqual([x.id, y.id]);
+  await run("我先说。你怎么看？");
+  expect((await row(id)).causes[y.id]).toMatchObject({ writer: "agent" });
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  await run("我同意。");
+  const sent = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([sent.includes("NEWCOMER-QUESTION"), sent.includes("EARLIER-LINE")]).toEqual([true, false]);
 });

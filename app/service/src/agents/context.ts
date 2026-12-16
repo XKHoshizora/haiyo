@@ -421,7 +421,8 @@ export async function readPrefix(
  * wherever what it covers moves forward — so a question folded in while the reply waited is not answered from before its
  * sender's joining, and an older member's does not move the line). Where an asker cannot be told — the run's askers are not
  * known (a run recorded before they were, a chain whose first person cannot be told), or one is not in the group now
- * (left since, or never in it) — the latest joining among the group's people now counts as well (the safe side). 0 when
+ * (left since, or never in it) — the latest joining among the group's people now counts as well (the safe side); and an asker's own
+ * latest joining always counts, present or not, so a departure never moves the line back to an earlier member's. 0 when
  * nothing bounds it (no such run; no person in the group now). The Agent's own joining needs no line here: the
  * visibility rule with the Agent as reader (`VISIBLE_JOIN`) bounds everything it is shown already, so a reply is shown
  * nothing before the later of the two. Everything that shows a reply's model what was said in its group — this context
@@ -432,18 +433,45 @@ export async function readPrefix(
 export async function askerLine(q: Queryable, runId: string): Promise<number> {
   const { rows } = await q.query<{ line: string }>(
     `select greatest(
-              coalesce(max(j.joined), 0),
+              coalesce(max(j.last), 0),
               case when bool_or(j.joined is null) is not false
                    then (select coalesce(max(ms.joined_seq), 0) from memberships ms join principals p on p.id = ms.principal_id
                           where ms.conversation_id = r.conversation_id and ms.left_seq is null and p.kind = 'human')
                    else 0 end)::text as line
        from agent_runs r
        left join lateral (select (select ms.joined_seq from memberships ms
-                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id and ms.left_seq is null) as joined
+                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id and ms.left_seq is null) as joined,
+                                 (select max(ms.joined_seq) from memberships ms
+                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id) as last
                             from unnest(r.asker_ids) as a (id)) j on true
       where r.id = $1
       group by r.id, r.conversation_id`,
     [runId],
+  );
+  return Number(rows[0]?.line ?? 0);
+}
+
+/**
+ * The asker's line of a turn in an Agent group that people's lines caused (`agent_runs.group_cause`: such a turn records its causes, never
+ * its askers — friends/groups.ts `askedOf`, the lines of `seqs`), by `askerLine`'s rule with their writers as the askers — the owner's
+ * ruling 4 of 2026-12-13 (docs/design/2026-12-12-one-kind-of-group.md): for a person's request an Agent reads what THAT person can see in
+ * the group; for several, the strictest. Each writer's latest joining (`joined_seq`, a watching owner's seat kept as it changes), present or
+ * not; with one of them not in the group now, the latest joining among its people now as well (the safe side). 0 when nothing bounds it.
+ * Written apart from `askerLine`, which reads a run's recorded askers; the two read the same memberships the same way.
+ */
+export async function causeLine(q: Queryable, conversationId: string, seqs: number | readonly number[]): Promise<number> {
+  const asked = typeof seqs === "number" ? [seqs] : [...seqs];
+  if (asked.length === 0) return 0;
+  const { rows } = await q.query<{ line: string }>(
+    `with w as (select distinct m.sender_id as id from messages m where m.conversation_id = $1 and m.seq = any($2::bigint[]))
+     select greatest(
+              coalesce((select max(ms.joined_seq) from w join memberships ms on ms.conversation_id = $1 and ms.principal_id = w.id), 0),
+              case when exists (select 1 from w where not exists (
+                                  select 1 from memberships ms where ms.conversation_id = $1 and ms.principal_id = w.id and ms.left_seq is null))
+                   then (select coalesce(max(hs.joined_seq), 0) from memberships hs join principals hp on hp.id = hs.principal_id
+                          where hs.conversation_id = $1 and hs.left_seq is null and hp.kind = 'human')
+                   else 0 end)::text as line`,
+    [conversationId, asked],
   );
   return Number(rows[0]?.line ?? 0);
 }

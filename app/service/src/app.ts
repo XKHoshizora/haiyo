@@ -18,6 +18,7 @@ import { ANSWER_FLOOR, type AnswerFloor } from "./auth/answer-floor.ts";
 import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type SessionEvents } from "./auth/auth.ts";
 import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
+import { errSerializer } from "./log-errors.ts";
 import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
@@ -590,8 +591,12 @@ export function redactUrl(url: string, route?: string): string {
     .replace(/^\/api\/push\/avatar\/[^?]*/i, "/api/push/avatar/[link]");
 }
 
-/** Fastify's default request serializer, minus the query string and a file name. */
+/**
+ * Fastify's default request serializer, minus the query string and a file name; and THE `err` serializer (log-errors.ts): an error by its
+ * type, message, stack and code — never a database error's row (`detail`) or anything else it carries.
+ */
 const logSerializers = {
+  err: errSerializer,
   req: (req: FastifyRequest) => ({
     method: req.method,
     url: redactUrl(req.url, req.routeOptions?.url),

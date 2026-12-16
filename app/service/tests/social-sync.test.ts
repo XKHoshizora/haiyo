@@ -83,9 +83,14 @@ describe("the shape in sync", () => {
     const mine = (await api(app, owner, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === conv);
     expect(mine).toMatchObject({ myRole: "observer", canSend: { ok: true }, social: { participants: [a.id, b.id].sort() } });
     expect([...mine.social.agents].sort((x: { id: string }, y: { id: string }) => x.id.localeCompare(y.id))).toEqual([{ id: a.id, ownerId: owner.id }, { id: b.id, ownerId: other.id }].sort((x, y) => x.id.localeCompare(y.id)));
+    // An errand's thread: the asker whom the other owner blocked reads the neutral reason (as the errand's own line says only
+    // 「没法继续」); the one who set the block reads that it is theirs.
     await db.query(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [other.id, owner.id]);
     const blocked = (await api(app, owner, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === conv);
-    expect(blocked.canSend).toEqual({ ok: false, reason: "blocked" });
+    expect(blocked.canSend).toEqual({ ok: false, reason: "no_access" });
+    expect((await api(app, owner, "GET", `/api/conversations/${conv}`)).json.canSend).toEqual({ ok: false, reason: "no_access" });
+    const theirs = (await api(app, other, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === conv);
+    expect(theirs.canSend).toEqual({ ok: false, reason: "blocked" });
     await db.query(`update agents set deleted_at = now() where principal_id = $1`, [b.id]);
     const gone = (await api(app, other, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === conv);
     expect(gone.canSend.ok).toBe(false);

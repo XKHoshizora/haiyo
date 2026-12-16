@@ -11,6 +11,7 @@ import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
+import { blockedByReader } from "../src/social/relations.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -489,6 +490,17 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "",
     "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
   ],
+  [
+    ` ${shapeOf(blockedByReader("$2::uuid", ["x.who", "x.asked"]))} as mine,`,
+    "",
+    "the audit of 2026-12-16: the social write rule also returns whether a block of the reader's is among its causes (`blocked` is told to that side alone) — a column more, no statement more, no lock more",
+  ],
+  [
+    shapeOf(" as joined, (select max(ms.joined_seq) from memberships ms where ms.conversation_id = r.conversation_id and ms.principal_id = a.id) as last"),
+    "as joined",
+    "the review of 2026-12-16: the asker's line also reads each asker's latest joining, present or not (agents/context.ts `askerLine`: a departure never moves it back) — a column more in the same lateral, no statement more, no lock more",
+  ],
+  [shapeOf("coalesce(max(j.last), 0)"), shapeOf("coalesce(max(j.joined), 0)"), "the same: the line is the latest of the askers' latest joinings"],
   [
     ` ${shapeOf(`and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m
                                  where m.sender_id = agent_hearsay.speaker_id and m.conversation_id = agent_hearsay.conversation_id
