@@ -8,12 +8,14 @@ import { appendSystem } from "../conversations/system.ts";
 import { ownOrGroupPlaceSql } from "../social/memory-places.ts";
 import { groupPlaceSql, socialPlaceSql } from "../social/place.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { personZone } from "../accounts/zone.ts";
 import type { Judge } from "../judge/client.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import { applyDream, applyOps, discardPendingOf, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
 import { memoryCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
+import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
 import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
 import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
@@ -375,7 +377,10 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   if (answer === null && !ctx.closing.aborted && report.refused === true) return "refused";
   if (answer === null || ctx.closing.aborted) return;
 
-  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], new Set(input.replies.keys())).filter((op) => allowed(op, kinds, group, input.refs));
+  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], new Set(input.replies.keys()), {
+    lines: new Set(input.manners.lines.keys()),
+    refs: new Set(input.manners.refs.keys()),
+  }).filter((op) => allowed(op, kinds, group, input.refs));
   // 用上了 (T0.3): what the answer claims of which reply used which new note — set apart at once: a claim changes no note, and is written
   // only as far as the program can prove it (`markUsed`, below, in the review's transaction).
   const uses: UseClaim[] = parsed.flatMap((op) => {
@@ -383,14 +388,16 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     const seq = op.op === "used" ? input.replies.get(op.reply) : undefined;
     return note !== undefined && seq !== undefined ? [{ kind: note.kind, noteId: note.id, seq }] : [];
   });
-  const answered = parsed.filter((op) => op.op !== "used");
+  // 怎么跟你说话 (slice 1): the complaints the answer names change no note either, and are judged after everything a note needs (below).
+  const complained = parsed.filter((op) => op.op === "manner");
+  const answered = parsed.filter((op) => op.op !== "used" && op.op !== "manner");
   // The ops that change a note in place depend on one another (the room check of one counts on the space another frees), so they are decided as one group,
   // before anything else: when any of them names a note a pending change of this owner already touches (the waiting card already asks
   // about it), or the cleaning refused the text or the shape of one of them (it is gone from `answered`: the others would be half of it), ALL of them
   // are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
   // applied (apply.ts `plan`).
   const waits =
-    refusedInPlace(answer, new Set(input.refs.keys())) ||
+    refusedInPlace(answer, new Set(input.refs.keys()), input.manners.lines.size > 0) ||
     answered.some((op) => {
       const note = inPlace(op) ? input.refs.get(op.ref) : undefined;
       return note !== undefined && pending.touched.has(noteKey(note.kind, note.id));
@@ -423,14 +430,17 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     const n = o.op === "seen" ? input.refs.get(o.ref) : undefined;
     return n ? [{ kind: n.kind, id: n.id }] : [];
   });
-  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops))];
+  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops, input.manners.lines.size > 0))];
   // A `seen` only says the owner mentioned a note again (above): there is nothing in it to apply, record or tell.
   const changes = ops.filter((o) => o.op !== "seen");
   // Judged outside any transaction: for the replaces and removes, whether the owner asked to forget (one request for the answer, when it
   // can matter). A lock needs nothing.
   const asked = await askedFor(deps, agent, inPlaceLeft(changes, true), input, group, ctx.closing);
   if (ctx.closing.aborted) return;
-  const changing = await gateOps({ db, judge: deps.judge, ownerId: agent.ownerId, config, log }, changes, sorted.duplicates, input.turns, ctx.closing);
+  const judging: SortDeps = { db, judge: deps.judge, ownerId: agent.ownerId, config, log };
+  const changing = await gateOps(judging, changes, sorted.duplicates, input.turns, ctx.closing);
+  if (ctx.closing.aborted) return;
+  const complaints = await judgeComplaints(judging, agent.persona, complained, input.manners, ctx.closing);
   if (ctx.closing.aborted) return;
 
   // What took effect, counted once the transaction has committed (`stats.ts`).
@@ -439,6 +449,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   let mergedNow = 0;
   let joinSkipped = skipped;
   let use = { marked: 0, refused: 0 };
+  let manners: Partial<Tally> = {};
   const shown: CardReason[] = [];
   const notices = await inLockedAgent(db, agentId, async (t, locked): Promise<StoredMessage[] | null> => {
     // Memory was switched off and on again while the call was under way (`memorySwitched` moved the position past what it read): what it
@@ -519,6 +530,13 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // After every change of this review (the locks they take are held by now; this takes none of its own): the marks that can be proved.
     // Only ever in the Agent's own conversation with its owner (`allowed` drops a group's claim; the conversation named is the Agent's own).
     if (!group && uses.length > 0) use = await markUsed(t, { id: agentId, ownerId: locked.ownerId }, locked.conversationId, uses);
+    if (!group && complaints.length > 0) {
+      manners = await recordManners(t, { id: agentId, ownerId: locked.ownerId, conversationId: locked.conversationId }, complaints, {
+        at: config.memory.learn.mannerAt,
+        zone: await personZone(t, locked.ownerId),
+        alone: !locked.memoryAsk,
+      });
+    }
     const stored: StoredMessage[] = [];
     for (const w of written) {
       const notice = await memoryNotice(t, locked, w.changeId, { unlock: w.unlock, phase: "rest", linesOf });
@@ -541,6 +559,8 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // 用上了: what was marked, and what a review claimed that the reply's run was not shown (no id, no text).
     count(db, "used_marked", use.marked);
     count(db, "used_refused_not_shown", use.refused);
+    // 怎么跟你说话: what the complaints came to (no id, no text).
+    for (const [name, n] of Object.entries(manners)) count(db, `manner_${name}`, n);
   }
   // A change that was applied may have left a room nearly full: that room is tidied now rather than at night.
   if (notices?.some((n) => n.body.status === "applied" && n.body.unlock !== true && Array.isArray(n.body.lines) && n.body.lines.length > 0)) ctx.changed?.(agentId);
@@ -649,6 +669,7 @@ function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map
   if (op.op === "add") return kinds.has(op.kind);
   // 用上了: never in a group, and only of a note that is new (the review was told which; a claim about any other is dropped).
   if (op.op === "used") return !group && refs.get(op.ref)?.fresh === true;
+  if (op.op === "manner") return !group;
   if (op.op === "merge") {
     if (group) return false;
     const notes = op.refs.map((ref) => refs.get(ref));
@@ -749,13 +770,13 @@ async function sortOps(
  * (it is not new), and what the owner said again is what makes the note stronger. Only notes of the rooms this review may
  * change, whether or not it was shown them (in a group the vault is not shown, but is repeated all the same).
  */
-async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[]): Promise<Array<{ kind: NoteKind; id: string }>> {
+async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[], manners: boolean): Promise<Array<{ kind: NoteKind; id: string }>> {
   const parsed = parseAnswer(answer);
   const list = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as { ops?: unknown }).ops : undefined;
   if (!Array.isArray(list)) return [];
   const keptKeys = new Set(kept.flatMap((o) => (o.op === "add" ? [sameKey(o.text)] : [])));
   const said = new Set<string>();
-  for (const raw of lookedAt(list)) {
+  for (const raw of lookedAt(list, manners)) {
     if (typeof raw !== "object" || raw === null) continue;
     const { op, kind, text } = raw as { op?: unknown; kind?: unknown; text?: unknown };
     if (op !== "add" || (kind !== "owner" && kind !== "self") || !kinds.has(kind) || typeof text !== "string") continue;

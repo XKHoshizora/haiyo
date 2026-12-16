@@ -2359,6 +2359,9 @@ export class DbAgentPort implements AgentPort {
       const social = place === "social";
       const away = place !== "own";
       if (away) flagsOf().place = place;
+      // Whether this is an external Agent's connection check (pairing.ts: one `owner_test` row at seq 0), read once, when first needed.
+      let testTurn: boolean | undefined;
+      const isTest = async (): Promise<boolean> => (testTurn ??= !inSite && place === "own" && (await isTestTurn(t, run.id)));
       // Task TZ: the ONE zone this run is told "now" in, and its tools give dates in — the person it answers (`hearerOf`), read once here:
       // from the run's state read when that is its caller (or its owner), else (an errand's turn to a person) with one read of its own.
       const hearer = hearerOf(agent.ownerId, state, errand);
@@ -2498,13 +2501,19 @@ export class DbAgentPort implements AgentPort {
       // too): what was said at or before it is not shown in the notes either, unless the asker is not later than the Agent (`notesFor`,
       // with the Agent's stay read with the scene).
       const line = group ? await askerLine(t, run.id) : 0;
+      // How the owner likes to be spoken to goes with a reply to them alone: never with an external Agent's connection check, which
+      // answers no word of theirs (`isTest`, read once and only when it matters).
       const found =
         place === "own" && agent.persona === ""
           ? null
           : await loadNotes(
               t,
               agent,
-              place === "own" ? { place: "own" } : group ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay } : { place: "social" },
+              place === "own"
+                ? { place: "own", manners: config.memory.learn.manner === "on" && !(await isTest()) ? config.memory.learn.mannerAt : null }
+                : group
+                  ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay }
+                  : { place: "social" },
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
@@ -2803,7 +2812,7 @@ export class DbAgentPort implements AgentPort {
       // An external Agent's connection check (pairing.ts: one `owner_test` row at seq 0): it answers no message, so the turn it is
       // asked is what is so (`TEST_TURN`), last, at the run's own place — the envelope asks it as an errand's instruction is asked
       // (hub.ts `renderRun`). Read for an external run in its own conversation only: no statement more for an in-site Agent.
-      if (!inSite && place === "own" && (await isTestTurn(t, run.id))) {
+      if (await isTest()) {
         loaded.entries.push({ role: "user", text: TEST_TURN, attachments: [] });
         loaded.places.push(covers);
       }
@@ -6441,7 +6450,7 @@ async function answeredSince(t: Tx, run: RunTicket, original: string): Promise<b
 
 
 /** The texts of the notes and hearsay a run was shown (what its web search's query guard compares a query with). */
-const shownTexts = (notes: PromptNotes): string[] => [...notes.owner, ...notes.self, ...notes.hearsay].map((n) => n.text);
+const shownTexts = (notes: PromptNotes): string[] => [...[...notes.owner, ...notes.self, ...notes.hearsay].map((n) => n.text), ...(notes.manners ?? [])];
 
 /** The metric of each bound that refuses a web search at its pre-hold (README "Metrics in the log"); none for a run no search can be held for. */
 const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {

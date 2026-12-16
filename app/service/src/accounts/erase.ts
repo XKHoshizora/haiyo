@@ -87,6 +87,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_hearsay.agent_id", act: "delete", why: "their Agents' memory of what others said" },
   { column: "agent_hearsay.speaker_id", act: "step", why: "another Agent's memory of what they said in a group stays, as the message does; the name in it becomes 已注销用户 (step: names)" },
   { column: "agent_looks.agent_id", act: "delete", why: "their Agents' looks; the files are held for the blob sweep first (step: files)" },
+  { column: "agent_manners.agent_id", act: "delete", why: "how they like their Agents to speak to them (their lines go with them)" },
   { column: "agent_notes.agent_id", act: "delete", why: "their Agents' memory" },
   { column: "agent_reports.agent_id", act: "keep", why: "a report against their Agent stays, for safety" },
   { column: "agent_reports.reporter_id", act: "keep", why: "a report they made stays: the reported Agent is someone else's" },
