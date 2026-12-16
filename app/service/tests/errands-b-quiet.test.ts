@@ -3,6 +3,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { recentSql } from "../src/agents/activity.ts";
+import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
@@ -312,6 +313,8 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // The owner read projects the last few doings too. Like the remarks in that same read below, no extra
   // statement or lock. Keep the measured fingerprints and counts for all eight scenarios unchanged.
   [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],
+  // 「主动」 has one reading: the owner's 「主动回复」 is read by the run's cause, as 最近做了什么 counts it, in the same column.
+  [shapeOf(`${unaskedSql("run")} as proactive`), "run.lane = ? as proactive", "the readers' statement reads 「主动回复」 by the run's cause (agents/origin.ts unaskedSql)"],
   // A group's first words release the maker's delayed opening in the insert itself. Neither
   // change matches a row in these scenarios. Pin the exact clauses independently of the
   // helpers: a further write here, or another exemption from the minute, must fail again.

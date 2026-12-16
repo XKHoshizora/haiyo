@@ -5020,7 +5020,7 @@ export class DbAgentPort implements AgentPort {
    * statement at its later steps: the state, the side, the turn, the revision the errand's, the thread position; the switches and the
    * pair's reach) — else refused (`errand`); then its search is counted on the errand (hold.ts `errandSearch`: `stepSearches`,
    * `threadSearchesPerSide` on its side) in this transaction, before the money, so a refusal of the money gives the count back. Clamped:
-   * milestone 1's statements exactly (the run's status only).
+   * milestone 1's statements exactly. Any run already marked `interrupted` (to end unposted) is refused, with the reply's usual words.
    */
   private async holdSearch(run: RunTicket, spent?: SpentSoFar): Promise<string | HeldSearch> {
     const flags = this.flags.get(run.id);
@@ -5043,6 +5043,10 @@ export class DbAgentPort implements AgentPort {
             threadSearchesPerSide: config.errands.threadSearchesPerSide,
           });
         }
+        // A reply already marked to end unposted (its owner's word, a change of audience, a halt) or whose owner pressed Stop (kept in
+        // its row by the stop route under this same lock, before this attempt hears of it) buys no search, whatever it serves: its
+        // words are never posted, so its owner would pay for a search nobody reads. (An errand's was refused above.)
+        if (state.interrupted !== null || state.stop_asked) throw new RunNotRunning(run.id, "interrupted");
         // (What its calls have cost so far, at the price `begin` resolved; the pre-hold prices it as the reply was admitted, as `extend`.)
         const sofar = spent === undefined ? {} : { spent: { price: money.price, ...spent } };
         // Admission already resolved this turn's cause into its lane. A proactive turn belongs to

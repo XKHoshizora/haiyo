@@ -4,7 +4,7 @@ import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
-import { originOnlySql } from "./origin.ts";
+import { unaskedSql } from "./origin.ts";
 import { NO_GROUP_TITLE } from "./runtime/prompt.ts";
 import type { AgentRow } from "./store.ts";
 
@@ -68,18 +68,15 @@ const errands = `
    where e.opened_at is not null and e.conversation_id is not null`;
 
 // A friend chat shares its storage type with visits. A group can also hold people. Identify both by the run
-// that actually posted, and count inside the requested interval. The lane alone cannot say who spoke unasked:
-// even an answer to a direct mention in an Agent group travels in the proactive lane. An old unknown cause
-// there is evidence of a post but never evidence that nobody asked. An ordinary group's volunteer has no
-// revision: the proactive lane records the choice, and its origin survives even a retry on the owner's lane.
-const volunteered = `(c.type = 'group' and r.agent_group_revision is null and (r.lane = 'proactive' or ${originOnlySql("r")}))`;
+// that actually posted, and count inside the requested interval. Whether a line was said unasked is the very
+// reading its owner sees on it as 「主动回复」 (origin.ts `unaskedSql`: by the cause, never by the lane alone).
+// An ordinary group's line is listed only when it was said unasked; an answer to a call there is no talk of its own.
+const volunteered = `(c.type = 'group' and r.agent_group_revision is null and ${unaskedSql("r")})`;
 const talks = `
   select max(m.created_at) as at, 't.' || c.id as key,
          jsonb_build_object('kind', 'talk', 'room', case when f.id is null then 'group' else 'friend' end,
            'where', case when f.id is null then ${visible.room} else ${visible.name()} end, 'count', count(*),
-           'unasked', count(*) filter (where case when f.id is not null then r.opener in ('hello', 'start')
-                                                  when ${volunteered} then true
-                                                  else r.group_cause ->> 'why' in ('adds', 'opening') end)) as fact
+           'unasked', count(*) filter (where ${unaskedSql("r")})) as fact
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join conversations c on c.id = m.conversation_id

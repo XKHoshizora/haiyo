@@ -4,6 +4,7 @@ import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
+import { unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
@@ -232,7 +233,7 @@ interface ViaRow {
   via_reasoning: ReasoningLevel | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
   via_points: string | null;
-  /** Whether the run was a proactive one (nobody called its Agent) as stored on the run row: a run a mention took over is not. */
+  /** Whether the run spoke unasked (agents/origin.ts `unaskedSql`: by its cause, as 最近做了什么 counts it; never by its lane alone). */
   via_proactive: boolean | null;
   /** The web searches its points include (usage record `web_searches`, migration 064). */
   via_web: number | null;
@@ -572,7 +573,7 @@ export async function toWireForReaders(
        left join lateral (
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
-         select run.source, run.model, run.reasoning, run.lane = 'proactive' as proactive,
+         select run.source, run.model, run.reasoning, ${unaskedSql("run")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
                 case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}

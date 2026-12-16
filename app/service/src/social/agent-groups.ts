@@ -42,7 +42,7 @@ async function lockWatchedGroup(t: Tx, id: string, actor: string) {
   return { c, all, owners, agents: all.filter((m) => m.kind === "agent"), speakers: all.filter((m) => m.role === "speaker").length };
 }
 
-/** At creation and when I join for myself, check the whole audience, including owners who only watch.
+/** At creation, check the whole audience, including owners who only watch (a join checks only the joiner's pairs: groups.ts `promote`).
  * Take SHARE before any conversation lock, as for a pull below, and hold it until the seats commit. */
 export async function checkGroupAudience(t: Tx, audience: string[]): Promise<void> {
   const blocked = await t.query(
