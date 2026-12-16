@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { aboutPoints, formatPoints } from "../accounts/store.ts";
+import { CLOUD_MCP_PATH, CLOUD_PRODUCTS } from "../agents/external/cloud/products.ts";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
@@ -98,6 +99,11 @@ const modelsResponse = z.object({
    * `connectorHandedOut`) — the card offers the file; absent, it tells testers to run the connector from the code.
    */
   connectorDownload: z.literal(true).optional(),
+  /**
+   * With it: the assistants in a vendor's cloud that may connect by URL (`EXTERNAL.cloud`, agents/external/cloud/), and the one address
+   * their owner pastes into the assistant. Absent while none is open.
+   */
+  externalCloud: z.object({ address: z.string(), products: z.array(z.enum(CLOUD_PRODUCTS)) }).optional(),
 });
 
 /**
@@ -167,6 +173,9 @@ export function registerModelRoutes(app: FastifyInstance): void {
         proactiveAvailable: config.judge !== null,
         ...(config.externalSwitch.enabled
           ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS), ...(connectorHandedOut(config.externalSwitch) ? { connectorDownload: true as const } : {}) }
+          : {}),
+        ...(config.externalSwitch.enabled && (config.externalSwitch.cloud ?? []).length > 0
+          ? { externalCloud: { address: `${new URL(config.appOrigin).origin}${CLOUD_MCP_PATH}`, products: [...config.externalSwitch.cloud!] } }
           : {}),
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
         // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the

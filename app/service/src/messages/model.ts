@@ -12,7 +12,8 @@ export type SystemEvent =
   | { event: "group_created"; actorId: string; title: string; memberIds: string[] }
   | { event: "member_joined"; actorId: string; principalId: string }
   | { event: "member_left"; actorId: string; principalId: string; newCreatorId: string | null; watching?: true }
-  | { event: "member_removed"; actorId: string; principalId: string }
+  /** `watching`: only the person was taken out. Their Agents stayed, so they still read here. */
+  | { event: "member_removed"; actorId: string; principalId: string; watching?: true }
   | { event: "agent_pulled"; actorId: string; agentId: string; ownerId: string }
   | { event: "agent_group_fused" | "group_line_withheld"; actorId: string; agentId: string }
   | { event: "group_renamed"; actorId: string; title: string }

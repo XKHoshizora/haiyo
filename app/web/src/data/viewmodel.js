@@ -2,6 +2,7 @@
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
 import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
+import { PRODUCT_NAME } from "../brand.js";
 import { isPast } from "./deadline.js";
 import { dateTimeText, resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
@@ -322,7 +323,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
         : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
     case "member_removed":
-      text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊`;
+      text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊${system.watching ? `，${n(system.principalId)}的 Agent 还在群里，仍可旁观` : ""}`;
       break;
     case "group_renamed":
       if (!title) return fallback;
@@ -771,7 +772,7 @@ const COVERAGE_PHRASES = {
   no_vision: "图片当前模型看不了",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "PDF 当前模型读不了",
-  no_audio: "这次对话不支持听语音",
+  no_audio: "音频当前模型听不了",
   audio_format: "音频格式不支持",
   audio_size: "音频超过本次附件大小上限",
   audio_length: "音频时长无法确认或超过限制",
@@ -1317,6 +1318,8 @@ export const EXTERNAL_PRODUCTS = Object.freeze({
   dots: "dots",
   grok: "Grok Bot",
   muse: "Muse",
+  claude_app: "Claude",
+  chatgpt: "ChatGPT",
 });
 
 /** A product's name (`EXTERNAL_PRODUCTS`); one this client does not know yet by its id; null for anything that is no id. */
@@ -1336,6 +1339,14 @@ export const EXTERNAL_COPY = Object.freeze({
   handedOver: (product) => `已交给 ${product}，可能要几分钟`,
   /** The owner, their own message while the computer is offline (§8.3). */
   offline: (agent) => `你的电脑现在不在线，${agent} 上线后会接着回复。`,
+  /**
+   * An assistant connected by URL (the service's agents/external/cloud/): it looks when its owner asks it to, so a message waits for that
+   * and not for a computer. Said under the message, while it is connected and while it is not.
+   */
+  untilItLooks: (product) => `等 ${product} 来看。在 ${product} 里说一句「看看 ${PRODUCT_NAME} 有没有消息」。`,
+  notConnected: (agent, product) => `${agent} 没有连接 ${product}，看不到你现在写的话。到 ${agent} 的资料页重新连接。`,
+  /** Why it answers its owner alone, on its page and beside each 留言. */
+  byUrlOnly: (agent, product) => `${agent} 只回复你，只在和你的私聊里。别人写的话只留在 ${PRODUCT_NAME}，不会交给 ${product}。`,
   /** The 连接 card of a local Agent not online (§4.7). */
   asleep: (agent) => `电脑睡眠或关机时，${agent} 不在线。`,
   /** The self-check read a subscription where a key was declared (§8.2). */
@@ -1425,6 +1436,11 @@ export function externalView(raw) {
   return out;
 }
 
+/** Whether an external Agent (its `external`) is an assistant its owner connected by URL: it looks in by itself, and answers its owner alone. */
+export const connectedByUrl = (x) => x?.route === "mcp" && x.billing === "subscription";
+/** Why a reduced form answers its owner alone, in the words true of this Agent (EXTERNAL_COPY `ownerOnly`, `byUrlOnly`). */
+export const ownerOnlyLine = (agent, x) => (connectedByUrl(x) ? EXTERNAL_COPY.byUrlOnly(agent, x.productLabel) : EXTERNAL_COPY.ownerOnly(agent));
+
 /** `{external}` for a view when `raw` is an external Agent's, else nothing (an in-site Agent's view is as it was). */
 const externalKey = (raw) => {
   const external = externalView(raw);
@@ -1474,13 +1490,18 @@ export function externalFailureLine(code, agent, product, retryOffered) {
 /**
  * The line the owner reads in their external Agent's own conversation about the reply under way (§2.5, §8.3), or null: once its run is
  * running (accepted or claimed), 「已交给 {产品}，可能要几分钟」; while it is queued and the owner's computer is offline (a local Agent), 「你的电脑
- * 现在不在线，{Agent} 上线后会接着回复。」. Never for an in-site Agent, someone else's, or a run that posted or ended.
+ * 现在不在线，{Agent} 上线后会接着回复。」. An assistant connected by URL looks in when its owner asks it to: while a message waits, where to
+ * ask; while it is not connected, that nothing written here reaches it (no run says so then). Never for an in-site Agent, someone else's, or
+ * a run that posted or ended.
  */
 export function externalRunLine(agent, run) {
   const x = agent?.external;
-  if (!x || agent.mine !== true || !run || run.posted) return null;
+  if (!x || agent.mine !== true) return null;
+  if (connectedByUrl(x) && x.bound === false) return EXTERNAL_COPY.notConnected(agent.name, x.productLabel);
+  if (!run || run.posted) return null;
   if (run.status === "running") return EXTERNAL_COPY.handedOver(x.productLabel);
   if (run.status === "queued" && x.family === "local" && x.online === false) return EXTERNAL_COPY.offline(agent.name);
+  if (run.status === "queued" && connectedByUrl(x)) return EXTERNAL_COPY.untilItLooks(x.productLabel);
   return null;
 }
 
@@ -1852,6 +1873,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       creatorId: direct ? null : alias(conv.creatorId),
       peerId: conv.peerId,
       myRole: conv.myRole,
+      ...(conv.removed ? { removed: true } : {}),
       closed: conv.closed,
       canSend: conv.canSend,
       hold: holdOf(conv, social, people),

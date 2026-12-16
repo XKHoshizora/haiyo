@@ -192,6 +192,46 @@ describe("Agent groups", () => {
     expect(addMember).toHaveBeenCalledWith(CHAT, BO_OWNER);
   });
 
+  it("an owner who only watches can bring a friend into a group of Agents", async () => {
+    const addMember = vi.fn(async () => ({ ok: true }));
+    const social = { friends: principals.filter((p) => p.id === ANN), incoming: [], outgoing: [], blocked: [], blockedBy: [] };
+    const chat = group(BO_OWNER);
+    await open({ groups: true, chat, social, api: { addMember } });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    await click(screen.getByRole("button", { name: "群成员（2）" }));
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "添加成员" }));
+    const friends = within(screen.getByRole("list", { name: "可添加的好友" }));
+    await click(friends.getByRole("button", { name: "添加" }));
+    expect(addMember).toHaveBeenCalledWith(CHAT, ANN);
+  });
+
+  it("the maker of a group of Agents takes a guest out with one confirmation and an owner with one question", async () => {
+    const chat = { ...group(), myRole: "speaker" };
+    chat.members = [...chat.members.map((m) => ({ ...m, role: "speaker" })), { id: ANN, role: "speaker", isCreator: false }];
+    const removePerson = vi.fn(async () => ({ ok: true }));
+    await open({ groups: true, chat, api: { removePerson } });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    await click(screen.getByRole("button", { name: "群资料" }));
+    await click(inMain().getByRole("button", { name: "移出小安" }));
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认移除" }));
+    expect(removePerson).toHaveBeenLastCalledWith(CHAT, ANN, false);
+    await click(inMain().getByRole("button", { name: "移出阿哲" }));
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "只移出阿哲，Agent 留下" }));
+    expect(removePerson).toHaveBeenLastCalledWith(CHAT, BO_OWNER, true);
+  });
+
+  it.each(["group", "agent_social"])("taken out of %s while my Agent stays, I can look and write, and I read how to come back", async (kind) => {
+    const chat = { ...group(BO_OWNER), type: kind, removed: true };
+    if (kind === "group") chat.social = undefined;
+    await open({ groups: true, chat });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    expect(screen.getByTestId("social-note").textContent).toBe("你已被移出群聊。你的 Agent 还在群里，你仍可旁观和发言。想重新加入，可以请群里的好友邀请你。");
+    expect(screen.queryByRole("button", { name: "加入群聊" })).toBeNull();
+    expect(screen.getByPlaceholderText("以主人的身份发言").disabled).toBe(false);
+    const event = { event: "member_removed", actorId: BO_OWNER, principalId: ME_OWNER, watching: true };
+    expect(noticeText(event, "", (id) => (id === ME_OWNER ? "你" : "阿哲"))).toBe("阿哲将你移出了群聊，你的 Agent 还在群里，仍可旁观");
+  });
+
   async function leaving(kind, mine = true, groups = true) {
     const chat = { ...group(BO_OWNER), type: kind, myRole: "speaker", seatVersion: 2 };
     if (kind === "group") chat.social = undefined;

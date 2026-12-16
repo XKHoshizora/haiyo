@@ -12,6 +12,9 @@ import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
+import { wave } from "./helpers/audio.ts";
+import { pick } from "./helpers/catalog.ts";
+import type { ModelCall } from "../src/models/gateway.ts";
 
 /**
  * What a run records of the files it was asked about (design 2026-12-01 §6.3-6.4; T2): `agent_runs.attachment_coverage`, one entry
@@ -42,6 +45,7 @@ const ENV = {
     model,
     { ...model, id: "blind", model: "blind-1", vision: false, pdf: false },
     { ...model, id: "tiny", model: "tiny-1", contextTokens: 6000, maxOutputTokens: 200 },
+    { ...model, id: "listens", protocol: "gemini", model: pick("a model that listens", (e) => e.audioIn === true).id },
   ]),
 };
 const gateway = scriptedGateway();
@@ -672,5 +676,101 @@ describe("the coverage record", () => {
       expect(estimateTokens(JSON.stringify(plain), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
       expect(estimateTokens(JSON.stringify(album), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
     }
+  });
+});
+
+describe("a recording the Agent was given with a posted answer", () => {
+  const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+  const texts = (call: ModelCall) => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
+  const delivered = "（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）";
+  const send = async (who: Actor, conv: string, extra: Record<string, unknown>): Promise<number> => {
+    const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { clientTxn: `cr${++txn}`, ...extra });
+    expect(sent.status).toBe(201);
+    return sent.json.message.seq as number;
+  };
+
+  it("a quote from far above brings it back as its label, never as its bytes again", async () => {
+    const [owner, mia, ned] = [await signUp(app, "hqown"), await signUp(app, "hqmia"), await signUp(app, "hqned")];
+    const g = await group(app, owner, "录音群", [mia, ned]);
+    const agent = await mustCreateAgent(app, owner, { handle: "hq_bot", model: { source: "site", id: "listens" }, persona: "简短。", memory: false });
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const seq = await send(mia, g, { attachmentId: await upload(mia, g, "a.wav", wave(1)), text: "@hq_bot 听听" });
+    gateway.reply("好");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(clips(gateway.calls.at(-1)!).length).toBe(1);
+    // The recording and its answer fall out of the group's latest 80 messages.
+    await db.query(
+      `with c as (update conversations set seq = seq + 90 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 90 + k, $2, 'text', jsonb_build_object('text', k::text) from c, generate_series(1, 90) k`,
+      [g, mia.id],
+    );
+    await send(ned, g, { text: "@hq_bot 你还记得这段吗", replyToSeq: seq });
+    gateway.reply("记得");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = gateway.calls.at(-1)!;
+    expect(clips(call).length).toBe(0);
+    expect(texts(call).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+  });
+
+  it("the same call answered again after a posted answer (what 重新生成 queues) reads the label, never the bytes", async () => {
+    const { owner, agent, conv } = await owned("hqagain", "listens");
+    const seq = await send(owner, conv, { attachmentId: await upload(owner, conv, "a.wav", wave(1)), text: "画一只猫" });
+    gateway.reply("这张图创作失败。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(clips(gateway.calls.at(-1)!).length).toBe(1);
+    // As runs.ts `redrawRun` queues it: the owner's own message again, its answer after it left out of the turn.
+    await db.tx(async (t) => {
+      await lockConversation(t, conv);
+      await queueRun(t, { id: agent.id, ownerId: owner.id }, conv, seq, "human", { id: owner.id, lane: "own" }, [owner.id], [seq]);
+    });
+    gateway.reply("画好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const again = gateway.calls.at(-1)!;
+    expect(clips(again).length).toBe(0);
+    expect(texts(again).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+    const row = (await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply' order by created_at desc limit 1", [conv])).rows[0];
+    expect(row.attachment_coverage[0].items[0].state).toBe("shown");
+  });
+
+  it("in a group, the mention 重新生成 asks again brings back the recording sent beside it as its label, never its bytes", async () => {
+    const [owner, mia, ned] = [await signUp(app, "hrown"), await signUp(app, "hrmia"), await signUp(app, "hrned")];
+    const g = await group(app, owner, "录音群", [mia, ned]);
+    const agent = await mustCreateAgent(app, owner, { handle: "hr_bot", model: { source: "site", id: "listens" }, persona: "简短。", memory: false });
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await send(mia, g, { attachmentId: await upload(mia, g, "a.wav", wave(1)) });
+    const mention = await send(owner, g, { text: "@hr_bot 照这段画一张" });
+    gateway.reply("这张图创作失败。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(clips(gateway.calls.at(-1)!).length).toBe(1);
+    // As runs.ts `redrawRun` queues it in a group: the owner's mention alone, its answer after it left out of the turn.
+    await db.tx(async (t) => {
+      await lockConversation(t, g);
+      await queueRun(t, { id: agent.id, ownerId: owner.id }, g, mention, "human", { id: owner.id, lane: "own" }, [owner.id], [mention]);
+    });
+    gateway.reply("画好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const again = gateway.calls.at(-1)!;
+    expect(clips(again).length).toBe(0);
+    expect(texts(again).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+  });
+
+  it("a later round that has to drop the clip leaves the record that it was heard", async () => {
+    const { owner, conv } = await owned("hqround", "listens");
+    await send(owner, conv, { attachmentId: await upload(owner, conv, "a.wav", wave(1)) });
+    gateway.callTools([{ name: "current_time", input: {} }]);
+    const hold = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    const second = await hold.reached;
+    expect(clips(second).length).toBe(1);
+    second.onAudioOmitted?.("audio_size");
+    hold.release("好");
+    await running;
+    const row = (await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply'", [conv])).rows[0];
+    expect(row.attachment_coverage[0].items[0].state).toBe("shown");
+    await send(owner, conv, { text: "2" });
+    gateway.reply("ok");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(texts(gateway.calls.at(-1)!).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
   });
 });

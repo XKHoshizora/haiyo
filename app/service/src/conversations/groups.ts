@@ -1,9 +1,10 @@
 import { departure, endRunsInGroup, endStays, type EndedRuns } from "../agents/group-leave.ts";
+import { connectedByUrl } from "../agents/external/kind.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
-import { checkGroupAgents, checkGroupAudience, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
+import { checkGroupAgents, checkGroupAudience, checkNewReaders, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -31,6 +32,15 @@ const forbidden = () => new AppError(403, "forbidden");
  */
 async function mayAdd(t: Tx, actorId: string, targetId: string): Promise<boolean> {
   return (await areFriends(t, actorId, targetId)) && !(await blockBetween(t, actorId, targetId)) && (await ownerActive(t, targetId));
+}
+
+/**
+ * An assistant its owner connected by URL stays out of groups (409 `private_only`, its owner alone can be told: nobody else can bring an
+ * external Agent in). It can reach its owner's mail and files, and what it says in a group is read by everyone there. Given the external
+ * Agents only: none, no statement.
+ */
+async function refusePrivateOnly(t: Tx, externalIds: readonly string[]): Promise<void> {
+  if (await connectedByUrl(t, externalIds)) throw new AppError(409, "private_only");
 }
 
 /**
@@ -95,7 +105,7 @@ export async function createGroup(
   await t.query("lock table blocks in share mode");
   await checkGroupAudience(t, audience);
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
-  await checkGroupAgents(t, creatorId, agentIds, "create");
+  await refusePrivateOnly(t, await checkGroupAgents(t, creatorId, agentIds, "create"));
 
   // Until the stored group types meet, only a group without people needs the judgement row. Neither a
   // friendship nor a pair conversation is created here. The new row is private until all stays and notices
@@ -130,9 +140,9 @@ async function principalOf(q: Queryable, principalId: string): Promise<{ kind: "
 }
 
 /**
- * Give an existing reader a speaking seat, whether they asked for it or a friend invited them.
- * Both paths hold SHARE on blocks and the conversation. Keep the stay, history and actual read
- * position. No new reader has arrived, so leave every draft and the judgement queue alone.
+ * Give an existing reader a speaking seat, whether they asked for it or a friend invited them. An invitation also
+ * ends what a removal left behind (`removed`). Both paths hold SHARE on blocks and the conversation. Keep the stay,
+ * history and actual read position. No new reader has arrived, so leave every draft and the judgement queue alone.
  */
 async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: string): Promise<Change> {
   const principalId = member.principalId;
@@ -150,7 +160,7 @@ async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: s
   );
   if (blocked.rowCount) throw forbidden();
   await t.query(
-    `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2
+    `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2, removed = false
       where id = $1`, [member.id, c.seq],
   );
   const notice = await appendSystem(t, c.id, { event: "member_joined", actorId, principalId });
@@ -159,31 +169,35 @@ async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: s
 
 /** My Agent is enough to join, even when nobody here is my friend. Test the seat under the
  * same lock as a withdrawal. A retry must not move the floor past a later message, even if
- * the group has filled up or the Agent through which I first watched has since left. */
+ * the group has filled up or the Agent through which I first watched has since left. Somebody
+ * the creator took out does not walk back in alone, although their Agent is still here: a friend
+ * here invites them, as anyone outside is invited (`addMember`). */
 export async function joinGroup(t: Tx, id: string, actorId: string, agentGroups: boolean): Promise<Change> {
   await t.query("lock table blocks in share mode");
   const { conversation, membership } = await lockGroup(t, id, actorId, undefined, agentGroups);
   if (membership.role === "speaker") return { messages: [], conversations: [] };
+  if ((await t.query("select 1 from memberships where id = $1 and removed", [membership.id])).rowCount) throw forbidden();
   return promote(t, conversation, membership, actorId);
 }
 
 /**
- * Any current member adds one of their own friends, or their own Agent (`addAgent`). The newcomer's `joined_seq` is
- * the seq at this moment, so they see the "joined" notice and nothing before it. 409 `already_member`; 403 `forbidden`
- * for non-friends, blocks either way, or a 501st member.
+ * Anyone here adds one of their own friends, or their own Agent (`addAgent`): a member, or an owner who only watches, in a
+ * group started with people or with Agents alike. The newcomer's `joined_seq` is the seq at this moment, so they see the
+ * "joined" notice and nothing before it. A friend already watching keeps that stay and changes seat (`promote`). 409
+ * `already_member`; 403 `forbidden` for non-friends, blocks either way, or a 501st member. Into a group started with Agents
+ * nobody comes across a block with anyone already there, as no Agent is pulled into one. A draft under way is posted as it
+ * was planned, whoever came in meanwhile: no run and no waiting place is touched.
  */
 export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string, agentGroups = false): Promise<Change> {
   const target = await principalOf(t, targetId);
   if (target?.kind === "agent") return addAgent(t, conversationId, actorId, targetId, target.ownerId);
-  const { conversation, membership } = await lockGroup(t, conversationId, actorId, targetId, agentGroups);
+  const { conversation } = await lockGroup(t, conversationId, actorId, targetId, agentGroups);
   const current = await currentMembership(t, conversationId, targetId);
-  // Only a member inviting a friend can change someone else's seat. This invitation
-  // cannot bring a new reader into a group started with Agents, or stand in for /join.
-  if (conversation.type === "agent_social" && !current) throw notFound();
+  // This invitation cannot stand in for /join.
   if (actorId === targetId || current?.role === "speaker") throw new AppError(409, "already_member");
-  if (current && membership.role !== "speaker") throw forbidden();
   if (!(await mayAdd(t, actorId, targetId))) throw forbidden();
   if (current) return promote(t, conversation, current, actorId);
+  if (conversation.type === "agent_social") await checkNewReaders(t, [targetId], await currentMemberIds(t, conversationId));
   return seat(t, conversation, actorId, targetId);
 }
 
@@ -218,8 +232,13 @@ async function seat(t: Tx, conversation: ConversationRow, actorId: string, princ
 async function addAgent(t: Tx, conversationId: string, actorId: string, agentId: string, ownerId: string | null): Promise<Change> {
   const { conversation } = await lockGroup(t, conversationId, actorId);
   if (ownerId !== actorId) throw forbidden();
-  const { rows } = await t.query<{ deleted: boolean }>("select deleted_at is not null as deleted from agents where principal_id = $1 for update", [agentId]);
+  const { rows } = await t.query<{ deleted: boolean; external: boolean }>(
+    "select deleted_at is not null as deleted, producer = 'external' as external from agents where principal_id = $1 for update",
+    [agentId],
+  );
   if (rows[0]?.deleted !== false) throw forbidden();
+  // (Asked of an external Agent only: an in-site Agent joins with the statements it always did, wire.test.ts.)
+  if (rows[0].external) await refusePrivateOnly(t, [agentId]);
   if (await currentMembership(t, conversationId, agentId)) throw new AppError(409, "already_member");
   return seat(t, conversation, actorId, agentId, true);
 }
@@ -229,9 +248,12 @@ async function addAgent(t: Tx, conversationId: string, actorId: string, agentId:
  * anyone else gets 403 `forbidden`, the same for an Agent as for any id). `left_seq` is the seq of the notice, so the
  * one who left does not see it.
  *
- * Only a person choosing for themselves can give up just their speaking seat. A removal, the old DELETE and
- * leaving together take their Agents along. In an ordinary group, under the group's row: each Agent first, in
- * join order, with a `member_left` of its own (actor: its owner) whose seq ends its membership, then the
+ * Two people may choose whether a person's Agents stay: the person leaving, and the creator taking them out (`choice`,
+ * `personId` being whoever is taken out; the caller's own id or none is leaving). With the Agents staying only the speaking
+ * seat goes: the same readers, so nothing of the departure's clean-up applies. Whoever was taken out so cannot seat
+ * themselves again (`joinGroup`). Somebody with no Agent here is simply taken out, whichever answer was sent: the Agents may
+ * have left while the creator was choosing. The old DELETE and leaving together take the Agents along. In an ordinary
+ * group, under the group's row: each Agent first, in join order, with a `member_left` of its own (actor: its owner) whose seq ends its membership, then the
  * person's own notice. The Agents' replies in this group
  * end (`endRunsInGroup`, `agent_removed`), as do a removed Agent's: the caller announces them after commit
  * (`announceEnded`). No `agents` row is locked for this: the group's row serialises it with sends and the worker.
@@ -244,10 +266,10 @@ export async function removeMember(
   t: Tx,
   conversationId: string,
   actorId: string,
-  target: string | { keepAgents: boolean; agentGroups: boolean },
+  target: string | { personId?: string; keepAgents: boolean; agentGroups: boolean },
 ): Promise<{ change: Change; ended: EndedRuns; whispers: Whisper[]; personLeft: string | null; droppedAvatar: string | null }> {
   const choice = typeof target === "string" ? null : target;
-  const targetId = typeof target === "string" ? target : actorId;
+  const targetId = typeof target === "string" ? target : target.personId ?? actorId;
   const principal = await principalOf(t, targetId);
   const { conversation, membership } = await lockGroup(t, conversationId, actorId, undefined, choice?.agentGroups);
   const leaving = targetId === actorId;
@@ -255,6 +277,8 @@ export async function removeMember(
   if (!leaving && conversation.creatorId !== actorId && !(agent && principal.ownerId === actorId)) throw forbidden();
   const targetMembership = leaving ? membership : await currentMembership(t, conversationId, targetId);
   if (!targetMembership) throw notFound();
+  // An Agent has no Agents to ask about. (Only once it is known to be here: elsewhere its id is like any unknown one.)
+  if (choice && agent) throw forbidden();
 
   const members = await currentMembers(t, conversationId);
   const along = agent ? [] : members.filter((m) => m.ownerId === targetId);
@@ -264,32 +288,38 @@ export async function removeMember(
     const result = { change, ended, whispers: [], personLeft: null, droppedAvatar: null };
     // The other device may have done this already. In particular, never turn an old choice into
     // a withdrawal after the owner chose to watch, or into loss of history if the Agent went first.
-    if (choice.keepAgents && !along.length) throw forbidden();
-    if (membership.role === "observer") {
-      if (!choice.keepAgents) throw forbidden();
-      return result;
+    if (leaving && choice.keepAgents && !along.length) throw forbidden();
+    if (targetMembership.role === "observer") {
+      if (leaving && !choice.keepAgents) throw forbidden();
+      if (choice.keepAgents && along.length) return result;
     }
-    if (choice.keepAgents || (conversation.type === "agent_social" && along.length)) {
-      change.conversations.push({ conversationId, principalIds: members.map((m) => m.principalId), seatChanged: [actorId] });
+    const staying = choice.keepAgents && along.length > 0;
+    if (staying || (conversation.type === "agent_social" && along.length)) {
+      change.conversations.push({ conversationId, principalIds: members.map((m) => m.principalId), seatChanged: [targetId] });
+      const watching = staying ? { watching: true as const } : {};
       // Record who could still read at the time. The Agent might have left too by the time
       // someone opens the history, and a present-day roster cannot tell these choices apart.
-      change.messages.push(await appendSystem(t, conversationId, {
-        event: "member_left", actorId, principalId: actorId, newCreatorId: null, ...(choice.keepAgents ? { watching: true as const } : {}),
-      }));
-      if (choice.keepAgents) {
+      const own = await appendSystem(t, conversationId, leaving
+        ? { event: "member_left", actorId, principalId: actorId, newCreatorId: null, ...watching }
+        : { event: "member_removed", actorId, principalId: targetId, ...watching });
+      change.messages.push(own);
+      if (staying) {
         // Exactly the same readers, including the maker. Keep the read marker and the floor so an
         // unread tail becomes a quiet mark. Joining again sets a fresh floor. No draft, judgement,
         // whisper or summary has lost its audience, so none of the full departure cleanup applies.
-        await t.query("update memberships set role = 'observer', seat_version = seat_version + 1 where id = $1", [membership.id]);
+        await t.query("update memberships set role = 'observer', seat_version = seat_version + 1, removed = $2 where id = $1", [targetMembership.id, !leaving]);
       } else {
         // Withdrawal needs the owner's stay until the last Agent. That withdrawal ends the stay,
         // passes the group on or closes it. Publish all its notices in order and refresh the roster
         // once, after commit, so no device can see the owner leave with only some of their Agents.
-        for (const withdrawal of await leaveAgentGroups(t, { ownerId: actorId }, [conversationId])) {
+        for (const withdrawal of await leaveAgentGroups(t, { ownerId: targetId }, [conversationId])) {
           change.messages.push(...withdrawal.messages);
           ended.cancelled.push(...withdrawal.cancelled);
           ended.running.push(...withdrawal.running);
         }
+        // The person leaves at their own notice, as from any group: what their Agents' leaving says comes after and is not theirs
+        // to read, and their phone hears of a removal by the stay that ended at it (push/notify.ts `groupTargets`).
+        await t.query("update memberships set left_seq = $2 where id = $1 and left_seq is not null", [targetMembership.id, own.seq]);
       }
       return result;
     }

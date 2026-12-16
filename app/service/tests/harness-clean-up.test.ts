@@ -101,3 +101,43 @@ describe("R2S D5: the clean-up removes report obligations only by their errand's
     expect(after.every((t) => t.enabled === "O")).toBe(true);
   });
 });
+
+/** The tuples of the insert-only tables' guard triggers, with their `xmin`: an `alter table … disable/enable trigger` writes new ones. */
+const guardTriggers = async () =>
+  (
+    await db.query<{ name: string; xmin: string }>(
+      "select tgname as name, xmin::text as xmin from pg_trigger where tgname in ('admin_audit_insert_only', 'admin_checkpoints_insert_only') order by tgname",
+    )
+  ).rows;
+let guardsBefore: Awaited<ReturnType<typeof guardTriggers>> = [];
+const nextMailId = async () =>
+  (await db.query<{ id: string }>("insert into mail_outbox (recipient, kind, subject, body) values ('x@example.test', 'test', 's', 'b') returning id::text as id")).rows[0]!.id;
+
+describe("what the clean-up leaves for the next test: every sequence back at its start; the audit's guard set aside only when there is audit to remove", () => {
+  it("(setup) a test ends having drawn ids from a sequence, with no audit row written", async () => {
+    await nextMailId();
+    await nextMailId();
+    expect(await nextMailId()).toBe("3");
+    expect((await db.query("select count(*)::int n from admin_audit")).rows[0].n).toBe(0);
+    guardsBefore = await guardTriggers();
+    expect(guardsBefore.map((t) => t.name)).toEqual(["admin_audit_insert_only", "admin_checkpoints_insert_only"]);
+  });
+
+  it("starts with the sequence at its start again, and the guards of the empty insert-only tables untouched (the same tuples)", async () => {
+    expect(await nextMailId()).toBe("1");
+    expect(await guardTriggers()).toEqual(guardsBefore);
+  });
+
+  it("(setup) a test ends leaving an audit row, which only the guard's owner may remove", async () => {
+    await db.query(
+      `insert into admin_audit (at, actor, command, outcome, hash) values (now(), 'maintenance', 'invite.create', 'ok', repeat('0', 64))`,
+    );
+    await expect(db.query("delete from admin_audit")).rejects.toThrow();
+  });
+
+  it("starts with the audit empty and its guard on again", async () => {
+    expect((await db.query("select count(*)::int n from admin_audit")).rows[0].n).toBe(0);
+    await db.query(`insert into admin_audit (at, actor, command, outcome, hash) values (now(), 'maintenance', 'invite.create', 'ok', repeat('0', 64))`);
+    await expect(db.query("delete from admin_audit")).rejects.toThrow();
+  });
+});

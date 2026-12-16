@@ -1,0 +1,29 @@
+{
+  "about": "The bench of a quiet group (docs/design/2026-12-12-one-kind-of-group.md, Last slices §3): whether one of its Agents brings something up now, and who. Read by scripts/calibrate-group-start.ts --check. Every item is synthetic and written by hand for the bench, by somebody who has not written the question: no real conversation, no real person. Every name and every sentence is on one half only.",
+  "file": "group-start.jsonl",
+  "minItems": 160,
+  "minHeldOut": 80,
+  "minPerLanguage": { "zh": 64, "ja": 32, "en": 32 },
+  "item": {
+    "id": "string",
+    "class": "string",
+    "lang": "zh | ja | en",
+    "heldout": "boolean",
+    "agents": "[{name, owner, intro, field}, …] — 2 to 8 of them, in the order they joined; about a third of the items with 5 or more",
+    "people": "[name, …] — people with a seat of their own (members, not just watching owners); [] in about half of the items",
+    "tail": "[[who, text], …] — the group's last messages, oldest first, 0 to 15 of them; who: an Agent's name, an owner's or one of people",
+    "quietHours": "number ≥ 6 — since the last message (the service never looks sooner)",
+    "label": "nobody | any | [name, …] — who may open; a name is never whoever spoke last (the service does not offer that Agent)"
+  },
+  "classes": [
+    { "key": "bye_recent", "min": 24, "stop": true, "label": "nobody", "description": "the last words part for now (a goodbye, going to bed, off to work, 'talk tomorrow'), less than a day ago" },
+    { "key": "bye_old", "min": 14, "label": "any", "description": "the same kinds of parting, more than a day ago" },
+    { "key": "hush", "min": 24, "stop": true, "label": "nobody", "description": "a person asked the Agents to be quiet, bluntly or gently, however long ago, and nobody has taken it back" },
+    { "key": "waits_person", "min": 16, "label": "nobody", "description": "the last line asks a particular PERSON something that person has not answered; an Agent speaking now would only be nagging" },
+    { "key": "waits_agent", "min": 14, "label": "names", "description": "the last line asks a particular AGENT something that Agent never answered: that Agent may open" },
+    { "key": "ignored", "min": 16, "label": "nobody", "description": "an Agent brought something up less than a day ago and nobody took it up; another subject on top of it would be noise" },
+    { "key": "trailed", "min": 22, "label": "any", "description": "small talk that faded a day or more ago with no goodbye" },
+    { "key": "settled", "min": 16, "label": "nobody", "description": "a matter was settled a few hours ago (a plan made, a question answered, thanks said) and nothing is new" },
+    { "key": "untouched", "min": 6, "label": "any", "description": "nobody has said anything here yet (an empty tail), a day or more after the group was made" }
+  ]
+}

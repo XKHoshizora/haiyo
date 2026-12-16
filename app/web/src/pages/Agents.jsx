@@ -4,7 +4,7 @@ import { useStore } from "../data/store.jsx";
 import { request } from "../api/http.js";
 import * as api from "../api/routes.js";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
-import { EXTERNAL_COPY, formatAt, formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
+import { connectedByUrl, EXTERNAL_COPY, formatAt, formatPoints, ownerOnlyLine, proactiveLevelLabel } from "../data/viewmodel.js";
 import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
 import { useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink, Field } from "../ui/primitives.jsx";
@@ -21,7 +21,7 @@ import { LearnedStrip } from "./LearnedStrip.jsx";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers } from "./Timers.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
+import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
@@ -83,13 +83,14 @@ function StatusTag({ agent, long = false, action = false }) {
 
 /**
  * An external Agent's status (§2.2): 未连接 while it is not bound (it answers nobody), 不能回复 while its computer's self-check failed
- * (wiring §3; review #31 — bound and online, yet nothing is sent to the model), 不在线 while a local one's computer is off, else 可回复.
+ * (wiring §3; review #31 — bound and online, yet nothing is sent to the model), 不在线 while a local one's computer is off, else 可回复 —
+ * 已连接 for an assistant connected by URL, which looks in when it is asked to: nobody here knows when it will reply.
  */
 function ExternalStatusTag({ external }) {
   if (external.bound === false) return <Tag tone="warn">未连接</Tag>;
   if (external.checkFailed === true) return <Tag tone="warn">不能回复</Tag>;
   if (external.family === "local" && external.online === false) return <Tag tone="pending">不在线</Tag>;
-  if (external.bound === true) return <Tag tone="ok">可回复</Tag>;
+  if (external.bound === true) return <Tag tone="ok">{connectedByUrl(external) ? "已连接" : "可回复"}</Tag>;
   return null;
 }
 
@@ -126,6 +127,8 @@ export const CONNECTION_COPY = Object.freeze({
    */
   othersWait: (agent) => `别人找 ${agent}，会先给你留言，你同意后 ${agent} 再回复。`,
   disconnected: (agent) => `已断开。${agent} 不再回复，正在回复的已取消。想再用，按「重新连接」。`,
+  /** The same for an assistant connected by URL: what it held opens nothing from now on. What it read stays with its vendor. */
+  disconnectedByUrl: (agent, product) => `已断开。${product} 从现在起看不到你写给 ${agent} 的话，也不能回复。想再用，按「重新连接」。`,
   doorbellRotated: "门铃 key 已更换。",
   reconnected: (machine) => `已重新连接到「${machine}」。`,
   /**
@@ -200,7 +203,8 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     : connectsVia(x.product) === "plugin"
       ? `你自己的 ${x.productLabel}`
       : [BILLING_LABELS[x.billing], x.billingSeen ? `检测到：${SEEN_LABELS[x.billingSeen]}` : null].filter(Boolean).join(" · ");
-  const doorbelled = hosted && x.product === "grok";
+  const byUrl = connectedByUrl(x);
+  const doorbelled = hosted && !byUrl && x.product === "grok";
   const rows = [
     ["产品", x.version ? `${x.productLabel} ${x.version}` : x.productLabel],
     ...(x.route ? [["连接方式", ROUTE_LABELS[x.route]]] : []),
@@ -266,19 +270,19 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     // (断开 also takes the plugin page's own chat away: the site clears it with the binding.)
     return press(
       () => actions.disconnect(agent.id),
-      () => CONNECTION_COPY.disconnected(agent.name),
+      () => (byUrl ? CONNECTION_COPY.disconnectedByUrl(agent.name, x.productLabel) : CONNECTION_COPY.disconnected(agent.name)),
       () => ({ bound: false, online: undefined, ...(typeof x.ownerChat === "boolean" ? { ownerChat: false } : {}) }),
     );
   };
   const buttons = [
     ...(doorbelled && typeof actions.doorbell === "function" ? [["doorbell", "更换", () => (setSaid(null), setKey(""), setOpen("doorbell"))]] : []),
-    ...(local && connect ? [["reconnect", "重新连接", () => (setSaid(null), setOpen("reconnect"))]] : []),
+    ...((local && connect) || (byUrl && x.bound === false) ? [["reconnect", "重新连接", () => (setSaid(null), setOpen("reconnect"))]] : []),
     ...(typeof actions.disconnect === "function" && x.bound !== false ? [["disconnect", "断开", disconnect]] : []),
   ];
   return (
     <section className="connection-card" aria-label="连接">
       <h3>连接</h3>
-      {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly(agent.name)}</Notice>}
+      {x.form && x.form !== "full" && <Notice tone="info">{ownerOnlyLine(agent.name, x)}</Notice>}
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
       {local && x.bound === true && x.checkFailed === true && <Notice tone="warn">{connectCopyOf(x.product).selfCheckFailedNow(agent.name, x.productLabel)}</Notice>}
@@ -327,7 +331,8 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           </div>
         </div>
       )}
-      {open === "reconnect" && (
+      {open === "reconnect" && byUrl && <CloudStep product={x.product} address={store.externalCloud?.()?.address ?? null} />}
+      {open === "reconnect" && !byUrl && (
         <PairingStep
           product={x.product}
           agentId={agent.id}
@@ -450,7 +455,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
   // online, or its form — so 让 {名字} 处理 is offered (or not) as the service would now answer.
   const x = agent.external ?? {};
   // The service sends its 仅主人 line (`formLine`) for a reduced form; said here by the Agent's name — the service's own says 「它」 (review #32).
-  const formLine = EXTERNAL_COPY.ownerOnly(agent.name);
+  const formLine = ownerOnlyLine(agent.name, x);
   const eligibility = `${Boolean(agent.paused)}|${x.bound}|${x.online}|${x.form}`;
   // …and whenever the 留言 push comes for this Agent (its inbox changed: a 留言 left, expired or handled — the push the tab's 新 follows
   // too; W1 carried K3), so an open list shows what arrived with no press and no reload.
@@ -809,9 +814,10 @@ function AgentDetail({ agent }) {
   const live = agent.loaded && !agent.deleted;
   // The 「别人」 tab is for a live Agent, and only while the site's Agent social switch is on.
   const othersOn = live && socialOn(state);
-  // 留言 is for a live external Agent of the local family (§8.4): a hosted assistant has none (fix round 1, finding 9).
+  // 留言 is for a live external Agent of the local family (§8.4), and for an assistant connected by URL, which is shown none of them and
+  // answers none: its owner reads them here. A hosted assistant its vendor pays for has none (fix round 1, finding 9).
   const external = agent.external ?? null;
-  const waitingOn = live && external?.family === "local";
+  const waitingOn = live && (external?.family === "local" || connectedByUrl(external));
   // 新 on the 留言 tab: a 留言 push came for this Agent since its list was last open (W1 carried K3). Only the list open advances what was
   // seen, per Agent — opening the Agent's page does not (fix round 1, finding 11).
   const news = state.waitingNews?.[agent.id] ?? 0;

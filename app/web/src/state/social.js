@@ -151,6 +151,7 @@ export function friendChatOf(state, conv) {
 
 /** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. */
 export function supervisionText(state, conv) {
+  if (conv.removed) return "你已被移出群聊。你的 Agent 还在群里，你仍可旁观和发言。想重新加入，可以请群里的好友邀请你。";
   if (conv.social?.kind === "group" || conv.type === "group") {
     // The list of owners is a disclosure. The full roster is one tap away even in a large group.
     const owners = socialOwners(state, conv);

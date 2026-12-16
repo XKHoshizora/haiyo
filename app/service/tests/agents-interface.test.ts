@@ -8,8 +8,9 @@ import type { Config, Protocol } from "../src/config.ts";
 import { causeOf } from "../src/errands/engine.ts";
 import { refusedAudio } from "../src/models/audio.ts";
 import { providerUpstream } from "../src/models/resolve.ts";
+import { othersUseToday } from "../src/metering/others.ts";
 import { createProvider, loadProviderForCall, markToolsOff, updateProvider, type ProviderModel } from "../src/providers/store.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { memo, wave } from "./helpers/audio.ts";
 import { pick } from "./helpers/catalog.ts";
@@ -103,7 +104,7 @@ describe("the interface for a recording in the owner's chat", () => {
   const model = pick("an OpenAI model that listens", (e) => e.lab === "openai" && e.chat && e.audioIn === true).id;
 
   async function relay(name: string, upstream = model) {
-    const { owner, conv, provider } = await scene(name, "openai_chat", upstream);
+    const { owner, conv, provider, agent } = await scene(name, "openai_chat", upstream);
     const id = provider.id;
     await db.tx((t) => updateProvider(t, owner.id, id, { interfaces: ["openai_chat", "openai_responses"] }, secret()));
     const prove = async () => {
@@ -126,7 +127,7 @@ describe("the interface for a recording in the owner's chat", () => {
     const routes = async () => (await db.query<{ route: string }>(
       "select route from agent_runs where conversation_id = $1 and purpose = 'reply' order by created_at, id", [conv],
     )).rows.map((r) => r.route.split(" ")[1]);
-    return { owner, conv, id, prove, recording, saved, routes };
+    return { owner, conv, id, agent, prove, recording, saved, routes };
   }
 
   it("the first recording and its tool rounds try Responses and the next question returns to Chat", async () => {
@@ -172,6 +173,84 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(results.every((r: { tool_call_id: string }, i: number) => !!r.tool_call_id && r.tool_call_id === calls[i].id)).toBe(true);
     const saved = await s.saved();
     expect([saved.via, saved.basis, saved.replied]).toEqual(["openai_chat", "owner", ["openai_chat", "openai_responses"]]);
+  });
+
+  it("in a group a member's recording before a separate mention goes to Responses, and the Agent's next turn returns to Chat", async () => {
+    const s = await relay("aif_group");
+    const [mia, ned] = [await signUp(app, "aif_group_mia"), await signUp(app, "aif_group_ned")];
+    const g = await group(app, s.owner, "录音群", [mia, ned]);
+    expect((await api(app, s.owner, "POST", `/api/conversations/${g}/members`, { principalId: s.agent.id })).status).toBe(201);
+    const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [s.agent.id])).rows[0]!.handle;
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "clip.wav", type: "audio/wav", data: wave(1) }]),
+    });
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, clientTxn: `clip${++txn}` })).status).toBe(201);
+    await say(mia, g, `@${handle} 听听`);
+    answerBy(new Set());
+    const worker = instance();
+    // Whatever else the group queued for the Agent (a turn that ends without a call) goes first: run until nothing is left.
+    expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
+    expect(paths()).toEqual(["/v1/responses"]);
+    expect(stub.requests[0]!.raw.includes("audio_url")).toBe(true);
+    await say(mia, g, `@${handle} 再说说`);
+    expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
+    expect(paths()).toEqual(["/v1/responses", "/v1/chat/completions"]);
+    expect(stub.requests[1]!.raw.includes("input_audio")).toBe(false);
+  });
+
+  it("a clip someone else sent counts toward the owner's number for others at its estimate on the owner's own key, not six points", async () => {
+    const s = await relay("aif_count");
+    const [mia, ned] = [await signUp(app, "aif_count_mia"), await signUp(app, "aif_count_ned")];
+    const g = await group(app, s.owner, "录音群", [mia, ned]);
+    expect((await api(app, s.owner, "POST", `/api/conversations/${g}/members`, { principalId: s.agent.id })).status).toBe(201);
+    const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [s.agent.id])).rows[0]!.handle;
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "clip.wav", type: "audio/wav", data: wave(60) }]),
+    });
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, text: `@${handle} 听听`, clientTxn: `clip${++txn}` })).status).toBe(201);
+    answerBy(new Set());
+    const worker = instance();
+    expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
+    expect(paths()).toEqual(["/v1/responses"]);
+    // One minute is 1,200 billed tokens at the vendor's $8 per million: 9.6 points.
+    expect(await othersUseToday(db, app.deps.config, s.owner.id, new Date())).toBe(9_600_000n);
+  });
+
+  it.each([
+    ["refused everywhere: only requests the vendor began are counted, so nothing more than the nominal", "both", 6_000_000n],
+    ["Responses refuses the field and Chat hears it: counted at Chat's price", "responses", 38_400_000n],
+  ] as const)("a clip someone else sent on the owner's key, %s", async (_what, refuses, counted) => {
+    const s = await relay(`aif_cnt_${refuses}`);
+    const [mia, ned] = [await signUp(app, `aif_cnt_${refuses}_mia`), await signUp(app, `aif_cnt_${refuses}_ned`)];
+    const g = await group(app, s.owner, "录音群", [mia, ned]);
+    expect((await api(app, s.owner, "POST", `/api/conversations/${g}/members`, { principalId: s.agent.id })).status).toBe(201);
+    const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [s.agent.id])).rows[0]!.handle;
+    stub.answer((req, res) => {
+      const carries = req.raw.includes("input_audio");
+      if (refuses === "both" && carries) return res.writeHead(400).end(JSON.stringify({ error: { message: "Audio input is not supported" } }));
+      if (refuses === "responses" && protocolOfPath(req.path) === "openai_responses") {
+        return res.writeHead(400).end(JSON.stringify({ error: { code: "unknown_parameter", param: "input[1].content[0].audio_url" } }));
+      }
+      answerCanned(req, res);
+    });
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "clip.wav", type: "audio/wav", data: wave(60) }]),
+    });
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, text: `@${handle} 听听`, clientTxn: `clip${++txn}` })).status).toBe(201);
+    const worker = instance();
+    expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
+    expect(paths()[0]).toBe("/v1/responses");
+    expect(await othersUseToday(db, app.deps.config, s.owner.id, new Date())).toBe(counted);
   });
 
   it("the first recording on a provider with Responses earns proof there without a test call", async () => {

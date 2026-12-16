@@ -827,6 +827,23 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(inCard().queryByRole("button", { name: "断开" })).toBeNull();
   });
 
+  it("an assistant connected by URL: why it answers me alone in words true of it, its 留言 where I read them, no doorbell; 断开, then 重新连接 is the address again", async () => {
+    const sent = fakeFetch({ [`POST ${EXT}/disconnect`]: { status: 204 } });
+    const CLOUD = { product: "grok", family: "hosted", route: "mcp", form: "owner_only", billing: "subscription", billingSeen: "unknown", bound: true, online: false, processor: "xAI" };
+    await openPage(CLOUD);
+    expect(document.querySelector(".main-col header").textContent).toContain("已连接");
+    expect(inMain().getByRole("tab", { name: "留言" })).toBeTruthy();
+    expect(card().textContent).toContain("小助手 只回复你，只在和你的私聊里。别人写的话只留在 Haiyo，不会交给 Grok Bot。");
+    for (const no of ["电脑", "门铃", "不在线"]) expect(card().textContent).not.toContain(no);
+    expect(inCard().queryByRole("button", { name: "重新连接" })).toBeNull();
+    await click(inCard().getByRole("button", { name: "断开" }));
+    expect(sent.some((s) => s.key === `POST ${EXT}/disconnect`)).toBe(true);
+    expect(card().textContent).toContain("已断开。Grok Bot 从现在起看不到你写给 小助手 的话，也不能回复。");
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    expect(card().querySelector("code").textContent).toBe(`${window.location.origin}/api/mcp`);
+    expect(sent.some((s) => s.key.includes("/pairings"))).toBe(false);
+  });
+
   it("a refused 断开 says why in a sentence, never the code, and 断开 stays offered", async () => {
     fakeFetch({ [`POST ${EXT}/disconnect`]: { status: 500, error: "internal" } });
     await openPage();

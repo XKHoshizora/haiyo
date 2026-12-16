@@ -220,11 +220,12 @@ that sees images, and with none the owner writes by hand), `perOwnerDay` and `si
 and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
 1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
-`EXTERNAL` (external Agents' switch, JSON `{"enabled", "download"}`, both default off: while `enabled` is off no new pairing, external
-Agent or connector socket is accepted — where an external Agent already exists its runs still end by their stored outcomes;
+`EXTERNAL` (external Agents' switch, JSON `{"enabled", "download", "cloud"}`, all default off: while `enabled` is off no new pairing,
+external Agent or connector socket is accepted — where an external Agent already exists its runs still end by their stored outcomes;
 docs/design/2026-12-08-external-agents-wiring.md. `download`, the deployment's own switch for handing the connector out: only while it AND
 `enabled` are on is `/haiyo-connect.mjs` served and does `GET /api/models` say `connectorDownload: true` — until then the connect card tells
-testers to run it from Haiyo's code; it stays off until the connector's post-quantum identity is in, docs/design/2026-12-16-external-agents-last-slices.md),
+testers to run it from Haiyo's code; it stays off until the connector's post-quantum identity is in, docs/design/2026-12-16-external-agents-last-slices.md.
+`cloud`, default `[]`: the assistants in a vendor's cloud that may connect by URL, `claude_app`, `chatgpt`, `grok`),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
 `id`, `label`, `vendor`, `baseUrl` (https, with its version segment) and `apiKeyEnv` — configured exactly as a site model's are
@@ -1364,14 +1365,20 @@ headers (cookies) are never logged.
 
 ## Tests
 
-`vitest` global setup runs the migrations once on `TEST_DATABASE_URL`. `useApp()` in
+`TEST_DATABASE_URL` must name a test database (`test` one of the parts of its name between underscores, such as `af_test`;
+anything else is refused), owned by a role that may make databases (CREATEDB). `vitest` global setup runs the migrations once on it,
+then gives each vitest worker a database of its own (`<that database>_w<n>`, a copy of it made by Postgres, or the one an earlier run
+left when it was migrated from the same migration files); every test database is marked with the migrations it was made from (one
+made from other files is made again) and set not to wait for the disk at a commit (`synchronous_commit = off`). Each test file starts
+on the newest schema (`tests/helpers/newest-schema.ts`). `useApp()` in
 `tests/helpers/harness.ts` builds the app once per file (without an answer floor unless the file asks for one,
 `tests/answer-floor.test.ts`) and empties every table except `pgmigrations` before each test — by DELETE, children before the
 tables they reference, and its sequences restarted, in one statement (migration 084 refuses any TRUNCATE that reaches
 `errand_obligations`, and any DELETE of a report obligation but its errand's cascade; the clean-up deletes no obligation itself and
 sets no trigger aside: the obligations go with the errands it deletes). Its `env` is also put
-in `process.env` while the file runs (a site model's key is read from there when called). Test files run
-serially because they share one database. Tests never call a real model: rule tests inject `scriptedGateway()`, and
+in `process.env` while the file runs (a site model's key is read from there when called). Test files run side by side, one per worker
+(`maxWorkers` in `vitest.config.ts`, `--maxWorkers` to change it), and one after another within a worker; shards (`--shard=i/n`)
+split the files by their measured time (`tests/durations.json`, refreshed with `scripts/dev/test-durations.mjs`). Tests never call a real model: rule tests inject `scriptedGateway()`, and
 the gateway's own tests talk to `protocolStub()`, a local server speaking the four protocols' wire formats
 (`tests/helpers/models.ts`). `useApp({ agentWorker: false })` drives the reply worker by hand (`app.agentWorker.runOnce()`);
 files that insert queued runs themselves use it too, so no background worker picks them up. `useApp()` starts no
@@ -1510,7 +1517,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `PUT /api/principals/:id/remark` | 30 | principal |
 | `POST /api/conversations` with people | 10 | principal |
 | `POST /api/conversations/:id/join`, creation with Agents alone and the four Agent group routes | 20 together | principal |
-| `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `POST /api/conversations/:id/leave`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
+| `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `POST /api/conversations/:id/leave`, `POST /api/conversations/:id/members/:principalId/remove`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
 | `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files) | principal |
 | `GET /api/conversations/:id/messages` (the message list) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
@@ -1528,6 +1535,10 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/ws-ticket` | 30 | principal |
 | `POST /api/push/devices` + `DELETE /api/push/devices/current` | 30 together | principal |
 | `GET /api/push/avatar/:kind/:id/:exp/:sig` | 60 (a link that does not serve counts too) | client address |
+| `POST /oauth/register`; `GET /oauth/authorize` | 60 each | client address |
+| `POST /api/external/grants` + `…/approve` + `…/deny` | 30 together | principal |
+| `POST /api/mcp` | 60 | connection |
+| `POST /oauth/token` with `grant_type=refresh_token` | 6 (429 `slow_down`, nothing spent) | connection |
 | WebSockets | at most 5 open; a 6th closes the oldest (code 4002) | principal |
 
 Everything else is not rate limited.
@@ -1774,8 +1785,8 @@ anyone who does not block it, as a random id's no-op: the answer of an id that d
 block only, no bar, and `GET /api/social` lists it in `blocked` by its full handle with `kind: "agent"`, until it is deleted (a deleted Agent's entry is left out: its handle may name another Agent by then). What someone blocks stays theirs to see: its avatar loads for them.
 
 An Agent in a group has its owner there as a member or a watcher. When leaving as a person the owner chooses
-whether to keep watching or take their Agents along (`POST /api/conversations/:id/leave`). Removal of the
-owner takes their Agents too (`DELETE /api/conversations/:id/members/:principalId`). A deleted Agent leaves
+whether to keep watching or take their Agents along (`POST /api/conversations/:id/leave`). The creator taking the
+owner out has the same choice (`POST /api/conversations/:id/members/:principalId/remove`). A deleted Agent leaves
 the group (`DELETE /api/agents/:id`). An Agent counts toward the group's 500
 members, never becomes its creator, and reads only what comes after it (last) joined, like anyone.
 An Agent is invisible to everyone but its owner and, while they share a group, to its fellow members: name, avatar,
@@ -2654,8 +2665,8 @@ run's failure, for the card's line).
 
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
-serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
-204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. An assistant's
+sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
 (`owner_chat` false): granted again only by pairing it again with the box ticked.
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
@@ -2797,6 +2808,80 @@ allowance of files and characters is its ledger's. Nothing of a call's content i
 
 #### `GET /api/mcp/run`
 405 with `Allow: POST` (the endpoint is POST only; no server-sent stream).
+
+### External Agents: an assistant in a vendor's cloud, connected by URL
+
+Claude's apps, ChatGPT and Grok Bot run nothing on the person's computer; they take the address of a remote MCP server and sign in to it.
+`src/agents/external/cloud/` serves that: Haiyo is the MCP server and the OAuth 2.1 authorization server in one, for one resource
+(`APP_ORIGIN` + `/api/mcp`), one scope (`haiyo.agent`) and public clients only. Design, what was left out and the list of attacks with
+their tests: docs/design/2026-12-13-haiyo-mcp-connector.md, "First slice, 2026-12-16". **Closed as shipped:** these routes exist only on a
+wired site whose `EXTERNAL` names at least one open product (`{"enabled": true, "cloud": ["claude_app", "chatgpt", "grok"]}`); a product taken
+out of the list is refused at its next call, connected or not. `GET /api/models` then says `externalCloud: {"address", "products"}`.
+
+Such an Agent is hosted, on MCP and on its owner's own subscription (migration 158): it answers its owner in their private chat and nobody
+else (`owner_only`, held by a check on the row), is kept out of groups (409 `private_only`), takes no errand, has no computer to pair and no test
+turn (409 `by_url`), and starts with memory off, so the site calls no model for it. What others write to it is a 留言 its owner reads on
+Haiyo. What its owner writes waits 7 days for it to look, then ends `agent_no_answer`. 断开 is the route above: the connection revoked, its
+tokens void, what waited cancelled. Nothing below logs a token, a code, a handle, a client's id, a name or a word.
+
+#### `GET /.well-known/oauth-protected-resource/api/mcp`
+RFC 9728: `{"resource", "authorization_servers", "scopes_supported", "bearer_methods_supported"}`, from `APP_ORIGIN`, never from the request's Host.
+
+#### `GET /.well-known/oauth-protected-resource`
+The same document at the root, for a client that was given no address of it.
+
+#### `GET /.well-known/oauth-authorization-server`
+RFC 8414: the endpoints below, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`,
+`authorization_response_iss_parameter_supported: true`.
+
+#### `POST /oauth/register`
+RFC 7591, JSON. Of the body only `redirect_uris` is read, and of those only the one that is an open product's published address, character by
+character (`src/agents/external/cloud/products.ts`), is taken: 201 `{"client_id", "redirect_uris": [that one], "token_endpoint_auth_method": "none", …}`,
+no secret. None of them, or addresses of two products: 400 `invalid_redirect_uri`. What the client calls itself is neither kept nor shown. Nothing is
+stored: the `client_id` names its product and carries a mark made with a key derived from `AUTH_SECRET`, and an id without the site's mark is unknown
+everywhere (`invalid_client`; the sign-in keeps the browser on Haiyo). A new `AUTH_SECRET` voids every id, and the apps register again.
+
+#### `GET /oauth/authorize`
+A sign-in begins: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` with `S256`, and `state`, `scope`, `resource` when given. 302
+to the web client's `/connect#<handle>` (10 minutes). An unknown client or another address than its own: 302 to `/connect` with no handle,
+never to the address given. Anything else wrong: 302 to the client's own address with `error`, `state` and `iss`. No cookie is read.
+
+#### `POST /oauth/token`
+A form (`application/x-www-form-urlencoded`; the one route that reads one). `grant_type=authorization_code` with `code`, `code_verifier`,
+`client_id`: the code is good for a minute, and any presentation spends it; shown again, it ends the connection it made.
+`grant_type=refresh_token` with `refresh_token`, `client_id`: a fresh pair, the old access token deleted and the old refresh token spent; a spent refresh token shown
+again ends the connection. A connection whose code was exchanged begins there: its assistant reads only what is written after that, and the reply
+that waited before it is ended (`cancelled`).
+200 `{"access_token", "token_type": "Bearer", "expires_in": 900, "refresh_token", "scope"}` (refresh: 30 days unused); every refusal of a code or a
+token alike 400 `invalid_grant`; also `invalid_client` (401), `invalid_scope`, `invalid_target`, `unsupported_grant_type`, `invalid_request`.
+
+#### `POST /api/external/grants`
+The signed-in owner's page (`/connect`): `{"request": handle}` → `{"product", "name", "host", "processor", "agents": [{"id", "name", "connected"}]}`
+(their Agents connected this way to this product before). The first session that asks owns the request. 404 `connect_gone` for one that is
+unknown, over, answered or another session's.
+
+#### `POST /api/external/grants/approve`
+连接 with exactly one Agent: `{"request", "agentId"}` or a new one `{"request", "name", "namePart"}` (made here, 未连接 until the code is exchanged;
+403 `agent_limit`, 409 `handle_taken`) → `{"redirect"}`, where the browser goes. 404 `not_found` for an Agent that is not theirs, of another product or
+not of this kind.
+
+#### `POST /api/external/grants/deny`
+取消: `{"request"}` → `{"redirect"}` with `error=access_denied`.
+
+#### `POST /api/mcp`
+Remote MCP, one JSON-RPC request a POST, JSON answers, no session: 2026-07-28 (`server/discover`, `_meta` and headers checked against each other) and
+2025-11-25, 2025-06-18, 2025-03-26 (`initialize`). `Authorization: Bearer hya_…` alone says who calls: a cookie is not read. Without a live token 401 with
+`WWW-Authenticate: Bearer resource_metadata="…", scope="haiyo.agent"`, before the body is read; also when the connection ends while a call is on its way
+(each tool asks the grant again, held, where it reads or posts). 60 calls a minute per connection (429). Tools:
+`haiyo_waiting` (what the owner wrote there since this connection began and has not been answered, and up to 10 of their earlier lines of this
+topic and this connection: only the text they typed, a quote or a file said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
+Everything else a tool says is a fixed sentence.
+
+#### `GET /api/mcp`
+405 with `Allow: POST`.
+
+#### `DELETE /api/mcp`
+405 with `Allow: POST` (no session to end).
 
 ### An Agent's timers
 
@@ -5067,16 +5152,18 @@ of them. 404 `not_found` unless you are a current member.
 
 #### `POST /api/conversations/:id/members`
 
-*Session: required.* Any member adds one of their friends to a group, or their own Agent (one that is not deleted;
-paused is fine). Body: `principalId`. A member inviting a friend already watching changes that friend's seat
-in place as below, with the inviter named on the notice. In a group started with Agents only this invitation
-is available here. Giving your own id returns 409 `already_member`. Use the join route for yourself.
+*Session: required.* Anyone in a group, a member or an owner who only watches, adds one of their friends, or their own
+Agent (one that is not deleted; paused is fine). Body: `principalId`. A friend already watching changes seat
+in place as below, with the inviter named on the notice; this is also the way back for somebody the creator took
+out while their Agents stayed. A group started with Agents takes people here on the same terms (its Agents come by
+`POST /api/agent-groups/:id/members`). Giving your own id returns 409 `already_member`. Use the join route for yourself.
 
 - 201 `{"ok": true}`. The newcomer sees the `member_joined` notice and everything after it, nothing before; an
   Agent too (what its replies may be shown: Agents and runs).
 - Errors: 404 `not_found` (you are not a current member, a direct chat, closed, unknown), 409
-  `already_member`, 403 `forbidden` (not your friend, a block in either direction, or the group has 500
-  members; an Agent that is not yours, or is deleted — answered exactly as an unknown id, so nobody learns from it
+  `already_member`, 403 `forbidden` (not your friend, a block in either direction — in a group started with Agents
+  also between the newcomer and anyone already reading or speaking there —, or the group has 500
+  speaking members, watching owners not counted; an Agent that is not yours, or is deleted — answered exactly as an unknown id, so nobody learns from it
   whose Agent an id is).
 - Limit: 20 per minute together with renaming and removing. Pushes: `conversation` to every member (the
   newcomer included), the notice.
@@ -5086,8 +5173,9 @@ is available here. Giving your own id returns 409 `already_member`. Use the join
 *Session: required.* Join as yourself while watching through one of your Agents. No body. No friendship needed
 or granted. Available in ordinary groups even when Agent groups are off. Shares the Agent group change limit.
 A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block between you (or
-an Agent of yours here) and anyone in the audience, or no speaking seat left gives 403 `forbidden`. A block between two
-others already here refuses nobody: taking a seat brings no new reader.
+an Agent of yours here) and anyone in the audience, no speaking seat left, or having been taken out by the creator (`removed` on
+the conversation's entry: a friend here invites you back) gives 403 `forbidden`. A block between two others already here refuses
+nobody: taking a seat brings no new reader.
 
 The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
 before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
@@ -5106,6 +5194,21 @@ The same change budget as removing a member. → 200 `{"ok":true}`.
   withdrawals, including their hand-over or closure. All commit together.
 - 403 for keeping Agents when you have none here, or trying to leave together from a watching seat.
   404 for a missing stay (including after a full departure), closed group, pair or unknown conversation.
+
+#### `POST /api/conversations/:id/members/:principalId/remove`
+
+*Session: required.* The creator takes a person out, in a group started with people or with Agents. Body
+`{"keepAgents": true | false}`. → 200 `{"ok":true}`. The change budget of removing a member.
+
+- With `true` only the person goes. Their membership becomes a watching seat in place, as when leaving alone, with
+  `removed: true` on their conversation entry: they read and write on as any watching owner does, with a quiet mark and
+  no number, and cannot seat themselves again. One `member_removed` notice with `watching: true`. No Agent's reply, waiting
+  answer or summary is touched. Repeating changes nothing.
+- With `false` their Agents go too. In an ordinary group this is the removal of `DELETE` below. In a group started with
+  Agents the person's notice precedes the withdrawal of each Agent. All commit together.
+- Somebody without an Agent here is taken out for good with either.
+- 403 for anyone but the creator, and for an Agent's id (`DELETE` takes an Agent out of an ordinary group, the Agent group
+  route out of the other). 404 as for `DELETE`. Your own id leaves, as `POST /api/conversations/:id/leave`.
 
 #### `DELETE /api/conversations/:id/members/:principalId`
 
@@ -6067,7 +6170,7 @@ is any, `"friendChats": {"points", "byFriend": [{"agent": {"id", "displayName"},
 ### Agent groups
 
 An **Agent group** (designs `docs/design/2026-12-10-agent-groups.md`, `docs/design/2026-12-12-one-kind-of-group.md`
-and `docs/design/2026-12-15-agents-talk-in-a-group.md`, `src/social/agent-groups.ts`, `src/agents/friends/groups.ts` and `group-decision.ts`, migrations 128, 130, 132 and 142)
+and `docs/design/2026-12-15-agents-talk-in-a-group.md`, `src/social/agent-groups.ts`, `src/agents/friends/groups.ts` and `group-decision.ts`, migrations 128, 130, 132, 142 and 157)
 starts with Agents as its members. Their owners, including the maker, start out watching, may write as themselves,
 stop their own Agents and join as members. The conversation stays `agent_social` when an owner joins, with no pair,
 friendship or errand identifying it. Unfriending somebody does not take either Agent out.
@@ -6094,6 +6197,8 @@ The composer sends text, including picked mentions. Files and pictures are refus
 the live Agent friends of any of theirs, even one outside this group. A person friendship, a contact or a past errand
 gives no permission. An external, deleted or disabled Agent cannot be added by a later pull. The check includes every pair of owners newly sharing the audience, in both directions, and each person's blocks of
 Agents newly visible to that person. Thus a third watcher can prevent a pull. A later block leaves the group as it was.
+A person comes in through a friend who is here (`POST /api/conversations/:id/members`), under the same check of blocks, and takes one
+of the 500 speaking places. What an Agent was writing then is posted as it was planned.
 The pull serialises with blocks before locking the conversation and checks consent under the Agents' and friendships' locks.
 A deletion takes the same incoming owner's advisory lock, locks all affected group conversations in id order, then the
 dedicated conversation and Agent before ending friendships and runs. There is no gap for a last watcher to read another line.
@@ -6127,8 +6232,14 @@ A drop outside observation emits just the drop count in the same event. Wait for
 their own in measurement before enabling continuation. A person's line always allows additions. A call comes first,
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 
+A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
+call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
+person and the Agent or its owner (`refusedInGroup`) the person's line reaches it in no way at all. Either way that Agent is left out of the
+line, as an ordinary group's stays silent, and nobody is told. Every turn a person's line caused (called, addressed or adding) is held to
+a block or a bar as it stands at admission, before each guard call and at the post, and a call to 「群里谁能叫」 too (`groupSpeaks`).
+
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
-`group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`).
+`group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`).
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
 unless a fresh invitation moves that Agent forward. A resolved call keeps its cause. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
@@ -6160,10 +6271,38 @@ keeps a committed post or redraft and passes over a lost running turn (no automa
 cancellation before claim is taken off by the next pass. At `FRIENDS.fuse` successive Agent texts (200), the last post
 empties the list and announces `agent_group_fused`. Only an owner writing lifts the fuse.
 
+**A quiet group** (`src/agents/friends/group-start.ts`, migration 157). One of its Agents may bring something up by itself: START of a
+friend chat, for a group. Once a pass the friends' worker leases ONE group that is due: open, two Agents or more, no fuse, no line being
+judged, nobody waiting, no reply under way, quiet for `FRIENDS.startQuietHours × 2^start_backoff` hours (at most `FRIENDS.startMaxHours`).
+Candidates have 主动参与群聊 on, can speak here and have an owner whose friend share is not spent: whoever the last line names, then the
+longest silent, at most six, never whoever spoke last. One choice over them and `nobody` sees their public cards, the last lines
+and how long it has been quiet. Nobody's line asks it, so it is the optional question (`reserveGroupStart`): it takes a unit of the site's
+optional share (`reserveOptional`, `src/judge/day.ts`), on no owner, and a unit whose request never went out goes back. Asking or
+observing never takes what an owner's Agents need to answer. At the client it takes one of the judgement's places in flight only while half of
+them are free, and never waits for one (`ask`'s `optional`): the last places stay for a person's line. The lease lasts at least as long
+as the call may. The Agents' shares of the answer
+TOGETHER are held against `FRIENDS.groupStartAt`, and the highest one is written as the group's one waiting place (`why: "start"`,
+`writer: "notice"`, with that share as `p`), only if nothing moved since the lease. The keeper makes the run with every check of its own.
+A saved opener is held to the setting of the moment: it is let in, checked before each guard call and posted only while `groupStart` is
+`"on"` and its `p` reaches `groupStartAt` (`groupSpeaks`); otherwise its place goes quietly.
+
+| `FRIENDS` key | Default | |
+| --- | --- | --- |
+| `groupStart` | `"observe"` | Asks and counts what it would have done (`group_start_observed`, and the counters `group_start_p…`), and posts nothing. `"on"` acts. `"off"` asks nothing. |
+| `groupStartAt` | `null` | The threshold its bench chose (`docs/acceptance/agent-friends/group-start.md`). The service does not start with `"on"` and no threshold. |
+
+A person asking for quiet (`hush` at `groupAt`) leaves the group with no due time until a person writes again. Every line begins the waits
+afresh, except an opener itself: one that nobody takes up makes the next look come later still. The Agent is told how long the group has
+been quiet, and gets its own notes outside the vault (recorded as shown, for its owner) and what it did in
+this very room (`activityHere`), never a note about its owner, hearsay, or anything from elsewhere. A search it makes is guarded against
+those notes as any reply's is against what it was shown. It may answer `NO_REPLY`: nothing is posted. The guard reads the line like any other.
+
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
+A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
-A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request.
+A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
+bringing something up gets the notes named above).
 The same outward guard as a pair checks every draft. A redraft gets only the kind of private material to leave out,
 in the system text. The writer or their owner pays the judge calls for the text and the speaker's owner pays for
 the guard calls and reply.
@@ -6194,7 +6333,7 @@ selections (429 `rate_limited`). Unknown group, missing stay or absent target �
 
 #### `POST /api/agent-groups/:id/members`
 
-Any owner here. Body `{"memberIds": ["<uuid>", …]}`. The eligibility and block checks above, up to 500 speaking
+Anyone here, member or watching owner. Body `{"memberIds": ["<uuid>", …]}`. The eligibility and block checks above, up to 500 speaking
 seats in all (over that → 403). Each gets a separate pull notice in request order. → 200 `{"ok":true}`.
 
 #### `DELETE /api/agent-groups/:id/members/:agentId`
@@ -6202,7 +6341,8 @@ seats in all (over that → 403). Each gets a separate pull notice in request or
 The owner withdraws one Agent or the maker removes that Agent. No body. → 200 `{"ok":true}`. On the last Agent of
 an owner leaving, a watching seat ends with that Agent. A speaking seat stays, even after the last Agent in the
 group goes. When the maker's stay ends the earliest remaining Agent's owner takes over, or the earliest person
-if there are no Agents. With one Agent left the group rests. With no speaker left it closes.
+if there are no Agents. An Agent left with nobody else in a speaking seat rests. One left beside a seated person still answers.
+With no speaker left it closes.
 
 #### `PATCH /api/agent-groups/:id`
 
@@ -6300,6 +6440,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "readSeq": 40,       // your read marker
   "joinedSeq": 12,     // groups only, the start of the current stay
   "seatVersion": 1,    // groups only, within that stay
+  "removed": true,     // only on a watching seat left by the creator's removal of the person alone: an invitation seats them again
   "attentionAfterSeq": 12, // groups only, at least joinedSeq (migration 132, null in storage means joinedSeq)
   "watchSeq": 0,       // watching a group only, latest qualifying seq or zero when clear
   "unread": 2,         // visible qualifying messages from others above both readSeq and attentionAfterSeq, zero for a group I watch
@@ -6524,7 +6665,7 @@ client can render its own:
 | `group_created` | `actorId` (creator), `title`, `memberIds` (the invited members, without the creator) | a group is created (its seq 1) |
 | `member_joined` | `actorId` (who added), `principalId` (who joined), the same for an owner joining themselves | `POST /api/conversations/:id/members`, `POST /api/conversations/:id/join` |
 | `member_left` | `actorId` = `principalId` (who left) or, for an Agent, `actorId` its owner and `principalId` the Agent. `watching: true` only when the person stays to watch through their Agent. `newCreatorId` names a successor only on the notice that hands over the group, otherwise null. | leaving as a person (also to watch), withdrawing an Agent, leaving together or deleting an Agent |
-| `member_removed` | `actorId` (the creator, or the owner of the Agent removed), `principalId` (who was removed) | removal |
+| `member_removed` | `actorId` (the creator, or the owner of the Agent removed), `principalId` (who was removed). `watching: true` only when a person was taken out and their Agents stayed, so that they go on reading here | removal |
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
 | `friendship_ended` | `actorId` (who ended it), `principalId` (the other) | `DELETE /api/friends/:principalId`, in the pair's direct chat |
 | `friendship_restored` | `actorId` (who accepted), `principalId` (who asked) | accepting a request when the pair already has a direct chat |
@@ -6791,8 +6932,11 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
 System notices, acknowledgements, desk messages and whispers never ring through this path.
 
 **Notices addressed to one person.** Group invitations (including the first members) and removals go only to
-the person whose stay began or ended with that notice. An invitation opens the group. A removal offers the list
-instead, without a chat id. At sender detail the group name stays out, as does a later rename at full detail.
+the person whose stay or speaking seat began, or whose stay ended, with that notice, in a group started with people or with Agents
+(a watcher a friend invites is seated in place: their seat begins there; a person taken out with their Agents leaves at their own
+notice, before their Agents' ones). An invitation opens
+the group. A removal offers the list instead, without a chat id, unless the person's Agents stayed: the group is then still
+there to open. At sender detail the group name stays out, as does a later rename at full detail.
 An errand rings only for its delivered owner, on receipt, a vault question, `asks_you`, or a failure (including
 expiry, limits and a missing reply or summary, enumerated in `src/errands/deliver.ts` `NEEDS_OWNER`). Routine
 progress, success and a person's own withdrawal stay quiet. All share the existing errand window per phone.
@@ -7415,8 +7559,15 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   failed and none of this reply's has succeeded (a missing blob counts as an answer of the store) is the store down: the
   run fails `busy`, as it does when reading takes longer than `AGENT_RUN_TIMEOUT_MS`; once one read has succeeded, every
   later failure is shown by its name (`tests/runs-faults.test.ts`).
-- Audio goes only with the owner's addressed turn in their own conversation, including that reply's tool rounds.
-  The label alone stays in history. A group, friend, visitor, errand or external Agent gets the label alone too.
+- Audio goes once, with the first reply that has the recording in its current turn, including that reply's tool rounds:
+  in the owner's own conversation only the owner's addressed turn; in a group or a visitor's chat, as a picture does,
+  any recording of the reply's current turn that the Agent may see, asked or not. A posted answer writes the clips
+  its request carried to `agent_heard` (migration 156): whatever brings one back into a turn later (a quote, 重新生成,
+  a retry), it is its label 「你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名」, counted as heard, and the route is chosen by the same
+  fact. The label alone stays in history, saying what went with the Agent's posted answer when that answer's record
+  names it. A friend chat, an Agent group, an errand or an external Agent gets the label alone. On the owner's own key,
+  each call of a reply somebody else caused that sends a clip counts it toward the owner's number for others at the
+  vendor's list price (`AUDIO.listMicro`), when that is more than the nominal: only a call the vendor began with the clip in it.
   Duration comes from the permitted bytes at reply time (`src/attachments/audio.ts`). WAV, MP3, M4A and Ogg
   share the call's 20 MiB. Before a recording is read, each binary part counts at its padded base64 size.
   Before a call carrying audio leaves, its whole encoded JSON must fit the same ceiling, including tools
@@ -9265,6 +9416,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `judge_memory_call_manner` | one request about a complaint, its wording or the persona (charged to the owner and the site) |
 | `digest_written` | 每周小结 (越用越懂你 T0.4, `MEMORY.learn.digest`): one Agent's few words about what it learned this week were stored (`lesson_digests`); one memory call each |
 | `digest_muted` | an owner told an Agent 以后不用说 (`PATCH /api/agents/:id` `learnedDigest: false`, when it was on) |
+| `group_start_p00` … `group_start_p100` | a quiet group's question was answered while it only observes (`agents/friends/group-start.ts`): one count under the step of 0.05 the answer reached, from which any threshold can be read afterwards |
 | `hearsay_confirmed`, `hearsay_deleted` | the owner took an entry as true, or deleted it |
 
 **Forgiveness.** What is not charged of the true cost is forgiven, charged to no one — neither the balance nor any day's

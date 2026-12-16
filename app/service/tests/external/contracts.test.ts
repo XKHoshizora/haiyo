@@ -195,13 +195,13 @@ describe("the migrations this pass adds, and the switch", () => {
     });
   });
 
-  it("EXTERNAL: unset is off; {enabled, download} alone are read, the connector handed out only with both (review BLOCK 7); anything else is refused", () => {
+  it("EXTERNAL: unset is off; {enabled}, {download} and the list {cloud} are read — the connector handed out only with enabled and download (review BLOCK 7), the list empty unless named (cloud-gate.test.ts); anything else is refused", () => {
     const base = { DATABASE_URL: "postgres://x/y", APP_ORIGIN: "http://localhost:5173", AUTH_SECRET: "x".repeat(32), PROVIDER_KEY_SECRET: "p".repeat(32) };
     const read = (v?: string) => loadConfig({ ...base, ...(v === undefined ? {} : { EXTERNAL: v }) }).externalSwitch;
-    expect(read()).toEqual({ enabled: false, download: false });
-    expect(read("")).toEqual({ enabled: false, download: false });
-    expect(read('{"enabled":true}')).toEqual({ enabled: true, download: false });
-    expect(read('{"enabled":true,"download":true}')).toEqual({ enabled: true, download: true });
+    expect(read()).toEqual({ enabled: false, download: false, cloud: [] });
+    expect(read("")).toEqual({ enabled: false, download: false, cloud: [] });
+    expect(read('{"enabled":true}')).toEqual({ enabled: true, download: false, cloud: [] });
+    expect(read('{"enabled":true,"download":true}')).toEqual({ enabled: true, download: true, cloud: [] });
     expect([read('{"enabled":true}'), read('{"download":true}'), read('{"enabled":true,"download":true}')].map(connectorHandedOut)).toEqual([false, false, true]);
     expect(() => read('{"enabled":"yes"}')).toThrow(/EXTERNAL/);
     expect(() => read('{"enabled":true,"download":"yes"}')).toThrow(/EXTERNAL/);

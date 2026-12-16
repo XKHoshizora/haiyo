@@ -114,14 +114,20 @@ const INSERT_ONLY: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
- * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 084 refuses every TRUNCATE
+ * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and puts every sequence back at its start —
+ * in ONE statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 084 refuses every TRUNCATE
  * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
  * its cascade. A report obligation (`errand_obligations`) is refused its own DELETE too ("a report obligation ends only by its report or
  * a told refusal") but for its errand's cascade (R2S D5): the clean-up deletes no obligation itself and sets no trigger aside — it deletes
  * the errands, and every obligation goes with its errand (`errand_id … on delete cascade`, which the trigger lets through once the errand
  * is gone). Its other references (the outbox row, the report, the message it names) are deferred to the commit, so the children-first
  * order deletes those before the errands, as it does every other table.
+ *
+ * Two things it does only as far as they are needed, for they were most of its time (about 50 ms of each test on a busy machine): the
+ * insert-only tables' guard is set aside only while one of them has rows to remove (an `alter table` writes the catalogue and makes
+ * every connection reload the table's description); and a sequence goes back to its start by `setval(…, start, false)`, which leaves
+ * it exactly as `alter sequence … restart` did (its next value is its start) without giving it a new file on disk, as a restart does:
+ * the eight restarts took about 40 ms. Unlike a restart, a `setval` is not undone by a rollback: a clean-up that fails has failed the test anyway.
  */
 export async function truncateAll(db: Db, once = false): Promise<void> {
   await db.tx(async (c) => {
@@ -136,9 +142,9 @@ export async function truncateAll(db: Db, once = false): Promise<void> {
     if (tables.length === 0) return;
     // (The sequences OWNED by the tables emptied — what `restart identity` restarted: never the migrations table's.)
     const sequences = (
-      await c.query<{ s: string }>(
-        `select format('%I.%I', n.nspname, s.relname) as s
-           from pg_class s join pg_namespace n on n.oid = s.relnamespace
+      await c.query<{ s: string; start: string }>(
+        `select format('%I.%I', n.nspname, s.relname) as s, q.seqstart::text as start
+           from pg_class s join pg_namespace n on n.oid = s.relnamespace join pg_sequence q on q.seqrelid = s.oid
            join pg_depend d on d.classid = 'pg_class'::regclass and d.objid = s.oid and d.refclassid = 'pg_class'::regclass and d.deptype in ('a', 'i')
            join pg_class tb on tb.oid = d.refobjid
           where s.relkind = 'S' and n.nspname = 'public' and tb.relname = any($1::text[])`,
@@ -146,11 +152,17 @@ export async function truncateAll(db: Db, once = false): Promise<void> {
       )
     ).rows;
     const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
+    const literal = (t: string): string => `'${t.replace(/'/g, "''")}'`;
     const statements = tables.filter((t) => !BY_CASCADE.has(t)).map((t) => `delete from public.${q(t)}`);
-    const guarded = [...INSERT_ONLY].filter(([t]) => tables.includes(t));
+    const present = [...INSERT_ONLY].filter(([t]) => tables.includes(t));
+    // (Which of them has rows: one column each, "0", "1"…)
+    const holding: Record<string, boolean> =
+      present.length === 0 ? {} : (await c.query(`select ${present.map(([t], i) => `exists (select 1 from public.${q(t)}) as "${i}"`).join(", ")}`)).rows[0];
+    const guarded = present.filter((_, i) => holding[String(i)] === true);
     const off = guarded.map(([t, trigger]) => `alter table public.${q(t)} disable trigger ${q(trigger)}`);
     const on = guarded.map(([t, trigger]) => `alter table public.${q(t)} enable trigger ${q(trigger)}`);
-    await c.query(`${CLEAN_UP_MARK} ${[...off, ...statements, ...on, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
+    const restart = sequences.length === 0 ? [] : [`select ${sequences.map((r) => `setval(${literal(r.s)}, ${r.start}, false)`).join(", ")}`];
+    await c.query(`${CLEAN_UP_MARK} ${[...off, ...statements, ...on, ...restart].join("; ")}`);
   });
 }
 

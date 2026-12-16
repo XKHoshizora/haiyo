@@ -107,6 +107,9 @@ export const STAGE_MAX = 10;
 export const BUSY_RETRY_MS = 2000;
 export const BUSY_RETRIES = 5;
 /** Whether an upload refused `busy`, after `tries` such retries, is tried again by itself: a chip's and an album's re-upload alike (T7). */
+/** `externalCloud` as the site sends it (`GET /api/models`), or null for anything else. */
+const cloudOf = (raw) =>
+  raw && typeof raw.address === "string" && Array.isArray(raw.products) && raw.products.length > 0 ? { address: raw.address, products: raw.products.filter((p) => typeof p === "string") } : null;
 const busyAgain = (error, tries) => error.code === "rate_limited" && error.reason === "busy" && tries < BUSY_RETRIES;
 /** My whispers are asked for this many at a time (the service's most), at most `WHISPER_PAGES` pages for one page of messages. */
 export const WHISPER_PAGE = 100;
@@ -1858,7 +1861,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           setModel({
             ...applyModels(getModel(), res),
             ...(res && typeof res === "object"
-              ? { externalAvailable: res.external === true, externalOffers: Array.isArray(res.externalOffers) ? res.externalOffers : null, connectorDownload: res.connectorDownload === true }
+              ? {
+                  externalAvailable: res.external === true,
+                  externalOffers: Array.isArray(res.externalOffers) ? res.externalOffers : null,
+                  connectorDownload: res.connectorDownload === true,
+                  externalCloud: cloudOf(res.externalCloud),
+                }
               : {}),
           }),
         text: commonErrorText,
@@ -1878,6 +1886,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * identity is in); false before any read. Off, the connect card tells testers to run it from Haiyo's code.
      */
     connectorHandedOut: () => getModel().connectorDownload === true,
+    /** The assistants that may connect by URL and the address to paste into them (`externalCloud`); null while the site opens none. */
+    externalCloud: () => getModel().externalCloud ?? null,
   };
 
   const actions = {
@@ -2132,6 +2142,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         staleConversation(conversationId),
       ),
     removeMember,
+    removePerson: (conversationId, principalId, keepAgents) =>
+      call(() => api.removePerson(conversationId, realId(principalId), keepAgents), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     leaveGroup: (conversationId, keepAgents = false) => removeMember(conversationId, ME, keepAgents),
   };
   return {

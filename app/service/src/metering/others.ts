@@ -64,8 +64,10 @@ export const microToUsd = (micro: bigint): number => (micro > 0n ? Number(micro 
 
 /**
  * What ONE counted chain comes to (key billing D5; the one counting rule's amount): the nominal (`nominal`, the SQL parameter holding
- * `OWN_KEY_NOMINAL_MICRO`), or what its runs' product reported they cost (`cost`: `agent_runs.external_cost_micro` summed over the chain)
- * when that is more — never less than the nominal, so a key chain is counted at least as before key billing.
+ * `OWN_KEY_NOMINAL_MICRO`), or what its runs are known to cost (`cost`: `agent_runs.external_cost_micro` summed over the chain) when that
+ * is more — never less than the nominal, so a key chain is counted at least as before key billing. What an external run's product
+ * reported, or, for an in-site run on the owner's own key, what its calls sending a recording cost at the vendor's list price
+ * (agents/port-impl.ts `clipMicro`): one long clip somebody else sent cannot pass as six points.
  */
 export const chainCountSql = (nominal: string, cost: string): string => `greatest(${nominal}::bigint, ${cost})`;
 

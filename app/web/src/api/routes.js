@@ -100,6 +100,9 @@ export const listMembers = (conversationId) => request("GET", `/api/conversation
 export const addMember = (conversationId, principalId) => request("POST", `/api/conversations/${seg(conversationId)}/members`, { principalId });
 export const removeMember = (conversationId, principalId) =>
   request("DELETE", `/api/conversations/${seg(conversationId)}/members/${seg(principalId)}`);
+/** The creator takes a person out: with their Agents, or only the person, who then watches through them → {ok: true} */
+export const removePerson = (conversationId, principalId, keepAgents) =>
+  request("POST", `/api/conversations/${seg(conversationId)}/members/${seg(principalId)}/remove`, { keepAgents });
 export const leaveGroup = (conversationId, keepAgents) =>
   request("POST", `/api/conversations/${seg(conversationId)}/leave`, { keepAgents });
 
@@ -428,6 +431,16 @@ export const createExternalAgent = (body) => request("POST", "/api/external/agen
 export const startExternalTest = (agentId) => request("POST", `/api/external/agents/${seg(agentId)}/test`, {});
 /** → `TestTurn` {state: waiting | answered | failed, code}: status only, never the answer. */
 export const getExternalTest = (agentId, runId) => request("GET", `/api/external/agents/${seg(agentId)}/test/${seg(runId)}`);
+/**
+ * An assistant in a vendor's cloud asks to connect (service agents/external/cloud/oauth.ts): `handle`, what its sign-in left after the `#`
+ * of /connect. What is asked → {product, name, host, processor, agents: [{id, name, connected}]}; 404 `connect_gone` when it is not this
+ * session's to answer any more.
+ */
+export const getConnectRequest = (handle) => request("POST", "/api/external/grants", { request: handle });
+/** 连接, with one Agent: `{agentId}`, or a new one `{name, namePart}` → {redirect}: where this browser goes next. */
+export const approveConnect = (handle, choice) => request("POST", "/api/external/grants/approve", { request: handle, ...choice });
+/** 取消 → {redirect}. */
+export const denyConnect = (handle) => request("POST", "/api/external/grants/deny", { request: handle });
 /** `DISCONNECT_PATH` → 204. */
 export const disconnectExternal = (agentId) => request("POST", `/api/agents/${seg(agentId)}/external/disconnect`, {});
 

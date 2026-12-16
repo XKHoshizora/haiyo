@@ -1000,6 +1000,52 @@ it("a share spent between queueing and admission gives way to the next owner wit
   await answersAlone(id, y.id);
 });
 
+// A guest is somebody to talk to, and nobody's owner here. Follow the answer to the post: the list alone
+// would not show a keeper that rests because only one Agent is left, or what the model was told the guest is.
+it("one Agent left beside an invited person still owes and gives the answer and knows the guest is nobody's owner", async () => {
+  const { a, b, x, y, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id);
+  expect((await row(id)).waiting).toHaveLength(2);
+  expect((await api(app, b, "DELETE", `/api/agent-groups/${id}/members/${y.id}`)).status).toBe(200);
+  expect((await row(id)).waiting).toEqual([x.id]);
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  await run("我觉得可以。");
+  const asked = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect(asked.includes("｜群成员〕")).toBe(true);
+  expect(asked.includes("｜对方的主人〕")).toBe(false);
+  // And the next line, with just the two of them there.
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id, "那几点去？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  await run("三点。");
+  // With the guest gone as well there is nobody left to talk to: an owner who watches is not company.
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members/${c.id}/remove`, { keepAgents: false })).status).toBe(200);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(a, id, "还在吗？");
+  expect((await row(id)).waiting).toEqual([]);
+});
+
+it("an answer being written is posted as it was planned when a person is brought in meanwhile", async () => {
+  const { a, x, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id);
+  expect(await app.friends.tick()).toBe(1);
+  const speaker = (await row(id)).waiting[0];
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, "reveals_*": 0 }));
+  gateway.reply("好。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, speaker])).rowCount).toBe(1);
+  expect(x.id).toBeTruthy();
+});
+
 // docs/design/2026-12-12-one-kind-of-group.md, the owner's ruling 4: for a person's request an Agent reads what THAT person can
 // see in the group. An owner who came in with their Agent later asks about earlier talk: the reply is planned from their arrival on.
 // (Nobody volunteers here, so that each answer is the one called: the two calls name the Agent.)
@@ -1030,6 +1076,105 @@ it("an Agent asked by an owner who came in later is shown nothing said before th
   expect([late.includes("LATER-QUESTION"), late.includes("EARLIER-LINE")]).toEqual([true, false]);
   const early = await call(a, "EARLY-QUESTION 上面大家聊了什么？");
   expect([early.includes("EARLY-QUESTION"), early.includes("EARLIER-LINE")]).toEqual([true, true]);
+});
+
+/** `who` calls `agent` by a picked mention, as the web sends it. */
+const callOut = async (who: Actor, id: string, agent: { id: string; name?: unknown }, text: string) => {
+  const at = `@${agent.name as string} `;
+  const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: `${at}${text}`, clientTxn: `calls${++n}`, mentions: [{ id: agent.id, start: 0, length: at.length - 1 }] });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+};
+
+// The same ruling for somebody a friend brought in through the one way into any group (`POST …/members`): their joining is their line.
+it("an Agent asked by a person a friend brought into a group of Agents is shown nothing said before that person came", async () => {
+  const { a, x, y, id } = await group();
+  await db.query("update agents set proactive = false where principal_id = any($1::uuid[])", [[x.id, y.id]]);
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(c, id, x, "LATER-QUESTION 上面大家聊了什么？");
+  await answersAlone(id, x.id);
+  const asked = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([asked.includes("LATER-QUESTION"), asked.includes("EARLIER-LINE")]).toEqual([true, false]);
+});
+
+// A person who is not its owner reaches an Agent here exactly as in any other group (runs.ts `triggerInGroup`): 「只有主人能叫」 holds,
+// and taking part by itself opens nothing to calls. Such an Agent stays silent on that line, as an ordinary group's does; nobody is told.
+it("a guest's call reaches an Agent only its owner may call nowhere, whatever it takes part in by itself; its owner's call and an open Agent's do", async () => {
+  const { a, x, y, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  await db.query("update agents set group_mentions = 'owner' where principal_id = $1", [x.id]);
+  const runsOf = async (agent: string) => (await db.query("select 1 from agent_runs where conversation_id = $1 and agent_id = $2", [id, agent])).rowCount;
+  // Even a line the judge would read as said to everyone leaves it out: only y is asked about and only y answers.
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  const from = judge.calls.length;
+  await callOut(c, id, x, "你来说说？");
+  expect((await row(id)).waiting).toEqual([y.id]);
+  expect(JSON.stringify(judge.calls.slice(from).map((call) => call.questions))).not.toContain(x.name as string);
+  await answersAlone(id, y.id);
+  expect(await runsOf(x.id)).toBe(0);
+  expect(await eventCount(id, "friend_idle")).toBe(0);
+  // Its owner calls it.
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(a, id, x, "你来说说？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  await answersAlone(id, x.id);
+  // Open to everyone here and not taking part by itself: the guest's call is a call.
+  await db.query("update agents set group_mentions = 'members', proactive = false where principal_id = $1", [x.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(c, id, x, "那你呢？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  // Changed before its turn came: a call is held to the setting of the moment, as it is let in.
+  await db.query("update agents set group_mentions = 'owner' where principal_id = $1", [x.id]);
+  expect(await app.friends.tick()).toBe(0);
+  expect((await row(id)).waiting).toEqual([]);
+  await db.query("update agents set group_mentions = 'members' where principal_id = $1", [x.id]);
+  await callOut(c, id, x, "那你呢？");
+  expect((await row(id)).waiting).toEqual([x.id]);
+  await answersAlone(id, x.id);
+  // A block between the guest and its owner closes it, as anywhere.
+  expect((await api(app, a, "PUT", `/api/blocks/${c.id}`)).status).toBe(200);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await callOut(c, id, x, "还在吗？");
+  expect((await row(id)).waiting).toEqual([]);
+});
+
+// The same holds for any line of a person's, called or not: a block that lands before the Agent's turn, or while it writes, keeps it from
+// answering that person (the owner's turns otherwise go on).
+it("a block between a guest and an Agent's owner that lands before the turn, or while it is written, keeps that Agent from answering the guest", async () => {
+  const { a, x, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  const block = async (on: boolean) => expect((await api(app, a, on ? "PUT" : "DELETE", `/api/blocks/${c.id}`)).status).toBe(200);
+  const address = async () => {
+    // Named in the words, not picked: addressed, not called.
+    judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
+    await say(c, id, `${x.name as string}，你怎么看？`);
+    expect((await row(id)).waiting).toEqual([x.id]);
+  };
+  // Waiting for its turn.
+  await address();
+  await block(true);
+  expect(await app.friends.tick()).toBe(0);
+  expect((await row(id)).waiting).toEqual([]);
+  // Already let in.
+  await block(false);
+  await address();
+  expect(await app.friends.tick()).toBe(1);
+  await block(true);
+  const calls = gateway.calls.length;
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect(gateway.calls.length).toBe(calls);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
 });
 
 // The review of 2026-12-16 (BLOCK 1): a newcomer asks both Agents; the first answers and its line asks the second, whose place now has
