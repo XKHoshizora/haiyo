@@ -298,6 +298,8 @@ function outputAtLevel(replyLimit: number, contextTokens: number, level: Reasoni
 export interface ResolvedRun extends Resolved {
   /** The Chat address this recording left. A later edit cannot redirect an admitted turn. */
   keptChat?: string;
+  /** Kept on its route though another interface of the provider would hear a recording (`providerAudio` basis `audio`). */
+  hearsElsewhere?: true;
   windowBasis: "site" | "saved" | "catalogue" | "default";
   reasoningBasis: "site" | "saved" | "catalogue" | "default";
   thinkingAllowance: number;
@@ -514,7 +516,7 @@ export async function resolveForRun(
     reasoning,
     providerId: choice.providerId,
     keyStamp: provider.keyStamp,
-    ...(route.basis === "audio" ? { keptChat: route.keptChat } : {}),
+    ...(route.basis === "audio" ? { keptChat: route.keptChat } : audio?.basis === "audio" ? { hearsElsewhere: true as const } : {}),
     via,
     basis,
     // Its owner's word, else what was learned on the interface it is called through (providers/store.ts `toolsOf`).

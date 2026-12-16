@@ -28,6 +28,26 @@ export const WHEN_WIRED = [
 ] as const;
 
 /**
+ * The routes that exist only while, besides, an assistant in a vendor's cloud is open (`EXTERNAL.cloud`, src/agents/external/cloud/):
+ * documented in the README, served neither by the default app nor by one that is merely wired (tests/external/cloud-gate.test.ts), and every
+ * one of them once a product is open (tests/external/cloud-walk.test.ts).
+ */
+export const WHEN_CLOUD = [
+  "GET /.well-known/oauth-protected-resource",
+  "GET /.well-known/oauth-protected-resource/api/mcp",
+  "GET /.well-known/oauth-authorization-server",
+  "POST /oauth/register",
+  "GET /oauth/authorize",
+  "POST /oauth/token",
+  "POST /api/external/grants",
+  "POST /api/external/grants/approve",
+  "POST /api/external/grants/deny",
+  "POST /api/mcp",
+  "GET /api/mcp",
+  "DELETE /api/mcp",
+] as const;
+
+/**
  * A separate switch: the reply reads belong to the back office's table in the README. They are absent from the
  * default app too, but wiring the external worker alone must never make a person's usage visible.
  */

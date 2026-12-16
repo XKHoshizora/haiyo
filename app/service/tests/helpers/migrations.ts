@@ -1,4 +1,6 @@
-import { readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { undoMigration } from "../../src/migrate.ts";
 
@@ -28,6 +30,18 @@ function indexOf(name: string, names: string[]): number {
   const at = names.indexOf(name);
   if (at < 0) throw new Error(`no migration named ${name} in the folder`);
   return at;
+}
+
+/**
+ * What the migrations folder holds, as one hash: every migration's name and content, in the runner's order. The global setup
+ * marks each test database it migrates with it (tests/helpers/global-setup.ts), so a database migrated from other files —
+ * a migration edited since, which the runner would not apply again under the same name — is made again rather than used.
+ */
+export function migrationsFingerprint(dir: string = MIGRATIONS_DIR): string {
+  const files = new Map(readdirSync(dir).map((file) => [file.replace(/\.[^.]+$/, ""), file]));
+  const hash = createHash("sha256");
+  for (const name of migrationNames(dir)) hash.update(`${name}\0`).update(readFileSync(path.join(dir, files.get(name)!))).update("\0");
+  return hash.digest("hex").slice(0, 32);
 }
 
 /** The last migration: what every applied database ends at. */

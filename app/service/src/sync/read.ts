@@ -11,7 +11,7 @@ import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { canDirectSendMany, type DirectRefusal } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
-import { attentionAfterSql, mutedSql } from "../conversations/attention.ts";
+import { attentionAfterSql, mutedSql, removedSql } from "../conversations/attention.ts";
 import { readingSql, unreadTotal, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
@@ -53,6 +53,8 @@ export interface SyncConversation {
   /** Groups with an avatar only: its change counter, for the avatar URL (`GET /api/conversations/:id/avatar?v=`). */
   avatarVersion?: number;
   myRole: Role;
+  /** Watching because the group's creator took me out and left my Agents in: an invitation seats me again, not my own joining. */
+  removed?: true;
   closed: boolean;
   /** When the conversation was created (ISO 8601): `/api/sync`'s order, and a place for one without messages. */
   createdAt: string;
@@ -215,6 +217,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
     joined_seq: string;
     seat_version: number;
     attention_after_seq: string;
+    removed: boolean;
     muted: boolean;
     reading: Reading | null;
     agent_id: string | null;
@@ -239,7 +242,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
             ) end as gist_at,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
-            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted,
+            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${removedSql("me")} as removed,
             ${counts ? "null" : `(${readingSql(config)})`} as reading,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither
             -- told nor telling, with a hit left to read: whispers/store.ts), and nobody else's (owner_id is the reader).
@@ -311,6 +314,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
       ...(group ? { creatorId: c.creator_id, joinedSeq: Number(c.joined_seq), seatVersion: c.seat_version, attentionAfterSeq: Number(c.attention_after_seq) } : {}),
       ...(c.avatar_version !== null ? { avatarVersion: c.avatar_version } : {}),
       myRole: c.role,
+      ...(watching && c.removed ? { removed: true as const } : {}),
       closed: c.closed,
       createdAt: c.created_at.toISOString(),
       ...(c.type === "direct" && c.peer_id ? { peerId: c.peer_id } : {}),

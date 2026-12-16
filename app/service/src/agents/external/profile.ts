@@ -41,6 +41,8 @@ const MEDIA: Readonly<Record<Product, { vision: boolean; pdf: boolean }>> = {
   dots: { vision: false, pdf: false },
   grok: { vision: false, pdf: false },
   muse: { vision: false, pdf: false },
+  claude_app: { vision: false, pdf: false },
+  chatgpt: { vision: false, pdf: false },
 };
 
 /** The profile of `product`'s runs. */
@@ -148,6 +150,8 @@ export const BOUNDS_KEY_LAUNCH: Readonly<Record<Product, boolean>> = {
   dots: false,
   grok: false,
   muse: false,
+  claude_app: false,
+  chatgpt: false,
 };
 
 /**

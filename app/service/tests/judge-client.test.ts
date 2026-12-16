@@ -395,6 +395,33 @@ describe("why no channel answered (JudgeError.reason), coarse and text-free", ()
     expect(await judge.ask("s", [Q[0]!])).toEqual(new Map([["need", n(0.5)]]));
   });
 
+  // A question nobody's line needs (a quiet group's) never takes a place a person's line may need: it goes only while half of the
+  // places are free, and it never waits for one.
+  test("an optional question takes a place only while half of them are free: with 31 calls in flight it is dropped unsent and a mention gets the last", async () => {
+    const answer = answering({ need: { noul: 0.5 } });
+    // A request whose state is "go" is answered; the others are held until the end.
+    const server = await stub((req, res) => (JSON.parse(req.body).state === "go" ? answer(req, res) : undefined));
+    const judge = make([server.url], { timeoutMs: 30_000 });
+    const ctl = new AbortController();
+    const hold = (k: number) => Array.from({ length: k }, () => judge.ask("s", [Q[0]!], ctl.signal).catch(() => null));
+    const held = async (k: number) => {
+      const deadline = Date.now() + 5000;
+      while (server.seen.filter((r) => JSON.parse(r.body).state === "s").length < k && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    };
+    const first = hold(16);
+    await held(16);
+    expect(await judge.ask("go", [Q[0]!], undefined, undefined, true)).toEqual(new Map([["need", n(0.5)]]));
+    const more = hold(15);
+    await held(31);
+    const sent = server.seen.length;
+    const err = await judge.ask("go", [Q[0]!], undefined, undefined, true).then(() => null, (e: unknown) => e);
+    expect([err instanceof JudgeError, (err as JudgeError).reason, (err as JudgeError).sent]).toEqual([true, "busy", false]);
+    expect(server.seen).toHaveLength(sent);
+    expect(await judge.ask("go", [Q[0]!])).toEqual(new Map([["need", n(0.5)]]));
+    ctl.abort();
+    await Promise.all([...first, ...more]);
+  });
+
   test("no place on the first channel and a key unset on the second: the reason is the last channel's, nothing went out, and busy says a channel found no place (fix 2, G2)", async () => {
     const server = await stub(() => {});
     const judge = createJudge(

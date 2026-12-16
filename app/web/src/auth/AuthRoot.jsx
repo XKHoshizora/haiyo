@@ -11,6 +11,8 @@ import { startsInBackground, useOpenWhileSignedOut, useShellSession } from "../s
 
 // The terms, the privacy policy and the contact page (src/legal/): a chunk of their own, loaded only when one is opened.
 const LegalPage = lazy(() => import("../legal/LegalPage.jsx"));
+// An assistant in a vendor's cloud asks to connect: a chunk of its own too, opened by the assistant's sign-in and by nothing here.
+const ConnectPage = lazy(() => import("./ConnectPage.jsx").then((m) => ({ default: m.ConnectPage })));
 
 const SessionContext = createContext(null);
 
@@ -124,8 +126,9 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     return () => setTermsRequiredHandler(null);
   }, []);
 
-  // A tab that only shows a public page (the terms, opened from Settings in a new tab) runs no data layer: no socket for it.
-  const running = session.status === "in" && route.name !== "legal";
+  // A tab that only shows a public page (the terms, opened from Settings in a new tab) runs no data layer: no socket for it. Nor does the
+  // question of an assistant that asks to connect: that page leaves for the assistant again as soon as it is answered.
+  const running = session.status === "in" && route.name !== "legal" && route.name !== "connect";
   // Only a visit that was signed out from the start keeps the page it came for: a sign-out or an expiry must not hand the page of this
   // account to whoever signs in next.
   const wasIn = useRef(false);
@@ -171,6 +174,8 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     if (!decision.redirect) return;
     // A page of the app opened signed out is opened after the sign-in.
     if (decision.redirect === "/signin" && route.name === "app" && !wasIn.current) rememberReturn(globalThis.location.pathname);
+    // (The handle of a connect request is after the `#`: kept in this tab's memory alone.)
+    if (decision.redirect === "/signin" && route.name === "connect" && !wasIn.current) rememberReturn(`/connect${globalThis.location.hash}`);
     navigate(decision.redirect === "/" ? takeReturn() ?? "/" : decision.redirect, { replace: true });
   }, [decision.redirect]);
 
@@ -211,6 +216,14 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
         <ChunkBoundary>
           <Suspense fallback={<Loading />}>
             <LegalPage doc={route.doc} />
+          </Suspense>
+        </ChunkBoundary>
+      );
+    case "connect":
+      return (
+        <ChunkBoundary>
+          <Suspense fallback={<Loading />}>
+            <ConnectPage key={accountId.current ?? ""} api={api} handle={globalThis.location.hash.slice(1)} onHome={() => navigate("/", { replace: true })} />
           </Suspense>
         </ChunkBoundary>
       );

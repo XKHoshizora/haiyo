@@ -151,21 +151,21 @@ type Failed = typeof FAILED;
 /** The tools run `run` is offered: `ask_agent` only when `mayAsk` allowed it at preparation. */
 export const runTools = (run: Pick<FencedRun, "mayAsk">): McpTool[] => [READ_MORE_TOOL, READ_ATTACHMENT_TOOL, ...(run.mayAsk ? [ASK_TOOL] : [])];
 
-/** The token of an `Authorization: Bearer …` header, or null. */
-function bearer(header: string | undefined): string | null {
+/** The token of an `Authorization: Bearer …` header, or null. (With the JSON-RPC shapes below, also agents/external/cloud/mcp.ts's.) */
+export function bearer(header: string | undefined): string | null {
   const m = /^Bearer ([^\s]+)$/.exec(header ?? "");
   return m ? m[1]! : null;
 }
 
-interface RpcRequest {
+export interface RpcRequest {
   jsonrpc: "2.0";
   id?: string | number | null;
   method: string;
   params?: unknown;
 }
-const isRequest = (b: unknown): b is RpcRequest =>
+export const isRequest = (b: unknown): b is RpcRequest =>
   typeof b === "object" && b !== null && !Array.isArray(b) && (b as RpcRequest).jsonrpc === "2.0" && typeof (b as RpcRequest).method === "string";
-const rpcError = (id: RpcRequest["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+export const rpcError = (id: RpcRequest["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
 
 /** Serves the endpoint on `app` (the site's app wires it: app.ts, a written need). */

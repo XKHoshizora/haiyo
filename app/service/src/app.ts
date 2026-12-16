@@ -58,6 +58,7 @@ import { createProactiveScheduler, type ProactiveScheduler } from "./agents/proa
 import { actOnTriggered, afterWaiting } from "./agents/runs.ts";
 import { registerRunRoutes } from "./agents/run-routes.ts";
 import type { WithExternal } from "./agents/external/authority.ts";
+import { registerCloud } from "./agents/external/cloud/index.ts";
 import { registerDeskRoutes } from "./agents/external/desk.ts";
 import { registerOwnerChatRoutes } from "./agents/external/chat.ts";
 import { registerPairingRoutes } from "./agents/external/pairing.ts";
@@ -1419,6 +1420,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       profile: profileOf,
       perMinute: Math.max(1, Math.round(RUN_MCP_CALLS_PER_MINUTE * config.rateLimitScale)),
     });
+    // Assistants in a vendor's cloud, by URL: a gate of their own besides the switch, closed as shipped (config.ts `ExternalSwitch.cloud`).
+    if (config.externalSwitch.enabled && (config.externalSwitch.cloud ?? []).length > 0) await registerCloud(app, externalHub);
   }
   registerPushRoutes(app);
   registerProviderRoutes(app, { allowInsecureLocal: options.allowInsecureLocal === true, readLimit: ownReads });

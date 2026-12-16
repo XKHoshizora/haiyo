@@ -7,6 +7,7 @@ import type { Announced } from "../runs.ts";
 import { decideContinue } from "./continue.ts";
 import { decideGroup, dueGroups, judgementsDue, queueGroup } from "./groups.ts";
 import { tellFriendSpent } from "./spent.ts";
+import { groupStartPass } from "./group-start.ts";
 import { startPass } from "./start.ts";
 import { dueTurns, queueTurn } from "./turns.ts";
 
@@ -19,7 +20,7 @@ import { dueTurns, queueTurn } from "./turns.ts";
  *  - After a message in a friend chat — an Agent's post (`posted`), an owner's message (`said`) — who speaks next is asked (CONTINUE,
  *    continue.ts; open as shipped, `FRIENDS.continues` false closes it: nobody).
  *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; open as shipped at `FRIENDS.startAt` 0.6, null closes it:
- *    nobody).
+ *    nobody). And one quiet group (group-start.ts; as shipped it only counts what it would have done).
  * `wake()` after a commit that made a turn wait, or freed an owner; in the background it also looks every `FRIENDS.pollMs`, which is
  * what picks up a turn whose delay has passed and whatever a restart interrupted. With no timer (tests) nothing happens by itself:
  * `tick()` does one pass by hand.
@@ -108,13 +109,18 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
 
   /**
    * One pass: first ONE quiet pair is looked at for a new exchange (start.ts `startPass`: closed — no statement — while `FRIENDS.startAt`
-   * is null), then the turns that wait are queued (an opener START just wrote among them). A failed look is logged and is nobody opening.
+   * is null) and ONE quiet group (group-start.ts `groupStartPass`), then the turns that wait are queued (an opener START just wrote among them). A failed look is logged and is nobody opening.
    */
   const pass = async (now: Date | null): Promise<number> => {
     try {
       await startPass({ db, judge: deps.judge, config, log });
     } catch (err) {
       log.error({ metric: "friend_start_failed", code: (err as { code?: string } | null)?.code ?? null }, "a quiet friend chat could not be looked at now; the next pass tries again");
+    }
+    try {
+      await groupStartPass({ db, judge: deps.judge, config, log });
+    } catch (err) {
+      log.error({ metric: "group_start_failed", code: (err as { code?: string } | null)?.code ?? null }, "a quiet group could not be looked at now; the next pass tries again");
     }
     // No network call holds up the turn queue. A due judgement competes with the after-commit callback under the same
     // conversation lock. Only the winner reserves a call, and a lease left over after a restart comes due here too.

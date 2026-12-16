@@ -51,14 +51,24 @@ export async function checkGroupAudience(t: Tx, audience: string[]): Promise<voi
   if (blocked.rowCount) throw forbidden();
 }
 
+/** Whoever is new to this audience must not come in across a block with anyone who stays. A block between two
+ * who already share the group is theirs. Under the same SHARE lock, taken before the conversation. */
+export async function checkNewReaders(t: Tx, incoming: string[], present: string[]): Promise<void> {
+  const blocked = await t.query(
+    `select 1 from blocks where (blocker_id = any($1::uuid[]) and blocked_id = any($2::uuid[]))
+                             or (blocked_id = any($1::uuid[]) and blocker_id = any($2::uuid[])) limit 1`, [incoming, present],
+  );
+  if (blocked.rowCount) throw forbidden();
+}
+
 /**
  * With the conversation locked, take the group row and then its active run. A draft made for one audience is never sent to
  * another. But a change of audience neither asks a new question nor cancels an old one. Leave the judgement in flight alone.
  * Pay only the departed Agent's debt, if any. A remaining first speaker starts over for the new audience, still on the one
- * redraft if the guard had already refused a line. When nobody has company even that turn ends here.
+ * redraft if the guard had already refused a line. When nobody has company (`alone`: at most one speaker stays, a seated
+ * person being company as much as an Agent is) even that turn ends here.
  */
-async function changeAudience(t: Tx, id: string, agents: string[], owners: string[], leaving?: string): Promise<Changed> {
-  const alone = leaving !== undefined && agents.length <= 2;
+async function changeAudience(t: Tx, id: string, agents: string[], owners: string[], leaving?: string, alone = false): Promise<Changed> {
   await t.query(
     `with remaining as (
        select case when $3 then '{}'::uuid[] else array_remove(waiting, $2::uuid) end as ids
@@ -89,11 +99,11 @@ export async function joiningAgents(t: Tx, ids: string[]): Promise<Incoming[]> {
 
 /** Under the block lock and, for a later pull, the conversation. Only the owner can bring an external Agent
  * at creation. The existing pull into a running Agent group still takes in-site Agents only. A refused creation
- * says no more about another person's Agent than about a missing id. */
-export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when: "create" | "pull"): Promise<void> {
-  if (!ids.length) return;
-  const live = await t.query(
-    `select a.principal_id from agents a join principals p on p.id = a.principal_id
+ * says no more about another person's Agent than about a missing id. Gives the external ones among them (a creation's only). */
+export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when: "create" | "pull"): Promise<string[]> {
+  if (!ids.length) return [];
+  const live = await t.query<{ id: string; external: boolean }>(
+    `select a.principal_id as id, a.producer = 'external' as external from agents a join principals p on p.id = a.principal_id
       where p.id = any($1::uuid[]) and a.deleted_at is null and a.disabled_at is null
         and (a.producer <> 'external' or ($2 and p.owner_id = $3))
         and not ${disabledSql("p.owner_id")} order by a.principal_id for update of a`, [ids, when === "create", actor],
@@ -107,6 +117,7 @@ export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when
         where p.id in (f.lo_id, f.hi_id) and mine.owner_id = $2 and f.state = 'live' for share of f))`, [ids, actor],
   );
   if (allowed.rowCount !== ids.length) throw forbidden();
+  return live.rows.filter((r) => r.external).map((r) => r.id);
 }
 
 /** The group already exists. Keep a pull's narrower question about blocks: only pairs who would newly
@@ -230,7 +241,8 @@ async function removeGroupMember(t: Tx, actor: string, id: string, agentId: stri
   // remaining Agents' owners, falling back to a remaining person when there are no Agents.
   const people = owners.filter((owner) => owner !== personLeft);
   const next = personLeft === c.creatorId ? rest[0]?.ownerId ?? people[0] ?? null : null;
-  const result = await changeAudience(t, id, agents.map((m) => m.principalId), owners, agentId);
+  const staying = all.filter((m) => m.role === "speaker" && m.principalId !== agentId && m.principalId !== personLeft);
+  const result = await changeAudience(t, id, agents.map((m) => m.principalId), owners, agentId, staying.length < 2);
   if (personLeft && result.conversations[0]) result.conversations[0].seatChanged = [personLeft];
   const notice = await appendSystem(t, id, member.ownerId === actor
     ? { event: "member_left", actorId: actor, principalId: agentId, newCreatorId: next }

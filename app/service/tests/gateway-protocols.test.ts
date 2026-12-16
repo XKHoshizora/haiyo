@@ -836,7 +836,8 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       expect(stub.requests.map((r) => [native(r), r.body.reasoning?.effort ?? null, heard(r)])).toEqual([[true, "none", true], [false, "none", false], [false, null, false]]);
 
       // A named refusal of the level with the recording: the request without it carries the recording's name too, so its answer
-      // changed two things and teaches neither; the model is told what it did not hear.
+      // changed two things and teaches neither; the model is told what it did not hear. The refused request never began, and the
+      // one that answered carried the label alone: the recording is counted for neither (`onAudioSent`).
       stub.reset();
       n = 0;
       stub.answer((req, res) => {
@@ -845,10 +846,15 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
         return answerCanned(req, res);
       });
       const omitted: string[] = [];
-      const asked = (over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId: "budget-2", reasoning: "high", messages: [{ role: "user", parts: [clip] }], onAudioOmitted: (why) => void omitted.push(why), ...over });
+      let counted = 0;
+      const asked = (over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId: "budget-2", reasoning: "high", messages: [{ role: "user", parts: [clip] }], onAudioOmitted: (why) => void omitted.push(why), onAudioSent: () => void counted++, ...over });
       expect(answered(await collect(g.stream(asked())))).toBe(true);
       expect(stub.requests.map((r) => [r.body.reasoning?.effort ?? null, heard(r)])).toEqual([["high", true], [null, false]]);
-      expect(omitted).toEqual(["read_failed"]);
+      expect([omitted, counted]).toEqual([["read_failed"], 0]);
+      // Answered with the recording at once: counted once.
+      stub.reset();
+      expect(answered(await collect(g.stream(asked({ upstreamId: "budget-3" }))))).toBe(true);
+      expect([stub.requests.map(heard), counted]).toEqual([[true], 1]);
       stub.reset();
       expect(answered(await collect(g.stream(asked({ messages: [{ role: "user", parts: [{ type: "text", text: "Hi" }] }] }))))).toBe(true);
       expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["high"]);

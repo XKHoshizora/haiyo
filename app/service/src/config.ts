@@ -2,6 +2,7 @@ import { createPrivateKey } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
 import { z } from "zod";
+import { CLOUD_PRODUCTS, type CloudProduct } from "./agents/external/cloud/products.ts";
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 import type { SiteNumbers } from "./site-numbers.ts";
@@ -568,8 +569,13 @@ export interface ExternalSwitch {
    * outcomes and its mark and company line stay.
    */
   enabled: boolean;
+  /**
+   * The assistants in a vendor's cloud that may connect by URL (agents/external/cloud/products.ts). None by default: no route of theirs
+   * exists then. Taking a product out shuts its connections out at once, unlike `enabled`: this is also how one is stopped in a hurry.
+   */
+  cloud?: readonly CloudProduct[] | undefined;
 }
-const externalSchema = z.strictObject({ enabled: z.boolean().default(false) });
+const externalSchema = z.strictObject({ enabled: z.boolean().default(false), cloud: z.array(z.enum(CLOUD_PRODUCTS)).default([]) });
 
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),
@@ -938,6 +944,13 @@ export interface FriendsConfig {
   groupClosingAt: number;
   groupTalk: "off" | "observe" | "on";
   /**
+   * An Agent bringing something up in a group that has gone quiet (agents/friends/group-start.ts), with START's waits, lease and capacity
+   * below. `observe`, as shipped, asks and counts what it would have done; `on` opens and needs `groupStartAt`; `off` asks nothing. The
+   * threshold is null until its bench has chosen one (docs/acceptance/agent-friends/group-start.md).
+   */
+  groupStart: "off" | "observe" | "on";
+  groupStartAt: number | null;
+  /**
    * The share of an owner's one daily number (`OTHERS.pointsPerDay`, or the account's own) that the friend chats of all their Agents may
    * use: half, so that the other half is always left to people using the owner's Agents (the controller's decision, 2026-12-07). An
    * internal split: no second number is ever shown to anyone.
@@ -993,6 +1006,8 @@ export const friendsSchema = z
     groupAddsAt: z.number().positive().max(1).default(0.85),
     groupClosingAt: z.number().positive().max(1).default(0.5),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
+    groupStart: z.enum(["off", "observe", "on"]).default("observe"),
+    groupStartAt: threshold(),
     share: z.number().gt(0).max(1).default(0.5),
     fuse: z.number().int().min(2).max(10_000).default(200),
     turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
@@ -2083,6 +2098,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {
     throw new Error(`Invalid configuration: FRIENDS: startShare (${e.FRIENDS.startShare}) is more than judgeShare (${e.FRIENDS.judgeShare})`);
+  }
+  if (e.FRIENDS.groupStart === "on" && e.FRIENDS.groupStartAt === null) {
+    throw new Error("Invalid configuration: FRIENDS: groupStart is on without groupStartAt (set the threshold its measurement chose, or leave it on observe)");
   }
   if (e.FRIENDS.startQuietHours > e.FRIENDS.startMaxHours) {
     throw new Error(`Invalid configuration: FRIENDS: startQuietHours (${e.FRIENDS.startQuietHours}) is more than startMaxHours (${e.FRIENDS.startMaxHours})`);

@@ -24,6 +24,9 @@ const person = () => signUp(app, `leaver${++n}`);
 const agent = (owner: Actor) => mustCreateAgent(app, owner, { handle: `helper${++n}`, model: { source: "site", id: "fast" } });
 const join = (me: Actor, id: string) => api(app, me, "POST", `/api/conversations/${id}/join`);
 const leave = (me: Actor, id: string, keepAgents: boolean) => api(app, me, "POST", `/api/conversations/${id}/leave`, { keepAgents });
+const remove = (me: Actor, id: string, who: Actor, keepAgents: boolean) => api(app, me, "POST", `/api/conversations/${id}/members/${who.id}/remove`, { keepAgents });
+const invite = (me: Actor, id: string, who: Actor) => api(app, me, "POST", `/api/conversations/${id}/members`, { principalId: who.id });
+const history = async (me: Actor, id: string) => (await api(app, me, "GET", `/api/conversations/${id}/messages`)).json.messages;
 const sync = async (me: Actor) => (await api(app, me, "GET", "/api/sync")).json;
 const group = async (me: Actor, id: string) => (await sync(me)).conversations.find((c: { id: string }) => c.id === id);
 const say = (me: Actor, id: string, text: string) => api(app, me, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: `leave${++n}` });
@@ -257,4 +260,78 @@ it("going back to watching frees the last place for another speaker in an ordina
   expect((await leave(a, id, true)).status).toBe(200);
   expect((await add()).status).toBe(201);
   expect((await join(a, id)).status).toBe(403);
+});
+
+// Who is asked, what each answer takes away and who hears of it. The Agents' work goes on through one answer and
+// ends with the other, so a removal is judged by what they can still do, not by the list alone.
+it.each(kinds)("the creator can take just the person out of %s: their Agents go on and the person watches until somebody invites them back", async (kind) => {
+  const { a, b, x, y, z, id } = await start(kind);
+  if (kind === "agent_social") expect((await join(b, id)).status).toBe(200);
+  const before = await group(b, id);
+  expect(before.myRole).toBe("speaker");
+  // Only the creator. The same refusal whichever answer was picked.
+  for (const keep of [true, false]) expect((await remove(b, id, a, keep)).status).toBe(403);
+  const gone = await Promise.all([remove(a, id, b, true), remove(a, id, b, true)]);
+  expect(gone.map((r) => r.status)).toEqual([200, 200]);
+  const watching = await group(b, id);
+  expect(watching).toMatchObject({ myRole: "observer", removed: true, seatVersion: before.seatVersion + 1, lastSeq: before.lastSeq + 1, unread: 0 });
+  expect(watching.members.filter((m: { role: string }) => m.role === "speaker").map((m: { id: string }) => m.id).sort()).toEqual([a.id, x.id, y.id, z.id].sort());
+  const notice = (await history(b, id)).at(-1);
+  expect(notice.system).toMatchObject({ event: "member_removed", actorId: a.id, principalId: b.id, watching: true });
+  expect(notice.text.endsWith("的 Agent 还在群里，仍可旁观")).toBe(true);
+  // Looking and writing stay, as for any owner whose Agent is here. The way back does not: it takes an invitation.
+  expect((await join(b, id)).status).toBe(403);
+  expect((await say(b, id, "我还在看")).status).toBe(201);
+  await app.friends.idle();
+  expect((await invite(a, id, b)).status).toBe(201);
+  const back = await group(b, id);
+  expect(back).toMatchObject({ myRole: "speaker", seatVersion: before.seatVersion + 2, unread: 0 });
+  expect(back.removed).toBeUndefined();
+  // Having been invited back, leaving and coming back are the person's own again.
+  expect((await leave(b, id, true)).status).toBe(200);
+  expect((await group(b, id)).removed).toBeUndefined();
+  expect((await join(b, id)).status).toBe(200);
+});
+
+it.each(kinds)("the creator can take a person out of %s together with their Agents and nobody is left reading", async (kind) => {
+  const { a, b, x, y, z, id } = await start(kind);
+  if (kind === "agent_social") expect((await join(b, id)).status).toBe(200);
+  const before = await group(a, id);
+  expect((await remove(a, id, b, false)).status).toBe(200);
+  expect(await group(b, id)).toBeUndefined();
+  expect((await api(app, b, "GET", `/api/conversations/${id}/messages`)).status).toBe(404);
+  const after = await group(a, id);
+  expect(after).toMatchObject({ creatorId: a.id, lastSeq: before.lastSeq + 2 });
+  expect(after.members.map((m: { id: string }) => m.id).sort()).toEqual([a.id, x.id, z.id].sort());
+  const notices = (await history(a, id)).slice(-2).map((m: { system: Record<string, unknown> }) => m.system);
+  expect(notices).toContainEqual(expect.objectContaining({ event: "member_removed", actorId: a.id, principalId: b.id }));
+  expect(notices.find((s: { event: string }) => s.event === "member_removed").watching).toBeUndefined();
+  expect(notices).toContainEqual(expect.objectContaining({ event: "member_left", actorId: b.id, principalId: y.id, newCreatorId: null }));
+  expect((await remove(a, id, b, false)).status).toBe(404);
+});
+
+it.each(kinds)("in %s someone without an Agent is simply taken out whichever answer reaches the service", async (kind) => {
+  for (const keep of [true, false]) {
+    const { a, id } = await start(kind);
+    const c = await person();
+    await befriend(app, a, c);
+    expect((await invite(a, id, c)).status).toBe(201);
+    expect((await remove(a, id, c, keep)).status).toBe(200);
+    expect(await group(c, id)).toBeUndefined();
+    const last = (await history(a, id)).at(-1).system;
+    expect(last).toMatchObject({ event: "member_removed", principalId: c.id });
+    expect(last.watching).toBeUndefined();
+  }
+});
+
+it("an Agent's answer under way survives the removal of its owner alone", async () => {
+  const { a, b, y, id } = await start("group");
+  expect((await say(a, id, `@${y.handle} 你怎么看？`)).status).toBe(201);
+  expect((await remove(a, id, b, true)).status).toBe(200);
+  gateway.reply("好。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, y.id])).rowCount).toBe(1);
+  // An Agent is taken out by its own route; a person who was never here is nobody to remove.
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members/${y.id}/remove`, { keepAgents: true })).status).toBe(403);
+  expect((await remove(a, id, await person(), true)).status).toBe(404);
 });

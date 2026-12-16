@@ -443,6 +443,8 @@ function metadata(entry) {
     // A group's avatar: its change counter, or null for a group without one (the service sends it only when there is one).
     avatarVersion: isGroup && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
+    // Watching because the creator took me out and left my Agents in: the way back is an invitation.
+    removed: entry.removed === true,
     muted: entry.muted === true,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,

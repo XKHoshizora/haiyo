@@ -12,6 +12,7 @@ import type { ProviderProbe } from "../src/providers/probe.ts";
 import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
+import { WHEN_CLOUD } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -644,6 +645,10 @@ describe("fuzz", () => {
     const routes = app.routeList.filter((r) => !isAuthMount(r));
     // The table really is the app's: spot-check routes from every module.
     const names = new Set(routes.map((r) => `${r.method} ${r.url}`));
+    // An assistant connected by URL: its routes exist only while `EXTERNAL.cloud` opens a product, shut here as it is by default, so none
+    // is walked. tests/external/cloud-attacks.test.ts reaches them open (malformed codes, tokens, forms, bodies and headers), and
+    // tests/external/cloud-gate.test.ts shows that shut they answer as addresses that never were.
+    expect(WHEN_CLOUD.filter((r) => names.has(r))).toEqual([]);
     for (const known of [
       "GET /api/health",
       "POST /api/register",
