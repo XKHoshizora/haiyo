@@ -5,9 +5,9 @@ export function shardCommand(vitest, i, n, args) {
   return [process.execPath, [vitest, "run", `--shard=${i}/${n}`, ...args]];
 }
 
-// The databases a run made and drops at its end: each shard's own (`bases`) and every database named after one of them
-// with a `_` and more (the workers' copies, `<base>_w<k>`, and the fresh ones a migration test makes from those). A shard
-// name is `<db>_<tag><i>` with i from 1 to 4, so no other tag's or shard's database starts with `<base>_`.
-export function scratchDatabases(names, bases) {
-  return names.filter((name) => bases.some((base) => name === base || name.startsWith(`${base}_`)));
+// The databases a run drops at its end: exactly those it made — the shards' databases the runner made itself, and the ones
+// its shards' global setups wrote down as made (HAIYO_TEST_MADE: the workers' copies) — each once, and only a test
+// database's name (test-databases.mjs). Nothing is chosen by a prefix: a database the run did not make is never touched.
+export function databasesToDrop(made, isTestDatabaseName) {
+  return [...new Set(made.map((n) => n.trim()).filter((n) => n !== "" && isTestDatabaseName(n)))];
 }
