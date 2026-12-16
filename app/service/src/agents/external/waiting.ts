@@ -188,9 +188,20 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
   if (call.seqs.length === 0) throw new Error("external: a 留言 of no call");
   if (call.caller.lane === "proactive") throw new Error("external: a reply nobody asked for is never a 留言");
   let seqs = [...new Set(call.seqs)].sort((a, b) => a - b);
+  // (Review BLOCK 5) The receipts a converted call changes under a message its sender already has, by sender: pushed after commit.
+  const changed = new Map<string, number[]>();
+  const receiptOf = (to: string | null, seq: number): void => {
+    if (call.converted && to !== null) changed.set(to, [...(changed.get(to) ?? []), seq]);
+  };
+  const withReceipts = (notices: WaitingNotice[]): WaitingNotice[] => [
+    ...notices.map((n) => (n.senderId !== null && changed.has(n.senderId) ? { ...n, receipts: changed.get(n.senderId)! } : n)),
+    ...[...changed]
+      .filter(([to]) => !notices.some((n) => n.senderId === to))
+      .map(([to, seqs]): WaitingNotice => ({ ownerId: call.agent.ownerId, agentId: call.agent.id, conversationId: call.conversationId, senderId: to, receipts: seqs, receiptOnly: true })),
+  ];
   if (call.converted) {
-    const left = await t.query<{ id: string; seq: string }>(
-      `select c.id, c.seq::text as seq from external_waiting c
+    const left = await t.query<{ id: string; seq: string; receipt_to: string | null }>(
+      `select c.id, c.seq::text as seq, c.receipt_to from external_waiting c
         where c.agent_id = $1 and c.conversation_id = $2 and c.seq = any($3::bigint[]) and c.state = 'released' and c.run_id is not null
           and exists (select 1 from external_run_asks_left l where l.run_id = c.run_id and l.seq = c.seq)
         order by c.id for update`,
@@ -200,9 +211,10 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
       t,
       left.rows.map((r) => r.id),
     );
+    for (const r of left.rows) receiptOf(r.receipt_to, Number(r.seq));
     const done = new Set(left.rows.map((r) => Number(r.seq)));
     seqs = seqs.filter((s) => !done.has(s));
-    if (seqs.length === 0) return { outcome: "kept", notices: [] };
+    if (seqs.length === 0) return { outcome: "kept", notices: withReceipts([]) };
   }
   const to = await receiptTargets(t, call, seqs);
   if (!call.converted) {
@@ -254,11 +266,14 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     ],
   );
   await errandCallsSettled(t, made.rows, "waiting");
+  for (const r of made.rows) receiptOf(r.receipt_to, Number(r.seq));
   // T4 (S4R fix round 2): the owner's notices are NOT decided here — this transaction (a send's, a relay's, an offer's) may hold accounts,
   // and deciding them takes the Agent's row. One due per distinct sender of the calls kept, decided after commit (`storeNotices`).
   return {
     outcome: "kept",
-    notices: [...new Set(made.rows.map((r) => r.receipt_to))].map((senderId) => ({ ownerId: call.agent.ownerId, agentId: call.agent.id, conversationId: call.conversationId, senderId })),
+    notices: withReceipts(
+      [...new Set(made.rows.map((r) => r.receipt_to))].map((senderId) => ({ ownerId: call.agent.ownerId, agentId: call.agent.id, conversationId: call.conversationId, senderId })),
+    ),
   };
 }
 
@@ -364,16 +379,17 @@ const isWaitingSeam = (seam: ExternalSeam | undefined): seam is WaitingSeam => s
  * calls are kept and listed whatever becomes of their notice).
  */
 export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps: { push: WaitingPush; log: Pick<FastifyBaseLogger, "warn">; db: Db }): WaitingSeam {
-  return {
-    pushReceipts: (targets) => {
-      for (const target of targets) {
-        try {
-          deps.push.receipt?.(target);
-        } catch {
-          deps.log.warn({ metric: "external_receipt_push_failed" }, "external Agents: a 留言's changed receipt was not pushed; its sender reads it at their next load");
-        }
+  const pushReceipts = (targets: readonly ReceiptTarget[]): void => {
+    for (const target of targets) {
+      try {
+        deps.push.receipt?.(target);
+      } catch {
+        deps.log.warn({ metric: "external_receipt_push_failed" }, "external Agents: a 留言's changed receipt was not pushed; its sender reads it at their next load");
       }
-    },
+    }
+  };
+  return {
+    pushReceipts,
     standingSql,
     leaveWaiting: (t, call) => leaveWaiting(t, call, deps.log),
     appendsLastMinute,
@@ -381,8 +397,13 @@ export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps
     retryLineage,
     pushAfterCommit: async (notices) => {
       if (notices.length === 0) return;
+      // (Review BLOCK 5) A call that became a 留言 under a message its sender already has: that message, carrying the receipt now, pushed
+      // to them at once — whatever becomes of the owner's notice.
+      pushReceipts(notices.flatMap((n) => (n.senderId === null ? [] : (n.receipts ?? []).map((seq) => ({ conversationId: n.conversationId, readerId: n.senderId!, seq })))));
+      const due = notices.filter((n) => n.receiptOnly !== true);
+      if (due.length === 0) return;
       try {
-        for (const n of await deps.db.tx((t) => storeNotices(t, notices))) deps.push.waitingLeft(n);
+        for (const n of await deps.db.tx((t) => storeNotices(t, due))) deps.push.waitingLeft(n);
       } catch {
         // A driver's error can repeat part of the row, including the notice. Count only the failure.
         deps.log.warn({ metric: "external_waiting_notice_failed" }, "external Agents: the owner's notice of a 留言 was not stored after commit");

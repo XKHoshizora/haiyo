@@ -507,6 +507,14 @@ export interface WaitingNotice {
   conversationId: string;
   /** The person the notice names (the calls' `receipt_to`); null for nobody. */
   senderId: string | null;
+  /**
+   * (Review BLOCK 5) Their messages (seqs) whose call became a 留言 only after the message was published — a run's calls converted at its
+   * deadline, its offer or a refused key — so their receipt changed under a message they already have: pushed to `senderId` again after
+   * commit (`ExternalSeam.pushAfterCommit`), at that moment, without a reload. Absent: none (a fresh call's message carries it as it is sent).
+   */
+  receipts?: readonly number[];
+  /** Only `receipts` to push: the owner was told of these calls already (a released call waiting again), no notice is due. */
+  receiptOnly?: true;
 }
 
 /**
