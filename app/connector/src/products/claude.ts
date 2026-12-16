@@ -32,7 +32,8 @@ import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCod
  * WHO PAYS (docs/design/2026-12-08-external-key-billing.md D2, D3, D6, D7): the offer says (`RunInput.billing`). `subscription`: the block
  * above on the product's login, the key never passed. `key`: the KEY LAUNCH — the same block plus `--bare` (no login readable),
  * `--max-turns`, the offer's budget, the owner's key and a config directory of the run's own (cli/claude.ts); never launched without a key.
- * `owner` (the owner's own acts on a key Agent): the login when this computer has one (`probeLogin`, once at the window's start), else the key
+ * `owner` (the owner's own acts on a key Agent): the login when this computer has one (`probeLogin`, at the window's start and again before
+ * each owner's run while none was found — a login made since is used at once), else the key
  * — and when the login turns out not to be there after all (the launch ends like a refusal), the key launch ONCE, never the reverse. The
  * init must also name the payer: the key launch `apiKeySource: "ANTHROPIC_API_KEY"`; the login's anything but that (a Console login keeps
  * working for its owner). A REFUSED KEY (`key_refused`) is told by the product's own error kind, never its words: a key launch whose
@@ -255,7 +256,10 @@ export class ClaudeProduct implements Product {
       writeFileSync(systemPromptFile, envelope.system, { mode: 0o600 });
       const mcpConfig = writeShimConfig(dirs.ctl, relay.address);
       const r: LaunchWith = { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey, until };
-      // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key.
+      // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key. A window that found none asks once
+      // more first, without a model call (review BLOCK 6): the owner may have logged in since, in another terminal, as the window told them
+      // to — and from then on their own runs are on the login again, nothing started anew.
+      if (billing === "owner" && !this.loggedIn && apiKey !== null) await this.probeLogin();
       let launch: Launch = billing === "key" || (billing === "owner" && !this.loggedIn && apiKey !== null) ? "key" : "subscription";
       for (;;) {
         // (Before this launch: none yet, or only one whose credential was refused with no model turn — nothing spent either way.)
