@@ -95,22 +95,33 @@ function datesOf(text: string): { dates: Set<string>; rest: string } {
  * No owner-typed exemption.
  */
 export function guardHit(text: string, items: ReadonlyArray<GuardedText>): boolean {
-  const form = compared(text);
-  const runs = [...windows(form, CJK_RUN, CJK_RUN_MIN), ...windows(form, DIGIT_RUN, DIGIT_RUN_MIN)];
-  const latin = latinRuns(queryForm(text), LATIN_RUN_MIN);
-  const textDates = datesOf(text).dates;
-  for (const item of items) {
-    const itemForm = compared(item.text);
-    if (runs.some((w) => itemForm.includes(w))) return true;
-    if (latin.length > 0) {
-      const itemLatin = new Set(latinRuns(queryForm(item.text), LATIN_RUN_MIN));
-      if (latin.some((r) => itemLatin.has(r))) return true;
-    }
+  return guardFor(items)(text);
+}
+
+/**
+ * `guardHit` against one set of `items`, for many texts: what it reads of the items worked out once (their comparison forms, Latin runs,
+ * dates and numbers), each text then held to them exactly as `guardHit` holds it. A file an Agent makes is guarded so, string by string
+ * (attachments/making/guard.ts).
+ */
+export function guardFor(items: ReadonlyArray<GuardedText>): (text: string) => boolean {
+  const read = items.map((item) => {
     const { dates, rest } = datesOf(item.text);
-    for (const d of dates) if (textDates.has(d)) return true;
-    for (const n of rest.match(/[0-9]+/g) ?? []) if (n.length >= NUMBER_MIN && form.includes(n)) return true;
-  }
-  return false;
+    return { form: compared(item.text), latin: new Set(latinRuns(queryForm(item.text), LATIN_RUN_MIN)), dates, numbers: (rest.match(/[0-9]+/g) ?? []).filter((n) => n.length >= NUMBER_MIN) };
+  });
+  return (text: string): boolean => {
+    if (read.length === 0) return false;
+    const form = compared(text);
+    const runs = [...windows(form, CJK_RUN, CJK_RUN_MIN), ...windows(form, DIGIT_RUN, DIGIT_RUN_MIN)];
+    const latin = latinRuns(queryForm(text), LATIN_RUN_MIN);
+    const textDates = datesOf(text).dates;
+    for (const item of read) {
+      if (runs.some((w) => item.form.includes(w))) return true;
+      if (latin.some((r) => item.latin.has(r))) return true;
+      for (const d of item.dates) if (textDates.has(d)) return true;
+      for (const n of item.numbers) if (form.includes(n)) return true;
+    }
+    return false;
+  };
 }
 
 /**

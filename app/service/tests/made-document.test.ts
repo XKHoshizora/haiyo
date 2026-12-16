@@ -32,8 +32,9 @@ const doc = (markdown: string, stem = "文档"): Doc => {
   return out.doc;
 };
 /** The service's side of the worker's one question, as in its own conversation: the words may be sent, no picture. */
-const answer = async (q: MakeQuestion): Promise<MakeReply> => (q.kind === "document" ? { kind: "document", pictures: [] } : { kind: "table", withheld: [], names: {}, read: {} });
-const make = (kind: "docx" | "pdf", markdown: string, stem = "文档") => makeFile({ kind, content: markdown, stem, earlier: null, maxBytes: 50_000_000 }, new AbortController().signal, answer);
+const answer = async (q: MakeQuestion): Promise<MakeReply> => (q.kind === "document" ? { kind: "document", pictures: [] } : { kind: "table", names: {}, read: {} });
+const make = (kind: "docx" | "pdf", markdown: string, stem = "文档", notes: Array<{ text: string; vault: boolean }> = []) =>
+  makeFile({ kind, content: markdown, earlier: null, name: `${stem}.${kind}`, maxBytes: 50_000_000, mark: null, notes }, new AbortController().signal, answer);
 
 const REPORT = [
   "# 出張報告書",
@@ -170,6 +171,16 @@ describe("made in the worker", () => {
 
   it("PDF: a character neither font can draw is never an empty box — the file is not made, and the characters are said", async () => {
     expect(await make("pdf", "# 旅行\n\n玩得很开心😀，下次再去🎉。")).toEqual({ ok: false, why: "problems", problems: [{ check: "glyphs", text: glyphsMissing(["😀", "🎉"]) }] });
+  });
+
+  it("the place's guard over a document, in the worker, after it is written: any hit and nothing is made, said by where only", async () => {
+    const note = [{ text: "门禁密码是 884212", vault: true }];
+    for (const kind of ["docx", "pdf"] as const) {
+      expect(await make(kind, "# 周报\n\n门禁 884212 别忘了。", "周报", note)).toEqual({ ok: false, why: "vault", where: "words" });
+      expect(await make(kind, "# 周报\n\n| 号 | 码 |\n|---|---|\n| 884 | 212 |", "周报", note)).toEqual({ ok: false, why: "vault", where: "together" });
+      expect(await make(kind, "# 周报\n\n没什么。", "884212", note)).toEqual({ ok: false, why: "vault", where: "name" });
+      expect((await make(kind, "# 周报\n\n没什么。", "周报", note)).ok).toBe(true);
+    }
   });
 
   it("a long Japanese PDF runs onto its pages within the worker's heap and time", async () => {

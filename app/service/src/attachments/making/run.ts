@@ -2,7 +2,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { BLOB_READ_TIMEOUT_MS } from "../../agents/context.ts";
+import type { GuardWhere } from "./guard.ts";
 import type { Problem } from "./table.ts";
+
+const GUARD_WHERE: readonly GuardWhere[] = ["name", "sheet", "cell", "formula", "link", "properties", "together", "words", "caption"];
 import type { MadeFile, MakeAnswer, MakeJob, MakeQuestion, MakeReply } from "./worker.ts";
 
 /**
@@ -20,7 +23,8 @@ export const MAKING_WAITING_MAX = 4;
 export type MakeOutcome =
   | ({ ok: true; bytes: Buffer } & Omit<MadeFile, "bytes">)
   | { ok: false; why: "problems"; problems: Problem[] }
-  | { ok: false; why: "vault" | "busy" | "unreadable" | "failed" | "timeout" }
+  | { ok: false; why: "vault"; where: GuardWhere }
+  | { ok: false; why: "busy" | "unreadable" | "failed" | "timeout" }
   | { ok: false; why: "too_big"; size: number };
 
 /** The worker's entry beside this module: `worker.js` in the build, `worker.ts` when the service runs from its sources. */
@@ -116,6 +120,7 @@ function outcomeOf(answer: MakeAnswer | undefined): MakeOutcome {
   }
   if (answer.why === "problems" && Array.isArray(answer.problems) && answer.problems.every((p) => typeof p?.text === "string" && typeof p?.check === "string")) return { ok: false, why: "problems", problems: answer.problems };
   if (answer.why === "too_big") return { ok: false, why: "too_big", size: Number.isSafeInteger(answer.size) ? answer.size! : 0 };
-  if (answer.why === "vault" || answer.why === "unreadable") return { ok: false, why: answer.why };
+  if (answer.why === "vault") return GUARD_WHERE.includes(answer.where) ? { ok: false, why: "vault", where: answer.where } : { ok: false, why: "failed" };
+  if (answer.why === "unreadable") return { ok: false, why: "unreadable" };
   return { ok: false, why: "failed" };
 }

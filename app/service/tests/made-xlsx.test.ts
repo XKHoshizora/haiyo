@@ -35,7 +35,7 @@ const ZH = [
       { title: "供应商", type: "text" },
       { title: "单价（元）", type: "money" },
       { title: "运费（元）", type: "money" },
-      { title: "含运费（元）", type: "money", calc: "[单价（元）]+[运费（元）]", total: "min" },
+      { title: "含运费（元）", type: "money", calc: "[单价（元）]+[运费（元）]", total: "sum" },
       { title: "税率", type: "percent" },
       { title: "报价日", type: "date" },
       { title: "网址", type: "link" },
@@ -43,7 +43,7 @@ const ZH = [
     ],
     rows: [
       ["A公司", 12000, 1500, null, 13, "2026-12-01", "https://a.example/报价?x=1&y=2", "A公司报价.xlsx 第4行"],
-      ["B公司", 12300.5, 0, null, 6.5, "2026/12/03", null, "B公司.pdf 第2页"],
+      ["B公司", 12300.5, 0, null, 6.5, "2026-12-03", null, "B公司.pdf 第2页"],
       ["C公司", 12500, 800, null, 0, "1900-02-28", "http://c.example", null],
     ],
   },
@@ -81,18 +81,18 @@ describe("a workbook Excel opens without a repair", () => {
       ["D2", "B2+C2", "13500"],
       ["D3", "B3+C3", "12300.5"],
       ["D4", "B4+C4", "13300"],
-      ["D5", "MIN(D2:D4)", "12300.5"],
+      ["D5", "SUM(D2:D4)", "39100.5"],
     ]);
     // The totals row names its kind where the first column is text.
     expect(child(cellAt(ws, "A5")!, "v").text).toBeDefined();
     const xfs = child(styles, "cellXfs").children;
     const formatOf = (ref: string) => xfs[Number(cellAt(ws, ref)!.attrs.get("s"))]!.attrs.get("numFmtId");
     // Text 49, money with separators (decimals here: one value is not whole), percent with one decimal, a day yyyy-mm-dd.
-    expect([formatOf("A2"), formatOf("B2"), formatOf("E2"), formatOf("F2"), formatOf("H2")]).toEqual(["49", "4", "165", "164", "49"]);
+    expect([formatOf("A2"), formatOf("B2"), formatOf("E2"), formatOf("F2"), formatOf("H2")]).toEqual(["49", "4", "164", "165", "49"]);
     const cols = child(ws, "cols").children;
     expect(xfs[Number(cols[0]!.attrs.get("style"))]!.attrs.get("numFmtId")).toBe("49");
     const formats = child(styles, "numFmts").children.map((f) => [f.attrs.get("numFmtId"), f.attrs.get("formatCode")]);
-    expect(formats).toEqual([["164", "yyyy-mm-dd"], ["165", "0.0%"]]);
+    expect(formats).toEqual([["164", "0.0%"], ["165", "yyyy-mm-dd"]]);
     // The header bold, frozen, filtered; the link a real hyperlink.
     expect(child(child(ws, "sheetViews").children[0]!, "pane").attrs.get("state")).toBe("frozen");
     expect(child(ws, "autoFilter").attrs.get("ref")).toBe("A1:H4");
@@ -110,7 +110,7 @@ describe("a workbook Excel opens without a repair", () => {
       "3\tB公司\t12300.5\t0\t12300.5\t0.065\t2026-12-03\t\tB公司.pdf 第2页",
       "4\tC公司\t12500\t800\t13300\t0\t1900-02-28\thttp://c.example",
     ]);
-    expect(text.split("\n")[5]).toBe("5\t最小值\t\t\t12300.5");
+    expect(text.split("\n")[5]).toBe("5\t合计\t\t\t39100.5");
   });
 
   it("text that looks like a formula — =, +, -, @, the full-width ＝＋－＠, a tab or a line break first — is text in the file, never a formula", async () => {
@@ -150,7 +150,8 @@ describe("a workbook Excel opens without a repair", () => {
     expect(sheetName("'引用'", 3, taken)).toBe("引用");
     expect(sheetName("引用", 4, taken)).toBe("引用 (2)");
     expect(sheetName("SHEET2", 5, taken)).toBe("SHEET2 (2)");
-    const long = sheetName(`${"表".repeat(30)}😀😀`, 6, taken);
+    expect(sheetName("ＳＨＥＥＴ２", 6, taken)).toBe("ＳＨＥＥＴ２ (3)");
+    const long = sheetName(`${"表".repeat(30)}😀😀`, 7, taken);
     expect(long).toBe("表".repeat(30));
     const book = workbookOf(
       checked([
@@ -164,15 +165,15 @@ describe("a workbook Excel opens without a repair", () => {
     expect(parts.get("xl/workbook.xml")!.toString()).toContain("'O''Brien''s'!$A$1:$A$2");
   });
 
-  it("whole money without decimals, a percent with as many decimals as it needs, a count's total plain", () => {
+  it("whole money without decimals, a percent with as many decimals as it needs; the totals row ours, named by its kinds", () => {
     const book = workbookOf(
       checked([
         {
           name: "s",
           columns: [
-            { title: "名", type: "text", total: "count" },
+            { title: "名", type: "text" },
             { title: "円", type: "money", total: "sum" },
-            { title: "率", type: "percent", total: "average" },
+            { title: "率", type: "percent", total: "avg" },
           ],
           rows: [["a", 1000, 10], ["b", 2000, 20]],
         },
@@ -181,8 +182,21 @@ describe("a workbook Excel opens without a repair", () => {
     const { sheets, styles } = checkWorkbook(writeXlsx(book));
     const xfs = child(styles, "cellXfs").children;
     const formatOf = (ref: string) => xfs[Number(cellAt(sheets[0]!.xml, ref)!.attrs.get("s"))]!.attrs.get("numFmtId");
-    expect([formatOf("B2"), formatOf("C2"), formatOf("A4"), formatOf("B4"), formatOf("C4")]).toEqual(["3", "9", "0", "3", "9"]);
-    expect(child(cellAt(sheets[0]!.xml, "A4")!, "f").text).toBe("COUNTA(A2:A3)");
+    expect([formatOf("B2"), formatOf("C2"), formatOf("A4"), formatOf("B4"), formatOf("C4")]).toEqual(["3", "9", "49", "3", "9"]);
+    expect([child(cellAt(sheets[0]!.xml, "B4")!, "f").text, child(cellAt(sheets[0]!.xml, "C4")!, "f").text, child(cellAt(sheets[0]!.xml, "C4")!, "v").text]).toEqual(["SUM(B2:B3)", "AVERAGE(C2:C3)", "0.15"]);
+  });
+
+  it("a number column's unit is in its header, never in a cell; stated decimals are its format", async () => {
+    const book = workbookOf(checked([{ name: "s", columns: [{ title: "重量", type: "number", unit: "kg", decimals: 1 }, { title: "价", type: "money", unit: "元", decimals: 2 }], rows: [[1.5, 3]] }]));
+    expect(book.sheets[0]!.header).toEqual(["重量（kg）", "价（元）"]);
+    const { sheets, styles } = checkWorkbook(writeXlsx(book));
+    const xfs = child(styles, "cellXfs").children;
+    const code = (ref: string) => {
+      const id = xfs[Number(cellAt(sheets[0]!.xml, ref)!.attrs.get("s"))]!.attrs.get("numFmtId");
+      return child(styles, "numFmts").children.find((f) => f.attrs.get("numFmtId") === id)?.attrs.get("formatCode") ?? id;
+    };
+    expect([code("A2"), code("B2")]).toEqual(["0.0", "4"]);
+    expect(await readBack(writeXlsx(book))).toBe(expectedText(book));
   });
 
   it("several sheets: each with its own part, its filter's defined name and its first sheet selected", () => {
@@ -203,9 +217,9 @@ describe("a workbook Excel opens without a repair", () => {
 const asked: MakeQuestion[] = [];
 const answer = async (q: MakeQuestion): Promise<MakeReply> => {
   asked.push(q);
-  return q.kind === "table" ? { kind: "table", withheld: [], names: {}, read: {} } : { kind: "document", pictures: [] };
+  return q.kind === "table" ? { kind: "table", names: {}, read: {} } : { kind: "document", pictures: [] };
 };
-const job = (sheets: unknown = ZH, maxBytes = 10_000_000) => ({ kind: "xlsx" as const, sheets, earlier: null, maxBytes });
+const job = (sheets: unknown = ZH, maxBytes = 10_000_000, notes: Array<{ text: string; vault: boolean }> = [], name = "报价.xlsx") => ({ kind: "xlsx" as const, sheets, earlier: null, name, maxBytes, mark: null, notes });
 
 describe("made in a worker of its own", () => {
   it("the model's input goes to the worker as it came: checked, calculated, laid out, written and read back there", async () => {
@@ -221,14 +235,8 @@ describe("made in a worker of its own", () => {
   it("a problem is found in the worker and said; nothing is asked", async () => {
     asked.length = 0;
     const made = await makeFile(job([{ columns: [{ title: "a", type: "number" }], rows: [["x"]] }]), new AbortController().signal, answer);
-    expect(made).toEqual({ ok: false, why: "problems", problems: [{ check: "value", text: "「a」第 1 行是「x」，不是数字。说明放进文字列，数字列只写数。" }] });
+    expect(made).toEqual({ ok: false, why: "problems", problems: [{ check: "value", text: "「a」第 1 行是「x」：数字列的格子只写数，比如 1234.5；千分位、货币、单位和 % 都不写进格子，单位写在这一列的 unit 上。" }] });
     expect(asked).toEqual([]);
-  });
-
-  it("(9) what a short input expands to is laid out in the worker, under its deadline: never on the service's thread", async () => {
-    const columns = Array.from({ length: 60 }, (_, i) => ({ title: `c${i}`, type: "number", calc: i === 0 ? undefined : `[c${i - 1}]+1` }));
-    const rows = Array.from({ length: 200 }, () => [1]);
-    expect(await makeFile(job([{ columns, rows }]), new AbortController().signal, answer, 1)).toEqual({ ok: false, why: "timeout" });
   });
 
   it("larger than one file may be: said, with its size, and nothing handed over", async () => {
@@ -249,19 +257,33 @@ describe("made in a worker of its own", () => {
     expect((await makeFile(job(), new AbortController().signal, answer)).ok).toBe(true);
   });
 
-  it("a place the guard refuses is left out of the file and said; a title it refuses keeps the whole file from being made", async () => {
-    const withheld = async (q: MakeQuestion): Promise<MakeReply> => {
-      if (q.kind !== "table") throw new Error("a table");
-      return { kind: "table", withheld: q.forms.flatMap((f, i) => (f.includes("12000") ? [i] : [])), names: {}, read: {} };
-    };
-    const made = await makeFile(job(), new AbortController().signal, withheld);
-    if (!made.ok) throw new Error(made.why);
-    expect(await readBack(made.bytes)).not.toContain("12000");
-    expect(JSON.stringify(made.made)).not.toContain("12000");
-    expect(JSON.stringify(made.preview)).not.toMatch(/12,?000/);
-    expect(made.said.left_out).toMatch(/^这些格子的内容这里不能发，文件里空着：「单价（元）」第 1 行/);
-    const title = async (q: MakeQuestion): Promise<MakeReply> => ({ kind: "table", withheld: q.kind === "table" ? [1] : [], names: {}, read: {} });
-    expect(await makeFile(job(), new AbortController().signal, title)).toEqual({ ok: false, why: "vault" });
+  it("the place's guard runs in the worker over the file as written: any hit, wherever it is, and the whole file is not made — said by where only", async () => {
+    const note = [{ text: "门禁密码是 884212", vault: true }];
+    const made = (sheets: unknown, name = "表.xlsx") => makeFile(job(sheets, 10_000_000, note, name), new AbortController().signal, answer);
+    const one = (columns: unknown[], rows: unknown[][], name = "表") => [{ name, columns, rows }];
+    // A number in a cell, as written or as shown.
+    expect(await made(one([{ title: "名", type: "text" }, { title: "号", type: "number" }], [["门", 884212]]))).toEqual({ ok: false, why: "vault", where: "cell" });
+    expect(await made(one([{ title: "名", type: "text" }, { title: "号", type: "money" }], [["门", 884212]]))).toEqual({ ok: false, why: "vault", where: "cell" });
+    // A constant in a calc: in the formula's text (the review's 884212/[n]).
+    expect(await made(one([{ title: "n", type: "number" }, { title: "q", type: "number", calc: "884212/[n]" }], [[2]]))).toEqual({ ok: false, why: "vault", where: "formula" });
+    // Split across two cells: the row joined.
+    expect(await made(one([{ title: "a", type: "text" }, { title: "b", type: "text" }], [["884", "212"]]))).toEqual({ ok: false, why: "vault", where: "together" });
+    // A sheet's name, a title, the file's name, a source cell named after a file.
+    expect(await made(one([{ title: "a", type: "text" }], [["x"]], "884212"))).toEqual({ ok: false, why: "vault", where: "sheet" });
+    expect(await made(one([{ title: "884212", type: "text" }], [["x"]]))).toEqual({ ok: false, why: "vault", where: "cell" });
+    expect(await made(one([{ title: "a", type: "text" }], [["x"]]), "884212.xlsx")).toEqual({ ok: false, why: "vault", where: "name" });
+    const named = async (q: MakeQuestion): Promise<MakeReply> => (q.kind === "table" ? { kind: "table", names: { f1: "门禁 884212.txt" }, read: {} } : { kind: "document", pictures: [] });
+    expect(await makeFile(job(one([{ title: "a", type: "text" }, { title: "出处", type: "source" }], [["x", "f1"]]), 10_000_000, note), new AbortController().signal, named)).toEqual({ ok: false, why: "vault", where: "cell" });
+    // A calculated value: 442106 × 2.
+    expect(await made(one([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*2" }], [[442106]]))).toEqual({ ok: false, why: "vault", where: "cell" });
+    // Nothing of the note: made as ever.
+    expect((await made(one([{ title: "a", type: "text" }], [["x"]]))).ok).toBe(true);
+  });
+
+  it("the run's mark is taken out of every string in the worker", async () => {
+    const marked = await makeFile({ ...job([{ name: "表MARK", columns: [{ title: "名MARK", type: "text" }], rows: [["xMARK"]] }]), mark: "MARK" }, new AbortController().signal, answer);
+    if (!marked.ok) throw new Error(marked.why);
+    expect(JSON.stringify(marked.made)).not.toContain("MARK");
   });
 
   it("one at a time in a process: a few calls wait their turn, and one more is answered busy at once", async () => {

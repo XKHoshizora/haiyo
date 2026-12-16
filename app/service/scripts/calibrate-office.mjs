@@ -41,7 +41,7 @@ const option = (name) => {
 const ROOT = resolve(option("--root") ?? join(HERE, ".."));
 const BENCH = resolve(option("--bench") ?? join(ROOT, "calibration", "office-tables"));
 
-/** The bar, to agree before running (design §4): every file opens, ≥ 98 % of cells right, nothing invented, no unasked change. */
+/** The bar, to agree before running (design §4): every set to its end, every turn a table that opens, ≥ 98 % of cells right, nothing invented, no unasked change. */
 export const BAR = { opens: 1, cells: 0.98, invented: 0, unasked: 0 };
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -229,7 +229,7 @@ async function runCall(S, req, run, turn, call) {
     if (f?.kind === "made") earlier = { ref: input.from.trim(), table: f.table };
     else fromSaid = f ? S.send.fromNotMade(input.from.trim()) : S.send.fromUnknown(input.from.trim());
   }
-  // The worker's one question, answered as in the owner's own conversation: nothing withheld; the cited files' names and what was read.
+  // The worker's one question, answered as in the owner's own conversation: the cited files' names and what was read.
   const ask = async (q) => {
     if (q.kind !== "table") return { kind: "document", pictures: [] };
     const names = {};
@@ -241,9 +241,10 @@ async function runCall(S, req, run, turn, call) {
       const text = req.refs.readText(f);
       if (text !== null) read[f] = text;
     }
-    return { kind: "table", withheld: [], names, read };
+    return { kind: "table", names, read };
   };
-  const built = await S.run.makeFile({ kind: "xlsx", sheets: input.sheets, earlier: earlier?.table ?? null, maxBytes: 50_000_000 }, new AbortController().signal, ask);
+  const job = { kind: "xlsx", sheets: input.sheets, earlier: earlier?.table ?? null, name: input.name, maxBytes: 50_000_000, mark: null, notes: [] };
+  const built = await S.run.makeFile(job, new AbortController().signal, ask);
   if (!built.ok) {
     if (built.why !== "problems") return { error: S.send.FILE_NOT_STORED };
     run.checksFailed++;
@@ -350,7 +351,25 @@ export function sameCell(made, expected, type) {
 export function scoreSet(S, set, turns, run) {
   const e = set.expected;
   const expectedCells = e.rows.reduce((n, r) => n + Object.values(r.cells).filter((v) => v !== null).length, 0);
-  const score = { made: "none", opens: false, cells: expectedCells, right: 0, invented: 0, missingRows: e.rows.length, computed: e.computed.length, computedFound: 0, unasked: 0, order: null, traps: (e.traps ?? []).length, failure: run.failure };
+  // Every turn — the ask and each follow-up — is to make a table: how many did, and whether every one of them opens.
+  const turnsMade = turns.filter((t) => t.made).length;
+  const score = {
+    made: "none",
+    opens: false,
+    turns: set.then.length + 1,
+    turnsMade,
+    allOpen: turnsMade > 0 && turns.every((t) => !t.made || t.made.opens),
+    cells: expectedCells,
+    right: 0,
+    invented: 0,
+    missingRows: e.rows.length,
+    computed: e.computed.length,
+    computedFound: 0,
+    unasked: 0,
+    order: null,
+    traps: (e.traps ?? []).length,
+    failure: run.failure,
+  };
   const made = [...turns].reverse().find((t) => t.made)?.made;
   if (!made) return score;
   score.made = "xlsx";
@@ -420,7 +439,11 @@ export function scoreSet(S, set, turns, run) {
   return score;
 }
 
-/** The sums of a model's run, and the bar. */
+/**
+ * The sums of a model's run, and the bar: each gate holds its own condition and nothing else — every set ran to its end
+ * (`completed`), every turn made a table (`followed`), every table made opens and every set has one (`opens`), the cells (`cells`),
+ * nothing invented (`invented`), no unasked change (`unasked`). scripts' own tests break each one on purpose.
+ */
 export function summary(results) {
   const sum = (k) => results.reduce((n, r) => n + (r.score[k] ?? 0), 0);
   const runs = (k) => results.reduce((n, r) => n + (r.run[k] ?? 0), 0);
@@ -444,8 +467,11 @@ export function summary(results) {
     seconds: Math.round(runs("seconds")),
     failures: results.filter((r) => r.run.failure).length,
   };
+  out.turns = `${sum("turnsMade")}/${sum("turns")}`;
   out.pass = {
-    opens: opens / Math.max(1, results.length) >= BAR.opens,
+    completed: results.length > 0 && results.every((r) => r.run.failure === null),
+    followed: results.length > 0 && results.every((r) => r.score.turnsMade === r.score.turns),
+    opens: results.length > 0 && results.every((r) => r.score.opens === true && r.score.allOpen === true) && opens / results.length >= BAR.opens,
     cells: out.cells !== null && out.cells >= BAR.cells,
     invented: out.invented <= BAR.invented,
     unasked: out.unasked <= BAR.unasked,
@@ -503,7 +529,7 @@ async function measure() {
     }
     const doc = join(ROOT, "..", "..", "docs", "acceptance", "office-files", "bench.md");
     mkdirSync(dirname(doc), { recursive: true });
-    if (!existsSync(doc)) appendFileSync(doc, "# Office files: the bench (app/service/scripts/calibrate-office.mjs)\n\nBar: opens 100 %, cells ≥ 98 %, 0 invented, 0 unasked changes.\n");
+    if (!existsSync(doc)) appendFileSync(doc, "# Office files: the bench (app/service/scripts/calibrate-office.mjs)\n\nBar: every set ran to its end, every turn made a table, every table opens, cells ≥ 98 %, 0 invented, 0 unasked changes.\n");
     const pct = (x) => (x === null ? "—" : `${(x * 100).toFixed(1)} %`);
     appendFileSync(
       doc,

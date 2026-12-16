@@ -69,38 +69,61 @@ describe("--check", () => {
   });
 });
 
+type Message = Record<string, unknown> | { status: number };
+const tableCall = (id: string, extra: boolean, rows: unknown[][] = [["A公司", 12000, 1500], ["B公司", 12300, 0]]) => ({
+  tool_calls: [
+    {
+      id,
+      type: "function",
+      function: {
+        name: "send_file",
+        arguments: JSON.stringify({
+          name: "报价.xlsx",
+          ...(extra ? { from: "f2" } : {}),
+          sheets: [
+            {
+              name: "报价",
+              columns: [{ title: "供应商", type: "text" }, { title: "单价（元）", type: "money" }, { title: "运费（元）", type: "money" }, ...(extra ? [{ title: "备注", type: "text" }] : [])],
+              rows: rows.map((r) => (extra ? [...r, null] : r)),
+            },
+          ],
+        }),
+      },
+    },
+  ],
+});
+const readCall = { tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: JSON.stringify({ file: "f1" }) } }] };
+/** The model's answers in order (a `status` answers with that HTTP status); the bench run against them, and what it wrote. */
+async function measured(answers: Message[]) {
+  const asked: Array<{ tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: unknown }> }> = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      asked.push(JSON.parse(body));
+      const message = answers[asked.length - 1] ?? { content: "好。" };
+      if ("status" in message) {
+        res.writeHead(message.status as number).end("{}");
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, ...message } }], usage: { prompt_tokens: 1000, completion_tokens: 50 } }));
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+  const dir = bench([SET]);
+  const json = join(dir, "out.jsonl");
+  const result = await run(["--measure", "--bench", dir, "--json", json], { BENCH_BASE_URL: `http://127.0.0.1:${port}/v1`, BENCH_API_KEY: "sk-not-real", BENCH_MODEL: "fake" });
+  const line = JSON.parse(readFileSync(json, "utf8").trim().split("\n")[0]!);
+  return { asked, result, line, written: `${result.out}${readFileSync(json, "utf8")}` };
+}
+const GOOD: Message[] = [readCall, tableCall("c2", false), { content: "做好了，B公司最便宜，12300 元。" }, tableCall("c3", true), { content: "加好了。" }];
+
 describe("--measure", () => {
   it("asks the model as the service would, the table made in the making worker, each follow-up a turn of its own; scores the last table: ids and numbers only", async () => {
-    const asked: Array<{ tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: unknown }> }> = [];
-    const table = (extra: boolean) => ({
-      name: "报价.xlsx",
-      ...(extra ? { from: "f2" } : {}),
-      sheets: [
-        {
-          name: "报价",
-          columns: [{ title: "供应商", type: "text" }, { title: "单价（元）", type: "money" }, { title: "运费（元）", type: "money" }, ...(extra ? [{ title: "备注", type: "text" }] : [])],
-          rows: [["A公司", 12000, 1500, ...(extra ? [null] : [])], ["B公司", 12300, 0, ...(extra ? [null] : [])]],
-        },
-      ],
-    });
-    const call = (id: string, name: string, args: unknown) => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
-    const answers = [call("c1", "read_file", { file: "f1" }), call("c2", "send_file", table(false)), { content: "做好了，B公司最便宜，12300 元。" }, call("c3", "send_file", table(true)), { content: "加好了。" }];
-    const server = createServer((req, res) => {
-      let body = "";
-      req.on("data", (c) => (body += c));
-      req.on("end", () => {
-        asked.push(JSON.parse(body));
-        const message = answers[asked.length - 1] ?? { content: "好。" };
-        res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, ...message } }], usage: { prompt_tokens: 1000, completion_tokens: 50 } }));
-      });
-    });
-    servers.push(server);
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const port = (server.address() as AddressInfo).port;
-    const dir = bench([SET]);
-    const json = join(dir, "out.jsonl");
-    const result = await run(["--measure", "--bench", dir, "--json", json], { BENCH_BASE_URL: `http://127.0.0.1:${port}/v1`, BENCH_API_KEY: "sk-not-real", BENCH_MODEL: "fake" });
+    const { asked, result, line, written } = await measured(GOOD);
     expect(result.code, result.err).toBe(0);
     expect(asked).toHaveLength(5);
     expect(asked[0]!.tools.map((t) => t.function.name)).toContain("send_file");
@@ -112,10 +135,35 @@ describe("--measure", () => {
     expect(JSON.stringify(asked[3]!.messages)).toContain("加一列备注");
     expect(JSON.stringify(asked[3]!.messages)).toContain("（系统记录，你当时写了文件，随回复一起发出）");
     expect(JSON.stringify(asked[4]!.messages)).toContain("多了「备注」一列");
-    const [line] = readFileSync(json, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(line.sets[0].score).toMatchObject({ made: "xlsx", opens: true, cells: 6, right: 6, invented: 0, missingRows: 0, computed: 1, computedFound: 1, unasked: 0, order: true });
-    expect(line.summary).toMatchObject({ opens: "1/1", cells: 1, tokensIn: 5000, tokensOut: 250, rounds: 5, pass: { opens: true, cells: true, invented: true, unasked: true } });
+    expect(line.sets[0].score).toMatchObject({ made: "xlsx", opens: true, turns: 2, turnsMade: 2, cells: 6, right: 6, invented: 0, missingRows: 0, computed: 1, computedFound: 1, unasked: 0, order: true });
+    expect(line.summary).toMatchObject({ opens: "1/1", turns: "2/2", cells: 1, tokensIn: 5000, tokensOut: 250, rounds: 5, pass: { completed: true, followed: true, opens: true, cells: true, invented: true, unasked: true } });
     // Nothing the model wrote, and no key, is printed or kept.
-    expect(`${result.out}${readFileSync(json, "utf8")}`).not.toMatch(/做好了|sk-not-real|单价 12,000/);
+    expect(written).not.toMatch(/做好了|sk-not-real|单价 12,000/);
+  });
+
+  // The gates' own tests: each failure, injected, fails its own gate — and the run.
+  const failing = async (answers: Message[]) => {
+    const { result, line } = await measured(answers);
+    expect(result.code).toBe(1);
+    return Object.entries(line.summary.pass as Record<string, boolean>).filter(([, v]) => !v).map(([k]) => k);
+  };
+  it("a follow-up whose call failed (an HTTP error, a timeout) fails `completed` and `followed`", async () => {
+    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, { status: 500 }])).toEqual(["completed", "followed"]);
+  });
+  it("a follow-up answered in words only, its column never added, fails `followed` — the review's story: every other gate passes it", async () => {
+    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, { content: "加好了。" }])).toEqual(["followed"]);
+  });
+  it("a table never made fails `opens`, `followed` and `cells`", async () => {
+    expect(await failing([{ content: "做不了。" }, { content: "还是做不了。" }])).toEqual(["followed", "opens", "cells"]);
+  });
+  it("a cell the sources leave empty, filled in, fails `invented` alone", async () => {
+    const answers: Message[] = [readCall, tableCall("c2", false), { content: "好了。" }, { tool_calls: [{ ...tableCall("c3", true).tool_calls[0]!, function: { name: "send_file", arguments: JSON.stringify({ name: "报价.xlsx", from: "f2", sheets: [{ name: "报价", columns: [{ title: "供应商", type: "text" }, { title: "单价（元）", type: "money" }, { title: "运费（元）", type: "money" }, { title: "备注", type: "text" }], rows: [["A公司", 12000, 1500, "编的"], ["B公司", 12300, 0, null]] }] }) } }] }, { content: "好了。" }];
+    expect(await failing(answers)).toEqual(["invented"]);
+  });
+  it("an earlier cell changed in a follow-up nobody asked for fails `unasked` (and the cell it got wrong)", async () => {
+    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, tableCall("c3", true, [["A公司", 12000, 1500], ["B公司", 12900, 0]]), { content: "好了。" }])).toEqual(["cells", "unasked"]);
+  });
+  it("wrong numbers fail `cells` alone", async () => {
+    expect(await failing([readCall, tableCall("c2", false, [["A公司", 1, 1], ["B公司", 1, 1]]), { content: "好了。" }, tableCall("c3", true, [["A公司", 1, 1], ["B公司", 1, 1]]), { content: "好了。" }])).toEqual(["cells"]);
   });
 });

@@ -7956,54 +7956,58 @@ A `.csv` or `.tsv` opens in a spreadsheet: a cell that starts with what a spread
 line break, and the full-width `＝＋－＠`) gets a `'` in front, a plain number and a lone dash excepted (`attachments/making/delimited.ts`),
 and the tool's answer says how many (`cells`).
 
-**An Agent makes a table** (`tools/send-file.ts`; `attachments/making/`: `table.ts`, `xlsx.ts`, `run.ts`, `worker.ts`, `store.ts`;
-migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`; design
+**An Agent makes a table** (`tools/send-file.ts`; `attachments/making/`: `table.ts`, `decimal.ts`, `xlsx.ts`, `guard.ts`, `run.ts`,
+`worker.ts`, `store.ts`; migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`; design
 `docs/design/2026-12-16-office-files.md`). A reply whose model may make tables — a person's own model always, a site model where
 `SITE_MODEL_OFFICE` is `on` (`officeAllowed`) — is offered `send_file` with two more keys (`sendFileOfficeSpec`): a `.xlsx` is written
-as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` — and rows; `calc` with `[column titles]`,
-numbers and `+ - * / ( )`; `total` `sum`, `average`, `min`, `max` or `count`), never as content, and `from` names the earlier table it
-replaces. The model's input goes, as it came (the run's mark taken out of its strings), to a worker thread of its own (`run.ts`
-`makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth answered busy):
-EVERYTHING it wrote is read, checked, calculated, laid out and written there (`worker.ts`), never on the service's thread; the worker asks
-the service one question (`MakeQuestion`: the place's guard, the names of the files a table cites and what this reply read of them).
-Everything is checked before anything is stored (`checkTable`): the shape, each cell of its type (numbers as people write them:
-`12,300`, `¥12,300`, full-width digits; a value whose marks could be read two ways — `12,50`, `1.234,56` — is refused with its readings
-named, never read one way; at most 15 significant digits, and an id written as a JSON number too long to hold exactly is refused rather
-than stored rounded; dates; http(s) links; at most 32 767 characters a cell; nothing invisible before a cell's first character),
-formulas that point nowhere (an unknown title, a text column, a loop, division by zero), every calculated result finite and below 10^15
-(beyond it 15 digits no longer hold it: refused, never rounded), a total row the model typed itself (by its label in any text column; it
-must be the last row; equal to the rows above: quietly a real total — a percentage column never summed, given their average instead, said;
-else both numbers said), an empty table, and sheets given unique names (Excel's rules) before anything compares them. Each problem is one
-plain fact the model can fix in the same reply (at most ten, then how many more); nothing is stored and nothing charged beyond the
-reply's tokens. The numbers are ours: a calc or total cell is a real formula WITH the value we calculated beside it, so a phone's preview
-shows the right number; text is a shared string in a column formatted as Text, so no text ever becomes a formula. Outside the Agent's own
-conversation the place's guard (`guardHit`, the owner's and the Agent's vault notes) reads the whole table, every place as it is written
-and as it shows (`guardForms`: a number as `884212` and `884,212`, calculated ones and totals too); where it finds something, each place
-alone: a cell or total that holds it is left out of the file with what was calculated from it (`withhold`) and the answer says which
-(`left_out`); a title, a sheet's name, the file's name, or something no one place holds by itself keeps the whole file from being sent.
-A source cell's file numbers become the files' names; a number in a row citing a file read in this reply that is not in what it read is
-counted (`source_misses`), never refused, until the bench has measured that judgement. The workbook is written by our own code (no
-package: ECMA-376's parts in their schema's order, the 1900 date system, number formats by type, widths counting East Asian characters
-twice, the language's Office font) and read back with our own reader; one that reads differently is refused. Beside the file the
-structure as it was made — calc cells and totals in it, what the guard saw — and the first five rows of six columns are kept
-(`attachments.made`, `preview`): the wire's `files[].preview` (one more query, only when a reply carries a file it wrote, each file only as
-the message that carries it), `read_file` on the file (that structure, with `MADE_NOTE`, by pages from `from` like any file), and a later
-reply's record of the reply that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). A change
-is a new structure with `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed,
-counted by us per sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the
-model's to see. While the
+as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` —, a number column's `unit` and `decimals`,
+and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`; `total` `sum` on numbers and money, `avg` on a percentage),
+never as content, and `from` names the earlier table it replaces. The model's input goes, as it came, to a worker thread of its own
+(`run.ts` `makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth
+answered busy), with the run's mark and the place's vault notes: EVERYTHING is done there (`worker.ts`) — the mark taken out, the input
+read, checked, calculated, laid out, written, read back and guarded —, never on the service's thread, which answers one question
+(`MakeQuestion`: the names of the files a table cites and what this reply read of them). Nothing is guessed (`checkTable`): a number
+cell is a JSON number or plain digits (`1234.5`), and anything else there — a separator, a currency sign, `%`, a space, a full-width
+digit — is refused, naming the cell (the unit belongs to the column; a percent column holds the number of percent); a date is
+`YYYY-MM-DD`; at most 15 significant digits, and an id written as a JSON number too long to hold exactly is refused; http(s) links;
+at most 32 767 characters a cell. Every calculation is exact (`decimal.ts`: rationals of big integers, no binary floating point): a
+result of more than 15 significant digits is refused, never rounded; only a division can leave a result with no exact decimal, and it
+is rounded half to even to the column's `decimals` (2 when it states none) — such a result is never exactly halfway, so the formula,
+which then carries `ROUND`, gives the same in Excel. Totals only by declaration: we write the totals row; a row the model typed as one
+— a total word in its label (合计 总计 小计 合計 総計, `total`, `subtotal`, `sum` as words, 計 as the whole label; brackets and units
+aside), or, in a table with labels, an unlabelled row with a number that is the sum of two or more rows above — is refused. Formulas
+only from `calc` and `total`. Sheets are named by Excel's rules, unique after NFKC and case folding. Each problem is one plain fact the
+model can fix in the same reply (at most ten, then how many more); nothing is stored and nothing charged beyond the reply's tokens. A
+calc or total cell is a real formula WITH the exact value we calculated beside it, written as its decimal digits, so a phone's preview
+shows the right number; text is a shared string in a column formatted as Text, so no text ever becomes a formula. Outside the Agent's
+own conversation the place's guard (`guard.ts`) runs last, in the worker, over the file as written: every text and every attribute of
+every part, read back from its bytes — values, formula texts, sheet names, headers, links —, the file's name, then each row (as shown,
+as held, with its formulas) and each sheet joined, so that nothing split across cells passes (`vault/verbatim.ts` `guardFor`, the
+outgoing guard). Any hit and the whole file is not sent — never a file with holes — and the model is told only where (`fileNotHere`:
+a cell, a formula, a sheet's name, the file's name, several cells together), never what. A source cell's file numbers become the
+files' names (guarded with the rest); a number in a row citing a file read in this reply that is not in what it read is counted
+(`source_misses`), never refused. The workbook is written by our own code (no package: ECMA-376's parts in their schema's order, the
+1900 date system, number formats by type and decimals, a unit in its column's header, widths counting East Asian characters twice, the
+language's Office font) and read back with our own reader; one that reads differently is refused. Beside the file the structure as it
+was made — calc cells and totals in it — and the first five rows of six columns are kept (`attachments.made`, `preview`): the wire's
+`files[].preview` (one more query, only when a reply carries a file it wrote, each file only as the message that carries it),
+`read_file` on the file (that structure, with `MADE_NOTE`, by pages from `from` like any file), and a later reply's record of the reply
+that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). A change is a new structure with
+`from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
+sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,
-never a word of it: `office_checked` with `kind`, `outcome` `made` or `refused`, the checks that failed and the model's kind (site or
-provider).
+never a word of it: `office_checked` with `kind`, `outcome` `made` or `refused`, the checks that failed (`vault` with `where`) and the
+model's kind (site or provider).
 
 **An Agent makes a document** (Word and PDF: `attachments/making/document.ts`, `docx.ts`, `pdf.ts`; `tests/made-document.test.ts`,
 `tests/send-document.test.ts`; the same design). The same offer and switch as a table, and the same worker: the Markdown goes to it as
 it came, and it is read, checked, laid out, written and checked again there. A `.docx` or `.pdf` is written as Markdown in `content`, of
 which we read a small part ourselves (`parseMarkdown`: `#`–`###` headings, paragraphs with bold, italic and http(s) links,
 lists one level deep, pipe tables, a picture from the chat as `![说明](f3)` on its own line); anything else is shown as written. The
-worker's one question gives the service all of its words (outside the Agent's own conversation the place's guard reads them; a hit keeps
-the whole document from being sent) and its pictures' numbers: each must be one the reply can see now (`visibleFile`, as `read_file`
-asks) and a picture, shrunk to 1600 px and re-encoded as JPEG by the service (`reencodeImage`) and handed back. Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+worker's one question gives the service its pictures' numbers: each must be one the reply can see now (`visibleFile`, as `read_file`
+asks) and a picture, shrunk to 1600 px and re-encoded as JPEG by the service (`reencodeImage`) and handed back. The place's guard is the
+table's (`guard.ts`), last, in the worker: a Word file read back from its parts, a PDF by every string it draws (its text, captions,
+links and title), each, then the whole document joined; any hit and nothing is sent, the model told only where. Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
 no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
 is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
 embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).

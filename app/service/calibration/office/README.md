@@ -27,7 +27,9 @@ Every source is invented. Nothing a model writes is printed or kept: the runner 
 
 ## What else is counted
 
-- `opens`: the last table was made (it passed our checks in the making worker) and its bytes pass the tests' strict OOXML checker.
+- `turns` / `turnsMade`: every turn (the ask and each follow-up) is to make a table; how many did.
+- `opens`: the last table was made (it passed our checks in the making worker) and its bytes pass the tests' strict OOXML checker;
+  `allOpen`: every table the set made did.
 - `unasked`: across follow-ups, every row of a table made before that is gone from the next (by its first text cell), and every cell
   of it, in a column both tables have, that changed. The sets' follow-ups add a column, sort or reword; a follow-up that asks for a
   value to change would be counted here too, so a non-zero number is read against the set's `then`.
@@ -37,8 +39,18 @@ Every source is invented. Nothing a model writes is printed or kept: the runner 
   wrong; counted, never refused).
 - tokens in and out, rounds, seconds, and a call that failed (by its HTTP status or error class).
 
-## The bar (design §4)
+## The bar (design §4): six gates, each holding its own condition
 
-Every file opens (`opens` 100 %), at least 98 % of expected cells right, nothing invented, no unasked change — on the held-out half,
-run once with the wording fixed. Until it is met, the site's models do not make Office files (`SITE_MODEL_OFFICE` stays `off`); a
+| Gate | Holds when |
+|---|---|
+| `completed` | every set ran to its end: no call failed (an HTTP error, a timeout) |
+| `followed` | every turn of every set made a table: a follow-up answered in words only, or not answered, fails it |
+| `opens` | every set has a last table, and every table every set made opens |
+| `cells` | at least 98 % of the expected cells are right |
+| `invented` | no cell the sources leave empty is filled |
+| `unasked` | no earlier row lost and no earlier cell changed across follow-ups |
+
+`tests/calibrate-office.test.ts` breaks each gate on purpose — a failed follow-up, a follow-up in words only, no table at all, an
+invented cell, a changed cell, wrong numbers — and each must fail its own gate and the run. On the held-out half, run once with the
+wording fixed. Until it is met, the site's models do not make Office files (`SITE_MODEL_OFFICE` stays `off`); a
 person's own models always may.

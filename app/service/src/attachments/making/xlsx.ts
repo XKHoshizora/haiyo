@@ -1,5 +1,6 @@
 import { deflateRawSync, crc32 } from "node:zlib";
-import { cellText, columnLetters, dateSerial, formulaOf, languageOf, readLink, shownValue, tidy, type Checked, type ColumnType, type TotalKind } from "./table.ts";
+import { PLAIN_DECIMAL } from "./decimal.ts";
+import { cellText, columnLetters, isoOfSerial, languageOf, readLink, shownDecimals, shownValue, titleShown, wordsOf, type Checked, type Column, type ColumnType, type TotalKind } from "./table.ts";
 
 /**
  * The Excel writer (design 2026-12-16 §1, §5: our own, no package): a checked table (table.ts) laid out (`workbookOf`) and written as
@@ -13,23 +14,27 @@ import { cellText, columnLetters, dateSerial, formulaOf, languageOf, readLink, s
  *    in Excel keeps it text.
  *  - A formula only where we write one from `calc` or `total`, WITH the value we calculated beside it (`<v>`), so a phone's preview or
  *    our own reader shows the right number; the workbook asks to be calculated on open (`fullCalcOnLoad`).
- *  - Dates as serials of the 1900 system (with its 29 February 1900); numbers formatted by their column: money with separators and
- *    two decimals only when one is not whole, a percent with as many decimals as it needs (at most two), a date `yyyy-mm-dd`.
+ *  - Every number written as its exact decimal digits (table.ts calculated it exactly; never a float's digits). Dates as whole serials
+ *    of the 1900 system (with its 29 February 1900); numbers formatted by their column's decimals (what it states, else what its values
+ *    need): money with separators, a percent as `0.0%`, a date `yyyy-mm-dd`; a number column's unit in its header.
  *  - The header bold, frozen and filtered; column widths by the widest value, an East Asian wide character counting two; the source
  *    column grey; a link a real hyperlink (an http or https address only). Sheet names by Excel's rules: at most 31 characters, none
  *    of `\ / ? * [ ] :`, not starting or ending with `'`, not `History`, unique.
  *  - The font Office uses for the table's language: 等线 for Chinese, 游ゴシック for Japanese, Calibri otherwise.
  *
- * Runs in the making worker (worker.ts): erasable TypeScript only, no import beyond Node and table.ts.
+ * Runs in the making worker (worker.ts): erasable TypeScript only, no import beyond Node, decimal.ts and table.ts.
  */
 
-type Format = "general" | "text" | "int" | "dec2" | "pct0" | "pct1" | "pct2" | "date";
+/** A number format's code: `General`, `@` (text), or a code of ours (`#,##0.00`, `0.0%`, `yyyy-mm-dd`). */
+type Format = string;
 type Font = "plain" | "bold" | "grey" | "link";
-/** A cell as the writer writes it: text (`s`) or a number (`n`, with its formula `f`); its format and font. */
+/** A cell as the writer writes it: text (`s`) or a number (`v`: its exact decimal, with its formula `f`); its format and font. */
 export interface WCell {
   s?: string;
-  n?: number;
+  v?: string;
   f?: string;
+  /** A date's serial: shown as its day by our reader. */
+  date?: true;
   /** A link's address as it parses (`URL.href`). */
   link?: string;
   format: Format;
@@ -55,11 +60,11 @@ const FONTS = {
   en: { name: "Calibri", charset: 0, family: 2 },
 } as const;
 
-/** The words of a totals row's first cell, by the language and the kind of every total in the row (mixed: Excel's own word). */
+/** The words of a totals row's first cell, by the language and the kind of every total in the row (both: Excel's own word). */
 const TOTAL_WORDS: Record<"zh" | "ja" | "en", Record<TotalKind | "mixed", string>> = {
-  zh: { sum: "合计", average: "平均", min: "最小值", max: "最大值", count: "计数", mixed: "汇总" },
-  ja: { sum: "合計", average: "平均", min: "最小", max: "最大", count: "個数", mixed: "集計" },
-  en: { sum: "Total", average: "Average", min: "Min", max: "Max", count: "Count", mixed: "Total" },
+  zh: { sum: "合计", avg: "平均", mixed: "汇总" },
+  ja: { sum: "合計", avg: "平均", mixed: "集計" },
+  en: { sum: "Total", avg: "Average", mixed: "Total" },
 };
 
 /** Whether a code point is East Asian wide or full-width (two columns in a cell). */
@@ -92,115 +97,78 @@ export function displayWidth(text: string): number {
   return most;
 }
 
-/**
- * The format a column's numbers show in: by its type and whether every value of it is whole (or how many decimals a percent needs).
- * `values` as the file holds them (a percent as a fraction of one).
- */
-function formatOf(type: ColumnType, values: number[]): Format {
-  switch (type) {
+/** The format a column's numbers show in: by its type and the decimals it shows (table.ts `shownDecimals`). */
+function formatOf(col: Column, decimals: number): Format {
+  const places = decimals > 0 ? `.${"0".repeat(decimals)}` : "";
+  switch (col.type) {
     case "text":
     case "source":
     case "link":
-      return "text";
+      return "@";
     case "date":
-      return "date";
+      return "yyyy-mm-dd";
     case "money":
-      return values.every((v) => Number.isInteger(tidy(v))) ? "int" : "dec2";
-    case "percent": {
-      const decimals = Math.max(0, ...values.map((v) => decimalsOf(tidy(v * 100))));
-      return decimals === 0 ? "pct0" : decimals === 1 ? "pct1" : "pct2";
-    }
+      return `#,##0${places}`;
+    case "percent":
+      return `0${places}%`;
     default:
-      return "general";
+      return col.decimals === undefined ? "General" : `0${places}`;
   }
 }
-const decimalsOf = (n: number): number => {
-  const s = String(Number(n.toFixed(2)));
-  return s.includes(".") ? s.split(".")[1]!.length : 0;
-};
 
 /** The layout of a checked table: what each cell is, its format and font, the column widths, the totals row. */
 export function workbookOf(checked: Checked): Workbook {
-  const { table, calculated, totals, exprs } = checked;
-  const texts: string[] = [];
-  for (const s of table.sheets) {
-    texts.push(s.name, ...s.columns.map((c) => c.title));
-    for (const row of s.rows) for (const v of row) if (typeof v === "string") texts.push(v);
-  }
-  const language = languageOf(texts);
+  const { table, file, totals } = checked;
+  const language = languageOf(wordsOf(table));
   const sheets = table.sheets.map((sheet, s): WSheet => {
-    const values = calculated[s]!;
-    const formats = sheet.columns.map((col, c) => {
-      // As the file holds them: a typed percent (15) as its fraction (0.15); a calc's value and a total are already.
-      const held = col.type === "percent" && col.calc === undefined ? (v: number) => v / 100 : (v: number) => v;
-      const ns = sheet.rows.flatMap((row, r): number[] => {
-        const v = col.calc !== undefined ? values[r]![c] : row[c];
-        return typeof v === "number" ? [held(v)] : [];
-      });
-      const t = totals[s]![c];
-      return formatOf(col.type, col.total === "count" || t === undefined ? ns : [...ns, t]);
+    const decimals = sheet.columns.map((col, c) => {
+      const values = sheet.rows.flatMap((row) => (typeof row[c] === "number" ? [row[c] as number] : []));
+      const t = sheet.totals?.[col.title];
+      return shownDecimals(col, t === undefined ? values : [...values, t]);
     });
+    const formats = sheet.columns.map((col, c) => formatOf(col, decimals[c]!));
     const fontOf = (type: ColumnType): Font => (type === "source" ? "grey" : type === "link" ? "link" : "plain");
     const rows = sheet.rows.map((row, r) =>
       sheet.columns.map((col, c): WCell | null => {
         const format = formats[c]!;
-        if (col.calc !== undefined) {
-          const v = values[r]![c];
-          // A row a cell of whose calc is empty has nothing here: no formula that would show a number made of the others alone.
-          if (v === null || v === undefined) return null;
-          return { n: v, f: formulaOf(exprs[s]![c]!, r + 2), format, font: "plain" };
-        }
+        const n = file[s]![r]![c];
+        // A number, a date or a calc cell: as the file holds it — its exact decimal, and our formula.
+        if (n !== null && n !== undefined) return { v: n.v, ...(n.f === undefined ? {} : { f: n.f }), ...(col.type === "date" ? { date: true as const } : {}), format, font: "plain" };
         const v = row[c];
-        if (v === null || v === undefined) return null;
-        switch (col.type) {
-          case "number":
-          case "money":
-            return { n: v as number, format, font: "plain" };
-          case "percent":
-            return { n: tidy((v as number) / 100), format, font: "plain" };
-          case "date":
-            return { n: dateSerial(v as string), format, font: "plain" };
-          case "link": {
-            const link = readLink(v as string);
-            return { s: v as string, ...(link === null ? {} : { link }), format, font: "link" };
-          }
-          default:
-            return { s: v as string, format, font: fontOf(col.type), ...((v as string).includes("\n") ? { wrap: true } : {}) };
+        if (v === null || v === undefined || typeof v !== "string") return null;
+        if (col.type === "link") {
+          const link = readLink(v);
+          return { s: v, ...(link === null ? {} : { link }), format, font: "link" };
         }
+        return { s: v, format, font: fontOf(col.type), ...(v.includes("\n") ? { wrap: true } : {}) };
       }),
     );
-    // The totals row: under the rows; the first text column left of every total names their kind (one word for one kind, Excel's own
-    // word for several), when there is such a column.
+    // The totals row, ours: under the rows; the first text column left of every total names their kind (one word for one kind, Excel's
+    // own word for both), when there is such a column.
     const kinds = [...new Set(sheet.columns.flatMap((c) => (c.total === undefined ? [] : [c.total])))];
     let totalRow: WSheet["totals"] = null;
     if (kinds.length > 0) {
-      const last = sheet.rows.length + 1;
       totalRow = sheet.columns.map((col, c): WCell | null => {
         const t = totals[s]![c];
-        if (t === undefined || col.total === undefined) return null;
-        const range = `${columnLetters(c)}2:${columnLetters(c)}${last}`;
-        const fn = { sum: "SUM", average: "AVERAGE", min: "MIN", max: "MAX", count: "COUNTA" }[col.total];
-        const format: Format = col.total === "count" ? "general" : formats[c] === "text" ? "general" : formats[c]!;
-        return { n: t, f: `${fn}(${range})`, format, font: "bold" };
+        return t === undefined ? null : { v: t.v, f: t.f, format: formats[c]!, font: "bold" };
       });
       const firstTotal = sheet.columns.findIndex((c) => c.total !== undefined);
       const labelAt = sheet.columns.findIndex((c, i) => i < firstTotal && c.type === "text" && c.calc === undefined);
-      if (labelAt >= 0) totalRow[labelAt] = { s: TOTAL_WORDS[language][kinds.length === 1 ? kinds[0]! : "mixed"], format: "text", font: "bold" };
+      if (labelAt >= 0) totalRow[labelAt] = { s: TOTAL_WORDS[language][kinds.length === 1 ? kinds[0]! : "mixed"], format: "@", font: "bold" };
     }
     const widthOf = (c: number): number => {
       const col = sheet.columns[c]!;
-      let most = displayWidth(col.title) + 3; // the filter's button beside the title
-      // (The stored rows hold every calc cell's value as it shows, and the totals likewise.)
-      for (const row of sheet.rows) most = Math.max(most, displayWidth(shownValue(col.type, row[c] ?? null)) + 2);
+      let most = displayWidth(titleShown(col, language)) + 3; // the filter's button beside the title
+      for (const row of sheet.rows) most = Math.max(most, displayWidth(shownValue(col, row[c] ?? null, decimals[c]!)) + 2);
       const t = sheet.totals?.[col.title];
-      if (t !== undefined) most = Math.max(most, displayWidth(shownValue(col.type, t)) + 3);
+      if (t !== undefined) most = Math.max(most, displayWidth(shownValue(col, t, decimals[c]!)) + 3);
       return Math.min(60, Math.max(6, most));
     };
     return {
       // (Excel's rules and unique: table.ts `sheetName` named it so when it was checked.)
       name: sheet.name,
       columns: sheet.columns.map((col, c) => ({ width: widthOf(c), format: formats[c]!, font: fontOf(col.type) })),
-      header: sheet.columns.map((c) => c.title),
+      header: sheet.columns.map((c) => titleShown(c, language)),
       rows,
       totals: totalRow,
     };
@@ -222,18 +190,25 @@ const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-/** The number formats: built-in where Excel has one, ours from 164. */
-const NUMBER_FORMATS: Record<Format, number> = { general: 0, text: 49, int: 3, dec2: 4, pct0: 9, pct2: 10, pct1: 165, date: 164 };
-const CUSTOM_FORMATS: Array<[number, string]> = [
-  [164, "yyyy-mm-dd"],
-  [165, "0.0%"],
-];
+/** The number formats Excel has built in, by their code; any other is ours, numbered from 164 in the order met. */
+const BUILT_IN_FORMATS: Record<string, number> = { General: 0, "0": 1, "0.00": 2, "#,##0": 3, "#,##0.00": 4, "0%": 9, "0.00%": 10, "@": 49 };
 const FONT_IDS: Record<Font, number> = { plain: 0, bold: 1, grey: 2, link: 3 };
 
 /** The styles in use (`cellXfs`): index 0 the default, then each format, font and wrap met, in the order met. */
 class Styles {
-  private readonly ids = new Map<string, number>([["general|plain|", 0]]);
-  private readonly list: Array<{ format: Format; font: Font; wrap: boolean }> = [{ format: "general", font: "plain", wrap: false }];
+  private readonly ids = new Map<string, number>([["General|plain|", 0]]);
+  private readonly list: Array<{ format: Format; font: Font; wrap: boolean }> = [{ format: "General", font: "plain", wrap: false }];
+  private readonly custom = new Map<string, number>();
+  private formatId(code: Format): number {
+    const builtIn = BUILT_IN_FORMATS[code];
+    if (builtIn !== undefined) return builtIn;
+    let id = this.custom.get(code);
+    if (id === undefined) {
+      id = 164 + this.custom.size;
+      this.custom.set(code, id);
+    }
+    return id;
+  }
   of(format: Format, font: Font, wrap = false): number {
     const k = `${format}|${font}|${wrap ? "w" : ""}`;
     let id = this.ids.get(k);
@@ -253,13 +228,13 @@ class Styles {
       `<font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="${escapeAttr(font.name)}"/><family val="${font.family}"/>${font.charset === 0 ? "" : `<charset val="${font.charset}"/>`}</font>`,
     ];
     const xfs = this.list.map(({ format, font: f, wrap }) => {
-      const numFmtId = NUMBER_FORMATS[format];
+      const numFmtId = this.formatId(format);
       const attrs = `numFmtId="${numFmtId}" fontId="${FONT_IDS[f]}" fillId="0" borderId="0" xfId="0"${numFmtId === 0 ? "" : ' applyNumberFormat="1"'}${f === "plain" ? "" : ' applyFont="1"'}`;
       return wrap ? `<xf ${attrs} applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>` : `<xf ${attrs}/>`;
     });
     return (
       `${XML_HEAD}<styleSheet xmlns="${MAIN}">` +
-      `<numFmts count="${CUSTOM_FORMATS.length}">${CUSTOM_FORMATS.map(([id, code]) => `<numFmt numFmtId="${id}" formatCode="${escapeAttr(code)}"/>`).join("")}</numFmts>` +
+      (this.custom.size > 0 ? `<numFmts count="${this.custom.size}">${[...this.custom].map(([code, id]) => `<numFmt numFmtId="${id}" formatCode="${escapeAttr(code)}"/>`).join("")}</numFmts>` : "") +
       `<fonts count="${fonts.length}">${fonts.join("")}</fonts>` +
       '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
       '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
@@ -296,10 +271,10 @@ class Strings {
   }
 }
 
-/** A number as a cell's `<v>` holds it: 15 significant digits, the exponent Excel reads. Never anything but a finite number. */
-const numberText = (n: number): string => {
-  if (!Number.isFinite(n)) throw new Error("a number that is not finite");
-  return String(tidy(n)).replace("e+", "E+").replace("e-", "E-");
+/** A number as a cell's `<v>` holds it: its exact decimal in plain digits, nothing else (decimal.ts `decimalText`). */
+const numberText = (v: string): string => {
+  if (!PLAIN_DECIMAL.test(v)) throw new Error("a number that is not a plain decimal");
+  return v;
 };
 
 function sheetXml(sheet: WSheet, index: number, styles: Styles, strings: Strings): { xml: string; links: string[] } {
@@ -320,10 +295,10 @@ function sheetXml(sheet: WSheet, index: number, styles: Styles, strings: Strings
       return `<c r="${ref}" s="${s}" t="s"><v>${strings.of(c.s)}</v></c>`;
     }
     const formula = c.f === undefined ? "" : `<f>${escapeText(c.f)}</f>`;
-    return `<c r="${ref}" s="${s}">${formula}<v>${numberText(c.n!)}</v></c>`;
+    return `<c r="${ref}" s="${s}">${formula}<v>${numberText(c.v!)}</v></c>`;
   };
   const rowXml = (cells: Array<WCell | null>, r: number): string => `<row r="${r}">${cells.map((c, i) => cell(c, `${columnLetters(i)}${r}`)).join("")}</row>`;
-  const header = sheet.header.map((title): WCell => ({ s: title, format: "text", font: "bold" }));
+  const header = sheet.header.map((title): WCell => ({ s: title, format: "@", font: "bold" }));
   const rows = [rowXml(header, 1), ...sheet.rows.map((row, i) => rowXml(row, i + 2)), ...(sheet.totals === null ? [] : [rowXml(sheet.totals, dataEnd + 1)])];
   const cols = sheet.columns.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width}" style="${styles.of(c.format, c.font)}" customWidth="1"/>`);
   const view =
@@ -466,20 +441,14 @@ export function expectedText(book: Workbook): string {
   const shown = (c: WCell | null): string => {
     if (c === null) return "";
     if (c.s !== undefined) return oneLine(xmlSafe(escapeUnderscores(c.s)));
-    // A day as our reader reads it (attachments/reading/xlsx.ts `isoDate`): a whole serial its date, a fraction its date and time.
-    if (c.format === "date") {
-      // (The serial as the cell holds it: 15 digits.)
-      const serial = Number(numberText(c.n!));
-      const days = serial < 61 ? serial + 1 : serial;
-      const at = new Date(Date.UTC(1899, 11, 30) + Math.round((days * 86_400_000) / 1000) * 1000).toISOString();
-      return Number.isInteger(serial) ? at.slice(0, 10) : `${at.slice(0, 10)}T${at.slice(11, 19)}`;
-    }
-    return numberText(c.n!);
+    // A day as our reader reads it (attachments/reading/xlsx.ts `isoDate`): a whole serial as its date (a date is always whole here).
+    if (c.date) return isoOfSerial(Number(c.v!));
+    return numberText(c.v!);
   };
   let out = "";
   for (const sheet of book.sheets) {
     out += `## ${oneLine(sheet.name)}\n`;
-    const header = sheet.header.map((title): WCell => ({ s: title, format: "text", font: "bold" }));
+    const header = sheet.header.map((title): WCell => ({ s: title, format: "@", font: "bold" }));
     const all = [header, ...sheet.rows, ...(sheet.totals === null ? [] : [sheet.totals])];
     for (const [i, row] of all.entries()) {
       const cells = row.map(shown);

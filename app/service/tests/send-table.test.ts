@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { READ_FILE, MADE_NOTE } from "../src/agents/tools/file.ts";
-import { FILE_NOT_HERE } from "../src/agents/tools/send-file.ts";
+import { fileNotHere } from "../src/agents/tools/send-file.ts";
 import {
   delimitedProtected,
   FILE_ATTACHED,
@@ -90,11 +90,11 @@ const QUOTES = {
         { title: "供应商", type: "text" },
         { title: "单价（元）", type: "money" },
         { title: "运费（元）", type: "money" },
-        { title: "含运费（元）", type: "money", calc: "[单价（元）]+[运费（元）]", total: "min" },
+        { title: "含运费（元）", type: "money", calc: "[单价（元）]+[运费（元）]", total: "sum" },
       ],
       rows: [
         ["A公司", 12000, 1500, null],
-        ["B公司", "12,300", 0, null],
+        ["B公司", "12300", 0, null],
         ["C公司", 12500, 800, null],
       ],
     },
@@ -144,7 +144,7 @@ describe("a reply that makes a table", () => {
       file: expect.stringMatching(/f\d+/),
       name: "三家报价对比.xlsx",
       table: "「报价」3 行 · 4 列",
-      totals: [{ column: "含运费（元）", total: "min", value: 12300 }],
+      totals: [{ column: "含运费（元）", total: "sum", value: 39100 }],
       note: TABLE_ATTACHED,
     });
 
@@ -155,7 +155,7 @@ describe("a reply that makes a table", () => {
     expect(strings).toContain("B公司");
     // Stored as the file shows it: the calc cells and the totals we calculated in it.
     expect(file!.made.sheets[0].rows).toEqual([["A公司", 12000, 1500, 13500], ["B公司", 12300, 0, 12300], ["C公司", 12500, 800, 13300]]);
-    expect(file!.made.sheets[0].totals).toEqual({ "含运费（元）": 12300 });
+    expect(file!.made.sheets[0].totals).toEqual({ "含运费（元）": 39100 });
     expect(file!.preview).toEqual({
       columns: ["供应商", "单价（元）", "运费（元）", "含运费（元）"],
       rows: [["A公司", "12,000", "1,500", "13,500"], ["B公司", "12,300", "0", "12,300"], ["C公司", "12,500", "800", "13,300"]],
@@ -188,7 +188,7 @@ describe("a reply that makes a table", () => {
     gateway.callTools([make(wrong)]).callTools([make(QUOTES)]).reply("好了。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const [refused] = resultsOf(gateway.calls[1]!);
-    expect(refused).toEqual({ error: TABLE_NOT_MADE, problems: ["「单价（元）」第 1 行是「约一万二」，不是数字。说明放进文字列，数字列只写数。"] });
+    expect(refused).toEqual({ error: TABLE_NOT_MADE, problems: ["「单价（元）」第 1 行是「约一万二」：数字列的格子只写数，比如 1234.5；千分位、货币、单位和 % 都不写进格子，单位写在这一列的 unit 上。"] });
     const [made] = resultsOf(gateway.calls[2]!);
     expect(made!.note).toBe(TABLE_ATTACHED);
     expect((await filesOf(w.agent.id, w.conv)).map((f) => f.name)).toEqual(["三家报价对比.xlsx"]);
@@ -225,7 +225,7 @@ describe("a reply that makes a table", () => {
     await app.agentWorker.runOnce();
     const asked = gateway.calls.at(-3)!;
     const record = textsOf(asked).flatMap((t) => t.split("\n")).find((l) => l.startsWith("（系统记录，你当时写了文件，随回复一起发出）"))!;
-    expect(JSON.parse(record.slice(record.indexOf("{")))).toMatchObject({ file: "〔f1〕", name: "三家报价对比.xlsx", sheets: [{ name: "报价", rows: [["A公司", 12000, 1500, 13500], ["B公司", 12300, 0, 12300], ["C公司", 12500, 800, 13300]], totals: { "含运费（元）": 12300 } }] });
+    expect(JSON.parse(record.slice(record.indexOf("{")))).toMatchObject({ file: "〔f1〕", name: "三家报价对比.xlsx", sheets: [{ name: "报价", rows: [["A公司", 12000, 1500, 13500], ["B公司", 12300, 0, 12300], ["C公司", 12500, 800, 13300]], totals: { "含运费（元）": 39100 } }] });
 
     const [read] = resultsOf(gateway.calls.at(-2)!);
     expect(read!.note).toBe(MADE_NOTE);
@@ -261,26 +261,32 @@ describe("the review's cases, end to end", () => {
     return { owner, member, agent, conv: g };
   }
 
-  it("(1) in a group: a number that is a vault note's, and what was calculated from it, are left out of the file, its structure, its preview and the record — said plainly; a title holding one keeps the file from being sent", async () => {
+  it("(1) in a group: a vault note's number anywhere a person would see it — a cell, a calc's constant, split over two cells, a cited file's name — keeps the whole file from being sent; the model is told where, never what", async () => {
     const w = await grouped("st_vault", "stvault");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [w.owner.id, "门禁密码是 884212"]);
+    await upload(w.owner, w.conv, "门禁 884212.txt", "随便写点什么");
     await say(w.member, w.conv, "@stvault 把号码做成表");
-    const table = {
-      name: "号码.xlsx",
-      sheets: [{ columns: [{ title: "名", type: "text" }, { title: "号", type: "number" }, { title: "两倍", type: "number", calc: "[号]*2", total: "sum" }], rows: [["门", 884212], ["窗", 5]] }],
-    };
-    gateway.callTools([make(table)]).callTools([make({ ...table, name: "另一个.xlsx", sheets: [{ ...table.sheets[0]!, columns: [{ title: "名", type: "text" }, { title: "884212", type: "number" }], rows: [["窗", 5]] }] })]).reply("好了。");
+    const one = (name: string, columns: unknown[], rows: unknown[][]) => make({ name, sheets: [{ columns, rows }] });
+    gateway
+      .callTools([one("号码.xlsx", [{ title: "名", type: "text" }, { title: "号", type: "number" }, { title: "两倍", type: "number", calc: "[号]*2", total: "sum" }], [["门", 884212], ["窗", 5]])])
+      .callTools([one("算式.xlsx", [{ title: "n", type: "number" }, { title: "q", type: "number", calc: "884212/[n]" }], [[2]])])
+      .callTools([one("拆开.xlsx", [{ title: "a", type: "text" }, { title: "b", type: "text" }], [["884", "212"]])])
+      .callTools([one("出处.xlsx", [{ title: "a", type: "text" }, { title: "出处", type: "source" }], [["x", "f1"]])])
+      .callTools([one("干净.xlsx", [{ title: "a", type: "text" }], [["窗"]])])
+      .reply("好了。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    const [made] = resultsOf(gateway.calls[1]!);
-    expect(made).toMatchObject({ name: "号码.xlsx", left_out: "这些格子的内容这里不能发，文件里空着：「号」第 1 行、「两倍」的 total。回复里也不要说出它们原来的内容。", note: TABLE_ATTACHED });
-    expect(resultsOf(gateway.calls[2]!)).toEqual([{ error: FILE_NOT_HERE }]);
-    const [file, ...more] = await filesOf(w.agent.id, w.conv);
-    expect(more).toEqual([]);
-    expect(file!.made.sheets[0].rows).toEqual([["门", null, null], ["窗", 5, 10]]);
-    const everything = JSON.stringify([file!.made, file!.preview, made, await lastWire(w.member, w.conv)]) + (await bytesOf(file!.blob_key)).toString("latin1");
-    expect(everything).not.toMatch(/884212|884,212|1768424|1,768,424|1768434/);
-    const { strings } = checkWorkbook(await bytesOf(file!.blob_key));
-    expect(strings.join("")).not.toContain("884212");
+    expect([1, 2, 3, 4].map((k) => resultsOf(gateway.calls[k]!))).toEqual([
+      [{ error: fileNotHere("cell") }],
+      [{ error: fileNotHere("formula") }],
+      [{ error: fileNotHere("together") }],
+      [{ error: fileNotHere("cell") }],
+    ]);
+    expect(resultsOf(gateway.calls[5]!)[0]).toMatchObject({ name: "干净.xlsx", note: TABLE_ATTACHED });
+    expect((await filesOf(w.agent.id, w.conv)).map((f) => f.name)).toEqual(["干净.xlsx"]);
+    // Counted by where it was, never a word of it.
+    const logged = lines.join("\n");
+    expect(logged).toMatch(/"metric":"office_checked","kind":"xlsx","outcome":"refused".*"checks":\["vault"\],"where":"formula"/);
+    expect(logged).not.toMatch(/884212|门禁/);
   });
 
   it("(7) a table read by pages: each page goes on from where the last one ended, never repeating it, to the end", async () => {
