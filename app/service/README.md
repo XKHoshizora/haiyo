@@ -5795,8 +5795,8 @@ then the stronger qualifying score, ties in candidate order, then earlier places
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
 call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
 person and the Agent or its owner (`refusedInGroup`) the person's line reaches it in no way at all. Either way that Agent is left out of the
-line, as an ordinary group's stays silent, and nobody is told. A called turn is held to the same at admission, before each guard call and
-at the post (`groupSpeaks`).
+line, as an ordinary group's stays silent, and nobody is told. Every turn a person's line caused (called, addressed or adding) is held to
+a block or a bar as it stands at admission, before each guard call and at the post, and a call to 「群里谁能叫」 too (`groupSpeaks`).
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`).
@@ -5838,7 +5838,9 @@ Candidates have 主动参与群聊 on, can speak here and have an owner whose fr
 longest silent, at most six, never whoever spoke last. One choice over them and `nobody` sees their public cards, the last lines
 and how long it has been quiet. Nobody's line asks it, so it is an optional question (`reserveGroupStart`): counted in the site's day
 (`judge_usage`) and on no owner, and not asked once half of `JUDGE.dailyLimit` is used, as every optional question. Asking or observing
-never takes what an owner's Agents need to answer. The lease lasts at least as long as the call may. The Agents' shares of the answer
+never takes what an owner's Agents need to answer. At the client it takes one of the judgement's places in flight only while half of
+them are free, and never waits for one (`ask`'s `optional`): the last places stay for a person's line. The lease lasts at least as long
+as the call may. The Agents' shares of the answer
 TOGETHER are held against `FRIENDS.groupStartAt`, and the highest one is written as the group's one waiting place (`why: "start"`,
 `writer: "notice"`, with that share as `p`), only if nothing moved since the lease. The keeper makes the run with every check of its own.
 A saved opener is held to the setting of the moment: it is let in, checked before each guard call and posted only while `groupStart` is
