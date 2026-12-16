@@ -733,6 +733,28 @@ describe("a recording the Agent was given with a posted answer", () => {
     expect(row.attachment_coverage[0].items[0].state).toBe("shown");
   });
 
+  it("in a group, the mention 重新生成 asks again brings back the recording sent beside it as its label, never its bytes", async () => {
+    const [owner, mia, ned] = [await signUp(app, "hrown"), await signUp(app, "hrmia"), await signUp(app, "hrned")];
+    const g = await group(app, owner, "录音群", [mia, ned]);
+    const agent = await mustCreateAgent(app, owner, { handle: "hr_bot", model: { source: "site", id: "listens" }, persona: "简短。", memory: false });
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await send(mia, g, { attachmentId: await upload(mia, g, "a.wav", wave(1)) });
+    const mention = await send(owner, g, { text: "@hr_bot 照这段画一张" });
+    gateway.reply("这张图创作失败。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(clips(gateway.calls.at(-1)!).length).toBe(1);
+    // As runs.ts `redrawRun` queues it in a group: the owner's mention alone, its answer after it left out of the turn.
+    await db.tx(async (t) => {
+      await lockConversation(t, g);
+      await queueRun(t, { id: agent.id, ownerId: owner.id }, g, mention, "human", { id: owner.id, lane: "own" }, [owner.id], [mention]);
+    });
+    gateway.reply("画好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const again = gateway.calls.at(-1)!;
+    expect(clips(again).length).toBe(0);
+    expect(texts(again).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+  });
+
   it("a later round that has to drop the clip leaves the record that it was heard", async () => {
     const { owner, conv } = await owned("hqround", "listens");
     await send(owner, conv, { attachmentId: await upload(owner, conv, "a.wav", wave(1)) });

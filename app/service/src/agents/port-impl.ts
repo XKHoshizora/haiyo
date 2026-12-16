@@ -454,6 +454,19 @@ const sameBasis = (a: PlanBasis, b: PlanBasis): boolean => a.calls === b.calls &
 /** The level a run of `agent` in `lane` is made at (`forOthers`: its level for others or for replies nobody asked for). */
 const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["reasoning"] => (forOthers ? othersWanted(agent, lane) : agent.reasoning);
 
+/**
+ * The calls of a reply on its owner's own key that the vendor began with a recording in them (`RunFlags.clipCallsSent`), not counted
+ * yet, at what one such call costs at the vendor's list price (`clipMicro`): added to what the run is counted at toward its owner's
+ * number for others (`agent_runs.external_cost_micro`, metering/others.ts `chainCountSql`), for a reply somebody else caused only (a run
+ * whose lane is `own` is not counted there at all). No statement for a run that carried none.
+ */
+async function countClips(t: Tx, runId: string, flags: Pick<RunFlags, "clipMicro" | "clipCallsSent" | "clipCallsCounted"> | undefined): Promise<void> {
+  const owed = (flags?.clipCallsSent ?? 0) - (flags?.clipCallsCounted ?? 0);
+  if (!flags?.clipMicro || owed <= 0) return;
+  flags.clipCallsCounted = flags.clipCallsSent;
+  await t.query("update agent_runs set external_cost_micro = coalesce(external_cost_micro, 0) + $2 where id = $1 and lane <> 'own'", [runId, (flags.clipMicro * BigInt(owed)).toString()]);
+}
+
 /** The lane alone includes the owner's calls in groups. The conversation alone includes errand
  * reports. The private activity tools, and a recording in the owner's own chat, require the actual owner asking here. */
 export function ownerTurn(
@@ -812,8 +825,14 @@ interface RunFlags {
   clips?: readonly string[];
   /** A call carrying them has completed: a later round that drops them takes nothing back from what was heard. */
   clipsDelivered?: true;
-  /** On its owner's own key, for a reply somebody else caused: what each call sending them costs at the vendor's list price. */
+  /**
+   * On its owner's own key: what each call sending them costs at the vendor's list price, by the plan that sends them (a reply
+   * that returned to Chat is priced at Chat's). Counted for a reply somebody else caused, by `countClips`.
+   */
   clipMicro?: bigint;
+  /** Calls carrying the clips that the vendor began (`ModelCall.onAudioSent`), and how many of them are counted already. */
+  clipCallsSent?: number;
+  clipCallsCounted?: number;
   /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
   shownChars?: ReadonlyMap<string, number>;
   /**
@@ -3259,10 +3278,7 @@ export class DbAgentPort implements AgentPort {
       // an earlier attempt's). (`withheld_notes`, ring 1b's old design, is never written: it stays null.)
       // (An own-conversation reply's new notes, T0.2, go into the admission's one update below: no statement more for it.)
       if (first.social?.own !== true) await writeShownNotes(t, run.id, first.social);
-      // A clip somebody else sent, on the owner's own key: its first call counted at the vendor's price (`clipMicro`; later ones in `extend`).
-      if (clipMicro > 0n && state.lane !== "own" && !ownerGroup) {
-        await t.query("update agent_runs set external_cost_micro = coalesce(external_cost_micro, 0) + $2 where id = $1", [run.id, clipMicro.toString()]);
-      }
+
       // Milestone 2, R2 (D6): a lifted step's basis — the record of the guard state its input was read with — on the run, with its admission.
       // (The integrated fix round, D: a person thread's run with what its input was written on, read where the input was loaded.)
       if (first.step !== undefined) {
@@ -3365,6 +3381,12 @@ export class DbAgentPort implements AgentPort {
     else delete flags.clips;
     if (clipMicro > 0n) flags.clipMicro = clipMicro;
     else delete flags.clipMicro;
+    // Only a request the vendor began carried them as far as its bill: a local size refusal, a refused interface or a refusal of the
+    // audio costs nothing. Counted between rounds (`extend`) and at the end (`recordIn`), by `countClips`.
+    if (sounds.length) result.prepared.call.onAudioSent = () => {
+      flags.clipsDelivered = true;
+      flags.clipCallsSent = (flags.clipCallsSent ?? 0) + 1;
+    };
     // One given with an earlier answer is only its label here: nothing of this request is said about it.
     const clips = new Set(loaded.entries.flatMap((e) => filesOf(e).filter((a) => a.audio && a.audioHistory !== "sent").map((a) => a.id)));
     const audio = (): RunDiagnostics["audio"] => {
@@ -5222,10 +5244,8 @@ export class DbAgentPort implements AgentPort {
         };
         // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
-          // ...and, for a reply somebody else caused, the clips the next call sends again (`clipMicro`), counted before it is decided.
-          if (forOthers && !share && flags?.clipMicro) {
-            await t.query("update agent_runs set external_cost_micro = coalesce(external_cost_micro, 0) + $2 where id = $1", [run.id, flags!.clipMicro!.toString()]);
-          }
+          // ...and, for a reply somebody else caused, the clips its calls so far carried to the vendor, counted before it is decided.
+          if (forOthers && !share) await countClips(t, run.id, flags);
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
           if (share) return (await leaves(searchedCharge)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
@@ -6356,6 +6376,8 @@ export class DbAgentPort implements AgentPort {
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
       // discarded, its file retired once this has committed). One statement, only while the ledger is read.
       const retire = this.ledger ? await closeOfRun(t, run.id) : [];
+      // On its owner's own key, what its calls carried of a clip somebody else sent and has not been counted yet (`countClips`).
+      if (!external) await countClips(t, run.id, this.flags.get(run.id));
       const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,

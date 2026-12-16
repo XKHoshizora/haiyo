@@ -1435,7 +1435,9 @@ export async function loadContext(
   // A recording goes to an Agent's model once. Whatever brings it back into a turn (a quote from far above, 重新生成, a retry), the
   // Agent was given it with a posted answer: then it is its label. Asked only when the turn holds a recording not placed yet.
   if (earlierFiles) {
-    const fresh = could.attachments(false).flatMap(([, a]) => (a.audio && a.audioHistory === undefined && isUuid(a.id) ? [a.id] : []));
+    // Every recording the turn could send, whatever its record says: a mention 重新生成 asks again brings back the recording sent
+    // beside it, which no record of a call names.
+    const fresh = could.attachments(false).flatMap(([, a]) => (a.audio && a.audioHistory !== "sent" && isUuid(a.id) ? [a.id] : []));
     const given = fresh.length === 0 ? [] : (await q.query<{ id: string }>(
       "select attachment_id::text as id from agent_heard where agent_id = $1 and attachment_id = any($2::uuid[])",
       [run.agentId, fresh],

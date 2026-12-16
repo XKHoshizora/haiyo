@@ -223,6 +223,36 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(await othersUseToday(db, app.deps.config, s.owner.id, new Date())).toBe(9_600_000n);
   });
 
+  it.each([
+    ["refused everywhere: only requests the vendor began are counted, so nothing more than the nominal", "both", 6_000_000n],
+    ["Responses refuses the field and Chat hears it: counted at Chat's price", "responses", 38_400_000n],
+  ] as const)("a clip someone else sent on the owner's key, %s", async (_what, refuses, counted) => {
+    const s = await relay(`aif_cnt_${refuses}`);
+    const [mia, ned] = [await signUp(app, `aif_cnt_${refuses}_mia`), await signUp(app, `aif_cnt_${refuses}_ned`)];
+    const g = await group(app, s.owner, "录音群", [mia, ned]);
+    expect((await api(app, s.owner, "POST", `/api/conversations/${g}/members`, { principalId: s.agent.id })).status).toBe(201);
+    const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [s.agent.id])).rows[0]!.handle;
+    stub.answer((req, res) => {
+      const carries = req.raw.includes("input_audio");
+      if (refuses === "both" && carries) return res.writeHead(400).end(JSON.stringify({ error: { message: "Audio input is not supported" } }));
+      if (refuses === "responses" && protocolOfPath(req.path) === "openai_responses") {
+        return res.writeHead(400).end(JSON.stringify({ error: { code: "unknown_parameter", param: "input[1].content[0].audio_url" } }));
+      }
+      answerCanned(req, res);
+    });
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "clip.wav", type: "audio/wav", data: wave(60) }]),
+    });
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, text: `@${handle} 听听`, clientTxn: `clip${++txn}` })).status).toBe(201);
+    const worker = instance();
+    expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
+    expect(paths()[0]).toBe("/v1/responses");
+    expect(await othersUseToday(db, app.deps.config, s.owner.id, new Date())).toBe(counted);
+  });
+
   it("the first recording on a provider with Responses earns proof there without a test call", async () => {
     const s = await relay("aif_first");
     expect((await s.saved()).replied).toBeUndefined();
