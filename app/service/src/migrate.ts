@@ -154,14 +154,14 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "149_agent_heard":
+    "149's Down drops the table agent_heard: which recordings each Agent was already given with a posted answer. Afterwards a recording brought back by a quote, 重新生成 or a retry can be sent to the model, and paid for, again. It also clears agent_runs.external_cost_micro on runs of a provider's model (what their recordings were counted at toward their owners' numbers for others today) and allows it again only on external runs. It must be undone before 148.",
   "148_cached_input_price":
     "148's Down drops agent_runs.cached_input_micro_per_token and usage_records.cache_read_tokens and cache_write_tokens. A reply still running settles what it read from a prompt cache at the input price; the records forget what was read and written, their charges stay. It must be undone before 147.",
   "147_run_tool_prices":
     "147's Down drops agent_runs.search_price_micro, picture_price_micro and free_daily_micro: the prices of a search and a picture a reply was admitted at, and the free allowance of its day. A reply still running is charged for a later search or picture at the price in effect then and settles on the allowance of the day it settles (the back office's 每日额度 may have changed either). Nothing else changes. It must be undone before 146.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
-  "147_agent_heard":
-    "147's Down drops the table agent_heard: which recordings each Agent was already given with a posted answer. Afterwards a recording brought back by a quote, 重新生成 or a retry can be sent to the model, and paid for, again. It also clears agent_runs.external_cost_micro on runs of a provider's model (what their recordings were counted at toward their owners' numbers for others today) and allows it again only on external runs. It must be undone before 146.",
   "145_site_effort_refusals":
     "145's Down drops site_effort_refusals: which thinking levels a site model's address refused. The next refusal is learned again on that reply; nothing said or charged changes. It must be undone before 144.",
   "144_activity_questions":
