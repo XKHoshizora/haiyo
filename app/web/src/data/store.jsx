@@ -240,6 +240,12 @@ export function createDataLayer({
   };
 }
 
+/** A local calendar day of `ms`, as a key: what the view's 今天 and 昨天 change with. */
+const localDay = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
 /**
  * `useStore()` → `{state, dispatch, actions, start, stop, onSignedOut}`. `state` is the view model merged
  * with the UI state; `dispatch` takes the UI actions (nav, toast). With `initialState` the store shows that
@@ -264,6 +270,18 @@ export function StoreProvider({ children, initialState, dataLayer }) {
     const handle = window.setTimeout(wake, Math.min(Math.max(0, next - Date.now()) + 1, 2_147_483_647));
     return () => window.clearTimeout(handle);
   }, [next, woken]);
+  // The day the view's times are said in (今天 HH:MM, 昨天, a weekday: viewmodel.js `formatTimeLine`, `formatMessageAt`): read again at
+  // every render — a tab shown or focused again renders (`wake`), so it is right at once — and at the next midnight (one timer, armed
+  // again for each new day). A page left open overnight never says yesterday's times as today's.
+  const day = localDay(layer.now());
+  useEffect(() => {
+    if (initialState) return undefined;
+    const now = layer.now();
+    const d = new Date(now);
+    const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    const handle = window.setTimeout(wake, Math.min(Math.max(0, midnight - now) + 1, 2_147_483_647));
+    return () => window.clearTimeout(handle);
+  }, [day, layer, initialState]);
   useEffect(() => {
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("focus", wake);
@@ -274,7 +292,7 @@ export function StoreProvider({ children, initialState, dataLayer }) {
   }, []);
   const view = useMemo(
     () => (initialState ? null : toView(snapshot.model, { now: layer.now(), offersAt: Date.now() })),
-    [initialState, snapshot.model, layer, come],
+    [initialState, snapshot.model, layer, come, day],
   );
   const state = useMemo(
     () =>

@@ -819,3 +819,29 @@ describe("a chat between two, as WeChat (version B, the owner's choice 2026-12-1
     expect(li("m11").previousElementSibling).toBe(li("前一句"));
   });
 });
+
+describe("the day a chat's times are said in", () => {
+  it("moves on at midnight, and when the page is shown again after one went by: yesterday's 23:45 is 昨天 23:45, never a stale today", async () => {
+    let clock = new Date(2026, 10, 16, 23, 50).getTime();
+    const sync = () =>
+      syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), group(G1, { lastSeq: 40, readSeq: 40 })], [
+        wire(D1, 1, ANN, "晚安", { createdAt: new Date(2026, 10, 16, 23, 45).toISOString() }),
+        ...range(G1, 11, 40, [ANN, BO]),
+      ]);
+    const transport = fakeTransport({ sync, social: emptySocial });
+    const layer = createDataLayer({ transport, api: chatApi(), timers: fakeTimers(), now: () => clock, random: () => 0.5, uuid: () => "tx-1" });
+    render(<App api={{ getMe: async () => ME }} createLayer={() => layer} />);
+    await flush();
+    await openChat("小安");
+    const line = () => timeline().querySelector("li.msg-time").textContent;
+    expect(line()).toBe("23:45");
+    // Midnight comes while the page is open: its one timer reads the day again.
+    clock = new Date(2026, 10, 17, 0, 1).getTime();
+    await act(async () => vi.advanceTimersByTime(11 * 60_000));
+    expect(line()).toBe("昨天 23:45");
+    // A day later, the page shown again (its timer slept with the machine): read again at once.
+    clock = new Date(2026, 10, 18, 9, 0).getTime();
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(line()).toBe("星期一 23:45");
+  });
+});
