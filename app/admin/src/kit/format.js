@@ -40,7 +40,7 @@ const COMMAND_LABELS = {
   "connection.moveIn": "搬进后台",
   "connection.retire": "撤下供应商",
   "site.publish": "改模型的设置",
-  "site.undo": "撤回模型的修改",
+  "site.restore": "恢复到之前的一版",
 };
 export const commandLabel = (name) => COMMAND_LABELS[name] ?? name;
 

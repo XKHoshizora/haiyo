@@ -14,7 +14,12 @@ const KEY = "synthetic-vendor-key-0123456789";
 const model = (id, over = {}) => ({ id, label: id, tier: "free", from: "deployment", connection: null, vendor: "api.example.test", audience: "all", vision: false, tools: true, thinks: false, contextTokens: 32000, replyMicro: "400000", agents: 0, usable: true, deployed: true, ...over });
 const PAGE = {
   version: "7",
-  canUndo: true,
+  versions: [
+    { id: "7", at: "2026-12-16T09:00:00.000Z", command: "site.publish" },
+    { id: "6", at: "2026-12-15T09:00:00.000Z", command: "connection.save" },
+    { id: "0", at: null, command: null },
+  ],
+  prices: { known: true, nextAt: new Date(Date.now() + 42 * 60_000).toISOString() },
   proofUntil: "2026-12-16T10:00:00.000Z",
   linked: false,
   models: [model("chat-small", { label: "小快模型", agents: 12 }), model("chat-eye", { label: "看图模型", vision: true, tier: "paid", replyMicro: "3500000", audience: "no_new" })],
@@ -26,6 +31,8 @@ const PAGE = {
       name: "Zhipu AI",
       host: "api.z.ai",
       moved: false,
+      revision: 3,
+      keyNeeded: false,
       keyLast4: "e05b",
       keySource: "table",
       models: [],
@@ -37,9 +44,12 @@ const PAGE = {
   ],
   routes: [{ token: "0123456789abcdef", host: "relay.example.test", protocol: "openai_chat", models: ["chat-small"], keyLast4: null, keySource: "variable" }],
   vendors: [
-    { id: "openai", name: "OpenAI", sub: "OpenAI 开放平台", host: "api.openai.com" },
-    { id: "anthropic", name: "Anthropic", sub: "克劳德", host: "api.anthropic.com" },
-    { id: "other", name: "其他地址", sub: "中转或自己的机器", host: null },
+    { id: "openai", vendor: "openai", name: "OpenAI", sub: "OpenAI 开放平台", host: "api.openai.com" },
+    { id: "anthropic", vendor: "anthropic", name: "Anthropic", sub: "克劳德", host: "api.anthropic.com" },
+    { id: "minimax_global", vendor: "minimax", name: "MiniMax 国际", sub: null, host: "api.minimax.io" },
+    { id: "minimax_cn", vendor: "minimax", name: "MiniMax 中国", sub: null, host: "api.minimax.cn" },
+    { id: "zhipu_zai_intl", vendor: "zhipu_zai", name: "Zhipu AI 国际", sub: "智谱", host: "api.z.ai" },
+    { id: "other", vendor: "other", name: "其他地址", sub: "中转或自己的机器", host: null },
   ],
 };
 const TRIAL = {
@@ -64,7 +74,7 @@ function siteServer(extra = {}) {
 const commands = (server, name) => server.to("POST", `/api/admin/commands/${name}`);
 
 describe("模型与功能", () => {
-  it("lists every model with its vendor, 免费/付费, what one ordinary reply costs, its Agents and whom it is offered to; the jobs; 撤回", async () => {
+  it("lists every model with its vendor, 免费/付费, what one ordinary reply costs, its Agents and whom it is offered to; the jobs; 历史版本", async () => {
     const server = siteServer();
     renderApp(server, "/models");
     expect(await screen.findByRole("heading", { name: "模型与功能" }, { timeout: 5000 })).toBeTruthy();
@@ -76,7 +86,7 @@ describe("模型与功能", () => {
     expect(within(eye).getByText("不给新的人选")).toBeTruthy();
     expect(within(eye).getByText("一条约 3.5 点")).toBeTruthy();
     expect(screen.getByText("记忆、整理长聊天").closest("tr").textContent).toContain("小快模型");
-    expect(screen.getByRole("button", { name: "撤回上一次修改" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "历史版本" })).toBeTruthy();
     // No price is typed anywhere on the page.
     expect(document.querySelectorAll('input[inputmode="numeric"]')).toHaveLength(0);
   });
@@ -134,6 +144,38 @@ describe("模型与功能", () => {
   });
 });
 
+describe("模型与功能: versions", () => {
+  it("历史版本: the one in use first, each earlier one with 恢复到这一版 (部署时的设置 last); restoring sends that version, against the live one", async () => {
+    const server = siteServer({
+      "POST /api/admin/commands/site.restore": ({ body }) => receipt(body, "site.restore", { version: "8", restored: "0", kept: ["chat-small"], recipients: [] }),
+    });
+    renderApp(server, "/models");
+    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    click("历史版本");
+    expect(await screen.findByText("现在用的")).toBeTruthy();
+    expect(screen.getByText("部署时的设置")).toBeTruthy();
+    expect(screen.getByText("接上供应商或加模型")).toBeTruthy();
+    const restores = screen.getAllByRole("button", { name: "恢复到这一版" });
+    expect(restores).toHaveLength(2);
+    fireEvent.click(restores[1]);
+    await waitFor(() => expect(commands(server, "site.restore")).toHaveLength(1));
+    expect(commands(server, "site.restore")[0].body.input).toEqual({ expected: "7", version: "0" });
+    expect(await screen.findByText(/小快模型 还有人在用，留着但不再给新的人选/)).toBeTruthy();
+  });
+
+  it("a job's model cannot be made the operator's alone, and a model only for the operator is no choice for a job", async () => {
+    const server = fakeServer({
+      ...signedInRoutes(),
+      "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true, models: [...PAGE.models, model("mine", { label: "我的试用模型", audience: "me" })] } }),
+    });
+    renderApp(server, "/models");
+    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
+    expect((await screen.findByRole("radio", { name: /只给我自己试/ })).disabled).toBe(true);
+    expect(screen.getByText("「记忆、整理长聊天」在用它，先在下面给它换一个模型")).toBeTruthy();
+  });
+});
+
 describe("模型与功能: looks", () => {
   it("describing a look needs a model that sees: one that cannot is shown, and cannot be chosen", async () => {
     renderApp(siteServer(), "/models");
@@ -164,9 +206,10 @@ describe("添加模型 / 添加供应商", () => {
     click("连接");
     expect(await screen.findByText("拿到模型列表，3 个")).toBeTruthy();
     expect(server.to("POST", "/api/admin/site/trials")[0].body).toEqual({ vendor: "openai", key: KEY });
-    // The cheapest priced model ticked and tried at once; the one without a known price cannot be ticked.
+    // The cheapest priced model ticked and tried at once; the one without a known price cannot be ticked yet, and says when it is looked up again.
     expect(screen.getByRole("checkbox", { name: "GPT Small" }).checked).toBe(true);
     expect(screen.getByRole("checkbox", { name: "gpt-unknown" }).disabled).toBe(true);
+    expect(screen.getByText(/官方价格还没查到，约 4[12] 分钟后再查/)).toBeTruthy();
     expect(await screen.findByText("试过了，能用 · 会用工具 · 能看图")).toBeTruthy();
     expect(server.to("POST", `/api/admin/site/trials/${TRIAL.id}/models`)[0].body).toEqual({ model: "gpt-small" });
     // Not linked: 先只给我自己试 is not offered yet, and says why.
@@ -202,7 +245,32 @@ describe("供应商", () => {
     click("换上");
     await waitFor(() => expect(commands(server, "connection.key")).toHaveLength(1));
     expect(server.to("POST", "/api/admin/site/trials")[0].body).toEqual({ connection: PAGE.connections[0].id, key: KEY });
-    expect(commands(server, "connection.key")[0].body.input).toEqual({ connection: PAGE.connections[0].id, trialId: "t-key" });
+    expect(commands(server, "connection.key")[0].body.input).toEqual({ connection: PAGE.connections[0].id, trialId: "t-key", expected: 3 });
+  });
+
+  it("a vendor with regions is one tile per region, each with its own address; a connected host is not offered again; a key is checked against the tile's vendor", async () => {
+    const server = siteServer();
+    renderApp(server, "/vendors");
+    await screen.findByText("Zhipu AI");
+    click("添加供应商");
+    expect(await screen.findByRole("button", { name: /MiniMax 国际/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /MiniMax 中国/ })).toBeTruthy();
+    // (api.z.ai is connected: its tile is not offered.)
+    expect(screen.queryByRole("button", { name: /Zhipu AI 国际/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /MiniMax 中国/ }));
+    expect(screen.getByText("api.minimax.cn")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-ant-api03-synthetic-0000" } });
+    expect(await screen.findByText("这是 Anthropic 的密钥，没有发出去。")).toBeTruthy();
+  });
+
+  it("a connection whose address its key was not entered for asks for the key again", async () => {
+    const server = fakeServer({ ...signedInRoutes(), "GET /api/admin/site": () => ({ json: { ...PAGE, connections: [{ ...PAGE.connections[0], keyNeeded: true }] } }) });
+    renderApp(server, "/vendors");
+    await screen.findByText("Zhipu AI");
+    expect(screen.getByText("地址变了，请重新填写")).toBeTruthy();
+    fireEvent.click(within(screen.getByText("Zhipu AI").closest("tr")).getByRole("button", { name: "打开" }));
+    expect(await screen.findByText("这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥。")).toBeTruthy();
+    expect(screen.getByLabelText("新密钥")).toBeTruthy();
   });
 
   it("on a phone's width every row is a card, its buttons in reach", async () => {

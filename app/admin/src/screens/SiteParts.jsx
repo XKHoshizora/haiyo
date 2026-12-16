@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Checkbox, Descriptions, Drawer, Flex, Input, Radio, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
-import { AUDIENCES, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { AUDIENCES, KEY_NEEDED, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, priceUnknownLine, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
 import { useNarrow } from "../kit/narrow.js";
 
 /**
@@ -42,7 +42,7 @@ export const priceOf = (replyMicro) => replyLine(replyMicro);
 export const keyVendorOf = (key) => KEY_PREFIXES.find((p) => key.startsWith(p.prefix)) ?? null;
 
 /** A trial's model list, each with its price and what it can do: one checkbox each, the tried ones marked. */
-function ModelChoices({ models, chosen, tried, onToggle }) {
+function ModelChoices({ models, chosen, tried, onToggle, prices }) {
   if (models.length === 0) return <Typography.Text type="secondary">这家没有列出能用的模型。</Typography.Text>;
   return (
     <Flex vertical gap={8} data-testid="model-choices">
@@ -56,7 +56,7 @@ function ModelChoices({ models, chosen, tried, onToggle }) {
             </Checkbox>
             <div style={{ marginLeft: 24 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {off ? "查不到官方价格，暂时不能给大家用" : priceOf(m.replyMicro)}
+                {off ? priceUnknownLine(prices) : priceOf(m.replyMicro)}
                 {m.vision ? " · 能看图" : " · 看不了图"}
               </Typography.Text>
               {t ? (
@@ -134,7 +134,7 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
   return (
     <div>
       <Typography.Paragraph strong style={{ marginBottom: 8 }}>给大家用哪个</Typography.Paragraph>
-      <ModelChoices models={trial.models} chosen={chosen} tried={tried} onToggle={toggle} />
+      <ModelChoices models={trial.models} chosen={chosen} tried={tried} onToggle={toggle} prices={page.prices} />
       {picked.map((m) => (
         <div key={m.name} style={{ marginTop: 12 }} data-tier={m.name}>
           <Typography.Text>{m.label}：</Typography.Text>
@@ -177,9 +177,11 @@ export function AddVendorDrawer({ page, run, onClose, onDone, onOpenConnection }
   const [key, setKey] = useState("");
   const [address, setAddress] = useState("");
   const [state, setState] = useState({ phase: "form" });
-  const tiles = page.vendors.filter((v) => v.id === "other" || !page.connections.some((c) => c.vendor === v.id));
+  // One tile per vendor and host (a vendor with regions: one per region); one whose host is connected already is opened instead.
+  const tiles = page.vendors.filter((v) => v.id === "other" || !page.connections.some((c) => c.host === v.host));
   const prefix = keyVendorOf(key.trim());
-  const wrongVendor = prefix !== null && prefix.vendor !== vendor?.id ? prefix : null;
+  const wrongVendor = prefix !== null && prefix.vendor !== vendor?.vendor ? prefix : null;
+  const tileOf = (id) => page.vendors.find((v) => v.vendor === id);
 
   const connect = async () => {
     setState({ phase: "trying" });
@@ -251,8 +253,8 @@ export function AddVendorDrawer({ page, run, onClose, onDone, onOpenConnection }
               style={{ marginTop: 8 }}
               title={`这是 ${wrongVendor.name} 的密钥，没有发出去。`}
               action={
-                page.vendors.some((v) => v.id === wrongVendor.vendor) ? (
-                  <Button size="small" onClick={() => setVendor(page.vendors.find((v) => v.id === wrongVendor.vendor))}>
+                tileOf(wrongVendor.vendor) ? (
+                  <Button size="small" onClick={() => setVendor(tileOf(wrongVendor.vendor))}>
                     改成接 {wrongVendor.name}
                   </Button>
                 ) : null
@@ -293,7 +295,8 @@ export function AddVendorDrawer({ page, run, onClose, onDone, onOpenConnection }
 export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
   const api = useApi();
   const { message } = AntApp.useApp();
-  const [rekey, setRekey] = useState(false);
+  // (An address its key was not entered for: the key is asked for again, as a browser asks for a password.)
+  const [rekey, setRekey] = useState(connection.keyNeeded === true);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
@@ -309,7 +312,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
         setError(trialLine(t));
         return;
       }
-      const r = await run("connection.key", { connection: connection.id, trialId: t.trial.id });
+      const r = await run("connection.key", { connection: connection.id, trialId: t.trial.id, expected: connection.revision });
       message.success(`新密钥通了，用到它的地方都在用新的了 · ${operationShort(r.receipt.operationId)}`);
       setKey("");
       setRekey(false);
@@ -375,6 +378,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
               { key: "use", label: "用在", children: labels.length > 0 ? labels.join("、") : "还没有用到" },
             ]}
           />
+          {connection.keyNeeded ? <Alert type="warning" showIcon title={KEY_NEEDED} style={{ marginTop: 12 }} /> : null}
           {rekey ? (
             <div style={{ marginTop: 12 }}>
               <Input.Password value={key} onChange={(e) => setKey(e.target.value)} placeholder="粘贴新密钥" autoComplete="off" aria-label="新密钥" />
@@ -398,7 +402,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
                         <Typography.Text strong>{m.label}</Typography.Text>
                         <div>
                           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                            {m.replyMicro === null ? "查不到官方价格" : priceOf(m.replyMicro)}
+                            {m.replyMicro === null ? priceUnknownLine(page.prices) : priceOf(m.replyMicro)}
                             {m.vision ? " · 能看图" : " · 看不了图"}
                           </Typography.Text>
                         </div>

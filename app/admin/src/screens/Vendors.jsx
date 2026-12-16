@@ -39,7 +39,8 @@ export function VendorsScreen() {
       void reread();
     }
   };
-  const keyText = (row) => (row.keyLast4 ? `····${row.keyLast4}` : row.keySource === "variable" ? "在部署配置里" : row.keySource === "unreadable" ? "打不开，请换一把" : "没有");
+  const keyText = (row) =>
+    row.keyNeeded ? "地址变了，请重新填写" : row.keyLast4 ? `····${row.keyLast4}` : row.keySource === "variable" ? "在部署配置里" : row.keySource === "unreadable" ? "打不开，请换一把" : "没有";
   const rows = [
     ...page.connections.map((c) => ({ key: c.id, kind: "connection", name: c.name, host: c.host, use: c.models.map(labelOf), keyText: keyText(c), moved: c.moved })),
     ...page.routes.map((r) => ({ key: r.token, kind: "route", name: r.host, host: r.host, use: r.models.map(labelOf), keyText: keyText(r), moved: false })),

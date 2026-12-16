@@ -141,7 +141,7 @@ export function replyLine(replyMicro) {
   if (points === 0) return "不花点数";
   return points < 0.1 ? "一条不到 0.1 点" : `一条约 ${points.toFixed(points < 10 ? 1 : 0)} 点`;
 }
-export const MODELS_LINE = "大家选模型时看到的就是这张表。改动从下一条回复起生效，都可以撤回。";
+export const MODELS_LINE = "大家选模型时看到的就是这张表。改动从下一条回复起生效，每一版都留着，随时可以恢复。";
 export const VENDORS_LINE = "密钥只在这里填一次，用到它的地方都跟着变。";
 /** The jobs Haiyo itself runs on a model (slice 1: memory and looks). */
 export const JOBS = [
@@ -157,6 +157,7 @@ const TRIAL_LINES = {
   model_refused: "供应商说这个模型不能用",
   no_key: "这家供应商还没有密钥，请先换一把",
   trial_gone: "试过的结果已经过期（10 分钟），请再试一次",
+  key_needed_again: "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥",
 };
 export const trialLine = (r) => (r.error === "key_of_other_vendor" ? `这是 ${r.vendor} 的密钥，没有发出去。请改成接 ${r.vendor}。` : (TRIAL_LINES[r.error] ?? `出错了（${r.error}），请稍后再试`));
 /** Known prefixes, checked in the browser before anything is sent (the service checks again: app/service/src/site-vendors.ts). */
@@ -167,6 +168,17 @@ export const KEY_PREFIXES = [
   { prefix: "xai-", vendor: "xai", name: "xAI" },
   { prefix: "gsk_", vendor: "groq", name: "Groq" },
 ];
+/**
+ * A model whose official price is not known yet: when it will be looked up again (the service reads the catalogue once in the first
+ * minute after it starts, then about hourly: `prices.nextAt`) — so the operator knows to come back, not that it can never be offered.
+ */
+export function priceUnknownLine(prices, now = Date.now()) {
+  const at = prices?.nextAt ? new Date(prices.nextAt).getTime() : Number.NaN;
+  if (Number.isNaN(at)) return "官方价格还没查到，查到就能给大家用";
+  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
+  return `官方价格还没查到，约 ${minutes < 60 ? `${minutes} 分钟` : `${Math.round(minutes / 60)} 小时`}后再查，查到就能给大家用`;
+}
+export const KEY_NEEDED = "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥。";
 export const PROOF_WINDOW = "确认是你本人。接下来 15 分钟，在这两页里不再问。";
 export const proofBound = (to) => `大家的话从现在起也会发给 ${to}。这一步每次都要确认是你本人。`;
 

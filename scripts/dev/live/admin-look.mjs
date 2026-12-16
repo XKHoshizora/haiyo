@@ -768,7 +768,7 @@ async function siteWalks(page, op, vendor) {
   await menu(page, "模型与功能");
   await shootSite(page, "models-deployment");
 
-  begin("1 first set-up (slice 1: a vendor connected, two chat models offered; memory and looks pick themselves)", "5 typed / 15 taps (with judgements, drawing, search, mail: slice 4)");
+  begin("1 first set-up (slice 1: a vendor connected, two chat models offered; memory and looks keep what they used)", "5 typed / 15 taps (with judgements, drawing, search, mail: slice 4)");
   await tap(page.getByRole("button", { name: label("添加模型") }));
   await drawer(page).waitFor();
   await shootSite(page, "add-pick");
@@ -840,13 +840,16 @@ async function siteWalks(page, op, vendor) {
   await shootSite(page, "vendors-after");
   current = null;
 
-  // 撤回上一次修改, and the page after it.
+  // 历史版本: the version before the last one restored, and the page after it.
   await menu(page, "模型与功能");
   await shootSite(page, "models-all-well");
-  await page.getByRole("button", { name: label("撤回上一次修改") }).click();
+  await page.getByRole("button", { name: label("历史版本") }).click();
+  await drawer(page).waitFor();
+  await shootSite(page, "versions");
+  await drawer(page).getByRole("button", { name: label("恢复到这一版") }).first().click();
   await proofIfAsked(page, op);
-  await saved(page, "taking the last change back");
-  await shootSite(page, "models-after-undo");
+  await saved(page, "restoring the version before");
+  await shootSite(page, "models-after-restore");
 
   fs.writeFileSync(path.join(OUT, "walks.json"), `${JSON.stringify(walks, null, 2)}\n`);
   for (const w of walks) say(`walk ${w.name}: ${w.typed} typed, ${w.taps} taps, ${w.proofs} password-and-code (design: ${w.design})`);

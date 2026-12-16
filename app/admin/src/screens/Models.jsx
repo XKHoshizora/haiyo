@@ -3,6 +3,7 @@ import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Space, T
 import { useApi } from "../kit/api.js";
 import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
+import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
 import { useSiteCommand } from "../kit/siteCommand.jsx";
 import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useSite } from "./SiteParts.jsx";
@@ -12,8 +13,8 @@ import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useS
  * 付费 and what one ordinary reply costs, how many Agents use it, and whom it is offered to — and the models Haiyo's own jobs use
  * (memory, describing a look). 设置 changes a model's name, 免费/付费 and whom it is offered to (`site.publish`); 换 gives a job another
  * model once that model answered a trial (for looks: described a picture); 添加模型 connects a vendor or offers another model of one;
- * 撤回上一次修改 takes the last change back (`site.undo`). No price is typed anywhere: a connection's model costs what its vendor
- * officially charges. The owner's (`site.models`).
+ * 历史版本 lists the last versions, each earlier one with 恢复到这一版 (`site.restore`: its models and jobs together), the oldest being
+ * 部署时的设置. No price is typed anywhere: a connection's model costs what its vendor officially charges. The owner's (`site.models`).
  */
 
 export function ModelsScreen() {
@@ -22,27 +23,12 @@ export function ModelsScreen() {
   const { run, prompt } = useSiteCommand();
   const { message } = AntApp.useApp();
   const [drawer, setDrawer] = useState(null);
-  const [undoing, setUndoing] = useState(false);
   if (!site.data) return <Loading query={site} />;
   const page = site.data;
   const close = () => setDrawer(null);
   const done = () => {
     setDrawer(null);
     void reread();
-  };
-  const undo = async () => {
-    setUndoing(true);
-    try {
-      const r = await run("site.undo", { expected: page.version });
-      const kept = r.receipt.result.kept ?? [];
-      message.success(`已撤回${kept.length > 0 ? `；${kept.map((id) => page.models.find((m) => m.id === id)?.label ?? id).join("、")} 还有 Agent 在用，留着但不再给新的人选` : ""} · ${operationShort(r.receipt.operationId)}`);
-      void reread();
-    } catch (err) {
-      if (err?.code !== "cancelled") message.error(err?.line ?? String(err));
-      void reread();
-    } finally {
-      setUndoing(false);
-    }
   };
 
   const broken = page.models.filter((m) => !m.usable);
@@ -131,11 +117,7 @@ export function ModelsScreen() {
         <Typography.Title level={4} style={{ margin: 0 }}>
           模型与功能
         </Typography.Title>
-        {page.canUndo ? (
-          <Button loading={undoing} onClick={undo}>
-            撤回上一次修改
-          </Button>
-        ) : null}
+        {page.versions.length > 1 ? <Button onClick={() => setDrawer({ kind: "versions" })}>历史版本</Button> : null}
       </Flex>
       <Typography.Paragraph type="secondary">{MODELS_LINE}</Typography.Paragraph>
       {broken.length > 0 ? (
@@ -161,6 +143,7 @@ export function ModelsScreen() {
 
       {model ? <ModelDrawer page={page} model={model} run={run} onClose={close} onDone={done} /> : null}
       {drawer?.kind === "job" ? <JobDrawer page={page} job={drawer.job} run={run} onClose={close} onDone={done} /> : null}
+      {drawer?.kind === "versions" ? <VersionsDrawer page={page} run={run} onClose={close} onDone={done} message={message} /> : null}
       {drawer?.kind === "add" ? <AddVendorDrawer page={page} run={run} onClose={close} onDone={done} onOpenConnection={(id) => setDrawer({ kind: "connection", id })} /> : null}
       {connection ? <ConnectionDrawer page={page} connection={connection} run={run} onClose={close} onDone={(closeIt) => (closeIt ? done() : void reread())} /> : null}
       {prompt}
@@ -183,6 +166,8 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
     ...(audience !== model.audience ? { audience } : {}),
   };
   const changed = Object.keys(change).length > 1;
+  // (A model one of Haiyo's own jobs uses carries everybody's words: it is never the operator's alone.)
+  const job = JOBS.find((j) => page.jobs[j.key]?.id === model.id);
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -222,10 +207,10 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
       </Typography.Text>
       <Radio.Group value={audience} onChange={(e) => setAudience(e.target.value)} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {AUDIENCES.map((a) => (
-          <Radio key={a.value} value={a.value} disabled={a.value === "me" && !page.linked && model.audience !== "me"}>
+          <Radio key={a.value} value={a.value} disabled={a.value === "me" && ((!page.linked && model.audience !== "me") || job !== undefined)}>
             {a.label}
             <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
-              {a.value === "me" && !page.linked ? NO_LINK_FOR_ME : a.value === "no_new" ? `在用的 ${model.agents} 个 Agent 照常回复` : a.hint}
+              {a.value === "me" && job !== undefined ? `「${job.label}」在用它，先在下面给它换一个模型` : a.value === "me" && !page.linked ? NO_LINK_FOR_ME : a.value === "no_new" ? `在用的 ${model.agents} 个 Agent 照常回复` : a.hint}
             </Typography.Text>
           </Radio>
         ))}
@@ -244,7 +229,8 @@ function JobDrawer({ page, job, run, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const label = JOBS.find((j) => j.key === job)?.label ?? job;
-  const choices = [...page.models].sort((a, b) => Number(job === "look" && !a.vision) - Number(job === "look" && !b.vision) || (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
+  // Only models offered to everybody: one the operator alone may try never carries everybody's words.
+  const choices = page.models.filter((m) => m.audience !== "me").sort((a, b) => Number(job === "look" && !a.vision) - Number(job === "look" && !b.vision) || (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -290,6 +276,56 @@ function JobDrawer({ page, job, run, onClose, onDone }) {
           );
         })}
       </Radio.Group>
+      {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} /> : null}
+    </SiteDrawer>
+  );
+}
+
+/**
+ * 历史版本: the last versions, newest first — the one in use now, then each earlier one with 恢复到这一版, and 部署时的设置 last. Restoring
+ * writes that version again as the newest (its models and the jobs' choices together); a model Agents are on stays for them.
+ */
+function VersionsDrawer({ page, run, onClose, onDone, message }) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const restore = async (version) => {
+    setBusy(version);
+    setError(null);
+    try {
+      const r = await run("site.restore", { expected: page.version, version });
+      const kept = r.receipt.result.kept ?? [];
+      message.success(`已恢复${kept.length > 0 ? `；${kept.map((id) => page.models.find((m) => m.id === id)?.label ?? id).join("、")} 还有人在用，留着但不再给新的人选` : ""} · ${operationShort(r.receipt.operationId)}`);
+      onDone();
+    } catch (err) {
+      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <SiteDrawer title="历史版本" onClose={onClose}>
+      <Typography.Paragraph type="secondary">恢复之后，模型的设置和 Haiyo 自己要用的模型都回到那一版。正在用某个模型的 Agent 不受影响。</Typography.Paragraph>
+      <Flex vertical gap={8}>
+        {page.versions.map((v, i) => (
+          <Card key={v.id} size="small" styles={{ body: { padding: "8px 12px" } }}>
+            <Flex align="center" justify="space-between" gap={8} wrap>
+              <div>
+                <Typography.Text strong>{v.id === "0" ? "部署时的设置" : v.at ? formatTime(v.at) : `第 ${v.id} 版`}</Typography.Text>
+                <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                  {v.id === "0" ? "还没在后台改过的样子" : v.command ? commandLabel(v.command) : "之前的设置"}
+                </Typography.Text>
+              </div>
+              {i === 0 ? (
+                <Tag color="green">现在用的</Tag>
+              ) : (
+                <Button size="small" loading={busy === v.id} disabled={busy !== null && busy !== v.id} onClick={() => restore(v.id)}>
+                  恢复到这一版
+                </Button>
+              )}
+            </Flex>
+          </Card>
+        ))}
+      </Flex>
       {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} /> : null}
     </SiteDrawer>
   );
