@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOLS, REASONING_LEVELS, type Protocol } from "../src/config.ts";
-import { createModelGateway, MAX_REMEMBERED_UPSTREAMS, MAX_SENDS, ModelError, REASONING_PARAMS, Refusals, ROUTE_MEMORY_MS, TOOLS_REFUSAL_TTL_MS, type ModelCall, type ModelEvent } from "../src/models/gateway.ts";
+import { createModelGateway, MAX_REMEMBERED_UPSTREAMS, MAX_SENDS, ModelError, REASONING_PARAMS, Refusals, ROUTE_MEMORY_MS, type ModelCall, type ModelEvent } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { pick as catalogueEntry } from "./helpers/catalog.ts";
 import { takesAudio } from "../src/models/audio.ts";
@@ -703,7 +703,7 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       expect(efforts()).toEqual(["none", null, "none", null]);
     });
 
-    it("every memory of it expires: a field after an hour (tools after six), a model that took the off value after an hour", () => {
+    it("every memory of it expires after an hour: a field, tools included, and a model that took the off value", () => {
       let now = 0;
       const r = new Refusals(() => now);
       r.add("u", "effort");
@@ -712,9 +712,7 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       now = ROUTE_MEMORY_MS - 1;
       expect([[...r.of("u")].sort(), r.tookOff("m")]).toEqual([["effort", "tools"], true]);
       now = ROUTE_MEMORY_MS;
-      expect([[...r.of("u")], r.tookOff("m")]).toEqual([["tools"], false]);
-      now = TOOLS_REFUSAL_TTL_MS;
-      expect([...r.of("u")]).toEqual([]);
+      expect([[...r.of("u")], r.tookOff("m")]).toEqual([[], false]);
     });
 
     it("a retry that only thought, was cut off, or stopped at the length limit after a tool call teaches nothing, even of a refusal that named the field", async () => {
@@ -833,23 +831,32 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
         res.end(JSON.stringify(n < 3 ? VAGUE : { error: { message: "Invalid audio data", type: "invalid_request_error" } }));
       });
       await expect(collect(g.stream(off("budget-1", { tools, messages: withClip })))).rejects.toMatchObject({ code: "provider_unavailable" });
-      expect(stub.requests.map((r) => [native(r), r.body.reasoning?.effort ?? null, heard(r)])).toEqual([[true, "none", true], [false, "none", true], [false, null, true]]);
+      // The recording went once: every request after the first carries its name alone.
+      expect(stub.requests.map((r) => [native(r), r.body.reasoning?.effort ?? null, heard(r)])).toEqual([[true, "none", true], [false, "none", false], [false, null, false]]);
 
-      // A named refusal of the level, then the recording refused, then an answer: only the recording's replacement answered.
+      // A named refusal of the level with the recording: the request without it carries the recording's name too, so its answer
+      // changed two things and teaches neither; the model is told what it did not hear.
       stub.reset();
       n = 0;
       stub.answer((req, res) => {
         n += 1;
         if (n === 1) return refusing(() => true, "This model does not support reasoning.effort")(req, res);
-        if (n === 2) return refusing(() => true, "Invalid audio data")(req, res);
         return answerCanned(req, res);
       });
-      const asked = (over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId: "budget-2", reasoning: "high", messages: [{ role: "user", parts: [clip] }], ...over });
+      const omitted: string[] = [];
+      const asked = (over: Partial<ModelCall> = {}) => call("openai_responses", { upstreamId: "budget-2", reasoning: "high", messages: [{ role: "user", parts: [clip] }], onAudioOmitted: (why) => void omitted.push(why), ...over });
       expect(answered(await collect(g.stream(asked())))).toBe(true);
-      expect(stub.requests.map((r) => [r.body.reasoning?.effort ?? null, heard(r)])).toEqual([["high", true], [null, true], [null, false]]);
+      expect(stub.requests.map((r) => [r.body.reasoning?.effort ?? null, heard(r)])).toEqual([["high", true], [null, false]]);
+      expect(omitted).toEqual(["read_failed"]);
       stub.reset();
       expect(answered(await collect(g.stream(asked({ messages: [{ role: "user", parts: [{ type: "text", text: "Hi" }] }] }))))).toBe(true);
       expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["high"]);
+    });
+
+    it("a call that enters with no send left sends nothing", async () => {
+      const sends = { left: 0 };
+      await expect(collect(fresh().stream(call("openai_chat", { upstreamId: "spent", sends })))).rejects.toMatchObject({ code: "provider_unavailable" });
+      expect([stub.requests.length, sends.left]).toEqual([0, 0]);
     });
 
     it("a call made again on Chat in place of a recording Responses refused shares the three sends, and nothing is learned without an answer", async () => {
@@ -858,18 +865,20 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       const messages: ModelCall["messages"] = [{ role: "user", parts: [clip] }];
       const g = fresh();
       const sends = { left: MAX_SENDS };
-      // Responses: the level refused, then the recording refused (the worker is told it may go to Chat).
+      const heard = (r: StubRequest) => r.raw.includes("input_audio");
+      // Responses refuses the recording (the worker is told it may go to Chat); Chat refuses the level, then fails without it.
       stub.answer((req, res) => {
-        if (req.body.reasoning?.effort === "high" || req.body.reasoning_effort === "high") return refusing(() => true, "Unsupported value: 'reasoning_effort'")(req, res);
-        return refusing(() => true, "Audio input is not supported")(req, res);
+        if (req.path.endsWith("/responses")) return refusing(() => true, "Audio input is not supported")(req, res);
+        if (req.body.reasoning_effort === "high") return refusing(() => true, "Unsupported value: 'reasoning_effort'")(req, res);
+        return refusing(() => true, "the upstream provider rejected the request")(req, res);
       });
       const responses = call("openai_responses", { upstreamId: "fallback-1", model, reasoning: "high", messages, returnToChat: true, sends });
       expect(takesAudio(responses)).toBe(true);
       await expect(collect(g.stream(responses))).rejects.toMatchObject({ name: "ModelError" });
-      expect([stub.requests.length, sends.left]).toEqual([2, 1]);
-      // Chat, with the same count: refused the level again, and no request more.
+      expect([stub.requests.length, sends.left]).toEqual([1, 2]);
+      // Chat is another plan: the recording may go once more there, and the count of sends goes on.
       await expect(collect(g.stream(call("openai_chat", { upstreamId: "fallback-1", model, reasoning: "high", messages, sends })))).rejects.toMatchObject({ code: "provider_unavailable" });
-      expect([stub.requests.length, sends.left]).toEqual([3, 0]);
+      expect([stub.requests.map(heard), sends.left]).toEqual([[true, true, false], 0]);
       expect(takesAudio(responses)).toBe(true);
     });
 

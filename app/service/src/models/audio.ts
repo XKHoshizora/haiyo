@@ -2,7 +2,8 @@ import { isOpenAIModel, modelHints } from "../providers/hints.ts";
 import type { ModelCall } from "./gateway.ts";
 
 type Route = Pick<ModelCall, "model" | "protocol" | "upstreamId" | "baseUrl">;
-export type AudioOmission = "no_audio" | "audio_format" | "audio_size" | "audio_length";
+/** `read_failed`: the recording went with a request that failed for another reason, and is not sent again (models/gateway.ts). */
+export type AudioOmission = "no_audio" | "audio_format" | "audio_size" | "audio_length" | "read_failed";
 
 /**
  * Release checks (design 2026-12-15, revised §1 and §3). A wire test can prove what we sent, never
