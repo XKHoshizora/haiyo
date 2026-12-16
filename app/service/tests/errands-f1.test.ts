@@ -350,6 +350,35 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect((await db.query("select guard_calls from friend_judge_usage where owner_id = $1", [b.id])).rows).toEqual([{ guard_calls: limit }]);
   });
 
+  test("a page Y was handed that holds what B keeps private — written to B's vault while Y wrote — is left out of what Y posts; Y's words still go (its review, block 1)", async () => {
+    const s = await thread("open");
+    await message(s.s!, x.id, "明天成都天气怎么样？");
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    const secret = "87654321";
+    // The number only percent-encoded in the address: the stored form holds none of it, the form a reader decodes does.
+    const encoded = [...secret].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join("");
+    const { gateway, worker } = answering({
+      name: "fake",
+      searchWeb: async () => ({
+        results: [
+          { url: `https://pages.example.test/order/${encoded}`, title: "订单查询", snippet: "s" },
+          { url: "https://weather.example.test/a", title: "成都天气", snippet: "晴" },
+        ],
+      }),
+    });
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 天气" } }]);
+    const held = gateway.hang();
+    const run = worker.runOnce();
+    await held.reached;
+    // Written after Y's run began and searched: only the check made where the line is stored, under its locks, can see it.
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, `快递单号 ${secret}`]);
+    held.release("明天成都晴。");
+    expect(await run).toBe(true);
+    const body = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [s.s, y.id])).rows[0]!.body;
+    expect(body.text).toBe("明天成都晴。");
+    expect(body.webSources).toEqual([{ n: 2, url: "https://weather.example.test/a", title: "成都天气" }]);
+  });
+
   test("a queued turn reads B's answer once even if Y has spoken there outside that turn", async () => {
     const s = await question();
     await db.query("update errands set next_side = 'target', idle_since = null where id = $1", [s.errand.id]);

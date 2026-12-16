@@ -187,15 +187,35 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
 // The verbatim guard itself (`guardHit`, pure) lives in vault/verbatim.ts, a module with no errand in it; re-exported for its callers here.
 export { guardHit } from "../vault/verbatim.ts";
 
+/** A page's title or address in each form a reader may meet it: as stored, and percent-decoded when that differs (an address's path). */
+function pageForms(field: string): string[] {
+  try {
+    const decoded = decodeURIComponent(field);
+    return decoded === field ? [field] : [field, decoded];
+  } catch {
+    return [field];
+  }
+}
+
 /**
- * The verbatim guard on everything an outward post of an errand shows its other reader: its text, and the title and address of each web
- * page it is posted with (`webSources`: every page its run was handed, cited or not — the reader's `plainLinks` and source list show them).
- * The marker left the text, the page did not: a title or an address can hold a vault passage that the text does not. Read the sources with
- * the reader's own decoder (`webSourcesOf`) and check each field apart, so that no match straddles two of them. One rule for X's step, its
- * extension and a held supplement's release, before the post and again under its locks.
+ * What a line someone else reads keeps of the web pages its run was handed (`webSources`, where its text cites them `webCites`): every page
+ * whose title and address — as stored and percent-decoded, each field apart so that no match straddles two — meet none of `items` under
+ * the verbatim guard (`guardHit`: what the speaking side may not tell). A page that does is left out of what is stored and shown, and its
+ * citation in the text draws nothing, as for a page not shown at all. It never ends anything: only an Agent's own words can (a page is
+ * someone else's text, full of years and dates). With every page left out the line still says it was handed pages (`plainLinks`), so its
+ * own links stay plain text. THE rule for every line shown to someone else, applied where the line is stored, under its locks
+ * (agents/conversation.ts `postAsAgent`: a step, Y's answer, a friend chat's line, a visitor's reply; extension.ts `publishExtension`: an
+ * extension, a supplement). Pure.
  */
-export function shownHit(text: string, webSources: unknown, items: readonly GuardItem[]): boolean {
-  return guardHit(text, items) || webSourcesOf(webSources).some((s) => guardHit(s.title, items) || guardHit(s.url, items));
+export function shownFields<T extends { webSources?: unknown; webCites?: unknown }>(fields: T, items: readonly GuardItem[]): T & { plainLinks?: true } {
+  const handed = webSourcesOf(fields.webSources);
+  if (handed.length === 0 || items.length === 0) return fields;
+  const kept = handed.filter((s) => ![...pageForms(s.title), ...pageForms(s.url)].some((f) => guardHit(f, items)));
+  if (kept.length === handed.length) return fields;
+  const numbers = new Set(kept.map((s) => s.n));
+  const cites = Array.isArray(fields.webCites) ? (fields.webCites as Array<{ n: number }>).filter((c) => numbers.has(c.n)) : [];
+  const { webSources: _sources, webCites: _cites, ...rest } = fields;
+  return { ...rest, ...(kept.length > 0 ? { webSources: kept } : { plainLinks: true as const }), ...(cites.length > 0 ? { webCites: cites } : {}) } as T & { plainLinks?: true };
 }
 
 /**

@@ -506,8 +506,9 @@ function toWire(
     if (looked.cites.length > 0) wire.cites = looked.cites;
     // The web pages its run was handed (agents/tools/web) and where its text cites them: public pages, to every reader.
     // That it was handed any is said apart (`plainLinks`: its links show as plain text), from the stored list as it is,
-    // whatever of it the checks below keep.
-    if (handedWebPages(msg.body.webSources)) wire.plainLinks = true;
+    // whatever of it the checks below keep — or, when every page it was handed was left out for someone else's eyes, from
+    // the mark stored in their place (errands/guard.ts `shownFields`).
+    if (handedWebPages(msg.body.webSources) || msg.body.plainLinks === true) wire.plainLinks = true;
     const sources = webSourcesOf(msg.body.webSources);
     if (sources.length > 0) {
       wire.webSources = sources;

@@ -117,7 +117,7 @@ import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
 import { remarksSaidSql, saidOutward } from "../principals/remarks.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
-import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, webFields, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
+import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
   actOnTriggered,
   afterWaiting,
@@ -160,7 +160,7 @@ import { addAsksYou, bumpCard } from "../errands/deliver.ts";
 import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
-import { guardHit, guardState, reveals, shownHit, type GuardItem } from "../errands/guard.ts";
+import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { errandGuardCount } from "../errands/judge.ts";
 import { crossSwitchOff, stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
@@ -5828,28 +5828,26 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
-   * Milestone 2, R2 (D6): the checks of a lifted step before its post's transaction, on nothing but what the post would write — its text
-   * (`turnText`) and the web pages stored beside it — and the items of the run's snapshot (`StepBasis`): the verbatim guard (`shownHit`),
-   * then — clean — `reveals` on the text through the site judge on A's count (`reveals`: fail closed; no judge, every eligible item a hit).
-   * The verdict goes to the post, which acts on it only under its locks with the basis unchanged. Null: nothing visible to post. Counted
-   * `errand_guard {at: step}` on a guard hit; nothing of the text is logged.
+   * Milestone 2, R2 (D6): the checks of a lifted step's text before its post's transaction, on nothing but the text the post would write
+   * (`turnText`) and the items of the run's snapshot (`StepBasis`): the verbatim guard (`guardHit`), then — clean — `reveals` through the
+   * site judge on A's count (`reveals`: fail closed; no judge, every eligible item a hit). The verdict goes to the post, which acts on it only
+   * under its locks with the basis unchanged. Null: nothing visible to post. Counted `errand_guard {at: step}` on a guard hit; nothing of
+   * the text is logged. (The web pages it stores are held to the same items by the post, which leaves out a page that hits: only X's own
+   * words end the thread — agents/conversation.ts `postAsAgent`, errands/guard.ts `shownFields`.)
    */
   private async stepChecks(run: RunTicket, reply: AgentReply, mark: string | null, step: StepBasis): Promise<StepPost | null> {
     const text = turnText(reply, mark);
     if (text === null) return null;
     const errandId = this.flags.get(run.id)?.errandId ?? (await this.deps.db.query<{ errand_id: string }>("select errand_id from agent_runs where id = $1", [run.id])).rows[0]!.errand_id;
-    // (What the post stores beside the text — every web page the run was handed — is the other reader's to see too: held to the verbatim
-    // guard here and again under the post's locks, `shownHit`; the judge reads the text.)
-    const webSources = webFields(reply.refs ?? null, []).webSources;
-    if (shownHit(text, webSources, step.items)) {
+    if (guardHit(text, step.items)) {
       this.deps.log.info({ metric: "errand_guard", at: "step" }, "an errand's text met the verbatim guard");
-      return { basis: step.basis, revision: step.revision, text, webSources, verdict: "hit" };
+      return { basis: step.basis, revision: step.revision, text, verdict: "hit" };
     }
     const owner = (await this.deps.db.query<{ owner_id: string }>("select owner_id from errands where id = $1", [errandId])).rows[0]!.owner_id;
     const judged = await reveals({ db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log }, { id: errandId, ownerId: owner }, text, step.revision, {
       items: step.items,
     });
-    return { basis: step.basis, revision: step.revision, text, webSources, verdict: judged.verdict };
+    return { basis: step.basis, revision: step.revision, text, verdict: judged.verdict };
   }
 
   /**

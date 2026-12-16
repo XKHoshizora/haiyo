@@ -11,7 +11,7 @@ import { closePerson, personOpen } from "./person-close.ts";
 import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
-import { guardState, reveals, shownHit, type GuardDeps } from "./guard.ts";
+import { guardHit, guardState, reveals, shownFields, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
 import {
   addDelivery,
@@ -266,13 +266,15 @@ async function publishExtension(
   clientTxn: string,
   E: Config["errands"],
   built: Built,
+  items: readonly GuardItem[],
 ): Promise<{ message: StoredMessage; fused: boolean } | null> {
   if (!(await postExtension(t, e.id, revision + 1))) return null;
   // `postExtension` raised the card version: the mark below raises it no more (S4 fix round 1, #7: one raise a commit).
   await versionRaised(t, e.id);
   await markCardPush(t, e.id, built);
-  // (R7x, finding 9: with what its text cites, as a step's post stores it — agents/conversation.ts `citedFields`, the port's.)
-  const message = await insertMessage(t, s, e.initiatorId, "text", { text, ...cited }, clientTxn, null);
+  // (R7x, finding 9: with what its text cites, as a step's post stores it — agents/conversation.ts `citedFields`, the port's. Its web pages
+  // as every line shown to someone else keeps them: a page that meets the errand's guard items is left out — guard.ts `shownFields`.)
+  const message = await insertMessage(t, s, e.initiatorId, "text", { text, ...shownFields(cited, items) }, clientTxn, null);
   const person = isPerson(e);
   // (P4, N3: a person thread's supplement carries the errand's tag, as every post of X's there.)
   if (person) await tagMessage(t, message.id, e.id);
@@ -429,7 +431,7 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
   let holdUntil: Date | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const snapshot = await guardState(deps.db, head.id, revision);
-    if (shownHit(cleanedText, cited.webSources, snapshot.items)) {
+    if (guardHit(cleanedText, snapshot.items)) {
       deps.log.info({ metric: "errand_guard", at: "extension" }, "an errand's text met the verbatim guard");
       return endForPrivacy(deps, head, runId, revision, "hit", built);
     }
@@ -513,7 +515,7 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
         holdUntil = until;
         return "held";
       }
-      const out = await publishExtension(t, e, s, revision, cleanedText, cited, runId, E, built);
+      const out = await publishExtension(t, e, s, revision, cleanedText, cited, runId, E, built, snapshot.items);
       if (out === null) return "refused";
       if (out.fused) {
         posted = out.message;
@@ -654,7 +656,7 @@ export async function postHeldSupplement(
     const wrote = (await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [held.run])).rows[0]?.basis ?? null;
     const state = await guardState(t, e.id, revision);
     // (D: P replied after what the supplement was written on — during its hold too — → written again, as a moved basis.)
-    if (wrote === null || basisHash(state) !== wrote || shownHit(held.text, held.cited.webSources, state.items) || (await personReplyNewer(t, held.run, e))) {
+    if (wrote === null || basisHash(state) !== wrote || guardHit(held.text, state.items) || (await personReplyNewer(t, held.run, e))) {
       await clearHold(t, e.id, revision + 1);
       await bumpCard(t, e.id, built);
       await recoverExtension(t, e, built, { free: true });
@@ -662,7 +664,7 @@ export async function postHeldSupplement(
       return "redrafted";
     }
     await clearHold(t, e.id, revision + 1);
-    const p = await publishExtension(t, e, s, revision, held.text, held.cited, held.run, E, built);
+    const p = await publishExtension(t, e, s, revision, held.text, held.cited, held.run, E, built, state.items);
     if (p === null) return "not_holding";
     posted = p.message;
     return "posted";
