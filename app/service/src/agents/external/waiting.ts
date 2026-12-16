@@ -919,6 +919,10 @@ async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"
   return rows.flatMap((r) => (r.receipt_to === null ? [] : [{ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }]));
 }
 
+/** SQL: the call `c` (an `external_waiting` alias) is of an Agent still in its conversation (a current stay). */
+const STILL_THERE = (c: string): string =>
+  `exists (select 1 from memberships sm where sm.conversation_id = ${c}.conversation_id and sm.principal_id = ${c}.agent_id and sm.left_seq is null)`;
+
 /**
  * 留言 NOBODY CAN ANSWER ANY MORE (the audit of 2026-12-16): the calls `where` names — SQL over `r`, an `external_waiting` alias, the alias
  * the in-site waiting calls are dropped by (runs.ts `dropWaiting`), so one predicate serves both — ended in the caller's transaction, the
@@ -1000,6 +1004,9 @@ export async function expireWaiting(t: Tx): Promise<number> {
 
 /** `expireWaiting`, and whose receipt it changed (each caller message once: two Agents' calls on one message are one push). */
 async function expireDue(t: Tx): Promise<{ expired: number; receipts: ReceiptTarget[] }> {
+  // A call whose Agent is no longer in its conversation — one a departure left behind before 2026-12-16, or that any path missed — is
+  // ended as a departure ends it (`endWaitingWhere`); its sender's receipt does not change (the neutral line), so nothing is pushed.
+  await endWaitingWhere(t, `not ${STILL_THERE("r")}`, []);
   const errand = await t.query<{ id: string }>(
     `select c.id from external_waiting c
       where c.errand_id is not null and (c.state = 'waiting' or (c.state = 'released' and c.run_id is null)) and not ${ERRAND_LIVE("c.errand_id")}
@@ -1191,7 +1198,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     `with g as (
        select c.conversation_id, c.receipt_to as sender_id, max(c.arrived_at) as at
          from external_waiting c
-        where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid)
+        where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid) and ${STILL_THERE("c")}
         group by c.conversation_id, c.receipt_to
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         ${limit === null ? "" : `limit ${limit}`})
@@ -1199,7 +1206,8 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
             (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
-              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id) as calls
+              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id
+                and ${STILL_THERE("c")}) as calls
        from g join conversations cv on cv.id = g.conversation_id left join principals ps on ps.id = g.sender_id
       order by g.at desc, g.conversation_id, g.sender_id`,
     [agentId, ownerId],

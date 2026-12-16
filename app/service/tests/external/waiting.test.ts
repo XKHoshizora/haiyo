@@ -1609,3 +1609,34 @@ describe("a 留言 nobody can answer any more is ended where that happens: nothi
     });
   });
 });
+
+describe("the review of 2026-12-16: nothing left behind, also in a group and for what an earlier departure left", () => {
+  const openCalls = async (t: Tx, w: World) => (await callsOf(t, w.x.id)).filter((c) => c.state === "waiting" || (c.state === "released" && c.run === null)).map((c) => c.seq);
+
+  it("a person who blocks the Agent withdraws their own 留言 in a group; another caller's stays", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      await miaCalls(t, w, "米娅的");
+      const neds = await miaCalls(t, w, "内德的", w.ned);
+      await blockPrincipal(t, w.mia.id, w.x.id);
+      expect(await openCalls(t, w)).toEqual([neds.seq]);
+    });
+  });
+
+  it("a 留言 an earlier departure left waiting is off the list and the envelope at once, and the sweep sets it aside", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await miaCalls(t, w);
+      // A departure that ended nothing (as before 2026-12-16): only the Agent's stay ends.
+      await t.query(
+        "update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2 and left_seq is null",
+        [w.g, w.x.id],
+      );
+      expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
+      expect(await waitingForEnvelope(t, w.x.id)).toEqual([]);
+      await expireWaiting(t);
+      expect(await openCalls(t, w)).toEqual([]);
+      expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: a.seq, agentId: w.x.id, state: "waiting", text: WAITING_COPY.receipt("外接助手", "主人甲") }]);
+    });
+  });
+});
