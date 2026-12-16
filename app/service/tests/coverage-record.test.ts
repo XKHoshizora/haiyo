@@ -713,6 +713,26 @@ describe("a recording the Agent was given with a posted answer", () => {
     expect(texts(call).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
   });
 
+  it("the same call answered again after a posted answer (what 重新生成 queues) reads the label, never the bytes", async () => {
+    const { owner, agent, conv } = await owned("hqagain", "listens");
+    const seq = await send(owner, conv, { attachmentId: await upload(owner, conv, "a.wav", wave(1)), text: "画一只猫" });
+    gateway.reply("这张图创作失败。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(clips(gateway.calls.at(-1)!).length).toBe(1);
+    // As runs.ts `redrawRun` queues it: the owner's own message again, its answer after it left out of the turn.
+    await db.tx(async (t) => {
+      await lockConversation(t, conv);
+      await queueRun(t, { id: agent.id, ownerId: owner.id }, conv, seq, "human", { id: owner.id, lane: "own" }, [owner.id], [seq]);
+    });
+    gateway.reply("画好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const again = gateway.calls.at(-1)!;
+    expect(clips(again).length).toBe(0);
+    expect(texts(again).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+    const row = (await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply' order by created_at desc limit 1", [conv])).rows[0];
+    expect(row.attachment_coverage[0].items[0].state).toBe("shown");
+  });
+
   it("a later round that has to drop the clip leaves the record that it was heard", async () => {
     const { owner, conv } = await owned("hqround", "listens");
     await send(owner, conv, { attachmentId: await upload(owner, conv, "a.wav", wave(1)) });

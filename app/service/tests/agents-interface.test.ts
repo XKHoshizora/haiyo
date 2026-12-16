@@ -190,11 +190,14 @@ describe("the interface for a recording in the owner's chat", () => {
     await say(mia, g, `@${handle} 听听`);
     answerBy(new Set());
     const worker = instance();
+    // Whatever else the group queued for the Agent (a turn that ends without a call) goes first: run until nothing is left.
     expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
     expect(paths()).toEqual(["/v1/responses"]);
     expect(stub.requests[0]!.raw.includes("audio_url")).toBe(true);
     await say(mia, g, `@${handle} 再说说`);
     expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
     expect(paths()).toEqual(["/v1/responses", "/v1/chat/completions"]);
     expect(stub.requests[1]!.raw.includes("input_audio")).toBe(false);
   });
@@ -212,7 +215,9 @@ describe("the interface for a recording in the owner's chat", () => {
     });
     expect((await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, text: `@${handle} 听听`, clientTxn: `clip${++txn}` })).status).toBe(201);
     answerBy(new Set());
-    expect(await instance().runOnce()).toBe(true);
+    const worker = instance();
+    expect(await worker.runOnce()).toBe(true);
+    while (await worker.runOnce());
     expect(paths()).toEqual(["/v1/responses"]);
     // One minute is 1,200 billed tokens at the vendor's $8 per million: 9.6 points.
     expect(await othersUseToday(db, app.deps.config, s.owner.id, new Date())).toBe(9_600_000n);

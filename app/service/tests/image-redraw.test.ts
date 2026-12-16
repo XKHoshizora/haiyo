@@ -11,9 +11,6 @@ import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
-import { wave } from "./helpers/audio.ts";
-import { pick } from "./helpers/catalog.ts";
-import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 /**
  * Pictures in chat — the owner's 重新生成 on a failed picture card (docs/design/2026-12-08-picture-retry.md: a press is a new reply run
@@ -24,11 +21,7 @@ import { MULTIPART, multipart } from "./helpers/multipart.ts";
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 /** The site's models, and one whose entry says it cannot use tools (`plain`): no reply of it is offered any. */
 const MODELS_ = JSON.parse(SITE_ENV.SITE_MODELS) as Array<Record<string, unknown>>;
-const SITE_MODELS = JSON.stringify([
-  ...MODELS_,
-  { ...MODELS_.find((m) => m.id === "fast"), id: "plain", label: "Plain", model: "plain-1", tools: false },
-  { ...MODELS_.find((m) => m.id === "fast"), id: "listens", label: "Listens", protocol: "gemini", model: pick("a model that listens", (e) => e.audioIn === true).id },
-]);
+const SITE_MODELS = JSON.stringify([...MODELS_, { ...MODELS_.find((m) => m.id === "fast"), id: "plain", label: "Plain", model: "plain-1", tools: false }]);
 const ENV = { ...SITE_ENV, SITE_MODELS, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
 /** The fake engine: its next answers in order (then a picture), and every prompt it was sent. */
@@ -117,32 +110,6 @@ describe("a press of 重新生成", () => {
     // The run is the owner's own redraw, never tried again by the system on its own.
     const run = (await db.query("select lane, owner_retry, redraw_seq::int as redraw, call_seqs::text as calls from agent_runs where conversation_id = $1 order by created_at desc limit 1", [conv])).rows[0];
     expect(run).toEqual({ lane: "own", owner_retry: true, redraw: asked, calls: `{${asked}}` });
-  });
-
-  it("does not send again a recording the first attempt heard: the new attempt reads that it went with that reply", async () => {
-    const owner = await signUp(app, "rdclip");
-    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "listens" }, persona: "简短地回答。" });
-    const conv = agent.conversationId as string;
-    const uploaded = await app.inject({
-      method: "POST", url: `/api/conversations/${conv}/attachments`,
-      headers: { cookie: owner.cookie, "content-type": MULTIPART },
-      payload: multipart([{ name: "file", filename: "a.wav", type: "audio/wav", data: wave(1) }]),
-    });
-    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: uploaded.json().id, text: "画一只淋雨的橘猫", clientTxn: `rd${++txn}` })).status).toBe(201);
-    vendor.answers = [NO_ANSWER];
-    drawing("这张图创作失败。");
-    await app.agentWorker.runOnce();
-    const clips = (call: ModelCall) => call.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio")).length;
-    expect(clips(gateway.calls[0]!)).toBe(1);
-    const [failed] = await fromAgent(owner, conv, agent.id);
-    expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
-    drawing("画好了。");
-    await app.agentWorker.runOnce();
-    const again = gateway.calls.slice(2);
-    expect(again.length).toBeGreaterThan(0);
-    expect(again.map(clips)).toEqual(again.map(() => 0));
-    const texts = again[0]!.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
-    expect(texts.some((s) => s.includes("a.wav") && s.endsWith("（这段录音当时已发给你，本轮不再附上）"))).toBe(true);
   });
 
   it("never two attempts in flight: a second press while the first is queued is refused; an attempt that stores nothing is never charged, and the latest failed reply may be pressed again", async () => {
