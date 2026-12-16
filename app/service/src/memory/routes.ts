@@ -42,7 +42,7 @@ const agentHearsayParams = z.object({ id: uuidParam, hearsayId: uuidParam });
 const noteParams = z.object({ id: uuidParam });
 const changeParams = z.object({ id: uuidParam, changeId: uuidParam });
 const mannerParams = z.object({ id: uuidParam, mannerId: uuidParam });
-const mannerView = z.object({ id: z.string(), text: z.string(), at: z.string(), said: z.array(z.string()) });
+const mannerView = z.object({ id: z.string(), text: z.string(), said: z.array(z.string()) });
 /** How a decision on a change ended; `dropped` (a confirmation only, when any): how many of its in-place ops were left out, their note having changed since. */
 const changeStatus = z.object({ status: z.enum(["applied", "undone", "discarded"]), dropped: z.number().int().positive().optional() });
 
@@ -467,12 +467,11 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       // would be a lie.
       const { manner, mannerAt } = config.memory.learn;
       const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt.complaint) : null;
-      const seen = (list: NonNullable<typeof noticed>["active"]) => list.map((m) => ({ ...m, at: m.at.toISOString() }));
       return {
         items: learned.items.map((i) => ({ ...i, at: i.at.toISOString() })),
         week: learned.week,
         keepDays: CHANGE_KEEP_DAYS,
-        ...(noticed ? { manners: { active: seen(noticed.active), watching: seen(noticed.watching) } } : {}),
+        ...(noticed ? { manners: noticed } : {}),
       };
     },
   );

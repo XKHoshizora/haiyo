@@ -329,8 +329,8 @@ describe("what the owner sees", () => {
     await exchange(w, "别那么客气，我们都认识这么久了，你这样说话我听着别扭，像在和客服打电话，真的不用每次都谢谢我再谢谢我");
     await review(ops(complaint("o1", "tone", "不要客套")));
     const shown = (await page(w)).json.manners;
-    expect(shown.active).toEqual([{ id: expect.any(String), text: "回答短一点，先说结论", at: expect.any(String), said: ["太长了", "太长了"] }]);
-    expect(shown.watching).toEqual([{ id: expect.any(String), text: "不要客套", at: expect.any(String), said: [expect.stringMatching(/^别那么客气.*…$/)] }]);
+    expect(shown.active).toEqual([{ id: expect.any(String), text: "回答短一点，先说结论", said: ["太长了", "太长了"] }]);
+    expect(shown.watching).toEqual([{ id: expect.any(String), text: "不要客套", said: [expect.stringMatching(/^别那么客气.*…$/)] }]);
 
     const other = await signUp(app, "mn_page_other");
     const theirs = await mustCreateAgent(app, other, { model: FAST, persona: PERSONA });

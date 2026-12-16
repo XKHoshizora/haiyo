@@ -108,7 +108,7 @@ describe("最近学到的", () => {
   });
 
   it("怎么跟你说话: what the Agent speaks by with 撤销, what it only noticed with its two answers, each with my own words; also when nothing else was learned", async () => {
-    const manner = (id, text, said) => ({ id, text, at: at(12), said });
+    const manner = (id, text, said) => ({ id, text, said });
     let manners = { active: [manner("m1", "回答短一点，先说结论", ["太长了", "又这么长"])], watching: [manner("m2", "不要客套", ["别那么客气"]), manner("m3", "少用感叹号", [])] };
     const svc = service([], {
       getAgentLearned: vi.fn(async () => ({ items: [], week: 0, keepDays: 30, manners: structuredClone(manners) })),

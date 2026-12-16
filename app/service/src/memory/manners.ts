@@ -56,15 +56,14 @@ export interface Manner {
   text: string;
   againstId: string | null;
   activeSince: Date | null;
-  createdAt: Date;
   /** The owner's lines it rests on, oldest first. */
   lines: MannerLine[];
 }
 
 /** Everything one Agent has noticed, oldest first: for the review, for the count and for its owner's page — never for a reply. */
 export async function readManners(q: Queryable, agentId: string): Promise<Manner[]> {
-  const { rows } = await q.query<{ id: string; direction: Direction; text: string; against_id: string | null; active_since: Date | null; created_at: Date; lines: Array<{ at: string; text: string | null; score: number | null }> }>(
-    `select a.id, a.direction, a.text, a.against_id, a.active_since, a.created_at,
+  const { rows } = await q.query<{ id: string; direction: Direction; text: string; against_id: string | null; active_since: Date | null; lines: Array<{ at: string; text: string | null; score: number | null }> }>(
+    `select a.id, a.direction, a.text, a.against_id, a.active_since,
             coalesce((select jsonb_agg(jsonb_build_object('at', m.created_at, 'text', m.body ->> 'text', 'score', l.score) order by m.seq)
                         from agent_manner_lines l join messages m on m.id = l.message_id where l.manner_id = a.id), '[]'::jsonb) as lines
        from agent_manners a where a.agent_id = $1 order by a.created_at, a.id`,
@@ -76,7 +75,6 @@ export async function readManners(q: Queryable, agentId: string): Promise<Manner
     text: r.text,
     againstId: r.against_id,
     activeSince: r.active_since,
-    createdAt: r.created_at,
     lines: r.lines.map((l) => ({ at: new Date(l.at), text: l.text ?? "", score: l.score })),
   }));
 }
@@ -254,11 +252,10 @@ export async function recordManners(
   return tally;
 }
 
-/** One as its owner is shown it: the wish, since when (in force) or when it was first noticed, and their own latest words it rests on. */
+/** One as its owner is shown it: the wish and their own latest words it rests on (no date: it is shown for as long as it holds). */
 export interface MannerView {
   id: string;
   text: string;
-  at: Date;
   said: string[];
 }
 
@@ -274,7 +271,7 @@ export async function mannersShown(q: Queryable, agentId: string, at: number | n
       .map((l) => cleanText(l.text))
       .filter((text) => text !== "")
       .map((text) => (cutToWeight(text, SAID_WEIGHT) === text ? text : `${cutToWeight(text, SAID_WEIGHT)}…`));
-  const view = (m: Manner): MannerView => ({ id: m.id, text: m.text, at: m.activeSince ?? m.createdAt, said: said(m) });
+  const view = (m: Manner): MannerView => ({ id: m.id, text: m.text, said: said(m) });
   const all = await readManners(q, agentId);
   return {
     active: all.filter((m) => m.activeSince !== null).map(view),

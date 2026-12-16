@@ -2804,7 +2804,7 @@ Agent.
 #### `GET /api/agents/:id/learned`
 
 → 200 `{"items": [{"kind": "owner" | "self", "noteId", "text", "vault", "how": "add" | "replace" | "manual", "at", "changeId": string | null}], "week": n, "keepDays": 30, "manners"?: {"active": [Manner], "watching": [Manner]}}`
-(Manner: `{"id", "text", "at", "said": [string]}`):
+(Manner: `{"id", "text", "said": [string]}`):
 最近学到的 (`src/memory/learned.ts`; docs/design/2026-12-08-knows-you-better.md, T0.1), newest first — what this Agent really learned in
 the days the record of changes is kept (`keepDays`). No model is called and nothing new is stored: an item is a review's applied `add`
 or `replace` by this Agent (`memory_changes`, `phase` `rest`) whose note is still there, with the note's text as it reads now and the
@@ -2817,8 +2817,8 @@ anyone else's Agent. Limit: as the other reads of your memory.
 
 `manners` (怎么跟你说话, slice 1; `src/memory/manners.ts`) is there only with `MEMORY.learn.manner` `"on"` and the Agent's memory on: how you
 like it to speak to you, picked up from your own complaints about how its replies were said, in your own conversation with it. `active`:
-what it speaks by (`at`: since when) — complained about on two different days of yours, or confirmed by you. `watching`: what it has only
-noticed (`at`: since when) and does not do yet — one day so far, or the opposite of what its persona sets, or 先问我再记 is on. `said`: your
+what it speaks by — complained about on two different days of yours, or confirmed by you. `watching`: what it has only
+noticed and does not do yet — one day so far, or the opposite of what its persona sets, or 先问我再记 is on. `said`: your
 latest words each rests on, at most two, cut short. Two later complaints of the opposite take an active one back: it is gone from here.
 
 #### `POST /api/agents/:id/manners/:mannerId/confirm`

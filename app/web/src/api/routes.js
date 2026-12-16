@@ -237,7 +237,7 @@ export const getAgentActivity = (agentId, before) => request("GET", withQuery(`/
 export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(agentId)}/memory`);
 /**
  * 最近学到的 → {items: [{kind, noteId, text, vault, how: "add" | "replace" | "manual", at, changeId: string | null}], week, keepDays, manners?}.
- * `manners` (怎么跟你说话; absent while the service only observes it): {active, watching}, each [{id, text, at, said: [my own words]}].
+ * `manners` (怎么跟你说话; absent while the service only observes it): {active, watching}, each [{id, text, said: [my own words]}].
  */
 export const getAgentLearned = (agentId) => request("GET", `/api/agents/${seg(agentId)}/learned`);
 /** 对，就这样 → {ok}; 404 once it is gone. */
