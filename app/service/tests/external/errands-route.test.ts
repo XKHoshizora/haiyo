@@ -242,6 +242,40 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     expect(await delivered(th.errandId)).toEqual([shown]);
   });
 
+  it("a result replayed on a new socket while its question is judged is judged ONCE: A's allowance reserved once, the question written once (review BLOCK 3)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const asked: string[] = [];
+    const slow: Judge = {
+      ask: async (state, questions) => {
+        asked.push(state);
+        await gate;
+        return new Map(questions.map((q) => [q.key, { type: "noul" as const, p: 0 }]));
+      },
+    };
+    const { th, w, s, run, offerId } = await questionDue(slow);
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '她周末常去爬山', true)", [th.a.id]);
+    const used = async () => (await db.query<{ n: number }>("select coalesce(sum(calls), 0)::int as n from errand_judge_usage where owner_id = $1", [th.a.id])).rows[0]!.n;
+    const before = await used();
+    const text = "对方想约周末吃饭，你哪天方便？";
+    const first = w.hub.result(s, { offerId }, text, false, { seen: "key", costUsd: 0.001 });
+    for (let i = 0; i < 200 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(asked).toHaveLength(1);
+    // The window lost its socket meanwhile: a new one, the run moved to it by its heartbeat, the kept result sent again there.
+    const s2 = await socketOf(th.connection);
+    w.hub.attach(s2);
+    await w.hub.heartbeat(s2, [{ offerId, runId: run }]);
+    const second = w.hub.result(s2, { offerId }, text, false, { seen: "key", costUsd: 0.001 });
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await Promise.all([first, second]);
+    expect(asked).toHaveLength(1);
+    expect((await used()) - before).toBe(1);
+    expect(s.frames.at(-1)).toMatchObject({ type: "run.stale" });
+    expect(s2.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: withoutLinksAndCalls(text) }]);
+  });
+
   it("is refused when it carries a private note of A's: nothing written, the run ended", async () => {
     const { th, w, s, run, offerId } = await questionDue();
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '号码 607132', true)", [th.a.id]);

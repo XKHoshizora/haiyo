@@ -1555,6 +1555,9 @@ function mayAsk(
   return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms && state.errand_id === null;
 }
 
+/** How many external runs' judgements `questionOnce` keeps at most: a memory bound, never a rule anybody meets (a run's lasts minutes). */
+const JUDGED_KEPT = 1_000;
+
 /**
  * `AgentPort` over the database, the hub and the event registries: the one place the reply worker's work turns into
  * SQL. Besides the port it offers the routes what they need to reach a run in flight: `announce`, `requestStop`,
@@ -1568,6 +1571,8 @@ export class DbAgentPort implements AgentPort {
    */
   private readonly flags = new Map<string, RunFlags>();
   private readonly checks = new Set<Promise<void>>();
+  /** (Review BLOCK 3) Each external run's one judgement of its question, by run id (`questionOnce`). */
+  private readonly judgedQuestions = new Map<string, { text: string; held: Promise<{ checked?: string } | "refused"> }>();
 
   async idleChecks(): Promise<void> {
     while (this.checks.size) await Promise.allSettled([...this.checks]);
@@ -4789,6 +4794,21 @@ export class DbAgentPort implements AgentPort {
     return judged.verdict === "clean" ? { checked: basisHash(guard) } : "refused";
   }
 
+  /**
+   * (Review BLOCK 3) An external run's question is judged ONCE in this process (`checkedQuestion`): a result the connector sends again on a
+   * new socket while — or after — the first was being judged takes that judgement (a replay is the same text; another text for the same run
+   * is refused unjudged), so the asking owner's allowance is never reserved twice for one question. Forgotten when the post that used it
+   * ended the run (`postExternal`); a memory bound keeps the newest `JUDGED_KEPT`.
+   */
+  private questionOnce(run: RunTicket, errandId: string | null | undefined, text: string): Promise<{ checked?: string } | "refused"> {
+    const prior = this.judgedQuestions.get(run.id);
+    if (prior !== undefined) return prior.text === text ? prior.held : Promise.resolve("refused");
+    const held = this.checkedQuestion(run, errandId, text);
+    this.judgedQuestions.set(run.id, { text, held });
+    if (this.judgedQuestions.size > JUDGED_KEPT) this.judgedQuestions.delete(this.judgedQuestions.keys().next().value!);
+    return held;
+  }
+
   private async postReport(run: RunTicket, said: Reply): Promise<"posted" | "refused" | "empty"> {
     const text = openingText(said, null);
     if (text === null) return "empty";
@@ -5379,7 +5399,8 @@ export class DbAgentPort implements AgentPort {
       const text = openingText(said, null);
       // (Er review, BLOCK 3) An external Y's question to its owner is held to the same guard as an in-site Y's, here, outside the
       // transaction below; refused, the run ends there as any refused report does — its fence and its end are still that transaction's.
-      const held = text === null ? {} : await this.checkedQuestion(run, head.errand_id, text);
+      // Judged once for the run, whichever socket its result came on (review BLOCK 3: `questionOnce`).
+      const held = text === null ? {} : await this.questionOnce(run, head.errand_id, text);
       type ReportTx =
         | { outcome: "stale" }
         | {
@@ -5424,6 +5445,7 @@ export class DbAgentPort implements AgentPort {
         return { outcome, written, recorded };
       });
       if (tx.outcome === "stale") return "stale";
+      this.judgedQuestions.delete(run.id);
       if (tx.written !== null) {
         if ("refused" in tx.written) await this.afterErrand(tx.written.refused);
         // (A page of a report by obligation that is not its last: no report written, its obligation's next page queued at the run's end.)
