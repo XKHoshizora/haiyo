@@ -1,3 +1,7 @@
+import { pollSpec } from "../src/messages/polls.ts";
+import { choiceSpec } from "../src/messages/choices.ts";
+import { storedToolCalls, withReplay } from "../src/agents/replay.ts";
+import { ContextPlan } from "../src/agents/runtime/context.ts";
 import type http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
@@ -172,6 +176,50 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       return others;
     };
     expect(rest(body)).toEqual(rest(lowered));
+  });
+
+  it.each([choiceSpec, pollSpec])("sends words with $name before the result and restores the full fact on retry", async spec => {
+    const poll = spec === pollSpec;
+    const input = { question: "QUESTION", options: ["LEFT", "RIGHT"], ...(poll ? { mode: "vote" as const, closes_at: "2026-12-13T9:05" } : {}) };
+    const trace = { name: spec.name, input, round: 1, outcome: "ok", terminal: true } as const;
+    const card = { seq: 2, ...input, ...(poll ? { closesAt: "2026-12-13T09:05:00Z" } : {}) };
+    const facts = { day: "2026-12-12", messageId: "one", webSources: null, webCites: null, card };
+    const entry = withReplay({ role: "assistant", text: "WORDS" }, storedToolCalls([trace], null, 10), facts,
+      { tools: new Map([[trace.name, spec.parameters]]), maxCalls: 10 });
+    const state = { role: "user", text: "FULL QUESTION LEFT RIGHT", cardFact: { seq: 2, brief: "STATE" } } as const;
+    const plan = new ContextPlan([{ role: "user", text: "ASK" }, entry, state, { role: "user", text: "NEXT" }], 5000);
+    plan.keepOlder();
+    const { messages } = plan.build();
+    stub.reset();
+    stub.answer(refusingFirst(1));
+    await collect(gateway.stream(call(protocol, { messages, tools: [spec] })));
+    expect(stub.requests.length).toBe(2);
+    const sent = turns(protocol, JSON.parse(stub.requests[0]!.raw));
+    const json = JSON.stringify(sent);
+    for (const s of ["WORDS", "QUESTION", "LEFT", "RIGHT", "offered", "STATE", "NEXT"]) expect(json.split(s)).toHaveLength(2);
+    expect(json.includes(spec.name)).toBe(true);
+    if (poll) expect(json.includes("2026-12-13T9:05") && json.includes("vote")).toBe(true);
+    expect(json.indexOf("WORDS")).toBeLessThan(json.indexOf("QUESTION"));
+    expect(json.indexOf("QUESTION")).toBeLessThan(json.indexOf("offered"));
+    expect(json.indexOf("offered")).toBeLessThan(json.indexOf("STATE"));
+    if (protocol === "openai_chat") {
+      expect(sent.map(t => t.role)).toEqual(["user", "assistant", "tool", "user"]);
+      expect(sent[1].content).toBe("WORDS");
+      expect(sent[1].tool_calls[0].id).toBe(sent[2].tool_call_id);
+    } else if (protocol === "openai_responses") {
+      expect(sent.map(t => t.role ?? t.type)).toEqual(["user", "assistant", "function_call", "function_call_output", "user"]);
+      expect(sent[2].call_id).toBe(sent[3].call_id);
+    } else if (protocol === "anthropic") {
+      expect(sent.map(t => t.role)).toEqual(["user", "assistant", "user"]);
+      expect(sent[1].content[1].id).toBe(sent[2].content[0].tool_use_id);
+    } else {
+      expect(sent.map(t => t.role)).toEqual(["user", "model", "user"]);
+      expect(sent[1].parts[1].functionCall.id).toBe(sent[2].parts[0].functionResponse.id);
+    }
+    const retry = JSON.stringify(turns(protocol, JSON.parse(stub.requests[1]!.raw)));
+    expect(retry.includes(state.text)).toBe(true);
+    expect(/offer_choices|start_poll|offered|STATE/.test(retry)).toBe(false);
+    expect(retry.split("WORDS")).toHaveLength(2);
   });
 
   it("keeps the two rounds in order and answers each call before starting the next round", async () => {

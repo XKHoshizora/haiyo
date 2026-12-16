@@ -44,7 +44,8 @@ import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { recentPolls } from "../messages/polls.ts";
-import { cardsFor, cardText } from "../messages/choices.ts";
+import { isCard } from "../messages/card-label.ts";
+import { cardsFor, cardText, type CardRow } from "../messages/choices.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -160,7 +161,7 @@ export interface ContextRun {
    */
   refs?: RunRefs;
   /**
-   * Only a later tooled reply in this Agent's own conversation reads the trace. Keep the parameters
+   * Only a later tooled reply by this Agent reads the trace. In groups only a visible card can return. Keep the parameters
    * the worker will actually offer: a name alone cannot distinguish an invitation to draw a portrait
    * from an ordinary drawing. The step-1 tools share maxCalls and the run's time zone dates the facts.
    */
@@ -522,6 +523,32 @@ export type Member = GroupPerson & { id: string };
  */
 export type Speaker = Omit<Member, "appellation">;
 
+/** A card's status belongs to the dated input, even for the Agent that made it. The plan chooses
+ * the short version only after it knows which calls fit. Tallies follow the original option order. */
+export function cardFactOf(choice: CardRow, stamp: (at: Date) => string): ContextEntry {
+  const { card, poll, closed } = choice;
+  const closedAt = choice.closedAt ? stamp(choice.closedAt) : null;
+  const closes = stamp(choice.closes);
+  const when = stamp(choice.at);
+  const tally = poll && card.options.map((label, i) => {
+    const by = poll.voters.filter(v => v.options.includes(i)).map(v => v.name);
+    return { label, count: by.length, by };
+  });
+  const render = (full: boolean) => {
+    const question = full ? { question: card.question } : {};
+    if (poll && tally) {
+      const options = full ? tally : tally.map(({ count, by }) => ({ count, by }));
+      const result = { ...question, closed, closedAt, closes, options, not_yet: poll.pending };
+      return `（系统记录 ${when}，${choice.maker}发起的${card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`;
+    }
+    const state = { ...question, ...(full ? { options: card.options } : {}), asked: choice.asked, closed,
+      closedAt, selected: choice.selected === null ? null : card.options[choice.selected], closes };
+    return `（系统记录 ${when}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
+      (closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
+  };
+  return { role: "user", text: render(true), cardFact: { seq: Number(choice.seq), brief: render(false) }, attachments: [], created: true };
+}
+
 /** A message as loaded: its entry, its seq, and where it belongs (`answers`). */
 interface Loaded {
   pollFact?: boolean;
@@ -848,6 +875,10 @@ async function loadPage(
   earlierFiles?: EarlierFiles,
 ): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null }> {
   const group = run.group !== null;
+  // A group plan needs just the maker's visible card posts. Keep every lookup field private.
+  const groupCards = group && run.choices && run.group?.place !== "social" && run.replay !== undefined;
+  const replayRow = groupCards ? "$11::boolean and m.sender_id = $1 and m.body ? 'card' and m.seq > $3" : "$11::boolean and m.sender_id = $1";
+  const privateRow = groupCards ? "false" : replayRow;
   // Two calls or more of its assignment: each is labelled as calling it (`speakerLabel` `called`), and kept whatever else is
   // left out (`ContextEntry.pinned`; T2 fix 1, F11). One needs neither: it is the newest message, always shown.
   const calls = run.group !== null && run.group.calls.length > 1 ? new Set(run.group.calls) : null;
@@ -870,14 +901,14 @@ async function loadPage(
               then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting, r.timed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
-            case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
-            case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
-            case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
+            case when ${replayRow} then m.id::text end as message_id,
+            case when ${privateRow} then r.id::text end as run_id,
+            case when ${replayRow} then m.created_at end as created_at,
             ${earlierFiles ? "case when m.client_txn = r.id::text and r.follow_up_of is null then r.attachment_coverage end as attachment_coverage," : ""}
             case when m.sender_id = $1 then m.body ->> 'unkept' end as unkept,
-            case when $11::boolean and m.sender_id = $1 then m.body -> 'toolCalls' end as tool_calls,
-            case when $11::boolean and m.sender_id = $1 then m.body -> 'webSources' end as web_sources,
-            case when $11::boolean and m.sender_id = $1 then m.body -> 'webCites' end as web_cites
+            case when ${replayRow} then m.body -> 'toolCalls' end as tool_calls,
+            case when ${privateRow} then m.body -> 'webSources' end as web_sources,
+            case when ${privateRow} then m.body -> 'webCites' end as web_cites
        from messages m ${VISIBLE_JOIN}
        join principals sp on sp.id = m.sender_id
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
@@ -902,7 +933,7 @@ async function loadPage(
       group,
       run.group?.calls ?? [],
       run.upTo ?? null,
-      !group && run.replay !== undefined,
+      !group && run.replay !== undefined || !!groupCards,
       only === null ? null : [...only],
       unread,
       run.refs !== undefined,
@@ -978,7 +1009,7 @@ async function loadPage(
   }
   // Only an offer of ask_agent may read what the ask did. Other tools from that reply can still return
   // when errands are off, without paying to read an errand's reports or revealing whom it went to.
-  const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
+  const asks = group || run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
   const cards = await cardsFor(q, [run.agentId], rows.flatMap(r => r.choice_id ? [r.choice_id] : []), run.upTo);
   const stamp = (at: Date) => {
     const { date, time } = siteDateTime(at, run.timeZone ?? "UTC");
@@ -993,12 +1024,16 @@ async function loadPage(
     const seq = Number(r.seq);
     const source = cards.get(run.agentId + "|" + r.choice_id);
     const choice = source && Number(source.seq) > (run.group?.after ?? 0) ? source : null;
-    const picked = choice && Number(choice.answer) === seq && choice.selected !== null && choice.answered
-      ? `（系统记录 ${stamp(choice.answered)}，${r.sender_name}点了选项：${choice.card.options[choice.selected]}，回答${choice.maker}的「${choice.card.question}」）` : null;
+    const tap = choice && Number(choice.answer) === seq && choice.selected !== null && choice.answered
+      ? `（系统记录 ${stamp(choice.answered)}，${r.sender_name}点了选项：${choice.card.options[choice.selected]}` : null;
+    const picked = tap && choice ? `${tap}，回答${choice.maker}的「${choice.card.question}」）` : null;
     const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply with visible text or a picture it drew, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
-    const scope = run.replay;
+    const posted = choice && choice.agent === run.agentId && Number(choice.seq) === seq && seq > from && r.placed
+      && choice.card.sourceSeq > (run.group?.after ?? 0) ? { ...choice.card, seq } : undefined;
+    // Do not trust a group body to contain only the posted card. No other trace may reach even a receipt.
+    const scope = !group || (posted && toolCallsOf(r.tool_calls)?.every(c => isCard(c.name))) ? run.replay : undefined;
     const mine = role === "assistant" ? (r.attachments ?? []) : [];
     const picture = mine.find((a) => a.inline === true);
     const drawing = picture !== undefined && drawnFor.has(picture.id) && scope?.tools.has(GENERATE_IMAGE) === true && toolCallsOf(r.tool_calls)?.some((c) => c.name === GENERATE_IMAGE) === true;
@@ -1006,7 +1041,7 @@ async function loadPage(
       scope !== undefined && role === "assistant" && r.message_id !== null && r.created_at !== null && (hasVisibleText(r.text ?? "") || mine.length > 0)
         ? { messageId: r.message_id, day: siteDateTime(r.created_at, scope.timeZone).date, webSources: r.web_sources, webCites: r.web_cites }
         : null;
-    const ack = scope !== undefined && role === "assistant" && !r.placed;
+    const ack = !group && scope !== undefined && role === "assistant" && !r.placed;
     const askRow = r.run_id === null ? undefined : asks.get(r.run_id);
     // A call at or before where what is shown begins (`from`: the asker's line, a new topic, a rolling summary's end) is shown as its text
     // only: its files are never the model's, only recorded (`hidden`) — as not visible only when the asker's line, the membership cutoff,
@@ -1056,12 +1091,14 @@ async function loadPage(
         }),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
+        ...(tap && choice ? { cardFact: { seq: Number(choice.seq), brief: tap + "）" } } : {}),
         ...afterClaim(r.unkept),
       };
       const entry = scope === undefined || facts === null ? plain : withReplay(plain, r.tool_calls, {
         ...facts,
         refs,
         ...(askRow === undefined ? {} : { asked: askedOf(askRow, show?.asked === true) }),
+        ...(posted ? { card: posted } : {}),
         drawing: drawing && show?.drawn === true,
       }, scope, show?.real);
       if (mine.length > 0) {
@@ -1097,24 +1134,10 @@ async function loadPage(
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (choice && Number(choice.seq) === seq) {
-      // Keep the state on the input side even when the maker is this very Agent.
-      const state = { question: choice.card.question, options: choice.card.options, asked: choice.asked, closed: choice.closed,
-        closedAt: choice.closedAt ? stamp(choice.closedAt) : null, selected: choice.selected === null ? null : choice.card.options[choice.selected], closes: stamp(choice.closes) };
-      const poll = choice.poll;
-      const result = poll && {
-        question: choice.card.question, closed: choice.closed, closedAt: state.closedAt, closes: state.closes,
-        options: choice.card.options.map((label, i) => {
-          const by = poll.voters.filter(v => v.options.includes(i)).map(v => v.name);
-          return { label, count: by.length, by };
-        }),
-        not_yet: poll.pending,
-      };
-      const text = result
-        ? `（系统记录 ${stamp(choice.at)}，${choice.maker}发起的${choice.card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`
-        : `（系统记录 ${stamp(choice.at)}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
-        (choice.closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
-      const fact: ContextEntry = { role: "user", text, attachments: [], created: true };
-      return [loadedOne, { ...loadedOne, pollFact: !!poll, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
+      const fact = cardFactOf(choice, stamp);
+      // Sort the state just after the reply whose call it updates. Otherwise keep the old input order.
+      const replayed = loadedOne.entry.replay?.some(round => round.cardSeq === seq) === true;
+      return [loadedOne, { ...loadedOne, pollFact: !!choice.poll, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: replayed, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
     }
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
     // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
@@ -1178,7 +1201,9 @@ export function labelledEntry(
   const { name, handle, role, quoted, called } = speaker;
   const label = speakerLabel(mark, labelName(name, handle), role, called === true);
   if (isAlbumEntry(entry)) return { ...entry, lead: label };
-  return { ...entry, text: `${label}${quoted ? "\n" : ""}${entry.text}` };
+  const prefix = label + (quoted ? "\n" : "");
+  return { ...entry, text: prefix + entry.text,
+    ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: prefix + entry.cardFact.brief } } : {}) };
 }
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded). */

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { partText } from "../src/agents/runtime/context.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -431,4 +432,28 @@ it("an invalid choice cannot stand as a success even if the correction fails", a
   expect(gateway.calls.length).toBe(2);
   expect(gateway.calls[1]?.toolChoice).toBe("none");
   expect((await db.query("select 1 from messages where conversation_id=$1 and seq>$2 and kind='text'", [room, source])).rowCount).toBe(0);
+});
+
+it("replays only the maker's posted card in a group with the original local deadline and a dated tally", async () => {
+  const { guest, owner, room } = await prepare();
+  const seq = await say(guest, room);
+  const poll = { ...input, mode: "signup", closes_at: new Date(Date.now() + 86_400_000).toISOString().slice(0, 16) };
+  gateway.callTools([{ name: "current_time", input: {} }]).callTools([{ name: "start_poll", input: poll }], { text: "一起选" });
+  await app.agentWorker.runOnce();
+  const body = (await db.query("select body from messages where conversation_id=$1 and seq=$2", [room, seq + 1])).rows[0]!.body;
+  expect(body.toolCalls).toEqual([{ name: "start_poll", input: poll, round: 2, terminal: true, outcome: "ok", bindings: {} }]);
+  expect(await read(owner, room, seq + 1)).not.toHaveProperty("toolCalls");
+  expect((await answer(owner, room, seq + 1, 1)).status).toBe(200);
+  expect(gateway.pending()).toBe(0);
+  gateway = scriptedGateway();
+  await say(owner, room, "@host_bot 结果呢");
+  gateway.reply("好");
+  await app.agentWorker.runOnce();
+  const turns = gateway.calls.at(-1)!.messages;
+  const parts = turns.flatMap(t => t.parts);
+  expect(parts.filter(p => p.type === "tool-call")).toEqual([{ type: "tool-call", id: expect.any(String), name: "start_poll", input: poll }]);
+  expect(parts.map(partText).join("").split(input.question)).toHaveLength(2);
+  const facts = turns.filter(t => t.role === "user").flatMap(t => t.parts.map(partText)).join("");
+  expect(["发起的认领", '"count":1', "closedAt", "not_yet"].every(s => facts.includes(s))).toBe(true);
+  expect(input.options.some(s => facts.includes(s))).toBe(false);
 });

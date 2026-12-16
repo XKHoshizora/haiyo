@@ -24,6 +24,7 @@ import { activityHere, recentActivity, recentSql, type RecentActivity } from "./
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
+import { isCard } from "../messages/card-label.ts";
 import { groupCanPoll, planPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, choiceInput, OFFER_CHOICES, type Choice } from "../messages/choices.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
@@ -2887,7 +2888,9 @@ export class DbAgentPort implements AgentPort {
        */
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
-        const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Map(offer.tools.map((tool) => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
+        // Polls exist only in groups. There, the maker may see the card call alone, never another tool's history.
+        const tools = inSite && refs && offer ? offer.tools.filter(t => !away || (group && choices && isCard(t.name))) : [];
+        const replay = tools.length ? { replay: { tools: new Map(tools.map(tool => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
         const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // Like an opening this turn has no new author. The original call still anchors the
         // history and authorises the tools. Put our fact after the answer, never in a replay

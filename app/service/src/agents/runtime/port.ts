@@ -329,7 +329,7 @@ export interface Delta {
 
 /**
  * One tool call of the rounds a reply's answer was written with (worker.ts `toolReply`; harness design §3), as the worker
- * saw it answered — what agents/replay.ts `storedToolCalls` keeps of it beside the reply in its own conversation.
+ * saw it answered — what agents/replay.ts `storedToolCalls` keeps of it beside the reply.
  */
 export interface ToolTrace {
   /** The tool it called (any name: the store keeps none but those it replays). */
@@ -340,6 +340,8 @@ export interface ToolTrace {
   outcome: "ok" | "refused";
   /** "ok" only: its input as the model wrote it. For a drawing, only what the tool says it sent. A refusal keeps none. */
   input?: unknown;
+  /** Only the card that ended the reply shares its round with the posted words. */
+  terminal?: true;
   /** "refused" only: the fixed sentence the model was answered with (`{error}` or the loop's `{note}`). */
   said?: string;
   /** "ok" `search_messages`: how many messages it handed over. */
@@ -363,8 +365,8 @@ export interface Reply extends LookupFields {
   stopped: boolean;
   truncated: boolean;
   /**
-   * A reply that ended as an answer after tool rounds: the calls of exactly the rounds its answering request carried
-   * (worker.ts `toolReply`), for its own conversation's later replies (agents/replay.ts). Absent: none — the plain call, a
+   * The rounds carried by the answering request and any card that ended it in that same round
+   * (worker.ts `toolReply`), for this Agent's later replies here (agents/replay.ts). Absent: none — the plain call, a
    * stop, a time-out, `extend` ending it, a reply offered no tools.
    */
   toolCalls?: readonly ToolTrace[];

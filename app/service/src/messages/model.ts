@@ -405,8 +405,8 @@ export type WireCoverage = z.infer<typeof coverageWireSchema>;
 /**
  * Body keys only the context of the same Agent's later replies may read (agents/context.ts `loadPage`; harness design
  * §3, attack R3-m1): never rendered (`toWire` picks its keys one by one), searched, summarised or reviewed, and any new
- * reader of raw bodies — an export, an admin view — must leave them out. `toolCalls`: an Agent's reply's calls in its own
- * conversation (agents/replay.ts). `material` (errands): read by the opening's loader alone, never rendered, searched, summarised or
+ * reader of raw bodies — an export, an admin view — must leave them out. `toolCalls` keeps the Agent's calls in its own
+ * conversation and only its posted card call in a group (agents/replay.ts). `material` (errands): read by the opening's loader alone, never rendered, searched, summarised or
  * reviewed. The errands' `errand` and `report` keys are NOT here: they are sent to the conversation's owner (the errands lanes add
  * them to the wire) so that the page can draw the 转述 label.
  */

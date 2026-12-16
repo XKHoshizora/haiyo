@@ -40,7 +40,8 @@ export type { ReasoningLevel } from "../config.ts";
 
 export type Part =
   | { type: "audio"; mime: string; data: Uint8Array; label: string; windowTokens: number; billableTokens: number }
-  | { type: "text"; text: string }
+  // Dated card facts regain their question and labels if the matching call is lowered.
+  | { type: "text"; text: string; whenLowered?: string }
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array };
 
@@ -159,7 +160,8 @@ export interface ModelCall {
   cachePrefix?: { system: number; withoutTools?: number; turns: number };
   /**
    * The conversation, oldest first. An earlier reply's tool use may return in it (the replay: `ReplayCall` parts in an
-   * assistant turn, then a `tool` turn of their `ReplayResult`s, then the reply's text in the next assistant turn). The
+   * assistant turn, then a `tool` turn of their `ReplayResult`s). An answer ending in a card puts its text with
+   * that call. Otherwise the reply's text follows the results in the next assistant turn. The
    * replay is sent in the protocol's own form only when the tools are sent and offer every tool it calls; otherwise it
    * is lowered — its calls and results left out and the assistant turns they split joined again — which is exactly the
    * request the same conversation made without a replay. A call with no replay is sent as it always was.
@@ -971,7 +973,7 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
     role: "user" as const,
     content: parts.flatMap((p): Array<TextPart | FilePart> =>
       p.type === "text"
-        ? [{ type: "text" as const, text: p.text }]
+        ? [{ type: "text" as const, text: native === null ? p.whenLowered ?? p.text : p.text }]
         : p.type === "audio" && audio
           ? [audioPosition(audio, p)]
           : p.type === "image" || p.type === "audio"

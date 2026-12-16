@@ -3,6 +3,7 @@ import { turnSpeaks, type FriendTurn } from "./friends/groups.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
+import { isCard } from "../messages/card-label.ts";
 import { replacePoll } from "../messages/polls.ts";
 import { postChoices, type Choice } from "../messages/choices.ts";
 import type { Config } from "../config.ts";
@@ -303,7 +304,7 @@ export interface AgentReply extends LookupFields {
   refs?: RunRefs | null;
   /**
    * The calls of the rounds its answer was written with (runtime/port.ts `Reply.toolCalls`): kept beside it as
-   * `toolCalls`, as agents/replay.ts `storedToolCalls` keeps them, in the Agent's own conversation only.
+   * `toolCalls`, as agents/replay.ts `storedToolCalls` keeps them. Only a posted card can keep its call in a group.
    */
   toolCalls?: readonly ToolTrace[];
   /** Only which delivery labels the final answer copied, before taking the labels out. */
@@ -789,12 +790,10 @@ export async function postAsAgent(
   if (found.length > 0) body.found = found;
   const queries = own ? queriesOf(searched) : [];
   if (queries.length > 0) body.queries = queries;
-  // The calls of the rounds its answer was written with (harness design §3): in its own conversation only, where a later
-  // reply offered those tools is shown them (agents/replay.ts), never in a group nor on an acknowledgement (which returned
-  // above), and none when there were more than the tools' per-reply caps allow. A web call keeps, besides, an excerpt of
-  // its first pages (title and snippet, cut: web text). Read by that context alone (`CONTEXT_ONLY_KEYS`): never
-  // sent, searched, summarised or logged.
-  const toolCalls = own && !ack && reply.toolCalls ? storedToolCalls(reply.toolCalls, refs, maxCallsOf(config.tools)) : null;
+  // A group keeps only the call behind a posted card. Never carry a private lookup into group history,
+  // or a provisional success into a reply whose card was dropped. CONTEXT_ONLY_KEYS covers both cases.
+  const trace = reply.toolCalls?.filter(c => isCard(c.name) ? !!reply.choice && config.chatChoices === "on" : own);
+  const toolCalls = !ack && trace?.length ? storedToolCalls(trace, refs, maxCallsOf(config.tools)) : null;
   if (toolCalls !== null) body.toolCalls = toolCalls;
   // An errand's turn: the atomic claim of (side, turn, revision, thread position), in this transaction, with the message (T14). Zero
   // rows — a stale run, one that read an older disclosed set, a turn made meanwhile — and nothing is posted: the run is marked
