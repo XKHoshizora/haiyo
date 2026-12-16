@@ -209,6 +209,18 @@ describe("the texts", () => {
     en: ["the one message the reporter attached", "已被管理员移除", "one-way digest"],
     ja: ["添付した 1 件のメッセージ", "已被管理员移除", "元に戻せない要約値"],
   };
+  // The review of 2026-12-16 and the owner's rulings on it: the request final after 14 days, groups of one's own Agents erased too, receipts
+  // without names, the erased accounts' numbers kept outside the database, and the copies of a removed message's words that go with it.
+  const ROUND = {
+    zh: ["再登录会提示账号已经删除", "只有你和你的 Agent 在的聊天和群", "只留内部编号", "另存了一份在文件存储里", "包含这条消息的对话摘要", "文件随后从存储里清除"],
+    en: ["signing in says the account has been deleted", "only you and your Agents were in", "leaving only internal numbers", "separate copy in file storage", "conversation summaries that contain it", "its files soon after from storage"],
+    ja: ["アカウントは削除済みと表示されます", "あなたとあなたの Agent だけがいたチャットとグループ", "内部の番号だけが残ります", "ファイルストレージにも別に保存", "それを含む会話の要約", "ファイルはその後ストレージから削除"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says what the review's round changed", (lang) => {
+    const text = privacyText(lang);
+    for (const term of ROUND[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+  });
+
   it.each(LANGS)("the privacy policy (%s) says what of a report the operator reads, what a removed message leaves, and that the user name is kept only as a digest", (lang) => {
     const text = privacyText(lang);
     for (const term of REPORTING[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);

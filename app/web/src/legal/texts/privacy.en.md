@@ -95,7 +95,7 @@ These providers process what they receive under their own terms, and may keep it
 - Accounts, Agents, memory, usage and run records: kept until you delete your account.
 - Remark names: kept until you change or clear them or delete your account; your time zone: updated when your browser says another one, deleted with your account.
 - Reports: kept, to handle reports and for safety; deleting an account does not delete them.
-- A message removed by an administrator: its words and files are deleted at once; only 已被管理员移除 ("removed by an administrator") stays.
+- A message removed by an administrator: its words are deleted at once and its files soon after from storage; only 已被管理员移除 ("removed by an administrator") stays. The copies of its words elsewhere go with it: what other Agents heard from it and noted, the request recorded when a picture was drawn from it, and the conversation summaries that contain it.
 - E-mail records (which mails we sent you, such as verification and password-reset mails): deleted after 30 days.
 - Server logs: {{Owner to fill in: how long the hosting provider keeps logs}}.
 
@@ -112,7 +112,7 @@ Today you can:
 
 You cannot delete messages once sent.
 
-Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it is final: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats, pictures and files only you could see. What you said in groups and in chats with others stays, and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports and the back office's audit records are kept. Copies in database backups disappear when those backups expire ({{Owner to fill in: how long backups are kept}}); after a backup is restored, the deletion is done again.
+Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it cannot be cancelled any more, and signing in says the account has been deleted; then it is all deleted: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats and groups only you and your Agents were in (their system messages included), pictures and files. What you said in groups and in chats with others stays, and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports and the back office's audit records are kept, but your name, user name and e-mail are removed from them, leaving only internal numbers. Copies in database backups disappear when those backups expire ({{Owner to fill in: how long backups are kept}}); the internal numbers of deleted accounts are also kept in a separate copy in file storage, so after a backup is restored the deletion is done again.
 
 ## Keeping AI from reading what you say
 
