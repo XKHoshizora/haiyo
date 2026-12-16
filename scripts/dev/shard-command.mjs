@@ -4,3 +4,10 @@
 export function shardCommand(vitest, i, n, args) {
   return [process.execPath, [vitest, "run", `--shard=${i}/${n}`, ...args]];
 }
+
+// The databases a run drops at its end: exactly those it made — the shards' databases the runner made itself, and the ones
+// its shards' global setups wrote down as made (HAIYO_TEST_MADE: the workers' copies) — each once, and only a test
+// database's name (test-databases.mjs). Nothing is chosen by a prefix: a database the run did not make is never touched.
+export function databasesToDrop(made, isTestDatabaseName) {
+  return [...new Set(made.map((n) => n.trim()).filter((n) => n !== "" && isTestDatabaseName(n)))];
+}

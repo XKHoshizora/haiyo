@@ -85,9 +85,11 @@ jobs:
           for i in $(seq 1 60); do docker exec pg pg_isready -h 127.0.0.1 -U postgres -d af_test && exit 0; sleep 1; done
           docker logs pg; exit 1
       - run: npm ci
-      # The migrations run by the suite's own global setup (tests/helpers/global-setup.ts), once per shard.
+      # The migrations run by the suite's own global setup (tests/helpers/global-setup.ts), once per shard; it then copies the
+      # migrated database for each of the shard's workers, which run 3 files side by side (the runner has 4 CPUs; Postgres
+      # uses the rest). The shards split the files by their measured time (tests/durations.json).
       - name: Run this shard
-        run: npx vitest run --shard=${{ matrix.shard }}/6 --reporter=default --reporter=json --outputFile.json=vitest-shard.json
+        run: npx vitest run --shard=${{ matrix.shard }}/6 --maxWorkers=3 --reporter=default --reporter=json --outputFile.json=vitest-shard.json
       - name: Count passed / failed / skipped
         if: always()
         env:
