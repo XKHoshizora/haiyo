@@ -166,15 +166,18 @@ export async function friendJudgementsOn(q: Queryable, day: string): Promise<num
 /**
  * One friend-chat call, already reserved (`reserveFriendCalls`): `questions` about `state`, bounded as every judgement is (each channel
  * its `timeoutMs`). The answers by key (a key left out is no answer), or null when there is no judgement model or the call failed —
- * no new speaker is authorised. An Agent group may already have unanswered requests from before that line.
+ * no new speaker is authorised. An Agent group may already have unanswered requests from before that line. `optional`: the question
+ * nobody's line needs, which leaves the judgement's last places in flight to those that do (judge/client.ts `ask`).
  */
-export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[], stop?: AbortSignal): Promise<Map<string, Answer> | null> {
+export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[], stop?: AbortSignal, optional = false): Promise<Map<string, Answer> | null> {
   const judgeConfig = deps.config.judge;
   if (deps.judge === null || judgeConfig === null) return null;
   try {
     const deadline = AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length));
     const signal = stop ? AbortSignal.any([stop, deadline]) : deadline;
-    return await (typeof state === "string" ? deps.judge.ask(state, questions, signal) : deps.judge.ask(JSON.stringify(state), questions, signal, "json"));
+    return await (typeof state === "string"
+      ? deps.judge.ask(state, questions, signal, undefined, optional)
+      : deps.judge.ask(JSON.stringify(state), questions, signal, "json", optional));
   } catch {
     return null;
   }

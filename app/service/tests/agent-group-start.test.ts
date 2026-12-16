@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decideGroupStart, GROUP_START, GROUP_START_KEY, GROUP_START_NOBODY, groupStartRequest, leaseQuietGroup, readOpener } from "../src/agents/friends/group-start.ts";
 import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
 import { createFriendsWorker } from "../src/agents/friends/worker.ts";
@@ -148,9 +148,13 @@ describe("as shipped it only observes", () => {
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
     const used = async () => (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from judge_usage where day = $1::date", [day])).rows[0]!.calls;
     const before = await used();
+    const spy = vi.spyOn(judge, "ask");
     await with_({ judgePerOwnerDay: 1 }, async () => {
       expect(await app.friends.tick()).toBe(0);
       expect(asked(from)).toHaveLength(1);
+      // Nor a place among the judgement's calls in flight that a person's line may need (judge/client.ts `optional`).
+      expect(spy.mock.calls.filter(([, questions]) => questions.some((q) => q.key === GROUP_START_KEY)).map((call) => call[4])).toEqual([true]);
+      spy.mockRestore();
       expect((await db.query("select 1 from friend_judge_usage where owner_id = $1", [owner.id])).rowCount).toBe(0);
       // Counted in the site's day all the same.
       expect(await used()).toBe(before + 1);

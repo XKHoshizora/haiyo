@@ -167,7 +167,8 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
     return done({ nobody: "refused" });
   }
   const request = groupStartRequest(able, lines, lease.quietHours);
-  const answers = await askFriendJudge(deps, request.state, request.questions);
+  // Optional at the client too: it never takes a place among the calls in flight that a person's line may need.
+  const answers = await askFriendJudge(deps, request.state, request.questions, undefined, true);
   const read = readOpener(able, answers?.get(GROUP_START_KEY));
   if (read === null) {
     await release(true);
