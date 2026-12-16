@@ -64,9 +64,12 @@ test("in the owner's own chat: the line under the reply that set it; at the hour
 test("in a group: the owner's own words set it; every member sees the line and the reply; a member's ask sets nothing; a member's 停掉 reaches the owner", async ({ people }) => {
   const ann = await people.member("Ann");
   const bo = await people.member("Bo");
+  // (A group is made with two others at least: Cy, who only sits there.)
+  const cy = await people.member("Cy", { open: false });
   await befriend(ann, bo);
+  await befriend(ann, cy);
   const agent = await agentApi(ann, { name: `团子${uniq(4)}` });
-  const group = await groupApi(ann, [bo]);
+  const group = await groupApi(ann, [bo, cy]);
   await addApi(ann, group.id, agent.id);
   const tag = uniq(4);
 

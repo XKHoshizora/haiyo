@@ -141,9 +141,11 @@ function errandAnswer(state, question) {
 export const TIMER_MARKS = ["每周", "每晚", "每天", "提醒", "分钟后"];
 function timerAnswer(state, question) {
   if (question?.type !== "noul" || !String(question.instructions ?? "").includes("ask, in their own words, for this timer")) return null;
+  // The timer's state is a JSON object, and the judgement client sends such a state as the object itself (judge/client.ts, format
+  // "json"), not as its text.
   let said = "";
   try {
-    said = String(JSON.parse(String(state ?? "")).owner_message ?? "");
+    said = String((typeof state === "object" && state !== null ? state : JSON.parse(String(state ?? ""))).owner_message ?? "");
   } catch {
     said = "";
   }
