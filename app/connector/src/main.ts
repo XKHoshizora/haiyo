@@ -11,7 +11,7 @@ import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./
 import { SELF } from "./self.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
-import { proxyHosts } from "./cli/claude.ts";
+import { proxyHosts } from "./proxy.ts";
 
 /**
  * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
@@ -386,7 +386,7 @@ export const ON_LINE = {
   stopped: "已停止，你的 Agent 现在不在线。",
   /**
    * (2026-12-16, the ruling on keeping the proxy) The products go out through the proxy this window names: said once, at the start, by its
-   * host and port alone (cli/claude.ts `proxyHosts`) — never a user name or password its address may carry.
+   * host and port alone (proxy.ts `proxyHosts`) — never a user name or password its address may carry.
    */
   proxy: (products: string, hosts: readonly string[]) =>
     `${products} 会通过这个窗口设置的代理${hosts.length > 0 ? ` ${hosts.join("、")} ` : ""}连接自己的服务。`,

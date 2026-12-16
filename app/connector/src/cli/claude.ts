@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Binary } from "../products/product.ts";
 import { npmProgram } from "./npm.ts";
+import { PROXY_NAMES } from "../proxy.ts";
 
 /**
  * THE LAUNCH BLOCK of Claude Code (wiring 2026-12-08 §3; E1 "Recommended launch", q5b), THE SAME ON EVERY RUN — there is no resume — and
@@ -115,35 +116,9 @@ const KEEP = [
   "LC_ALL",
   "LC_CTYPE",
   // The owner's own way out to the network, as programs read it: either case outside Windows (where a name has none)
-  ...["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]),
+  ...PROXY_NAMES.flatMap((k) => [k, k.toLowerCase()]),
 ];
 export const FIXED_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1" } as const;
-
-/** The kept variables whose value is a proxy a launch goes out through (`NO_PROXY` only names exceptions). */
-const PROXY_VARS: ReadonlySet<string> = new Set(["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]);
-
-/**
- * (2026-12-16, the controller's ruling on keeping the proxy) The proxies every launch goes out through, as the window says them: each proxy
- * variable `KEEP` passes on, read as `launchEnv` reads names, by its host and port alone — a user name or a password its address may carry,
- * and its path, are never taken — each once; `null` for one whose address cannot be read. Empty: no proxy.
- */
-export function proxyHosts(parent: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): Array<string | null> {
-  const out = new Set<string | null>();
-  for (const [k, v] of Object.entries(parent)) {
-    if (v === undefined || v.trim() === "") continue;
-    const name = k.toUpperCase();
-    if (!PROXY_VARS.has(name) || (platform !== "win32" && k !== name && k !== name.toLowerCase())) continue;
-    let host: string | null;
-    try {
-      // An address written without its scheme (`127.0.0.1:7890`, as many tools take it) is read as one with `http://`.
-      host = new URL(v.includes("://") ? v.trim() : `http://${v.trim()}`).host || null;
-    } catch {
-      host = null;
-    }
-    out.add(host);
-  }
-  return [...out];
-}
 
 /**
  * The launch's environment: the OS basics of `parent`, the fixed variables — and, for the key launch only (`key`), the owner's API key

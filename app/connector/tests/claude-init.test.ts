@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { killTree } from "../src/proc.ts";
-import { FIXED_ENV, launchEnv, proxyHosts } from "../src/cli/claude.ts";
+import { FIXED_ENV, launchEnv } from "../src/cli/claude.ts";
+import { proxyHosts } from "../src/proxy.ts";
 import { ClaudeProduct } from "../src/products/claude.ts";
 import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
 
