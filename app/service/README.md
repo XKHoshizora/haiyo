@@ -436,7 +436,9 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}], spent: {today, todayEstimated, days: [{day, usd, estimated}], warnUsdPerDay}}`; never a route |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, proofUntil, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro}], expiresAt}}` or `{ok: false, error}`; never the key |
+| `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
@@ -699,25 +701,66 @@ at each send and holds one numbered credential at a time (Push notifications).
   pair and one request to each of Apple's hosts for a device token that cannot exist (a silent push, kept by nobody) — a
   403 on either is `refused`, no answer `unreachable`, anything else `not_refused`. It stores nothing but its audit row. The command holds its transaction for the call, at most 20 seconds.
 
-站点模型 (`docs/design/2026-12-10-admin-site-models-and-prices.md`, revision 2; `src/site-models.ts`): the list of models the site
-uses is `SITE_MODELS` — the models and their routes, which only the deployment changes — with the back office's entry per model
-id applied: `label`, `tier`, `inputMicroPerToken`, `outputMicroPerToken`, `shelf` `on` | `off`. One row of `site_settings`
-(`site_model_overrides`, migration 124) holds the entries; a model with none is the deployment's. 下架 (`shelf: "off"`) leaves a
-model out of `GET /api/models` and refuses it as a NEW choice (an Agent created or switched to it, a memory model chosen anew);
-an Agent already on it — its model sent back unchanged — and everything that calls a model go on as before.
-- `GET /api/admin/site-models` (`site.models`): one row per deployment model, in its order — `id`, the values in effect, the
-  deployment's own (`deployed`) and the entry (`entry`, null when none). Never a route. The stored entries are read first and
-  the running list rebuilt from them. With them `spent` (What the site spends on its models, Metering): `today` and, newest first,
-  each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
-  for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the deployment's
-  `SITE_MODELS_WARN_USD_PER_DAY` (null: none).
-- `siteModel.set` `{id, expected, fields}` and `siteModel.clear` `{id, expected}` (`site.models`, `money`: a proof for exactly
-  it): `expected` is the model's entry as the page opened it (null: none) — another one committed since refuses 409
-  `site_model_changed` (「别人刚改过，请重新打开」) and changes nothing; a model the deployment has not, 400
-  `site_model_unknown`. Writers take one advisory lock on the setting's name (also while it has no row). `result`:
-  `{id, ref, changes: [{field, before, after}], entry}` (clear: `hadEntry` in place of `entry`); audit target `ref`
-  (`model:<id, other characters as ->:<8 hex of its SHA-256>`), field `{changed}`. After the commit the running list is
-  rebuilt from what is committed (one replica).
+模型与功能 and 供应商 (`docs/design/2026-12-16-admin-models-and-services.md`, slice 1, with its "After review"; `src/site-config.ts`):
+the list of models the site uses is the deployment's `SITE_MODELS`, then what the back office says of them and the models it
+added from vendors it connected — read from the LAST row of `site_versions` (append-only, migration 155: `{models: [{id, …entry}],
+jobs: {memory?, look?}}`, a job's model an id or null) and `site_connections`. An entry of a deployment's model may change its `label`, `tier`, its two prices
+(only as 站点模型 left them: version 1, copied from `site_settings` `site_model_overrides` by 155) and whom it is offered to
+(`audience`: everybody, `me` — the operator's own account alone —, or `no_new`); an entry with a `route` is a model of a
+connection (its connection and upstream name, with the window, output limit, abilities and prices copied when it was saved).
+Each entry is checked alone (one that cannot be read, or whose connection is gone — or whose address is on no origin its key was
+entered for, `key_origins` — gives way to the deployment's model); the jobs name the models memory and look descriptions use, ALWAYS
+models offered to everybody (never one only the operator may choose) — every job pinned at the first publication to what it used,
+null when it used none; before that `MEMORY.model` / `LOOK.model`, which are only the deployment's starting value (a `LOOK.model`
+that is no site model with vision is one log line, never a refusal to start). With both tables empty the list is exactly the deployment's (tests/site-config-golden.test.ts).
+A model offered to no new people, or only to someone else, is left out of that person's `GET /api/models` (listed in
+`offShelfModels`) and refused as a NEW choice; an Agent already on it goes on. A connection's key is a row of `site_secrets` under
+`connection:<id>` (no variable answers for it) — a moved-in route's too: 搬进后台 copies the key in use for it there, so two routes
+that read one variable get a copy each and never share a key afterwards, and nothing reads the deployment's entry for it again.
+Every site model's call carries its key's origins as `keyOrigins`. A connection's model's id is `<vendor>/<model>` (`other` for
+其他地址; 60 characters at most, else the model name's hash; `~2`… when taken), never an address, and never changes once given.
+- `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
+  site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
+  no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 2000 tokens in, 500 out), agents, usable,
+  deployed}`; `jobs` `{memory, look}`, each `{id, pinned}`; `connections` `[{id, vendor, name, host, moved, revision, keyNeeded (its
+  address is on no origin its key was entered for: the key is asked for again), keyLast4, keySource, models, offered (the upstream names of its models on the list), listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved
+  in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
+  app/shared/official-endpoints.json — one per vendor and host, so a vendor with regions is one tile per region — and `other`
+  (其他地址), each `{id, vendor, name, sub, host}`; `version` (a command's `expected`); `versions`: the last 20, newest first, each
+  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today` and, newest
+  first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
+  for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the
+  deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
+  and when it is read again: once in the first minute after start, then about hourly); `proofUntil` (until when password and code
+  are not asked again on these pages); `linked` (the operator's own account is linked: 先只给我自己试).
+- Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
+  model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
+  key's known prefix first (`sk-ant-`, `sk-or-`, `AIza`, `xai-`, `gsk_`: another vendor's key is refused, `key_of_other_vendor`,
+  其他地址 included; a moved-in route's vendor is its host's), the tile's one official address — never another region's — the list
+  read;
+  `{vendor: "other", key, address}`: the address checked as people's are and its interface found by detection. `{connection,
+  key?}`: a connection as it is, or a new key read at its own address and one of its models on the list asked a sentence. `{siteModel}`: a
+  site model as it would be called now. A model is tried with one sentence and one tool it must call, and one picture when it
+  is said to see. `error`: `key_of_other_vendor` (`vendor`), `address_refused`, `key_refused`, `unreachable`, `nothing_answers`,
+  `model_refused`, `no_key`, `trial_gone`, `key_needed_again` (a connection's stored key is not sent to an address on no origin
+  it was entered for: the key is entered again). Sight counts only when the model named the picture's colour.
+- Commands, the owner's, each under one lock and holding the live version as the page saw it (`expected`; another written since:
+  409 `site_changed`), each taking password and code once per 15 minutes (`proofWindow`: the session's last factor proof,
+  `PAGE_PROOF_SECONDS`) unless it makes somebody a NEW recipient of people's words — a host no model offered to people, nor a
+  job, was called at — which needs a proof made for exactly it (403 `proof_bound_required`, `to`: whom) and mails every owner:
+  `connection.save {trialId, expected, models: [{model, tier, audience: all | me}]}` (`site.secrets`; a vendor connected — its
+  key stored under `connection:<id>` — or more models of one; each model tried in that trial and with a known official price:
+  points = that price × `PRICE_SHARE`, rounded up), `connection.key {connection, trialId, expected}` (a new key, tried, bound to
+  the connection's address; `expected` the connection's `revision` as the page saw it, else 409 `site_changed`; for a moved-in route
+  also written to each service — pictures, a judgement channel — that still reads the old one, never to another route or
+  connection), `connection.moveIn {route, expected}` (搬进后台: its key copied into its own slot), `connection.retire
+  {connection, expected}` (none of its models on the list: its key deleted), `site.publish {expected, models?: [{id, audience?,
+  tier?, label?}], jobs?: {memory?, look?}, trialId?}` (`site.models`; a job changes model only once that model answered — for
+  looks, described a picture — in the trial named; a job's model is never one offered to the operator alone, 400
+  `job_model_refused` / `job_model_private`; nor is a model somebody else's Agent or memory choice is on, 409 `model_used_by_others`), `site.restore {expected, version}` (恢复到这一版: that version — `"0"`, 部署时的设置 —
+  written again as the newest, its models and jobs together; a model an Agent or an owner's memory choice is on that it lacks
+  stays, offered to no new people; so does one the version offers to the operator alone while somebody else is on it). Receipts hold ids and counts; audit rows a connection's
+  `connection:<id>` and a count.
 
 每日额度 (`docs/design/2026-12-16-free-allowance.md` §4; `src/site-numbers.ts`): five numbers the deployment sets — `freeDaily`
 (`FREE_DAILY_POINTS`), `othersDaily` (`OTHERS.pointsPerDay`, what others may use of an owner's Agents a day unless the owner set
@@ -4352,14 +4395,15 @@ Stopping a call (its abort signal) ends it at once and closes the upstream conne
 
 *Session: required.* What a client's model picker reads: the models the site offers and the defaults a provider model
 gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision", "pdf", "reasoning": [levels],
-"contextTokens", "tools": boolean, "othersCeiling": {"<level>": string}, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?}], "othersOwnKeyPoints": string, "providerDefaults": {"contextTokens", "maxOutputTokens"}, "proactiveAvailable": boolean, "webSearchAvailable"?: true,
+"contextTokens", "tools": boolean, "vendor"?: string, "othersCeiling": {"<level>": string}, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?}], "othersOwnKeyPoints": string, "providerDefaults": {"contextTokens", "maxOutputTokens"}, "proactiveAvailable": boolean, "webSearchAvailable"?: true,
 "webSearchPoints"?: string, "memoryCatchUp": {"days", "lines"}}`.
 
 - `siteModels`: `SITE_MODELS` in configuration order (`[]` when none is configured), as 站点模型 changed them, without the
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  the operator said false); `vendor` who people's words are sent to on it (an official vendor's name, by its address's host;
+  absent for any other address, which is never shown). `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a
@@ -9121,8 +9165,8 @@ true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a c
 paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
 price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
 A day holding a call whose usage its upstream did not report (the record's `estimated`: the service counted characters) is an estimate
-and says so (`estimated`; 站点模型 writes 约). Searches, pictures and the judgement model are not in it (each has its own
-figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 站点模型 (`spent`), and
+and says so (`estimated`; 模型与功能 writes 约). Searches, pictures and the judgement model are not in it (each has its own
+figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`), and
 with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
 "usdPerDay" }` (WARN), each once a site day (and again after a restart; both passed between two reads: one line, `"passed": [80, 100]`), read once a minute with the stale-run sweep — one indexed read of
 the day's records, none without the number. It is no fuse: nobody is ever refused because of it, since that would stop people who still

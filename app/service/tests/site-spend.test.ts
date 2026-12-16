@@ -119,10 +119,10 @@ describe("what the site spent on its models", () => {
     expect(lines).toHaveLength(3);
   });
 
-  it("is read on 站点模型 with the models: today and the last 7 days in US dollars, and the number operators are warned at", async () => {
+  it("is read on 模型与功能 with the models: today and the last 7 days in US dollars, and the number operators are warned at", async () => {
     await clearOperators(db);
     const o = await enrolledOwner(app, db);
-    const read = async () => (await o.b.call("GET", "/api/admin/site-models")).json.spent;
+    const read = async () => (await o.b.call("GET", "/api/admin/site")).json.spent;
     expect(await read()).toEqual({ today: "0", todayEstimated: false, days: [], warnUsdPerDay: null });
     const a = await signUp(people, "spendread");
     const now = new Date();

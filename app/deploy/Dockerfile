@@ -12,6 +12,8 @@ WORKDIR /build/app/web
 COPY app/web/package.json app/web/package-lock.json ./
 RUN npm ci
 COPY app/web/ ./
+# What the web client and the service both read (official vendor addresses): app/shared, beside app/web as in the repository.
+COPY app/shared/ /build/app/shared/
 RUN npm run build
 
 # --- 1b. the admin app: app/admin -> static files (served on ADMIN_ORIGIN's host only) ----
@@ -44,6 +46,8 @@ COPY app/service/package.json app/service/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=service /build/app/service/dist ./dist
 COPY app/service/migrations ./migrations
+# Read at run time by the service (src/site-vendors.ts: ../../shared from dist/), as by the web client at its build.
+COPY app/shared /app/shared
 COPY --from=web /build/app/web/dist /app/web
 COPY --from=admin /build/app/admin/dist /app/admin
 # The unprivileged user ships with the official Node image. Local blob storage (when S3_* is not set)

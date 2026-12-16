@@ -212,6 +212,9 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "external_waiting.caller_id", act: "keep", why: "as above" },
   { column: "external_waiting_notices.sender_id", act: "keep", why: "as above" },
   { column: "security_log.operator_id", act: "keep", why: "an operator, not a person" },
+  // (Not a column, so not in the plan: 模型与功能's versions (`site_versions.body`, migration 155) name a person only as the `me` of a model
+  // offered to the operator alone — the operator's own linked account. Kept, as the audit keeps its ids: an id, never content, in an
+  // append-only history; after an erasure such a model is offered to nobody new. `site_connections` names nobody.)
 ];
 
 /** The name every tombstone shows. */

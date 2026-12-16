@@ -20,6 +20,13 @@ import type { Role } from "./permissions.ts";
 export const IDLE_SECONDS = 7 * 24 * 60 * 60;
 /** A factor proof's life: OWASP gives 2–5 minutes for high-value applications (§2d). */
 export const PROOF_SECONDS = 5 * 60;
+/**
+ * The pages of the site's models and vendors (docs/design/2026-12-16-admin-models-and-services.md §2): password and code once per 15
+ * minutes there, not at every save (GitHub's sudo mode keeps two hours) — a command that says so (`Command.proofWindow`) takes the
+ * session's last factor proof within this long. Points, people's accounts and whatever makes somebody a new recipient of people's words
+ * still take a proof made for exactly that operation.
+ */
+export const PAGE_PROOF_SECONDS = 15 * 60;
 /** A request the admin app makes by itself (a refresh, a poll), not the operator: it never moves the activity clock (§2d). */
 export const BACKGROUND_HEADER = "x-admin-background";
 
@@ -117,6 +124,21 @@ export async function requireOperator(op: OperatorAuth, db: Queryable, req: Fast
     activityAt,
     factorAt: row.factor_at,
   };
+}
+
+/** Whether the session's last factor proof is within `seconds` (`PAGE_PROOF_SECONDS`): not spent, only read. */
+export async function factorWithin(q: Queryable, sessionId: string, seconds: number): Promise<boolean> {
+  const { rowCount } = await q.query("select 1 from public.operator_sessions where session_id = $1 and factor_at > now() - make_interval(secs => $2)", [sessionId, seconds]);
+  return (rowCount ?? 0) === 1;
+}
+
+/** When the session's last factor proof stops opening the pages of `PAGE_PROOF_SECONDS` (ISO), or null when it does not now. */
+export async function pageProofUntil(q: Queryable, sessionId: string): Promise<string | null> {
+  const { rows } = await q.query<{ until: Date | null }>(
+    "select factor_at + make_interval(secs => $2) as until from public.operator_sessions where session_id = $1 and factor_at > now() - make_interval(secs => $2)",
+    [sessionId, PAGE_PROOF_SECONDS],
+  );
+  return rows[0]?.until ? rows[0].until.toISOString() : null;
 }
 
 /**

@@ -97,6 +97,8 @@ describe("resolveModel", () => {
         protocol: "anthropic",
         baseUrl: "https://api.example.test/v1",
         apiKey: SITE_ENV.UPSTREAM_TEST_KEY,
+        // (Held to its own address's origin, as people's keys are: docs/design/2026-12-16-admin-models-and-services.md, After review.)
+        keyOrigins: ["https://api.example.test"],
         model: "think-1",
         maxOutputTokens: 8192 + 6000,
         thinkingSwitch: false,
@@ -720,13 +722,14 @@ describe("resolveModel through a provider's interfaces", () => {
     expect(await of(owner, made.id, "chat")).toMatchObject({ via: "openai_chat", call: { baseUrl: `${MAIN}/v1` } });
   });
 
-  it("the call carries the origins its key was entered for, so the gateway checks every request's final url against them (A1); a site model's call carries none", async () => {
+  it("the call carries the origins its key was entered for, so the gateway checks every request's final url against them (A1); a site model's call carries its own address's", async () => {
     const owner = await signUp(app, "ifk");
     const made = await make(owner, ["openai_chat", "anthropic"], [entry("pinned", { interface: "anthropic" })], [{ protocol: "anthropic", baseUrl: "https://claude.example.net/v1" }]);
     const resolved = await of(owner, made.id, "pinned");
     expect(resolved!.call.keyOrigins).toEqual([MAIN, "https://claude.example.net"]);
     const site = await resolveModel(db, config(), { model: { source: "site", id: "fast" }, ownerId: owner.id });
-    expect(site!.call).not.toHaveProperty("keyOrigins");
+    // (A site model's call carries its own address's origin: docs/design/2026-12-16-admin-models-and-services.md, After review.)
+    expect(site!.call.keyOrigins).toEqual([new URL(site!.call.baseUrl).origin]);
   });
 
   it("a provider with one interface (as every migrated one) is called exactly as before: its protocol, its URL", async () => {

@@ -61,14 +61,25 @@ export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medi
  */
 export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
 
-/** A model the site itself offers. `apiKeyEnv` names the environment variable holding the upstream key. */
+/**
+ * A model the site itself offers: one of the deployment's `SITE_MODELS`, or one the back office added from a vendor connected on its
+ * 供应商 page (src/site-config.ts). Its key is found by its slot (src/site-keys.ts `siteKey`): `apiKeyEnv` names the deployment variable
+ * of a deployment's model (and of a route moved into the back office: its slot stays `chat_models:<that variable>`), `keySlot` the slot
+ * of a connection the back office made (`connection:<id>`); exactly one of the two is there.
+ */
 export interface SiteModel {
   id: string;
   label: string;
   tier: "free" | "paid";
   protocol: Protocol;
   baseUrl: string;
-  apiKeyEnv: string;
+  apiKeyEnv?: string;
+  keySlot?: string;
+  /**
+   * A model of a connection of the back office (src/site-config.ts): the origins its key was entered for (`site_connections.key_origins`),
+   * the only ones its calls may send it to. Absent: a deployment's model, whose key goes to its address's origin.
+   */
+  keyOrigins?: readonly string[];
   model: string;
   /** Micro-points per token. */
   inputMicroPerToken: number;
@@ -97,12 +108,26 @@ export interface SiteModel {
    */
   tools: boolean;
   /**
-   * 下架 on 站点模型 in the back office (src/site-models.ts): not offered for a new choice; Agents that use it go on answering. Absent: on
-   * the shelf. Never from `SITE_MODELS`.
+   * 不给新的人选 on 模型与功能 in the back office (src/site-config.ts): not offered for a new choice; Agents that use it go on answering.
+   * Absent: offered. Never from `SITE_MODELS`.
    */
   offShelf?: true;
-  /** The deployment's own entry (`SITE_MODELS`) when the back office changed this one (src/site-models.ts); absent: this is it. */
-  deployed?: SiteModel;
+  /**
+   * 先只给我自己试 (src/site-config.ts): offered for a new choice only to these people (the operator's own account); to everybody else it
+   * is as one off the shelf. Absent: everybody. Never from `SITE_MODELS`.
+   */
+  onlyFor?: readonly string[];
+}
+
+/**
+ * The models the site's own jobs use, as the back office pinned them (src/site-config.ts): memory and tidying a long chat (`memory`),
+ * describing a look (`look`) — each a site model's id, always one offered to everybody (never one only the operator may choose), or
+ * null: the job has no model (it was pinned while the deployment gave it none). Absent (no publication yet): the deployment's starting
+ * value (`MEMORY.model`, `LOOK.model`, else the cheapest free one offered to everybody).
+ */
+export interface SiteJobs {
+  memory?: string | null;
+  look?: string | null;
 }
 
 /**
@@ -1733,8 +1758,13 @@ export interface Config {
   admin: AdminConfig | null;
   /** Encrypts providers' API keys at rest (src/providers/crypto.ts only). */
   providerKeySecret: string;
-  /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
+  /**
+   * The models the site offers: the deployment's `SITE_MODELS` as loaded, then — once the app has published them (src/site-config.ts
+   * `publishSite`) — with what the back office says of them and the models it added. Their keys: `SiteModel`.
+   */
   siteModels: SiteModel[];
+  /** The models the site's own jobs use, as the back office pinned them (`SiteJobs`); absent until its first publication. */
+  siteJobs?: SiteJobs;
   /** `SITE_MODELS_WARN_USD_PER_DAY`: what operators are warned by (metering/site-spend.ts); null: no warning. */
   siteModelsWarnUsdPerDay: number | null;
   /**
@@ -2025,11 +2055,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       );
     }
   }
-  // The writer a site names must be a site model that sees images (strict, as every setting: an operator who named one must not believe
-  // descriptions are written when none could be).
-  if (e.LOOK.model !== null && !e.SITE_MODELS.some((m) => m.id === e.LOOK.model && m.vision)) {
-    throw new Error(`Invalid configuration: LOOK: model "${e.LOOK.model}" is not a site model with vision: true`);
-  }
+  // (A `LOOK.model` that is no site model with vision no longer stops the start — docs/design/2026-12-16-admin-models-and-services.md,
+  // After review 6: it is only the deployment's starting value, the back office may name another; app.ts says so in one line, and no
+  // description is written until a writer is there.)
   const duplicate = e.SITE_MODELS.find((m, i) => e.SITE_MODELS.findIndex((o) => o.id === m.id) !== i);
   if (duplicate) throw new Error(`Invalid configuration: SITE_MODELS: id "${duplicate.id}" appears more than once`);
   if (e.PROVIDER_DEFAULT_CONTEXT_TOKENS !== undefined && e.PROVIDER_DEFAULT_CONTEXT_TOKENS <= e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS) {

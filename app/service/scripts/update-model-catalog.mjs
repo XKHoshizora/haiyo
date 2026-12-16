@@ -100,7 +100,9 @@ PDFs), \`reasoning\`, \`chat\` (takes and answers text, and is not an embedding,
 video or realtime model), \`contextTokens\` (when the catalogue gives one), \`reasoningLevels\` (the lab's \`effort\`
 values among \`low\`, \`medium\`, \`high\`, \`xhigh\`, \`max\`, when it has them), and six abilities that are there only as
 \`true\` (absent: no, or the catalogue does not say): \`tools\` (the catalogue's \`tool_call\`), \`audioIn\` and \`videoIn\`
-(takes audio, video), \`imageOut\`, \`videoOut\` and \`audioOut\` (answers with images, video, audio).
+(takes audio, video), \`imageOut\`, \`videoOut\` and \`audioOut\` (answers with images, video, audio). And \`cost\`, when the catalogue gives
+both halves: the lab's official price, \`{input, output}\` in US dollars per million tokens (what the site's own models' points
+follow; never shown for a person's provider).
 
 An ability is answered only for the model itself (its id, or the id without a \`-latest\` or date suffix), never for a
 name that merely starts with an id. This catalogue's \`tools\` reaches a client as \`reportedTools\`, beside the \`tools\` a

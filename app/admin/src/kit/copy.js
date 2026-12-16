@@ -116,10 +116,9 @@ export const KEY_TEST_UNFINISHED = "没有测完";
 export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问它一个很短的问题，花一点点费用。";
 
 /**
- * 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): a model's name, 免费/付费, its two prices and 上架/下架,
- * changed over the deployment's own values. Prices are points per million tokens (the service's micro-points per token).
+ * 模型与功能 and 供应商 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): the words of both pages, for an owner who runs them
+ * himself, often on a phone. What a choice does, never how; a model is named by its name, a vendor by its own.
  */
-export const SITE_MODELS_LINE = "保存后从下一条回复起生效；已经开始的回复仍按开始时的价格结算。价格是每百万 token 多少点。";
 /**
  * What the site itself spent on these models, worked out at the prices on the page (one point is $0.001 of the vendor's list price).
  * `spent`: the service's (app/service/src/admin/reads/routes.ts), US dollars as decimal strings. A figure that holds a call whose usage
@@ -135,33 +134,70 @@ export function siteSpendLine(spent) {
   const warn = spent.warnUsdPerDay === null ? "" : `一天花到 $${spent.warnUsdPerDay} 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。`;
   return `本站今天在这些模型上花了${about(today)}${usd(Number(spent.today))}，最近 7 天${about(inWeek)}${usd(week)}（按下面的价格折算，1 点是 $0.001；${guessed}不含联网搜索和画图）。${warn}`;
 }
-/** What 下架 does, under its switch. */
-export const OFF_SHELF_HINT = "下架后，新建 Agent 或更换模型时看不到它；已经在用它的 Agent 照常回复。";
-/** 恢复, said as it is (the design's words). */
-export const RESTORE_CONSEQUENCE = "从现在起恢复；已经扣的点数不变";
-/** Under a raised price of a paid model: how paid replies settle (the design's words). */
-export const DEBT_LINE = "余额不够的人会在回复后欠点数";
-/** A price past what one reply on the model can hold: the service's own sentence (app/service/src/admin/copy.ts `PRICE_TOO_LARGE`). */
-export const PRICE_TOO_LARGE = "价格太大了：按这个价格，这个模型一条回复最多要预留的点数超过了系统能记录的上限";
 export const tierLabel = (tier) => (tier === "free" ? "免费" : "付费");
-export const shelfLabel = (shelf) => (shelf === "off" ? "下架" : "上架");
-/** Where a model's values come from. */
-export const MODEL_SOURCES = { deployment: "部署配置", backOffice: "后台改过" };
-const MODEL_FIELDS = { label: "名称", tier: "免费/付费", inputMicroPerToken: "输入价格（每百万 token）", outputMicroPerToken: "输出价格（每百万 token）", shelf: "上架/下架" };
-export const modelFieldLabel = (field) => MODEL_FIELDS[field] ?? field;
-/** A field's value as the page says it. */
-export function modelFieldValue(field, value) {
-  if (field === "tier") return tierLabel(value);
-  if (field === "shelf") return shelfLabel(value);
-  if (field === "inputMicroPerToken" || field === "outputMicroPerToken") return `${value} 点`;
-  return String(value);
-}
+/** 免费 / 付费, as what it means for people. */
+export const tierHint = (tier) => (tier === "free" ? "从每人每天的免费点数里扣" : "从各人的余额里扣");
+/** Whom a model is offered to (app/service/src/site-config.ts AUDIENCES). */
+export const AUDIENCES = [
+  { value: "all", label: "大家", hint: "新建 Agent 或换模型时，大家都能选" },
+  { value: "me", label: "只给我自己试", hint: "只有你关联的个人账号能选到，试好了再给大家" },
+  { value: "no_new", label: "不再给新的人选", hint: "已经在用的 Agent 照常回复" },
+];
+export const audienceLabel = (a) => AUDIENCES.find((x) => x.value === a)?.label ?? a;
+export const NO_LINK_FOR_ME = "要先只给你自己试，先在「找人」里找到你自己的账号，点「关联」。";
 /**
- * The same example for every model: one ordinary reply. Its numbers are written as every number of the back office is — digits alone,
- * no grouping (「2000」, as the prices and the service's own receipts write theirs).
+ * The same example for every model: one ordinary reply (2000 tokens in, 500 out), what the service prices it at (`replyMicro`).
  */
 export const ORDINARY_REPLY = { input: 2000, output: 500 };
-export const replyCostLine = (before, after) => `一条普通回复（输入 ${ORDINARY_REPLY.input} token、输出 ${ORDINARY_REPLY.output} token）：${before} 点 → ${after} 点`;
+/** One ordinary reply's points, short: 「一条约 0.4 点」 (at least 0.1 shown as such, less as 「不到 0.1」). */
+export function replyLine(replyMicro) {
+  if (replyMicro === null || replyMicro === undefined) return "价格不明";
+  const points = Number(BigInt(replyMicro)) / 1_000_000;
+  if (points === 0) return "不花点数";
+  return points < 0.1 ? "一条不到 0.1 点" : `一条约 ${points.toFixed(points < 10 ? 1 : 0)} 点`;
+}
+export const MODELS_LINE = "大家选模型时看到的就是这张表。改动从下一条回复起生效，每一版都留着，随时可以恢复。";
+export const VENDORS_LINE = "密钥只在这里填一次，用到它的地方都跟着变。";
+/** The jobs Haiyo itself runs on a model (slice 1: memory and looks). */
+export const JOBS = [
+  { key: "memory", label: "记忆、整理长聊天", hint: "本站出钱" },
+  { key: "look", label: "描述 Agent 的样子", hint: "要会看图" },
+];
+/** A trial's or a key's outcome, in the page's words (app/service/src/site-trials.ts TrialRefusal). */
+const TRIAL_LINES = {
+  key_refused: "这家供应商不认这个密钥，请检查有没有复制完整",
+  unreachable: "连不上这家供应商，请稍后再试",
+  address_refused: "这个地址不能用：要以 https:// 开头，而且不能是内网地址",
+  nothing_answers: "这个地址没有回答，请检查地址和密钥",
+  model_refused: "供应商说这个模型不能用",
+  no_key: "这家供应商还没有密钥，请先换一把",
+  trial_gone: "试过的结果已经过期（10 分钟），请再试一次",
+  key_needed_again: "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥",
+};
+export const trialLine = (r) => (r.error === "key_of_other_vendor" ? `这是 ${r.vendor} 的密钥，没有发出去。请改成接 ${r.vendor}。` : (TRIAL_LINES[r.error] ?? `出错了（${r.error}），请稍后再试`));
+/** Known prefixes, checked in the browser before anything is sent (the service checks again: app/service/src/site-vendors.ts). */
+export const KEY_PREFIXES = [
+  { prefix: "sk-ant-", vendor: "anthropic", name: "Anthropic" },
+  { prefix: "sk-or-", vendor: "openrouter", name: "OpenRouter" },
+  { prefix: "AIza", vendor: "google_gemini", name: "Google Gemini" },
+  { prefix: "xai-", vendor: "xai", name: "xAI" },
+  { prefix: "gsk_", vendor: "groq", name: "Groq" },
+];
+/**
+ * A model whose official price is not known yet: when it will be looked up again (the service reads the catalogue once in the first
+ * minute after it starts, then about hourly: `prices.nextAt`) — so the operator knows to come back, not that it can never be offered.
+ */
+export function priceUnknownLine(prices, now = Date.now()) {
+  const at = prices?.nextAt ? new Date(prices.nextAt).getTime() : Number.NaN;
+  if (Number.isNaN(at)) return "官方价格还没查到，查到就能给大家用";
+  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
+  return `官方价格还没查到，约 ${minutes < 60 ? `${minutes} 分钟` : `${Math.round(minutes / 60)} 小时`}后再查，查到就能给大家用`;
+}
+/** Where a value in effect comes from (每日额度). */
+export const MODEL_SOURCES = { deployment: "部署配置", backOffice: "后台改过" };
+export const KEY_NEEDED = "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥。";
+export const PROOF_WINDOW = "确认是你本人。接下来 15 分钟，在这两页里不再问。";
+export const proofBound = (to) => `大家的话从现在起也会发给 ${to}。这一步每次都要确认是你本人。`;
 
 /**
  * 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the free points a day, others' daily part, memory's daily amount and two prices,

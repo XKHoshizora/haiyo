@@ -103,6 +103,20 @@ describe("GET /api/models", () => {
     }
   });
 
+  it("says who processes a site model at an official vendor's address (its name), and nothing of any other address", async () => {
+    const [fast] = app.deps.config.siteModels;
+    const siteModels = [{ ...fast!, id: "glm", baseUrl: "https://api.z.ai/api/paas/v4" }, { ...fast!, id: "relayed" }];
+    const named = await buildApp({ config: { ...app.deps.config, siteModels }, db }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false });
+    try {
+      const owner = await signUp(named, "processor");
+      const res = await api(named, owner, "GET", "/api/models");
+      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Zhipu AI"], ["relayed", null]]);
+      expect(JSON.stringify(res.json)).not.toContain("api.example.test");
+    } finally {
+      await named.close();
+    }
+  });
+
   it("says how far back turning memory on again may look (MEMORY.catchUpDays, MEMORY.catchUpLines), as configured", async () => {
     const memory = { ...app.deps.config.memory, catchUpDays: 7, catchUpLines: 150 };
     const tuned = await buildApp({ config: { ...app.deps.config, memory }, db }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false });

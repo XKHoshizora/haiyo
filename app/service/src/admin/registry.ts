@@ -41,8 +41,8 @@ export interface CommandServices {
   siteKeys?: SiteKeys;
   testSiteKey?: SiteKeyTester;
   /**
-   * 站点模型 (src/site-models.ts): after a committed `siteModel.set` / `siteModel.clear`, the running app's list rebuilt from what is
-   * committed (`publishSiteModels`). Absent — `dispatch` driven alone —, nothing in this process is told.
+   * 模型与功能 and 供应商 (src/site-config.ts): after a committed change of the site's models or connections, the running app's list
+   * rebuilt from what is committed (`publishSite`). Absent — `dispatch` driven alone —, nothing in this process is told.
    */
   siteModels?: { publish(): Promise<unknown> };
   /**
@@ -84,6 +84,12 @@ export interface CommandContext {
   auditId(): Promise<string>;
   /** In-process work to do after the transaction commits (a notice, a socket): never mail, which goes to `mail_outbox` on `t`. */
   afterCommit(fn: () => void | Promise<void>): void;
+  /**
+   * Whether a factor proof made for exactly this operation was spent for it (a command that `proofWindow`s may run on the session's
+   * last proof alone: then false). What makes somebody a new recipient of people's words asks for this one
+   * (docs/design/2026-12-16-admin-models-and-services.md, After review 4).
+   */
+  boundProof: boolean;
   /** The running app's (see `CommandServices`); absent when `dispatch` is driven alone. */
   services?: CommandServices;
 }
@@ -110,6 +116,12 @@ export interface Command<I = any> {
    * service does not check.
    */
   proof?: true;
+  /**
+   * The pages of the site's models and vendors (src/admin/sessions.ts `PAGE_PROOF_SECONDS`): a command needing a proof may run on the
+   * session's last factor proof within 15 minutes, when none was made for it. It refuses what needs one made for it itself
+   * (`CommandContext.boundProof`).
+   */
+  proofWindow?: true;
   input: z.ZodType<I>;
   reasons: readonly ReasonCategory[];
   /** What the operation id is bound to besides the input (an id token), or null (something new). */

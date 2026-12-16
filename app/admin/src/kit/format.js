@@ -35,6 +35,12 @@ const COMMAND_LABELS = {
   "person.view": "打开个人页",
   "person.disable": "停用账号",
   "person.restore": "恢复账号",
+  "connection.save": "接上供应商或加模型",
+  "connection.key": "换供应商的密钥",
+  "connection.moveIn": "搬进后台",
+  "connection.retire": "撤下供应商",
+  "site.publish": "改模型的设置",
+  "site.restore": "恢复到之前的一版",
 };
 export const commandLabel = (name) => COMMAND_LABELS[name] ?? name;
 

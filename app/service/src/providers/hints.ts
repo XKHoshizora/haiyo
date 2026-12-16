@@ -153,6 +153,20 @@ export function modelHints(raw: string): ModelHints {
   );
 }
 
+/**
+ * The lab's official price of the model ITSELF (docs/design/2026-12-16-admin-models-and-services.md: the site's own models' points follow
+ * it), in US dollars per million tokens in and out: from its own catalogue entry — the name as it is, or without a trailing `-latest`
+ * and date, its last `/` part only (a relay's `openai/gpt-6-luna` is `gpt-6-luna`) —, never a prefix's: a variant's price is not its
+ * base's. Null when the catalogue gives none, or when two labs list the id at different prices (which one a vendor serves is not known).
+ */
+export function officialPrice(raw: string): { input: number; output: number } | null {
+  const itself = findEntry(lastPart(raw))?.itself;
+  const cost = itself?.cost;
+  if (cost === undefined) return null;
+  const same = catalogue().models.filter((m) => m.id === itself!.id).every((m) => m.cost?.input === cost.input && m.cost.output === cost.output);
+  return same ? { input: cost.input, output: cost.output } : null;
+}
+
 /** `hints` with its `family` — the family of the lab of the entry the lookup found, which the caller passes. Not enumerable. */
 function withFamily(hints: ModelHints, family: ModelFamily | undefined): ModelHints {
   return Object.defineProperty(hints, "family", { value: family, enumerable: false, writable: true, configurable: true });

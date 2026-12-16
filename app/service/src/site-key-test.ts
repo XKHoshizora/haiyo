@@ -5,6 +5,7 @@ import { ProviderCallError, type ProbeTarget, type ProviderProbe } from "./provi
 import { apnsKeyTest } from "./push/apns.ts";
 import { pushPairOf } from "./push/credential.ts";
 import type { PushEnv } from "./push/devices.ts";
+import { deploymentOf } from "./site-config.ts";
 import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
 
 /**
@@ -94,8 +95,9 @@ export function createSiteKeyTester(deps: {
   const check = async (use: SiteKeyUse, apiKey: string): Promise<KeyTestOutcome> => {
     switch (use.purpose) {
       case "chat_models": {
-        // Each gateway that is called with this use's key, once: the models that name its variable (several of one account share an address).
-        const gateways = new Map(config.siteModels.filter((m) => m.apiKeyEnv === use.variable).map((m) => [`${m.protocol} ${m.baseUrl}`, m]));
+        // Each gateway that is called with this use's key, once: the deployment's models that name its variable (several of one account
+        // share an address) — the deployment's list, as a model moved into the back office keeps its key elsewhere (src/site-config.ts).
+        const gateways = new Map(deploymentOf(config).filter((m) => m.apiKeyEnv === use.variable).map((m) => [`${m.protocol} ${m.baseUrl}`, m]));
         return worst(await Promise.all([...gateways.values()].map((m) => probed({ protocol: m.protocol, baseUrl: m.baseUrl, apiKey }))));
       }
       case "judge": {
