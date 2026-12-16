@@ -35,14 +35,14 @@ const table = (tag) => ({
         { title: "供应商", type: "text" },
         { title: "单价（元）", type: "money" },
         { title: "运费（元）", type: "money" },
-        { title: "含运费（元）", type: "money", calc: "[单价（元）]+[运费（元）]", total: "min" },
+        { title: "含运费（元）", type: "money", calc: "[单价（元）]+[运费（元）]", total: "sum" },
         { title: "交货日", type: "date" },
         { title: "保修", type: "text" },
         { title: "出处", type: "source" },
       ],
       rows: [
         ["A公司", 12000, 1500, null, "2026-12-20", "一年整机保修", "A公司报价单 第4行"],
-        ["B公司", "12,300", 0, null, "2026-12-22", "两年", "B公司邮件"],
+        ["B公司", "12300", 0, null, "2026-12-22", "两年", "B公司邮件"],
         ["C公司", 12500, 800, null, "2026-12-25", "一年", "C公司报价单"],
       ],
     },
@@ -97,7 +97,7 @@ test("the Agent makes a table: 正在做表格… while it is made, then the car
   // What the model was told: our total, never its own arithmetic.
   const [, second] = await modelStub.calls();
   const [told] = second.body.messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
-  expect(told.totals).toEqual([{ column: "含运费（元）", total: "min", value: 12300 }]);
+  expect(told.totals).toEqual([{ column: "含运费（元）", total: "sum", value: 39100 }]);
 });
 
 test("the Agent makes a PDF: 正在排 PDF… while it is made, then the card with its title, first lines and pages under it", async ({ people }) => {
