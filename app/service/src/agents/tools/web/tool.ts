@@ -28,7 +28,9 @@ import { cleanSnippet, cleanTitle, guardQuery } from "./text.ts";
  * 4. the pre-hold (`RunScope.holdSearch`, port-impl.ts and hold.ts): held in one transaction before anything leaves the service;
  * 5. the engine (engine.ts), within its time, ended with the reply. An answer, "nothing found" included, is counted and charged; a
  *    failure is neither, and gives back what was held. What it says the call cost the site, when it says so, scales the owner's charge
- *    and replaces the estimate in the site's money fuse (hold.ts `recordSearch`);
+ *    and replaces the estimate in the site's money fuse (hold.ts `recordSearch`). An answer reaches the model only together with its
+ *    charge: one whose charge could not be written (the database gone for a moment, the run settled meanwhile) is a search that did not
+ *    work (`WEB_UNAVAILABLE`), owed by nobody;
  * 6. its results: every title and snippet read for numbers someone typed (`RunRefs.plant`) before any `w` number is
  *    minted, then as many as fit `TOOLS.resultMaxWeight`, each numbered (`〔w1〕`) — `{about, results:[{ref, title, date,
  *    snippet}]}`: no address and no site name for the model to copy.
@@ -142,15 +144,20 @@ const isAnswer = (found: Awaited<ReturnType<WebEngine["searchWeb"]>>): boolean =
  * it given back when it did not, and what the engine said the call cost the site taken by the site's money fuse in place of the estimate.
  * 80 % of the day's fuse first reached by it is said in a metric line, and an unbelievable report (outside a tenth to ten times the
  * estimate: the price and the estimate stand) in another. A failure to write it charges the owner nothing and keeps the fuse's estimate,
- * and says so with its code only.
+ * and says so with its code only. Whether the search is now charged: only then may its answer be handed to the model.
  */
-async function record(deps: WebToolDeps, held: HeldSearch, found: Awaited<ReturnType<WebEngine["searchWeb"]>>): Promise<void> {
+async function record(deps: WebToolDeps, held: HeldSearch, found: Awaited<ReturnType<WebEngine["searchWeb"]>>): Promise<boolean> {
   try {
     const recorded = await recordSearch(deps.db, held, { answered: isAnswer(found), actual: found.costMicroUsd }, fuseMicroUsd(deps.config));
     if (recorded.ignored) deps.log.info({ metric: "web_cost_ignored" }, "web search: the engine's cost report was outside what is believed; the estimate stands");
     if (recorded.at80) fuseLine(deps.log);
+    return recorded.charged;
   } catch (err) {
-    deps.log.warn({ metric: "web_site_cost_unrecorded", code: (err as { code?: string }).code }, "web search: what came of it could not be recorded; its owner is charged nothing and the estimate stands in the site's fuse");
+    deps.log.warn(
+      { metric: "web_site_cost_unrecorded", code: (err as { code?: string }).code },
+      "web search: what came of it could not be recorded; its owner is charged nothing, the model is not handed its answer, and the estimate stands in the site's fuse",
+    );
+    return false;
   }
 }
 
@@ -200,7 +207,10 @@ export async function searchWebTool(deps: WebToolDeps, scope: WebScope, input: {
   } finally {
     deps.slots.release(scope.agentId);
   }
-  await record(deps, held, found);
+  const charged = await record(deps, held, found);
+  // The answer goes to the model with its charge or not at all: one that could not be charged is handed over as a search that did not
+  // work, so settlement never charges less than the reply was given (nor more).
+  if (isAnswer(found) && !charged) return { output: { error: WEB_UNAVAILABLE } };
   if ("error" in found) return { output: { error: ENGINE_ERRORS[found.error] } };
   // Checked again here, whatever the adapter did (each rule is idempotent): an https address without credentials, each
   // once; the title and snippet cleaned; a date only from an age that parses. What is stored and shown is this.

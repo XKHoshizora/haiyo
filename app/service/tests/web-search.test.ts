@@ -691,6 +691,39 @@ describe("a person pays for a search that answered, and for no other", () => {
     });
   }
 
+  it("an answer whose charge cannot be written for a moment never reaches the model: it is told the search is unavailable, and the settlement charges nothing for it", async () => {
+    const gateway = scriptedGateway();
+    // The engine answers; the one transaction that would record it (and charge it) then fails, as a database that went away for a moment.
+    let armed = false;
+    const engine = fakeEngine(() => {
+      armed = true;
+      return { results: RESULTS };
+    });
+    const config = webConfig();
+    const { blobs, conversations, reads, searches } = app.deps;
+    const flaky = new Proxy(app.deps.db, {
+      get(target, prop) {
+        if (prop === "tx" && armed) {
+          armed = false;
+          return () => Promise.reject(Object.assign(new Error("the database went away"), { code: "08006" }));
+        }
+        const v = Reflect.get(target, prop) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const toolbox = createToolbox({ db: flaky, blobs, searches, config, log: app.log, webEngine: engine });
+    const port = createAgentPort({ db: app.deps.db, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox });
+    const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+    const { owner, agent, own } = await owned("recfail");
+    expect(await searchOnce(worker, gateway, owner, own, "天气？")).toEqual({ error: WEB_UNAVAILABLE });
+    expect(engine.queries).toEqual([QUERY]);
+    const run = await lastRun(agent.id);
+    expect(run).toMatchObject({ status: "done", hold: "0", web_searches: 0 });
+    expect(await recordOf(run.id)).toMatchObject({ web_searches: 0, web_micro: "0" });
+    expect((await lastBody(own)).lookups?.web).toBeUndefined();
+    expect(lines.join("")).toContain("web_site_cost_unrecorded");
+  });
+
   it("a reply stopped while the engine runs: stopped, and the search neither counted nor charged", async () => {
     const gateway = scriptedGateway();
     let reached!: () => void;
@@ -725,6 +758,15 @@ describe("a person pays for a search that answered, and for no other", () => {
     });
     const box = createToolbox({ ...app.deps, log: app.log, config: webConfig({ maxAtOnce: 1 }), webEngine: engine });
     const { owner, agent, own } = await owned("slota");
+    // A reply that is running: what a search answered reaches the model only once it is charged to its run. (The second never gets as far
+    // as a hold.)
+    const r1 = (
+      await db.query<{ id: string }>(
+        "insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, money_rule) values ('reply', $1, $2, $3, 'running', now(), 1) returning id",
+        [own, agent.id, owner.id],
+      )
+    ).rows[0]!.id;
+    const r2 = "r2";
     const held: string[] = [];
     const scope = (id: string) => ({
       id,
@@ -743,12 +785,12 @@ describe("a person pays for a search that answered, and for no other", () => {
     });
     const call: ToolCall = { id: "c1", name: SEARCH_WEB, input: { query: QUERY } };
     const signal = new AbortController().signal;
-    const first = box.run(scope("r1"), call, signal);
+    const first = box.run(scope(r1), call, signal);
     await new Promise((r) => setTimeout(r, 50));
-    expect(await box.run(scope("r2"), call, signal)).toEqual({ output: { error: WEB_BUSY } });
+    expect(await box.run(scope(r2), call, signal)).toEqual({ output: { error: WEB_BUSY } });
     free();
     expect((await first).output).toMatchObject({ results: expect.any(Array) });
-    expect(held).toEqual(["r1"]);
+    expect(held).toEqual([r1]);
   });
 });
 

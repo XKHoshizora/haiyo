@@ -24,6 +24,8 @@ import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAIL
  * Held is not charged. A person pays for a search that answered, "nothing found" included, and for no other: what was held becomes the
  * run's charge, and the search one of those its reply counts, only when the engine has answered (`recordSearch`). One that failed gives
  * its hold back. One whose reply was stopped, or whose process died, before the engine answered is settled with nothing charged for it.
+ * The answer reaches the model only once its charge is written (tool.ts): what settlement charges and what the reply was handed are the
+ * same searches, whatever fails in between.
  */
 
 /**
@@ -137,30 +139,38 @@ const STILL_HOLDS = "id = $1 and status = 'running' and money_rule = 1 and not e
  *   a call that failed, so its estimate stands there.
  * Outside the band, or with no figure, what was held and the estimate stand: a bogus low figure neither undercharges the
  * owner nor weakens the fuse. In one transaction, the run's row first and the fuse's last (the pre-hold's order).
- * `ignored`: a figure outside the band; `at80`: the correction marked 80 % of the fuse first today (an upward one only can).
+ * `ignored`: a figure outside the band; `at80`: the correction marked 80 % of the fuse first today (an upward one only can); `charged`:
+ * the search answered and is now its run's to pay — the only case its answer may reach the model (tool.ts).
  */
-export async function recordSearch(db: Db, held: HeldSearch, call: { answered: boolean; actual?: bigint | undefined }, fuse: bigint): Promise<{ ignored: boolean; at80: boolean }> {
+export async function recordSearch(
+  db: Db,
+  held: HeldSearch,
+  call: { answered: boolean; actual?: bigint | undefined },
+  fuse: bigint,
+): Promise<{ ignored: boolean; at80: boolean; charged: boolean }> {
   const figure = call.actual ?? null;
   const ignored = figure !== null && !inBand(held.estimateMicroUsd, figure);
   const price = searchCharge(held.priceMicro, held.estimateMicroUsd, figure);
   const heldFor = held.heldMicro ?? held.priceMicro;
   const delta = fuseCost(held.estimateMicroUsd, figure) - held.estimateMicroUsd;
   return db.tx(async (t) => {
+    let charged = false;
     if (call.answered) {
-      await t.query(`update agent_runs set web_searches = web_searches + 1, web_charge_micro = web_charge_micro + $2::bigint where ${STILL_HOLDS}`, [
+      const answered = await t.query(`update agent_runs set web_searches = web_searches + 1, web_charge_micro = web_charge_micro + $2::bigint where ${STILL_HOLDS}`, [
         held.runId,
         (price < heldFor ? price : heldFor).toString(),
       ]);
+      charged = answered.rowCount === 1;
     } else if (heldFor > 0n) {
       await t.query(`update agent_runs set web_micro = web_micro - $2::bigint, hold_micro = hold_micro - $2::bigint where ${STILL_HOLDS}`, [held.runId, heldFor.toString()]);
     }
-    if (delta === 0n) return { ignored, at80: false };
+    if (delta === 0n) return { ignored, at80: false, charged };
     const { rowCount } = await t.query("update web_search_days set spent_micro_usd = greatest(0, spent_micro_usd + $3) where scope = $1 and day = $2::date", [
       SITE_SCOPE,
       held.day,
       delta.toString(),
     ]);
-    return { ignored, at80: rowCount === 1 && delta > 0n && (await mark80(t, held.day, fuse)) };
+    return { ignored, at80: rowCount === 1 && delta > 0n && (await mark80(t, held.day, fuse)), charged };
   });
 }
 

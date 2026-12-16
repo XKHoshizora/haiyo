@@ -1155,7 +1155,8 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     });
     await db.tx((t) => settle(t, config, runId, null, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
     const before = await siteSpent();
-    expect(await recordSearch(db, held, { answered: true, actual: 7_000n }, 20_000_000n)).toEqual({ ignored: false, at80: false });
+    // (Not charged: the run no longer holds — so its answer would not be handed to the model either.)
+    expect(await recordSearch(db, held, { answered: true, actual: 7_000n }, 20_000_000n)).toEqual({ ignored: false, at80: false, charged: false });
     expect(await siteSpent()).toBe(before - 6_000n);
     expect((await db.query<{ c: string }>("select web_charge_micro::text as c from agent_runs where id = $1", [runId])).rows[0]!.c).toBe("0");
     expect(await recordOf(runId)).toMatchObject({ cost: "0", web_micro: "0" });
@@ -1252,7 +1253,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     expect(engine.queries).toEqual([]);
   });
 
-  it("the engine's cost that cannot be written keeps the estimate in the fuse and says so with its code only (review M10)", async () => {
+  it("what came of a search that cannot be written keeps the estimate in the fuse, hands the model no answer it was not charged for, and says so with its code only (review M10)", async () => {
     const said: string[] = [];
     const log = { info: (d: object, m: string) => said.push(JSON.stringify({ d, m })), warn: (d: object, m: string) => said.push(JSON.stringify({ d, m })), error: () => {} };
     const failing = { query: db.query.bind(db), tx: async () => Promise.reject(Object.assign(new Error("the database went away"), { code: "08006" })) } as unknown as typeof db;
@@ -1264,7 +1265,7 @@ describe("fix round 1 (review websearch2-review.md)", () => {
       { query: QUERY },
       new AbortController().signal,
     );
-    expect(out.output).toMatchObject({ results: expect.any(Array) });
+    expect(out.output).toEqual({ error: "联网搜索暂时用不了。" });
     const line = said.find((l) => l.includes("web_site_cost_unrecorded"));
     expect(line && JSON.parse(line).d).toEqual({ metric: "web_site_cost_unrecorded", code: "08006" });
     expect(said.join("")).not.toMatch(/went away|北京|example\.com/);

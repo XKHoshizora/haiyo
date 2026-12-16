@@ -8767,6 +8767,9 @@ row every pre-hold shares, never held while an account is waited for):
   one the reply counts (`via.webSearches`, `recentWeb`). What was held is given back at once, so the last of the owner's points can
   pay for the next try. The site's fuse keeps its estimate: the vendor may bill the call.
 - The run was settled first (a stop, the service closing, a lost process): it stays as settled, with nothing charged for that search.
+- An answer reaches the model only together with its charge: when what came of it cannot be written (the database gone for a moment) or
+  the run no longer holds, the model is told the search is unavailable (`WEB_UNAVAILABLE`), nothing is charged or counted, and its hold
+  goes at settlement — what the reply was handed and what is charged are always the same searches.
 *The actual* (design-wallet-v3.md §5): when the engine says what the call cost (Exa's
 `costDollars`, rounded up to a micro-USD) and that is inside the trusted band — from a tenth of the estimate (rounded up)
 to ten times it —, the price is scaled by it, rounded up and never above the price: each search owes the lesser of its own
