@@ -34,8 +34,9 @@ function decode(raw: string, where: string): string {
 }
 
 /** Parses `xml` strictly: its declaration, one root, balanced tags, quoted unique attributes, no stray `&` or `<`, no DTD. */
-export function parseXml(xml: string, where: string): XmlNode {
-  if (!xml.startsWith('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')) throw new Error(`${where}: no XML declaration`);
+export function parseXml(xml: string, where: string, declaration: "ours" | "any" = "ours"): XmlNode {
+  const declared = declaration === "ours" ? xml.startsWith('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>') : /^<\?xml version="1\.0" encoding="UTF-8"( standalone="yes")?\?>/.test(xml);
+  if (!declared) throw new Error(`${where}: no XML declaration`);
   let at = xml.indexOf("?>") + 2;
   const stack: XmlNode[] = [];
   let root: XmlNode | null = null;
@@ -323,4 +324,45 @@ function columnName(n: number): string {
     n = Math.floor((n - 1) / 26);
   }
   return out;
+}
+
+/**
+ * A Word file the service makes (attachments/making/docx.ts, by the `docx` package), held to what matters of ECMA-376 and to what the
+ * design forbids: every part well-formed and covered by a content type, every relationship resolving inside the package — none
+ * external —, no field (`fldSimple`, `fldChar`, `instrText`), no attached template, no macro part, every picture's part there.
+ * Returns the parts and `word/document.xml`'s tree.
+ */
+export function checkDocx(bytes: Buffer): { parts: Map<string, Buffer>; document: XmlNode } {
+  const parts = unzip(bytes);
+  const names = [...parts.keys()];
+  const types = parseXml(parts.get("[Content_Types].xml")!.toString("utf8"), "[Content_Types].xml", "any");
+  const defaults = new Set(types.children.filter((c) => c.name === "Default").map((c) => c.attrs.get("Extension")!.toLowerCase()));
+  const overrides = new Set(types.children.filter((c) => c.name === "Override").map((c) => c.attrs.get("PartName")!));
+  for (const n of names) {
+    if (n === "[Content_Types].xml") continue;
+    if (!overrides.has(`/${n}`) && !defaults.has(n.slice(n.lastIndexOf(".") + 1).toLowerCase())) throw new Error(`${n} has no content type`);
+    if (/vbaProject|\.bin$/i.test(n)) throw new Error(`${n}: a macro or binary part`);
+  }
+  for (const p of overrides) if (!parts.has(p.slice(1))) throw new Error(`a content type for ${p}, which is not there`);
+  const trees = new Map<string, XmlNode>();
+  for (const n of names) if (n.endsWith(".xml") || n.endsWith(".rels")) trees.set(n, parseXml(parts.get(n)!.toString("utf8"), n, "any"));
+  for (const n of names.filter((x) => x.endsWith(".rels"))) {
+    for (const r of trees.get(n)!.children) {
+      if (r.attrs.get("TargetMode") === "External") throw new Error(`${n}: an external relationship`);
+      if (/\/(attachedTemplate|oleObject|package)$/.test(r.attrs.get("Type") ?? "")) throw new Error(`${n}: a template, OLE object or package`);
+      const dir = n.replace(/_rels\/[^/]*$/, "");
+      const target = (dir + r.attrs.get("Target")!).replace(/^\//, "");
+      if (!parts.has(target)) throw new Error(`${n}: ${r.attrs.get("Id")} points at a part that is not there`);
+    }
+  }
+  const document = trees.get("word/document.xml");
+  if (!document) throw new Error("no word/document.xml");
+  const walk = (node: XmlNode): void => {
+    if (["w:fldSimple", "w:fldChar", "w:instrText", "w:attachedTemplate"].includes(node.name)) throw new Error(`word/document.xml: a field or template (${node.name})`);
+    node.children.forEach(walk);
+  };
+  walk(document);
+  const settings = trees.get("word/settings.xml");
+  if (settings) walk(settings);
+  return { parts, document };
 }

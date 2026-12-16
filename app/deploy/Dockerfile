@@ -44,6 +44,9 @@ COPY app/service/package.json app/service/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=service /build/app/service/dist ./dist
 COPY app/service/migrations ./migrations
+# The fonts a PDF an Agent makes embeds (Noto Sans CJK SC and JP, SIL OFL 1.1, with their licence): read only by the worker that makes
+# a PDF (src/attachments/making/pdf.ts finds them two levels above dist/attachments/making).
+COPY app/service/assets ./assets
 COPY --from=web /build/app/web/dist /app/web
 COPY --from=admin /build/app/admin/dist /app/admin
 # The unprivileged user ships with the official Node image. Local blob storage (when S3_* is not set)

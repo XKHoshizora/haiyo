@@ -6,6 +6,8 @@
 !app/web
 !app/admin
 !app/service
+# (Under app/service: the fonts PDF files embed, app/service/assets/fonts, named so that they stay in whatever is narrowed below.)
+!app/service/assets
 
 # ...and of those, never:
 **/node_modules

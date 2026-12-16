@@ -1501,7 +1501,7 @@ const envSchema = z.object({
    * shipped value) until the bench (scripts/calibrate-office.mjs) has shown that the site's free model makes them well; `on`. A person's
    * own models may always: whoever pays chooses. Any other value stops the start.
    */
-  SITE_MODEL_TABLES: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_TABLES must be off or on")),
+  SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
   /** An upload whose client sends no body bytes for this long is cut off. */
@@ -1782,8 +1782,8 @@ export interface Config {
   attachmentQuotaBytes: number;
   /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
   attachmentsPerMessage: 1 | 10;
-  /** `SITE_MODEL_TABLES`: whether the site's own models may make Excel tables (a person's own models always may). */
-  siteModelTables: "off" | "on";
+  /** `SITE_MODEL_OFFICE`: whether the site's own models may make Excel tables (a person's own models always may). */
+  siteModelOffice: "off" | "on";
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
   uploadIdleTimeoutMs: number;
   uploadTotalTimeoutMs: number;
@@ -2067,7 +2067,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
     attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
-    siteModelTables: e.SITE_MODEL_TABLES,
+    siteModelOffice: e.SITE_MODEL_OFFICE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,
     httpConnectionTimeoutMs: e.HTTP_CONNECTION_TIMEOUT_MS,

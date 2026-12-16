@@ -147,7 +147,7 @@ export interface AttachmentRef {
    * ON THE WIRE ONLY, never stored in a body: a workbook an Agent's reply made (design 2026-12-16 §3; migration 154) — its first sheet's
    * first rows, as its card shows them under it. Absent on every other file.
    */
-  preview?: { columns: string[]; rows: string[][]; rowCount: number; columnCount: number };
+  preview?: { columns: string[]; rows: string[][]; rowCount: number; columnCount: number } | { title: string; lines: string[]; pages?: number };
 }
 
 /**
@@ -590,8 +590,16 @@ const wireAttachmentSchema = z.object({
   original: z.object({ size: z.number(), type: z.string() }).optional(),
   /** An Agent's reply picture made from pictures: those of them this reader can see, in order (small on the picture's card). */
   from: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
-  /** A workbook an Agent's reply made: the first rows of its first sheet, already as they show (small under its card). */
-  preview: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number(), columnCount: z.number() }).optional(),
+  /**
+   * A file an Agent's reply made: a workbook's first rows of its first sheet, already as they show; a Word file's or a PDF's title and
+   * first lines (and a PDF's pages). Small under its card.
+   */
+  preview: z
+    .union([
+      z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number(), columnCount: z.number() }),
+      z.object({ title: z.string(), lines: z.array(z.string()), pages: z.number().optional() }),
+    ])
+    .optional(),
 });
 
 /** Two files are the same file: equal field by field (BY VALUE — the order their keys were written in does not matter). */

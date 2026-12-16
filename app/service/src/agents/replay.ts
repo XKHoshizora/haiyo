@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { webCitesOf, webSourcesOf } from "../messages/lookups.ts";
+import { parseMarkdown, plainOf, type MadeDocument } from "../attachments/making/document.ts";
+import type { Made } from "../attachments/making/store.ts";
 import { modelView, type Table } from "../attachments/making/table.ts";
 import { cutToWeight, weight } from "../metering/tokens.ts";
 import type { ReplayCall, ReplayResult, ToolSpec } from "../models/gateway.ts";
@@ -525,7 +527,7 @@ export function withReplay(entry: ContextEntry, toolCalls: unknown, facts: Repla
 export function withDeliveries(
   entry: ContextEntry,
   picture: { subject: string; ref: string | null } | "gone" | null,
-  files: readonly { name: string; size: number; ref: string | null; table?: Table }[],
+  files: readonly { name: string; size: number; ref: string | null; made?: Made }[],
 ): ContextEntry {
   const records: string[] = entry.receipt ? [entry.receipt] : [];
   if (picture === "gone") records.push("（系统记录，你当时回复所附的图片已不可用。）");
@@ -538,7 +540,7 @@ export function withDeliveries(
       drawn.whenLowered = record;
     } else records.push(record);
   }
-  for (const { name, size, ref, table } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size, ...(table === undefined ? {} : tableFact(table)) })}`);
+  for (const { name, size, ref, made } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size, ...(made === undefined ? {} : made.kind === "xlsx" ? tableFact(made) : documentFact(made)) })}`);
   if (records.length > 0) entry.receipt = records.join("\n");
   return entry;
 }
@@ -555,6 +557,17 @@ export function tableFact(table: Table): { sheets: unknown } | { outline: unknow
   if (weight(JSON.stringify(view.sheets)) <= TABLE_FACT_MAX_WEIGHT) return { sheets: view.sheets };
   const outline = table.sheets.map((s) => ({ name: keptText(s.name, null, 40), columns: s.columns.slice(0, 20).map((c) => keptText(c.title, null, 20)), rows: s.rows.length }));
   return { outline, note: "表的内容在文件里，要改先用 read_file 读它" };
+}
+
+/**
+ * A made Word file or PDF as its reply's record states it: its Markdown, when it is short and has no picture (a picture's number belongs
+ * to the run reading it: `read_file` gives it); else its outline — its headings and length — and where to read it whole.
+ */
+export function documentFact(made: MadeDocument): { content: string } | { outline: unknown; note: string } {
+  if (made.pictures.length === 0 && weight(JSON.stringify(made.content)) <= TABLE_FACT_MAX_WEIGHT) return { content: made.content };
+  const blocks = parseMarkdown(made.content);
+  const headings = blocks.flatMap((b) => (b.k === "heading" ? [keptText(plainOf(b.runs), null, 30)] : [])).slice(0, 20);
+  return { outline: { headings, characters: made.content.length, pictures: made.pictures.length }, note: "文档的内容在文件里，要改先用 read_file 读它" };
 }
 
 /** The `n` most recent of `items` (oldest first) that `has` holds for, newest first. */

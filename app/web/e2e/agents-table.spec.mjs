@@ -1,4 +1,4 @@
-// An Agent makes a real Excel file (design 2026-12-16, docs/design/2026-12-16-office-files.md §3), in a real browser against the real
+// An Agent makes a real Excel file or PDF (design 2026-12-16, docs/design/2026-12-16-office-files.md §3), in a real browser against the real
 // service, the model being the local stub (support/model-stub.mjs) on a provider of the owner's own — whose models may always make
 // tables. What the owner sees: 正在做表格… while the table is written and made, then the reply with the file card and, under it, the
 // table's first rows, quiet and narrow enough for a phone (it scrolls sideways by itself, the page never does); the card downloads a
@@ -98,4 +98,30 @@ test("the Agent makes a table: 正在做表格… while it is made, then the car
   const [, second] = await modelStub.calls();
   const [told] = second.body.messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
   expect(told.totals).toEqual([{ column: "含运费（元）", total: "min", value: 12300 }]);
+});
+
+test("the Agent makes a PDF: 正在排 PDF… while it is made, then the card with its title, first lines and pages under it", async ({ people }) => {
+  const ann = await people.member("Ann", { open: false });
+  const agent = await agentApi(ann, { name: `文档${uniq(4)}`, model: await providerModel(ann, `stub-${uniq(4)}`) });
+  const gate = await slowLineAfter(ann.context, (frame) => frame.includes('"activity":"pdf"'));
+  ann.page = await people.openApp(ann);
+  const chat = await openChat(ann.page, agent.name);
+  const tag = uniq(4);
+  const content = `# 周会纪要${tag}\n\n今天定了**三件事**。\n\n- 下周一交方案\n- 预算三千元\n\n| 事项 | 负责人 |\n|---|---|\n| 方案 | 小王 |`;
+  await modelStub.callTools([{ name: "send_file", input: { name: `周会纪要${tag}.pdf`, content } }]);
+  await modelStub.reply(`写好了。${tag}`);
+  await sendText(ann.page, agent.name, `把会上定的做成 PDF ${tag}`);
+
+  await expect(streamingBubble(chat)).toContainText("正在排 PDF…");
+  gate.release();
+
+  const reply = agentMessagesWith(chat, `写好了。${tag}`);
+  await expect(reply).toHaveCount(1);
+  const preview = reply.locator(".doc-preview");
+  await expect(preview.locator(".doc-preview-title")).toHaveText(`周会纪要${tag}`);
+  await expect(preview.locator("p")).toHaveText(["今天定了三件事。", "• 下周一交方案", "• 预算三千元"]);
+  await expect(preview.locator("figcaption")).toHaveText("共 1 页");
+  const got = await ann.request.get(await reply.locator("a.file-card-link").getAttribute("href"));
+  expect(got.headers()["content-type"]).toBe("application/pdf");
+  expect((await got.body()).subarray(0, 5).toString()).toBe("%PDF-");
 });

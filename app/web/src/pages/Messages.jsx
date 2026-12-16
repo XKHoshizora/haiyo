@@ -11,7 +11,7 @@ import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
-import { TablePreview } from "../ui/TablePreview.jsx";
+import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
 import { isSvgName } from "../ui/diagramSource.js";
 import { useGrowDuring, useGrowOnSize } from "../ui/useGrowOnSize.js";
@@ -329,7 +329,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
         {msg.files.map((item) => (
           <li key={item.id}>
             <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
-            {item.preview && <TablePreview preview={item.preview} name={item.name} />}
+            {item.preview && (item.preview.title !== undefined ? <DocumentPreview preview={item.preview} /> : <TablePreview preview={item.preview} name={item.name} />)}
           </li>
         ))}
       </ul>

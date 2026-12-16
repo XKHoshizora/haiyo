@@ -123,10 +123,10 @@ export interface ToolRun {
 
 /**
  * The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it; `image`: a picture being
- * made; `table`: a table being made, `ToolRun.statusOf`). The two results are no tool's kind: `picture` once a picture is stored,
+ * made; `table`, `document`, `pdf`: an Excel, Word or PDF file being made, `ToolRun.statusOf`). The two results are no tool's kind: `picture` once a picture is stored,
  * `picture_failed` when the call ended without one. They replace the ordinary quiet, which a reader can also see just by reconnecting.
  */
-export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "picture" | "picture_failed" | "table";
+export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "picture" | "picture_failed" | "table" | "document" | "pdf";
 /** A tool's status by what it is asked (`ToolRun.statusOf`): its name and its input as text, or a prefix of it. */
 export type StatusOf = (tool: string, input: string) => Activity | undefined;
 

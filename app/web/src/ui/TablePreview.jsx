@@ -46,3 +46,19 @@ export function TablePreview({ preview, name }) {
     </figure>
   );
 }
+
+/**
+ * The beginning of a Word file or a PDF an Agent's reply made (design 2026-12-16 §3; the wire's `files[].preview` with a `title`), small
+ * and quiet under its card: its title, its first lines, and a PDF's pages.
+ */
+export function DocumentPreview({ preview }) {
+  return (
+    <figure className="doc-preview">
+      <strong className="doc-preview-title">{preview.title}</strong>
+      {preview.lines.map((line, i) => (
+        <p key={i}>{line}</p>
+      ))}
+      {preview.pages !== undefined && <figcaption>共 {preview.pages} 页</figcaption>}
+    </figure>
+  );
+}

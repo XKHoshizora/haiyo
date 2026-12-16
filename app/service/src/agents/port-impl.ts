@@ -84,7 +84,7 @@ import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type Dra
 import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type StoredMessage } from "../messages/model.ts";
-import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, tablesAllowed, type SendScope } from "./tools/send-file.ts";
+import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, officeAllowed, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { finalLineTokens, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -267,7 +267,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** Its model may make Excel tables (tools/send-file.ts `tablesAllowed`). */ tables?: boolean },
+    where: { place: Place; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** Its model may make Office files (tools/send-file.ts `officeAllowed`). */ office?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -2725,7 +2725,7 @@ export class DbAgentPort implements AgentPort {
               // Milestone 2, R2 (D4): Y's answer may consult B once steps are built (clamped: milestone 1's offer exactly).
               ...(answering && reportsBuilt(this.deps.built) ? { consult: true } : {}),
               // (An external Agent's profile has no source; it is offered no tool at all.)
-              ...(tablesAllowed((resolved as { source?: string }).source === "site" ? "site" : "provider", config.siteModelTables) ? { tables: true } : {}),
+              ...(officeAllowed((resolved as { source?: string }).source === "site" ? "site" : "provider", config.siteModelOffice) ? { office: true } : {}),
             })
           : null;
       if (portrait?.kind === "create") {
@@ -4875,12 +4875,12 @@ export class DbAgentPort implements AgentPort {
     if (call.name === SEND_FILE) {
       if (flags.errand !== null || flags.friend !== undefined) return Promise.resolve({ output: { error: UNUSABLE } });
       const { attachmentsPerMessage, attachmentQuotaBytes } = this.deps.config;
-      const tables = flags.model != null && tablesAllowed(flags.model.source, this.deps.config.siteModelTables) ? flags.model.source : undefined;
+      const office = flags.model != null && officeAllowed(flags.model.source, this.deps.config.siteModelOffice) ? flags.model.source : undefined;
       const send: SendScope = {
         perMessage: attachmentsPerMessage,
         quotaBytes: attachmentQuotaBytes,
         maxBytes: this.deps.config.attachmentMaxBytes,
-        ...(tables === undefined ? {} : { tables }),
+        ...(office === undefined ? {} : { office }),
         held: () => flags.files?.length ?? 0,
         pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
         locked: (fn) =>

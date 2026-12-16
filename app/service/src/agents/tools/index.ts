@@ -23,7 +23,7 @@ import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
-import { SEND_FILE, sendFileSpec, sendFileTablesSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { SEND_FILE, sendFileSpec, sendFileOfficeSpec, sendFileTool, type SendScope } from "./send-file.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -212,10 +212,17 @@ async function consultOwnerTool(errands: ErrandsDeps | undefined, scope: RunScop
 }
 
 /**
- * `send_file` making a table (design 2026-12-16 §3): its input names a `.xlsx` or holds `sheets` — read from the first characters the
- * model writes, so that the status shows from the start of a call that can take half a minute to write.
+ * `send_file` making an Office file (design 2026-12-16 §3): a table when its input names a `.xlsx` or holds `sheets`, a document for a
+ * `.docx`, a PDF for a `.pdf` — read from the first characters the model writes, so that the status shows from the start of a call that
+ * can take half a minute to write.
  */
-export const tableStatus: StatusOf = (tool, input) => (tool === SEND_FILE && /"sheets"\s*:|\.xlsx\s*"/i.test(input) ? "table" : undefined);
+export const officeStatus: StatusOf = (tool, input) => {
+  if (tool !== SEND_FILE) return undefined;
+  if (/"sheets"\s*:|\.xlsx\s*"/i.test(input)) return "table";
+  if (/\.docx\s*"/i.test(input)) return "document";
+  if (/\.pdf\s*"/i.test(input)) return "pdf";
+  return undefined;
+};
 
 /** What each tool's work is (its status while it runs, what it is counted under). */
 const KINDS: Readonly<Record<string, Activity>> = { [SEARCH_MESSAGES]: "search", [READ_FILE]: "file", [CURRENT_TIME]: "time" };
@@ -352,11 +359,12 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // call past it writes nothing) and no activity kind (nothing is looked up, nothing shown while it runs).
       const sending = where.errand === undefined;
       const activity = where.activity && where.place === "own" && sending;
-      // A reply whose model may make Excel tables (`where.tables`, send-file.ts `tablesAllowed`) is offered the tool with `sheets`, and
-      // its status says 正在做表格… from the moment the model starts writing one (`tableStatus`); every other reply exactly as before.
+      // A reply whose model may make Office files (`where.office`, send-file.ts `officeAllowed`) is offered the tool with `sheets` and
+      // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
+      // (`officeStatus`); every other reply exactly as before.
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
         sending
-          ? { ...offer, tools: [...offer.tools, where.tables === true ? sendFileTablesSpec : sendFileSpec, ...(activity ? [activitySpec] : [])], ...(where.tables === true ? { statusOf: tableStatus } : {}) }
+          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : [])], ...(where.office === true ? { statusOf: officeStatus } : {}) }
           : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);

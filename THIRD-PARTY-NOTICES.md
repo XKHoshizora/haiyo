@@ -34,3 +34,28 @@ Agent Family 自有代码采用 MIT。没有复制 Cebus/LibreChat 等完整应�
 | zod | 4.6.7 | MIT |
 
 构建时安装的生产与可选依赖共 413 个包；完整锁定列表见 package-lock.json。开发测试复用 TypeScript、Vite、Vitest、Playwright、Prettier、tsup 等工具，它们不作为客户端产品功能重新实现。
+
+## 服务端：Agent 生成 Word 和 PDF
+
+app/service 生成 Word 和 PDF 文件用到的包（docx、pdfkit 和它们带来的包，版本来自 app/service/package-lock.json）：
+
+| 包 | 版本 | 许可 |
+| --- | --- | --- |
+| @noble/ciphers | 2.4.0 | MIT |
+| @noble/hashes | 2.4.0 | MIT |
+| @types/node | 26.6.6 | MIT |
+| brotli | 2.2.0 | MIT |
+| dfa | 2.0.0 | MIT |
+| docx | 9.16.2 | MIT |
+| fflate | 0.8.4 | MIT |
+| fontkit | 3.1.1 | MIT |
+| linebreak | 2.2.0 | MIT |
+| nanoid | 3.3.20 | MIT |
+| pdfkit | 0.21.0 | MIT |
+| png-js | 3.0.0 | MIT |
+| restructure | 3.0.2 | MIT |
+| undici-types | 8.9.0 | MIT |
+| unicode-properties | 2.0.2 | MIT |
+| unicode-trie | 3.0.0 | MIT |
+
+PDF 嵌入的字体：Noto Sans CJK SC 和 Noto Sans CJK JP（Regular、Bold），SIL Open Font License 1.1，许可全文见 app/service/assets/fonts/LICENSE-OFL.txt。生成 PDF 时只嵌入用到的字形。

@@ -2,7 +2,7 @@
 // The bench for Agents that make Office files (docs/design/2026-12-16-office-files.md §4, "The bench, before it is switched on"): sets
 // of invented files with known answers, each asked of a real chat model in the production form, its tool calls answered by the
 // service's own code, the file it makes scored against the truth. What decides whether the site's free model may make tables
-// (`SITE_MODEL_TABLES`); a person's own models are never restricted. The sets' format: calibration/office/README.md.
+// (`SITE_MODEL_OFFICE`); a person's own models are never restricted. The sets' format: calibration/office/README.md.
 //
 //   node scripts/calibrate-office.mjs --check [--require-all]
 //        no network. calibration/office/sets.jsonl parses line by line; every set has its shape, its files are there and readable,
@@ -223,7 +223,7 @@ export function buildRequest(S, set, now) {
   plan.keepOlder();
   const built = plan.build();
   const box = S.toolbox.createToolbox({ config: { tools: S.config.DEFAULT_TOOLS } });
-  const offer = box.offer({ id: "bench" }, { place: "own", tables: true });
+  const offer = box.offer({ id: "bench" }, { place: "own", office: true });
   return { system: system.text, messages: built.messages, tools: offer.tools, refs, files };
 }
 

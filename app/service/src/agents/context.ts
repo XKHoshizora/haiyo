@@ -37,7 +37,8 @@ import type { AgentRow } from "./store.ts";
 import type { RunRefs } from "./tools/refs.ts";
 import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedReader, type Summary } from "./summary/store.ts";
 import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
-import { madeTables } from "../attachments/making/store.ts";
+import { DOCX_MIME, PDF_MIME } from "../attachments/making/document.ts";
+import { madeFiles } from "../attachments/making/store.ts";
 import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
@@ -863,10 +864,11 @@ async function loadPage(
   // visible across the asker's membership cutoff when the request itself is not. Neither path reads the bytes.
   const drawnIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).filter((a) => a.inline === true).slice(0, 1).map((a) => a.id) : []));
   const drawnFor = drawnIds.length === 0 ? new Map<string, { subject: string; triggerSeq: number }>() : await picturesByAttachment(q, drawnIds);
-  // A workbook the Agent made (design 2026-12-16 §1): the structure it was made from, a fact of its reply's record (`withDeliveries`).
-  // One statement, only when a reply of the Agent's here carries a workbook at all.
-  const madeIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).filter((a) => a.inline !== true && a.mime === XLSX_MIME).map((a) => a.id) : []));
-  const madeFor = await madeTables(q, madeIds);
+  // A file the Agent made (design 2026-12-16 §1): what it was made from, a fact of its reply's record (`withDeliveries`). One statement,
+  // only when a reply of the Agent's here carries a workbook, a Word file or a PDF at all.
+  const madeKinds = new Set([XLSX_MIME, DOCX_MIME, PDF_MIME]);
+  const madeIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).filter((a) => a.inline !== true && a.mime !== undefined && madeKinds.has(a.mime)).map((a) => a.id) : []));
+  const madeFor = await madeFiles(q, madeIds);
   const subjectOf = (id: string): string => {
     const drawn = drawnFor.get(id);
     return drawn !== undefined && drawn.triggerSeq > (run.group?.after ?? 0) ? drawn.subject : "";
@@ -1000,8 +1002,8 @@ async function loadPage(
         const drawn = picture === undefined ? null : drawnFor.has(picture.id) ? { subject: subjectOf(picture.id), ref: number(picture.id) } : "gone";
         return withDeliveries(entry, drawn, wrote.map((a) => {
           const ref = number(a.id);
-          const table = ref === null ? undefined : madeFor.get(a.id.toLowerCase());
-          return { name: a.name, size: a.size, ref, ...(table === undefined ? {} : { table }) };
+          const made = ref === null ? undefined : madeFor.get(a.id.toLowerCase());
+          return { name: a.name, size: a.size, ref, ...(made === undefined ? {} : { made }) };
         }));
       }
       return calls?.has(seq) ? { ...entry, pinned: true as const } : entry;

@@ -322,9 +322,9 @@ may store in all, default 20 GiB),
 `ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
 route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
 `GET /api/site`; set `10` only by the switch-on checklist under Deployment),
-`SITE_MODEL_TABLES` (whether the site's own models may make Excel tables with `send_file`: `off`, the default, until the bench
-`scripts/calibrate-office.mjs` has shown the free model makes them well, or `on`; a person's own models always may; any other value
-stops the start; see Agents and runs, An Agent makes a table),
+`SITE_MODEL_OFFICE` (whether the site's own models may make Excel, Word and PDF files with `send_file`: `off`, the default, until the
+bench `scripts/calibrate-office.mjs` has shown the free model makes them well, or `on`; a person's own models always may; any other
+value stops the start; see Agents and runs, An Agent makes a table, and a document),
 `SWEEP_INTERVAL_MINUTES` (how often the server runs the attachment sweep, whole minutes, default 15, `0` turns it off, at most 1440),
 `UPLOAD_IDLE_TIMEOUT_MS` / `UPLOAD_TOTAL_TIMEOUT_MS` (an upload is cut off after this long without body bytes, default
 45 s, or in all, default 60 minutes; see Attachments), `HTTP_BODY_TIMEOUT_MS` (the body deadline, default 30 s: a request with a body must have arrived
@@ -963,8 +963,8 @@ later reply reads); the pictures stay as attachments of their messages and the c
 `balance_ledger`. It must be undone before the migration right under it in `migrations/`.
 
 **Migration 154 (a made file's structure and preview: `154_made_files.sql`).** It adds `attachments.made` and
-`attachments.preview` (jsonb, nullable, so no rewrite): the checked structure a workbook an Agent made was built from, and the first
-rows its card shows (Agents and runs, An Agent makes a table). It needs no stop: the code before it never reads them. Its Down drops
+`attachments.preview` (jsonb, nullable, so no rewrite): what a workbook, Word file or PDF an Agent made was built from (a table's checked
+structure, a document's Markdown), and what its card shows (Agents and runs, An Agent makes a table, and a document). It needs no stop: the code before it never reads them. Its Down drops
 both: every made workbook stays a download, read later as any workbook people send, and its card shows no preview. It must be undone
 before the migration right under it in `migrations/`.
 
@@ -6087,7 +6087,8 @@ is read with the picture's charge in the same query, never stored in the body; a
 could not be written, and on every other file. A client that does not know it ignores it. A workbook an Agent's reply made (migration
 154) carries, to every reader of the reply, `"preview": {"columns": ["供应商", …], "rows": [["A公司", "12,000", …], …], "rowCount": 3,
 "columnCount": 5}` inside its entry of `files`: the first five rows of six columns of its first sheet as the file shows them, and its
-size — read from the file's row in one more query, never stored in the body; absent on every other file.
+size; a Word file's or a PDF's `"preview": {"title": "周会纪要", "lines": ["…", "…", "…"], "pages": 2}` (its title, its first three lines,
+a PDF's pages) — read from the file's row in one more query, never stored in the body; absent on every other file.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -7958,7 +7959,7 @@ and the tool's answer says how many (`cells`).
 **An Agent makes a table** (`tools/send-file.ts`; `attachments/making/`: `table.ts`, `xlsx.ts`, `run.ts`, `worker.ts`, `store.ts`;
 migration 154; `tests/made-table.test.ts`, `tests/made-xlsx.test.ts`, `tests/send-table.test.ts`; design
 `docs/design/2026-12-16-office-files.md`). A reply whose model may make tables — a person's own model always, a site model where
-`SITE_MODEL_TABLES` is `on` (`tablesAllowed`) — is offered `send_file` with two more keys (`sendFileTablesSpec`): a `.xlsx` is written
+`SITE_MODEL_OFFICE` is `on` (`officeAllowed`) — is offered `send_file` with two more keys (`sendFileOfficeSpec`): a `.xlsx` is written
 as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` — and rows; `calc` with `[column titles]`,
 numbers and `+ - * / ( )`; `total` `sum`, `average`, `min`, `max` or `count`), never as content, and `from` names the earlier table it
 replaces. Everything is checked before anything is stored (`checkTable`): the shape, each cell of its type (numbers as people write
@@ -7979,7 +7980,25 @@ query, only when a reply carries a file it wrote), `read_file` on the file (the 
 else its outline). A change is a new structure with `from`: a new file beside the earlier one (the same name gets the next number), and
 the answer says what changed, counted by us (`changesSince`), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,
-never a word of it: `table_checked` with `outcome` `made` or `refused`, the checks that failed and the model's kind (site or provider).
+never a word of it: `office_checked` with `kind`, `outcome` `made` or `refused`, the checks that failed and the model's kind (site or
+provider).
+
+**An Agent makes a document** (Word and PDF: `attachments/making/document.ts`, `docx.ts`, `pdf.ts`; `tests/made-document.test.ts`,
+`tests/send-document.test.ts`; the same design). The same offer and switch as a table. A `.docx` or `.pdf` is written as Markdown in
+`content`, of which we read a small part ourselves (`parseMarkdown`: `#`–`###` headings, paragraphs with bold, italic and http(s) links,
+lists one level deep, pipe tables, a picture from the chat as `![说明](f3)` on its own line); anything else is shown as written. A picture
+must be one the reply can see now (`visibleFile`, as `read_file` asks) and a picture; it is shrunk to 1600 px and re-encoded as JPEG here
+(`reencodeImage`) before it goes to the worker. Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
+is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
+embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).
+Both writers, the two packages and the fonts are loaded only by a making worker asked for such a file — never by the service at start
+(`tests/made-document.test.ts` holds the imports to that). Measured on this machine: a 15-page Japanese PDF (130 paragraphs, ten tables)
+in 1.1 s, the worker's heap at most 40 MiB of its 256; the same as Word in 0.7 s and 25 MiB. Kept beside the file: its Markdown with each
+picture as `picture:N` and the pictures' attachments (`MadeDocument`), and its preview; `read_file` shows the Markdown with each picture by
+its number in the reading run (or as gone) and `MADE_DOCUMENT_NOTE`; a later reply's record shows a short one whole and a long one, or
+one with pictures, as its headings (`documentFact`). A new version with `from` says what changed (`documentChanges`: sections, paragraphs
+kept, changed, new). While the model writes it the status says 正在写文档… or 正在排 PDF… (`activity` `document`, `pdf`).
 
 **Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
 `vault/verbatim.ts`; migration `093_image_generations.sql`; design `docs/design/2026-12-07-image-generation-in-chat.md`, revision 2).

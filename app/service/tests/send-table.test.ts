@@ -6,7 +6,7 @@ import {
   fileBadKind,
   SEND_FILE,
   sendFileSpec,
-  sendFileTablesSpec,
+  sendFileOfficeSpec,
   TABLE_ATTACHED,
   TABLE_NOT_MADE,
 } from "../src/agents/tools/send-file.ts";
@@ -25,9 +25,9 @@ import { connect } from "./helpers/ws.ts";
 /**
  * An Agent makes a real Excel file and changes it when asked (design 2026-12-16, docs/design/2026-12-16-office-files.md §1, §3, §5):
  * `send_file` with `sheets`, on the real port, toolbox, worker and database, with the scripted chat model. The site's models may make
- * tables here (`SITE_MODEL_TABLES` on); one test turns it off.
+ * tables here (`SITE_MODEL_OFFICE` on); one test turns it off.
  */
-const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", SITE_MODEL_TABLES: "on" };
+const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", SITE_MODEL_OFFICE: "on" };
 
 const gateway = scriptedGateway();
 const lines: string[] = [];
@@ -106,10 +106,10 @@ describe("the tool as a reply that may make tables is offered it", () => {
     await say(w.owner, w.conv, "你好");
     gateway.reply("你好。");
     await app.agentWorker.runOnce();
-    expect(gateway.calls[0]!.tools!.find((t) => t.name === SEND_FILE)).toEqual(sendFileTablesSpec);
+    expect(gateway.calls[0]!.tools!.find((t) => t.name === SEND_FILE)).toEqual(sendFileOfficeSpec);
 
-    const config = app.deps.config as { siteModelTables: "off" | "on" };
-    config.siteModelTables = "off";
+    const config = app.deps.config as { siteModelOffice: "off" | "on" };
+    config.siteModelOffice = "off";
     try {
       await say(w.owner, w.conv, "做个表");
       gateway.callTools([make({ name: "表.xlsx", content: "a,b\n1,2\n" })]).reply("做不了。");
@@ -118,14 +118,14 @@ describe("the tool as a reply that may make tables is offered it", () => {
       expect(resultsOf(gateway.calls[2]!)).toEqual([{ error: fileBadKind() }]);
       expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
     } finally {
-      config.siteModelTables = "on";
+      config.siteModelOffice = "on";
     }
   });
 
   it("what its description and schema cost in every reply that is offered it", () => {
     const cost = (spec: typeof sendFileSpec) => weight(JSON.stringify({ name: spec.name, description: spec.description, parameters: spec.parameters }));
     // Measured by the service's own estimate (metering/tokens.ts `weight`: a token per three UTF-8 bytes).
-    expect(cost(sendFileTablesSpec) - cost(sendFileSpec)).toBeLessThan(600);
+    expect(cost(sendFileOfficeSpec) - cost(sendFileSpec)).toBeLessThan(600);
   });
 });
 
@@ -169,7 +169,7 @@ describe("a reply that makes a table", () => {
 
     // Counted, never a word of it in a log line.
     const logged = lines.join("\n");
-    expect(logged).toMatch(/"metric":"table_checked".*"outcome":"made"/);
+    expect(logged).toMatch(/"metric":"office_checked","kind":"xlsx".*"outcome":"made"/);
     expect(logged).not.toMatch(/报价|供应商|公司/);
   });
 
@@ -184,7 +184,7 @@ describe("a reply that makes a table", () => {
     const [made] = resultsOf(gateway.calls[2]!);
     expect(made!.note).toBe(TABLE_ATTACHED);
     expect((await filesOf(w.agent.id, w.conv)).map((f) => f.name)).toEqual(["三家报价对比.xlsx"]);
-    expect(lines.join("\n")).toMatch(/"metric":"table_checked".*"outcome":"refused".*"checks":\["value"\]/);
+    expect(lines.join("\n")).toMatch(/"metric":"office_checked","kind":"xlsx".*"outcome":"refused".*"checks":\["value"\]/);
   });
 
   it("a source cell names the file by its name; a number not in what the reply read of that file is counted, never refused", async () => {

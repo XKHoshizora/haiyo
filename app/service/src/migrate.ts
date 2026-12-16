@@ -155,7 +155,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "154_made_files":
-    "154's Down drops attachments.made and attachments.preview: the structure each made workbook was built from, and the first rows its card shows. Every such file stays, a download; a later reply reads it as any workbook people send, and changing it starts from its text. No other row changes. It must be undone before the migration under it.",
+    "154's Down drops attachments.made and attachments.preview: what each workbook, Word file or PDF an Agent made was built from, and what its card shows. Every such file stays, a download; a later reply reads it as any file people send (a PDF not at all), and changing it starts from its text. No other row changes. It must be undone before the migration under it.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":

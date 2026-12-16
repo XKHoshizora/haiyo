@@ -189,6 +189,15 @@ const replyFilesOf = (m) =>
         })
     : [];
 
+/**
+ * A Word file or a PDF an Agent's reply made (design 2026-12-16 §3: the wire's `files[].preview` with a `title`): its title, at most three
+ * first lines and a PDF's pages — `{title, lines, pages?}`; null for anything else.
+ */
+function documentPreviewOf(p) {
+  if (!strings(p.lines) || (p.pages !== undefined && !(Number.isSafeInteger(p.pages) && p.pages > 0))) return null;
+  return { title: p.title, lines: p.lines.slice(0, 3), ...(p.pages === undefined ? {} : { pages: p.pages }) };
+}
+
 /** The most rows and columns a preview shows (the service sends at most these: attachments/making/table.ts `previewOf`). */
 const PREVIEW_ROWS = 5;
 const PREVIEW_COLUMNS = 6;
@@ -198,6 +207,7 @@ const strings = (v) => Array.isArray(v) && v.every((s) => typeof s === "string")
  * rows and columns it has — `{columns, rows, rowCount, columnCount}`; null for none or anything else.
  */
 function tablePreviewOf(p) {
+  if (p && typeof p === "object" && typeof p.title === "string") return documentPreviewOf(p);
   if (!p || typeof p !== "object" || !strings(p.columns) || !Array.isArray(p.rows) || !p.rows.every(strings)) return null;
   if (!Number.isSafeInteger(p.rowCount) || !Number.isSafeInteger(p.columnCount) || p.rowCount < 0 || p.columnCount < 0) return null;
   if (p.columns.length === 0) return null;

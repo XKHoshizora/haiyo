@@ -16,7 +16,10 @@ export const MAKE_HEAP_MB = 256;
 export const MAKE_DEADLINE_MS = BLOB_READ_TIMEOUT_MS;
 export const MAKING_WAITING_MAX = 4;
 
-export type MakeOutcome = { ok: true; bytes: Buffer } | { ok: false; why: "busy" | "too_big" | "unreadable" | "failed" | "timeout"; size?: number };
+export type MakeOutcome =
+  | { ok: true; bytes: Buffer; pages?: number }
+  | { ok: false; why: "busy" | "too_big" | "unreadable" | "failed" | "timeout"; size?: number }
+  | { ok: false; why: "glyphs"; missing: string[] };
 
 /** The worker's entry beside this module: `worker.js` in the build, `worker.ts` when the service runs from its sources. */
 export function workerScript(): string {
@@ -76,9 +79,13 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, deadlineMs = M
       const onAbort = () => end(() => reject(signal.reason));
       signal.addEventListener("abort", onAbort, { once: true });
       worker.on("message", (answer: MakeAnswer) => {
-        if (answer && answer.ok === true && answer.bytes instanceof Uint8Array) end(() => resolve({ ok: true, bytes: Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength) }));
-        else if (answer && answer.ok === false && (answer.why === "too_big" || answer.why === "unreadable")) end(() => resolve({ ok: false, why: answer.why, ...(Number.isSafeInteger(answer.size) ? { size: answer.size } : {}) }));
-        else end(() => resolve({ ok: false, why: "failed" }));
+        if (answer && answer.ok === true && answer.bytes instanceof Uint8Array) {
+          const pages = Number.isSafeInteger(answer.pages) && answer.pages! > 0 ? { pages: answer.pages! } : {};
+          end(() => resolve({ ok: true, bytes: Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength), ...pages }));
+        } else if (answer && answer.ok === false && (answer.why === "too_big" || answer.why === "unreadable")) end(() => resolve({ ok: false, why: answer.why, ...(Number.isSafeInteger(answer.size) ? { size: answer.size } : {}) }));
+        else if (answer && answer.ok === false && answer.why === "glyphs" && Array.isArray(answer.missing) && answer.missing.every((c) => typeof c === "string")) {
+          end(() => resolve({ ok: false, why: "glyphs", missing: answer.missing.slice(0, 20).map((c) => Array.from(c).slice(0, 2).join("")) }));
+        } else end(() => resolve({ ok: false, why: "failed" }));
       });
       // (Its own words — a stack, a message — go nowhere: they could quote what the file holds.)
       worker.on("error", () => end(() => resolve({ ok: false, why: "failed" })));

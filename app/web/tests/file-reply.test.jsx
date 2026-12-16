@@ -122,3 +122,27 @@ describe("a table an Agent's reply made", () => {
     expect(activityLine("table")).toBe("正在做表格…");
   });
 });
+
+describe("a Word file or a PDF an Agent's reply made", () => {
+  const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  it("shows its title and first lines under its card, and a PDF its pages; nothing else of the page changes", async () => {
+    const preview = { title: "出張報告書", lines: ["2026年12月の大阪出張の報告です。", "• 12月1日：移動"], pages: 2 };
+    await openChat([
+      wire(A1, 1, ME_ID, "报告做成 PDF"),
+      wire(A1, 2, AG1, "好了。", { files: [{ ...file(1, "出張報告書.pdf", "application/pdf"), preview }] }),
+      wire(A1, 3, AG1, "Word 版。", { files: [{ ...file(2, "出張報告書.docx", docx), preview: { title: "出張報告書", lines: ["一行目"] } }] }),
+    ]);
+    const pdf = row(2).querySelector(".doc-preview");
+    expect(pdf.querySelector(".doc-preview-title").textContent).toBe("出張報告書");
+    expect([...pdf.querySelectorAll("p")].map((p) => p.textContent)).toEqual(preview.lines);
+    expect(pdf.querySelector("figcaption").textContent).toBe("共 2 页");
+    expect(row(3).querySelector(".doc-preview figcaption")).toBeNull();
+    expect(row(3).querySelector(".table-preview")).toBeNull();
+    expect(row(2).querySelectorAll("a.file-card-link")).toHaveLength(1);
+  });
+
+  it("while it is made, the status says 正在写文档… or 正在排 PDF…", async () => {
+    const { activityLine } = await import("../src/pages/AgentChatBits.jsx");
+    expect([activityLine("document"), activityLine("pdf")]).toEqual(["正在写文档…", "正在排 PDF…"]);
+  });
+});

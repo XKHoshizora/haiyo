@@ -1,5 +1,6 @@
 import { readingLauncher } from "../../attachments/reading/gate.ts";
 import { extract, takeSlot, type Launcher, type ReadFailure } from "../../attachments/reading/launch.ts";
+import { DOCX_MIME, PDF_MIME, shownContent } from "../../attachments/making/document.ts";
 import { madeOf } from "../../attachments/making/store.ts";
 import { modelView, XLSX_MIME } from "../../attachments/making/table.ts";
 import { findDownloadable, type Downloadable } from "../../attachments/store.ts";
@@ -10,6 +11,7 @@ import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER
 import type { ToolOutcome } from "../runtime/port.ts";
 import { TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
+import { fileNumber } from "./refs.ts";
 
 /**
  * The file tool (README "Agents and runs", Tools in a reply): the text of a file the reply was shown the number of — by
@@ -59,6 +61,10 @@ export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修
  * file shows. A change is a new structure (send-file.ts, `from`).
  */
 export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号。";
+/** The first page of a Word file or a PDF an Agent made here: the Markdown it was made from. */
+export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。要在它的基础上改，就把整篇改好，用 send_file 发一个新的 .docx 或 .pdf，from 写这个文件的编号；图片照样写成 ![说明](编号)。";
+/** The types of a file an Agent may have made here (send-file.ts). */
+const MADE_MIMES: ReadonlySet<string> = new Set([XLSX_MIME, DOCX_MIME, PDF_MIME]);
 /** What each failure of a reading child tells the model; `not_document` is what any file that is not text was always told. */
 const FAILED_AS: Readonly<Record<ReadFailure, string>> = {
   too_big: TOO_BIG,
@@ -172,10 +178,20 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   const visible = (): Promise<Downloadable | null> => visibleFile(deps, scope, attachmentId);
   const found = await visible();
   if (found === null) return { output: { error: FILE_NOT_SEEN } };
+  // A file an Agent made here (design 2026-12-16 §1): what it was made from, never its bytes — what a change is made to. A table's
+  // structure; a document's Markdown, each picture by its number in this run (one it can see now) or said to be gone.
+  const made = !found.inline && MADE_MIMES.has(found.mime) ? await madeOf(deps.db, attachmentId) : null;
+  if (made !== null) {
+    if (made.kind === "xlsx") return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))), false, MADE_NOTE);
+    const numbers = new Map<string, string>();
+    for (const id of new Set(made.pictures)) {
+      const seen = await visibleFile(deps, scope, id);
+      const token = seen === null ? null : scope.refs.file(id, { conversationId: scope.conversationId, seq: 0 });
+      if (token !== null) numbers.set(id, fileNumber(token));
+    }
+    return paged(deps, scope, { attachmentId, found, from }, Array.from(shownContent(made, (id) => numbers.get(id) ?? null)), false, MADE_DOCUMENT_NOTE);
+  }
   if (found.inline || found.mime === "application/pdf") return { output: { error: CANNOT_READ } };
-  // A workbook an Agent made here (design 2026-12-16 §1): the structure it was made from, never its bytes — what a change is made to.
-  const made = found.mime === XLSX_MIME ? await madeOf(deps.db, attachmentId) : null;
-  if (made !== null) return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))), false, MADE_NOTE);
 
   const max = deps.config.tools.resultMaxWeight;
   const chars = Math.min(FILE_READ_MAX_CHARS, from + 3 * max + 1);

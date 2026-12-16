@@ -47,7 +47,7 @@ export const CELL_MAX_CHARS = 32_767;
 /** Excel keeps 15 significant digits of a number; more are lost without a word. */
 export const DIGITS_MAX = 15;
 /** The checks a table can fail, by name: what is counted (never what was written). */
-export type Check = "shape" | "value" | "formula" | "total_claim" | "empty" | "size" | "source";
+export type Check = "shape" | "value" | "formula" | "total_claim" | "empty" | "size" | "source" | "picture" | "glyphs";
 
 /** A problem: the check it belongs to and the one plain fact the model is told. */
 export interface Problem {
