@@ -158,15 +158,25 @@ describe("Haiyo's page for an assistant that asks to connect", () => {
     fireEvent.click(screen.getByRole("button", { name: "打开 Haiyo" }));
     expect(onHome).toHaveBeenCalled();
     cleanup();
-    const none = apiOf();
+    const none = apiOf({ getConnectRequest: vi.fn(async () => { throw new ApiError(404, "connect_gone"); }) });
     open(none, "");
-    expect(screen.getByRole("heading", { name: CONNECT_PAGE_COPY.goneTitle })).toBeTruthy();
-    expect(none.getConnectRequest).not.toHaveBeenCalled();
+    await screen.findByRole("heading", { name: CONNECT_PAGE_COPY.goneTitle });
+    expect(none.getConnectRequest).toHaveBeenCalledWith("");
     cleanup();
     let tries = 0;
     open(apiOf({ getConnectRequest: vi.fn(async () => { if ((tries += 1) === 1) throw new ApiError(0, "network_error"); return ASKED; }) }));
     fireEvent.click(await screen.findByRole("button", { name: "重试" }));
     await screen.findByRole("heading", { name: "把 Claude 连到 Haiyo？" });
+  });
+
+  it("on a site that opens no assistant this way, /connect is an address like any other: home at once, not a word of connecting", async () => {
+    for (const handle of ["", HANDLE]) {
+      const api = apiOf({ getConnectRequest: vi.fn(async () => { throw new ApiError(404, "not_found"); }) });
+      const { onHome, go } = open(api, handle);
+      await waitFor(() => expect(onHome).toHaveBeenCalledTimes(1));
+      expect([document.body.textContent.includes("连接"), document.body.textContent.includes("助手"), go.mock.calls]).toEqual([false, false, []]);
+      cleanup();
+    }
   });
 });
 
@@ -193,6 +203,15 @@ describe("its place in the sign-in gate", () => {
     expect(window.location.hash).toBe("");
     expect(JSON.stringify({ ...window.localStorage, ...window.sessionStorage })).not.toContain(HANDLE);
     expect(takeReturn()).toBe(`/connect#${HANDLE}`);
+  });
+
+  it("with the service's routes for it absent (the gate shut), signed in: the app, at home", async () => {
+    const layer = { start: vi.fn(), stop: vi.fn(), onSignedOut: () => () => {}, isRetired: () => false };
+    window.history.replaceState(null, "", `/connect#${HANDLE}`);
+    const api = { getSite: vi.fn(async () => ({ mailDelivered: true, termsRequired: true })), getMe: vi.fn(async () => ({ id: "p", termsAccepted: true })), getConnectRequest: vi.fn(async () => { throw new ApiError(404, "not_found"); }) };
+    render(<AuthRoot api={api} createLayer={() => layer}>{() => <p>THE APP</p>}</AuthRoot>);
+    await screen.findByText("THE APP");
+    expect([window.location.pathname, window.location.hash]).toEqual(["/", ""]);
   });
 });
 

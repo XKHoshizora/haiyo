@@ -40,7 +40,7 @@ const FRESH = "fresh";
  */
 export function ConnectPage({ api, handle, go = (url) => window.location.assign(url), onHome }) {
   const [asked, setAsked] = useState(null); // what the service says is asked
-  const [gone, setGone] = useState(handle === "");
+  const [gone, setGone] = useState(false);
   const [failed, setFailed] = useState(null); // the question could not be read: why
   const [choice, setChoice] = useState(FRESH);
   const [name, setName] = useState("");
@@ -66,13 +66,17 @@ export function ConnectPage({ api, handle, go = (url) => window.location.assign(
       (err) => {
         if (!alive.current) return;
         if (err?.code === "connect_gone") setGone(true);
+        // No such route: the site opens no assistant this way, and /connect is an address like any other it does not know. Nothing on
+        // this page may say otherwise.
+        else if (err?.status === 404) onHome();
         else setFailed(commonErrorText(err));
       },
     );
   };
   useEffect(() => {
     alive.current = true;
-    if (handle !== "") load();
+    // (Asked even with no handle: only the service knows whether there is anything here at all.)
+    load();
     return () => {
       alive.current = false;
     };
