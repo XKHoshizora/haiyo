@@ -77,7 +77,8 @@ async function wire(later: ModelCall, protocol: Protocol, how: "native" | "refus
       res.end(JSON.stringify({ error: { message: "unknown tool id" } }));
     });
   }
-  const at = { ...later, protocol, baseUrl: stub.baseUrl, apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) };
+  // (The recorded call is a site model's, whose key goes only to that model's origin (gateway `keyBound`): sent to the stub, the key is the stub's.)
+  const at = { ...later, protocol, baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin], apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) };
   for await (const _ of real.stream(how === "plain" ? { ...at, tools: [] } : at)) void _;
   expect(stub.requests.length).toBe(how === "refused" ? 2 : 1);
   const body = stub.requests.at(-1)!.body as Record<string, Array<{ role?: string }>>;
