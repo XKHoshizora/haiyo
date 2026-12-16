@@ -83,10 +83,11 @@ const until = async (fn) => {
   return fn();
 };
 
-function openCard(d = double(), offers = undefined) {
+/** The card (`handedOut`: whether the site hands out the connector — on unless a test says; review BLOCK 7). */
+function openCard(d = double(), offers = undefined, handedOut = true) {
   render(
     <StoreProvider>
-      <ConnectAgent routes={d.routes} pollMs={0} offers={offers} />
+      <ConnectAgent routes={d.routes} pollMs={0} offers={offers} handedOut={handedOut} />
     </StoreProvider>,
   );
   return d;
@@ -156,6 +157,45 @@ describe("(2) the code and the one line to run", () => {
     expect(clipboard).toHaveBeenCalledWith(CONNECT_COMMAND());
     expect(text()).toContain(CONNECT_COPY.copied);
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
+  });
+
+  it("Node.js, which the line needs, is one press away: the official download (a computer without it has nothing to run the line)", async () => {
+    openCard(double({ views: [open] }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain(CONNECT_COMMAND()));
+    const node = within(page()).getByRole("link", { name: CONNECT_COPY.getNode });
+    expect(node.getAttribute("href")).toBe("https://nodejs.org/");
+    expect(text()).toContain(CONNECT_COPY.elsewhere);
+  });
+
+  it("a site that hands out no connector (review BLOCK 7: its distribution switch off, the default): no download — the card says plainly that it is for testers and how they run it, from Haiyo's code", async () => {
+    const d = openCard(double({ views: [open] }), undefined, false);
+    press("Claude Code");
+    const line = CONNECT_COMMAND(undefined, false);
+    expect(line).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --pair`);
+    await until(() => expect(document.querySelector(".connect-command").textContent).toBe(line));
+    expect(text()).toContain(CONNECT_COPY.runTester);
+    expect(CONNECT_COPY.runTester).toContain("还没有公开下载");
+    expect(CONNECT_COPY.runTester).toContain("代码所在的文件夹");
+    expect(within(page()).queryByRole("link", { name: "下载 haiyo-connect" })).toBeNull();
+    expect(page().querySelector("a[download]")).toBeNull();
+    expect(text()).not.toContain(CONNECT_COPY.elsewhere);
+    expect(within(page()).getByRole("link", { name: CONNECT_COPY.getNode })).toBeTruthy();
+    press("复制");
+    await flush();
+    expect(clipboard).toHaveBeenCalledWith(line);
+    expect(d.sent.filter(([k]) => k === "pair")).toEqual([["pair", null]]);
+  });
+
+  it("without a word from the site, nothing is offered to download (the store's last read: none yet)", async () => {
+    render(
+      <StoreProvider>
+        <ConnectAgent routes={double({ views: [open] }).routes} pollMs={0} />
+      </StoreProvider>,
+    );
+    press("Claude Code");
+    await until(() => expect(document.querySelector(".connect-command").textContent).toBe(CONNECT_COMMAND(undefined, false)));
+    expect(page().querySelector("a[download]")).toBeNull();
   });
 
   it("a copy the browser refuses says how to copy it by hand", async () => {
@@ -809,7 +849,9 @@ describe("DeepSeek Harness, connected through its desktop plugin (the site's FOR
     expect(CONNECT_COPY.run).toBe(
       "在要连接的那台电脑上下载 haiyo-connect（只有一个文件，不用安装），再打开终端（Windows 上是 PowerShell），运行下面这一行。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：",
     );
-    expect(CONNECT_COPY.needs).toBe("需要 Node.js 24 或更新版本（可以在 nodejs.org 下载）。如果浏览器把 haiyo-connect 存到了别的文件夹，把这一行引号里的位置换成那里。");
+    expect(CONNECT_COPY.needs).toBe("需要 Node.js 24 或更新版本。");
+    expect(CONNECT_COPY.getNode).toBe("在 nodejs.org 下载 Node.js");
+    expect(CONNECT_COPY.elsewhere).toBe("如果浏览器把 haiyo-connect 存到了别的文件夹，把这一行引号里的位置换成那里。");
     expect(CONNECT_COPY.waiting).toBe("等电脑那边运行这一行…");
     expect(CONNECT_COPY.expired).toBe("配对码已过期。请重新获取配对码，再在电脑上运行新的一行。");
     expect(CONNECT_COPY.void).toBe("这个配对码已失效：可能有另一台电脑也用了它。请重新获取配对码，再在你的电脑上运行新的一行。");

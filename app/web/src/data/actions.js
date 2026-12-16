@@ -1837,7 +1837,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         after: (res) =>
           setModel({
             ...applyModels(getModel(), res),
-            ...(res && typeof res === "object" ? { externalAvailable: res.external === true, externalOffers: Array.isArray(res.externalOffers) ? res.externalOffers : null } : {}),
+            ...(res && typeof res === "object"
+              ? { externalAvailable: res.external === true, externalOffers: Array.isArray(res.externalOffers) ? res.externalOffers : null, connectorDownload: res.connectorDownload === true }
+              : {}),
           }),
         text: commonErrorText,
       }),
@@ -1851,6 +1853,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * `FORMS`, key billing D8); null before any read or from a site that does not say (the card then offers what it always did).
      */
     externalOffers: () => getModel().externalOffers ?? null,
+    /**
+     * Whether the site hands out the connector itself (`connectorDownload`: the service's EXTERNAL `download`, off until the post-quantum
+     * identity is in); false before any read. Off, the connect card tells testers to run it from Haiyo's code.
+     */
+    connectorHandedOut: () => getModel().connectorDownload === true,
   };
 
   const actions = {
