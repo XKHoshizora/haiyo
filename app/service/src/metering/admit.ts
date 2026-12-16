@@ -1,10 +1,11 @@
 import { ledgerForMoney } from "../images/settings.ts";
-import { lockAccount, memoryUsedToday, nextSiteMidnight } from "../accounts/store.ts";
+import { lockAccount, memoryUsedToday, nextSiteMidnight, siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { routeOf, type Resolved } from "../models/resolve.ts";
 import { runPartyDisabledSql } from "../principals/active.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { maxCostMicro } from "./prices.ts";
@@ -101,9 +102,13 @@ export async function readMemoryHold(q: Queryable, ownerId: string): Promise<big
   return BigInt(rows[0]!.held);
 }
 
-/** What is left of the memory allowance of the site day `now` is in: the allowance less what is used and what running calls hold. */
-export async function memoryLeft(q: Queryable, config: Pick<Config, "siteTimezone" | "memory">, ownerId: string, now: Date): Promise<bigint> {
-  return BigInt(config.memory.freeDailyPoints) * 1_000_000n - (await memoryUsedToday(q, ownerId, now, config.siteTimezone)) - (await readMemoryHold(q, ownerId));
+/**
+ * What is left of the memory allowance of the site day `now` is in: the allowance of that day (`siteNumber` `memoryDaily`) less what is
+ * used and what running calls hold.
+ */
+export async function memoryLeft(q: Queryable, config: Pick<Config, "siteTimezone" | "memory"> & Partial<Pick<Config, "siteNumbers">>, ownerId: string, now: Date): Promise<bigint> {
+  const allowance = siteNumber(config, "memoryDaily", siteDay(now, config.siteTimezone));
+  return allowance - (await memoryUsedToday(q, ownerId, now, config.siteTimezone)) - (await readMemoryHold(q, ownerId));
 }
 
 /** SQL expressions (columns or bound values) for what the class rule below reads. */
@@ -180,7 +185,7 @@ async function paidReplyWaits(t: Tx, runId: string): Promise<boolean> {
  */
 export async function admit(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images" | "tools" | "siteNumbers">>,
   ownerId: string,
   resolved: Pick<Resolved, "source" | "tier" | "price" | "call">,
   inputTokensEstimate: number,
@@ -194,7 +199,7 @@ export async function admit(
   // while only what the owner's other replies for others hold in flight stands in the way, it waits behind them (`othersAdmission`).
   if (purpose === "reply" && others !== null) {
     const n = await othersAdmission(t, config, ownerId, runId, now);
-    if (n === "limit") throw new OthersLimit();
+    if (n === "limit") throw new OthersLimit(now);
     if (n !== "ok") throw new HeldBack(n, "any");
   }
   if (resolved.source === "provider") return { chargeTo: null, holdMicro: 0n };
@@ -256,7 +261,7 @@ export async function admit(
  */
 export async function admitRun(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images" | "tools" | "siteNumbers">>,
   runId: string,
   ownerId: string,
   resolved: Pick<Resolved, "source" | "name" | "tier" | "price" | "call" | "reasoning">,
@@ -302,10 +307,14 @@ export async function admitRun(
   if (hook) await hook(at);
   const admission = await admit(t, config, ownerId, resolved, inputTokensEstimate, at, run.purpose, lastCallMicro, runId, others);
   // The two unit prices the hold was taken at (a site model's; none for a provider's): what settlement prices this run's tokens with,
-  // whatever the back office changes while it runs (prices.ts `admittedPrice`).
+  // whatever the back office changes while it runs (prices.ts `admittedPrice`). So too the price of a web search and of a picture
+  // (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those in effect now (migration 151); and the
+  // free allowance of this day, which what it is promised stays covered by when it settles on a later one (metering/wallet.ts `lockPots`).
+  const picture = siteNumber(config, "picturePrice");
   await t.query(
     `update agent_runs set source = $2, model = $3, charge_to = $4, hold_micro = $5, hold_over_micro = $6, money_rule = 1, reasoning = $7,
-            held_back_by = null, held_back_on = null, admitted_at = $8, route = $9, input_micro_per_token = $10, output_micro_per_token = $11
+            held_back_by = null, held_back_on = null, admitted_at = $8, route = $9, input_micro_per_token = $10, output_micro_per_token = $11,
+            search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14
       where id = $1`,
     [
       runId,
@@ -319,6 +328,9 @@ export async function admitRun(
       routeOf(resolved.call),
       resolved.price?.inputMicroPerToken ?? null,
       resolved.price?.outputMicroPerToken ?? null,
+      config.tools === undefined ? null : siteNumber({ tools: config.tools, siteNumbers: config.siteNumbers }, "searchPrice").toString(),
+      picture === null ? null : picture.toString(),
+      siteNumber(config, "freeDaily", siteDay(at, config.siteTimezone)).toString(),
     ],
   );
   return admission;

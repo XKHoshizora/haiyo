@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
+import type { SiteNumbers } from "./site-numbers.ts";
 
 /** Which X-Forwarded-For hops Fastify trusts: none, or those that come from these addresses / ranges. */
 export type TrustProxy = false | string[];
@@ -242,7 +243,8 @@ export interface ToolsConfig {
   /**
    * Whole points one reply may spend before it must answer: no tool round after its first is started that could take it
    * past this (src/agents/port-impl.ts `extend`), so a reply costs at most the larger of this and its first round (which
-   * admission alone bounds), and its one last call.
+   * admission alone bounds), and its one last call. The search price never changes it: a reply's searches are a number of them,
+   * this over `TOOLS.web.pointsMicroPerSearch` (src/site-numbers.ts `searchRoom`), whatever the back office sets the price to.
    */
   maxPoints: number;
   /**
@@ -1659,8 +1661,16 @@ export interface Config {
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
   siteModels: SiteModel[];
-  /** Free daily allowance of site-model use, in micro-points. */
+  /**
+   * Free daily allowance of site-model use, in micro-points: the DEPLOYMENT's. Read only through src/site-numbers.ts `siteNumber`, which
+   * knows the back office's change of it (每日额度).
+   */
   freeDailyMicro: bigint;
+  /**
+   * 每日额度 (src/site-numbers.ts): the back office's changes of the free daily points, others' daily part, memory's daily amount and the
+   * search and picture prices, as last published from `site_settings` (`publishSiteNumbers`); none at load.
+   */
+  siteNumbers: SiteNumbers;
   /**
    * The accounting day's time zone (`SITE_TIMEZONE`, default UTC): IANA name of the zone whose midnight ends every daily count. Never what
    * a person is told the time is (accounts/zone.ts).
@@ -1999,6 +2009,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
     freeDailyMicro: e.FREE_DAILY_POINTS,
+    siteNumbers: {},
     siteTimezone: e.SITE_TIMEZONE,
     agentTiers: e.AGENT_TIERS,
     agentMaxConcurrentRuns: e.AGENT_MAX_CONCURRENT_RUNS,

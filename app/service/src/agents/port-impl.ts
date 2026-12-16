@@ -32,6 +32,7 @@ import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type 
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
+import { searchesAgainstBound, siteNumber } from "../site-numbers.ts";
 import { canCheck, FOLLOW_UP, unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
@@ -1843,6 +1844,7 @@ export class DbAgentPort implements AgentPort {
     // allowance alone, so the balance stays the waiting paid reply's (metering/admit.ts); an old code's `free` mark holds
     // back free-tier replies only.
     const sharesWithQ = `(o.held_back_on = ${classOfQ} or (o.held_back_on = 'any' and ${classOfQ} is not null))`;
+    const today = siteDay(new Date(), config.siteTimezone);
     const { rows } = await this.deps.db.query<RunRow & { agent_id: string; owner_id: string; conversation_id: string; lane: string; wait_ms: number; again: boolean; auto_attempt: number; errand_id: string | null }>(
       `with next as (
          select q.id from agent_runs q
@@ -1867,8 +1869,9 @@ export class DbAgentPort implements AgentPort {
         config.agentMaxConcurrentOthersRuns,
         config.siteModels.map((m) => m.id),
         config.siteModels.filter((m) => m.tier === "free").map((m) => m.id),
-        config.freeDailyMicro.toString(),
-        siteDay(new Date(), config.siteTimezone),
+        // Today's free allowance (每日额度: the back office's, else the deployment's) for the day the same statement counts in.
+        siteNumber(config, "freeDaily", today).toString(),
+        today,
         this.now(),
         config.social.enabled,
         ...(clamp ?? []),
@@ -2694,7 +2697,9 @@ export class DbAgentPort implements AgentPort {
       // A greeting cannot draw on the strength of being a greeting. It has to be the very run named by the owner's press,
       // at that price. One tool, words only, zero as the ledger key (no owner message). For an answer to the offer, the
       // ordinary owner-message check still comes first. Never on a retry, in a group, for an external Agent or on an errand.
-      const price = state.first_look ? lookPrice(this.deps.pictures) : null;
+      // (Its price: the one this reply was admitted at once it was — a plan made again —, else the price now, which admission then keeps.)
+      const admittedPicture = state.first_look?.admitted ?? null;
+      const price = state.first_look ? lookPrice(this.deps.pictures, admittedPicture === null ? null : BigInt(admittedPicture)) : null;
       if (state.first_look && price && inSite && !away && !unasked && !state.told && errand === null && state.lane === "own") {
         const calls = (state.call_seqs ?? (state.covers_seq === null ? [] : [state.covers_seq])).map(Number);
         const turn = firstLookTurn(state.first_look, {
@@ -3673,7 +3678,11 @@ export class DbAgentPort implements AgentPort {
       const { refused, calls } = await refuseRunCalls(t, run.id, "others_limit");
       told.refused.push(...refused);
       // Its owner is told only of a refused call, of the number that refused it.
-      if (calls > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId) });
+      if (calls > 0) {
+        // (Of the moment admission refused it: the number of that day, and the notice of that day.)
+        const at = err.at;
+        told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, at), at });
+      }
     }
     log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; it ends quietly");
     return { end: ENDED_AT_ADMISSION, told, recordedEnd: await this.endHere(t, run, ENDED_QUIETLY, open) };
@@ -3913,11 +3922,13 @@ export class DbAgentPort implements AgentPort {
           // The owner's notice, due — in this transaction (its own locks are taken after commit, `deliverNotices`).
           const reached = refusal.told?.reached ?? [];
           for (const r of reached) {
-            await t.query("insert into external_notices_due (run_id, owner_id, agent_id, points_micro) values ($1, $2, $3, $4) on conflict (run_id) do nothing", [
+            // (`due_at`: the refusal's moment, the day the notice belongs to.)
+            await t.query("insert into external_notices_due (run_id, owner_id, agent_id, points_micro, due_at) values ($1, $2, $3, $4, $5) on conflict (run_id) do nothing", [
               run.id,
               r.ownerId,
               r.agentId,
               r.pointsMicro.toString(),
+              r.at,
             ]);
           }
           return { ...refusal, ...(refusal.told ? { told: { ...refusal.told, reached: [] } } : {}), due: reached.length > 0 };
@@ -4002,13 +4013,14 @@ export class DbAgentPort implements AgentPort {
     for (const runId of runIds) {
       try {
         const notice = await this.deps.db.tx(async (t) => {
-          const due = await t.query<{ owner_id: string; agent_id: string; points_micro: string }>(
-            "delete from external_notices_due where run_id = $1 returning owner_id, agent_id, points_micro::text as points_micro",
+          const due = await t.query<{ owner_id: string; agent_id: string; points_micro: string; due_at: Date }>(
+            "delete from external_notices_due where run_id = $1 returning owner_id, agent_id, points_micro::text as points_micro, due_at",
             [runId],
           );
           const d = due.rows[0];
           if (!d) return null;
-          return othersReachedNotice(t, this.deps.config, { ownerId: d.owner_id, agentId: d.agent_id, pointsMicro: BigInt(d.points_micro) });
+          // (Of the day it was refused on: due since before a midnight, it says nothing — runs.ts `othersReachedNotice`.)
+          return othersReachedNotice(t, this.deps.config, { ownerId: d.owner_id, agentId: d.agent_id, pointsMicro: BigInt(d.points_micro), at: d.due_at });
         });
         if (notice) this.deps.conversations.publish({ messages: [notice], conversations: [] }, this.deps.log);
       } catch {
@@ -5080,11 +5092,11 @@ export class DbAgentPort implements AgentPort {
         await t.query("update agent_runs set progressed = true where id = $1 and not progressed", [run.id]);
         const lane = { conversationId: run.conversationId, lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) };
         const row = (
-          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean; admitted_in: string | null; admitted_out: string | null }>(
+          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean; searches: number; admitted_in: string | null; admitted_out: string | null }>(
             // (The disable of its owner or of the person who asked for it — B34 review B2 —, read with the run's money: no statement more.
             // A subquery in the select list takes no row lock.)
             `select charge_to, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
-                    ${runPartyDisabledSql("agent_runs")} as owner_disabled, ${ADMITTED_PRICE_SQL}
+                    ${runPartyDisabledSql("agent_runs")} as owner_disabled, web_searches as searches, ${ADMITTED_PRICE_SQL}
                from agent_runs where id = $1`,
             [run.id],
           )
@@ -5137,7 +5149,9 @@ export class DbAgentPort implements AgentPort {
         // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
         // is not reached by what it has spent so far, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
-        const throughNext = chargeable + searchedCharge + next;
+        // (Its searches take of the bound what they were charged, at most the deployment's price each: the search price changes no
+        // ceiling, site-numbers.ts `searchesAgainstBound`.)
+        const throughNext = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge) + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
         if (tools && share) {

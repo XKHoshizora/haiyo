@@ -1,5 +1,5 @@
 import { ledgerForMoney } from "../../../images/settings.ts";
-import { lockAccount, MICRO_PER_POINT, siteDay } from "../../../accounts/store.ts";
+import { lockAccount, siteDay } from "../../../accounts/store.ts";
 import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
 import type { ChargeTo } from "../../../metering/admit.ts";
@@ -7,13 +7,15 @@ import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro
 import { friendAdmissible, othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
 import { lockPots, readParts } from "../../../metering/wallet.ts";
+import { searchRoom, siteNumber } from "../../../site-numbers.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
 import type { AgentRow } from "../../store.ts";
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAILABLE } from "./words.ts";
 
 /**
  * The web search's pre-hold (lane websearch; the product owner's rules, lane websearch2; README "Metering", A web search's
- * price): a search is held at `TOOLS.web.pointsMicroPerSearch` — or at the last of the owner's points, when less than that is left
+ * price): a search is held at its price — the one its reply was admitted at (`agent_runs.search_price_micro`; src/site-numbers.ts
+ * `searchPrice`: the back office's, else `TOOLS.web.pointsMicroPerSearch`) — or at the last of the owner's points, when less than that is left
  * (owner's ruling 2026-12-12) — before the engine is called, in one transaction in the
  * project's lock order — the run's conversation row, its Agent's row and its own (the caller's `lockRun`), then the
  * owner's account (wallet.ts `lockPots`), and only then the site's money fuse — the one row every pre-hold shares, held for the
@@ -164,7 +166,9 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    site model what its calls have cost so far (`spent`, priced as the reply was admitted) up to the model's part of the hold, the
  *    room kept for a last call included (metering/prices.ts `chargeableModelMicro`, as port-impl.ts `extend` counts it), that whole
  *    part when `spent` is not given; 0 for a provider's model —
- *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
+ *    and the reply's searches so far below the number it may make (site-numbers.ts `searchRoom`: the deployment's `TOOLS.maxPoints`
+ *    over its own price of a search, whatever the price is now; `reply_cap`); with what its searches are charged so far and this
+ *    one's price, no chain budget
  *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for an ordinary reply to others, the owner's one number not
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
@@ -183,7 +187,7 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  */
 export async function holdSearch(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others" | "friends"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others" | "friends"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   o: {
     run: { id: string; ownerId: string; conversationId: string };
     agent: Pick<AgentRow, "id" | "conversationId" | "chainBudgetMicro">;
@@ -199,8 +203,9 @@ export async function holdSearch(
   now: Date | (() => Date),
 ): Promise<HeldSearch> {
   const web = config.tools.web;
-  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; admitted_in: string | null; admitted_out: string | null }>(
-    `select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge, ${ADMITTED_PRICE_SQL}
+  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; searches: number; search_price: string | null; admitted_in: string | null; admitted_out: string | null }>(
+    `select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
+            web_searches as searches, search_price_micro::text as search_price, ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1`,
     [o.run.id],
   );
@@ -208,7 +213,9 @@ export async function holdSearch(
   const site = row?.source === "site";
   const admitted = site ? row?.charge_to === "free" || row?.charge_to === "balance" : row?.source === "provider" && row.charge_to === null;
   if (!row || Number(row.money_rule) !== 1 || !admitted) throw new SearchRefused("unavailable");
-  const price = BigInt(web.pointsMicroPerSearch);
+  // The price the reply was admitted at (每日额度: a change in the back office reaches only replies that start after it); a run admitted
+  // before migration 151, the price in effect now.
+  const price = row.search_price !== null ? BigInt(row.search_price) : siteNumber(config, "searchPrice");
   const hold = BigInt(row.hold);
   const searched = BigInt(row.web);
   // What settlement can charge of the model so far: its cost, up to the model's part of the hold — the room kept for the last call on
@@ -217,7 +224,9 @@ export async function holdSearch(
   const cost = o.spent === undefined || priced === null ? hold : costSoFarMicro(priced, o.spent.usage, o.spent.estimated);
   const model = site ? chargeableModelMicro(cost, hold, searched) : 0n;
   const spent = model + BigInt(row.web_charge) + price;
-  if (spent > BigInt(config.tools.maxPoints) * MICRO_PER_POINT) throw new SearchRefused("reply_cap");
+  // The reply's own room for searches: a number of them, whatever their price (site-numbers.ts `searchRoom`; the controller's ruling of
+  // 2026-12-16: the search price never changes a ceiling).
+  if (Number(row.searches) >= searchRoom(config)) throw new SearchRefused("reply_cap");
   if (await budgetReachedWith(t, { conversationId: o.run.conversationId, ...o.lane }, o.agent, spent)) {
     throw new SearchRefused("lane_budget");
   }

@@ -440,7 +440,7 @@ describe("nothing is reserved and the vendor is not asked", () => {
     // (Today by the pipeline's clock, this process's — not the database host's, which runs ahead: a day apart around midnight.)
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 10000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
-    expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 0n, balanceMicro: 0n });
+    expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 0n, balanceMicro: 0n, quoteMicro: 6_000_000n });
     expect(calls).toHaveLength(0);
     expect(await recordOf(w)).toBeNull();
   });

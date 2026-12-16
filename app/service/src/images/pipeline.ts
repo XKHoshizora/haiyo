@@ -12,6 +12,7 @@ import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
 import { closeRecord, dispatch, markStored, recordFor, recordInputs, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { fuseMicroUsd, inputQuoteOf, quoteOf, quoteWith, type Quote } from "./settings.ts";
 
 /**
@@ -73,10 +74,14 @@ export interface Pictures {
   /** What each picture sent adds to a drawing's quote (settings.ts `inputQuoteOf`): set whenever `edit` is. */
   inputQuote: { pointsMicro: bigint; costMicroUsd: bigint } | null;
   breaker: Breaker;
+  /**
+   * One picture's quote as the deployment sets it (`IMAGES.model`), at start. Its PRICE is read through `pictureQuote`, which knows the
+   * back office's (每日额度, src/site-numbers.ts) and the price a reply was admitted at.
+   */
   quote: Quote;
   /** The site's money fuse a day, in micro-USD. */
   fuseMicroUsd: bigint;
-  config: Pick<Config, "images" | "freeDailyMicro" | "siteTimezone" | "agentRunTimeoutMs" | "attachmentQuotaBytes" | "authSecret">;
+  config: Pick<Config, "images" | "freeDailyMicro" | "siteTimezone" | "agentRunTimeoutMs" | "attachmentQuotaBytes" | "authSecret"> & Partial<Pick<Config, "siteNumbers">>;
   log: PictureLog;
   now: () => Date;
 }
@@ -106,6 +111,24 @@ export function picturesOf(
     log: deps.log,
     now: deps.now ?? (() => new Date()),
   };
+}
+
+/**
+ * What one picture is quoted at: the deployment's quote (`Pictures.quote`) at the price `admitted` — a reply's, the price it was admitted
+ * at (`agent_runs.picture_price_micro`, migration 151) — or, without one, the price in effect now (`siteNumber` `picturePrice`: the back
+ * office's, else the deployment's). A price that is not the deployment's is named in the record as the back office's
+ * (`image_generations.price_version`).
+ */
+export function pictureQuote(p: Pick<Pictures, "quote" | "config">, admitted: bigint | null = null): Quote {
+  const points = admitted ?? siteNumber(p.config, "picturePrice") ?? p.quote.pointsMicro;
+  return points === p.quote.pointsMicro ? p.quote : { ...p.quote, pointsMicro: points, priceVersion: `back-office:${points}` };
+}
+
+/** The price of a picture run `runId` was admitted at (`agent_runs.picture_price_micro`); null: none (admitted before 151, or unpriced). */
+export async function admittedPictureMicro(q: Pick<Db, "query"> | Tx, runId: string): Promise<bigint | null> {
+  const { rows } = await q.query<{ price: string | null }>("select picture_price_micro::text as price from agent_runs where id = $1", [runId]);
+  const price = rows[0]?.price ?? null;
+  return price === null ? null : BigInt(price);
 }
 
 /** One request for a picture, as the tool makes it for its run. */
@@ -152,7 +175,8 @@ export type Drawn =
   | { kind: "made"; recordId: string; attachment: AttachmentRef }
   /** The message already has a record (an earlier call, an earlier run): its state is the answer. */
   | { kind: "exists"; record: PictureRecord }
-  | { kind: "no_points"; freeLeftMicro: bigint; balanceMicro: bigint }
+  /** Nothing is left to reserve it on: with the quote it was refused at (`quoteMicro`, what the owner is told it costs). */
+  | { kind: "no_points"; freeLeftMicro: bigint; balanceMicro: bigint; quoteMicro: bigint }
   | { kind: "refused"; category: string }
   /** The breaker, the fuse, or the vendor answered with an error or nothing usable. */
   | { kind: "unavailable" }
@@ -234,9 +258,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   const inputs = req.inputs ?? [];
   const engine = inputs.length > 0 ? p.edit : p.engine;
   if (engine === null) return { kind: "unavailable" };
-  // What this drawing is quoted at: one picture's, plus each picture sent (settings.ts `quoteWith`) — reserved, counted on the fuse
-  // and charged exactly as a drawing from words is.
-  const quote = { ...quoteWith(p.quote, p.inputQuote, inputs.length), model: engine.model };
+  // What this drawing is quoted at: one picture's at the price its reply was admitted at (`pictureQuote`, read under the run's locks
+  // below), plus each picture sent (settings.ts `quoteWith`) — reserved, counted on the fuse and charged exactly as a drawing from words is.
+  let quote = { ...quoteWith(pictureQuote(p), p.inputQuote, inputs.length), model: engine.model };
   // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
   const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
   const known = await recordFor(p.db, key);
@@ -266,6 +290,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       // Zero belongs only to a greeting explicitly authorised above. Every ordinary reservation, including redraws,
       // still has the ledger's positive-message check even if somebody supplies the wrong number.
       const greeting = req.triggerSeq === 0 && req.authorize !== undefined;
+      // The price of a picture its reply was admitted at (每日额度: a change in the back office reaches only replies that start after it).
+      const price = await admittedPictureMicro(t, req.run.id);
+      if (price !== null) quote = { ...quoteWith(pictureQuote(p, price), p.inputQuote, inputs.length), model: engine.model };
       const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, greeting, n, subject: req.subject, quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
       // The pictures it is made from, with the record (what a redraw sends again, what its card shows).
       if ("record" in made) await recordInputs(t, made.record.id, inputs.map((i) => i.attachmentId));
@@ -278,7 +305,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   if ("exists" in reserved) return { kind: "exists", record: reserved.exists };
   if ("refused" in reserved) {
     p.log.info({ metric: "image_refused", by: reserved.refused }, "pictures: not drawn, nothing was reserved");
-    return reserved.refused === "no_points" ? { kind: "no_points", freeLeftMicro: reserved.freeLeftMicro, balanceMicro: reserved.balanceMicro } : { kind: "unavailable" };
+    return reserved.refused === "no_points" ? { kind: "no_points", freeLeftMicro: reserved.freeLeftMicro, balanceMicro: reserved.balanceMicro, quoteMicro: quote.pointsMicro } : { kind: "unavailable" };
   }
   const { record } = reserved;
 

@@ -6,12 +6,14 @@ import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
 import { REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
+import { pictureQuote } from "../images/pipeline.ts";
 import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { requirePrincipal } from "../session.ts";
 import { onShelf } from "../site-models.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
@@ -47,7 +49,7 @@ const modelsResponse = z.object({
   proactiveAvailable: z.boolean(),
   /** Present (true) only while the site offers web search (`TOOLS.web.enabled` and its key there): the Agent form then shows 联网搜索. */
   webSearchAvailable: z.literal(true).optional(),
-  /** With it: about what one search costs, in points (`aboutPoints` of `TOOLS.web.pointsMicroPerSearch`): the form's 每次约 n 点. */
+  /** With it: about what one search costs, in points (`aboutPoints` of the search price, src/site-numbers.ts): the form's 每次约 n 点. */
   webSearchPoints: z.string().optional(),
   /** Pictures in chat (design 2026-12-07 §6): present (`true`) only while the site draws (`IMAGES.enabled`, one picture priced, its key there). */
   picturesAvailable: z.literal(true).optional(),
@@ -122,7 +124,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
       await readLimit(req, me.id);
       const web = siteOffersWebSearch(config, app.deps.webEngine);
       // One search's price, when a reply may search the web: what the form says a search costs.
-      const searchMicro = web ? BigInt(config.tools.web.pointsMicroPerSearch) : null;
+      const searchMicro = web ? siteNumber(config, "searchPrice") : null;
       const view = (m: SiteModel) => ({
         id: m.id,
         label: m.label,
@@ -150,7 +152,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         ...(app.deps.pictures && config.tools.enabled
           ? {
               picturesAvailable: true as const,
-              picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),
+              picturePoints: aboutPoints(pictureQuote(app.deps.pictures).pointsMicro),
               pictureModel: config.images.model.label,
               pictureVendor: config.images.model.vendor,
               pictureSize: pictureSizeOf(config.images.model.size),

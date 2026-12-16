@@ -1,10 +1,11 @@
-import { formatPoints, freeUsedToday, siteDayStart } from "../../accounts/store.ts";
+import { formatPoints, freeUsedToday, siteDay, siteDayStart } from "../../accounts/store.ts";
 import { storedDiagnostics, type StoredDiagnostics } from "../../agents/diagnostics.ts";
 import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
 import { readParts } from "../../metering/wallet.ts";
 import { principalDisabledSql } from "../../principals/active.ts";
+import { siteNumber } from "../../site-numbers.ts";
 import { ceilingToday } from "../ceilings.ts";
 import { can, type Role } from "../permissions.ts";
 
@@ -63,7 +64,7 @@ export interface PersonSummary extends FoundPerson {
 }
 
 /** The summary of person `id`, or null when no person has that id (an Agent is not a person). */
-export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone">, id: string, viewer: { operatorId: string; role: Role }): Promise<PersonSummary | null> {
+export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "siteNumbers">>, id: string, viewer: { operatorId: string; role: Role }): Promise<PersonSummary | null> {
   // person.disable sets disabled_at and queues the notice on ONE transaction: now() (also the outbox's created_at) is the same
   // instant in both. A previous notice to this address says nothing of this one — the hourly cap may have kept it out altogether,
   // or retention swept it. As in principalDisabledSql, the timestamp reads null on 118's Down. A local outbox never sends its queue.
@@ -88,7 +89,9 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
   );
   const now = new Date();
   const used = await freeUsedToday(t, id, now, config.siteTimezone);
-  const left = config.freeDailyMicro - used;
+  // Today's allowance as the back office may have changed it (每日额度).
+  const allowance = siteNumber(config, "freeDaily", siteDay(now, config.siteTimezone));
+  const left = allowance - used;
   // The pots as the wallet reads them (without its lock: this is a read-only snapshot), and what a debit may take (the take-back's bound).
   const pots = { A: left > 0n ? left : 0n, B: BigInt(r.balance ?? "0") };
   const unreserved = room(pots, await readParts(t, id, null, true), "B");
@@ -110,7 +113,7 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
     balance: formatPoints(pots.B),
     unreserved: formatPoints(unreserved),
     held: formatPoints(positive - unreserved),
-    free: { used: formatPoints(used), allowance: formatPoints(config.freeDailyMicro) },
+    free: { used: formatPoints(used), allowance: formatPoints(allowance) },
     ownAccount: r.own,
     grantLeft,
   };

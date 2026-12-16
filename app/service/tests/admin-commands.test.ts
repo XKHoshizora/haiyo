@@ -61,6 +61,9 @@ describe("the registry: one entry per named command", () => {
     // (站点模型: a site model's name, tier, prices and shelf, tests/admin-site-models.test.ts.)
     "siteModel.set": { id: "vendor/model", expected: null, fields: { inputMicroPerToken: 2 } },
     "siteModel.clear": { id: "vendor/model", expected: { shelf: "off" } },
+    // (每日额度: the free points a day, others' daily part, memory's daily amount, the search and picture prices, tests/admin-site-numbers.test.ts.)
+    "siteNumber.set": { name: "freeDaily", expected: null, day: "2026-12-16", value: 300_000_000 },
+    "siteNumber.clear": { name: "searchPrice", expected: { value: 7_000_000 }, day: "2026-12-16", action: "restore" },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
     expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
@@ -83,6 +86,9 @@ describe("the registry: one entry per named command", () => {
     // What people pay (站点模型): the owner's, with a fresh proof.
     expect(COMMANDS["siteModel.set"]).toMatchObject({ permission: "site.models", danger: "money" });
     expect(COMMANDS["siteModel.clear"]).toMatchObject({ permission: "site.models", danger: "money" });
+    // What people get each day and what a search and a picture cost (每日额度): the owner's, with a fresh proof.
+    expect(COMMANDS["siteNumber.set"]).toMatchObject({ permission: "site.numbers", danger: "money" });
+    expect(COMMANDS["siteNumber.clear"]).toMatchObject({ permission: "site.numbers", danger: "money" });
   });
 
   it("asks for a fresh proof wherever the page's dialog does: every danger but normal, and the ordinary decisions about a person or a report and the opening of a report's material (`proof`)", () => {
