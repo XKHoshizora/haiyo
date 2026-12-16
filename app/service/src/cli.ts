@@ -10,7 +10,7 @@ import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
-import { errorLine } from "./log-errors.ts";
+import { errorLine, exitOnUncaught } from "./log-errors.ts";
 import { describeSiteModels, loadSiteModels } from "./site-models.ts";
 import { configureStats, formatStats, readStats } from "./memory/stats.ts";
 import { CHANGE_KEEP_DAYS, sweepMemoryChanges } from "./memory/sweep.ts";
@@ -18,6 +18,9 @@ import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS
 import { deliverReminders } from "./metering/reminders.ts";
 import { askHidden } from "./prompt.ts";
 import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, runMigrations, undoMigration } from "./migrate.ts";
+
+// An error a command does not catch is written as the service's log writes one (log-errors.ts): never a database error's row.
+exitOnUncaught();
 
 loadDotenv({ quiet: true });
 applyConnectTuning(); // the sweep reaches an S3 endpoint and every command a database: the same allowance as the service

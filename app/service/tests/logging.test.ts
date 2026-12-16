@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { redactQuery, redactUrl } from "../src/app.ts";
+import { detailsLine, errorLine } from "../src/log-errors.ts";
 import { api, befriend, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -200,6 +201,10 @@ describe("request logging", () => {
     expect(errs[2]).toMatchObject({ type: "Error" });
     expect(String(errs[2]!.message)).toContain("log_probe_pkey");
     expect(String(errs[2]!.stack)).toContain("caused by:");
+    // And where no logger writes (a console line of the CLI, a sweep's fallback): the same rule.
+    for (const line of [errorLine(duplicate), errorLine(malformed), detailsLine({ err: duplicate, attachmentId: "a1" }), detailsLine({ err: malformed })]) {
+      expect([line.includes(ROW), line.includes(INPUT), line.includes("DatabaseError")]).toEqual([false, false, true]);
+    }
   });
 
   it("redactQuery keeps the path and drops everything after the first ?", () => {
