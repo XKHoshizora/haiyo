@@ -187,14 +187,35 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
 // The verbatim guard itself (`guardHit`, pure) lives in vault/verbatim.ts, a module with no errand in it; re-exported for its callers here.
 export { guardHit } from "../vault/verbatim.ts";
 
+/**
+ * `field` with each percent-encoded character decoded on its own (`%34` → `4`, `%E7%8E%8B` → 「王」) and every `%` that encodes none
+ * left as it is (`50%`, half of a character). Decoding the whole field at once fails on the first such `%`, and a check that then reads
+ * only the stored form misses what a reader decodes after it (`折扣 50% · %34%30%39%36`, `…/%34%30%39%36?q=50%`).
+ */
+function percentDecoded(field: string): string {
+  return field.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    const bytes = run.match(/%[0-9a-f]{2}/gi)!;
+    let out = "";
+    for (let i = 0; i < bytes.length; ) {
+      // (How many bytes the character takes, read from its first one in UTF-8; a byte that starts none decodes to nothing and stays.)
+      const lead = parseInt(bytes[i]!.slice(1), 16);
+      const length = lead < 0xc0 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      try {
+        out += decodeURIComponent(bytes.slice(i, i + length).join(""));
+        i += length;
+      } catch {
+        out += bytes[i];
+        i += 1;
+      }
+    }
+    return out;
+  });
+}
+
 /** A page's title or address in each form a reader may meet it: as stored, and percent-decoded when that differs (an address's path). */
 function pageForms(field: string): string[] {
-  try {
-    const decoded = decodeURIComponent(field);
-    return decoded === field ? [field] : [field, decoded];
-  } catch {
-    return [field];
-  }
+  const decoded = percentDecoded(field);
+  return decoded === field ? [field] : [field, decoded];
 }
 
 /**
