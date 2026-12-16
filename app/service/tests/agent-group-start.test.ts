@@ -152,11 +152,11 @@ describe("as shipped it only observes", () => {
       expect(await app.friends.tick()).toBe(0);
       expect(asked(from)).toHaveLength(1);
       expect((await db.query("select 1 from friend_judge_usage where owner_id = $1", [owner.id])).rowCount).toBe(0);
+      // Counted in the site's day all the same.
+      expect(await used()).toBe(before + 1);
       // The one call the owner's day still has is there for a person's line.
       expect(await reserveFriendCalls(deps(), owner.id, 1, "continue")).toBeNull();
     });
-    // Counted in the site's day all the same.
-    expect(await used()).toBe(before + 1);
     const half = app.deps.config.judge!.dailyLimit / 2;
     await db.query("update judge_usage set calls = $1 where day = $2::date", [half, day]);
     await db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
