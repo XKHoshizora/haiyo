@@ -4449,18 +4449,26 @@ asks — reads the request (and an erasure) as it reads an operator's disable. N
 request, add them to a group, name them in a mention, reach them by an errand, call or talk to their Agents (reach: their owner is gone); a
 direct chat with them answers `canSend` `{ok: false, reason: "account_closed"}`. What they said where others are stays. **A sign-in within
 14 days brings everything back**: the session hook withdraws the request before the session is made (`src/accounts/withdraw.ts`); what the
-request ended (replies, errands) stays ended. An operator's disable is separate and wins: a disabled person who asked cannot sign in, and the
+request ended (replies, errands) stays ended. After the 14 days the request is final: a sign-in withdraws nothing and is refused 401
+`account_deleted` (the sign-in says the account no longer exists), as is one of an id on the erasure list. An operator's disable is separate and wins: a disabled person who asked cannot sign in, and the
 back office's person page shows the request with both dates (`deletion`, `deleting`) and has no command for it.
 
 **The erasure** (`src/accounts/erase.ts`, on the change sweep, at most 50 a pass). 14 days after the request — or for an id on the erasure
-list (`erasures`, migration 118) whose row a restored backup brought back — in this order, each idempotent: each live Agent is retired as
+list (`erasures`, migration 118) whose row a restored backup brought back — in this order, each idempotent, once the person is found still
+due under their row's lock (`stillDue`, asked again inside the last transaction): the id is added to the erasure list's copy outside the
+database (the file store's object `erasures-list`, one id a line, only ever added to; at every start the server puts each id on it whose
+account is in the database and not erased back on `erasures`, makes its request final and ends its sessions, so a backup restored from
+before the request cannot bring it back); each live Agent is retired as
 `DELETE /api/agents/:id` retires one (its Agent groups and friendships ended, its groups left with the usual notices); the person leaves
 every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
 what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
 principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide): their
 settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
-blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of their own
-chats with their Agents is replaced by `{"erased": true}` and its files deleted; the records others keep (messages where others are,
+blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of every
+conversation only they and their Agents were ever in (their chats with their Agents, a group of their Agents alone) is replaced by
+`{"erased": true}`, the notices included (a memory notice carries the vault's lines), and its files and picture deleted; the back office's
+receipts that name them keep the ids and lose the e-mail, every handle of theirs and their Agents' and their names; an operator linked to
+their account keeps the operator account, the link and its confirmation gone; the records others keep (messages where others are,
 errands and pair chats with another owner, reports against them, usage and ledger rows, the audit) stay, naming a TOMBSTONE: the principal
 rows stay with the name 已注销用户, no avatar, a random handle and `erased_at`; the handles they held (now and given up) are nobody's
 ever again, their former person's included — only their SHA-256 stays (`erased_handles`, refused by `handleFree` as `handle_taken`); the login row goes (the address can make

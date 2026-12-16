@@ -245,6 +245,8 @@ describe("sign-in", () => {
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
     // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
     ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
+    // An account whose 14 days after asking to delete it are over: the request is final, the account no longer exists.
+    ["account_deleted", 401, "这个账号已经删除，不能再登录了。"],
     ["network_error", 0, "连不上服务，请检查网络后重试。"],
   ])("%s is shown on the form", async (code, status, text) => {
     const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(status, code))) });

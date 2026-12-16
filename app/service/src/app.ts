@@ -20,7 +20,7 @@ import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
 import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
 import { registerDeletionRoutes } from "./accounts/deletion.ts";
-import { eraseDue } from "./accounts/erase.ts";
+import { eraseDue, reapplyErasureList } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
@@ -383,7 +383,7 @@ export interface BuildOptions {
  * `hub` null: nobody to tell yet.
  */
 export async function changeSweep(
-  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built">>,
+  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built" | "blobs">>,
   config: Config,
   log: FastifyBaseLogger,
   hub: Pick<Hub, "pushWhisper"> | null,
@@ -413,8 +413,8 @@ export async function changeSweep(
   if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
   // Accounts whose 14 days after their person asked to delete them are over (and ids on the erasure list a restore brought back) are
   // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
-  if (deps.conversations) {
-    await eraseDue({ db: deps.db, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}) }).catch((err: unknown) =>
+  if (deps.conversations && deps.blobs) {
+    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}) }).catch((err: unknown) =>
       log.warn({ code: (err as { code?: string }).code }, "account erasure sweep failed; trying again next interval"),
     );
   }
@@ -1279,6 +1279,15 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
   registerDeletionRoutes(app);
+  // The erasure list's copy outside the database (accounts/erase.ts): a backup restored since cannot bring an erased account back. A
+  // failure to read it is logged and the server starts all the same (the next start tries again).
+  app.addHook("onReady", async () => {
+    const back = await reapplyErasureList(deps).catch((err: unknown) => {
+      app.log.error({ code: (err as { code?: string }).code ?? "erasure_list_unread" }, "the erasure list outside the database could not be read");
+      return 0;
+    });
+    if (back > 0) app.log.warn({ metric: "erasures_reapplied", count: back }, "accounts on the erasure list were back in the database; they are erased again");
+  });
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);

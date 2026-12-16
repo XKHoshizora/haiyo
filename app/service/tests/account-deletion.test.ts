@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { eraseDue, ERASED_NAME, ERASURE_PLAN, planStatements } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
+import { fsBlobStore } from "../src/attachments/blob.ts";
 import { createInvite } from "../src/auth/invites.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -12,7 +16,10 @@ import { useApp } from "./helpers/harness.ts";
  * call them or their Agents; a sign-in within 14 days brings everything back; then the account is erased for good — what others can read
  * stays, from 已注销用户, and everything only they could see goes. And the guard: every column that names a principal has its decision.
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false });
+const dir = mkdtempSync(path.join(tmpdir(), "af-deletion-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const blobs = fsBlobStore(dir);
+const { app, db } = useApp({ blobs, env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false });
 
 let n = 0;
 async function world() {
@@ -28,7 +35,7 @@ const del = (who: Actor, password: string) => api(app, who, "POST", "/api/me/del
 /** The 14 days over: the request moved back in time, then the sweep. */
 async function after14Days(id: string) {
   await db.query(`update principals set deletion_requested_at = now() - make_interval(days => $2 + 1) where id = $1`, [id, DELETION_GRACE_DAYS]);
-  await eraseDue({ db, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
+  await eraseDue({ db, blobs, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
 }
 const say = (who: Actor, conv: string, text: string, txn: string) => api(app, who, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: txn });
 
@@ -180,7 +187,7 @@ describe("after 14 days: erased for good", () => {
   it("an id on the erasure list whose row came back (a restored backup) is erased again by the sweep", async () => {
     const w = await world();
     await db.query("insert into erasures (principal_id) values ($1)", [w.p.id]);
-    await eraseDue({ db, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
+    await eraseDue({ db, blobs, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
     expect((await db.query("select display_name, erased_at from principals where id = $1", [w.p.id])).rows[0]).toMatchObject({ display_name: ERASED_NAME });
     expect((await api(app, w.p, "GET", "/api/me")).status).toBe(401);
   });
@@ -188,7 +195,7 @@ describe("after 14 days: erased for good", () => {
   it("nothing happens before the 14 days are over", async () => {
     const w = await world();
     expect((await del(w.p, w.p.password)).status).toBe(200);
-    await eraseDue({ db, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
+    await eraseDue({ db, blobs, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
     expect((await db.query("select erased_at from principals where id = $1", [w.p.id])).rows[0].erased_at).toBeNull();
   });
 });

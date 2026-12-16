@@ -319,7 +319,10 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
               [session.userId],
             );
             if (rows[0]?.disabled) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DISABLED", message: "account disabled" });
-            if (rows[0]?.leaving) await withdrawDeletion(currentDb(db), session.userId);
+            // Past the 14 days (or on the erasure list) the request is final: the account no longer exists for its sign-in.
+            if (rows[0]?.leaving && !(await withdrawDeletion(currentDb(db), session.userId))) {
+              throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DELETED", message: "account deleted" });
+            }
           },
         },
         // On the transaction a reset runs in (registerAuthRoutes), so it needs no second pool connection.
