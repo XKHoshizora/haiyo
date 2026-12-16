@@ -109,7 +109,8 @@ export async function ownerTypedCall(q: Queryable, runId: string): Promise<{ seq
  * A timer of `agentId` in `conversationId`, on at `count`, numbered after the Agent's last. ONE running per owner's message and rule
  * (the index `agent_timers_one_per_ask`): the same message asking for the same rule again — the reply that set it retried, the model
  * calling twice — is that timer, as it is (`same`). One that ended — stopped, by its owner, a member, its Agent leaving — is never made
- * to run again by it (`ended`): only the owner's new words set a new one. `full` at `TIMERS_PER_AGENT`.
+ * to run again by it (`ended`): only the owner's new words set a new one. `full` at `TIMERS_PER_AGENT`. Made at `count.from`: the clock
+ * of whoever counted it (the wall clock, but in a test).
  */
 export async function createTimer(
   t: Tx,
@@ -129,8 +130,8 @@ export async function createTimer(
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
   if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
   const { rows } = await t.query<TimerRow>(
-    `insert into agent_timers as t (agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, next_at, zone, from_at)
-     values ($1, $2, $3, (select coalesce(max(n), 0) + 1 from agent_timers where agent_id = $1), $4::jsonb, $5, $6, $7, $8, $9, $10)
+    `insert into agent_timers as t (agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, next_at, zone, from_at, created_at)
+     values ($1, $2, $3, (select coalesce(max(n), 0) + 1 from agent_timers where agent_id = $1), $4::jsonb, $5, $6, $7, $8, $9, $10, $10)
      returning ${TIMER_COLUMNS}`,
     [
       input.agentId,

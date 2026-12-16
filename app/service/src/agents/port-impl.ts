@@ -2795,7 +2795,8 @@ export class DbAgentPort implements AgentPort {
         }
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // A timer's moment: the fact, last, in the system's voice (never as if the owner had just written).
-        if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, now, saidShown(timed, line, place === "own")), attachments: [], created: true });
+        // (Its present on the timers' clock — the worker's: `AgentPortDeps.timers.now`, the wall clock unless a test gives one.)
+        if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, line, place === "own")), attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };

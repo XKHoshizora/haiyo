@@ -168,9 +168,10 @@ describe("understanding the time", () => {
 
   it("in twenty minutes counts from the owner's message: the same message gives the same moment however late its reply runs, and one timer per message and rule — a second call replaces it", async () => {
     const w = await owned("tm_soon");
-    NOW = new Date();
     const seq = await say(w.owner, w.conv, "二十分钟后叫我");
     const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [w.conv, seq])).rows[0]!.at;
+    // (The tool's clock: a moment after the message, as it was stored.)
+    NOW = new Date(at.getTime() + 2_000);
     gateway.callTools([{ name: TIMER, input: { do: "set", repeat: "once", in_minutes: 20, what: "叫你" } }]).reply("好。");
     await app.agentWorker.runOnce();
     const expected = new Date(Math.ceil((at.getTime() + 20 * 60_000) / 60_000) * 60_000).toISOString();
