@@ -4,6 +4,7 @@ import { parseStanding, writeAsks, type Ask } from "../../src/agents/external/au
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import { createWaitingSeam, releaseWaiting } from "../../src/agents/external/waiting.ts";
+import type { ReceiptTarget } from "../../src/messages/read.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
 import { raiseSocket } from "../../src/agents/external/socket.ts";
@@ -22,9 +23,10 @@ import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
-const seamOf = () => createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
-function hubOf(): ExternalHub {
-  const seam = seamOf();
+/** The seam as the wiring installs it; `receipts`: where the changed receipts it pushes go (wiring EI-9, review BLOCK 5). */
+const seamOf = (receipts: ReceiptTarget[] = []) => createWaitingSeam(standingSql, { push: { waitingLeft: () => {}, receipt: (r) => void receipts.push(r) }, log: quiet as never, db: app.deps.db });
+function hubOf(receipts: ReceiptTarget[] = []): ExternalHub {
+  const seam = seamOf(receipts);
   const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
   const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
@@ -335,10 +337,14 @@ describe("a refused key (D6, F1)", () => {
   it("a visitor's run: its call becomes ONE 留言, the run cancelled; the standing closed (unknown), the refusal kept for the owner's card", async () => {
     const p = await placed("key", { key: true });
     const v = await visitorRun(p);
-    const hub = hubOf();
+    const receipts: ReceiptTarget[] = [];
+    const hub = hubOf(receipts);
     const s = await socketOf(p.connection);
     const offer = await running(hub, s, v.id);
     await hub.failed(s, { offerId: offer.offerId }, "key_refused", { costUsd: 0 });
+    // (Review BLOCK 5) The visitor is told at that moment: their message, carrying the 留言's receipt now, pushed to them again.
+    for (let i = 0; i < 100 && receipts.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(receipts).toEqual([{ conversationId: v.conversation, readerId: v.visitor.id, seq: v.seq }]);
     expect(s.frames.at(-1)).toMatchObject({ type: "run.done", offerId: offer.offerId });
     expect(await runOf(v.id)).toMatchObject({ status: "cancelled", error: null });
     expect(await fresh("select 1 as one from external_waiting where agent_id = $1 and seq = $2", [p.agentId, v.seq])).toEqual([{ one: 1 }]);
