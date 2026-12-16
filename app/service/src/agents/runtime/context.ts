@@ -879,11 +879,18 @@ export class ContextPlan {
         const i = at + 1;
         const content = whole ? k.contents[at] : null;
         if (content) return content.type === "text" && content.cut === true ? { i, id: a.id, state: "truncated" } : { i, id: a.id, state: "shown" };
+        // A recording the Agent was given with a posted answer is heard, though this call carries only its label.
+        if (whole && a.audioHistory === "sent") return { i, id: a.id, state: "shown" };
         return { i, id: a.id, state: "omitted", reason: (whole ? k.reasons[at] : null) ?? "budget" };
       });
       out.push({ seq: p.entry.source.seq, senderId: p.entry.source.senderId, n: files.length, items });
     }
     return out;
+  }
+
+  /** The recordings whose bytes the call carries, by attachment id: what a posted answer records as given (`agent_heard`). */
+  clips(): string[] {
+    return this.kept.flatMap((k) => filesOf(k.entry).flatMap((a, at) => (k.contents[at]?.type === "audio" ? [a.id] : [])));
   }
 
   /**

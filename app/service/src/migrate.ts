@@ -156,6 +156,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
+  "147_agent_heard":
+    "147's Down drops the table agent_heard: which recordings each Agent was already given with a posted answer. Afterwards a recording brought back by a quote, 重新生成 or a retry can be sent to the model, and paid for, again. It must be undone before 146.",
   "145_site_effort_refusals":
     "145's Down drops site_effort_refusals: which thinking levels a site model's address refused. The next refusal is learned again on that reply; nothing said or charged changes. It must be undone before 144.",
   "144_activity_questions":

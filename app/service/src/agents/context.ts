@@ -294,6 +294,8 @@ export interface LeftOut {
 
 export interface BuiltContext {
   floorKept: boolean;
+  /** The recordings whose bytes the call carries, by attachment id (`ContextPlan.clips`). Absent: none. */
+  clips?: readonly string[];
   /** Never empty when `loadContext` found an owner's message (`hasOwnerTurn`). */
   messages: ModelCall["messages"];
   /**
@@ -598,10 +600,14 @@ interface MessageRow {
   unread: Array<{ seq: number; attachments: AttachmentRef[] }> | null;
 }
 
-/** Where the Agent last spoke in answered order, and what its posted answers were given of the owner's files. */
+/**
+ * Where the Agent last spoke in answered order, and what its posted answers were given of the files: by their records (the calls they
+ * answered), and `heard`, the recordings it was given with a posted answer (`agent_heard`), read for the current turn's only.
+ */
 interface EarlierFiles {
   through: number;
   coverage: Map<string, "sent" | "omitted">;
+  heard: Set<string>;
 }
 
 /** A label's number, when there is one (none past the largest a token holds: refs.ts `MAX_NUMBER`). */
@@ -983,7 +989,7 @@ async function loadPage(
           const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined);
           // A posted answer's record is a fact whatever this run answers: a follow-up answers the same calls after that answer.
           // Without one, only a recording the Agent has answered past and is not answering now is said to be absent.
-          const went = file.audio && earlierFiles ? earlierFiles.coverage.get(fileKey(seq, a.id)) : undefined;
+          const went = !file.audio || !earlierFiles ? undefined : earlierFiles.heard.has(a.id) ? "sent" : earlierFiles.coverage.get(fileKey(seq, a.id));
           if (went !== undefined) file.audioHistory = went;
           else if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = "unknown";
           return file;
@@ -1284,7 +1290,7 @@ export async function loadContext(
   const audioSeqs: LoadedContext["audioSeqs"] = !run.hears ? undefined
     : run.group !== null ? "turn"
     : run.ownerTurn && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : [];
-  const earlierFiles: EarlierFiles | undefined = run.hears ? { through: 0, coverage: new Map() } : undefined;
+  const earlierFiles: EarlierFiles | undefined = run.hears ? { through: 0, coverage: new Map(), heard: new Set() } : undefined;
   // Read by seq, but shown in answered order: everything that belongs at or after the oldest seq read is known, and
   // only that is used while more is left unread (a reply may belong before messages not read yet).
   let oldest = Number.POSITIVE_INFINITY;
@@ -1311,7 +1317,7 @@ export async function loadContext(
   const kept = more ? loaded.filter((l) => l.answers >= oldest) : [...loaded];
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
-  if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread)).loaded);
+  if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread, false, earlierFiles)).loaded);
   const ordinary = new Set(kept);
   const reserve = run.search !== undefined && run.answersNoCall !== true && run.group?.place !== "social";
   // A quote points to a message, a mention only to a person. A page boundary and a summary boundary are neither of
@@ -1343,13 +1349,13 @@ export async function loadContext(
       for (const r of rows) for (const seq of [r.seq, ...r.calls]) if (Number(seq) > lower) needed.add(Number(seq));
     }
     const extra = [...needed].filter((seq) => !kept.some((l) => l.seq === seq));
-    if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra)).loaded);
+    if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra, false, earlierFiles)).loaded);
     const questions = new Set<number>();
     for (const l of kept) {
       if (!l.reply || !calls.some((c) => c.quote === l.seq)) continue;
       for (const seq of l.calls) if (seq > lower && !kept.some((e) => e.seq === seq)) questions.add(seq);
     }
-    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions])).loaded);
+    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions], false, earlierFiles)).loaded);
   }
   albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
@@ -1383,6 +1389,22 @@ export async function loadContext(
   // The attachments of every message the plan could keep (those it keeps with no attachment contents at all).
   let could = new ContextPlan(entries, budget, ratio, floor);
   could.keepOlder();
+  // A recording goes to an Agent's model once. Whatever brings it back into a turn (a quote from far above, 重新生成, a retry), the
+  // Agent was given it with a posted answer: then it is its label. Asked only when the turn holds a recording not placed yet.
+  if (earlierFiles) {
+    const fresh = could.attachments(false).flatMap(([, a]) => (a.audio && a.audioHistory === undefined && isUuid(a.id) ? [a.id] : []));
+    const given = fresh.length === 0 ? [] : (await q.query<{ id: string }>(
+      "select attachment_id::text as id from agent_heard where agent_id = $1 and attachment_id = any($2::uuid[])",
+      [run.agentId, fresh],
+    )).rows;
+    if (given.length > 0) {
+      for (const r of given) earlierFiles.heard.add(r.id);
+      for (const l of ordered) if (filesOf(l.entry).some((a) => earlierFiles.heard.has(a.id))) l.entry = l.build(null, l);
+      entries = ordered.map((l) => shown(l, mark));
+      could = new ContextPlan(entries, budget, ratio, floor);
+      could.keepOlder();
+    }
+  }
   if (run.refs) {
     // A reply offered tools: what it is shown that anyone wrote — the system text, and of every message read its text, its
     // quote, its proposal, its file's name and who said it — is read for numbers they typed (refs.ts `RunRefs.plant`), so
@@ -1753,6 +1775,8 @@ export async function buildContext(
       if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
       else omit("read_failed");
     } else if (found.mime.startsWith("audio/")) {
+      // Given with a posted answer already: its label says so, and the record counts it as heard (`ContextPlan.coverage`).
+      if (attachment.audioHistory === "sent") return;
       // We may be building the ordinary, names-only turn after no recording fitted on the
       // listening interface. Its limits still decide. Never try the bytes on a second one.
       if (audioOmissions) return omit(audioOmissions.get(attachment.id) ?? "no_audio");
@@ -1848,5 +1872,6 @@ export async function buildContext(
   const albums = plan.showsAlbum();
   const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
   const shownChars = plan.shownChars();
-  return { floorKept: plan.floorKept(), messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system, stamps };
+  const clips = plan.clips();
+  return { floorKept: plan.floorKept(), messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), ...(clips.length > 0 ? { clips } : {}), albums, system, stamps };
 }

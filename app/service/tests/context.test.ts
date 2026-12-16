@@ -10,7 +10,7 @@ import { CONTEXT_HEADROOM } from "../src/metering/tokens.ts";
 import { isRunEnd, NOTHING, type RunEnd } from "../src/agents/runtime/port.ts";
 import { systemPrompt } from "../src/agents/runtime/prompt.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { api, group, seatPerson, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, seatPerson, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, markOf, mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -538,6 +538,26 @@ describe("audio where other people are", () => {
     expect(textsOf(lastCall()).some((s) => s.includes("a.wav") && s.endsWith(nameOnly))).toBe(true);
     const run = (await db.query("select attachment_coverage from agent_runs where conversation_id = $1 and purpose = 'reply'", [g])).rows[0];
     expect(run.attachment_coverage[0].items[0].reason).toBe("no_audio");
+  });
+
+  // Review 2026-12-16, BLOCK 1: with the one who asked gone, `askerLine` falls back to the people still there. Lane c-aud fixes it at its
+  // root; until that lane is merged here this is expected to fail. Take `.fails` away with that merge.
+  it.fails("a recording or a picture sent before someone joined never reaches a reply to them, even once they have left", async () => {
+    const { owner, mia, g, calls: [a] } = await room("grpleft", ["listens"]);
+    await sendFile(mia, g, "a.wav", wave(1));
+    await sendFile(mia, g, "p.png", PNG);
+    const pat = await signUp(app, "grpleftpat");
+    await befriend(app, owner, pat);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: pat.id })).status).toBe(201);
+    await say(pat, g, `${a} 我刚来，之前发了什么`);
+    // Everyone left in the group joined before both files: only the one who asked bounds what the reply may see.
+    expect((await api(app, pat, "DELETE", `/api/conversations/${g}/members/${pat.id}`)).status).toBe(200);
+    store.probe.gets = [];
+    await answer("ok");
+    const call = lastCall();
+    expect(call.messages.flatMap((m) => m.parts.filter((p) => p.type !== "text")).length).toBe(0);
+    expect(textsOf(call).some((s) => s.includes("a.wav") || s.includes("p.png"))).toBe(false);
+    expect(store.probe.gets.length).toBe(0);
   });
 
   it("an Agent added after the recording was sent never gets it, not even its name", async () => {

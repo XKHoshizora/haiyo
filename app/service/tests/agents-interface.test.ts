@@ -8,6 +8,7 @@ import type { Config, Protocol } from "../src/config.ts";
 import { causeOf } from "../src/errands/engine.ts";
 import { refusedAudio } from "../src/models/audio.ts";
 import { providerUpstream } from "../src/models/resolve.ts";
+import { othersUseToday } from "../src/metering/others.ts";
 import { createProvider, loadProviderForCall, markToolsOff, updateProvider, type ProviderModel } from "../src/providers/store.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -196,6 +197,25 @@ describe("the interface for a recording in the owner's chat", () => {
     expect(await worker.runOnce()).toBe(true);
     expect(paths()).toEqual(["/v1/responses", "/v1/chat/completions"]);
     expect(stub.requests[1]!.raw.includes("input_audio")).toBe(false);
+  });
+
+  it("a clip someone else sent counts toward the owner's number for others at its estimate on the owner's own key, not six points", async () => {
+    const s = await relay("aif_count");
+    const [mia, ned] = [await signUp(app, "aif_count_mia"), await signUp(app, "aif_count_ned")];
+    const g = await group(app, s.owner, "录音群", [mia, ned]);
+    expect((await api(app, s.owner, "POST", `/api/conversations/${g}/members`, { principalId: s.agent.id })).status).toBe(201);
+    const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [s.agent.id])).rows[0]!.handle;
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "clip.wav", type: "audio/wav", data: wave(60) }]),
+    });
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, text: `@${handle} 听听`, clientTxn: `clip${++txn}` })).status).toBe(201);
+    answerBy(new Set());
+    expect(await instance().runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/responses"]);
+    // One minute is 1,200 billed tokens at the vendor's $8 per million: 9.6 points.
+    expect(await othersUseToday(db, app.deps.config, s.owner.id, new Date())).toBe(9_600_000n);
   });
 
   it("the first recording on a provider with Responses earns proof there without a test call", async () => {

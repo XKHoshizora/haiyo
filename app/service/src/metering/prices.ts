@@ -16,11 +16,16 @@ export const IMAGE_TOKENS = 1500;
  * four together. Both OpenAI routes use the design's 600/1200 per minute pending calibration.
  */
 const clips = ["audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg"];
-export const AUDIO: Record<Protocol, { window: number; billable: number; formats: readonly string[]; seconds: number } | null> = {
+/**
+ * `listMicro`: what one billed token of audio costs at the vendor's list price, in micro-points (1 point = $0.001), the dearest listening
+ * model of the interface as the vendors listed them on 2026-12-16: gpt-audio $32 per 1M on Chat, gpt-6.3-astra $8 on Responses,
+ * gemini-4-carbon $4. Only what an owner's own key spends on a clip somebody else sent is counted with it (metering/others.ts).
+ */
+export const AUDIO: Record<Protocol, { window: number; billable: number; formats: readonly string[]; seconds: number; listMicro: number } | null> = {
   anthropic: null,
-  openai_chat: { window: 10, billable: 20, formats: ["audio/wav", "audio/mpeg"], seconds: Infinity },
-  openai_responses: { window: 10, billable: 20, formats: clips, seconds: 20 * 60 },
-  gemini: { window: 32, billable: 32, formats: clips, seconds: Infinity },
+  openai_chat: { window: 10, billable: 20, formats: ["audio/wav", "audio/mpeg"], seconds: Infinity, listMicro: 32_000 },
+  openai_responses: { window: 10, billable: 20, formats: clips, seconds: 20 * 60, listMicro: 8_000 },
+  gemini: { window: 32, billable: 32, formats: clips, seconds: Infinity, listMicro: 4_000 },
 };
 
 /** Tokens counted per kilobyte (1 000 bytes) of a PDF shown to a model. */
