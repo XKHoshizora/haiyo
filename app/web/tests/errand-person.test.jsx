@@ -107,6 +107,20 @@ const type = (text) => fireEvent.change(box(), { target: { value: text } });
 const sendButton = () => within(document.querySelector(".composer")).getByRole("button", { name: "发送" });
 
 describe("P's question card (R2-10)", () => {
+  it("says who asked and when, as every message does: for a screen reader, on hover, and at the top of its menu (long-press, right-click)", async () => {
+    await openAsP();
+    const card = questionCard();
+    const full = /^\d{4}年\d{1,2}月\d{1,2}日 星期[一二三四五六日] \d\d:\d\d$/;
+    expect(li(1).querySelector(".sr-only").textContent).toMatch(new RegExp(`^小帮手，${full.source.slice(1)}`));
+    expect(card.getAttribute("title")).toMatch(full);
+    fireEvent.contextMenu(within(card).getByText(QUESTION));
+    await flush();
+    const menu = screen.getByRole("menu", { name: "消息操作" });
+    expect(menu.querySelector(".bubble-menu-note").textContent).toBe(card.getAttribute("title"));
+    // (Its words can be copied; 回复 is the card's own button.)
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["复制"]);
+  });
+
   it("open: the header 「{X} 替 {A} 来问 · {A} 看得到这里的对话」, the question whole, when it expires in plain words, and 不回答", async () => {
     await openAsP();
     const card = questionCard();

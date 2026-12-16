@@ -329,6 +329,18 @@ it("a block across the audience refuses a join without changing the seat or tell
   expect((await join(b, id)).status).toBe(403);
 });
 
+it("a block between two others already here refuses nobody's join: taking a seat brings no new reader", async () => {
+  const { a, b, y } = await pair();
+  const c = await person();
+  await befriend(app, a, c);
+  const { id } = (await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [c.id], agentIds: [y] })).json;
+  expect(await group(b, id)).toMatchObject({ type: "group", myRole: "observer" });
+  // A falling-out between two people seated together does not break up their group; nor may it shut the door on a third.
+  expect((await api(app, c, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
+  expect((await join(b, id)).status).toBe(200);
+  expect(await group(b, id)).toMatchObject({ myRole: "speaker", seatVersion: 2 });
+});
+
 it("a watcher can take the last speaking seat and repeat the join but neither another watcher nor another Agent fits", async () => {
   const { a, b, id } = await pair();
   await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)

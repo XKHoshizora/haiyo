@@ -70,9 +70,9 @@ describe("the friend share: half of the one number, by what is spent", () => {
   it("the share is FRIENDS.share of N as it is now; friend chats' use is their settled charges alone; a visitor's use is no part of it", async () => {
     const p = await friends();
     const { config } = app.deps;
-    expect(await friendShareOf(db, config, p.a.id)).toBe(150n * MICRO_PER_POINT);
+    expect(await friendShareOf(db, config, p.a.id, new Date())).toBe(150n * MICRO_PER_POINT);
     await setN(p.a, "40");
-    expect(await friendShareOf(db, config, p.a.id)).toBe(20n * MICRO_PER_POINT);
+    expect(await friendShareOf(db, config, p.a.id, new Date())).toBe(20n * MICRO_PER_POINT);
     await spentTurn(p, "x", points(3.5));
     // A visitor's reply (lane others) and an unasked group reply (lane proactive, no friendship): in N, not in the friend share.
     await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(9) });

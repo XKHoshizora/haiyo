@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { formatPoints, siteDay } from "../../accounts/store.ts";
 import type { Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import { inSearchBudget } from "../../messages/search.ts";
@@ -10,7 +9,22 @@ import { PUSH_SLOT } from "../../push/credential.ts";
 import type { PushEnv } from "../../push/devices.ts";
 import { positiveIntString } from "../../schemas.ts";
 import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
+import { formatPoints, nextSiteMidnight, siteDay } from "../../accounts/store.ts";
+import { siteOffersWebSearch } from "../../agents/tools/web/engine.ts";
 import { deployedOf, entryOf, fieldsOf, holdShapeOf, publishSiteModels, withOverrides } from "../../site-models.ts";
+import {
+  deployedNumber,
+  entryOf as numberEntryOf,
+  entrySchema,
+  isPending,
+  isSiteNumberName,
+  publishSiteNumbers,
+  searchRoom,
+  SITE_NUMBER_NAMES,
+  SITE_NUMBER_RULES,
+  storedOn,
+  type SiteNumberName,
+} from "../../site-numbers.ts";
 import { createSlots, withSlot } from "../../slots.ts";
 import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
@@ -36,6 +50,9 @@ export const ADMIN_READS_AT_ONCE = 2;
 
 /** Apple's two push environments, in the order push's row lists them. */
 const PUSH_ENVS = ["production", "sandbox"] as const satisfies readonly PushEnv[];
+
+/** How many of 每日额度's last changes its page lists. */
+const NUMBER_HISTORY = 20;
 
 /** A tab's page: the message list's numbers (src/messages/routes.ts: 50 by default, at most 100). */
 const PAGE = { limit: positiveIntString(100).optional(), before: positiveIntString().optional() };
@@ -262,6 +279,126 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       };
     },
   );
+  // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; src/site-numbers.ts): one row per number, in the page's order — today's value
+  // (`siteNumber`, what every reader in the service uses today), the deployment's, the stored entry (null: none; what a change sends back
+  // as `expected`), a change waiting for the next reset (`next`: its value, its first day and when that begins), where today's comes from,
+  // what may be typed (`min`, `max` in points; `whole` points for a daily amount) and whether the site uses the number now (`on`: the web
+  // search offered, pictures drawn); a picture's price only while the deployment prices pictures (`available`). And the last changes, from
+  // the commands' receipts: when, which, before → after, from which day and when that began (null: at once), by whom (the operator's name). `site.numbers` (the owner's); the
+  // stored entries are read first and published, so the page shows what is committed now; no audit row (settings, nothing of a person).
+  const point = z.string().regex(/^[0-9]+(\.[0-9]{1,6})?$/);
+  typed.get(
+    "/api/admin/site-numbers",
+    {
+      config: surface,
+      schema: {
+        params: z.object({}),
+        querystring: z.strictObject({}),
+        response: {
+          200: z.object({
+            today: z.string(),
+            resetsAt: z.string(),
+            // The accounting day's zone (`SITE_TIMEZONE`): whose midnight the reset is.
+            timeZone: z.string(),
+            // What each picture sent with a prompt adds to a picture's price (`IMAGES.edit.inputPointsMicro`), while pictures can be drawn from
+            // pictures; null otherwise. The deployment's alone.
+            pictureInputPoints: point.nullable(),
+            // How many web searches one reply may make (site-numbers.ts `searchRoom`, within `TOOLS.web.perReply`): the price changes it not.
+            searchesPerReply: z.number().int(),
+            numbers: z.array(
+              z.object({
+                name: z.enum(SITE_NUMBER_NAMES),
+                kind: z.enum(["daily", "price"]),
+                available: z.boolean(),
+                on: z.boolean(),
+                value: point.nullable(),
+                deployed: point.nullable(),
+                source: z.enum(["deployment", "backOffice"]),
+                entry: entrySchema.nullable(),
+                next: z.object({ value: point, from: z.string(), at: z.string(), source: z.enum(["deployment", "backOffice"]) }).nullable(),
+                min: point,
+                max: point,
+                whole: z.boolean(),
+              }),
+            ),
+            history: z.array(
+              z.object({
+                at: z.string(),
+                name: z.enum(SITE_NUMBER_NAMES),
+                kind: z.enum(["set", "withdraw", "restore"]),
+                before: point,
+                after: point,
+                from: z.string(),
+                effectiveAt: z.string().nullable(),
+                operator: z.string(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const s = await allowed(req, "site.numbers");
+      const numbers = await withSlot(slots, s.operatorId, () => publishSiteNumbers(db, config, app.log));
+      const history = await read(s, (t) => numberHistory(t));
+      void reply.header("cache-control", "no-store");
+      const now = new Date();
+      const today = siteDay(now, config.siteTimezone);
+      const resetsAt = nextSiteMidnight(now, config.siteTimezone).toISOString();
+      const used = { searchPrice: siteOffersWebSearch(config, app.deps.webEngine), picturePrice: app.deps.pictures != null };
+      const perInput = app.deps.pictures?.inputQuote ?? null;
+      return {
+        today,
+        resetsAt,
+        timeZone: config.siteTimezone,
+        pictureInputPoints: perInput === null ? null : formatPoints(perInput.pointsMicro),
+        searchesPerReply: Math.min(searchRoom(config), config.tools.web.perReply),
+        numbers: SITE_NUMBER_NAMES.map((name) => {
+          const rule = SITE_NUMBER_RULES[name];
+          const deployed = deployedNumber(config, name);
+          const entry = numberEntryOf(numbers, name);
+          const value = deployed === null ? null : (storedOn(entry, today) ?? deployed);
+          const waiting = isPending(entry, today) ? entry : null;
+          return {
+            name,
+            kind: rule.kind,
+            available: deployed !== null,
+            on: name === "searchPrice" || name === "picturePrice" ? used[name] : true,
+            value: value === null ? null : formatPoints(BigInt(value)),
+            deployed: deployed === null ? null : formatPoints(deployed),
+            source: storedOn(entry, today) === null ? ("deployment" as const) : ("backOffice" as const),
+            entry,
+            next:
+              waiting === null || deployed === null
+                ? null
+                : { value: formatPoints(waiting.value === null ? deployed : BigInt(waiting.value)), from: waiting.from, at: resetsAt, source: waiting.value === null ? ("deployment" as const) : ("backOffice" as const) },
+            min: String(rule.minPoints),
+            max: String(rule.maxPoints),
+            whole: rule.kind === "daily",
+          };
+        }),
+        history,
+      };
+    },
+  );
+  /** The last changes of 每日额度, newest first, from the receipts of its two commands (a step that changed nothing is left out). */
+  async function numberHistory(
+    t: Tx,
+  ): Promise<Array<{ at: string; name: SiteNumberName; kind: "set" | "withdraw" | "restore"; before: string; after: string; from: string; effectiveAt: string | null; operator: string }>> {
+    const { rows } = await t.query<{ receipt: { at: string; result: Record<string, unknown> }; operator: string }>(
+      `select o.receipt, op.name as operator from admin_operations o join operators op on op.id = o.operator_id
+        where o.command in ('siteNumber.set', 'siteNumber.clear') and o.receipt is not null
+        order by o.created_at desc, o.id desc limit $1`,
+      [NUMBER_HISTORY],
+    );
+    return rows.flatMap(({ receipt, operator }) => {
+      const r = receipt.result;
+      if (!isSiteNumberName(r.name) || r.before === r.after) return [];
+      // (`effectiveAt`: when a daily change took or takes effect, the next reset after it was made; null: at once.)
+      const effectiveAt = typeof r.at === "string" ? r.at : null;
+      return [{ at: receipt.at, name: r.name, kind: r.kind as "set" | "withdraw" | "restore", before: String(r.before), after: String(r.after), from: String(r.from), effectiveAt, operator }];
+    });
+  }
   /** The environments the site has phones in (push's row: see above). */
   function pushPhones(s: OperatorSession): Promise<PushEnv[]> {
     return read(s, async (t) =>

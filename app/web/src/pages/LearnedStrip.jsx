@@ -3,6 +3,10 @@
 // reads now and the one way back: 撤销 of the change that wrote it while its record is kept, else only 删除 (forgetting the note).
 // What a dream tidied is not here (the service leaves it out); a note that is gone is gone from here too. Nothing is drawn while there is
 // nothing to show. In the Agent's name, never 「它」.
+//
+// Under them, 怎么跟你说话 (slice 1): what it picked up from my own complaints of how I like to be spoken to — what it speaks by now, with
+// 撤销, and what it has only noticed, with its two answers —, each with my own words it comes from. It has no days: a way of speaking is
+// shown for as long as it holds.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { formatAt } from "../data/viewmodel.js";
@@ -45,6 +49,56 @@ function LearnedRow({ agentId, item, together, after }) {
   );
 }
 
+export const MANNERS_TITLE = "怎么跟你说话";
+export const noticedTitle = (name) => `${name}留意到了，还没照着做`;
+/** My own words it comes from; nothing when none of them is left to show. */
+export const saidLine = (said) => (said.length === 0 ? "" : `你说过${said.map((s) => `「${s}」`).join("")}`);
+
+function MannerRow({ agentId, manner, active, after }) {
+  const { actions } = useStore();
+  const { pending, error, write } = useRowWrite({ after, refused: after });
+  const textId = `manner-text-${manner.id}`;
+  const said = saidLine(manner.said);
+  const button = (label, call) => (
+    <Btn small disabled={pending} aria-describedby={textId} onClick={() => write(call)}>
+      {label}
+    </Btn>
+  );
+  return (
+    <li className="memory-row" data-manner-id={manner.id}>
+      <div className="memory-body">
+        <p className="memory-text" id={textId}>{manner.text}</p>
+        {said && <p className="memory-source muted">{said}</p>}
+        {error && <p className="field-msg" role="alert">{error}</p>}
+      </div>
+      <div className="memory-actions">
+        {active ? (
+          button("撤销", () => actions.forgetManner(agentId, manner.id))
+        ) : (
+          <>
+            {button("对，就这样", () => actions.confirmManner(agentId, manner.id))}
+            {button("不是", () => actions.forgetManner(agentId, manner.id))}
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Manners({ agent, title, manners, active = false, after }) {
+  if (manners.length === 0) return null;
+  return (
+    <>
+      <h4>{title}</h4>
+      <ul className="memory-rows" aria-label={title}>
+        {manners.map((m) => (
+          <MannerRow key={m.id} agentId={agent.id} manner={m} active={active} after={after} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** `memory`: the tab's room (`useMemoryRoom`) — read again after a write here, and a write there reads this again. */
 export function LearnedStrip({ agent, memory }) {
   const { actions } = useStore();
@@ -64,7 +118,7 @@ export function LearnedStrip({ agent, memory }) {
       alive.current = false;
     };
   }, [read, memory.room]);
-  if (!learned || learned.items.length === 0) return null;
+  if (!learned || learned.items.length + learned.manners.active.length + learned.manners.watching.length === 0) return null;
   const together = (item) => (item.changeId ? learned.items.filter((i) => i.changeId === item.changeId).length : 0);
   const title = learnedTitle(agent.name);
   return (
@@ -73,12 +127,18 @@ export function LearnedStrip({ agent, memory }) {
         <h3>{title}</h3>
         {learned.week > 0 && <span className="muted">{learnedWeek(learned.week)}</span>}
       </header>
-      <ul className="memory-rows">
-        {learned.items.map((item) => (
-          <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} after={memory.reload} />
-        ))}
-      </ul>
-      <p className="muted">{learnedScope(learned.keepDays)}</p>
+      {learned.items.length > 0 && (
+        <>
+          <ul className="memory-rows">
+            {learned.items.map((item) => (
+              <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} after={memory.reload} />
+            ))}
+          </ul>
+          <p className="muted">{learnedScope(learned.keepDays)}</p>
+        </>
+      )}
+      <Manners agent={agent} title={MANNERS_TITLE} manners={learned.manners.active} active after={memory.reload} />
+      <Manners agent={agent} title={noticedTitle(agent.name)} manners={learned.manners.watching} after={memory.reload} />
     </section>
   );
 }

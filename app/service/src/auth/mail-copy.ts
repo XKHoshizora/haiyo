@@ -67,6 +67,31 @@ export function registrationAttemptMail(signInLink: string, resetLink: string): 
   };
 }
 
+/**
+ * To a person who asked to delete their account (accounts/deletion.ts): that it is done, until when a sign-in brings it back, and that it
+ * is final after that. `until`: that moment in the person's own words (`dateWords`, their time zone). Signed out everywhere already.
+ */
+export function deletionRequestedMail(signInLink: string, until: string): MailCopy {
+  const subject = `你的 ${PRODUCT_NAME} 账号已申请删除`;
+  const news = `你刚刚申请删除 ${PRODUCT_NAME} 账号，所有设备都已退出登录。`;
+  const back = `${until} 之前用原来的邮箱和密码登录，就会取消删除，一切照旧。`;
+  const final = "过了这个时间，账号和其中的内容会被彻底删除，不能恢复。";
+  const notYou = "如果这不是你本人的操作，请马上登录取消删除，并修改密码。";
+  return {
+    subject,
+    body: ["你好，", news, back, final, "登录：", signInLink, notYou].join("\n"),
+    html: renderMailHtml({
+      title: subject,
+      preheader: news,
+      heading: "账号已申请删除",
+      paragraphs: [news, back, final],
+      button: { label: "登录并取消删除", url: signInLink },
+      fallbackUrl: signInLink,
+      notYou,
+    }),
+  };
+}
+
 export function resetPasswordMail(link: string): MailCopy {
   const subject = `重置你的 ${PRODUCT_NAME} 密码`;
   const asked = `我们收到了重置你 ${PRODUCT_NAME} 账号密码的请求。`;

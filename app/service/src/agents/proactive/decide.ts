@@ -10,6 +10,7 @@ import { judgementsOn, releaseJudgement, reserveJudgement, unaskedJudgementsOn, 
 import type { StoredMessage } from "../../messages/model.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent, othersAdmissible, othersReached } from "../../metering/others.ts";
+import { siteNumber } from "../../site-numbers.ts";
 import { askFriendJudge, reserveFriendCalls } from "../friends/judge.ts";
 import { friendRoom } from "../friends/turns.ts";
 import { CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
@@ -54,7 +55,7 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
 export interface DecideDeps {
   db: Db;
   judge: Judge | null;
-  config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens" | "freeDailyMicro">;
+  config: RunLimits & Pick<Config, "judge" | "proactive" | "memory" | "siteModels" | "reasoningAllowanceTokens" | "freeDailyMicro"> & Partial<Pick<Config, "siteNumbers">>;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
   /** Called once per actual call. The maker's Choice also counts, and must still fit both hourly caps. */
   onAsk?: () => void;
@@ -90,7 +91,8 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   if ((!judge || !config.judge) && !invitation?.maker) return noneTriggered();
   const day = siteDay(new Date(), config.siteTimezone);
   const candidates = async (makerOnly = false) => {
-    const seats = invitation ? { makerOnly, day, freeDailyMicro: config.freeDailyMicro } : undefined;
+    // Today's free allowance (每日额度) for the day the options' statement counts in.
+    const seats = invitation ? { makerOnly, day, allowanceMicro: siteNumber(config, "freeDaily", day) } : undefined;
     return affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, seats), config, new Date(), invitation?.social);
   };
   const dayLeft = async () => !!judge && !!config.judge && !(await atDailyLimit(db, day, config.judge.dailyLimit, log));

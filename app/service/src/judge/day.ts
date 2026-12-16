@@ -5,7 +5,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { JudgeError, type Judge } from "./client.ts";
 
 /**
- * The site's judgements of one site day (`judge_usage`, migrations 028, 147 and 149): ONE total, `JUDGE.dailyLimit`, over everyone's
+ * The site's judgements of one site day (`judge_usage`, migrations 028, 152 and 153): ONE total, `JUDGE.dailyLimit`, over everyone's
  * calls, shared out: every kind is held to a share of its own, and the shares add up to at most the whole day (config.ts, checked at
  * start) — errands 0.3 (`errand_judge_usage`), friend chats 0.2 (`friend_judge_usage`), memory 0.2 (the sum of `memory_judge_usage`),
  * what is said in groups that nobody asked an Agent about 0.2 (`unasked_calls`: whether one volunteers, and what listening Agents hear),

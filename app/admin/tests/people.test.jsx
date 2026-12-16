@@ -240,6 +240,16 @@ describe("停用账号 and 恢复账号", () => {
     expect(await screen.findByText(line)).toBeTruthy();
   });
 
+  it("an account in its 14 days after its person asked to delete it says so, with the dates, and offers no grant", async () => {
+    const server = peopleServer({
+      [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, deleting: true, deletion: { requestedAt: "2026-12-16T01:00:00.000Z", finalAt: "2026-12-30T01:00:00.000Z" } } }),
+    });
+    renderApp(server, `/people/${MIKA}`);
+    expect(await screen.findByText("注销中")).toBeTruthy();
+    expect(screen.getByText(/申请，.*彻底删除。本人在这之前登录会取消；这里不能更改。/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "发放点数" })).toBeNull();
+  });
+
   it("a failed preview never offers a proof or a guessed zero; on retry the account is disabled already", async () => {
     let attempt = 0;
     const server = peopleServer({

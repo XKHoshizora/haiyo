@@ -132,6 +132,23 @@ describe("usage and balance", () => {
     ]);
   });
 
+  it("read before the first sync has answered, the usage waits for it: never 已删除的 Agent for an Agent that is only not known yet", async () => {
+    // (Opened by a reload, the usage came before the sync, and every row named a live Agent 已删除的 Agent until it did.)
+    const first = deferred();
+    const principals = [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, "cook", "厨师")];
+    const sync = syncOf([agentConv(A1, AG1), agentConv(A2, AG2, { agent: { paused: false, deleted: true } })], [], principals);
+    const recent = [{ agentId: AG1, model: "free-1", source: "site", points: "1", replies: 1 }];
+    await openApp({ sync: () => first.promise, api: { getUsage: vi.fn(async () => usageOf({ recent })) }, handlers: { agents: () => ({ agents: AGENTS }), models: () => MODELS } });
+    fireEvent.click(rail(/^设置/));
+    await flush();
+    await click(settingsRow("用量与余额"));
+    expect(mainText()).toContain("正在读取用量…");
+    expect(mainText()).not.toContain("已删除的 Agent");
+    first.resolve(sync);
+    await flush();
+    expect(recentRows()).toEqual([["小助手", "小模型（本站）", "1 点 · 1 次回复"]]);
+  });
+
   it("a row with purpose memory reads 记忆, apart from persona drafts (which have no Agent either)", async () => {
     const recent = [
       { agentId: null, purpose: "draft", model: "free-1", source: "site", points: "0.2", replies: 0 },

@@ -89,9 +89,10 @@ const UNSURE_FROM = 0.2;
 
 /**
  * What a memory judgement is for (`judge_memory_call_<purpose>` counts them): sorting a note, the duplicate test, the faithful check, the
- * hearsay pre-check, whether the owner asked, the write gate (live or observed), a sentence of a persona (the persona aid, persona-aid.ts).
+ * hearsay pre-check, whether the owner asked, the write gate (live or observed), a sentence of a persona (the persona aid, persona-aid.ts),
+ * a complaint about the way of speaking (manners.ts).
  */
-export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona";
+export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona" | "manner";
 
 /**
  * The owner's memory judgements of site day `day` so far (`memory_judge_usage`), counted as `askAllOutcome` counts them. A read that
@@ -121,11 +122,13 @@ export type Asked = { answers: Map<string, Answer>; started: true } | { answers:
 /**
  * How a caller asks (`askAllOutcome`). `closing`: the service's stop. `ceiling`: the share of the owner's `judgePerOwnerDay`, and of
  * memory's `judgeShare` of the site's day, this caller may reach (default 1, all of it; the persona aid's is lower, so that sorting
- * keeps priority).
+ * keeps priority). `json`: `state` goes to the model as the object it is, not as a string that holds one (what the questions of
+ * manner-questions.ts name by field, and are measured with).
  */
 export interface AskOptions {
   closing?: AbortSignal;
   ceiling?: number;
+  json?: true;
 }
 
 /**
@@ -188,7 +191,7 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
   let answers: Map<string, Answer> | null = null;
   let failure: unknown = null;
   try {
-    answers = await judge.ask(state, questions, deadline);
+    answers = await (opts.json ? judge.ask(state, questions, deadline, "json") : judge.ask(state, questions, deadline));
   } catch (err) {
     // No answer: the callers fail closed (or open, as they decide).
     failure = err;

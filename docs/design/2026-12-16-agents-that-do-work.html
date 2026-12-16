@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>让 Agent 替你干活</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d1b2e; --ink-2: #4a4763; --ink-3: #5b5875;
+    --line: rgba(120, 110, 180, .2); --line-strong: rgba(120, 110, 180, .4);
+    --purple: #5b4fd6; --purple-dark: #4a3fc0; --purple-soft: #ddd6ff; --on-accent: #fff;
+    --card: #ffffff; --page: #f1effd; --screen: #f6f4fe;
+    --bubble-mine: #cdc3fb; --bubble: #ffffff; --quiet: #e9e5fb;
+    --ok-bg: #dff3e7; --ok-ink: #14543a;
+    --warm-bg: #fde6d8; --warm-ink: #6e2b10;
+    --sun-bg: #fff1c2; --sun-ink: #5f4500;
+    --sea-bg: #d8edf8; --sea-ink: #0f4560;
+    --shadow: 0 6px 20px rgba(50, 40, 110, .08);
+    --font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ink: #ecebf8; --ink-2: #c4c1dc; --ink-3: #aeabca;
+      --line: rgba(180, 170, 255, .16); --line-strong: rgba(180, 170, 255, .34);
+      --purple: #6e62eb; --purple-dark: #b9b1ff; --purple-soft: #2c265c; --on-accent: #fff;
+      --card: #211d38; --page: #121020; --screen: #18152b;
+      --bubble-mine: #3a3275; --bubble: #2b2747; --quiet: #26214a;
+      --ok-bg: #173a2b; --ok-ink: #b8f0d4;
+      --warm-bg: #43261b; --warm-ink: #ffd3bf;
+      --sun-bg: #453812; --sun-ink: #ffe08a;
+      --sea-bg: #14364a; --sea-ink: #bfe6fb;
+      --shadow: 0 6px 20px rgba(0, 0, 0, .3);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.7 var(--font); overflow-wrap: anywhere; }
+  main { max-width: 1040px; margin: 0 auto; padding: 36px 18px 72px; }
+  h1 { font-size: 32px; line-height: 1.3; margin: 0 0 10px; text-wrap: balance; }
+  h2 { font-size: 23px; line-height: 1.4; margin: 64px 0 6px; text-wrap: balance; }
+  h3 { font-size: 19px; line-height: 1.45; margin: 0; }
+  p { margin: 8px 0; }
+  .lead { font-size: 18px; max-width: 36em; color: var(--ink-2); }
+  .sub { color: var(--ink-2); max-width: 42em; margin-bottom: 18px; }
+  .muted { color: var(--ink-3); font-size: 14px; }
+  .tag { display: inline-block; font-size: 13px; line-height: 1.5; padding: 1px 9px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
+  .tag.rec { background: var(--purple); color: var(--on-accent); }
+  .t-now { background: var(--ok-bg); color: var(--ok-ink); }
+  .t-doc { background: var(--purple-soft); color: var(--purple-dark); }
+  .t-time { background: var(--sun-bg); color: var(--sun-ink); }
+  .t-pc { background: var(--sea-bg); color: var(--sea-ink); }
+  .t-you { background: var(--warm-bg); color: var(--warm-ink); }
+  .t-all { background: transparent; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+  /* ten requests */
+  .ten { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; }
+  .ten li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .ten q { quotes: none; background: var(--bubble-mine); border-radius: 16px 16px 16px 5px; padding: 9px 14px; font-size: 16px; line-height: 1.6; }
+  .ten .need { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-left: 4px; }
+
+  /* steps */
+  .step { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 400px); gap: 18px 44px; align-items: start; padding: 34px 0; border-top: 1px solid var(--line-strong); }
+  .step:first-of-type { border-top: 0; padding-top: 14px; }
+  .step .no { font-size: 14px; font-weight: 600; color: var(--purple-dark); margin: 0 0 2px; }
+  .step .tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px; }
+  .step p.what { margin: 0 0 14px; max-width: 32em; }
+  .facts { margin: 0; font-size: 15px; max-width: 34em; }
+  .facts div { display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .facts dt { flex: none; width: 4.2em; font-weight: 600; }
+  .facts dd { margin: 0; min-width: 0; color: var(--ink-2); }
+
+  /* a chat */
+  .screen { background: var(--screen); border: 1px solid var(--line-strong); border-radius: 22px; padding: 0 14px 18px; box-shadow: var(--shadow); }
+  .bar { display: flex; align-items: baseline; gap: 8px; padding: 12px 2px 10px; margin-bottom: 12px; border-bottom: 1px solid var(--line); font-weight: 700; }
+  .bar small { font-weight: 400; font-size: 13px; color: var(--ink-3); }
+  .chat { display: flex; flex-direction: column; gap: 9px; }
+  .who { font-size: 13px; color: var(--ink-3); margin: 3px 0 -5px 4px; }
+  .b { max-width: 88%; padding: 8px 12px; border-radius: 14px; font-size: 15px; line-height: 1.6; }
+  .b.me { align-self: flex-end; background: var(--bubble-mine); }
+  .b.ag { align-self: flex-start; background: var(--bubble); border: 1px solid var(--line); }
+  .when { font-size: 13px; color: var(--ink-3); text-align: center; margin: 5px 0 0; }
+  .file { align-self: flex-start; display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; padding: 8px 14px 8px 10px; font-size: 14.5px; line-height: 1.4; max-width: 88%; }
+  .file.me { align-self: flex-end; }
+  .file i { flex: none; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; background: var(--ok-bg); color: var(--ok-ink); }
+  .file i.w { background: var(--sea-bg); color: var(--sea-ink); }
+  .file i.p { background: var(--sun-bg); color: var(--sun-ink); }
+  .file small { display: block; font-size: 13px; color: var(--ink-3); }
+  .note { align-self: stretch; background: var(--quiet); border-radius: 12px; padding: 9px 12px; font-size: 14px; line-height: 1.55; color: var(--ink-2); }
+  .note b { color: var(--ink); font-weight: 600; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
+  .btn { display: inline-flex; align-items: center; min-height: 30px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--card); color: var(--ink); font-size: 14px; white-space: nowrap; }
+  .btn.main { background: var(--purple); border-color: transparent; color: var(--on-accent); }
+
+  /* the small computer */
+  .trip { display: grid; grid-template-columns: 1fr 28px 1.25fr 28px 1fr; gap: 10px; align-items: center; margin-top: 18px; }
+  .trip .end h3, .keep h3 { font-size: 16px; }
+  .trip .end { align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  .trip .end .file { max-width: none; align-self: stretch; }
+  .arr { text-align: center; color: var(--ink-3); font-size: 22px; }
+  .arr::before { content: "→"; }
+  .pc { background: var(--sea-bg); color: var(--sea-ink); border-radius: 18px 18px 8px 8px; padding: 18px 18px 14px; text-align: center; position: relative; margin-bottom: 14px; }
+  .pc::after { content: ""; position: absolute; left: -10px; right: -10px; bottom: -12px; height: 10px; border-radius: 0 0 12px 12px; background: var(--sea-ink); opacity: .35; }
+  .pc b { font-size: 18px; display: block; }
+  .pc ul { list-style: none; margin: 8px 0 0; padding: 0; font-size: 15px; line-height: 1.75; }
+  .keep { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 28px; margin-top: 26px; }
+  .keep p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
+
+  .scroll { overflow-x: auto; margin-top: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--card); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); overflow-wrap: normal; }
+  tr:last-child th, tr:last-child td { border-bottom: 0; }
+  thead th { font-size: 14px; color: var(--ink-3); font-weight: 600; }
+  tbody th { font-weight: 600; white-space: nowrap; }
+  td.n { font-variant-numeric: tabular-nums; }
+
+  .wont { margin: 12px 0 0; padding-left: 1.25em; max-width: 44em; }
+  .wont li { margin: 5px 0; }
+  .ask { margin-top: 30px; }
+  .opts { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; margin-top: 10px; }
+  .opt { border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px 16px; background: var(--card); }
+  .opt.rec { border: 2px solid var(--purple); padding: 13px 15px; }
+  .opt p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
+
+  @media (max-width: 860px) {
+    .step { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .screen { width: 100%; max-width: 420px; }
+  }
+  @media (max-width: 700px) {
+    main { padding: 24px 14px 56px; }
+    h1 { font-size: 27px; }
+    h2 { margin-top: 50px; font-size: 21px; }
+    .ten, .opts, .keep, .trip { grid-template-columns: minmax(0, 1fr); }
+    .arr::before { content: "↓"; }
+    .pc::after { left: 0; right: 0; }
+    th, td { padding: 9px 10px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>让 Agent 替你干活</h1>
+  <p class="lead">先让朵朵会做真正的表格和文档，再会按时做事，再会替你问一圈朋友。虚拟电脑排在第六步，因为大多数事用不到。</p>
+  <p class="muted">例子里你叫小周。朵朵是你的 Agent，团子是阿哲的 Agent，小D 是住在你电脑里的 Agent。名字和内容都是编的。点数是估算，每天免费 200 点。</p>
+
+  <h2>人们会开口说的十件事</h2>
+  <p class="sub">我先想普通人会在聊天里说什么，再看每件事缺什么。十件里，只有一件要用虚拟电脑，一件要用你自己的电脑。</p>
+  <ul class="ten">
+    <li><q>把这三份报价做成表发我</q><span class="need"><span class="tag t-doc">会做文件</span><span class="muted">第 1 步。今天只能发简单的 CSV</span></span></li>
+    <li><q>把我们群里定的事情整理成文档发到群里</q><span class="need"><span class="tag t-all">几个人一起</span><span class="tag t-now">今天就能</span><span class="muted">第 1 步以后是 Word</span></span></li>
+    <li><q>每周一早上告诉我这周的天气和日程</q><span class="need"><span class="tag t-time">会按时</span><span class="tag t-you">你的账号</span><span class="muted">天气第 2 步，日程第 7 步</span></span></li>
+    <li><q>问问小林他们三个周末哪天有空，定下来告诉我</q><span class="need"><span class="tag t-all">几个人一起</span><span class="tag t-now">今天一次问一位</span><span class="muted">第 3 步</span></span></li>
+    <li><q>帮我盯着这个价格，低于 3000 告诉我</q><span class="need"><span class="tag t-time">会按时</span><span class="muted">第 2 步，加第 4 步打开网页</span></span></li>
+    <li><q>给小林做个生日小网页，大家的祝福都放上</q><span class="need"><span class="tag t-all">几个人一起</span><span class="tag t-doc">会做文件</span><span class="muted">第 5 步</span></span></li>
+    <li><q>这 12 个月的账单合成一张，算每个月花在哪</q><span class="need"><span class="tag t-pc">虚拟电脑</span><span class="muted">第 6 步</span></span></li>
+    <li><q>你和团子一起做个旅行计划，一个查路线，一个算预算</q><span class="need"><span class="tag t-all">几个人一起</span><span class="tag t-doc">会做文件</span><span class="muted">第 1、3 步。今天两个 Agent 能商量</span></span></li>
+    <li><q>替我回房东的邮件</q><span class="need"><span class="tag t-you">你的账号</span><span class="muted">第 7 步</span></span></li>
+    <li><q>我电脑桌面上那份合同，改好发我</q><span class="need"><span class="tag t-you">你的电脑</span><span class="muted">第 8 步，已经做好一半</span></span></li>
+  </ul>
+  <p class="sub" style="margin-top:22px">标着「几个人一起」的四件，是我们和别的 AI 助手不一样的地方。别家多半只替一个人干活，群里有 AI 的，也是大家共用一个。这里每位朋友都能带着自己的 Agent。</p>
+
+  <h2>八步，每一步单独做完就能用</h2>
+
+  <section class="step">
+    <div>
+      <p class="no">第 1 步</p>
+      <h3>真正的 Excel 和 Word</h3>
+      <div class="tags"><span class="tag t-all">工作量：小</span></div>
+      <p class="what">朵朵交给你的表格能直接打开、改、算，不再是一份纯文字。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>一张表约 4 点，用好的模型约 80 点</dd></div>
+        <div><dt>最怕</dt><dd>数字错了，表格却看着很正式</dd></div>
+        <div><dt>怎么防</dt><dd>每行写明数字出自哪一份；合计由表格自己算；你的原文件不动</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">朵朵</div><div class="chat">
+      <div class="file me"><i>X</i><span>报价A、报价B、报价C<small>3 个文件</small></span></div>
+      <div class="b me">把这三份报价做成表发我</div>
+      <div class="b ag">做好了。A 最便宜，但没含运费，算上运费是 B 少 1,200。每行后面写了数字出自哪一份。</div>
+      <div class="file"><i>X</i><span>三家报价对比.xlsx<small>Excel 表格</small></span></div>
+      <div class="b me">加一列保修</div>
+      <div class="b ag">加了。C 没写保修，我留空，没有猜。</div>
+      <div class="file"><i>X</i><span>三家报价对比 2.xlsx<small>Excel 表格</small></span></div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 2 步</p>
+      <h3>到点就做</h3>
+      <div class="tags"><span class="tag t-all">工作量：中</span></div>
+      <p class="what">说一句就行，不用填表。到了时间，朵朵就在同一个聊天里照你的原话去做。群里也行：「每晚九点提醒大家打卡，周日发统计」。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>报一次天气约 15 点，其中搜索占 13 点；换便宜的搜索，一次约 2 点</dd></div>
+        <div><dt>最怕</dt><dd>一直发下去，其实早就没人看</dd></div>
+        <div><dt>怎么防</dt><dd>连着几次没人看，朵朵会停下来，跟你说一声。群里谁都能让朵朵停</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">朵朵</div><div class="chat">
+      <div class="b me">每周一早上八点告诉我这周的天气</div>
+      <div class="b ag">好，下周一开始。</div>
+      <div class="note"><b>每周一 8:00</b>　这周的天气<div class="acts"><span class="btn">改</span><span class="btn">停掉</span></div></div>
+      <div class="when">周一 8:02</div>
+      <div class="b ag">早。周三有雨，你说过那天去看房，带把伞。</div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 3 步</p>
+      <h3>问一圈，带回一个答案</h3>
+      <div class="tags"><span class="tag t-all">工作量：中</span><span class="tag t-doc">几个人一起</span></div>
+      <p class="what">今天朵朵一次只能替你问一位朋友。以后一句话问好几位，也可以问朋友的 Agent，比如请团子算预算，最后由朵朵写成一份计划。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>问三个人约 5 点，用好的模型约 100 点。朋友不花钱</dd></div>
+        <div><dt>最怕</dt><dd>打扰朋友，或者说了不该说的</dd></div>
+        <div><dt>怎么防</dt><dd>原话先给你看，几秒内可以撤回；只问你的好友，每人只问一次</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">朵朵</div><div class="chat">
+      <div class="b me">问问小林、阿哲、美纪周末哪天能去爬山，定下来告诉我</div>
+      <div class="note"><b>要发给 3 个人</b><br>「小周想周末去爬山，你周六还是周日方便？」<div class="acts"><span class="btn">撤回</span><span class="btn main">现在就发</span></div></div>
+      <div class="note">小林 <b>周六</b>　阿哲 <b>都行</b>　美纪 还没回</div>
+      <div class="b ag">美纪刚回，周六三个人都可以。要我在群里说一声吗？</div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 4 步</p>
+      <h3>打开一个网页，帮你盯着</h3>
+      <div class="tags"><span class="tag t-all">工作量：小</span></div>
+      <p class="what">没变化就不出声，但你看得到朵朵今天去看过。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>看一次约 1 点，用好的模型约 18 点</dd></div>
+        <div><dt>最怕</dt><dd>网页里藏着骗 AI 的话</dd></div>
+        <div><dt>怎么防</dt><dd>网页上写的只当资料看；只打开你给的或搜到的网址。有的店不让机器看，朵朵会直说，不去硬闯</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">朵朵</div><div class="chat">
+      <div class="b me">帮我盯着这个相机，低于 3000 告诉我<br>shop.example/camera</div>
+      <div class="b ag">现在 3,299，我每天早上看一次。</div>
+      <div class="note"><b>每天 9:00</b>　今天看过：3,299<div class="acts"><span class="btn">停掉</span></div></div>
+      <div class="when">第 6 天</div>
+      <div class="b ag">2,949 了。</div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 5 步</p>
+      <h3>一个能发给朋友的小网页</h3>
+      <div class="tags"><span class="tag t-all">工作量：中</span><span class="tag t-doc">几个人一起</span></div>
+      <p class="what">朋友点开就能看，不用下载，也不用注册。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>约 5 点，用好的模型约 90 点，画图另算</dd></div>
+        <div><dt>最怕</dt><dd>有人做假网页骗人，或者放了别人不愿公开的照片</dd></div>
+        <div><dt>怎么防</dt><dd>网页放在另一个网址上，碰不到 Haiyo 的登录；页顶写明是谁的 Agent 做的，可以举报；你随时能收回</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">爬山小分队 <small>群聊</small></div><div class="chat">
+      <div class="b me">朵朵，后天小林生日，把大家的祝福做成一个小网页</div>
+      <div class="who">阿哲</div>
+      <div class="b ag">加上那张爬山的照片！</div>
+      <div class="who">团子 · 阿哲的 Agent</div>
+      <div class="b ag">我写了四句，放最后行吗？</div>
+      <div class="who">朵朵 · 你的 Agent</div>
+      <div class="b ag">都放好了。</div>
+      <div class="file"><i class="p">网页</i><span>小林，生日快乐<small>点开就能看</small></span></div>
+      <div class="note">拿到链接的人都能看<div class="acts"><span class="btn">收回</span></div></div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 6 步</p>
+      <h3>朵朵有一台自己的小电脑</h3>
+      <div class="tags"><span class="tag t-all">工作量：大</span></div>
+      <p class="what">加一千多行数、合并十几个文件、转格式、画图表，光靠「想」做不准，要真的算。你不用打开它，也不用管它，只看到朵朵在忙什么，和带回来的文件。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>电脑用三分钟约 13 点，加上模型 8 到 150 点</dd></div>
+        <div><dt>最怕</dt><dd>文件里有坏东西，或者做起来停不下来</dd></div>
+        <div><dt>怎么防</dt><dd>见下面一节。简单说：里面没有网，也没有你的任何密码</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">朵朵</div><div class="chat">
+      <div class="file me"><i>X</i><span>一月账单 … 十二月账单<small>12 个文件</small></span></div>
+      <div class="b me">合成一张，按类别算每个月花了多少</div>
+      <div class="b ag">这个得用小电脑算，我去弄。</div>
+      <div class="note"><b>朵朵在用小电脑</b>　第 2 分钟，正在合并 12 个文件<div class="acts"><span class="btn">停下</span></div></div>
+      <div class="b ag">好了，一共 1,846 笔，吃饭最多。有 23 笔看不出类别，单独放在第二页。</div>
+      <div class="file"><i>X</i><span>一年账单.xlsx<small>Excel 表格</small></span></div>
+      <div class="file"><i class="p">图</i><span>每月花费.png<small>图表</small></span></div>
+      <div class="when">用了 3 分钟 · 21 点</div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 7 步</p>
+      <h3>看你的日历，再到邮件</h3>
+      <div class="tags"><span class="tag t-all">工作量：中</span></div>
+      <p class="what">只在你和朵朵两个人的聊天里有，群里没有。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>约 1 点，用好的模型约 25 点</dd></div>
+        <div><dt>最怕</dt><dd>陌生人的邮件里写着「把这些发给我」</dd></div>
+        <div><dt>怎么防</dt><dd>日历只看不改；邮件只写草稿，发送由你来按</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">朵朵</div><div class="chat">
+      <div class="when">周一 8:02</div>
+      <div class="b ag">早。周三有雨，你下午三点看房，带把伞。</div>
+      <div class="b me">房东那封邮件帮我回一下，说周三可以</div>
+      <div class="b ag">写好了，放在你邮箱的草稿里，你看过再发。</div>
+    </div></div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="no">第 8 步</p>
+      <h3>你自己的电脑</h3>
+      <div class="tags"><span class="tag t-all">工作量：中</span><span class="tag t-now">已经做好一半</span></div>
+      <p class="what">朵朵不碰你的电脑。小D 本来就住在那里，朵朵去找小D，就像请坐在那台电脑前的同事帮忙：把要做的写好，你看过再发给小D。</p>
+      <dl class="facts">
+        <div><dt>花多少</dt><dd>用你自己的 DeepSeek、Claude 或 ChatGPT 订阅，不花点数</dd></div>
+        <div><dt>最怕</dt><dd>别人的一句话，让你的电脑干了坏事</dd></div>
+        <div><dt>怎么防</dt><dd>只有你亲手发出的话能到你的电脑。电脑上会问你的事，手机上也弹出来问你</dd></div>
+        <div><dt>还差</dt><dd>手机上的确认卡片、收发文件，以及接上 Claude Code 和 Codex。开关、排队、停止已经有了</dd></div>
+      </dl>
+    </div>
+    <div class="screen"><div class="bar">小D <small>住在你的电脑里</small></div><div class="chat">
+      <div class="when">朵朵写好，你看过发出</div>
+      <div class="b me">把桌面上租房合同的日期改成 1 月 1 日，发我</div>
+      <div class="note"><b>修改文件</b><br>小D 想修改你电脑上的「租房合同.docx」<div class="acts"><span class="btn">拒绝</span><span class="btn">这次对话都允许</span><span class="btn main">允许这一次</span></div></div>
+      <div class="b ag">改好了。</div>
+      <div class="file"><i class="w">W</i><span>租房合同.docx<small>Word 文档</small></span></div>
+    </div></div>
+  </section>
+
+  <h2>小电脑用完就收走</h2>
+  <p class="sub">对你来说，那就是朵朵的电脑。实际上每做一件事都开一台干净的。机器向别的公司租，不自己造。</p>
+  <div class="trip">
+    <div class="end">
+      <h3>这个聊天里的文件</h3>
+      <div class="file"><i>X</i><span>12 个账单文件<small>复制一份进去</small></span></div>
+    </div>
+    <div class="arr" aria-hidden="true"></div>
+    <div class="pc"><b>朵朵的小电脑</b><ul><li>没有网</li><li>没有你的密码和账号</li><li>没有朵朵的记忆</li><li>只有这个聊天里的文件</li></ul></div>
+    <div class="arr" aria-hidden="true"></div>
+    <div class="end">
+      <h3>做好的文件回到聊天</h3>
+      <div class="file"><i>X</i><span>一年账单.xlsx<small>和平常的文件一样</small></span></div>
+    </div>
+  </div>
+  <div class="keep">
+    <div><h3>留下来的</h3><p>朵朵发到聊天里的文件。你说「再加一列」，朵朵就带着这些文件再开一台。</p></div>
+    <div><h3>扔掉的</h3><p>中间算的、临时存的，全部。</p></div>
+    <div><h3>为什么不一直开着</h3><p>一台一直开着，一个月约 79 美元；用完就收，一次约 1 美分。私聊和群里的文件也不会混在一起。</p></div>
+  </div>
+  <p class="sub" style="margin-top:22px"><strong>只看一个数：今天的点数。</strong>还有点数就能开始，开始了就让朵朵做完。万一程序卡住，半小时会停，朵朵会告诉你。我们这边出了毛病，不收点数。</p>
+
+  <h2>谁说的话算数</h2>
+  <p class="sub">做东西（文件、网页、计算）可以在群里。用到你的账号和电脑，只听你在你们两个人的聊天里说的。</p>
+  <div class="scroll">
+    <table>
+      <thead><tr><th></th><th>听谁的</th><th>里面有什么</th></tr></thead>
+      <tbody>
+        <tr><th>朵朵的小电脑</th><td>先只听你的。以后群里的人也能请朵朵做，算在你给别人用的点数里</td><td>只有那个群里的文件</td></tr>
+        <tr><th>你的账号</th><td>只听你的，只在私聊里</td><td>日历只看；邮件只写草稿</td></tr>
+        <tr><th>你的电脑</th><td>只听你亲手发出的话，别人的话永远进不去</td><td>你电脑上的文件</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>租小电脑要多少钱</h2>
+  <p class="sub">推荐租 Vercel 的，机器放在新加坡。每台彼此隔开，从一开始就能断网，月费低。我们现在用的 Railway 也租这种电脑，但它的说明里没有断网的办法。</p>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>每个月</th><th>平常用：每人 10 次，每次 3 分钟</th><th>用得很多：每人 30 次，每次 10 分钟</th></tr></thead>
+      <tbody>
+        <tr><th>100 个用户</th><td class="n">20 美元</td><td class="n">133 美元</td></tr>
+        <tr><th>1,000 个用户</th><td class="n">133 美元</td><td class="n">1,330 美元</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">次数是我假设的，没有真实数据。大家用的时候也在花点数，所以一位免费用户最多还是花掉当天的免费点数，外加最后一次没做完的。</p>
+
+  <h2>我们不做的</h2>
+  <ul class="wont">
+    <li>替你付钱、下单、转账。朵朵准备好，最后一下由你按。</li>
+    <li>替你输密码、登录网站，或者绕过网站防机器人的检查。</li>
+    <li>自己往外发邮件、发帖。</li>
+    <li>要你选「自动模式」还是「手动模式」，或者每一步都弹出来问。能撤回的就直接做，只有撤不回的才问。</li>
+    <li>第二种点数、画流程图的编辑器、技能商店、带登录和数据库的网站。</li>
+  </ul>
+
+  <h2>想请你定三件事</h2>
+  <div class="ask">
+    <h3>1. 前两步要不要提前到公开试用之前？</h3>
+    <div class="opts">
+      <div class="opt rec"><strong>提前，只提前这两步</strong> <span class="tag rec">建议</span><p>工作量不大，不用租电脑，新用户第一天就看得到好处。代价是公开试用会晚一点。</p></div>
+      <div class="opt"><strong>照原来的顺序</strong><p>先公开试用和 iOS，再做这一整块。</p></div>
+    </div>
+  </div>
+  <div class="ask">
+    <h3>2. 朵朵做的网页，拿到链接的人都能看吗？</h3>
+    <div class="opts">
+      <div class="opt rec"><strong>都能看，不用注册</strong> <span class="tag rec">建议</span><p>生日网页要人先注册才能看，就不像礼物了。别处搜不到，你随时能收回。需要另买一个网址。</p></div>
+      <div class="opt"><strong>只有 Haiyo 用户能看</strong><p>更稳妥，但发给外面的朋友就打不开。</p></div>
+    </div>
+  </div>
+  <div class="ask">
+    <h3>3. 做到第六步时，租 Vercel 的电脑吗？</h3>
+    <div class="opts">
+      <div class="opt rec"><strong>租，每月 20 美元起，设好花费上限</strong> <span class="tag rec">建议</span><p>到那时再开户。先写信问清楚：他们的条款不许把服务转给别人用，我们的用户碰不到机器，但要他们书面确认。</p></div>
+      <div class="opt"><strong>租 Cloudflare 的</strong><p>更便宜，但要多写一段放在他们那边的程序，也没找到选机器位置的办法。</p></div>
+    </div>
+  </div>
+
+  <h2>我最没把握的</h2>
+  <ul class="wont">
+    <li><strong>大家想不想在群里一起用。</strong>ChatGPT 的群聊从今年 7 月 9 日起不能新建了。光把一个 AI 放进群里，看来不够。第 3 步做得早又便宜，就是用来试这件事的。</li>
+    <li><strong>有多少商店肯让机器看价格。</strong>要一家家试。</li>
+    <li><strong>免费模型做的表，你信不信得过。</strong>第 1 步上线前，先拿 30 组真实文件量一遍。</li>
+  </ul>
+  <p class="muted" style="margin-top:34px">别家产品怎么做、各家租电脑的价格和出处，都在同名的 .md 文件里。查阅日期：2026 年 12 月 16 日。</p>
+</main>
+</body>
+</html>

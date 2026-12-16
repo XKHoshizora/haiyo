@@ -158,6 +158,8 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
 /** A member of a group's list, opened (Agent social): an Agent's card, asked by its id (D1), or a person's profile. */
 export function MemberSheet({ id, onClose }) {
   const { state } = useStore();
+  // An erased account (accounts/erase.ts) has nothing to open: its name is all there is.
+  if (state.people[id]?.erased || state.agents[id]?.erased) return null;
   if (isAgent(state, id)) return <AgentSheet agentId={id} name={nameOf(state, id)} onClose={onClose} />;
   const who = state.people[id];
   if (!who) return null;

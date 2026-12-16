@@ -85,13 +85,14 @@ async function startUp(): Promise<void> {
   // `agent_runs.redraw_seq` since migration 112 (a picture's 重新生成). A real start-up never meets this — migrations run before any
   // code — so this walk lends the column for its start-up and takes it back (the schema comparisons around it see 084's own).
   // (And the same list reads `follow_up_of` since migration 146: a turn that finishes what a reply announced.)
-  // (And settlement reads the prices a run was admitted at, `input_micro_per_token` / `output_micro_per_token`, since migration 124.)
-  await db.query("alter table agent_runs add column redraw_seq bigint, add column input_micro_per_token bigint, add column output_micro_per_token bigint, add column follow_up_of uuid");
+  // (And settlement reads the prices a run was admitted at, `input_micro_per_token` / `output_micro_per_token`, since migration 124, and the
+  // free allowance of its day, `free_daily_micro`, since migration 147.)
+  await db.query("alter table agent_runs add column redraw_seq bigint, add column input_micro_per_token bigint, add column output_micro_per_token bigint, add column follow_up_of uuid, add column free_daily_micro bigint");
   try {
     await recoverRuns(db, app.deps.config, silent, undefined, M1_RULES);
     await sweep({ ...sweepDeps(), built: M1_RULES });
   } finally {
-    await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token, drop column follow_up_of");
+    await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token, drop column follow_up_of, drop column free_daily_micro");
   }
 }
 /**

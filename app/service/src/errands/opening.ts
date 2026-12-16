@@ -108,8 +108,8 @@ export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" 
  *    (`basisHash`: the revision, every listed note, the set and versions of unreleased items, the memory undos) is no longer the record the
  *    acceptance made, or no record → nothing posted: attempt 1 → back to `drafting`, the opening dropped, `opening_attempt = 2`, the
  *    rewrite owed (queued after commit in A's own conversation) → `redrafted`; attempt 2 → `endErrand(private)` → `private`;
- *  - X or Y deleted → `unavailable (deleted)`; X or Y disabled by the operator → `declined` (Y's: the other side's, fix round 5); X paused →
- *    `unavailable (paused)`;
+ *  - X or Y deleted → `unavailable (deleted)`; X or Y disabled by the operator → `declined` (Y's: the other side's, fix round 5); X or Y
+ *    paused → `unavailable (paused)` (Y's: the other side's);
  *  - another owner's Y: `reach(X, Y, 'social')` — `gone`, `blocked`, `barred` → `endErrand(declined)`; `no_access` → THE add flow
  *    (`addContact(X → Y)`, which makes S when it lets X in): a request → kept, `endErrand(needs_approval)`; refused → `declined`; let in
  *    → `reach` again must be `ok`;
@@ -221,6 +221,13 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     }
     if (x.paused) {
       await end(t, "unavailable", { cause: "paused", side: "initiator" });
+      return "unavailable";
+    }
+    // Y paused during the hold (a pause ends only what waits on the paused Agent, and a held opening owes Y nothing yet): nothing posted,
+    // the errand ends as a later turn's queueing ends it (engine.ts `endIfUnavailable`) — A reads that Y cannot answer now — rather than
+    // opening a thread whose first answer could never be queued and waiting out its lifetime (hardening 61).
+    if (y.paused) {
+      await end(t, "unavailable", { cause: "paused", side: "target" });
       return "unavailable";
     }
     if (e.targetOwnerId !== e.ownerId) {

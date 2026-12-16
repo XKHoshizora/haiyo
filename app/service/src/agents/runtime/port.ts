@@ -368,9 +368,12 @@ export interface Reply extends LookupFields {
   replayed?: boolean;
 }
 
+/** What a reply's calls used. The two cache counts are parts of the input, never added to it (models/gateway.ts `ModelUsage`). */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 /** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */

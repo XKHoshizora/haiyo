@@ -140,8 +140,9 @@ export function UsagePage({ back }) {
   };
 
   let body;
-  if (!usage) {
-    body = failed ? (
+  // (Until the first sync has answered my Agents are not known here: a row would name a live Agent 已删除的 Agent. The usage waits for it.)
+  if (!usage || !state.loaded) {
+    body = failed && !usage ? (
       <Reason>
         没能读取用量，请重试。 <Btn small onClick={reload}>重试</Btn>
       </Reason>

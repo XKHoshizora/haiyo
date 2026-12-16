@@ -11,6 +11,7 @@ import { heldLookFile, hideLook, listHeldLooks, listLookReports, releaseLook, re
 import { signalLookAccess } from "../src/agents/look-signal.ts";
 import { takeDownLook } from "../src/agents/look-store.ts";
 import { lockAgent } from "../src/agents/store.ts";
+import { disableAgent, enableAgent } from "../src/social/reports.ts";
 import type { Db, Tx } from "../src/db.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -372,6 +373,20 @@ describe("pushes: the takedown and the release reach the server from another pro
       });
       expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: seen });
     }
+  });
+
+  it("the operator's own disable and enable (agent:disable, agent:enable, the back office's) tell whoever opened the look: 0, then the revision again", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const sc = await connect(app, w.co);
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === w.agent.id && "lookRevision" in e;
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    let from = sc.events.length;
+    expect(await db.tx((t) => disableAgent(t, w.handle))).toMatchObject({ agentId: w.agent.id });
+    expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: 0 });
+    from = sc.events.length;
+    expect(await db.tx((t) => enableAgent(t, w.handle))).toEqual({ agentId: w.agent.id });
+    expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: revision });
   });
 });
 

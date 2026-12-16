@@ -2,6 +2,7 @@ import { midnightAfter, siteDay } from "../accounts/store.ts";
 import { dateWords, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { createWhisper, type Whisper, type WhisperBody } from "../whispers/store.ts";
 import type { Settled } from "./settle.ts";
 
@@ -70,11 +71,11 @@ async function once(t: Tx, ownerId: string, day: string, threshold: "warn" | "em
   return rows[0]?.id ?? null;
 }
 
-/** The reminder `settled` calls for, by the state after it (no rows written). */
-function due(config: Pick<Config, "freeDailyMicro" | "allowance">, settled: Settled): { empty: boolean; balance: boolean; warn: boolean } | null {
+/** The reminder `settled` calls for, by the state after it on the site day `day` (no rows written). */
+function due(config: Pick<Config, "freeDailyMicro" | "allowance"> & Partial<Pick<Config, "siteNumbers">>, settled: Settled, day: string): { empty: boolean; balance: boolean; warn: boolean } | null {
   // Only a settlement of a run that could charge the allowance or the balance reads them (a provider model's that searched or drew too).
   if (settled.after === null) return null;
-  const allowance = config.freeDailyMicro;
+  const allowance = siteNumber(config, "freeDaily", day);
   const { freeUsedMicro: used, balanceMicro: balance } = settled.after;
   const warnAt = BigInt(Math.round(config.allowance.warnAt * 1_000_000));
   // What the reply took from the balance: its calls now, and the picture it carried as it was posted.
@@ -123,17 +124,17 @@ export const NO_AGENT_METRIC = "reminder_no_agent";
  */
 export async function remindInSettlement(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "allowance">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "allowance"> & Partial<Pick<Config, "siteNumbers">>,
   ownerId: string,
   settled: Settled,
   now: Date,
   agentId: string | null,
 ): Promise<string | null> {
-  const state = due(config, settled);
+  const day = siteDay(now, config.siteTimezone);
+  const state = due(config, settled, day);
   if (!state || !(state.empty || state.balance || state.warn)) return null;
   const to = agentId ?? (await byLastUse(t, ownerId))[0]?.agentId;
   if (to === undefined) return null;
-  const day = siteDay(now, config.siteTimezone);
   await t.query("delete from allowance_reminders where owner_id = $1 and day < $2::date", [ownerId, day]);
   if (state.empty) {
     const id = await once(t, ownerId, day, "empty", to);

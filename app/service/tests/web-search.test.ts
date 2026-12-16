@@ -462,13 +462,19 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
     expect(await runRow(r.runId)).toEqual({ hold: (2n * POINT + PRICE).toString(), web_searches: 1, web_micro: PRICE.toString() });
   });
 
-  it("past TOOLS.maxPoints: refused, the hold and the fuse as they were", async () => {
+  it("past the searches a reply may make (TOOLS.maxPoints over the price of one, at least one — whatever the model spent): refused, the hold and the fuse as they were", async () => {
     const r = await admitted("monb");
-    await expect(preHold(r, webConfig({}, { maxPoints: 2 }))).rejects.toMatchObject({ by: "reply_cap" });
-    expect(await runRow(r.runId)).toEqual({ hold: (2n * POINT).toString(), web_searches: 0, web_micro: "0" });
-    expect(await countOf(SITE_SCOPE)).toBe(0);
-    await preHold(r, webConfig({}, { maxPoints: 3 }));
-    expect((await runRow(r.runId)).web_searches).toBe(1);
+    // 1 point over 0.77035 a search: one search, though the model's 2 points are past the bound already.
+    const config = webConfig({}, { maxPoints: 1 });
+    await preHold(r, config);
+    const after = await runRow(r.runId);
+    const fuse = await countOf(SITE_SCOPE);
+    expect(after).toEqual({ hold: (2n * POINT + PRICE).toString(), web_searches: 1, web_micro: PRICE.toString() });
+    await expect(preHold(r, config)).rejects.toMatchObject({ by: "reply_cap" });
+    expect([await runRow(r.runId), await countOf(SITE_SCOPE)]).toEqual([after, fuse]);
+    // A bound of 2: two of them.
+    await preHold(r, webConfig({}, { maxPoints: 2 }));
+    expect((await runRow(r.runId)).web_searches).toBe(2);
   });
 
   it("the pool: what the allowance and the balance leave beside every promise — the price whole when it fits, else the last of it (owner's ruling 2026-12-12); refused only when nothing is left; a paid reply's search may take the allowance (Q3)", async () => {

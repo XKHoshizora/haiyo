@@ -9,9 +9,12 @@ import { usePhotoSaves } from "./photoSave.js";
 /** How long a finger rests on a bubble before the menu opens (ms), and how far it may wander (px) before it is a scroll. */
 export const HOLD_MS = 450;
 export const SLOP = 10;
-/** What a press may start on: the bubble of a text, a picture, a file card, a picture of an album. */
+/**
+ * What a press may start on: the bubble of a text, a picture, a file card, a picture of an album — and what stands in for a bubble: a reply's
+ * persona proposal card, an errand's question card, the line left of a picture drawn again (each message's menu says its time in full).
+ */
 /** (A media bubble starts a hold only on its name line: the player's own controls — scrubber, volume — are the player's.) */
-const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell";
+const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
 const GAP = 6;
 const MARGIN = 8;
 
@@ -69,9 +72,10 @@ let closeOpen = null;
 
 /**
  * `actions`: `[{id, label, icon?, run(), disabled?, photo?}]` (`photo`: the URL to save). Arrow keys, Home and End move, Enter or Space takes the item,
- * Esc closes and gives the focus back (`onClose({restore: true})`), Tab, a press elsewhere, a scroll and a resize close it.
+ * Esc closes and gives the focus back (`onClose({restore: true})`), Tab, a press elsewhere, a scroll and a resize close it. `note`: one quiet line
+ * above the items, not one of them (a message's time in full: no longer drawn over each message).
  */
-export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息操作" }) {
+export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息操作", note = null }) {
   const box = useRef(null);
   const saving = usePhotoSaves();
   const [place, setPlace] = useState(null);
@@ -129,6 +133,12 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
       data-flipped={place?.flipped ? "" : undefined}
       onKeyDown={onKeyDown}
     >
+      {/* (Read by a screen reader with the message itself — its hidden line says who and when — so not a second time here.) */}
+      {note && (
+        <p className="bubble-menu-note" aria-hidden="true">
+          {note}
+        </p>
+      )}
       {actions.map(({ id, label: text, icon: Icon, run, disabled, photo }) => (
         <button
           key={id}
@@ -167,10 +177,12 @@ const rectOf = (el) => {
  * The gestures of one message. `getActions()` is asked when the menu is about to open (none: nothing opens and the browser's
  * own menu stays). Spread `bind` on the message's container and draw `element` anywhere.
  */
-export function useBubbleMenu(getActions) {
+export function useBubbleMenu(getActions, getNote = () => null) {
   const [shown, setShown] = useState(null);
   const get = useRef(getActions);
   get.current = getActions;
+  const noteOf = useRef(getNote);
+  noteOf.current = getNote;
   const timer = useRef(0);
   const press = useRef(null);
   const heldAt = useRef(0);
@@ -209,7 +221,7 @@ export function useBubbleMenu(getActions) {
     closeOpen = close;
     const list = target.closest("[data-testid=message-list]");
     const bounds = list ? rectOf(list) : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const state = { actions, anchor: anchor ?? rectOf(target), bounds, returnTo };
+    const state = { actions, note: noteOf.current(), anchor: anchor ?? rectOf(target), bounds, returnTo };
     openRef.current = state;
     setShown(state);
     return true;
@@ -281,6 +293,6 @@ export function useBubbleMenu(getActions) {
     },
   };
   // ('ref' is for the keyboard's way to a bubble; the rest spreads on the container.)
-  const element = shown ? <BubbleMenu key="menu" anchor={shown.anchor} bounds={shown.bounds} actions={shown.actions} onClose={close} /> : null;
+  const element = shown ? <BubbleMenu key="menu" anchor={shown.anchor} bounds={shown.bounds} actions={shown.actions} note={shown.note} onClose={close} /> : null;
   return { bind, element };
 }

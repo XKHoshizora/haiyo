@@ -3,8 +3,9 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
-import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount } from "./prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount } from "./prices.ts";
 import { ledgerForMoney } from "../images/settings.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { learnRatio } from "./tokens.ts";
 import { lockPots, partsOf, readParts, rowOf, type PoolColumns } from "./wallet.ts";
 
@@ -20,13 +21,18 @@ export interface SettleLog {
   warn(details: Record<string, unknown>, msg: string): void;
 }
 
-/** Token counts the upstream reported. */
+/** Token counts the upstream reported. Input read from a prompt cache and written to one are parts of `inputTokens`, when it said. */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+
+/** A cache count the upstream reported, kept when it can be a part of `input`; else none. */
+const cacheCount = (n: number | undefined, input: number): number | null => (n !== undefined && isCount(n) && n <= input ? n : null);
 
 /**
  * Q4 of the wallet design (others' calls never below zero), still the product owner's to answer: until then a paid-tier
@@ -68,6 +74,9 @@ interface SettleRow extends PoolColumns {
   admitted_out: string | null;
   /** What its captured picture took from the balance; null: none, absent: no picture ledger to read. */
   drawn?: string | null;
+  admitted_cached: string | null;
+  /** The free allowance of the day it was admitted on (migration 147); null for a run admitted before it. */
+  promised_under: string | null;
 }
 
 /** With the settlement's own read of the run, its captured picture's charge to the balance (`SettleRow.drawn`). */
@@ -92,7 +101,8 @@ interface Taken {
  *   caller's estimate: text in weight, the input's times the model's learned ratio, images and PDFs at their
  *   constants; tokens.ts) and the record says `estimated`. `fallback` is ours, so its counts must be
  *   whole numbers of 0 or more: anything else throws before anything is read or written.
- * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run (prices.ts `admittedPrice`: a
+ * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run, input the upstream said it read
+ *   from a prompt cache at the price for that when the model has one (prices.ts `costMicro`; `admittedPrice`: a
  *   reply keeps the price it started with, whatever the back office changed since), or — a run admitted before those were written —
  *   at the site model's configured price now; 0 for a provider model, for a
  *   `failed` call that produced no output, for no tokens at all (a run recovered at start-up settles so), and for a
@@ -124,7 +134,7 @@ interface Taken {
  */
 export async function settle(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images">>,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   runId: string,
   usage: Usage | null,
   fallback: { inputChars: number; outputChars: number },
@@ -137,7 +147,7 @@ export async function settle(
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
             web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
-            ${ADMITTED_PRICE_SQL}${ledgerForMoney(config) ? DRAWN_SQL : ""}
+            free_daily_micro::text as promised_under, ${ADMITTED_PRICE_SQL}${ledgerForMoney(config) ? DRAWN_SQL : ""}
        from agent_runs where id = $1 for update`,
     [runId],
   );
@@ -156,7 +166,7 @@ export async function settle(
     // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
-      modelCost = costMicro(site, input, output);
+      modelCost = costMicro(site, input, output, reported ? cachedCount(usage) : 0);
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");
@@ -171,13 +181,16 @@ export async function settle(
 
   const inserted = await t.query<{ id: string }>(
     `insert into usage_records (owner_id, agent_id, run_id, purpose, source, model, input_tokens, output_tokens, estimated,
-                                cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+                                cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro,
+                                cache_read_tokens, cache_write_tokens)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
      returning id::text`,
     [
       run.owner_id, run.agent_id, runId, run.purpose, run.source, run.model, input, output, !reported || !priced,
       cost.toString(), taken.freeMicro.toString(), taken.balanceMicro.toString(), taken.memoryMicro.toString(), forgivenMicro.toString(), outcome,
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
+      // What the upstream said of a prompt cache, as it said it (a part of the input): never guessed for an estimate.
+      reported ? cacheCount(usage.cachedInputTokens, input) : null, reported ? cacheCount(usage.cacheWriteTokens, input) : null,
     ],
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);
@@ -196,10 +209,10 @@ export async function settle(
 }
 
 /** A memory call (either rule): the memory allowance of the site day it is now, up to what is left of it; the rest forgiven. */
-async function takeMemory(t: Tx, config: Pick<Config, "siteTimezone" | "memory">, ownerId: string, charged: bigint, now: Date): Promise<bigint> {
+async function takeMemory(t: Tx, config: Pick<Config, "siteTimezone" | "memory"> & Partial<Pick<Config, "siteNumbers">>, ownerId: string, charged: bigint, now: Date): Promise<bigint> {
   await lockAccount(t, ownerId);
   const used = await memoryUsedToday(t, ownerId, now, config.siteTimezone);
-  const allowance = BigInt(config.memory.freeDailyPoints) * 1_000_000n;
+  const allowance = siteNumber(config, "memoryDaily", siteDay(now, config.siteTimezone));
   const memoryMicro = min(charged, allowance > used ? allowance - used : 0n);
   if (memoryMicro > 0n) {
     await t.query(
@@ -227,7 +240,7 @@ export async function useFree(t: Tx, config: Pick<Config, "siteTimezone">, owner
  * other running run's parts, under the account lock. A run holding nothing on the pots (not admitted, a provider run
  * without searches) charges nothing and takes no lock.
  */
-async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "images">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
+async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const webCharge = BigInt(run.web_charge);
   const nothing: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: webCharge, after: null };
   if (run.charge_to === "memory") {
@@ -236,7 +249,8 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   }
   const mine = partsOf(rowOf(run));
   if (mine.length === 0) return nothing;
-  const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now);
+  // (Under the allowance it was admitted under, when that was larger: what it was promised stays covered, migration 147.)
+  const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now, run.promised_under === null ? null : BigInt(run.promised_under));
   const others = await readParts(t, run.owner_id, run.id, ledgerForMoney(config));
   const modelPart = run.charge_to === null ? null : mine[0]!;
   const modelCharge = forgiveAll || modelPart === null ? 0n : min(modelCost, modelPart.promised + modelPart.over);
@@ -258,7 +272,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
  * rest forgiven, charged to nobody, not even the next day; `memory` the memory allowance (`takeMemory`); `balance` debits
  * the whole charge, which may take the balance below zero.
  */
-async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory">, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
+async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "siteNumbers">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const web = BigInt(run.web_micro);
   const taken: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: web, after: null };
   if (run.charge_to === null) return taken;
@@ -269,7 +283,8 @@ async function settleLegacy(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   const used = await freeUsedToday(t, run.owner_id, now, config.siteTimezone);
   taken.after = { freeUsedMicro: used, balanceMicro: account.balanceMicro };
   if (run.charge_to === "free") {
-    taken.freeMicro = min(charged, config.freeDailyMicro > used ? config.freeDailyMicro - used : 0n);
+    const allowance = siteNumber(config, "freeDaily", siteDay(now, config.siteTimezone));
+    taken.freeMicro = min(charged, allowance > used ? allowance - used : 0n);
     await useFree(t, config, run.owner_id, taken.freeMicro, now);
   } else {
     taken.balanceMicro = charged;
