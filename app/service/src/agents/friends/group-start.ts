@@ -21,6 +21,7 @@ import { quietLabel, startOption, type StartDeps } from "./start.ts";
  *  - A stop in words was judged when it was said (groups.ts `decideGroup`): such a group has no due time until a person writes again.
  *  - An opener nobody took up does not begin the waits afresh (`groupPosted`), so the next comes later, and from somebody else.
  *  - Nobody's line asks the question: it is optional (judge.ts `reserveGroupStart`), counted on no owner and within half the site's day.
+ *  - An opener keeps the answer it was chosen with (`p`) and is held to the setting of the moment until it posts (groups.ts `groupSpeaks`).
  *
  * `FRIENDS.groupStart`: `observe` (as shipped) asks and counts and never opens; `on` opens, and cannot be set without a measured
  * `groupStartAt` (config.ts); `off` leases and asks nothing. THE WORDINGS below are the bench's (scripts/calibrate-group-start.ts reads
@@ -182,7 +183,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
     return done({ nobody: "judged" });
   }
   const opener = read.opener.agentId;
-  const cause: GroupCause = { seq: lease.lastSeq, writer: "notice", why: "start" };
+  const cause: GroupCause = { seq: lease.lastSeq, writer: "notice", why: "start", p: read.p };
   const written = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return false;
     const row = await t.query(

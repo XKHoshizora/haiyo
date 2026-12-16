@@ -47,6 +47,9 @@ export interface GroupCause {
   /** `opening`: the first words after a group was made or somebody invited. `start`: something new after a long quiet (group-start.ts).
    * Neither answers anybody; their writer is `notice`, a fact and nobody's words. */
   why: "called" | "addressed" | "adds" | "opening" | "start";
+  /** `start` alone: the share of "somebody" it was chosen with (group-start.ts `readOpener`). Until it is posted it is held to the
+   * threshold of the moment (`groupSpeaks`). */
+  p?: number;
 }
 
 interface Member extends Candidate {
@@ -124,18 +127,24 @@ export type FriendTurn =
  * a pair locks the friendship too, since the other Agent's deletion can end it without locking the speaker. The guard's
  * separate check takes only the group row, nothing after it. Always use the revision that was queued. */
 export function turnSpeaks(
-  t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, turn: FriendTurn, posting = false,
+  t: Tx, config: SpeakConfig, run: { conversationId: string; agentId: string }, turn: FriendTurn, posting = false,
 ): Promise<FriendRefusal | null> {
   return turn.kind === "group"
     ? groupSpeaks(t, config, run, turn.revision)
     : friendSpeaks(t, config, { ...run, ...turn }, posting);
 }
 
+type SpeakConfig = Pick<Config, "social"> & Partial<Pick<Config, "friends">>;
+
 /** The group row last (the only lock on a guard check). The conversation is the group's identity, never a friendship.
  * The head stays on the list while the run is
- * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. */
-async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
+ * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. A call is
+ * held to who may call this Agent, as in any group (`triggerInGroup`: its owner, or anyone here when 「群里谁能叫」 is everyone, never
+ * across a block or a bar). An opener is held to the setting of the moment, not the one it was chosen under: openers on, and the answer
+ * it was chosen with (`p`) still at the threshold. */
+async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
+  const startAt = config.friends?.groupStart === "on" ? config.friends.groupStartAt : null;
   const ok = await t.query(
     `select 1 from agent_groups g join conversations c on c.id = g.conversation_id
        join memberships m on m.conversation_id = c.id and m.principal_id = $2 and m.left_seq is null and not m.group_stopped
@@ -145,9 +154,10 @@ async function groupSpeaks(t: Tx, config: Pick<Config, "social">, run: { convers
         and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'called' or exists (
               select 1 from messages cm where cm.conversation_id = c.id and cm.seq = (g.causes -> ($2::uuid)::text ->> 'seq')::bigint
                  and (cm.sender_id = o.id or (a.group_mentions = 'members' and not ${refusedInGroup("cm.sender_id", "a.principal_id")}))))
+        and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'start' or (g.causes -> ($2::uuid)::text ->> 'p')::float8 >= $4::float8)
         and not a.paused and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external' and not ${principalDisabledSql("o")}
         and exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2)
-      for update of g`, [run.conversationId, run.agentId, revision],
+      for update of g`, [run.conversationId, run.agentId, revision, startAt],
   );
   return ok.rowCount ? null : "ended";
 }

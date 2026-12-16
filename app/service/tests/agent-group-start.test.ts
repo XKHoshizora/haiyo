@@ -315,6 +315,34 @@ describe("opened at a threshold", () => {
     expect(await row(off.id)).toMatchObject({ start_backoff: 0, start_lease_token: null });
   }));
 
+  // What was decided under one setting is not posted under another: an opener waiting for its turn, or already being written, is held to
+  // the mode and threshold of the moment, as it is let in, before each check and at the post.
+  it.each([["observe", { groupStart: "observe" }], ["off", { groupStart: "off" }], ["a higher threshold", { groupStartAt: 0.95 }]] as const)(
+    "an opener saved before the setting became %s is never posted", (_, now) => open(async () => {
+      const { id, members } = await makeGroup(2);
+      await said(id, members[0]!.id, "新炉子到了。", 7);
+      says({ [members[1]!.name]: 0.9 });
+      // Waiting for its turn (as a restart finds it).
+      expect(await decideGroupStart(deps(), (await leaseQuietGroup(deps()))!)).toEqual({ opener: members[1]!.id });
+      expect((await row(id)).waiting).toEqual([members[1]!.id]);
+      await with_(now, async () => {
+        expect(await app.friends.tick()).toBe(0);
+      });
+      expect((await row(id)).waiting).toEqual([]);
+      // Already being written.
+      await db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
+      expect(await app.friends.tick()).toBe(1);
+      const calls = gateway.calls.length;
+      // (No reply is scripted: none may be asked for.)
+      await with_(now, async () => {
+        expect(await app.agentWorker.runOnce()).toBe(true);
+        await app.friends.idle();
+      });
+      expect(gateway.calls.length).toBe(calls);
+      expect(await posts(id)).toHaveLength(1);
+      expect((await row(id)).waiting).toEqual([]);
+    }));
+
   it("a friend brought into the group can be told something new as well, and their words stop it", () => open(async () => {
     const { id, owner, members } = await makeGroup(2);
     const guest = await signUp(app, `guest${++n}`);
