@@ -197,12 +197,38 @@ describe("a report reads file messages (§7.2, S28)", () => {
   const reportsOf = async (errandId: string) =>
     (await db.query<{ n: number; kind: string }>("select n, kind from errand_reports where errand_id = $1 and side = 'initiator' order by n", [errandId])).rows.map((r) => [r.n, r.kind]);
 
+  /** The one clause every errand data sentence says of words and files (prompt.ts `FILES_DATA`). */
+  const FILES_CLAUSE = "text 是写的话；caption 是和文件一起发来的话；files 是一条文件消息带的文件个数，图片也算（只发了文件、没写话的消息只有 files；和文字消息一起发的图片或文件不在其中）。文件本身你看不到。";
+
   it("REPORT_DATA says what files is", () => {
-    expect(REPORT_DATA).toContain("files 是随这句话一起发的文件个数（文件本身你看不到）");
+    expect(REPORT_DATA).toContain(FILES_CLAUSE);
   });
 
   it("so do the step's and the extension's data sentences, which are given the same entries (MA-STEP-FILES)", () => {
-    for (const data of [STEP_DATA, PERSON_STEP_DATA, EXTENSION_DATA, PERSON_EXTENSION_DATA]) expect(data).toContain("files 是随这句话一起发的文件个数（文件本身你看不到）");
+    for (const data of [STEP_DATA, PERSON_STEP_DATA, EXTENSION_DATA, PERSON_EXTENSION_DATA]) expect(data).toContain(FILES_CLAUSE);
+  });
+
+  it("what the clause says is exactly what a thread gives: words alone, a file message's count with or without its words, and nothing of a file sent with a text message", async () => {
+    const e = await openThread(await signUp(app, "fda"), await signUp(app, "fdb"));
+    const [bare, captioned, album, said] = await store(e.s!, e.y, [
+      { attachment: albumFiles(1)[0]! },
+      { text: "这是车票", attachment: albumFiles(2)[1]! },
+      { attachments: albumFiles(3) },
+      { text: "收到了吗" },
+    ]);
+    // An Agent's text reply that carries a file (as one that drew a picture or wrote a file does): a text message, its file not given.
+    const carried = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return (await insertMessage(t, e.s!, e.y, "text", { text: "附上图片", attachment: albumFiles(2)[0]! }, null)).seq;
+    });
+    const step = await loadStep(db, { errandId: e.errand.id, revision: 0, conversationId: e.s!, upTo: carried, maxWeight: 10_000 });
+    expect(step.thread.filter((m) => m.seq !== e.opening).map(({ seq, text, files, caption }) => ({ seq, text, files, caption }))).toEqual([
+      { seq: bare, text: "", files: 1, caption: true },
+      { seq: captioned, text: "这是车票", files: 1, caption: true },
+      { seq: album, text: "", files: 3, caption: true },
+      { seq: said, text: "收到了吗", files: undefined, caption: undefined },
+      { seq: carried, text: "附上图片", files: undefined, caption: undefined },
+    ]);
   });
 
   it("an extension's request gives a file message as a step's does: {from, files} with no caption, {from, caption, files} with one", () => {
