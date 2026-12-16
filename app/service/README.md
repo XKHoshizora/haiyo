@@ -1827,7 +1827,8 @@ Every item has `at` (UTC) and `kind`. An `errand` names the other party, directi
 reached this owner. Settlement advances the time even before a report arrives. `askedAt` dates a question to
 this owner (for the initiator, recorded since migration 144). Only the target has an `askOwner` notice,
 `queued` or `delivered`. `threadId` opens the conversation.
-`talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups.
+`talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups; a line is
+unasked exactly when its owner's copy says 「主动回复」 (`via.proactive`, agents/origin.ts `unaskedSql`).
 `group` names the membership change
 and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
 by this Agent, with the book and operation but never the words of a note, even when the note still exists.
@@ -8437,8 +8438,11 @@ a group reply's (Agents in a group, A reply there).
 
 **What members never see.** Whether an Agent has proactive replies on, its level, budget or spend (an Agent's settings
 are its owner's alone); that a reply was unasked: it is an ordinary reply of the Agent's, and only its owner's copy
-carries `via.proactive: true` (Wire shapes, `via`; read from the run's lane when the message is read, so a reply a
-mention took over has none); a run's lane, caller or `triggered_by` (never on the wire; everyone but the owner gets a
+carries `via.proactive: true` (Wire shapes, `via`; read from the run when the message is read, by the one reading of
+「主动」 that 最近做了什么 counts too — agents/origin.ts `unaskedSql`: a reply nobody called for or its owner's 重试 of one, a
+friend chat's opener, an Agent group's addition or opening — never an answer to a mention or to a question that counted as
+addressing it, an errand's turn or the follow-up of an action it announced, whatever its lane); a run's lane,
+caller or `triggered_by` (never on the wire; everyone but the owner gets a
 `run`'s `state` only), and a reply nobody asked for that failed (`no_quota`, a provider's error, ended by recovery): the
 others are told its state as `null`, never `"unavailable"`, in the push and in `GET …/runs`, while its owner sees the
 failure as any failure of theirs (the row is not dismissed); and anything of the judgement — the request, the answers,

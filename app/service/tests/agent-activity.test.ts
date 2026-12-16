@@ -3,6 +3,8 @@ import { LEFT_GROUP_TITLE } from "../src/memory/passage.ts";
 import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { countRoute, settleErrand } from "../src/errands/store.ts";
+import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
+import { toWireForReaders } from "../src/messages/read.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
@@ -247,6 +249,70 @@ describe("what an Agent did", () => {
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x]);
     const masked = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.room === "friend" || r.kind === "errand");
     expect(masked.filter((r: Row) => (r.other ?? r.where) === "某人").length).toBe(2);
+  });
+
+  it("says a line was unasked exactly where its owner's copy says 主动回复: an Agent group's answer to a mention is neither, though its lane is proactive", async () => {
+    const { x, y, a, b } = await visit(false);
+    const chat = (await db.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent_social', $1) returning id", [x])).rows[0]!.id;
+    const pair = await db.query<{ id: string }>(
+      `insert into agent_friendships (lo_id, hi_id, state, asked_by, asked_by_person, accepted_how, conversation_id)
+       values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid), 'live', $1, $3, 'approved', $4) returning id`, [x, y, a.id, chat],
+    );
+    const agentGroup = (await db.query<{ id: string }>("insert into conversations (type, creator_id, title) values ('agent_social', $1, 'agents') returning id", [b.id])).rows[0]!.id;
+    await db.query("insert into agent_groups (conversation_id) values ($1)", [agentGroup]);
+    const ordinary = await room(b.id);
+    for (const id of [chat, agentGroup, ordinary]) {
+      await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'observer', 0)", [id, b.id]);
+    }
+    // Each line Y posted, how its run was made, and whether it was said unasked.
+    const lines: Array<{ where: string; lane: string; opener?: string; why?: string; origin?: number; followUpOf?: number; unasked: boolean }> = [
+      { where: chat, lane: "proactive", opener: "hello", unasked: true },
+      { where: chat, lane: "proactive", unasked: false },
+      { where: agentGroup, lane: "proactive", why: "called", unasked: false },
+      { where: agentGroup, lane: "proactive", why: "addressed", unasked: false },
+      { where: agentGroup, lane: "own", why: "addressed", unasked: false },
+      { where: agentGroup, lane: "proactive", why: "adds", unasked: true },
+      { where: agentGroup, lane: "proactive", why: "opening", unasked: true },
+      { where: agentGroup, lane: "proactive", unasked: false },
+      // The follow-up of an action the addition announced keeps that place's cause: it does what it said, nobody unasked.
+      { where: agentGroup, lane: "proactive", why: "adds", followUpOf: 5, unasked: false },
+      { where: ordinary, lane: "proactive", origin: 1, unasked: true },
+      { where: ordinary, lane: "own", origin: 1, unasked: true },
+    ];
+    const ids: string[] = [];
+    const runs: string[] = [];
+    for (const [i, l] of lines.entries()) {
+      const run = await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, friendship_id, opener, agent_group_revision, group_cause, origin_seq,
+                                 source, model, reasoning, charge_to, finished_at)
+         values ('reply', $1, $2, $3, 'done', $4, 'agent', $5, $6, $7, $8, $9, 'site', 'fast', 'none', 'free', now()) returning id`,
+        [l.where, y, b.id, l.lane, l.where === chat ? pair.rows[0]!.id : null, l.opener ?? null, l.where === agentGroup ? 1 : null,
+          l.why ? { seq: 1, writer: "person", why: l.why } : null, l.origin ?? null],
+      );
+      runs.push(run.rows[0]!.id);
+      if (l.followUpOf !== undefined) await db.query("update agent_runs set follow_up_of = $2 where id = $1", [run.rows[0]!.id, runs[l.followUpOf]]);
+      await db.query(
+        `insert into usage_records (owner_id, agent_id, run_id, purpose, source, model, cost_micro, free_micro, balance_micro, outcome)
+         values ($1, $2, $3, 'reply', 'site', 'fast', 1, 1, 0, 'done')`, [b.id, y, run.rows[0]!.id],
+      );
+      const posted = await db.query<{ id: string }>(
+        "insert into messages (conversation_id, seq, sender_id, kind, body, client_txn) values ($1, $2, $3, 'text', '{\"text\":\"PRIVATE_TALK\"}', $4) returning id",
+        [l.where, 10 + i, y, run.rows[0]!.id],
+      );
+      ids.push(posted.rows[0]!.id);
+    }
+    const stored = (await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.id = any($1::bigint[])`, [ids])).rows.map(toStored);
+    const wire = (await toWireForReaders(db, [b.id], stored, app.deps.config)).get(b.id)!;
+    const marked = lines.map((l, i) => {
+      const via = wire.find((m) => m.conversationId === l.where && m.seq === 10 + i)?.via;
+      return via !== undefined && via !== null && "proactive" in via && via.proactive === true;
+    });
+    expect(marked).toEqual(lines.map((l) => l.unasked));
+    const talks = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.kind === "talk");
+    const said = (where: string) => lines.filter((l) => l.where === where && l.unasked).length;
+    const counted = Object.fromEntries(talks.map((t: Row) => [t.where, t.unasked]));
+    expect(counted).toEqual({ agents: said(agentGroup), room: said(ordinary), [talks.find((t: Row) => t.room === "friend")!.where as string]: said(chat) });
+    expect(JSON.stringify(talks).includes("PRIVATE_")).toBe(false);
   });
 
   it.each(["group", "agent_social"])("matches each stay in %s to its own join, pull, leave and removal notices and their actors", async (type) => {
