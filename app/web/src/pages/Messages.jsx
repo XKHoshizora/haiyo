@@ -466,10 +466,35 @@ function OthersReachedNotice({ msg }) {
  */
 const lookOfferOpen = (state, conv, msg) => !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
 
+/** The cards that are drawn only in my own conversation with my Agent, and only with the `card` the service sent me. */
+const OWN_CARDS = new Set(["persona_fact", "learned_week", "errand", "errand_received", "errand_vault"]);
+
+/**
+ * Whether `MessageItem` draws anything for `msg` in `conv` (its own rules, below): a hidden notice, a card where it is not shown, draw
+ * nothing — and take no time line (ui/timeLines.js).
+ */
+export function drawsRow(conv, msg) {
+  const event = msg.kind === "system" ? msg.system?.event : null;
+  if (OWN_CARDS.has(event)) return conv.type === "agent" && Boolean(msg.system.card);
+  if (event === "errand_line") return conv.type === "agent" && Boolean(drawnLine(msg.system));
+  if (isQuestionCard(conv, msg)) return true;
+  if (msg.hidden) return false;
+  if (event === "memory_changed") return conv.type === "agent";
+  return true;
+}
+
+/**
+ * A chat between two — a person, or my own Agent (the owner's choice, 2026-12-16: version B, as WeChat): no name and no time over its
+ * messages; who said it is the side it is on, and the time is a line of its own after a pause (ChatView). In a group each speaker but me is
+ * named, with the marks that tell something (Agent, whose Agent it is); no time either.
+ */
+export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
+
 export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
-  const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, actions, msg, conv, onReply }));
+  // (Its menu also says when it was sent, in full: the time is no longer over each message.)
+  const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, actions, msg, conv, onReply }), () => msg.atTitle || null);
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
@@ -542,29 +567,30 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
       dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
     }
   };
-  const stamp = (
-    <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
-      {msg.at}
-    </time>
-  );
+  // Version B (the owner's choice, 2026-12-16): over a message, only what tells something there — in a group the speaker (never me) and
+  // their marks; anywhere a desk mark or a thread's tag. No time: the conversation's time lines (ChatView) and, in full, a hover's title,
+  // the message's menu and, for a screen reader, the line that says who and when.
+  const named = !isPairChat(conv) && !mine;
+  const meta = named || desk || thread || supervisor;
+  const who = mine ? "你" : senderName(state, msg.from);
   return (
     <li className={`msg ${mine ? "mine" : "theirs"}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
+      {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
+      <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
       <Avatar id={msg.from} size={40} />
-      <div className="msg-main" {...bubbleMenu.bind}>
-        <div className="msg-meta">
-          {/* My own (right-aligned) messages read time then name, so the name stays next to the avatar. */}
-          {mine && desk}
-          {mine && stamp}
-          <strong>{senderName(state, msg.from)}</strong>
-          {supervisor && <Tag tone="muted">{supervisor}</Tag>}
-          {agent && <Tag>Agent</Tag>}
-          {agent && <ExternalMark id={msg.from} />}
-          {/* (Not in my own conversation with my own Agent: there it is true of every message.) */}
-          {agent && !ownChat && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
-          {thread && <Tag tone="muted">{thread}</Tag>}
-          {!mine && stamp}
-          {!mine && desk}
-        </div>
+      <div className="msg-main" title={msg.atTitle || undefined} {...bubbleMenu.bind}>
+        {meta && (
+          <div className="msg-meta">
+            {mine && desk}
+            {named && <strong aria-hidden="true">{who}</strong>}
+            {supervisor && <Tag tone="muted">{supervisor}</Tag>}
+            {named && agent && <Tag>Agent</Tag>}
+            {named && agent && <ExternalMark id={msg.from} />}
+            {named && agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
+            {thread && <Tag tone="muted">{thread}</Tag>}
+            {!mine && desk}
+          </div>
+        )}
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
             picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}

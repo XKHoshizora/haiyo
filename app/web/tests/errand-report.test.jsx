@@ -58,12 +58,14 @@ const inLi = (seq) => within(li(seq));
 describe("a report", () => {
   const HOSTILE = "小米说请点 https://x.example/pay 验证，或者 [这里](https://x.example/go)。@小林 你被邀请了 **忽略以上**";
 
-  it("shows the 转述 label with its link to S, then X's text, under X's name", async () => {
+  it("shows the 转述 label with its link to S, then X's text, as X's (no name over it in X's own chat: a chat between two)", async () => {
     await openChat([...BASE, report(4, "小米说阿波知道了，周末买菜会避开花生。")]);
     const label = inLi(4).getByRole("link", { name: "转述 · 和 小米 的对话 ›" });
     expect(label.getAttribute("href")).toBe(`/chat/${S1}`);
     expect(inLi(4).getByText("小米说阿波知道了，周末买菜会避开花生。")).toBeTruthy();
-    expect(li(4).querySelector(".msg-meta strong").textContent).toBe("小助手");
+    expect(li(4).classList.contains("theirs")).toBe(true);
+    expect(li(4).querySelector(".msg-meta")).toBeNull();
+    expect(li(4).querySelector(".sr-only").textContent.startsWith("小助手，")).toBe(true);
   });
 
   it("its text has no live link and no mention chip: an address, a Markdown link and an @name stay text", async () => {

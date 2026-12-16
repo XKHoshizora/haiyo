@@ -439,6 +439,16 @@ describe("timeline", () => {
     expect(quotes).toEqual(["引用的消息不在你的可见范围内", "小安行程.pdf", "阿波这个文件"]);
   });
 
+  it("a group, as WeChat (version B): each speaker but me is named over their messages, never with a time; mine carry nothing over them", async () => {
+    const sync = () => syncOf([group(G1, { lastSeq: 41, readSeq: 41 })], [...range(G1, 12, 40, [ANN, BO]), wire(G1, 41, ME_ID, "我也去")]);
+    await openApp({ sync });
+    await openChat("周末小组");
+    const named = (text) => screen.getByText(text, { selector: ".bubble" }).closest("li").querySelector(".msg-meta strong")?.textContent ?? null;
+    expect([named("m39"), named("m40")].sort()).toEqual(["小安", "阿波"]);
+    expect(named("我也去")).toBeNull();
+    expect(timeline().querySelectorAll("li.msg time")).toHaveLength(0);
+  });
+
   it("a sender nobody named is 已退出的成员 until an older page names them", async () => {
     const sync = () => syncOf([group(G1, { lastSeq: 40, readSeq: 40 })], [...range(G1, 11, 39, [ANN]), wire(G1, 40, GONE, "我先走了")]);
     const departed = { id: GONE, handle: "gone", displayName: "老周", kind: "human" };
@@ -745,5 +755,67 @@ describe("being removed while viewing (Review Focus 3)", () => {
     watch.disconnect();
     expect(shown.filter((text) => text === "你已不在该会话中")).toHaveLength(1);
     expect(toastText()).toBeNull();
+  });
+});
+
+describe("a chat between two, as WeChat (version B, the owner's choice 2026-12-16)", () => {
+  const minute = (h, m) => new Date(2026, 10, 16, h, m).toISOString();
+  const said = () =>
+    syncOf(
+      [direct(D1, ANN, { lastSeq: 6, readSeq: 6 }), group(G1, { lastSeq: 40, readSeq: 40 })],
+      [
+        // (From seq 2: one older message is still to be loaded.)
+        wire(D1, 2, ANN, "早", { createdAt: minute(9, 0) }),
+        wire(D1, 3, ME_ID, "早呀", { createdAt: minute(9, 2) }),
+        wire(D1, 4, ANN, "中午吃什么", { createdAt: minute(11, 40) }),
+        wire(D1, 5, ME_ID, "面", { createdAt: minute(11, 41) }),
+        wire(D1, 6, ANN, "好", { createdAt: minute(11, 44) }),
+        ...range(G1, 11, 40, [ANN, BO]),
+      ],
+    );
+  const li = (text) => screen.getByText(text, { selector: ".bubble" }).closest("li");
+
+  it("has no name and no time over a message; a centred time line before the first one shown and after a pause of five minutes", async () => {
+    await openApp({ sync: said });
+    await openChat("小安");
+    for (const text of ["早", "早呀", "中午吃什么", "面", "好"]) {
+      expect(li(text).querySelector(".msg-meta")).toBeNull();
+      expect(li(text).querySelector("time")).toBeNull();
+    }
+    const lines = [...timeline().querySelectorAll("li.msg-time")];
+    expect(lines.map((line) => line.textContent)).toEqual(["09:00", "11:40"]);
+    expect(lines[0].nextElementSibling).toBe(li("早"));
+    expect(lines[1].nextElementSibling).toBe(li("中午吃什么"));
+    // (The avatar stays on every row.)
+    for (const text of ["早", "早呀", "好"]) expect(li(text).querySelector(".avatar")).not.toBeNull();
+  });
+
+  it("keeps the exact time of every message: on hover, in its menu, and for a screen reader with who said it", async () => {
+    await openApp({ sync: said });
+    await openChat("小安");
+    expect(li("面").querySelector(".msg-main").title).toBe("2026年11月16日 星期一 11:41");
+    expect(li("早").querySelector(".sr-only").textContent).toBe("小安，2026年11月16日 星期一 09:00");
+    expect(li("早呀").querySelector(".sr-only").textContent).toBe("你，2026年11月16日 星期一 09:02");
+    fireEvent.contextMenu(li("中午吃什么").querySelector(".bubble"));
+    await flush();
+    const menu = screen.getByRole("menu", { name: "消息操作" });
+    expect(menu.querySelector(".bubble-menu-note").textContent).toBe("2026年11月16日 星期一 11:40");
+    // (Not one of its items: the arrow keys never stop on it.)
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复", "复制"]);
+  });
+
+  it("a line belongs to its message: an older page that comes close before the first takes that line to the new first", async () => {
+    // (G1: thirty messages a minute apart, 09:11 to 09:40; older ones exist.)
+    const older = [wire(G1, 10, ANN, "前一句")];
+    await openApp({ api: { listMessages: vi.fn(async () => ({ messages: older, nextBefore: null })) } });
+    await openChat("周末小组");
+    const lines = () => [...timeline().querySelectorAll("li.msg-time")];
+    expect(lines().map((line) => line.textContent)).toEqual(["09:11"]);
+    expect(lines()[0].nextElementSibling).toBe(li("m11"));
+    fireEvent.scroll(timeline());
+    await flush();
+    expect(lines().map((line) => line.textContent)).toEqual(["09:10"]);
+    expect(lines()[0].nextElementSibling).toBe(li("前一句"));
+    expect(li("m11").previousElementSibling).toBe(li("前一句"));
   });
 });
