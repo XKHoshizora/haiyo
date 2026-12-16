@@ -6,7 +6,7 @@ import { CLOUD_MCP_PATH, CLOUD_PRODUCTS } from "../agents/external/cloud/product
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
-import { REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
+import { connectorHandedOut, REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
 import { pictureQuote } from "../images/pipeline.ts";
 import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
@@ -95,6 +95,11 @@ const modelsResponse = z.object({
     .array(z.object({ product: z.enum(PRODUCTS), forms: z.object({ subscription: z.enum(["full", "owner_only", "unconfined"]).optional(), key: z.enum(["full", "owner_only", "unconfined"]).optional() }) }))
     .optional(),
   /**
+   * With it (review BLOCK 7): present (`true`) only while the site hands out its connector (`EXTERNAL.download` too, config.ts
+   * `connectorHandedOut`) — the card offers the file; absent, it tells testers to run the connector from the code.
+   */
+  connectorDownload: z.literal(true).optional(),
+  /**
    * With it: the assistants in a vendor's cloud that may connect by URL (`EXTERNAL.cloud`, agents/external/cloud/), and the one address
    * their owner pastes into the assistant. Absent while none is open.
    */
@@ -166,7 +171,9 @@ export function registerModelRoutes(app: FastifyInstance): void {
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: providerDefaultContext(config), maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
-        ...(config.externalSwitch.enabled ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS) } : {}),
+        ...(config.externalSwitch.enabled
+          ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS), ...(connectorHandedOut(config.externalSwitch) ? { connectorDownload: true as const } : {}) }
+          : {}),
         ...(config.externalSwitch.enabled && (config.externalSwitch.cloud ?? []).length > 0
           ? { externalCloud: { address: `${new URL(config.appOrigin).origin}${CLOUD_MCP_PATH}`, products: [...config.externalSwitch.cloud!] } }
           : {}),

@@ -9,6 +9,7 @@ import { ExternalHub } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import {
   authMessage,
+  CONNECTOR_PROOF_VERSION,
   CONNECTOR_WS_PATH,
   MAX_CONNECTOR_FRAME,
   registerConnectorSocket,
@@ -410,6 +411,38 @@ describe("a connection's product at the socket (docs/design/2026-12-10-connector
     const ready = await s.next((e) => e.type === "ready");
     expect(ready).toMatchObject({ type: "ready", product: "claude_code", agents: [{ agentId: p.agentId, product: "claude_code" }] });
     s.close();
+  });
+
+  it("(Re-review, BLOCK 3) a command-line connector built before the proof before any message (below 1.4.0) is told 4426 — its window says to update — and nothing is raised; 1.4.0 is ready; the DSH plugin, which launches no Claude Code, is not held to it", async () => {
+    const own = Fastify();
+    await own.register(fastifyWebsocket, { options: { maxPayload: MAX_CONNECTOR_FRAME } });
+    registerConnectorSocket(own, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0", connectorMinVersion: CONNECTOR_PROOF_VERSION });
+    await own.listen({ port: 0, host: "127.0.0.1" });
+    const at = `ws://127.0.0.1:${(own.server.address() as AddressInfo).port}${CONNECTOR_WS_PATH}`;
+    const on = async (p: { connectionId: string; key: KeyObject }, version: string, capabilities: Record<string, unknown> = { slots: 2 }) => {
+      const ws = new WebSocket(at, SUBPROTOCOL);
+      const s = new TestSocket(ws);
+      await new Promise<void>((r) => ws.once("open", () => r()));
+      const hello = await s.next((e) => e.type === "hello");
+      s.send(JSON.stringify({ type: "auth", connectionId: p.connectionId, generation: 1, sig: sign(null, authMessage(hello.nonce, p.connectionId, 1), p.key).toString("base64"), version, capabilities }));
+      return s;
+    };
+    try {
+      expect(CONNECTOR_PROOF_VERSION).toBe("1.4.0");
+      const p = await paired();
+      expect((await (await on(p, "1.3.0")).closed).code).toBe(4426);
+      expect(await seqOf(p.connectionId)).toBe("0");
+      const s = await on(p, "1.4.0");
+      expect(await s.next((e) => e.type === "ready")).toMatchObject({ type: "ready", product: "claude_code" });
+      s.close();
+      const plugin = await pairedFor("deepseek_harness");
+      await db.query("update external_connections set kind = 'plugin' where id = $1", [plugin.connectionId]);
+      const d = await on(plugin, "1.3.0", { slots: 1, key: false, products: true });
+      expect(await d.next((e) => e.type === "ready")).toMatchObject({ type: "ready", product: "deepseek_harness" });
+      d.close();
+    } finally {
+      await own.close();
+    }
   });
 
   it("a connection bound to another product: an old connector is told 4426 (too old) and nothing is raised; one that says it understands products is ready, the product named", async () => {

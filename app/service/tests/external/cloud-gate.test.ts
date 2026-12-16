@@ -15,8 +15,8 @@ const configOf = (external?: string): Config => loadConfig({ ...SITE_ENV, DATABA
 
 describe("the gate as shipped", () => {
   it("names no product by default, with the external Agents' switch on or off, and takes only ones it knows", () => {
-    expect(configOf().externalSwitch).toEqual({ enabled: false, cloud: [] });
-    expect(configOf('{"enabled":true}').externalSwitch).toEqual({ enabled: true, cloud: [] });
+    expect(configOf().externalSwitch).toEqual({ enabled: false, download: false, cloud: [] });
+    expect(configOf('{"enabled":true}').externalSwitch).toEqual({ enabled: true, download: false, cloud: [] });
     expect(configOf('{"enabled":true,"cloud":["claude_app"]}').externalSwitch.cloud).toEqual(["claude_app"]);
     expect(() => configOf('{"enabled":true,"cloud":["muse"]}')).toThrow();
   });

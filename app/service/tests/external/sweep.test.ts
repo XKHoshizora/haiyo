@@ -7,6 +7,7 @@ import { stampDeadlines } from "../../src/agents/external/sweep.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
+import type { ReceiptTarget } from "../../src/messages/read.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
@@ -21,9 +22,9 @@ import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
-/** A hub as a process has it (a restart: a new one). */
-function hubOf(): ExternalHub {
-  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
+/** A hub as a process has it (a restart: a new one); `receipts`: where its seam's changed receipts are pushed (wiring EI-9). */
+function hubOf(receipts: ReceiptTarget[] = []): ExternalHub {
+  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {}, receipt: (r) => void receipts.push(r) }, log: quiet as never, db: app.deps.db });
   const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
   const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
@@ -148,9 +149,14 @@ describe("the sweep applies each stored outcome — and a restart changes none",
     const { conversationId: s } = await seedSocial(app, { owner, agentId: made.id, visitor });
     const seq = await said(s, visitor.id, "VISITOR 在吗？");
     const id = await queued(made.id, owner, s, visitor.id, seq, "others", 11);
-    await hubOf().sweep();
+    const receipts: ReceiptTarget[] = [];
+    await hubOf(receipts).sweep();
     expect(await rowOf(id)).toMatchObject({ status: "cancelled", error: null });
     expect(await fresh("select state from external_waiting where agent_id = $1 and seq = $2", [made.id, seq])).toEqual([{ state: "waiting" }]);
+    // (Review BLOCK 5) The sender is told at that moment, without a reload: their message, which now carries the 留言's receipt, pushed to
+    // them once more — to them alone.
+    for (let i = 0; i < 100 && receipts.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(receipts).toEqual([{ conversationId: s, readerId: visitor.id, seq }]);
   });
 
   it("accepted, its lease lost: failed agent_lost — never retried by itself — and the product, if here, told run.cancel {lost}", async () => {

@@ -570,12 +570,26 @@ export interface ExternalSwitch {
    */
   enabled: boolean;
   /**
+   * (Review BLOCK 7) The deployment's own switch for handing the connector out: only while it AND `enabled` are on does the site serve
+   * `/haiyo-connect.mjs` (web.ts) and say so to the connect card (`GET /api/models` `connectorDownload`). Off by default: the connector's
+   * post-quantum identity comes first (docs/design/2026-12-16-external-agents-last-slices.md); until then testers run it from the code.
+   * (Absent in a configuration made by hand: off.)
+   */
+  download?: boolean;
+  /**
    * The assistants in a vendor's cloud that may connect by URL (agents/external/cloud/products.ts). None by default: no route of theirs
    * exists then. Taking a product out shuts its connections out at once, unlike `enabled`: this is also how one is stopped in a hurry.
    */
   cloud?: readonly CloudProduct[] | undefined;
 }
-const externalSchema = z.strictObject({ enabled: z.boolean().default(false), cloud: z.array(z.enum(CLOUD_PRODUCTS)).default([]) });
+const externalSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  download: z.boolean().default(false),
+  cloud: z.array(z.enum(CLOUD_PRODUCTS)).default([]),
+});
+
+/** Whether this site hands out its connector (`ExternalSwitch.download`, and external Agents on at all). */
+export const connectorHandedOut = (s: ExternalSwitch): boolean => s.enabled && s.download === true;
 
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),

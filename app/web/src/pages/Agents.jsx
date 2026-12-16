@@ -21,7 +21,7 @@ import { LearnedStrip } from "./LearnedStrip.jsx";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers } from "./Timers.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia } from "./ConnectAgent.jsx";
+import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
@@ -176,6 +176,7 @@ function repairedExternal(machine, ownerChat) {
  */
 export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = CONNECT_ROUTES, pollMs = 2000 }) {
   const { actions: store } = useStore();
+  const handedOut = useHandedOut();
   // The Agent's record in the store is the only source of its connection state: each press writes what its answer confirmed there
   // (`store.confirmExternal`), and the card, like the page's header and list row, only reads it — no copy of its own, so a read again that
   // fails, or any later model update, never shows 已连接 beside 已断开 (W1/W2 finishing).
@@ -294,8 +295,9 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
         <div className="connect-forget">
           <p className="muted">{CONNECT_COPY.keyKept}</p>
           <pre className="connect-command connect-forget-command">
-            <code>{CONNECT_FORGET_COMMAND()}</code>
+            <code>{CONNECT_FORGET_COMMAND(undefined, handedOut)}</code>
           </pre>
+          {!handedOut && <p className="muted">{CONNECT_COPY.testerWhere}</p>}
         </div>
       )}
       {open === "doorbell" && (

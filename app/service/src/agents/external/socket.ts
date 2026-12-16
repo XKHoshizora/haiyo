@@ -193,6 +193,12 @@ export interface ConnectorSocketDeps {
   /** The lowest client version served (§4.7: the plugins stop below it). */
   minVersion: string;
   /**
+   * (Re-review of external Agents, BLOCK 3) The lowest version of the COMMAND-LINE connector (a connection of kind `connector`) served:
+   * builds before `CONNECTOR_PROOF_VERSION` hand a run's words to Claude Code before its confinement is proven, so they are refused 4426
+   * once authenticated — the window says to update the program. A plugin, which launches no Claude Code, is not held to it. Absent: none.
+   */
+  connectorMinVersion?: string;
+  /**
    * Whether connector sockets are accepted now (the site's switch, `EXTERNAL.enabled`); absent: yes. Off: the socket is closed 1013
    * ("try again later") before `hello` — nothing of the key is read, and a client keeps its key and tries again by its back-off.
    */
@@ -231,6 +237,8 @@ export const CLOSE_POLICY = 1008;
 
 /** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
 export const CONNECTOR_MIN_VERSION = "1.2.0";
+/** The first command-line connector that proves Claude Code's confinement before any run's words (`ConnectorSocketDeps.connectorMinVersion`). */
+export const CONNECTOR_PROOF_VERSION = "1.4.0";
 export { CLOSE_TRY_LATER };
 
 /** The part of a socket this handler uses (`ws`'s `WebSocket`). */
@@ -278,8 +286,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     if (!auth.success) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     const a = auth.data;
     if (!versionAtLeast(a.version, deps.minVersion)) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
-    const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean; product: string }>(
-      `select public_key, generation::text as generation, ${disabledSql("external_connections.owner_id")} as owner_disabled, product
+    const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean; product: string; kind: string }>(
+      `select public_key, generation::text as generation, ${disabledSql("external_connections.owner_id")} as owner_disabled, product, kind
          from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null`,
       [a.connectionId],
     );
@@ -290,6 +298,12 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     }
     // (EXT-27) Closed while its key was read: nothing raised — a newer socket of the same key, made since, keeps its fence.
     if (closed) return;
+    // (Re-review, BLOCK 3) A command-line connector from before the proof before any message: refused as too old (told to its key's holder
+    // alone, after its signature), nothing raised.
+    if (c.kind === "connector" && deps.connectorMinVersion !== undefined && !versionAtLeast(a.version, deps.connectorMinVersion)) {
+      log.info({ metric: "connector_auth_refused", why: "version" }, "connector socket: a connector from before the proof before any message");
+      return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
+    }
     // Its owner is disabled (停用账号, B34 review B1): not now — told only to the key's holder (after its signature), as "try again later",
     // so the client keeps its key and connects again once the person is restored.
     if (c.owner_disabled) {

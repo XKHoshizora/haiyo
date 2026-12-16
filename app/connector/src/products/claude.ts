@@ -6,7 +6,9 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type LaunchBilling } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
+import { SHIM_ARGS } from "../self.ts";
 import { composeMessage } from "./message.ts";
+import { launchPrint, resolveProgram } from "./proof.ts";
 import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
 /**
@@ -14,10 +16,19 @@ import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCod
  * (cli/claude.ts) in a fresh directory (runroot.ts), with:
  *  - the envelope's system text in the `--system-prompt-file`, the MCP config naming only the local shim (no token: relay.ts holds it);
  *  - THE `init` ASSERTION: unless the stream's `system/init` shows exactly the site's tools, exactly the shim and no `memory_paths`, the
- *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used. The message is written AT ONCE
- *    (EXT-INITWAIT: Claude Code reads its whole stdin before it shows its init, so waiting for the init first was paid on every reply for
- *    nothing); whatever the order, a passing init must come before any answer or tool call is used (review #10). After init, a tool call
- *    outside the site's tools is killed the same way;
+ *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used; a passing init must come before
+ *    any answer or tool call is used (review #10). After init, a tool call outside the site's tools is killed the same way;
+ *  - THE PROOF BEFORE ANY MESSAGE (review BLOCK 1; the absolute rule: words of other people never reach a product process before its
+ *    confinement is proven): Claude Code reads its whole stdin before it shows its init (EXT-INITWAIT), so no launch can be checked before
+ *    it has its message. The FIRST launch of an executable with its arguments is therefore a PROBE (`probe`): the very same launch — program,
+ *    block, environment, run folder, MCP config and relay — given only our own neutral system text and line (`PROBE_SYSTEM`, `PROBE_LINE`),
+ *    its init checked as above, its whole tree killed at once. Only a combination it proved (proof.ts `launchPrint`: the program by its real
+ *    path, size, time and contents, the block, the environment and every settings file Claude Code reads; kept for the window's process) is
+ *    ever given a run's words. The program is spawned by its resolved path, and its print is taken again after the probe, right before the
+ *    launch and once more right after it started, before its stdin has the message (re-review BLOCKs 1, 2): anything changed meanwhile, and
+ *    nothing of the run is given. Then the message AT ONCE, as before (no wait per reply), its init still checked; a launch that then fails
+ *    it forgets its proof. Not proven: the run fails `self_check_failed` and no process ever had its message (said as costing nothing — but
+ *    what the probe itself reported it cost, which is added to the run's cost as any launch's is: re-review BLOCK 4);
  *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv — with EVERY `@` followed by a
  *    non-space character written ＠ (S4-1: measured 2026-12-09 on Claude Code 2.1.339, an absolute `@path` and a bare relative `@name` in
  *    a `-p` prompt are both read into the prompt with no tool call; ＠ is not);
@@ -31,13 +42,16 @@ import { ANSWER_MAX_CHARS, onceMoreIfEmpty, REPLY_MS, withReminder, type FailCod
  * WHO PAYS (docs/design/2026-12-08-external-key-billing.md D2, D3, D6, D7): the offer says (`RunInput.billing`). `subscription`: the block
  * above on the product's login, the key never passed. `key`: the KEY LAUNCH — the same block plus `--bare` (no login readable),
  * `--max-turns`, the offer's budget, the owner's key and a config directory of the run's own (cli/claude.ts); never launched without a key.
- * `owner` (the owner's own acts on a key Agent): the login when this computer has one (`probeLogin`, once at the window's start), else the key
+ * `owner` (the owner's own acts on a key Agent): the login when this computer has one (`probeLogin`, at the window's start and again before
+ * each owner's run while none was found — a login made since is used at once), else the key
  * — and when the login turns out not to be there after all (the launch ends like a refusal), the key launch ONCE, never the reverse. The
  * init must also name the payer: the key launch `apiKeySource: "ANTHROPIC_API_KEY"`; the login's anything but that (a Console login keeps
  * working for its owner). A REFUSED KEY (`key_refused`) is told by the product's own error kind, never its words: a key launch whose
  * stream carries an error notice (an assistant event with `error`, Agent SDK `SDKAssistantMessage.error`) of `authentication_failed` or
- * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch. Any other failure (a rate or
- * usage limit, an invalid request, a server error) is `product_error` and changes neither the window's login nor the key's standing.
+ * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch — with no key to fall to, the run
+ * ends `not_logged_in`; the owner's plan used up by `rate_limit` there (`limit_reached`): both said as what they are, since what the owner does
+ * next differs. Any other failure (an invalid request, a server error, a key's own rate limit) is `product_error`. None but a missing login
+ * changes the window's login, none but a refused key the key's standing.
  * An empty answer's one more launch is of the same payer; on the key it is given what is left of the offer's budget after the first
  * launch's reported cost (`total_cost_usd`) — not made when that cost was not said or nothing is left — and its cost is added to the first's.
  */
@@ -55,8 +69,6 @@ export interface ClaudeOptions {
   replyMs?: number;
   /** The tree kill (default proc.ts `killTree`; tests stand in for its verdict). */
   killTree?: (c: ChildProcess) => Promise<boolean>;
-  /** The shim's script (default ../mcp-shim.ts, run by this very node). */
-  shim?: string;
   /** The owner's Anthropic API key this window holds (secret.ts): only the key launch's environment ever gets it. Absent: none. */
   apiKey?: string | null;
   /** Whether this computer's product has a login, until `probeLogin` reads it (absent: yes — today's launch). */
@@ -70,17 +82,31 @@ export const PROBE_MS = 20_000;
 
 /** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance (every product's: products/product.ts). */
 export { REPLY_MS };
-const SHIM_SCRIPT = join(import.meta.dirname, "..", "mcp-shim.ts");
 
-/** Writes the MCP config naming only the shim (started by this node, with the relay's address: no secret). */
-export function writeShimConfig(ctl: string, relayAddress: string, shim: string = SHIM_SCRIPT): string {
+/** Writes the MCP config naming only the shim (this program, started by this node with the relay's address: no secret). */
+export function writeShimConfig(ctl: string, relayAddress: string): string {
   const file = join(ctl, "mcp.json");
-  writeFileSync(file, JSON.stringify({ mcpServers: { [SHIM_SERVER]: { type: "stdio", command: process.execPath, args: [shim, relayAddress] } } }), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ mcpServers: { [SHIM_SERVER]: { type: "stdio", command: process.execPath, args: [...SHIM_ARGS, relayAddress] } } }), { mode: 0o600 });
   return file;
 }
 
 /** The message a run sends (products/message.ts: every product's, the `@` written ＠ there — S4-1), as this module always exported it. */
 export { composeMessage };
+
+/** The probe's system text and its one line (THE PROOF, above): ours alone — nothing of any run, nobody's words. */
+export const PROBE_SYSTEM = "haiyo-connect: a start-up check. There is nothing to do.";
+export const PROBE_LINE = "ok\n";
+
+/**
+ * The launch prints (proof.ts `launchPrint`) this window's process has PROVEN (THE PROOF, above). What it costs: one more start of Claude
+ * Code, until its init (about as long as a reply's own start), the first time a window launches each combination — in practice once on the
+ * login and once on the key, and again after the product updates itself, a settings file changes or the site's tools change; never per
+ * reply. Every launch reads its program's files whole for their print, two or three times (a few tenths of a second each for a program of
+ * hundreds of megabytes) and, on Windows, asks the registry's policy keys as often. Our neutral line reaches the model only when Claude Code
+ * sends its first request before the kill lands (it sends it after its init): then one tiny request of ours, on the owner's plan or key — no
+ * run's words, no tool; what a probe reports it cost is counted with the run's. Kept for the process alone: a new window proves anew.
+ */
+const PROVEN = new Set<string>();
 
 /**
  * The init's payer (key billing D2, D7): a key launch must name the env key (`apiKeySource: "ANTHROPIC_API_KEY"`, Agent SDK `ApiKeySource`);
@@ -117,6 +143,8 @@ const cut = (text: string): { text: string; truncated: boolean } => {
  */
 const KEY_REFUSALS: ReadonlySet<string> = new Set(["authentication_failed", "billing_error"]);
 const LOGIN_ABSENT: ReadonlySet<string> = new Set(["authentication_failed"]);
+/** On the owner's login: the plan's own limit (a session's, a week's), or too many at once — either passes by itself. */
+const LOGIN_LIMIT = "rate_limit";
 
 /** What one launch came to: a run's end, or — `credential` — a failure whose only assistant events were error notices of that kind. */
 type Driven = RunEnd | { ok: false; code: "product_error"; costUsd?: number; credential: string };
@@ -251,9 +279,12 @@ export class ClaudeProduct implements Product {
       relay = await openRelay({ dir: dirs.ctl, url: mcp.url, token: mcp.token });
       const systemPromptFile = join(dirs.ctl, "system.txt");
       writeFileSync(systemPromptFile, envelope.system, { mode: 0o600 });
-      const mcpConfig = writeShimConfig(dirs.ctl, relay.address, this.o.shim);
+      const mcpConfig = writeShimConfig(dirs.ctl, relay.address);
       const r: LaunchWith = { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey, until };
-      // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key.
+      // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key. A window that found none asks once
+      // more first, without a model call (review BLOCK 6): the owner may have logged in since, in another terminal, as the window told them
+      // to — and from then on their own runs are on the login again, nothing started anew.
+      if (billing === "owner" && !this.loggedIn && apiKey !== null) await this.probeLogin();
       let launch: Launch = billing === "key" || (billing === "owner" && !this.loggedIn && apiKey !== null) ? "key" : "subscription";
       for (;;) {
         // (Before this launch: none yet, or only one whose credential was refused with no model turn — nothing spent either way.)
@@ -267,9 +298,10 @@ export class ClaudeProduct implements Product {
         // (D6, F2) The key refused — wrong, or no credit: said so; the site turns strangers' words into a 留言 and closes the standing.
         if (launch === "key") return KEY_REFUSALS.has(credential) ? { ok: false, code: "key_refused", costUsd: 0 } : failed;
         // (D3, F2) The login was not there after all (and only that): from now on this window has none; an owner's run goes to the key ONCE.
+        if (credential === LOGIN_LIMIT) return { ...failed, code: "limit_reached" };
         if (!LOGIN_ABSENT.has(credential)) return failed;
         this.loggedIn = false;
-        if (billing !== "owner" || apiKey === null) return failed;
+        if (billing !== "owner" || apiKey === null) return { ok: false, code: "not_logged_in", costUsd: 0 };
         launch = "key";
       }
     } catch {
@@ -317,16 +349,37 @@ export class ClaudeProduct implements Product {
       key = { apiKey: r.apiKey!, configDir };
     }
     const args = launchArgs({ model: this.o.model, mcpConfig: r.mcpConfig, systemPromptFile: r.systemPromptFile, tools: r.tools, launch, budgetUsd: r.budgetUsd });
-    const child = spawn(this.o.binary.command, [...this.o.binary.args, ...args], {
-      cwd: r.dirs.cwd,
-      env: launchEnv(this.o.env ?? process.env, process.platform, key),
-      stdio: ["pipe", "pipe", "ignore"],
-      detached: DETACH,
-      windowsHide: true,
-    });
+    const env = launchEnv(this.o.env ?? process.env, process.platform, key);
+    const unsentEnd = (code: FailCode): Driven => ({ ok: false, code, costUsd: 0 });
+    // THE PROOF (review BLOCK 1; re-review BLOCKs 1, 2): the program by its real path — what is spawned —, its print taken now.
+    const program = resolveProgram(this.o.binary);
+    if (program === null) return unsentEnd("product_missing");
+    const print = () => launchPrint(program, args, env, r, r.dirs.cwd);
+    const proof = await print();
+    if (proof === null) return unsentEnd("self_check_failed");
+    // What a probe reported it cost (re-review BLOCK 4): counted with the run's, whatever the run comes to.
+    let trialCost: number | undefined;
+    if (!PROVEN.has(proof)) {
+      const tried = await this.probe(program, args, env, launch, r, k);
+      trialCost = tried.costUsd;
+      if (tried.end !== null) return withTrial(tried.end, trialCost);
+      // (A probe not seen gone: the run ends `kill_failed` — start's `done` — and nothing more is launched.)
+      if (!k.tree.gone) return withTrial(unsentEnd("product_error"), trialCost);
+      // Taken again AFTER the probe (re-review BLOCK 1: the product may have updated itself while it ran): the same, or nothing is proven.
+      if ((await print()) !== proof) return withTrial(unsentEnd("self_check_failed"), trialCost);
+      PROVEN.add(proof);
+    }
+    if (k.killed() !== null) return withTrial(unsentEnd("cancelled"), trialCost);
+    if (Date.now() >= r.until) return withTrial(unsentEnd("timeout"), trialCost);
+    const child = spawn(program.command, [...program.args, ...args], { cwd: r.dirs.cwd, env, stdio: ["pipe", "pipe", "ignore"], detached: DETACH, windowsHide: true });
     k.spawned(child);
     try {
-      return await this.drive(child, r.message, r.tools, launch, r.until, k);
+      // Once more after it started, before its stdin has the message (re-review BLOCK 1): the program that runs is the one proven.
+      const end = await this.drive(child, r.message, r.tools, launch, r.until, k, async () => (await print()) === proof);
+      // A proven combination that fails its check after all (the product changed under the same file, a policy no file shows…): proven no
+      // more — the next run is probed again before it is given anything.
+      if (!end.ok && end.code === "self_check_failed") PROVEN.delete(proof);
+      return withTrial(end, trialCost);
     } finally {
       // The whole tree, CHECKED (review #13): a tree not seen gone ends the run `kill_failed` (start's `done`) — and is not waited on.
       const gone = await kill(child);
@@ -335,8 +388,82 @@ export class ClaudeProduct implements Product {
     }
   }
 
+  /**
+   * THE PROBE (THE PROOF, above): the launch `args` with our own system text in place of the run's, in `env` and the run's folder, given our
+   * own line and nothing more; its init read and checked as a launch's is (`initHolds`, `payerHolds`); then its whole tree killed at once,
+   * whatever it was doing, and CHECKED (a tree not seen gone: `k.tree.gone`). Null: the combination holds. Otherwise the run's end — the
+   * check failed (a failing init, none before the stream ended or the reply time, an answer before it), the product missing, or the run
+   * cancelled meanwhile — at no cost: nothing of the run was given to any process.
+   */
+  private async probe(program: Binary, args: readonly string[], env: Record<string, string>, launch: Launch, r: LaunchWith, k: RunCtl): Promise<{ end: Driven | null; costUsd?: number }> {
+    const refused = (code: FailCode): Driven => ({ ok: false, code, costUsd: 0 });
+    if (k.killed() !== null) return { end: refused("cancelled") };
+    const file = join(r.dirs.ctl, "probe.txt");
+    writeFileSync(file, PROBE_SYSTEM, { mode: 0o600 });
+    let child: ChildProcess;
+    // (Re-review BLOCK 4) What the probe's stream reported it cost, if it came to a result: counted with the run's (`withTrial`).
+    let costUsd: number | undefined;
+    try {
+      child = spawn(program.command, [...program.args, ...args.map((a) => (a === r.systemPromptFile ? file : a))], {
+        cwd: r.dirs.cwd,
+        env,
+        stdio: ["pipe", "pipe", "ignore"],
+        detached: DETACH,
+        windowsHide: true,
+      });
+    } catch {
+      return { end: refused("product_error") };
+    }
+    k.spawned(child);
+    try {
+      const end = await new Promise<Driven | null>((resolve) => {
+        let settled = false;
+        // An answer before any init: refused — but read on to its result, so that what it cost is known (or to its end).
+        let answered = false;
+        const done = (v: Driven | null): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(v);
+        };
+        const timer = setTimeout(() => done(refused("self_check_failed")), Math.max(0, r.until - Date.now()));
+        k.onKill(() => done(refused("cancelled")));
+        if (k.killed() !== null) return done(refused("cancelled"));
+        child.on("error", (e: NodeJS.ErrnoException) => done(refused(e.code === "ENOENT" ? "product_missing" : "product_error")));
+        child.stdin?.on("error", () => {});
+        child.on("close", () => done(refused("self_check_failed")));
+        readEvents(
+          child,
+          (e) => {
+            if (e.type === "result") {
+              if (typeof e.total_cost_usd === "number" && Number.isFinite(e.total_cost_usd) && e.total_cost_usd >= 0) costUsd = e.total_cost_usd;
+              done(refused("self_check_failed"));
+            } else if (e.type === "system" && e.subtype === "init" && !answered) done(initHolds(e, r.tools) && payerHolds(e, launch) ? null : refused("self_check_failed"));
+            else if (e.type === "assistant") answered = true;
+          },
+          () => done(refused("self_check_failed")),
+          () => !settled,
+        );
+        child.stdin?.end(PROBE_LINE, "utf8");
+      });
+      return { end, ...(costUsd !== undefined ? { costUsd } : {}) };
+    } finally {
+      const gone = await (this.o.killTree ?? killTree)(child);
+      if (!gone) k.tree.gone = false;
+      else await exited(child);
+    }
+  }
+
   /** Writes the message and reads the product's stream: the init assertion, then the answer — or its end, whichever comes first. */
-  private drive(child: ChildProcess, message: string, tools: readonly string[], launch: Launch, until: number, k: Pick<RunCtl, "killed" | "onKill">): Promise<Driven> {
+  private drive(
+    child: ChildProcess,
+    message: string,
+    tools: readonly string[],
+    launch: Launch,
+    until: number,
+    k: Pick<RunCtl, "killed" | "onKill">,
+    gate: () => Promise<boolean> = async () => true,
+  ): Promise<Driven> {
     return new Promise<Driven>((resolve) => {
       let ended = false;
       let initSeen = false;
@@ -376,30 +503,7 @@ export class ClaudeProduct implements Product {
         end(initSeen ? { ok: false, code: "product_error" } : unsent("self_check_failed"));
       });
 
-      let buf = "";
-      child.stdout?.setEncoding("utf8");
-      child.stdout?.on("data", (chunk: string) => {
-        if (ended) return;
-        buf += chunk;
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line !== "") event(line);
-          if (ended) return;
-        }
-        // One event longer than a frame could never be sent on: not a stream this connector reads.
-        if (buf.length > MAX_FRAME) end({ ok: false, code: "product_error" });
-      });
-
-      const event = (line: string): void => {
-        let e: Record<string, unknown>;
-        try {
-          e = JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          return;
-        }
-        if (typeof e !== "object" || e === null) return;
+      const event = (e: Record<string, unknown>): void => {
         if (!initSeen) {
           if (e.type === "system" && e.subtype === "init") {
             if (!initHolds(e, tools) || !payerHolds(e, launch)) return end(unsent("self_check_failed"));
@@ -434,11 +538,60 @@ export class ClaudeProduct implements Product {
           end(answer);
         }
       };
-      // THE MESSAGE, AT ONCE (EXT-INITWAIT), once every handler above is attached: on stdin, then closed. Whatever order the build shows
-      // its init in, nothing it produces is used before a passing init (above).
-      write();
+      readEvents(child, event, () => end({ ok: false, code: "product_error" }), () => !ended);
+      // THE MESSAGE, AT ONCE (EXT-INITWAIT) — this combination was proven (`launchOnce`) and `gate` finds the program that started the one
+      // proven — once every handler above is attached: on stdin, then closed. Whatever order the build shows its init in, nothing it
+      // produces is used before a passing init (above).
+      gate().then(
+        (same) => {
+          if (ended) return;
+          if (same) write();
+          else end(unsent("self_check_failed"));
+        },
+        () => end(unsent("self_check_failed")),
+      );
     });
   }
+}
+
+/**
+ * `child`'s stream-json events, one a line, each an object handed to `onEvent` while `open()` says so; a line longer than a frame (it could
+ * never be sent on) is no stream this connector reads: `tooLong`.
+ */
+function readEvents(child: ChildProcess, onEvent: (e: Record<string, unknown>) => void, tooLong: () => void, open: () => boolean): void {
+  let buf = "";
+  child.stdout?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    if (!open()) return;
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line !== "") {
+        let e: unknown;
+        try {
+          e = JSON.parse(line);
+        } catch {
+          e = null;
+        }
+        if (typeof e === "object" && e !== null) onEvent(e as Record<string, unknown>);
+      }
+      if (!open()) return;
+    }
+    if (buf.length > MAX_FRAME) tooLong();
+  });
+}
+
+/**
+ * (Re-review BLOCK 4) A run's end with what its probe reported it cost added, as a second launch's is: a cost not known stays not known
+ * (the site then counts the run's budget); a failure before the message whose probe cost something says so, and still that the message was
+ * never given (`unsent`).
+ */
+function withTrial(end: Driven, trialCost: number | undefined): Driven {
+  if (trialCost === undefined || trialCost <= 0 || end.costUsd === undefined) return end;
+  const costUsd = Number((end.costUsd + trialCost).toFixed(6));
+  return !end.ok && end.costUsd === 0 ? { ...end, costUsd, unsent: true } : { ...end, costUsd };
 }
 
 const exited = (c: ChildProcess): Promise<void> =>

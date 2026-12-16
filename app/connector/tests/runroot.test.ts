@@ -1,17 +1,17 @@
-// SECURITY S4-3: THE RUN ROOT on Windows (`C:\hy\<8 hex>`) is a folder ANOTHER account of the machine can make first (every user may make a
+// SECURITY S4-3: THE RUN ROOT on Windows (`C:\hy-<8 hex>`) is a folder ANOTHER account of the machine can make first (every user may make a
 // folder in C:\), with its own explicit entries — `icacls /inheritance:r /grant:r` removes inherited entries only. So the root is taken
 // as this account's (its owner set to this account), its access narrowed, then READ BACK with the key store's owner-only check: protected,
 // nobody but this account allowed. Anything else: no run is started there, and the window says what to do.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, win32 } from "node:path";
 import { after, describe, it } from "node:test";
 import { connectForReal } from "../src/main.ts";
 import { CLAUDE_CODE } from "../src/products/index.ts";
 import { systemTool } from "../src/proc.ts";
 import type { CommandRunner } from "../src/protocol/key.ts";
-import { prepareRoot } from "../src/runroot.ts";
+import { defaultRoot, prepareRoot, removeRootIfEmpty } from "../src/runroot.ts";
 import { removeDir, tempDir } from "./helpers.ts";
 
 const dirs: string[] = [];
@@ -42,6 +42,32 @@ const fresh = (): string => {
   dirs.push(top);
   return join(top, "hy", "0123abcd");
 };
+
+describe("where the run root is on a shared Windows PC (EXT-ROOT-PARENT)", () => {
+  const env = (name: string) => ({ SystemDrive: "D:", USERDOMAIN: "PC", USERNAME: name });
+
+  it("is directly under the drive, one folder of each account's own: no folder above it that another account may own and swap it in", { skip: process.platform !== "win32" }, () => {
+    const [mine, other] = [defaultRoot("win32", env("me")), defaultRoot("win32", env("somebody"))];
+    assert.match(mine, /^D:\\hy-[0-9a-f]{8}$/);
+    assert.notEqual(mine, other);
+    assert.equal(win32.dirname(mine), "D:\\");
+    // (Never the account's name in it: the model can be made to say its folder — E1.)
+    assert.doesNotMatch(mine + other, /somebody/);
+  });
+
+  it("goes when the window stops only once nothing is left in it, and nothing above it is touched", () => {
+    const top = tempDir("hy-gone-");
+    dirs.push(top);
+    const root = join(top, "only", "hy-0123abcd");
+    mkdirSync(join(root, "left"), { recursive: true });
+    removeRootIfEmpty(root);
+    assert.equal(existsSync(join(root, "left")), true, "a run's folder Windows still held stays for the next start");
+    rmSync(join(root, "left"), { recursive: true });
+    removeRootIfEmpty(root);
+    assert.deepEqual([existsSync(root), existsSync(join(top, "only"))], [false, true]);
+    removeRootIfEmpty(root);
+  });
+});
 
 describe("the run root on Windows is this account's alone, read back (S4-3)", () => {
   it("made: access narrowed to this account by its SID, THEN the owner set to it, then read back — protected, nobody else allowed", () => {

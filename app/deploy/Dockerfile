@@ -12,6 +12,8 @@ WORKDIR /build/app/web
 COPY app/web/package.json app/web/package-lock.json ./
 RUN npm ci
 COPY app/web/ ./
+# The connector's sources: the web build bundles them into the one file the site hands out (dist/haiyo-connect.mjs).
+COPY app/connector/ /build/app/connector/
 # What the web client and the service both read (official vendor addresses): app/shared, beside app/web as in the repository.
 COPY app/shared/ /build/app/shared/
 RUN npm run build

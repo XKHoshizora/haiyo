@@ -186,7 +186,7 @@ import { appendSystem } from "../conversations/system.ts";
 import type { FriendsWorker } from "./friends/worker.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
-import { withoutLinksAndCalls } from "../errands/text.ts";
+import { reportAsShown, withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind, RunErrand, Side } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 
@@ -1597,6 +1597,9 @@ function mayAsk(
   return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms && state.errand_id === null;
 }
 
+/** How many external runs' judgements `questionOnce` keeps at most: a memory bound, never a rule anybody meets (a run's lasts minutes). */
+const JUDGED_KEPT = 1_000;
+
 /**
  * `AgentPort` over the database, the hub and the event registries: the one place the reply worker's work turns into
  * SQL. Besides the port it offers the routes what they need to reach a run in flight: `announce`, `requestStop`,
@@ -1610,6 +1613,8 @@ export class DbAgentPort implements AgentPort {
    */
   private readonly flags = new Map<string, RunFlags>();
   private readonly checks = new Set<Promise<void>>();
+  /** (Review BLOCK 3) Each external run's one judgement of its question, by run id (`questionOnce`). */
+  private readonly judgedQuestions = new Map<string, { text: string; held: Promise<{ checked?: string } | "refused"> }>();
 
   async idleChecks(): Promise<void> {
     while (this.checks.size) await Promise.allSettled([...this.checks]);
@@ -4788,7 +4793,7 @@ export class DbAgentPort implements AgentPort {
       // A's guard again under the post's locks and never use a judgement made before the protected set changed.
       await lockMemoryOf(t, e);
       const guard = await guardState(t, e.id);
-      if (checked !== basisHash(guard) || guardHit(text, guard.items)) return null;
+      if (checked !== basisHash(guard) || guardHit(reportAsShown(text), guard.items)) return null;
     }
     // Fix round 3, ruling 1: what Y's answer re-reads at its post (conversation.ts `errandRefusal`) — both switches, and `reach` for the
     // pair through the errand (X's own row with Y) — under the same locks, before the row is written. Either gone: no report; the run is
@@ -4904,23 +4909,50 @@ export class DbAgentPort implements AgentPort {
     return { errandId: e.id, late: added !== null && r.errand_report === "late" };
   }
 
+  /**
+   * Y's question to B (an interim report of the target's, across owners), held to A's guard BEFORE its post: the judge is asked outside any
+   * transaction, as for X's post, and what it was asked against is returned for `postReportIn` to compare under the post's locks
+   * (`checked`). "refused": the question reveals what A keeps private. Nothing to hold (any other report): no `checked` — and a question
+   * that comes to `postReportIn` without one is refused there. The one check for both posts: an in-site run's (`postReport`) and an
+   * external one's (`postExternal`).
+   */
+  private async checkedQuestion(run: RunTicket, errandId: string | null | undefined, text: string): Promise<{ checked?: string } | "refused"> {
+    if (!errandId || !reportsBuilt(this.deps.built)) return {};
+    const e = await readErrand(this.deps.db, errandId);
+    if (e?.targetId !== run.agentId || e.ownerId === e.targetOwnerId || e.state !== "open" || e.targetConsults === 0) return {};
+    // (Review BLOCK 2: transform first, then guard, then deliver unchanged) What B will be given of it — the stored text as the outbox delivers
+    // it (`reportAsShown`, deliver.ts) — is what the guard and the judge are shown, and `postReportIn` holds the same to the guard again: never
+    // the words before their addresses and calls were taken out. Nothing visible left of it: nothing to ask.
+    const shown = reportAsShown(text);
+    if (!hasVisibleText(shown)) return "refused";
+    const guard = await guardState(this.deps.db, errandId);
+    if (guardHit(shown, guard.items)) return "refused";
+    const judged = await reveals({ db: this.deps.db, config: this.deps.config, judge: this.deps.judge ?? null, log: this.deps.log }, e, shown, guard.revision, { items: guard.items });
+    return judged.verdict === "clean" ? { checked: basisHash(guard) } : "refused";
+  }
+
+  /**
+   * (Review BLOCK 3) An external run's question is judged ONCE in this process (`checkedQuestion`): a result the connector sends again on a
+   * new socket while — or after — the first was being judged takes that judgement (a replay is the same text; another text for the same run
+   * is refused unjudged), so the asking owner's allowance is never reserved twice for one question. Forgotten when the post that used it
+   * ended the run (`postExternal`); a memory bound keeps the newest `JUDGED_KEPT`.
+   */
+  private questionOnce(run: RunTicket, errandId: string | null | undefined, text: string): Promise<{ checked?: string } | "refused"> {
+    const prior = this.judgedQuestions.get(run.id);
+    if (prior !== undefined) return prior.text === text ? prior.held : Promise.resolve("refused");
+    const held = this.checkedQuestion(run, errandId, text);
+    this.judgedQuestions.set(run.id, { text, held });
+    if (this.judgedQuestions.size > JUDGED_KEPT) this.judgedQuestions.delete(this.judgedQuestions.keys().next().value!);
+    return held;
+  }
+
   private async postReport(run: RunTicket, said: Reply): Promise<"posted" | "refused" | "empty"> {
     const text = openingText(said, null);
     if (text === null) return "empty";
     // As for X's post, run the judge outside the transaction. Nothing of a refused question reaches the report
     // table, its delivery or the next own-chat request. An absent check also fails closed at postReportIn.
-    let checked: string | undefined;
-    const id = this.flags.get(run.id)?.errandId;
-    if (id && reportsBuilt(this.deps.built)) {
-      const e = await readErrand(this.deps.db, id);
-      if (e?.targetId === run.agentId && e.ownerId !== e.targetOwnerId && e.state === "open" && e.targetConsults > 0) {
-        const guard = await guardState(this.deps.db, id);
-        if (guardHit(text, guard.items)) return "refused";
-        const judged = await reveals({ db: this.deps.db, config: this.deps.config, judge: this.deps.judge ?? null, log: this.deps.log }, e, text, guard.revision, { items: guard.items });
-        if (judged.verdict !== "clean") return "refused";
-        checked = basisHash(guard);
-      }
-    }
+    const held = await this.checkedQuestion(run, this.flags.get(run.id)?.errandId, text);
+    if (held === "refused") return "refused";
     const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | { refused: ErrandNext } | { page: true } | null> => {
       if (!(await lockConversation(t, run.conversationId))) return null;
       await lockAgentsOf(t, run.conversationId);
@@ -4931,7 +4963,7 @@ export class DbAgentPort implements AgentPort {
       const r = row.rows[0];
       if (!r || r.status !== "running" || r.interrupted !== null || r.errand_id === null || r.errand_report === null) return null;
       const e = await lockErrand(t, r.errand_id);
-      return this.postReportIn(t, run, r, e, text, checked);
+      return this.postReportIn(t, run, r, e, text, held.checked);
     });
     if (written === null) return "refused";
     if ("page" in written) return "posted";
@@ -5541,6 +5573,10 @@ export class DbAgentPort implements AgentPort {
 
     if (head.errand_step === "report") {
       const text = openingText(said, null);
+      // (Er review, BLOCK 3) An external Y's question to its owner is held to the same guard as an in-site Y's, here, outside the
+      // transaction below; refused, the run ends there as any refused report does — its fence and its end are still that transaction's.
+      // Judged once for the run, whichever socket its result came on (review BLOCK 3: `questionOnce`).
+      const held = text === null ? {} : await this.questionOnce(run, head.errand_id, text);
       type ReportTx =
         | { outcome: "stale" }
         | {
@@ -5571,7 +5607,7 @@ export class DbAgentPort implements AgentPort {
           return { outcome: "stale" };
         }
         if (!(await fence(t))) return { outcome: "stale" };
-        const written = text === null ? null : await this.postReportIn(t, run, row, e, text);
+        const written = text === null || held === "refused" ? null : await this.postReportIn(t, run, row, e, text, held.checked);
         const outcome: "posted" | "refused" | "empty" = text === null ? "empty" : written === null || "refused" in written ? "refused" : "posted";
         let recorded: Recorded | null = null;
         if (endAs) {
@@ -5585,6 +5621,7 @@ export class DbAgentPort implements AgentPort {
         return { outcome, written, recorded };
       });
       if (tx.outcome === "stale") return "stale";
+      this.judgedQuestions.delete(run.id);
       if (tx.written !== null) {
         if ("refused" in tx.written) await this.afterErrand(tx.written.refused);
         // (A page of a report by obligation that is not its last: no report written, its obligation's next page queued at the run's end.)

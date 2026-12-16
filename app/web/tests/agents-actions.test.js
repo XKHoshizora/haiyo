@@ -536,6 +536,20 @@ describe("usage and site models", () => {
       expect(actions.externalOffers()).toEqual(kept);
     }
   });
+
+  it("whether the site hands out the connector is read as defensively (`connectorDownload`, review BLOCK 7): only `true` is yes, and never before a read", async () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 }, external: true };
+    for (const [answer, yes] of [
+      [{ ...base, connectorDownload: true }, true],
+      [{ ...base, connectorDownload: "yes" }, false],
+      [base, false],
+    ]) {
+      const { actions } = await loaded({ api: { getModels: vi.fn(async () => answer) } });
+      expect(actions.connectorHandedOut()).toBe(false);
+      await actions.loadModels();
+      expect(actions.connectorHandedOut()).toBe(yes);
+    }
+  });
 });
 
 describe("only the request decides ok or failed (M5)", () => {

@@ -65,7 +65,7 @@ const PARENT: Record<string, string> = {
 };
 /** libuv adds what it requires of every child on Windows from the connector's own environment (as tests/claude-launch.test.ts says). */
 const LIBUV_ADDS = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"];
-const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HTTPS_PROXY|HAIYO_)/.test(k)));
+const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HAIYO_)/.test(k)));
 const libuv = win
   ? Object.fromEntries(
       LIBUV_ADDS.filter((v) => !Object.keys(scrubbed).some((k) => k.toUpperCase() === v)).flatMap((v) => {
@@ -249,8 +249,8 @@ describe("the Codex launch, every run", () => {
       assert.equal(dirname(catalog), dirname(instructions));
       assert.notEqual(dirname(catalog), exec.cwd);
       // The shim: this node, the shim's script and the relay's address — no token.
-      assert.equal(basename(shimArgs[0]!), "mcp-shim.ts");
-      assert.equal(shimArgs.length, 2);
+      assert.deepEqual([basename(shimArgs[0]!), shimArgs[1]], ["haiyo-connect.mjs", "--mcp-shim"]);
+      assert.equal(shimArgs.length, 3);
       // The message: on the launch's stdin, nowhere else; the system text in the instructions file, never on a command line.
       assert.equal(exec.stdin, ENVELOPE_STDIN);
       assert.equal(exec.instructions, "SYSTEM-TEXT persona and notes");
@@ -896,10 +896,10 @@ describe("the key launch and who pays (Codex)", () => {
     assert.deepEqual(await noLogin.product.start(run(1, { billing: "owner" })).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
     assert.deepEqual(kinds(noLogin.fake.records()), ["login status", "debug models", "debug prompt-input", "exec"]);
     const neither = setup({ text: "x" }, { apiKey: null, loggedIn: false });
-    assert.deepEqual(await neither.product.start(run(1, { billing: "owner" })).done, { ok: false, code: "product_error", costUsd: 0 });
+    assert.deepEqual(await neither.product.start(run(1, { billing: "owner" })).done, { ok: false, code: "not_logged_in", costUsd: 0 });
     assert.deepEqual(kinds(neither.fake.records()), ["login status"]);
     const subscription = setup({ text: "x" }, { apiKey: KEY, loggedIn: false });
-    assert.deepEqual(await subscription.product.start(run(1, { billing: "subscription" })).done, { ok: false, code: "product_error", costUsd: 0 });
+    assert.deepEqual(await subscription.product.start(run(1, { billing: "subscription" })).done, { ok: false, code: "not_logged_in", costUsd: 0 });
     assert.deepEqual(kinds(subscription.fake.records()), ["login status"], "a subscription run never falls to the key");
   });
 });

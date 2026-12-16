@@ -37,26 +37,48 @@ export const CONNECT_ROUTES = {
 };
 
 /**
- * The connector as the one person who can run it today runs it — the owner, from a checkout (wiring §3: the live check runs the `bin` from
- * the checkout; Node 24 runs its TypeScript directly, nothing is installed): a path relative to the checkout's top folder, which
- * `CONNECT_COPY.run` names — so the line runs exactly as shown, no placeholder in it. `npx haiyo-connect@<pinned>` replaces it at C5.
+ * The connector, handed out by this very site as one file (docs/design/2026-12-16-external-agents-last-slices.md slice 1; the web build puts
+ * it beside the page: app/connector/build.mjs), so it is always the version this site speaks to — ONLY while the site says it hands it out
+ * (`useHandedOut`: the service's EXTERNAL `download`, off until the post-quantum identity the owner asked for is in). Until then the people
+ * who test it run it from Haiyo's own code, as before: `CHECKOUT_BIN`, from the code's top folder.
  */
-const CONNECTOR_BIN = "node app/connector/bin/haiyo-connect.mjs";
+const PROGRAM = "haiyo-connect.mjs";
+/**
+ * How the handed-out file is run, from any folder and the same in PowerShell, zsh and bash: each of them reads `$HOME` inside double quotes,
+ * and a browser puts a download in that folder's `Downloads` unless its owner chose another (`CONNECT_COPY.elsewhere` says what to change
+ * then) — so the line runs as shown, no placeholder in it. `npx haiyo-connect` replaces it once the package is published.
+ */
+const HANDED_OUT_BIN = `node "$HOME/Downloads/${PROGRAM}"`;
+/** How a tester runs it while the site hands nothing out: from the top folder of Haiyo's code (Node runs its TypeScript directly). */
+const CHECKOUT_BIN = "node app/connector/bin/haiyo-connect.mjs";
+const binOf = (handedOut) => (handedOut ? HANDED_OUT_BIN : CHECKOUT_BIN);
+/** Where Node.js is had (the official site), for a computer without it. */
+export const NODE_DOWNLOAD = "https://nodejs.org/";
 /**
  * THE ONE LINE the owner runs on the computer to pair it. The code is NOT in it (EXT-3): the window asks for it at its prompt — a command
  * line is kept in the shell's history and shown in the process list — and the card shows the code beside the line to type there.
+ * `handedOut`: the line of the file this site hands out (else a tester's, from the code).
  */
-export const CONNECT_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin} --pair`;
+export const CONNECT_COMMAND = (origin = window.location.origin, handedOut = true) => `${binOf(handedOut)} --site ${origin} --pair`;
 /** The line that brings a paired computer back online (main.ts: without `--code` it connects with the key kept for that site). */
-export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin}`;
+export const CONNECT_RESTART_COMMAND = (origin = window.location.origin, handedOut = true) => `${binOf(handedOut)} --site ${origin}`;
 /**
  * The same line for an Agent on its owner's own API key (docs/design/2026-12-08-external-key-billing.md D1, K7): `--key` — the window uses
  * the key this computer remembers, else asks for it, nothing of it shown, and remembers it once a reply on it went through. The key itself is
  * never on a line.
  */
-export const CONNECT_KEY_COMMAND = (origin = window.location.origin) => `${CONNECT_RESTART_COMMAND(origin)} --key`;
+export const CONNECT_KEY_COMMAND = (origin = window.location.origin, handedOut = true) => `${CONNECT_RESTART_COMMAND(origin, handedOut)} --key`;
 /** The line that deletes the key this computer remembers for this site (K7: `--forget-key`, and nothing else). */
-export const CONNECT_FORGET_COMMAND = (origin = window.location.origin) => `${CONNECT_RESTART_COMMAND(origin)} --forget-key`;
+export const CONNECT_FORGET_COMMAND = (origin = window.location.origin, handedOut = true) => `${CONNECT_RESTART_COMMAND(origin, handedOut)} --forget-key`;
+
+/**
+ * Whether this site hands out the connector (`GET /api/models` `connectorDownload`, the store's `connectorHandedOut`): `handedOut` when the
+ * caller says (the card passes its own word on, tests say it), else the store's last read — not before any.
+ */
+export function useHandedOut(handedOut) {
+  const store = useStore();
+  return handedOut ?? store?.actions?.connectorHandedOut?.() === true;
+}
 
 /**
  * What each product is, beside what the site offers of it: `processor`, who reads what it is given (§8.3's {公司}); `vendor`, whose
@@ -118,11 +140,22 @@ export const CONNECT_COPY = Object.freeze({
   local: "在我电脑上运行的",
   /** §4.1: the owner's question beside the machine's name, the same six digits on both screens. */
   check: (check, machine, os) => `电脑上显示的是 ${check} 吗？把「${machine} · ${osLabel(os)}」连接到你的账号？`,
-  run: `在这台电脑上打开终端，先进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：`,
+  run: "在要连接的那台电脑上下载 haiyo-connect（只有一个文件，不用安装），再打开终端（Windows 上是 PowerShell），运行下面这一行。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：",
+  /** The same while the site hands nothing out (`useHandedOut`): said plainly that it is for testers, and how they run it. */
+  runTester: `连接程序还没有公开下载，现在只给测试的人用：在要连接的那台电脑上打开终端（Windows 上是 PowerShell），进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：`,
+  /** Under a tester's other lines (to come back online, to forget the key): where they are run. */
+  testerWhere: `测试期间，这一行要在 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个）里运行。`,
+  download: "下载 haiyo-connect",
+  /** Beside the line that brings a paired computer back: the file deleted, or the window said it is too old. */
+  downloadAgain: "重新下载 haiyo-connect",
+  /** What the line needs, with where to get it (`NODE_DOWNLOAD`, the link `getNode`): a computer without Node.js has nothing to run it. */
+  needs: "需要 Node.js 24 或更新版本。",
+  getNode: "在 nodejs.org 下载 Node.js",
+  elsewhere: "如果浏览器把 haiyo-connect 存到了别的文件夹，把这一行引号里的位置换成那里。",
   /** The code beside the line, to type at the window's prompt (EXT-3: never in the line). */
   code: "配对码：",
   /** Once paired: the line with no code (the first one's code is spent), for a window closed or a computer restarted. */
-  restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在同一个文件夹里运行下面这一行（不用配对码）：`,
+  restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在电脑上打开终端，运行下面这一行（不用配对码）：`,
   copy: "复制",
   copied: "已复制。",
   copyFailed: "没能复制。请选中上面这一行，手动复制。",
@@ -172,9 +205,9 @@ export const CONNECT_COPY = Object.freeze({
     form === "full" ? `别人找 ${agent} 也会自动回复，费用记在你的 key 上。` : `只在你找 ${agent} 时回复，费用记在你的 key 上。别人找 ${agent}，会变成给你的留言。`,
   billingNote: `${PRODUCT_NAME} 看不到你的 key，只按你选的来。`,
   /** The key chosen while the computer's window runs the line (D1): that window is stopped and started again, asking for the key. */
-  keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
+  keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再运行下面这一行。${keyAsked(vendor)}`,
   /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
-  keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
+  keyStart: (vendor) => `在电脑上打开终端，运行下面这一行。${keyAsked(vendor)}`,
   /**
    * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The page does not
    * know where that key came from (the window's ANTHROPIC_API_KEY, one typed, one saved) nor whether a saved one was deleted (review B6: a
@@ -186,7 +219,7 @@ export const CONNECT_COPY = Object.freeze({
    * K7: when a key is remembered and how to remove it (the 连接 card of a key Agent). The site does not know whether this computer kept one
    * (only after a reply went through on it, and only where a keychain answers): the line says when one is kept, never that one was used.
    */
-  keyKept: `粘贴进窗口的 API key，在第一次回复成功后会${KEPT_WHERE}（写在系统环境变量里的 key 不会保存）。如果这台电脑上保存了 key，要删除就在电脑上那个文件夹里运行下面这一行：`,
+  keyKept: `粘贴进窗口的 API key，在第一次回复成功后会${KEPT_WHERE}（写在系统环境变量里的 key 不会保存）。如果这台电脑上保存了 key，要删除就在电脑上运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -266,13 +299,37 @@ const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };
 
 /**
  * Why a test turn failed, as the card says it: the site's own words for a code it knows, else the plain sentence — then what to do, in
- * `words` (`connectCopyOf` the product).
+ * `words` (`connectCopyOf` the product), unless the words say it themselves (`EXTERNAL_COPY.ownNext`: not logged in, the plan used up).
  */
 function testFailureLine(code, agent, product, vendor, words) {
   if (code === "self_check_failed") return words.selfCheckFailed(agent, product);
   if (code === "key_refused") return words.keyRefused(agent, vendor);
   const known = typeof code === "string" && Object.hasOwn(EXTERNAL_COPY.failed, code);
-  return `${known ? externalFailureLine(code, agent, product, false) : words.testFailed}${words.testNext}`;
+  return `${known ? externalFailureLine(code, agent, product, false) : words.testFailed}${EXTERNAL_COPY.ownNext.has(code) ? "" : words.testNext}`;
+}
+
+/** What the line needs (Node.js 24, with the official download one press away) and, for the handed-out file, where the browser may put it. */
+function NodeNeeded({ handedOut }) {
+  return (
+    <p className="muted">
+      {CONNECT_COPY.needs}
+      <a className="text-link" href={NODE_DOWNLOAD} target="_blank" rel="noreferrer">
+        {CONNECT_COPY.getNode}
+      </a>
+      {handedOut ? `。${CONNECT_COPY.elsewhere}` : "。"}
+    </p>
+  );
+}
+
+/** The connector's one file, from this site: a button that downloads it, under the name the lines run it by. */
+function ProgramLink({ small = false, children }) {
+  return (
+    <div className="stack-actions">
+      <a className={`btn btn-ghost${small ? " btn-sm" : ""}`} href={`/${PROGRAM}`} download={PROGRAM}>
+        {children}
+      </a>
+    </div>
+  );
 }
 
 /**
@@ -281,16 +338,20 @@ function testFailureLine(code, agent, product, vendor, words) {
  * (it keeps none): with how to stop the window that runs the line now (`running`), else how to run it in a terminal. Through a plugin
  * (`via: "plugin"`), no line: its app open again is all (`connectCopyOf`'s `restart`).
  */
-export function RestartLine({ agent, product = PRODUCT_BEFORE_PRODUCTS, withKey = false, vendor = "Anthropic", running = false }) {
+export function RestartLine({ agent, product = PRODUCT_BEFORE_PRODUCTS, withKey = false, vendor = "Anthropic", running = false, handedOut }) {
+  const out = useHandedOut(handedOut);
   const runsLine = connectsVia(product) === "terminal";
   const keyed = withKey && runsLine;
   return (
     <div className="connect-restart">
       <p className="muted">{keyed ? (running ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.keyStart(vendor)) : connectCopyOf(product).restart(agent)}</p>
       {runsLine && (
-        <pre className="connect-command">
-          <code>{keyed ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
-        </pre>
+        <>
+          <pre className="connect-command">
+            <code>{keyed ? CONNECT_KEY_COMMAND(undefined, out) : CONNECT_RESTART_COMMAND(undefined, out)}</code>
+          </pre>
+          {out ? <ProgramLink small>{CONNECT_COPY.downloadAgain}</ProgramLink> : <p className="muted">{CONNECT_COPY.testerWhere}</p>}
+        </>
       )}
     </div>
   );
@@ -396,7 +457,8 @@ export function CloudStep({ product, address = null }) {
  * chat as its box shows it (`ownerChat`; the line names the Agent, `agentName`): the new binding takes that, never the old one's.
  * `onPaired({connectionId, machine, os, ownerChat?})`: bound (`ownerChat` when 确认 carried it). Every refusal is said, with a way on.
  */
-export function PairingStep({ product, agentId = null, agentName = "", routes = CONNECT_ROUTES, pollMs = 2000, onPaired }) {
+export function PairingStep({ product, agentId = null, agentName = "", routes = CONNECT_ROUTES, pollMs = 2000, onPaired, handedOut }) {
+  const out = useHandedOut(handedOut);
   const [pairing, setPairing] = useState(null); // {code, expiresAt}
   const [claim, setClaim] = useState(null); // OwnerPairingView.claim
   const [line, setLine] = useState(null); // {tone, text}
@@ -483,7 +545,7 @@ export function PairingStep({ product, agentId = null, agentName = "", routes = 
   }, [claim, found, label]);
 
   const copy = async () => {
-    const done = await copyText(CONNECT_COMMAND());
+    const done = await copyText(CONNECT_COMMAND(undefined, out));
     if (alive.current) setCopied(done);
   };
 
@@ -533,11 +595,12 @@ export function PairingStep({ product, agentId = null, agentName = "", routes = 
     <section className="connect-pairing" aria-label="配对">
       {pairing && !claim && (
         <>
-          <p>{words.run}</p>
+          <p>{runsLine && !out ? CONNECT_COPY.runTester : words.run}</p>
           {runsLine && (
             <>
+              {out && <ProgramLink>{CONNECT_COPY.download}</ProgramLink>}
               <pre className="connect-command">
-                <code>{CONNECT_COMMAND()}</code>
+                <code>{CONNECT_COMMAND(undefined, out)}</code>
               </pre>
               <div className="stack-actions">
                 <Btn small onClick={copy}>
@@ -549,6 +612,7 @@ export function PairingStep({ product, agentId = null, agentName = "", routes = 
                   {copied ? CONNECT_COPY.copied : CONNECT_COPY.copyFailed}
                 </p>
               )}
+              <NodeNeeded handedOut={out} />
             </>
           )}
           <p className="connect-code">
@@ -606,8 +670,9 @@ const STEPS = ["product", "pair", "profile", "billing", "form", "notices", "test
  * chosen, the card shows the line that starts the computer's window again asking for the key (`--key`). (No memory switches: creation does
  * not take them; they are the Agent's 编辑, as for any Agent.)
  */
-export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, offers, cloud }) {
+export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, offers, handedOut, cloud }) {
   const { state, dispatch, actions } = useStore();
+  const out = useHandedOut(handedOut);
   const offered = offeredFrom(offers !== undefined ? offers : actions.externalOffers?.());
   /** The assistants in a vendor's cloud the site opens, and the address to paste into them (`cloud`: a test's own). */
   const byUrl = cloud !== undefined ? cloud : actions.externalCloud?.();
@@ -823,6 +888,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
           <>
             <h3>{`连接 ${label}`}</h3>
             <PairingStep
+              handedOut={out}
               key={pairingNow.current}
               product={product}
               routes={routes}
@@ -895,7 +961,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
               ))}
               <p className="muted">{CONNECT_COPY.billingNote}</p>
             </fieldset>
-            {picked === "key" && <RestartLine agent={name} product={product} withKey running vendor={chosen.vendor} />}
+            {picked === "key" && <RestartLine agent={name} product={product} withKey running vendor={chosen.vendor} handedOut={out} />}
             <div className="form-actions">
               <Btn variant="primary" disabled={picked === null} onClick={next}>
                 下一步
@@ -974,7 +1040,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
                 {CONNECT_COPY.testing}
               </p>
             )}
-            <RestartLine agent={agentName} product={product} withKey={billing === "key"} running vendor={chosen?.vendor} />
+            <RestartLine agent={agentName} product={product} withKey={billing === "key"} running vendor={chosen?.vendor} handedOut={out} />
           </section>
         )}
       </div>

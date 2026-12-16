@@ -82,7 +82,7 @@ async function serve(hub: ExternalHub) {
   server.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(server);
   await server.register(rateLimit, { global: false, keyGenerator: clientIp, errorResponseBuilder: () => new AppError(429, "rate_limited") });
-  server.decorate("deps", { ...app.deps, config: { ...app.deps.config, externalSwitch: { enabled: true } } });
+  server.decorate("deps", { ...app.deps, config: { ...app.deps.config, externalSwitch: { enabled: true, download: false } } });
   server.decorate("auth", app.auth);
   server.decorate("agentPort", app.agentPort);
   server.decorate("realtime", app.realtime);
@@ -110,7 +110,7 @@ let n = 0;
 const tag = () => `${++n}g${Math.floor(Math.random() * 1e6)}`;
 
 /** The runner's order: pair → confirm → `ready` → the Agent made on that connection → A's in-site Agent asked to ask it. */
-async function runnerOrder(billing: "subscription" | "key") {
+async function runnerOrder(billing: "subscription" | "key", pausedMeanwhile = false) {
   const hub = realHub();
   const post = await serve(hub);
   const a = await signUp(app, `ega${tag()}`);
@@ -125,6 +125,12 @@ async function runnerOrder(billing: "subscription" | "key") {
 
   const y = await post(a, "/api/external/agents", { connectionId, product: "claude_code", billing, namePart: "amo", name: "阿默" });
   expect(y.status).toBe(201);
+  if (pausedMeanwhile) {
+    // Paused, its computer connecting again meanwhile (a restart), then resumed.
+    await db.query("update agents set paused = true where principal_id = $1", [y.json.id]);
+    await connect(hub, connectionId);
+    await db.query("update agents set paused = false where principal_id = $1", [y.json.id]);
+  }
   const x = await mustCreateAgent(app, a, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
   await db.query("update principals set name_changed_at = now() - interval '30 days' where id = any($1::uuid[])", [[x.id, y.json.id]]);
   const seq = await db.tx(async (t) => {
@@ -151,4 +157,11 @@ describe("an external Agent made on a connection already online (the live run's 
       expect(r.errands).toBe(1);
     });
   }
+
+  it("paused, its computer connecting again meanwhile, then resumed: asked as before — it was `unavailable` until the computer connected once more", async () => {
+    const r = await runnerOrder("subscription", true);
+    expect(r.online).toBe(true);
+    expect(r.out).toMatchObject({ state: "started" });
+    expect(r.errands).toBe(1);
+  });
 });

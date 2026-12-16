@@ -220,9 +220,12 @@ that sees images, and with none the owner writes by hand), `perOwnerDay` and `si
 and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
 1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
-`EXTERNAL` (external Agents' switch, JSON `{"enabled", "cloud"}`, default off; `cloud`, default `[]`: the assistants in a vendor's cloud that may connect by URL,
-`claude_app`, `chatgpt`, `grok`; while `enabled` is off no new pairing, external Agent or connector
-socket is accepted — where an external Agent already exists its runs still end by their stored outcomes; docs/design/2026-12-08-external-agents-wiring.md),
+`EXTERNAL` (external Agents' switch, JSON `{"enabled", "download", "cloud"}`, all default off: while `enabled` is off no new pairing,
+external Agent or connector socket is accepted — where an external Agent already exists its runs still end by their stored outcomes;
+docs/design/2026-12-08-external-agents-wiring.md. `download`, the deployment's own switch for handing the connector out: only while it AND
+`enabled` are on is `/haiyo-connect.mjs` served and does `GET /api/models` say `connectorDownload: true` — until then the connect card tells
+testers to run it from Haiyo's code; it stays off until the connector's post-quantum identity is in, docs/design/2026-12-16-external-agents-last-slices.md.
+`cloud`, default `[]`: the assistants in a vendor's cloud that may connect by URL, `claude_app`, `chatgpt`, `grok`),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
 `id`, `label`, `vendor`, `baseUrl` (https, with its version segment) and `apiKeyEnv` — configured exactly as a site model's are
@@ -1288,7 +1291,9 @@ fails naming `WEB_DIST` if the directory has no `index.html`), the service serve
 
 - A `GET`/`HEAD` for a file in the directory returns it; any other extensionless `GET`/`HEAD` outside
   `/api/` and `/assets/` returns `index.html` (200), so the client's router can take `/signin`,
-  `/some/deep/path`, …. A path that matches no file and is under `/assets/` or whose last segment has an
+  `/some/deep/path`, …. The connector the web build puts beside the page (`haiyo-connect.mjs`) is a file the site
+  hands out only while `EXTERNAL` has `enabled` and `download` on; otherwise it is the 404 below, as if it were not there.
+  A path that matches no file and is under `/assets/` or whose last segment has an
   extension (`/assets/old-chunk.js`, `/sw.js`) is `404 {"error":"not_found"}` with `Cache-Control: no-store`,
   never the page (a stale tab's `import()` of a removed chunk must fail plainly, and no proxy may keep HTML
   under a `.js` URL). Paths under `/api/` never fall back either. Other methods outside `/api/` are that JSON
@@ -2540,7 +2545,9 @@ subscription, any call but the owner's own words in a reduced form — does not 
 told at once by the site (a stored notice 「{发送者} 给 你的 {Agent} 留了言」, in a group 「{发送者} 在「{群名}」里找 你的 {Agent}」, and a
 push at the owner’s chosen detail — one notice per sender and Agent per 10 minutes, a later call after them is news again; past six pushed in an
 hour, 「{n} 人给 你的 {Agent} 留了言」, not pushed); the sender reads one neutral receipt, 「{Agent} 暂时不能自动回复，已告诉 {主人}。」,
-whatever the owner's device or billing; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
+whatever the owner's device or billing — a call that becomes a 留言 only later (someone else's run on a key not taken up within its ten
+minutes, or the window's key refused) has the sender's message pushed to them again at that moment, carrying it, so they are told without a
+reload; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
 没有处理这条留言，{Agent} 不会回复它了。」. Each call is kept on its own, with its own seven days, which nothing renews; what the list
 shows as one 留言 (a sender in a place) is the waiting calls grouped when the list is read, and a press names the calls by id. A
 release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse counts open
@@ -2763,10 +2770,16 @@ the switch off and no external row — none of it: no statement names an externa
 `GET /api/models` has no `external`. Switched on, it says `external: true` and `externalOffers` — each product of this pass with the
 billings `FORMS` (`src/agents/external/profile.ts`) offers and their forms, the one table creation reads too (Claude Code on a
 subscription and on a key; Codex on a subscription alone since 2026-12-11, its key launch not measured; DeepSeek Harness's desktop
-plugin on a subscription alone since 2026-12-11). Switched off while external Agents exist, the app stays wired and refuses only what is new: a
+plugin on a subscription alone since 2026-12-11) — and, only while `EXTERNAL.download` is on too, `connectorDownload: true`: the site hands
+out its connector (`/haiyo-connect.mjs`). Switched off while external Agents exist, the app stays wired and refuses only what is new: a
 pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
 keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
 At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.
+Whenever an Agent's computer comes or goes, or its product's check begins or stops failing, its owner's sockets get `{type: "agent", id}`, the
+push of any change of an Agent: the page reads 在线 / 不在线 again by itself.
+A failure the connector names keeps its reason on the run (`run.error`, read by the owner alone) where the owner's next step differs:
+`not_logged_in` → `agent_signed_out`, `limit_reached` → `agent_used_up`, `product_missing` → `agent_config`, a cap its own code; any other
+is `agent_error`.
 
 #### `GET /api/connector/ws`
 The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
@@ -2780,8 +2793,10 @@ first) and, for `key`, `budgetUsd` (what is left of the owner's one daily number
 carry `seen` and `costUsd` (the run's `billing` corrected to the payer seen, `agent_runs.external_cost_micro` kept), `run.failed`
 `costUsd`; `run.failed {code: "key_refused"}` turns the run's strangers' calls into one 留言, sets `billing_seen` to `unknown` and keeps
 the refusal on the connection until a result. Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
-(client below `minVersion`, 1.2.0 — or a connection bound to any product but Claude Code while the client's `auth.capabilities.products`
-is not true: a connector from before products never runs another product's Agents), 1013 (the site's switch is off). A plain `GET` is 404.
+(client below `minVersion`, 1.2.0 — or a command-line connector (kind `connector`) below 1.4.0, the first that proves Claude Code's
+confinement before any run's words (`CONNECTOR_PROOF_VERSION`; its window says to update the program; a plugin is not held to it) — or a
+connection bound to any product but Claude Code while the client's `auth.capabilities.products` is not true: a connector from before
+products never runs another product's Agents), 1013 (the site's switch is off). A plain `GET` is 404.
 
 #### `POST /api/mcp/run`
 The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,

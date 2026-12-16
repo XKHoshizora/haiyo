@@ -13,11 +13,11 @@ docker build -f app/deploy/Dockerfile -t agent-family .
 ```
 
 `app/deploy/Dockerfile.dockerignore` (BuildKit picks it up next to the Dockerfile and prefers it to the root
-`.dockerignore`, which belongs to the old app) lets only `app/web`, `app/admin` and `app/service` into the context,
+`.dockerignore`, which belongs to the old app) lets only `app/web`, `app/connector`, `app/admin`, `app/service` and `app/shared` into the context,
 minus `node_modules`, `.env*`, `dist`, `app/service/data` and the tests. `spikes/`, `prototype-v2/`, `.git`, `.claude`
 and `.superpowers` never enter.
 
-Stages: (1) `app/web`: `npm ci && npm run build`; (1b) `app/admin`: `npm ci && npm run build`; (2) `app/service`:
+Stages: (1) `app/web`: `npm ci && npm run build` (with `app/connector` beside it: the build makes the connector one file of the site, `/haiyo-connect.mjs`); (1b) `app/admin`: `npm ci && npm run build`; (2) `app/service`:
 `npm ci && npm run build`; (3) the runtime image on `node:24-slim`: `npm ci --omit=dev` for the service, `dist/`,
 `migrations/`, the web build at `/app/web` (`WEB_DIST=/app/web`) and the admin build at `/app/admin`
 (`ADMIN_DIST=/app/admin`). It runs as the unprivileged `node` user.
