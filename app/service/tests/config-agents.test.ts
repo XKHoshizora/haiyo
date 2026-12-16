@@ -53,6 +53,7 @@ describe("agent and metering configuration", () => {
       agentMaxRunsInFlight: 16,
       agentChainLimit: 30,
       agentGroupContextTokens: 12_000,
+      agentTimersPollMs: 15_000,
     });
   });
 
@@ -87,6 +88,7 @@ describe("agent and metering configuration", () => {
       ["AGENT_MAX_RUNS_IN_FLIGHT", "agentMaxRunsInFlight", [["1", 1], ["64", 64], ["", 16]], ["0", "65", "-1", "1.5", "many"]],
       ["AGENT_CHAIN_LIMIT", "agentChainLimit", [["2", 2], ["500", 500], ["", 30]], ["0", "1", "501", "-3", "2.5", "thirty"]],
       ["AGENT_GROUP_CONTEXT_TOKENS", "agentGroupContextTokens", [["2000", 2000], ["200000", 200_000], ["", 12_000]], ["0", "1999", "200001", "-1", "1.5", "12k"]],
+      ["AGENT_TIMERS_POLL_MS", "agentTimersPollMs", [["200", 200], ["600000", 600_000], ["", 15_000]], ["0", "199", "600001", "1.5", "soon"]],
     ];
     for (const [name, field, accepted, refused] of ranges) {
       for (const [value, parsed] of accepted) expect([name, value, (loadConfig({ ...base, [name]: value }) as any)[field]]).toEqual([name, value, parsed]);
@@ -397,6 +399,7 @@ describe("the proactive replies' configuration", () => {
     fuse: { perSeconds: 10, perHour: 30 },
     perGroupHour: 600,
     perSenderHour: 300,
+    judgeShare: 0.2,
   };
 
   test("unset or empty: every default", () => {
@@ -414,6 +417,7 @@ describe("the proactive replies' configuration", () => {
   test("a probability outside [0, 1], a non-whole count, an unknown key (also nested) and bad JSON refuse", () => {
     for (const bad of [
       '{"cap":1.5}',
+      '{"judgeShare":1.1}',
       '{"surchargeStep":-0.1}',
       '{"base":{"less":2}}',
       '{"quietBig":{"at":1.1}}',
@@ -686,7 +690,7 @@ describe("the memory configuration", () => {
     napAt: 0.8,
     faithfulAt: 0.6,
     judgePerOwnerDay: 300,
-    judgeShare: 0.25,
+    judgeShare: 0.2,
     explicitAt: 0.7,
     personaFactAt: 0.38,
     mergeAuto: "on",
@@ -772,7 +776,7 @@ describe("the memory configuration", () => {
     for (const bad of ['{"roomOwner":3001}', '{"roomSelf":3001}', '{"roomHearsay":3001}', '{"modelEntryMax":201}']) expect(() => loadConfig({ ...base, MEMORY: bad }), bad).toThrow(/MEMORY/);
     expect(loadConfig({ ...base, MEMORY: '{"roomOwner":3000,"modelEntryMax":100}' }).memory).toMatchObject({ roomOwner: 3000, modelEntryMax: 100 });
     // (An override other than the default, 0.25 since I3's flip.)
-    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.4}' }).memory.judgeShare).toBe(0.4);
+    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.2}' }).memory.judgeShare).toBe(0.2);
     expect(loadConfig({ ...base, MEMORY: '{"explicitAt":0.85}' }).memory.explicitAt).toBe(0.85);
     expect(loadConfig({ ...base, MEMORY: '{"explicitAt":1}' }).memory.explicitAt).toBe(1);
     for (const bad of ['{"explicitAt":0}', '{"explicitAt":1.5}', '{"explicitAt":-0.1}', '{"explicitAt":"0.7"}', '{"judgeShare":1.5}', '{"judgeShare":-0.1}', '{"listenShare":1.5}', '{"shareAt":1.5}', '{"sameAt":-0.1}', '{"personaFactAt":1.5}', '{"personaFactAt":-0.1}', '{"personaFactAt":"0.4"}', '{"quietMs":0}', '{"hearsayPerHour":0}', '{"hearsayPerHour":1.5}', '{"hearsayAbuseAt":2}', '{"hearsayMuteMs":0}', '{"hearsayMute":"yes"}', '{"maxReplies":1.5}', '{"roomOwner":"2000"}', '{"judgePerOwnerDay":0}', '{"roomNotes":1.5}', '{"passageShare":0}', '{"passageShare":1.5}', '{"freeDailyPoints":-1}', '{"freeDailyPoints":1.5}', '{"model":""}', '{"nope":1}', "[]", "nope"]) {

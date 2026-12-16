@@ -282,6 +282,11 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // Timers (agents/timers, design 2026-12-16 step 2): a person's message never folds into a timer's queued reply (runs.ts `pairsOf`), and
+  // the page read returns the fact a timer's answer was made from, for the history (agents/context.ts `loadPage`) — a predicate and a
+  // column more on statements already made, no statement more, no lock more. (First: the errands entry below expects the foldable's end.)
+  [" and r.timed is null) as foldable", ") as foldable", "timers: a call never folds into a timer's reply"],
+  ["r.greets is true as greeting, r.timed, ", "r.greets is true as greeting, ", "timers: the page read returns a timer's answer's fact (`agent_runs.timed`)"],
   // Migrations 147 and 148 together: the admission's update writes 每日额度's three columns and then the price for cached input; this
   // turns it into 每日额度's text alone, which its own entry below turns back again.
   [
@@ -315,6 +320,10 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],
   // 「主动」 has one reading: the owner's 「主动回复」 is read by the run's cause, as 最近做了什么 counts it, in the same column.
   [shapeOf(`${unaskedSql("run")} as proactive`), "run.lane = ? as proactive", "the readers' statement reads 「主动回复」 by the run's cause (agents/origin.ts unaskedSql)"],
+  // A reply made without the level its run asked for says so (migration 159): the readers' statement returns the run's flag, one column
+  // more inside and out; no statement more, no lock more.
+  [" run.reasoning_left_out as left_out,", "", "the readers' statement reads whether the run's level was left out (messages/read.ts)"],
+  [" posting.left_out as via_left_out,", "", "the same flag, returned beside the level (messages/read.ts toWireVia)"],
   // A group's first words release the maker's delayed opening in the insert itself. Neither
   // change matches a row in these scenarios. Pin the exact clauses independently of the
   // helpers: a further write here, or another exemption from the minute, must fail again.
@@ -557,6 +566,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
+  // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,
+  // and requirePrincipal also returns `leaving` (`leavingSql`) — the same statements, their text only. These turn it back into the
+  // disable's own text, which DISABLE_KNOWN below then takes out.
+  [" as disabled, (jsonb_strip_nulls(to_jsonb(p)) ?| array[?, ?]) as leaving, exists", " as disabled, exists", "account deletion: requirePrincipal also returns whether the person is leaving (principals/active.ts leavingSql)"],
+  ["(jsonb_strip_nulls(to_jsonb(o)) ?| array[?, ?, ?])", "((to_jsonb(o) ->> ?) is not null)", "account deletion: a principal counts as disabled also while leaving or once erased (principalDisabledSql)"],
+  ["(jsonb_strip_nulls(to_jsonb(p)) ?| array[?, ?, ?])", "((to_jsonb(p) ->> ?) is not null)", "the same, as p"],
   ...DISABLE_KNOWN,
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's

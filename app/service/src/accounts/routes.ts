@@ -22,6 +22,9 @@ const RECENT_DAYS = 7;
  */
 const WEB_CHARGED = "least(web_micro, free_micro + balance_micro)";
 
+/** A reply a person counts: one that finished. One that failed or was stopped is none, though what it was charged is in the points. */
+const FINISHED = "(purpose = 'reply' and outcome = 'done')";
+
 const usageResponse = z.object({
   tier: z.string(),
   agentLimit: z.number(),
@@ -98,11 +101,13 @@ export function registerAccountRoutes(app: FastifyInstance): void {
           // its web searches were charged (`WEB_CHARGED`): those are a line of their own (`recentWeb`).
           `select agent_id, purpose, model, source, sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED})::text as points,
                   sum(free_micro + balance_micro - ${WEB_CHARGED})::text as charged,
-                  (count(*) filter (where purpose = 'reply'))::int as replies
+                  (count(*) filter (where ${FINISHED}))::int as replies
              from usage_records
             -- A run settled without reaching a model has no model to list (and cost nothing).
             where owner_id = $1 and created_at >= $2 and source is not null
             group by agent_id, purpose, model, source
+            -- A model that only ever failed, for nothing, is no usage of it.
+            having sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) > 0 or count(*) filter (where purpose <> 'reply' or ${FINISHED}) > 0
             order by sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) desc, model, source, agent_id, purpose`,
           [me.id, since],
         );

@@ -2339,7 +2339,7 @@ describe("the Agent's page", () => {
     expect(kv).not.toContain("群内回复方式");
     expect(document.querySelector(".main-col .kv .lab-logo").dataset.brand).toBe("generic");
     const tabs = within(inMain().getByRole("tablist", { name: "Agent 分区" })).getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿"]);
+    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿"]);
     expect(document.querySelector(".main-col input, .main-col select")).toBeNull();
   });
 

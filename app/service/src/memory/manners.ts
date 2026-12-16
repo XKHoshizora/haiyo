@@ -159,7 +159,7 @@ export async function judgeComplaints(
 ): Promise<Complaint[]> {
   const at = deps.config.memory.learn.mannerAt;
   const ask = async (state: object, questions: readonly Question[]): Promise<number | null> => {
-    const { answers } = await askAllOutcome(deps, JSON.stringify(state), questions, "manner", { closing, ceiling: OPTIONAL_PART, chargeUnsent: false, json: true });
+    const { answers } = await askAllOutcome(deps, JSON.stringify(state), questions, "manner", { closing, ceiling: OPTIONAL_PART, json: true });
     const p = (a: Answer | undefined): number | undefined => (a?.type === "noul" ? a.p : undefined);
     return answers === null ? null : least(questions, (key) => p(answers.get(key)));
   };

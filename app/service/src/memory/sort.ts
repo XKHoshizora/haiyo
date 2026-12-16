@@ -1,11 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../accounts/store.ts";
-import { countJudgement, judgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
-import { siteAndErrandJudgementsOn } from "../errands/judge.ts";
-import { friendJudgementsOn } from "../agents/friends/judge.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
+import { judgementsOn, memoryJudgementsOn, releaseMemoryJudgement, reserveMemoryJudgement, wentOut } from "../judge/day.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
 
@@ -17,7 +15,7 @@ export interface SortDeps {
   /** The owner whose memory the call is made for: their allowance (`MEMORY.judgePerOwnerDay`) is checked, and charged for live calls. */
   ownerId: string;
   judge: Judge | null;
-  config: Pick<Config, "judge" | "memory" | "siteTimezone"> & Partial<Pick<Config, "errands">>;
+  config: Pick<Config, "judge" | "memory" | "siteTimezone">;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
 }
 
@@ -105,22 +103,14 @@ export async function ownerJudgementsUsed(db: Pick<Db, "query">, ownerId: string
   return rows[0]?.calls ?? 0;
 }
 
-/** One more judgement of the owner's memory today, whatever came of it. */
-async function countOwner(db: Db, ownerId: string, day: string): Promise<void> {
-  await db.query(
-    "insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 1) on conflict (owner_id, day) do update set calls = memory_judge_usage.calls + 1",
-    [ownerId, day],
-  );
-}
-
 /** Whether memory can ask the judgement model at all: a judge, and its configuration. */
 export const judgeConfigured = (deps: Pick<SortDeps, "judge" | "config">): boolean => deps.judge !== null && deps.config.judge !== null;
 
 /**
  * Why a memory judgement has no answers (`askAllOutcome`). Refused before anything was sent: `no_judge` (no judgement model
- * configured), `owner_limit` (the owner's `judgePerOwnerDay` used up, or the caller's `ceiling` of it), `site_share` (the site's
- * judgements of the day at `MEMORY.judgeShare` of its daily limit, or the caller's `ceiling` of that), `limit_unread` (those numbers
- * could not be read), `closing` (the service is stopping; also when the stop ended a request under way), `busy` (the judgement client
+ * configured), `owner_limit` (the owner's `judgePerOwnerDay` used up, or the caller's `ceiling` of it), `site_share` (memory's own
+ * judgements of the day, every owner's, at `MEMORY.judgeShare` of the site's daily limit, or the caller's `ceiling` of that; or the site's
+ * day used up), `limit_unread` (those numbers could not be read), `closing` (the service is stopping; also when the stop ended a request under way), `busy` (the judgement client
  * had no place among its calls in flight and no channel's request went out: a moment later there may be one). Otherwise `failed` (no
  * answer in time, or any other failure of the request; also every key unset, which sends nothing either).
  */
@@ -132,66 +122,69 @@ export type Asked = { answers: Map<string, Answer>; started: true } | { answers:
 /**
  * How a caller asks (`askAllOutcome`). `closing`: the service's stop. `ceiling`: the share of the owner's `judgePerOwnerDay`, and of
  * memory's `judgeShare` of the site's day, this caller may reach (default 1, all of it; the persona aid's is lower, so that sorting
- * keeps priority). `chargeUnsent` false: a request that sent nothing (`busy`, a key unset, or the service's stop, looked at before the
- * limits are read and again after) is not counted for the site or the owner (default true: every call of the client is counted, as it
- * always was, the stop's included — the client then refuses it at once). `json`: `state` goes to the model as the object it is, not as a
- * string that holds one (what the questions of manner-questions.ts name by field, and are measured with).
+ * keeps priority). `json`: `state` goes to the model as the object it is, not as a string that holds one (what the questions of
+ * manner-questions.ts name by field, and are measured with).
  */
 export interface AskOptions {
   closing?: AbortSignal;
   ceiling?: number;
-  chargeUnsent?: boolean;
   json?: true;
 }
 
 /**
  * One judgement call with `questions` about `state`, bounded as the proactive decision is (each
- * channel its `timeoutMs`). Asked only when it can be (each refusal is a `NoAnswer`; the limits at `ceiling` of them); once `closing`
- * has fired nothing is sent, and a request under way ends with it (no answer). A live call of the client is counted for the site and the
- * owner whatever came of it (unless it sent nothing and `chargeUnsent` is false). The answers are the ones it did give: a key left out
- * is no answer.
+ * channel its `timeoutMs`). Asked only when it can be (each refusal is a `NoAnswer`; the limits at `ceiling` of them), its unit taken
+ * first for the site and the owner; once `closing` has fired nothing is sent, and a request under way ends with it (no answer). The unit
+ * stays whatever came of a request that went out, and is given back when nothing was sent (`busy`, a key unset, the service's stop).
+ * The answers are the ones it did give: a key left out is no answer.
  */
 export async function askAllOutcome(deps: SortDeps, state: string, questions: readonly Question[], purpose: JudgePurpose, opts: AskOptions = {}): Promise<Asked> {
   const { db, judge, config, log } = deps;
-  const { closing, ceiling = 1, chargeUnsent = true } = opts;
-  /** Whether the service is stopping (asked again after the reads and after the request: it may have stopped either). */
+  const { closing, ceiling = 1 } = opts;
+  /** Whether the service is stopping (asked again after the limits: it may have stopped meanwhile). */
   const stopping = (): boolean => closing?.aborted === true;
-  /** The stop, for a caller not charged for what it does not send: it ends the question before anything is read or counted. */
-  const stoppedUnsent = (): boolean => !chargeUnsent && stopping();
   if (judge === null || config.judge === null) return { answers: null, why: "no_judge", started: false };
-  if (stoppedUnsent()) return { answers: null, why: "closing", started: false };
+  if (stopping()) return { answers: null, why: "closing", started: false };
+  // Observation is held to the same limits but takes no unit: its own purpose's count below is its whole count. Asking last protects only
+  // this review: spending even one of the owner's calls could leave the next review's forget waiting for a card, and one of the site's
+  // could do the same to any owner.
+  const observe = purpose === "gate_observe";
+  const limit = config.judge.dailyLimit;
   let day: string;
   try {
     day = siteDay(new Date(), config.siteTimezone);
-    if ((await ownerJudgementsUsed(db, deps.ownerId, day)) >= ceiling * config.memory.judgePerOwnerDay) {
+    // Memory takes at most its share of the site's day, by what memory itself asked (its own rows), never by what the others leave of
+    // the total: whoever else asks is not memory. Nor anything once the site's day is used up. Its unit is taken before it asks, so two
+    // checks racing for the last one ask once (judge/day.ts `reserveMemoryJudgement`).
+    const refused = observe
+      ? (await ownerJudgementsUsed(db, deps.ownerId, day)) >= ceiling * config.memory.judgePerOwnerDay
+        ? "owner_limit"
+        : (await memoryJudgementsOn(db, day)) >= Math.floor(ceiling * config.memory.judgeShare * limit + 1e-9) || (await judgementsOn(db, day)) >= limit
+          ? "site_share"
+          : null
+      : await reserveMemoryJudgement(db, config, deps.ownerId, day, ceiling);
+    if (refused === "owner_limit") {
       log.debug({ metric: "judge_owner_limit" }, "an owner's memory checks of the day are used up: not judged");
       return { answers: null, why: "owner_limit", started: false };
     }
-    // Memory takes at most its share of the site's day, counted on memory's own calls (the site's total less errands', which errands hold
-    // to a share of their own: errands plan X5, PA2-N5); the rest is for unasked replies. Nor anything once the site's day is used up.
-    // Both read in ONE statement (one snapshot: an errand call counted between two reads would make memory's own count too low); with
-    // errands off, the site's total alone, as before errands — no errand query that could fail a note's sort (errands fix round 1, I-4).
-    // Agent friends' calls are in the site's total too (review #7) and are not memory's either: with errands off, their part is read
-    // BEFORE the total (a friends' call counted between the two reads makes memory's own count one too high, never too low).
-    const { total, errands, friends } =
-      config.errands?.enabled === true
-        ? await siteAndErrandJudgementsOn(db, day)
-        : await (async () => {
-            const friends = await friendJudgementsOn(db, day);
-            return { total: await judgementsOn(db, day), errands: 0, friends };
-          })();
-    if (total - errands - friends >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
+    if (refused === "site_share") {
       log.debug({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
       return { answers: null, why: "site_share", started: false };
     }
   } catch (err) {
-    // The limit check could not be read: not asked.
+    // The limits could not be read, or the unit taken: not asked.
     log.info({ metric: "judge_limit_check_failed", err }, "the judgement limit could not be read: not judged");
     return { answers: null, why: "limit_unread", started: false };
   }
-  if (stoppedUnsent()) return { answers: null, why: "closing", started: false };
-  // Any other caller goes on as it always did (fix 2, G1): the client refuses a stopped request at once, and it is counted below.
-  const stoppedBefore = stopping();
+  /** The unit given back: its request never went out. */
+  const giveBack = async (): Promise<void> => {
+    if (observe) return;
+    await releaseMemoryJudgement(db, deps.ownerId, day).catch((err: unknown) => log.info({ metric: "judge_count_failed", err }, "a judgement's unit could not be given back"));
+  };
+  if (stopping()) {
+    await giveBack();
+    return { answers: null, why: "closing", started: false };
+  }
   const timeout = AbortSignal.timeout(config.judge.timeoutMs * Math.max(1, config.judge.channels.length));
   const deadline = closing ? AbortSignal.any([timeout, closing]) : timeout;
   count(db, `judge_memory_call_${purpose}`);
@@ -203,16 +196,9 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
     // No answer: the callers fail closed (or open, as they decide).
     failure = err;
   }
-  // Whether a request went out: an answer, or a JudgeError that says so; any other failure (an abort, a timeout) came while one was
-  // out — unless the stop had come before the client was called.
-  const sent = answers !== null || (!stoppedBefore && (!(failure instanceof JudgeError) || failure.sent));
-  // Observation stops at the same limits, but its own purpose above is its whole count. Asking last protects only this review:
-  // spending even one of the owner's calls could leave the next review's forget waiting for a card. Spending one of the site's
-  // could do the same to any owner. Count a live call whatever came of it (unless it sent nothing and the caller asked so).
-  if (purpose !== "gate_observe" && (sent || chargeUnsent)) {
-    await countJudgement(db, day).catch((err: unknown) => log.info({ metric: "judge_count_failed", err }, "a judgement could not be counted"));
-    await countOwner(db, deps.ownerId, day).catch((err: unknown) => log.info({ metric: "judge_count_failed", err }, "a judgement could not be counted"));
-  }
+  // Whether a request went out: an answer, or a JudgeError that says so; any other failure (an abort, a timeout) came while one was out.
+  const sent = answers !== null || wentOut(failure);
+  if (!sent) await giveBack();
   if (answers !== null) return { answers, started: true };
   if (stopping()) return { answers: null, why: "closing", started: sent };
   if (!sent && failure instanceof JudgeError && failure.busy) return { answers: null, why: "busy", started: false };
@@ -220,8 +206,8 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
 }
 
 /**
- * `askAllOutcome` without the why: null when it cannot be asked (no judge, the owner's `judgePerOwnerDay` used up, the site's
- * judgements of the day at `MEMORY.judgeShare` of its daily limit) or gave no answer for any reason; else the answers it did give, by
+ * `askAllOutcome` without the why: null when it cannot be asked (no judge, the owner's `judgePerOwnerDay` used up, memory's
+ * judgements of the day at `MEMORY.judgeShare` of the site's daily limit) or gave no answer for any reason; else the answers it did give, by
  * key. `closing`, when given, ends a call under way as soon as it fires (no answer).
  */
 export async function askAll(deps: SortDeps, state: string, questions: readonly Question[], purpose: JudgePurpose, closing?: AbortSignal): Promise<Map<string, Answer> | null> {
@@ -311,7 +297,7 @@ export interface GateTurn {
 export async function worthKeeping(deps: SortDeps, turns: readonly GateTurn[] | null, note: string, closing?: AbortSignal): Promise<"keep" | "asked" | "drop" | "unjudged"> {
   if (turns === null) return "unjudged";
   const purpose = deps.config.memory.writeGate === "on" ? "gate" : "gate_observe";
-  const { answers } = await askAllOutcome(deps, JSON.stringify({ turns, note }), GATE_QUESTIONS, purpose, { ...(closing ? { closing } : {}), chargeUnsent: false });
+  const { answers } = await askAllOutcome(deps, JSON.stringify({ turns, note }), GATE_QUESTIONS, purpose, closing ? { closing } : {});
   if (answers === null || closing?.aborted) return "unjudged";
   let keep = false;
   let asked = false;

@@ -13,16 +13,16 @@ import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, agentEnable, materialGrant, messageHide, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
-import { siteModelClear, siteModelSet } from "./commands/site-models.ts";
+import { connectionKey, connectionMoveIn, connectionRetire, connectionSave, sitePublish, siteRestore } from "./commands/site.ts";
 import { siteNumberClear, siteNumberSet } from "./commands/site-numbers.ts";
-import { publishSiteModels } from "../site-models.ts";
+import { publishSite } from "../site-config.ts";
 import { republishSiteNumbers } from "../site-numbers.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, needsProof, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
-import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
+import { consumeProof, factorWithin, PAGE_PROOF_SECONDS, requireOperator, type OperatorSession } from "./sessions.ts";
 
 export { CommandRefused, REASON_CATEGORIES, needsProof };
 export type { Command, CommandContext, CommandResult, Registry };
@@ -63,8 +63,12 @@ export const COMMANDS: Registry = {
   [secretSet.name]: secretSet,
   [secretClear.name]: secretClear,
   [secretTest.name]: secretTest,
-  [siteModelSet.name]: siteModelSet,
-  [siteModelClear.name]: siteModelClear,
+  [connectionSave.name]: connectionSave,
+  [connectionKey.name]: connectionKey,
+  [connectionMoveIn.name]: connectionMoveIn,
+  [connectionRetire.name]: connectionRetire,
+  [sitePublish.name]: sitePublish,
+  [siteRestore.name]: siteRestore,
   [siteNumberSet.name]: siteNumberSet,
   [siteNumberClear.name]: siteNumberClear,
 };
@@ -189,6 +193,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       role = live.role;
       if (!can(role, command.permission)) throw new CommandRefused(403, "forbidden");
       let auditId: string | null = null;
+      let boundProof = false;
       const ctx: CommandContext = {
         operatorId: s.operatorId,
         role,
@@ -200,6 +205,9 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         mailPolicy: env.mailPolicy,
         auditId: async () => (auditId ??= await takeAuditId(t)),
         afterCommit: (fn) => void after.push(fn),
+        get boundProof() {
+          return boundProof;
+        },
         ...(env.services ? { services: env.services } : {}),
       };
       // (The fingerprint covers what the command says it may — `digest`: never a key typed into `secret.set`.)
@@ -212,8 +220,11 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       }
       // The proof made for THIS command as asked (name, input, reason, case — as the request carries them, the dialog's own), not for the
       // operation id alone: under the same id another amount, person or command finds no proof, before or after a refusal.
-      if (needsProof(command) && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, digested(command, envelope.data.input), reasonCategory, caseRef)))) {
-        throw new CommandRefused(403, "proof_required");
+      // A command of the pages of the site's models and vendors (`proofWindow`) may run on the session's last proof within 15 minutes
+      // when none was made for it; it then refuses itself what needs one made for it (`ctx.boundProof`).
+      if (needsProof(command)) {
+        boundProof = await consumeProof(t, s.sessionId, opId, proofHash(command.name, digested(command, envelope.data.input), reasonCategory, caseRef));
+        if (!boundProof && !(command.proofWindow === true && (await factorWithin(t, s.sessionId, PAGE_PROOF_SECONDS)))) throw new CommandRefused(403, "proof_required");
       }
       const out = await command.run(t, ctx, input);
       checkResult(command, out);
@@ -255,8 +266,8 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
   // (外部服务: the app's key lookup, and `secret.test`'s one cheap call per use of a name.)
   const { siteKeys, testSiteKey } = app.deps;
-  // (站点模型: the app's list rebuilt from what is committed, src/site-models.ts.)
-  const siteModels = { publish: () => publishSiteModels(db, config, app.log) };
+  // (模型与功能 and 供应商: the app's list rebuilt from what is committed, src/site-config.ts.)
+  const siteModels = { publish: () => publishSite(db, config, app.log) };
   // (每日额度: the app's numbers published from what is committed, tried again until that succeeds, src/site-numbers.ts.)
   const siteNumbers = { publish: () => republishSiteNumbers(db, config, app.log) };
   const services: CommandServices = {

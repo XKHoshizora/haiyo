@@ -166,7 +166,7 @@ export async function runCatchUp(deps: PipelineDeps, job: CatchUpJob, ctx: Catch
       // The owner's memory allowance, and the judgement's day: when either is used up, it stops here.
       const day = siteDay(new Date(deps.now()), config.siteTimezone);
       if ((await noCallCanStart(db, config, agent.ownerId, new Date(deps.now()))) || !(await mayListen(db, day, config, deps.log))) return stop();
-      const answers = await askJudgement({ db, judge: deps.judge, config, log: deps.log }, request, job.conversationId, day);
+      const answers = await askJudgement({ db, judge: deps.judge, config, log: deps.log }, request, job.conversationId, day, "listen");
       if (answers === null) return stop();
       const written = await step(end, flagged(request.flaggable, answers, config.memory, job.conversationId));
       if (written === null) return;

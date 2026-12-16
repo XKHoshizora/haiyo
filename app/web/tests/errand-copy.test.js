@@ -68,6 +68,9 @@ describe("errandCopy", () => {
     for (const code of codes) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(lines[code])]);
     for (const code of notYet) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(ahead[code])]);
     expect(copy.lineText("unreachable", NAMES)).toBe("联系不上 小米，这次已结束。");
+    // What X may use of A's points is used up — the allowance and the balance, or the balance alone for a model that is paid for: never
+    // "today's points" while some of A's free amount is left.
+    expect(copy.lineText("points_self", NAMES)).toBe("小林 能用的点数用完了，这次先停在这里。");
     expect(copy.lineText("declined_by_person", NAMES)).toBe("小米 没有回答。");
     expect(copy.lineText("no_reply", NAMES)).toBe("小米 还没回复，这次已结束。");
     expect(copy.lineText("surprise", NAMES)).toBe("托办有了新进展");

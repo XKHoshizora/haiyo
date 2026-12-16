@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import OFFICIAL from "../src/data/official-endpoints.json";
+import OFFICIAL from "../../shared/official-endpoints.json";
 import { derivedAddress, rootAddress, suggestedAddresses } from "../src/pages/Providers.jsx";
 
 // The vendor's own address per interface (each one stated on the vendor's documentation page): what the form offers

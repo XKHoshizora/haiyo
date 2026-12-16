@@ -6,7 +6,7 @@ import { useApp } from "./helpers/harness.ts";
 import { undoAfter } from "./helpers/migrations.ts";
 
 const { app, db } = useApp({ agentWorker: false });
-const migration = "152_run_reasoning_left_out";
+const migration = "159_run_reasoning_left_out";
 
 it("a run says whether its reply was made without its level, the table of learned refusals goes; Down forgets the one and puts back the other, empty", async () => {
   const url = testDatabaseUrl();

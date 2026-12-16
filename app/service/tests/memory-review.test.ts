@@ -2468,13 +2468,11 @@ describe("whether the owner asked to forget: the judgement decides, whatever the
     expect(judge.calls).toEqual([]);
     // Memory's share of the site's judgements of the day is reached: nothing is asked.
     const c = await heldWorld("ask3c");
-    const was = (await db.query<{ calls: number }>("select calls from judge_usage where day = $1::date", [today()])).rows[0]?.calls;
-    await db.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = $2", [today(), app.deps.config.memory.judgeShare * JUDGE.dailyLimit]);
+    await db.query("update memory_judge_usage set calls = $3 where owner_id = $1 and day = $2::date", [b.owner.id, today(), app.deps.config.memory.judgeShare * JUDGE.dailyLimit]);
     try {
       await sayAndReview(c, "把喝茶那条删掉", ops({ op: "remove", ref: "n1" }));
     } finally {
-      if (was === undefined) await db.query("delete from judge_usage where day = $1::date", [today()]);
-      else await db.query("update judge_usage set calls = $2 where day = $1::date", [today(), was]);
+      await db.query("delete from memory_judge_usage where owner_id = $1", [b.owner.id]);
     }
     expect(await texts(c)).toEqual([["喜欢喝茶", false], ["住在上海", false]]);
     expect(await lastChip(c)).toMatchObject({ pending: true, lines: ["要忘掉：喜欢喝茶"] });

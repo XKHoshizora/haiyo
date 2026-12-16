@@ -334,6 +334,13 @@ export interface AgentReply extends LookupFields {
    * Never on an acknowledgement.
    */
   files?: { list: readonly AttachmentRef[]; perMessage: number };
+  /**
+   * A timer's reply (agents/timers): stored as `timed` — the timer and the moment that came (and `stop`: its answers went unread, so it
+   * stopped) — and sent to every reader: the answer came by itself at its time. Never on an acknowledgement.
+   */
+  timed?: { id: string; at: string; stop?: true };
+  /** The timers the reply's `timer` calls set or changed: stored as `timers`, sent to every reader — the line goes under it. */
+  timers?: string[];
 }
 
 /**
@@ -711,6 +718,9 @@ export async function postAsAgent(
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (!ack && reply.remembered === true) body.remembered = true;
   if (reply.material === true) body.material = true;
+  // (Timers: the mark of a reply that came by itself at its time, and the timers a reply set or changed. Never on an acknowledgement.)
+  if (!ack && reply.timed !== undefined) body.timed = reply.timed;
+  if (!ack && reply.timers !== undefined && reply.timers.length > 0) body.timers = reply.timers;
   // A discarded draft tells us nothing about the answer. Even in the answer the record wins:
   // a picture that really got attached needs no correction, nor does a file that really went out.
   if (!ack && reply.claimed) {
@@ -742,8 +752,9 @@ export async function postAsAgent(
         agentId,
       ])
     ).rowCount !== 0;
-  // (A reply made from an origin answers no call: it quotes nothing — agents/origin.ts; T2 fix 2, R1.)
-  if (overtaken && !run.rows[0].origin) body.replyToSeq = Number(run.rows[0].covers);
+  // (A reply made from an origin answers no call: it quotes nothing — agents/origin.ts; T2 fix 2, R1. Nor does a timer's: what it covers
+  // is merely the room's latest message when its moment came, anyone's.)
+  if (overtaken && !run.rows[0].origin && reply.timed === undefined) body.replyToSeq = Number(run.rows[0].covers);
   // ... but never quoting a message of someone refused now.
   // ... nor a call of its refused now, whoever wrote it (a relay whose Agent's owner has a block since: T2 fix 1, F13).
   if (body.replyToSeq !== undefined && calls?.refusedSeqs.has(body.replyToSeq)) delete body.replyToSeq;

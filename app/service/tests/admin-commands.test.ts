@@ -60,9 +60,13 @@ describe("the registry: one entry per named command", () => {
     "secret.set": { slot: "chat_models:SITE_MODEL_KEY", value: "not-a-real-key" },
     "secret.clear": { slot: "judge:judge.example.test" },
     "secret.test": { slot: "image" },
-    // (站点模型: a site model's name, tier, prices and shelf, tests/admin-site-models.test.ts.)
-    "siteModel.set": { id: "vendor/model", expected: null, fields: { inputMicroPerToken: 2 } },
-    "siteModel.clear": { id: "vendor/model", expected: { shelf: "off" } },
+    // (供应商 and 模型与功能: tests/admin-site.test.ts.)
+    "connection.save": { trialId: randomUUID(), expected: null, models: [{ model: "m-1", tier: "free", audience: "all" }] },
+    "connection.key": { connection: randomUUID(), trialId: randomUUID(), expected: 1 },
+    "connection.moveIn": { route: "0123456789abcdef", expected: "1" },
+    "connection.retire": { connection: randomUUID(), expected: null },
+    "site.publish": { expected: null, models: [{ id: "vendor/model", audience: "no_new" }] },
+    "site.restore": { expected: "2", version: "0" },
     // (每日额度: the free points a day, others' daily part, memory's daily amount, the search and picture prices, tests/admin-site-numbers.test.ts.)
     "siteNumber.set": { name: "freeDaily", expected: null, day: "2026-12-16", value: 300_000_000 },
     "siteNumber.clear": { name: "searchPrice", expected: { value: 7_000_000 }, day: "2026-12-16", action: "restore" },
@@ -81,13 +85,13 @@ describe("the registry: one entry per named command", () => {
     }
     expect(COMMANDS["invite.create"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
     expect(COMMANDS["invite.revoke"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
+    // The site's vendors and models: the owner's, password and code once per 15 minutes on those pages (`proofWindow`).
+    for (const name of ["connection.save", "connection.key", "connection.moveIn", "connection.retire"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.secrets", danger: "site-key", proofWindow: true });
+    for (const name of ["site.publish", "site.restore"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.models", danger: "money", proofWindow: true });
     // Money (§2d): one permission per consequence, each needing a factor proof.
     expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
     expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });
     expect(COMMANDS["account.reverse"]).toMatchObject({ permission: "points.reverse", danger: "money" });
-    // What people pay (站点模型): the owner's, with a fresh proof.
-    expect(COMMANDS["siteModel.set"]).toMatchObject({ permission: "site.models", danger: "money" });
-    expect(COMMANDS["siteModel.clear"]).toMatchObject({ permission: "site.models", danger: "money" });
     // What people get each day and what a search and a picture cost (每日额度): the owner's, with a fresh proof.
     expect(COMMANDS["siteNumber.set"]).toMatchObject({ permission: "site.numbers", danger: "money" });
     expect(COMMANDS["siteNumber.clear"]).toMatchObject({ permission: "site.numbers", danger: "money" });
@@ -141,6 +145,8 @@ describe("the registry: one entry per named command", () => {
           await refused(role, "forbidden");
         }
         await db.query("update operators set role = 'owner' where id = $1", [owner.operatorId]);
+        // (The pages of the site's models take the session's last proof within 15 minutes — the enrolment's, here: past it, they ask.)
+        if (command.proofWindow) await db.query("update operator_sessions set factor_at = now() - interval '16 minutes' where operator_id = $1", [owner.operatorId]);
         if (needsProof(command)) {
           await refused("owner", "proof_required");
           expect((await owner.prove({ command: name, ...body })).status).toBe(200);

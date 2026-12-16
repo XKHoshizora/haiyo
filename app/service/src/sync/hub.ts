@@ -85,6 +85,8 @@ export type PushEvent =
   | { type: "read"; conversationId: string; principalId: string; seq: number }
   // A whisper of yours, made or changed (answered, expired): to its owner only.
   | { type: "whisper"; whisper: WireWhisper }
+  // The timers of a conversation changed (set, moved on, stopped): to whoever sees them there now — refetch them (agents/timers/announce.ts).
+  | { type: "timers"; conversationId: string }
   // A message an operator removed (`message.hide`): to every current member connected now; the client drops its words and quotes of it.
   | { type: "removed"; conversationId: string; seq: number }
   | { type: "pong" };
@@ -229,6 +231,11 @@ export class Hub {
     for (const off of this.unsubscribe.splice(0)) off();
     // A push waited on that will never run now (`pushNoticeAgain`) is told so at once: not complete.
     for (const queue of this.queues.values()) for (const task of queue.tasks.splice(0)) if (task.kind === "charged") task.done?.(false);
+  }
+
+  /** Tells each of `principalIds` that the timers of `conversationId` changed: refetch them (agents/timers/announce.ts says to whom). */
+  pushTimers(principalIds: readonly string[], conversationId: string): void {
+    for (const id of new Set(principalIds)) this.push(id, { type: "timers", conversationId });
   }
 
   /** Tells `principalId`'s sockets that Agent `agentId` changed (config, pause, delete, avatar): refetch it. */

@@ -37,6 +37,7 @@ export const catalogEntry = z.strictObject({
   imageOut: z.literal(true).optional(),
   videoOut: z.literal(true).optional(),
   audioOut: z.literal(true).optional(),
+  cost: z.strictObject({ input: z.number().min(0), output: z.number().min(0) }).optional(),
 });
 export type CatalogEntry = z.infer<typeof catalogEntry>;
 

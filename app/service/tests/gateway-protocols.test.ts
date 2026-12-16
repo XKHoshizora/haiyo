@@ -824,11 +824,12 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
       const heard = (r: StubRequest) => r.raw.includes('"input_audio"');
       const g = fresh();
       let n = 0;
-      // Two vague refusals (the replay lowered, then the value left out), then a refusal of the recording: no fourth request.
+      // A vague refusal (the replay lowered), one that names the level (left out), then a refusal of the recording: no fourth request.
       stub.answer((req, res) => {
         n += 1;
         res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify(n < 3 ? VAGUE : { error: { message: "Invalid audio data", type: "invalid_request_error" } }));
+        const named = { error: { message: "This model does not support reasoning.effort", type: "invalid_request_error" } };
+        res.end(JSON.stringify(n === 1 ? VAGUE : n === 2 ? named : { error: { message: "Invalid audio data", type: "invalid_request_error" } }));
       });
       await expect(collect(g.stream(off("budget-1", { tools, messages: withClip })))).rejects.toMatchObject({ code: "provider_unavailable" });
       // The recording went once: every request after the first carries its name alone.

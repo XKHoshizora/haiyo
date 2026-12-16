@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { reconcile } from "../src/admin/audit.ts";
 import { lockAgent } from "../src/agents/store.ts";
-import { holdSearch } from "../src/agents/tools/web/hold.ts";
+import { holdSearch, recordSearch } from "../src/agents/tools/web/hold.ts";
 import { admitRun, memoryLeft } from "../src/metering/admit.ts";
 import { settle } from "../src/metering/settle.ts";
 import { othersLimitOf, othersReplyCeilingMicro } from "../src/metering/others.ts";
@@ -289,7 +289,10 @@ describe("每日额度: a price", () => {
       const run = await admitted(person, agent);
       // Its model has spent 8 points so far (what its hold says, no usage reported).
       await db.query("update agent_runs set hold_micro = $2 where id = $1", [run, (8n * M).toString()]);
-      expect([handle, (await searchOn(person, agent, run)).priceMicro]).toEqual([handle, points * M]);
+      const first = await searchOn(person, agent, run);
+      expect([handle, first.priceMicro]).toEqual([handle, points * M]);
+      // (A search is one of its reply's once the engine has answered it — money lane, hold.ts `recordSearch`.)
+      await recordSearch(db, first, { answered: true }, 1_000_000_000n);
       await expect(searchOn(person, agent, run)).rejects.toMatchObject({ by: "reply_cap" });
     }
   });
