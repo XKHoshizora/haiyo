@@ -257,6 +257,9 @@ describe("「今天谁找过我？」 (design §2.6; review 2026-12-07 #19): the
   /** A group of the owner's where `caller` called the Agent: one waiting call with `text`. */
   async function left(run: RunTicket, owner: Actor, caller: Actor, title: string, text: string): Promise<void> {
     const g = await group(app, owner, title, [caller, await person()]);
+    // The Agent is in the group, as a waiting call's Agent must be: the owner's list and envelope read only calls of an Agent still in
+    // the conversation (the privacy lane's sweep, agents/external/waiting.ts).
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: run.agentId })).status).toBe(201);
     const { rows } = await db.query<{ seq: string }>(
       `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
        insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, 'text', $3::jsonb from c returning seq::text as seq`,
