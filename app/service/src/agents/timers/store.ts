@@ -4,7 +4,7 @@ import { momentAfter, ruleOf, ruleWords, type Rule } from "./when.ts";
 import { timedOf, type Timed } from "./words.ts";
 
 /**
- * Timers' rows (migration 152; design 2026-12-16, step 2 as built). Every write here is one statement on the timer's own row, after
+ * Timers' rows (migration 154; design 2026-12-16, step 2 as built). Every write here is one statement on the timer's own row, after
  * whatever its caller locked: a tool call and a route lock nothing else first, the worker the conversation's row and the Agent's
  * (fire.ts) — so nothing here waits on them in the other order.
  */

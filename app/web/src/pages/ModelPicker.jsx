@@ -56,7 +56,7 @@ export function sendableLevels(protocol, listed, offRefused = false) {
 export const unlistedLevels = (protocol, reported) =>
   protocol === "openai_chat" && !reported?.includes("max") ? ALL_LEVELS.filter((l) => l !== "max") : ALL_LEVELS;
 
-export const PRIVACY_TEXT = "你和这个 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给所选模型的服务商。";
+export const PRIVACY_TEXT = "你和这个 Agent 的对话内容，包括发给 Agent 的图片、录音和文件，会发送给所选模型的服务商。";
 
 /** A model choice as a `<select>` value: the same choice always gives the same key ("" for none). */
 export const modelKey = (model) =>

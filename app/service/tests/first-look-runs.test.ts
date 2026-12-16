@@ -3,6 +3,7 @@ import { siteDay } from "../src/accounts/store.ts";
 import * as looks from "../src/agents/set-look.ts";
 import { LOOK_CLOSED_LINE } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
+import { publishSiteNumbers } from "../src/site-numbers.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import type { ModelGateway } from "../src/models/gateway.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -24,8 +25,18 @@ const models = JSON.parse(SITE_ENV.SITE_MODELS).map((m: { id: string }) => ({ ..
 // after it would otherwise answer the next test's greeting, even on the site without a judge. Check what was left over
 // in the test that queued it and give the next one a fresh gateway (including its record of unanswered tool calls).
 let gateway = scriptedGateway();
+/** Done once, as the next model call starts (after its reply was admitted): what may change meanwhile. */
+let beforeCall: (() => Promise<void>) | undefined;
 const replies: ModelGateway = {
-  stream: (call, opening) => gateway.stream(call, opening),
+  stream: (call, opening) => {
+    const before = beforeCall;
+    beforeCall = undefined;
+    if (!before) return gateway.stream(call, opening);
+    return (async function* () {
+      await before();
+      yield* gateway.stream(call, opening);
+    })();
+  },
   listModels: (p) => gateway.listModels(p),
 };
 let draws = 0;
@@ -70,6 +81,7 @@ afterEach(() => {
   refuse = false;
   vendorDown = false;
   beforeReturn = undefined;
+  beforeCall = undefined;
   judged();
   judge.calls.length = 0;
   expect(pending).toBe(0);
@@ -239,6 +251,25 @@ describe("a look at creation", () => {
     expect(await app.lookWriter.runOnce()).toBe(true);
     expect((await read(a)).look?.source).toBe("writer");
     expect(draws).toBe(1);
+  });
+
+  it("a picture's price changed in the back office after the greeting was admitted: the portrait is drawn and charged at the price it was admitted at", async () => {
+    const a = await created();
+    picture();
+    // 每日额度: 30 a picture from now on — after this reply was admitted at 25.
+    beforeCall = async () => {
+      await db.query("insert into site_settings (name, value, audit_id) values ('site_numbers', $1::jsonb, 1)", [JSON.stringify({ picturePrice: { value: 30_000_000 } })]);
+      await publishSiteNumbers(db, app.deps.config);
+    };
+    try {
+      await run();
+      expect(draws).toBe(1);
+      expect(await charged()).toBe(1);
+      expect((await read(a)).firstLook).toBe("done");
+    } finally {
+      await db.query("delete from site_settings where name = 'site_numbers'");
+      await publishSiteNumbers(db, app.deps.config);
+    }
   });
 
   it("an ordinary greeting, a stale quote and a model without tools create normally and never spend picture points", async () => {

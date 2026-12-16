@@ -6,7 +6,8 @@ import { perPrincipalLimit } from "../limits.ts";
 import { recentPictures } from "../images/records.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { requirePrincipal } from "../session.ts";
-import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDayStart } from "./store.ts";
+import { siteNumber } from "../site-numbers.ts";
+import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDay, siteDayStart } from "./store.ts";
 
 /** How many site-days `recent` covers, today included. */
 const RECENT_DAYS = 7;
@@ -126,6 +127,9 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       // An account with no row yet is a free-tier account with nothing in it; reading never creates one.
       const tier = account.rows[0]?.tier ?? "free";
       const balanceMicro = BigInt(account.rows[0]?.balance_micro ?? "0");
+      // Today's two allowances as the back office may have changed them (每日额度: a change reaches them at the next reset).
+      const today = siteDay(now, config.siteTimezone);
+      const allowance = siteNumber(config, "freeDaily", today);
       return {
         tier,
         // Creation's own rule (a tier the configuration no longer names gets the free limit).
@@ -133,18 +137,18 @@ export function registerAccountRoutes(app: FastifyInstance): void {
         agentCount,
         balance: formatPoints(balanceMicro),
         free: {
-          allowance: formatPoints(config.freeDailyMicro),
+          allowance: formatPoints(allowance),
           used: formatPoints(used),
           resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
         },
         memory: {
-          allowance: formatPoints(BigInt(config.memory.freeDailyPoints) * 1_000_000n),
+          allowance: formatPoints(siteNumber(config, "memoryDaily", today)),
           used: formatPoints(memoryUsed),
           resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
         },
         // Admission's own class rule (src/metering/admit.ts `classSql`): a reply is refused only when nothing is left of
         // either pot; what running calls hold makes it wait, not fail. Read without the lock.
-        canStartFreeReply: (await classOfCall(db, { freeTier: true, freeLeft: config.freeDailyMicro - used, balance: balanceMicro })) !== null,
+        canStartFreeReply: (await classOfCall(db, { freeTier: true, freeLeft: allowance - used, balance: balanceMicro })) !== null,
         recent: recent.rows.map((r) => ({
           agentId: r.agent_id,
           purpose: r.purpose,

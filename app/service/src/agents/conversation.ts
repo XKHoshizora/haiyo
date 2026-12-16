@@ -8,7 +8,7 @@ import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
 import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
-import { guardHit, guardState } from "../errands/guard.ts";
+import { guardHit, guardItemsOf, guardState, shownFields, type GuardItem } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
@@ -815,7 +815,13 @@ export async function postAsAgent(
   }
   // What its text cites, beside it, as `found` is kept: in a group only that group's messages (each reader is sent only
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
-  Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
+  // The web pages among it, shown to someone else, meet the speaking side's guard first (errands/guard.ts `shownFields`: a page that
+  // hits is left out; only the Agent's own words end anything) — an errand step's against what its errand holds back (read under the
+  // post's locks, `errandRefusal`), any other line's against the speaker's own items (its owner's and its own vault notes, its hearsay),
+  // read here, under the post's locks. Read only for a reply with pages, never in the Agent's own conversation (its owner its one reader).
+  const cited = citedFields(text, placed.cites, refs, read.mentions ?? []);
+  const hidden = own || cited.webSources === undefined ? null : (claim?.shown ?? (await guardItemsOf(t, { ownerId: agent.ownerId, agentId })));
+  Object.assign(body, hidden === null ? cited : shownFields(cited, hidden));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
   // Spending the invitation and posting its words are one commit. A reply that was told to ask and did not is the end of it,
   // unless it was busy drawing what its owner asked for: then the next reply may ask instead.
@@ -1013,7 +1019,7 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
  * The claim an errand's turn makes with its message (errands/store.ts `claimTurn`); `budget` (R4, carried K4): the post's next turn could
  * not be paid — read by `postTurn` after the message, never written by the claim.
  */
-type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share"; person?: true };
+type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share"; person?: true; shown?: readonly GuardItem[] };
 
 /**
  * An errand run's last look before its post (plan B2b; T14, T16), under the conversation's row, both Agents' and now the errand's: only
@@ -1043,6 +1049,8 @@ async function errandRefusal(
   routed?: RoutedPost,
 ): Promise<ErrandClaim | ErrandRefused> {
   const lifted = (built ?? BUILT).steps;
+  // (A step's guard items as its errand holds them back, read under the post's locks below: what its pages are held to, `postAsAgent`.)
+  let shown: readonly GuardItem[] | undefined;
   // Milestone 2, R2 (D6): a lifted step — the contacts before the errand (basis.ts `lockContacts`), then the errand, then the asking side's
   // memory (`lockMemoryOf`), every lock before the clock below.
   if (step !== undefined) await lockContacts(t, step.parties);
@@ -1141,6 +1149,7 @@ async function errandRefusal(
       await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
       return { refused: "errand_ended" };
     }
+    shown = held.items;
     if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
       await mark("errand_ended");
       // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
@@ -1203,6 +1212,8 @@ async function errandRefusal(
     ...(nextUnpaid !== "ok" ? { budget: nextUnpaid } : {}),
     // (P4, N3: a person thread's post is tagged with the errand, `tagMessage`.)
     ...(isPerson(e) ? { person: true as const } : {}),
+    // (A step: what its errand holds back, read above under the post's locks — what the pages it shows are held to, `postAsAgent`.)
+    ...(shown !== undefined ? { shown } : {}),
   };
 }
 

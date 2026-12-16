@@ -141,7 +141,7 @@ export async function askerAdmissible(
   const report = o.kind === "report";
   // Milestone 2 (S5, §5; O1: no count caps as product rules): a thread runs to its far fuse (20 answers a side), so no count of answers
   // refuses anything (`askerTurnsPerDay` was removed by I3's flip) — B's answer threshold is the share alone.
-  const n = await othersLimitOf(t, config, errand.targetOwnerId);
+  const n = await othersLimitOf(t, config, errand.targetOwnerId, now);
   // ⌊N × askerShare⌋ points, in micro-points.
   const shareMicro = ((n * ppm(E.askerShare)) / (PPM * MICRO_PER_POINT)) * MICRO_PER_POINT;
   const over = report ? used.micro >= shareMicro : used.micro * PPM >= ppm(E.askerTurnShare) * shareMicro;

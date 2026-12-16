@@ -4,6 +4,7 @@ import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
+import { unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
@@ -232,7 +233,7 @@ interface ViaRow {
   via_reasoning: ReasoningLevel | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
   via_points: string | null;
-  /** Whether the run was a proactive one (nobody called its Agent) as stored on the run row: a run a mention took over is not. */
+  /** Whether the run spoke unasked (agents/origin.ts `unaskedSql`: by its cause, as 最近做了什么 counts it; never by its lane alone). */
   via_proactive: boolean | null;
   /** The web searches its points include (usage record `web_searches`, migration 064). */
   via_web: number | null;
@@ -428,6 +429,8 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
+  // Removed by an operator (`message.hide`): nothing of what it said is left to show — no quote, no file, no lookup.
+  if ((msg.body as { removed?: unknown }).removed === true) return { ...wire, text: "", removed: true };
   const { album, one } = filesOf(msg);
   if (album) {
     // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
@@ -440,7 +443,8 @@ function toWire(
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
-    const q = visibleQuote;
+    // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
+    const q = visibleQuote && (visibleQuote.body as { removed?: unknown }).removed !== true ? visibleQuote : null;
     if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
       const quote: Extract<NonNullable<WireMessage["replyTo"]>, { visible: true }> = {
         seq: replyToSeq,
@@ -513,8 +517,9 @@ function toWire(
     if (looked.cites.length > 0) wire.cites = looked.cites;
     // The web pages its run was handed (agents/tools/web) and where its text cites them: public pages, to every reader.
     // That it was handed any is said apart (`plainLinks`: its links show as plain text), from the stored list as it is,
-    // whatever of it the checks below keep.
-    if (handedWebPages(msg.body.webSources)) wire.plainLinks = true;
+    // whatever of it the checks below keep — or, when every page it was handed was left out for someone else's eyes, from
+    // the mark stored in their place (errands/guard.ts `shownFields`).
+    if (handedWebPages(msg.body.webSources) || msg.body.plainLinks === true) wire.plainLinks = true;
     const sources = webSourcesOf(msg.body.webSources);
     if (sources.length > 0) {
       wire.webSources = sources;
@@ -578,7 +583,7 @@ export async function toWireForReaders(
        left join lateral (
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
-         select run.source, run.model, run.reasoning, run.lane = 'proactive' as proactive,
+         select run.source, run.model, run.reasoning, ${unaskedSql("run")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
                 case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}

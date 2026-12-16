@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { redactQuery, redactUrl } from "../src/app.ts";
+import { detailsLine, errorLine } from "../src/log-errors.ts";
 import { api, befriend, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -163,6 +164,47 @@ describe("request logging", () => {
     expect(params.has("handle")).toBe(false);
     // Only the attachments route has a :name, and it is the one the log redacts.
     expect(app.routeList.filter((r) => r.url.includes(":name")).map((r) => r.url)).toEqual(["/api/attachments/:id/:name", "/api/attachments/:id/:name"]);
+  });
+
+  it("a database error is logged by its type, message, stack and code: never the row it refused nor a value its message quotes", async () => {
+    const ROW = "ROW-SECRET-一条消息的原文";
+    const INPUT = "INPUT-SECRET-not-an-id";
+    const refused = async (sql: string[], params: unknown[][]) => {
+      try {
+        await db.tx(async (t) => {
+          for (const [i, s] of sql.entries()) await t.query(s, params[i]);
+        });
+      } catch (err) {
+        return err;
+      }
+      throw new Error("the statement was expected to fail");
+    };
+    const duplicate = await refused(
+      ["create temp table log_probe (k text primary key, v text not null)", "insert into log_probe values ($1, 'a')", "insert into log_probe values ($1, 'b')"],
+      [[], [ROW], [ROW]],
+    );
+    const malformed = await refused(["select $1::uuid"], [[INPUT]]);
+    const wrapped = new Error("the write failed", { cause: duplicate });
+    lines.length = 0;
+    app.log.error({ err: duplicate }, "probe: a duplicate");
+    app.log.error({ err: malformed }, "probe: a malformed id");
+    app.log.error({ err: wrapped }, "probe: a wrapped one");
+    const log = lines.join("");
+    expect(log.includes(ROW)).toBe(false);
+    expect(log.includes(INPUT)).toBe(false);
+    const errs = lines.map((l) => (JSON.parse(l) as { err: Record<string, unknown> }).err);
+    for (const err of errs) expect(Object.keys(err).sort()).toEqual(["code", "message", "stack", "type"].filter((k) => k in err).sort());
+    expect(errs[0]).toMatchObject({ type: "DatabaseError", code: "23505" });
+    expect(String(errs[0]!.message)).toContain("log_probe_pkey");
+    expect(errs[1]).toMatchObject({ type: "DatabaseError", code: "22P02", message: 'invalid input syntax for type uuid: "[value]"' });
+    expect(String(errs[1]!.stack)).toContain('"[value]"');
+    expect(errs[2]).toMatchObject({ type: "Error" });
+    expect(String(errs[2]!.message)).toContain("log_probe_pkey");
+    expect(String(errs[2]!.stack)).toContain("caused by:");
+    // And where no logger writes (a console line of the CLI, a sweep's fallback): the same rule.
+    for (const line of [errorLine(duplicate), errorLine(malformed), detailsLine({ err: duplicate, attachmentId: "a1" }), detailsLine({ err: malformed })]) {
+      expect([line.includes(ROW), line.includes(INPUT), line.includes("DatabaseError")]).toEqual([false, false, true]);
+    }
   });
 
   it("redactQuery keeps the path and drops everything after the first ?", () => {

@@ -476,6 +476,8 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
 
   const options = choiceList(sources, agent?.model ?? null, agent?.reasoning ?? "none");
   const choice = sources.status === "ready" ? options.find((o) => o.key === f.model) ?? null : null;
+  // The model the Agent has (saved): its look's 画一张 draws with it, whatever the form now holds unsaved.
+  const savedChoice = agent && sources.status === "ready" ? options.find((o) => o.key === modelKey(agent.model ?? null)) ?? null : null;
   const levels = choice?.levels ?? ["none"];
   // The level shown is the one it runs at (`effectiveLevel`); the saved one (`f.reasoning`) is kept until I pick another.
   const reasoning = effectiveLevel(levels, f.reasoning);
@@ -922,7 +924,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
               ) : (
                 <div className="field">
                   <span className="field-label">形象</span>
-                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} />
+                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} canDraw={savedChoice?.canDraw !== false} />
                   {/* (The picture taken away elsewhere while its description was typed: the box went with it, so its line is said here.) */}
                   {look.gone && (
                     <p className="field-msg" role="status">

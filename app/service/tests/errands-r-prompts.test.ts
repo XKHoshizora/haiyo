@@ -157,6 +157,6 @@ describe("the Agent errand's prompts keep their pinned hashes (errands-p4-person
       extension: sha(extensionSystemText(a, o, { to, opening: "开场", instructions: [], notes: [], thread: th, instruction: "周日也行" }, now, TZ).text),
       report: sha(reportSystemText(a, o, { kind: "final", to, opening: "开场", instructions: [], notes: [], thread: th }, now, TZ).text),
     };
-    expect(got).toEqual({ opening: "ed29d243372242d3", openingTools: "8045f92f86a6cc70", step: "0894111bc351a8d0", extension: "ca8413956c438417", report: "2a44d44ff8003cf3" });
+    expect(got).toEqual({ opening: "ed29d243372242d3", openingTools: "8045f92f86a6cc70", step: "d94bd5fd47efa159", extension: "20c3efb08cc800e7", report: "e8924f67b78eee5c" });
   });
 });

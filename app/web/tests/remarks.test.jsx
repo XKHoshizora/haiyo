@@ -175,6 +175,33 @@ describe("the card", () => {
   });
 });
 
+describe("an Agent's card in a sheet of its own", () => {
+  it("someone else's Agent the page holds nothing of, opened from a friend's card: what I save there is the sheet's title at once, as on the card", async () => {
+    const AGF = "00000000-0000-4000-8000-0000000000b3";
+    const helper = { id: AGF, handle: "ann.helper", displayName: "安安", avatarVersion: 0, kind: "agent", ownerId: ANN, ownerName: "小安", intro: "", field: "" };
+    const searchPrincipals = vi.fn(async () => ({ circle: [], exact: { person: { id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 }, agents: [helper] } }));
+    const setRemark = remarkRoute();
+    await openApp({
+      sync: () => ({ ...syncOf([], [], PRINCIPALS), social: { enabled: true } }),
+      social: { ...emptySocial(), friends: [PEOPLE[ANN]] },
+      api: { searchPrincipals, setRemark },
+      handlers: { agentContacts: () => ({ mine: [], waiting: [] }) },
+    });
+    await goContacts();
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    await click(within(inMain().getByRole("list", { name: "小安的 Agent" })).getByRole("button", { name: /安安/ }));
+    const sheet = () => within([...document.querySelectorAll('[role="dialog"]')].at(-1));
+    expect(sheet().getByRole("heading").textContent).toBe("安安");
+    await click(sheet().getByRole("button", { name: /^备注名/ }));
+    fireEvent.change(sheet().getByLabelText("备注名"), { target: { value: "小安的助手" } });
+    await click(sheet().getByRole("button", { name: "保存" }));
+    expect(setRemark).toHaveBeenCalledWith(AGF, "小安的助手");
+    expect(sheet().getByRole("heading").textContent).toBe("小安的助手");
+    expect(sheet().getByText("小安的助手", { selector: "strong" })).toBeTruthy();
+    expect(sheet().getByText("昵称：安安")).toBeTruthy();
+  });
+});
+
 describe("wherever a name is drawn", () => {
   const groupSync = (remark) => () =>
     syncOf(

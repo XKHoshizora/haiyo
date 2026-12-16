@@ -43,6 +43,7 @@ import { ME } from "../data/identities.js";
 import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
+import { groupMembers } from "../state/nameOrder.js";
 
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
 function AgentPicker({ conv, onClose }) {
@@ -74,7 +75,7 @@ function AgentPicker({ conv, onClose }) {
         <Btn variant="primary" onClick={submit} disabled={!chosen.length || busy !== null}>拉进群</Btn>
       </>
     }>
-      <p className="muted">群里的 Agent 被问到才会说话。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。</p>
+      <p className="muted">群里的 Agent 被 @ 时会说话；主人开了“主动参与群聊”的，觉得该自己说时也会开口。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。</p>
       <fieldset className="checks">
         <legend>选择 Agent（已选 {chosen.length} 位）</legend>
         {[...options.values()].map((a) => {
@@ -124,7 +125,8 @@ export function AgentGroupBar({ conv }) {
       {manage && !watching && conv.members.length < 500 && friendsToAdd(state, conv).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
       {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
       <ul className="member-rows">
-        {conv.members.map((id) => {
+        {/* (In the one order of a group's members, as 群资料 and 会话资料 list them: state/nameOrder.js `groupMembers`.) */}
+        {groupMembers(state, conv).map((id) => {
           const ownerId = agents.get(id);
           const mine = ownerId === state.account.id;
           const name = nameOf(state, id);

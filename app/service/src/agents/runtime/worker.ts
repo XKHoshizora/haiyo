@@ -4,7 +4,7 @@ import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
-import { InputTooLong, mayThink, ModelError, RecordingRefused, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
+import { InputTooLong, mayThink, ModelError, RecordingRefused, type ModelCall, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
@@ -144,7 +144,7 @@ type Interruption = "stop" | "timeout" | "shutdown";
 
 /** How a model round finished: its usage, whether it was cut at its limit, the tools it called and its assistant turn. */
 interface Finished {
-  usage: Usage | null;
+  usage: ModelUsage | null;
   truncated: boolean;
   toolCalls: ToolCall[];
   assistant: unknown;
@@ -204,12 +204,18 @@ class Meter {
   usage(): Usage | null {
     let inputTokens = 0;
     let outputTokens = 0;
+    // What the rounds read from a prompt cache and wrote to one, over those that said: absent when none did.
+    let read: number | undefined;
+    let written: number | undefined;
     for (const { usage } of this.rounds) {
       if (usage === null) return null;
       inputTokens += usage.inputTokens;
       outputTokens += usage.outputTokens;
+      if (usage.cachedInputTokens !== undefined) read = (read ?? 0) + usage.cachedInputTokens;
+      if (usage.cacheWriteTokens !== undefined) written = (written ?? 0) + usage.cacheWriteTokens;
     }
-    return this.rounds.length === 0 ? null : { inputTokens, outputTokens };
+    if (this.rounds.length === 0) return null;
+    return { inputTokens, outputTokens, ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }) };
   }
 
   estimated(): Estimated {
@@ -356,7 +362,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     say: (kind: "text" | "reasoning", delta: string) => void,
     shutdown: AbortSignal,
     timeoutMs: number,
-    first?: Prepared["diagnostics"],
+    diagnostics?: Prepared["diagnostics"],
     retry?: Pick<Prepared, "retryWindow" | "retryOnChat">,
   ): Promise<Round> {
     const controller = new AbortController();
@@ -378,6 +384,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // the gateway to dispatch before the next turn of the event loop.
     if (timeoutMs <= 0) interrupt("timeout");
 
+    // Only the reply's first call says what was shown and offered. Every call says what it read from a cache.
+    const first = diagnostics?.record.shown_entries === null ? diagnostics : undefined;
     let finished: Finished | null = null;
     let failure: RunErrorCode | null = null;
     let status: number | undefined;
@@ -462,6 +470,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       record.tool_rounds = 0;
       record.plain_fallback = false;
+    }
+    // A round that reported nothing says nothing about the others, and a reply none of whose rounds did stays unknown. Each count is
+    // a part of that round's input already. Only a deployment that caches prompts writes the record that has them (version 9).
+    if (diagnostics?.record.shown_entries != null && diagnostics.record.version === 9) {
+      const { record } = diagnostics;
+      const { cachedInputTokens: read, cacheWriteTokens: written } = finished?.usage ?? {};
+      if (read !== undefined) record.cache_read_tokens = (record.cache_read_tokens ?? 0) + read;
+      if (written !== undefined) record.cache_write_tokens = (record.cache_write_tokens ?? 0) + written;
     }
     return {
       finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
@@ -715,6 +731,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       },
       shutdown,
       opts.runTimeoutMs,
+      prepared.diagnostics,
     );
     const input = prepared.inputChars + estimateTokens(text + OWN_WORDS_TURN);
     // A failed call counts only what its upstream reported; an answer, or what a stop left, what it said.
@@ -870,7 +887,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const tools = [...prepared.tools];
     // The ordinary call, made once after a later round its upstream refused: no tools, so the text for going without
     // them (`ModelCall.systemWithoutTools`) when the call has one.
-    const { systemWithoutTools, ...withTools } = prepared.call;
+    // It asks for no cache: without the tools in front nothing of it was written by the calls before it, and none comes after it.
+    const { systemWithoutTools, cachePrefix, ...withTools } = prepared.call;
     const ordinary: Omit<ModelCall, "signal"> = systemWithoutTools === undefined ? withTools : { ...withTools, system: systemWithoutTools };
     const offered = new Map(tools.map((t) => [t.name, t]));
     const toolsText = JSON.stringify(tools);
@@ -997,6 +1015,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             ...prepared.call,
             ...(redraft ? { system: redraft.system } : {}),
             ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
+            // The line is in this request alone and stands before the history: no other request sends those turns behind it again.
+            ...(cachePrefix && (redraft || forced !== null) ? { cachePrefix: { ...cachePrefix, turns: 0 } } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
           };
@@ -1016,7 +1036,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         },
         shutdown,
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
-        diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
+        prepared.diagnostics,
         !retried && correction === null && !plain && steps.length === 0 ? prepared : undefined,
       );
       if (!plain && correction === null && steps.length === 0) {

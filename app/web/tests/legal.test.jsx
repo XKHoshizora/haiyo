@@ -62,9 +62,12 @@ describe("the documents' versions", () => {
     expect(LEGAL_VERSIONS).toEqual({ terms: found[1], privacy: found[2] });
   });
 
-  it("the privacy policy's version was raised for the errands' check (plan W7, T35): everyone agrees again; the terms' stays", () => {
-    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-07.1");
-    expect(LEGAL_VERSIONS.terms).toBe("2026-11-23.2");
+  it("both were raised on 2026-12-16: the texts now say where recordings, pictures, pushes and external Agents' content go, and what others' calls cost", () => {
+    // A new use of what people send (an earlier raise: the errands' check, plan W7) and a new cost are things people agree to again
+    // (src/legal/versions.js): everyone is asked at their next sign-in while the site requires the terms.
+    // (.3: reporting a person, a group and a message in the app, and the attached message the operator may read.)
+    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.3");
+    expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.3");
   });
 });
 
@@ -83,11 +86,11 @@ describe("the texts", () => {
     }
   });
 
-  it("the terms and the privacy policy say 18 in every language; the account deletion line is one marked TODO per language", () => {
+  it("the terms and the privacy policy say 18 in every language; no line is marked TODO any more (deleting an account shipped)", () => {
     for (const lang of LANGS) {
       for (const doc of ["terms", "privacy"]) expect([doc, lang, readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8").includes("18")]).toEqual([doc, lang, true]);
       const all = DOCS.map((doc) => readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8")).join("\n");
-      expect([lang, all.match(/\{\{TODO/g)?.length ?? 0]).toEqual([lang, 1]);
+      expect([lang, all.match(/\{\{TODO/g)?.length ?? 0]).toEqual([lang, 0]);
     }
   });
 
@@ -157,6 +160,77 @@ describe("the texts", () => {
     expect([lang, uses.some((items) => items.length === 6 && items.some((item) => item.includes("托办")))]).toEqual([lang, true]);
     const siteModels = { zh: "站点提供的模型", en: "The site's models", ja: "本サービスのモデル" }[lang];
     expect([lang, uses.flat().some((item) => item.startsWith(siteModels) && item.includes("托办"))]).toEqual([lang, true]);
+  });
+
+  // What changed since the texts of 2026-12-07 (the facts of 2026-12-16): who else receives what people send — a model that can listen
+  // (a recording, in a person's own chat with their Agent), the judgement model's other questions, the picture service, Apple's push
+  // service (and the setting that says what a notification shows), an external Agent's product; that an Agent's owner who is not in a
+  // group still reads it from the Agent's joining; and what is now kept (the look's description, what a reply's tools left behind).
+  const NEW_FACTS = {
+    zh: ["录音", "判断模型：", "外接 Agent", "画图服务商", "苹果的推送服务", "通知里显示什么", "即使自己不在群里", "外貌描述", "联网搜索结果的摘录", "最近做过的事", "备注名", "账号被停用"],
+    en: ["recordings", "The judgement model:", "External Agents", "picture service", "Apple's push service", "通知里显示什么", "even when they are not in the group", "description of its looks", "excerpts of web search results", "what the Agent did recently", "remark names", "account is disabled"],
+    ja: ["録音", "判定モデル：", "外部接続の Agent", "画像生成サービス", "Apple のプッシュ通知サービス", "通知里显示什么", "グループに参加していなくても", "外見の説明", "ウェブ検索の結果の抜粋", "最近したこと", "備考名", "アカウントが停止"],
+  };
+  // Deleting an account (accounts/deletion.ts, erase.ts): where, the 14 days, what stays under which name, and that backups follow later.
+  const DELETION = {
+    zh: ["删除整个账号", "14 天内", "已注销用户", "备份", "被举报的人不会知道是谁举报的"],
+    en: ["Deleting your whole account", "within 14 days", "已注销用户", "backups", "The person reported is not told who reported them"],
+    ja: ["アカウント全体の削除", "14 日以内", "已注销用户", "バックアップ", "誰が通報したかが知らされることはありません"],
+  };
+  it.each(LANGS)("the privacy policy and the terms (%s) say how an account is deleted and what stays", (lang) => {
+    const all = privacyText(lang) + readFileSync(path.join(TEXTS, `terms.${lang}.md`), "utf8");
+    for (const term of DELETION[lang]) expect([lang, term, all.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  it.each(LANGS)("the privacy policy (%s) says the facts of 2026-12-16", (lang) => {
+    const text = privacyText(lang);
+    for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  // The app reports someone else's Agent, an Agent's look, and (migration 150) a person, a group and a message: nothing is "still by mail".
+  const NO_BUTTON = { zh: ["还没有举报按钮", "还要写信"], en: ["There is no report button", "please still write"], ja: ["通報ボタンはありません", "現在はメールでお願いします"] };
+  const BUTTONS = {
+    zh: ["别人的 Agent", "某个人", "某个群", "某条消息"],
+    en: ["someone else's Agent", "a person", "a group", "a message"],
+    ja: ["他の人の Agent", "その人との 1 対 1 のチャットの詳細から", "グループ", "メッセージのメニュー"],
+  };
+  it.each(LANGS)("the terms and the contact page (%s) say what can be reported in the app — an Agent, a look, a person, a group, a message", (lang) => {
+    for (const doc of ["terms", "contact"]) {
+      const text = readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8");
+      for (const gone of NO_BUTTON[lang]) expect([doc, lang, gone, text.includes(gone)]).toEqual([doc, lang, gone, false]);
+      for (const term of BUTTONS[lang]) expect([doc, lang, term, text.includes(term)]).toEqual([doc, lang, term, true]);
+    }
+  });
+
+  // What an operator may read of a report (the one message attached, recorded), what a removed message leaves, and that an erased
+  // account's user name is nobody's again (only its digest is kept).
+  const REPORTING = {
+    zh: ["附上的那一条消息", "已被管理员移除", "无法还原的摘要"],
+    en: ["the one message the reporter attached", "已被管理员移除", "one-way digest"],
+    ja: ["添付した 1 件のメッセージ", "已被管理员移除", "元に戻せない要約値"],
+  };
+  // The review of 2026-12-16 and the owner's rulings on it: the request final after 14 days, groups of one's own Agents erased too, receipts
+  // without names, the erased accounts' numbers kept outside the database, and the copies of a removed message's words that go with it.
+  const ROUND = {
+    zh: ["再登录会提示账号已经删除", "只有你和你的 Agent 在的聊天和群", "只留内部编号", "另存了一份在文件存储里", "包含这条消息的对话摘要", "文件随后从存储里清除"],
+    en: ["signing in says the account has been deleted", "only you and your Agents were in", "leaving only internal numbers", "separate copy in file storage", "conversation summaries that contain it", "its files soon after from storage"],
+    ja: ["アカウントは削除済みと表示されます", "あなたとあなたの Agent だけがいたチャットとグループ", "内部の番号だけが残ります", "ファイルストレージにも別に保存", "それを含む会話の要約", "ファイルはその後ストレージから削除"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says what the review's round changed", (lang) => {
+    const text = privacyText(lang);
+    for (const term of ROUND[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  it.each(LANGS)("the privacy policy (%s) says what of a report the operator reads, what a removed message leaves, and that the user name is kept only as a digest", (lang) => {
+    const text = privacyText(lang);
+    for (const term of REPORTING[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  // What costs the owner points (terms §7): drawing, and the replies other people call for.
+  const COSTS = { zh: ["画图", "别人叫你的 Agent 回复"], en: ["drawing pictures", "when other people call on your Agent"], ja: ["画像の生成", "他の人が利用者の Agent"] };
+  it.each(LANGS)("the terms (%s) say what uses points, others' calls included", (lang) => {
+    const text = readFileSync(path.join(TEXTS, `terms.${lang}.md`), "utf8");
+    for (const term of COSTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
   it("the policy's page fits a 360px column: its text wraps", () => {

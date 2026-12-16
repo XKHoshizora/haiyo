@@ -3,6 +3,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { recentSql } from "../src/agents/activity.ts";
+import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
@@ -11,6 +12,7 @@ import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
+import { blockedByReader } from "../src/social/relations.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -285,6 +287,19 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // column more on statements already made, no statement more, no lock more. (First: the errands entry below expects the foldable's end.)
   [" and r.timed is null) as foldable", ") as foldable", "timers: a call never folds into a timer's reply"],
   ["r.greets is true as greeting, r.timed, ", "r.greets is true as greeting, ", "timers: the page read returns a timer's answer's fact (`agent_runs.timed`)"],
+  // Migrations 147 and 148 together: the admission's update writes 每日额度's three columns and then the price for cached input; this
+  // turns it into 每日额度's text alone, which its own entry below turns back again.
+  [
+    ", free_daily_micro = $14, cached_input_micro_per_token = $15 where id = $1",
+    ", free_daily_micro = $14 where id = $1",
+    "admission writes the price for cached input after 每日额度's columns (metering/admit.ts `admitRun`)",
+  ],
+  // Migration 148: settlement keeps what the upstream said of a prompt cache, and a run keeps its price for cached input. The same
+  // statements as before, each with one or two columns more: no statement, no lock.
+  [", debt_micro, cache_read_tokens, cache_write_tokens) values", ", debt_micro) values", "settlement records the cache counts in its one insert"],
+  ["$18, $19, $20, $21) returning id::text", "$18, $19) returning id::text", "settlement records the cache counts in its one insert"],
+  [", output_micro_per_token = $11, cached_input_micro_per_token = $12 where id = $1", ", output_micro_per_token = $11 where id = $1", "admission writes the price for cached input with the two others"],
+  [", cached_input_micro_per_token::text as admitted_cached", "", "the admitted prices are read with the price for cached input (metering/prices.ts `ADMITTED_PRICE_SQL`)"],
   // These changes precede the post or share an existing read. In particular even the
   // tool reply still posts and settles with the same statements and locks as before.
   ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],
@@ -303,6 +318,8 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // The owner read projects the last few doings too. Like the remarks in that same read below, no extra
   // statement or lock. Keep the measured fingerprints and counts for all eight scenarios unchanged.
   [shapeOf(recentSql("$4", "$2")), "", "what the Agent did: one column on the owner's existing read"],
+  // 「主动」 has one reading: the owner's 「主动回复」 is read by the run's cause, as 最近做了什么 counts it, in the same column.
+  [shapeOf(`${unaskedSql("run")} as proactive`), "run.lane = ? as proactive", "the readers' statement reads 「主动回复」 by the run's cause (agents/origin.ts unaskedSql)"],
   // A group's first words release the maker's delayed opening in the insert itself. Neither
   // change matches a row in these scenarios. Pin the exact clauses independently of the
   // helpers: a further write here, or another exemption from the minute, must fail again.
@@ -465,6 +482,25 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "x.lane <> ?) < $2",
     "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
   ],
+  // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; migration 147): the admission's update also writes the prices of a search and
+  // of a picture the reply keeps and the free allowance of its day; the extension's money read also returns its searches; settlement's
+  // run read also returns that allowance — columns more in statements that were already made, no statement more, no lock more. (Before
+  // the site models' entries below, which turn the texts these leave back to the route's.)
+  [
+    "output_micro_per_token = $11, search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14 where id = $1",
+    "output_micro_per_token = $11 where id = $1",
+    "每日额度: the admission's update also writes the search and picture prices the reply keeps and its day's allowance (metering/admit.ts `admitRun`)",
+  ],
+  [
+    " as owner_disabled, web_searches as searches, input_micro_per_token",
+    " as owner_disabled, input_micro_per_token",
+    "每日额度: the extension's money read also returns how many searches the reply made (port-impl.ts `extend`: they take of its bound at no more than the deployment's price each)",
+  ],
+  [
+    " as over, free_daily_micro::text as promised_under, input_micro_per_token",
+    " as over, input_micro_per_token",
+    "每日额度: settlement's run read also returns the allowance the run was admitted under (metering/settle.ts `settle`: what it was promised stays covered)",
+  ],
   // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3: a reply keeps the price it started with): the admission's
   // update also writes the two unit prices held at, and the extension's money read and settlement's run read return them
   // (metering/prices.ts `ADMITTED_PRICE_SQL`) — two columns more in statements that were already made, no statement more, no lock more.
@@ -494,6 +530,17 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "",
     "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
   ],
+  [
+    ` ${shapeOf(blockedByReader("$2::uuid", ["x.who", "x.asked"]))} as mine,`,
+    "",
+    "the audit of 2026-12-16: the social write rule also returns whether a block of the reader's is among its causes (`blocked` is told to that side alone) — a column more, no statement more, no lock more",
+  ],
+  [
+    shapeOf(" as joined, (select max(ms.joined_seq) from memberships ms where ms.conversation_id = r.conversation_id and ms.principal_id = a.id) as last"),
+    "as joined",
+    "the review of 2026-12-16: the asker's line also reads each asker's latest joining, present or not (agents/context.ts `askerLine`: a departure never moves it back) — a column more in the same lateral, no statement more, no lock more",
+  ],
+  [shapeOf("coalesce(max(j.last), 0)"), shapeOf("coalesce(max(j.joined), 0)"), "the same: the line is the latest of the askers' latest joinings"],
   [
     ` ${shapeOf(`and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m
                                  where m.sender_id = agent_hearsay.speaker_id and m.conversation_id = agent_hearsay.conversation_id

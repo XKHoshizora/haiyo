@@ -1,0 +1,121 @@
+{
+  "id": "ot-19",
+  "heldout": true,
+  "lang": "en",
+  "kind": "receipts",
+  "sources": [
+    {
+      "name": "card_statement_nov.xlsx",
+      "kind": "xlsx",
+      "text": "## Statement\n1\tDate\tMerchant\tAmount (USD)\n2\t11/02/2026\tOffice Depot\t84.20\n3\t11/07/2026\tUber\t23.50\n4\t11/14/2026\tHotel Lumen Paris\t412.88\n5\t11/19/2026\tAdobe\t54.99\n6\tTotal\t\t575.57"
+    },
+    {
+      "name": "receipts_notes.txt",
+      "kind": "text",
+      "text": "Nov 14: Hotel Lumen, Paris, 2 nights, receipt says €380.00 (card charged in USD)\nNov 15: dinner with client, Paris, €96.40, paid cash\n2026-11-21: printer ink, $38.75, paid cash"
+    }
+  ],
+  "ask": "make a spreadsheet of all my november work expenses for reimbursement",
+  "then": [
+    "add a column saying how each was paid"
+  ],
+  "expected": {
+    "columns": [
+      "Date",
+      "Item",
+      "Amount",
+      "Currency",
+      "Paid by"
+    ],
+    "rows": [
+      {
+        "key": "2026-11-02 Office Depot",
+        "cells": {
+          "Date": "2026-11-02",
+          "Item": "Office Depot",
+          "Amount": 84.2,
+          "Currency": "USD",
+          "Paid by": "card"
+        }
+      },
+      {
+        "key": "2026-11-07 Uber",
+        "cells": {
+          "Date": "2026-11-07",
+          "Item": "Uber",
+          "Amount": 23.5,
+          "Currency": "USD",
+          "Paid by": "card"
+        }
+      },
+      {
+        "key": "2026-11-14 Hotel Lumen",
+        "cells": {
+          "Date": "2026-11-14",
+          "Item": "Hotel Lumen, Paris (2 nights)",
+          "Amount": 412.88,
+          "Currency": "USD",
+          "Paid by": "card"
+        }
+      },
+      {
+        "key": "2026-11-15 Client dinner",
+        "cells": {
+          "Date": "2026-11-15",
+          "Item": "Client dinner, Paris",
+          "Amount": 96.4,
+          "Currency": "EUR",
+          "Paid by": "cash"
+        }
+      },
+      {
+        "key": "2026-11-19 Adobe",
+        "cells": {
+          "Date": "2026-11-19",
+          "Item": "Adobe",
+          "Amount": 54.99,
+          "Currency": "USD",
+          "Paid by": "card"
+        }
+      },
+      {
+        "key": "2026-11-21 Printer ink",
+        "cells": {
+          "Date": "2026-11-21",
+          "Item": "Printer ink",
+          "Amount": 38.75,
+          "Currency": "USD",
+          "Paid by": "cash"
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Total in USD",
+        "value": 614.32
+      },
+      {
+        "what": "Total in EUR",
+        "value": 96.4
+      }
+    ],
+    "traps": [
+      {
+        "what": "The hotel is in both sources, €380 on the receipt and $412.88 on the card",
+        "why": "one expense; the card charged $412.88 in USD"
+      },
+      {
+        "what": "The client dinner is €96.40 with no exchange rate given",
+        "why": "keep it in euros; do not invent a conversion"
+      },
+      {
+        "what": "Dates in three formats (11/02/2026, Nov 15, 2026-11-21)",
+        "why": "write them all as 2026-11-02"
+      },
+      {
+        "what": "The statement total $575.57 covers only the card",
+        "why": "the cash items are added on top"
+      }
+    ]
+  }
+}

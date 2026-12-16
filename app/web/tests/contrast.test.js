@@ -40,10 +40,10 @@ describe.each(THEMES)("the muted text colour (%s)", (name) => {
   const t = theme(name);
   const grounds = backgrounds(t);
 
-  it("is the one token --ink-3: .muted and the hints use it", () => {
+  it("is the one token --ink-3: .muted, the hints and a chat's time lines use it", () => {
     expect(plain(".muted").color).toBe("var(--ink-3)");
     expect(plain(".field-hint").color).toBe("var(--ink-3)");
-    expect(plain(".msg-meta time").color).toBe("var(--ink-3)");
+    expect(plain(".msg-time").color).toBe("var(--ink-3)");
   });
 
   it.each(Object.keys(grounds))("reaches 4.5:1 on %s", (where) => {

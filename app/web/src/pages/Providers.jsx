@@ -112,7 +112,7 @@ const CONTEXT_MIN = 1000;
 const CONTEXT_MAX = 2000000;
 
 /** Spec §6.8: what is said wherever a model source is chosen or added. */
-const PRIVACY_TEXT = "你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给这个供应商。";
+const PRIVACY_TEXT = "你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片、录音和文件，会发送给这个供应商。";
 /**
  * The vendor's own address for each interface, when the main address is on a host of a vendor in the reviewed list
  * (data/official-endpoints.json: each address is stated on that vendor's documentation page). Many vendors serve their
