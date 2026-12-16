@@ -30,7 +30,7 @@ import { proxyHosts } from "./proxy.ts";
  * (§4), each built with its own vendor's key alone (§5). A product not on this computer: its connections' runs end `product_missing`, the
  * others keep working.
  */
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 /** contracts.ts `pairClaim.machine`: 1–60 characters (the site's own limit). */
 const MACHINE_MAX = 60;
 
@@ -361,7 +361,8 @@ export const ON_LINE = {
   back: "已重新连接。",
   replaced: "另一个 haiyo-connect 窗口接管了这台电脑的连接，这个窗口停止。",
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
-  tooOld: "这个 haiyo-connect 版本太旧了。请在 Haiyo 上打开你的 Agent，在「连接」里重新下载 haiyo-connect，换掉原来的文件，再运行这一行。",
+  /** The site refused this build as too old (4426): said plainly, with where the way to update is (the 连接 card knows how it is had). */
+  tooOld: "这个连接程序太旧了，Haiyo 不再接受它。请更新连接程序：在 Haiyo 上打开你的 Agent，「连接」里写着怎么获取最新的，然后再运行这一行。",
   /**
    * (Review B7, BLOCK 1) What is true of the message when the check fails: found before anything of the run was given (`given` false: the
    * probe a product makes first — the run said to have cost nothing), the product never had it; found at a launch of a proven combination

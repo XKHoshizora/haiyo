@@ -2631,8 +2631,10 @@ first) and, for `key`, `budgetUsd` (what is left of the owner's one daily number
 carry `seen` and `costUsd` (the run's `billing` corrected to the payer seen, `agent_runs.external_cost_micro` kept), `run.failed`
 `costUsd`; `run.failed {code: "key_refused"}` turns the run's strangers' calls into one 留言, sets `billing_seen` to `unknown` and keeps
 the refusal on the connection until a result. Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
-(client below `minVersion`, 1.2.0 — or a connection bound to any product but Claude Code while the client's `auth.capabilities.products`
-is not true: a connector from before products never runs another product's Agents), 1013 (the site's switch is off). A plain `GET` is 404.
+(client below `minVersion`, 1.2.0 — or a command-line connector (kind `connector`) below 1.4.0, the first that proves Claude Code's
+confinement before any run's words (`CONNECTOR_PROOF_VERSION`; its window says to update the program; a plugin is not held to it) — or a
+connection bound to any product but Claude Code while the client's `auth.capabilities.products` is not true: a connector from before
+products never runs another product's Agents), 1013 (the site's switch is off). A plain `GET` is 404.
 
 #### `POST /api/mcp/run`
 The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,

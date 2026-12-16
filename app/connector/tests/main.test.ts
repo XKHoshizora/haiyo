@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { ApiKeyStore, ForgetOutcome } from "../src/apikey.ts";
-import { beginWindow, keyKeeper, main, ON_LINE, type MainIo } from "../src/main.ts";
+import { beginWindow, keyKeeper, main, ON_LINE, VERSION, type MainIo } from "../src/main.ts";
 import type { Hidden } from "../src/secret.ts";
 import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck } from "../src/protocol/pairing.ts";
@@ -416,6 +416,11 @@ describe("haiyo-connect", () => {
     assert.doesNotMatch(said.at(-1)!, /已删除/);
     assert.match(said.at(-1)!, /没有保存/);
     assert.match(said.at(-1)!, /Ctrl\+C/);
+  });
+
+  it("re-review BLOCK 3 — a build the site refuses as too old says plainly to update the program", () => {
+    assert.match(ON_LINE.tooOld, /请更新连接程序/);
+    assert.equal(VERSION, "1.4.0");
   });
 
   it("review B7, BLOCK 1 — a failed startup check says what is true: found before anything was given (the probe), the message never reached the product; found later, it had, its reply was discarded and it was stopped at once", () => {

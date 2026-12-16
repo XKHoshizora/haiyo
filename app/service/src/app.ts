@@ -60,7 +60,7 @@ import { registerOwnerChatRoutes } from "./agents/external/chat.ts";
 import { registerPairingRoutes } from "./agents/external/pairing.ts";
 import { profileOf } from "./agents/external/profile.ts";
 import { registerExternalRoutes } from "./agents/external/routes.ts";
-import { CONNECTOR_MIN_VERSION, CONNECTOR_WS_PATH, MAX_CONNECTOR_FRAME, registerConnectorSocket } from "./agents/external/socket.ts";
+import { CONNECTOR_MIN_VERSION, CONNECTOR_PROOF_VERSION, CONNECTOR_WS_PATH, MAX_CONNECTOR_FRAME, registerConnectorSocket } from "./agents/external/socket.ts";
 import { buildExternal, externalWanted } from "./agents/external/wire.ts";
 import { registerRunMcp, RUN_MCP_CALLS_PER_MINUTE } from "./mcp/server.ts";
 import { registerAgentRoutes } from "./agents/routes.ts";
@@ -1317,7 +1317,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // the test turn and 断开, and the run tools' endpoint (60 calls a minute per token, design §5.1).
   registerExternalRoutes(app);
   if (externalHub) {
-    registerConnectorSocket(app, { db: deps.db, hub: externalHub, log: app.log, minVersion: CONNECTOR_MIN_VERSION, accepts: () => config.externalSwitch.enabled });
+    registerConnectorSocket(app, {
+      db: deps.db,
+      hub: externalHub,
+      log: app.log,
+      minVersion: CONNECTOR_MIN_VERSION,
+      connectorMinVersion: CONNECTOR_PROOF_VERSION,
+      accepts: () => config.externalSwitch.enabled,
+    });
     registerPairingRoutes(app, { hub: externalHub });
     // The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md): two signed requests, the web's send and list budget.
     registerOwnerChatRoutes(app, messageOperations);
