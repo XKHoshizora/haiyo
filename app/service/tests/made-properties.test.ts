@@ -3,7 +3,7 @@ import { Emitter } from "../src/attachments/reading/scan.ts";
 import { readXlsx } from "../src/attachments/reading/xlsx.ts";
 import { inflated, readZip } from "../src/attachments/reading/zip.ts";
 import { makeFile } from "../src/attachments/making/run.ts";
-import { checkTable, dateSerial, isoOfSerial, previewOf } from "../src/attachments/making/table.ts";
+import { checkTable, dateSerial, isoOfSerial, previewOf, readWritten } from "../src/attachments/making/table.ts";
 import type { MakeQuestion, MakeReply } from "../src/attachments/making/worker.ts";
 import { workbookOf, writeXlsx, xlsxParts, zipOf } from "../src/attachments/making/xlsx.ts";
 
@@ -107,98 +107,136 @@ const excelQ = (x: number): Q => (x === 0 ? [0n, 1n] : ofShortest(String(Number(
 // --- random tables -----------------------------------------------------------------------------------------------------------------
 
 type Kind = "number" | "money" | "percent";
-/** A random decimal as the model writes it: small, large, negative, many decimals; plain text or (when safe to) a JSON number. */
-function decimal(r: Random): { value: string | number; exact: Q } {
-  const size = r.pick([0, 1, 1, 2, 3, 4, 6, 9, 12, 14]);
-  const places = r.pick([0, 0, 0, 1, 2, 2, 3, 6]);
+/**
+ * A random decimal as the model writes it — small, large, negative, up to ten decimals, sometimes more digits than a double holds —
+ * and how it is written: in quotes (`string`), or as a JSON number (`json`).
+ */
+function decimal(r: Random): { source: string; quoted: boolean } {
+  // (Now and then a small number: halves, eighths and tens make the ties and exact divisions a table meets.)
+  if (r.next() < 0.25) return { source: r.pick(["1", "2", "3", "5", "8", "10", "100", "0.5", "0.125", "2.5", "-4"]), quoted: r.next() < 0.35 };
+  const size = r.pick([0, 1, 1, 2, 2, 3, 3, 4, 6, 9, 10, 12, 14]);
+  const places = r.pick([0, 0, 0, 0, 1, 1, 2, 2, 3, 4, 7, 8, 10]);
   const whole = size === 0 ? "0" : `${r.int(1, 9)}${Array.from({ length: size - 1 }, () => r.int(0, 9)).join("")}`;
   const frac = Array.from({ length: places }, () => r.int(0, 9)).join("");
   let t = `${r.next() < 0.2 ? "-" : ""}${whole}${places > 0 ? `.${frac}` : ""}`;
-  if (t === "-0" || /^-0(\.0*)?$/.test(t)) t = t.slice(1);
-  const exact = ofText(t);
-  // A JSON number only where it is safe to be one; sometimes a large one anyway, to be refused.
-  const asNumber = Math.abs(Number(t)) < 1e9 && sigDigits(exact) <= 15 ? r.next() < 0.6 : r.next() < 0.05;
-  return { value: asNumber ? Number(t) : t, exact };
+  if (/^-0(\.0*)?$/.test(t)) t = t.slice(1);
+  return { source: t, quoted: r.next() < 0.35 };
 }
 
 interface Spec {
   kinds: [Kind, Kind];
   calc: { kind: Kind; op: "+" | "-" | "*" | "/"; decimals?: number };
   totals: boolean;
+  /** The arguments' own text reached us (a provider that streams it), or only their parse (Gemini). */
+  written: boolean;
   rows: Array<[ReturnType<typeof decimal>, ReturnType<typeof decimal>]>;
 }
 function tableSpec(r: Random): Spec {
   const kinds: [Kind, Kind] = [r.pick(["number", "money", "percent"] as const), r.pick(["number", "money", "percent"] as const)];
-  const calc = { kind: r.pick(["number", "money", "percent"] as const), op: r.pick(["+", "-", "*", "/"] as const), ...(r.next() < 0.5 ? { decimals: r.int(0, 4) } : {}) };
+  const calc = { kind: r.pick(["number", "money", "percent"] as const), op: r.pick(["+", "-", "*", "/"] as const), ...(r.next() < 0.4 ? { decimals: r.int(0, 6) } : {}) };
   const rows = Array.from({ length: r.int(1, 5) }, () => [decimal(r), decimal(r)] as [ReturnType<typeof decimal>, ReturnType<typeof decimal>]);
-  return { kinds, calc, totals: r.next() < 0.7, rows };
+  // (Now and then an exact tie at two decimals — one eighth, which half to even and Excel's ROUND take apart.)
+  if (r.next() < 0.06) {
+    rows[0] = [{ source: "1", quoted: false }, { source: "8", quoted: false }];
+    return { kinds: ["number", "number"], calc: { kind: "number", op: "/" }, totals: false, written: r.next() < 0.6, rows };
+  }
+  return { kinds, calc, totals: r.next() < 0.7, written: r.next() < 0.6, rows };
 }
-const sheetsOf = (s: Spec) => [
-  {
-    name: "表",
-    columns: [
-      { title: "名", type: "text" },
-      { title: "甲", type: s.kinds[0] },
-      { title: "乙", type: s.kinds[1] },
-      { title: "丙", type: s.calc.kind, calc: `[甲]${s.calc.op}[乙]`, ...(s.calc.decimals === undefined ? {} : { decimals: s.calc.decimals }), ...(s.totals ? { total: s.calc.kind === "percent" ? "avg" : "sum" } : {}) },
+/** The arguments' text as the model writes it: each number as written, quoted or not. */
+const argumentsOf = (s: Spec): string =>
+  JSON.stringify({
+    sheets: [
+      {
+        name: "表",
+        columns: [
+          { title: "名", type: "text" },
+          { title: "甲", type: s.kinds[0] },
+          { title: "乙", type: s.kinds[1] },
+          { title: "丙", type: s.calc.kind, calc: `[甲]${s.calc.op}[乙]`, ...(s.calc.decimals === undefined ? {} : { decimals: s.calc.decimals }), ...(s.totals ? { total: s.calc.kind === "percent" ? "avg" : "sum" } : {}) },
+        ],
+        rows: s.rows.map(([a, b], i) => [`第${i + 1}项`, `\u0001${a.quoted ? JSON.stringify(a.source) : a.source}\u0001`, `\u0001${b.quoted ? JSON.stringify(b.source) : b.source}\u0001`, null]),
+      },
     ],
-    rows: s.rows.map(([a, b], i) => [`第${i + 1}项`, a.value, b.value, null]),
-  },
-];
+  }).replace(/"\\u0001(.*?)\\u0001"/g, (_, inner: string) => inner.replace(/\\"/g, '"'));
+/** What the table's input is: read from its own text, or (a provider that parses) as JSON.parse makes it — doubles. */
+const inputOf = (s: Spec): unknown => (s.written ? (readWritten(argumentsOf(s)) as { sheets: unknown }).sheets : (JSON.parse(argumentsOf(s)) as { sheets: unknown }).sheets);
 
 /**
- * What the table should come to, by the reference: each calc value and the total in the model's terms, as exact decimals; whether it
- * should be refused, and why — a JSON number too large to be sure of, more than 15 significant digits, a division by zero, or a value
+ * What the table should come to, by the reference: each calc value and the total in the model's terms, as exact decimals, and how the
+ * column shows them; or that it is refused, and why — `json` a JSON number that reached us as a double too large to be sure of,
+ * `digits` more than 15 significant digits, `zero` a division by zero, `hidden` a nonzero result shown as zero, `excel` a value
  * Excel's own arithmetic would show differently.
  */
 function expected(s: Spec): { refuse: string | null; values: Q[]; total: Q | null; decimals: number } {
-  const d = s.calc.decimals ?? 2;
   const inFile = (k: Kind, x: Q) => (k === "percent" ? over(x, [100n, 1n]) : x);
-  for (const [a, b] of s.rows)
-    for (const v of [a, b]) {
-      if (typeof v.value === "number" && Math.abs(v.value) >= 1e9) return { refuse: "json", values: [], total: null, decimals: d };
-      if (sigDigits(v.exact) > 15) return { refuse: "digits", values: [], total: null, decimals: d };
+  const none = { values: [], total: null, decimals: 0 };
+  // What each typed number is, as we receive it: its source exactly (quoted, or its own text read), or the double's shortest form.
+  const typed: Q[][] = [];
+  for (const row of s.rows) {
+    const read: Q[] = [];
+    for (const v of row) {
+      if (!v.quoted && !s.written) {
+        const d = Number(v.source);
+        if (Math.abs(d) >= 1e9) return { refuse: "json", ...none };
+        read.push(d === 0 ? [0n, 1n] : ofShortest(String(d)));
+      } else read.push(ofText(v.source));
+      if (sigDigits(read.at(-1)!) > 15) return { refuse: "digits", ...none };
     }
+    typed.push(read);
+  }
+  const places = (k: 0 | 1) => Math.max(0, ...typed.map((row) => scaleOf(row[k]!)));
+  const divides = s.calc.op === "/";
+  const d = s.calc.decimals ?? (divides ? Math.min(15, Math.max(2, places(0), places(1))) : undefined);
   const values: Q[] = [];
   const excel: number[] = [];
-  for (const [a, b] of s.rows) {
-    const x = inFile(s.kinds[0], a.exact);
-    const y = inFile(s.kinds[1], b.exact);
-    if (s.calc.op === "/" && y[0] === 0n) return { refuse: "zero", values: [], total: null, decimals: d };
-    let v = s.calc.op === "+" ? plus(x, y) : s.calc.op === "-" ? minus(x, y) : s.calc.op === "*" ? times(x, y) : over(x, y);
+  for (const [a, b] of typed) {
+    const x = inFile(s.kinds[0], a!);
+    const y = inFile(s.kinds[1], b!);
+    if (divides && y[0] === 0n) return { refuse: "zero", ...none };
+    const v = s.calc.op === "+" ? plus(x, y) : s.calc.op === "-" ? minus(x, y) : s.calc.op === "*" ? times(x, y) : over(x, y);
     let own = s.calc.kind === "percent" ? times(v, [100n, 1n]) : v;
-    if (s.calc.op === "/") own = evenAt(own, d);
-    if (!terminating(own) || sigDigits(own) > 15) return { refuse: "digits", values: [], total: null, decimals: d };
+    if (divides) {
+      const rounded = evenAt(own, d!);
+      if (rounded[0] === 0n && own[0] !== 0n) return { refuse: "hidden", ...none };
+      own = rounded;
+    }
+    if (sigDigits(own) > 15) return { refuse: "digits", ...none };
     values.push(own);
-    // Excel: doubles all the way.
+    // Excel: doubles all the way, from what the file holds.
     const xd = Number(text(x));
     const yd = Number(text(y));
     let e = s.calc.op === "+" ? xd + yd : s.calc.op === "-" ? xd - yd : s.calc.op === "*" ? xd * yd : xd / yd;
-    if (s.calc.op === "/") e = Number(text(awayAt(excelQ(e), d + (s.calc.kind === "percent" ? 2 : 0))));
+    if (divides) e = Number(text(awayAt(excelQ(e), d! + (s.calc.kind === "percent" ? 2 : 0))));
     excel.push(e);
-    v = own;
   }
   let total: Q | null = null;
   let excelTotal = 0;
   if (s.totals) {
     const sum = values.reduce(plus, [0n, 1n] as Q);
-    excelTotal = excel.reduce((a, b) => a + b, 0);
+    excelTotal = excel.reduce((p, n) => p + n, 0);
     if (s.calc.kind === "percent") {
-      total = evenAt(over(sum, [BigInt(values.length), 1n]), d);
-      excelTotal = Number(text(awayAt(excelQ(excelTotal / values.length), d + 2)));
+      const to = d ?? Math.min(15, Math.max(2, ...values.map(scaleOf)));
+      const exactly = over(sum, [BigInt(values.length), 1n]);
+      total = evenAt(exactly, to);
+      if (total[0] === 0n && exactly[0] !== 0n) return { refuse: "hidden", ...none };
+      excelTotal = Number(text(awayAt(excelQ(excelTotal / values.length), to + 2)));
     } else total = sum;
-    if (sigDigits(total) > 15) return { refuse: "digits", values, total, decimals: d };
+    if (sigDigits(total) > 15) return { refuse: "digits", values, total, decimals: 0 };
   }
-  // How the column shows: its stated decimals, else as many as its values and total need (money: none, or at least two).
+  // How the column shows: its decimals (stated, or given from what it divides), else as many as its values and total need (money:
+  // none, or at least two).
   const all = [...values, ...(total === null ? [] : [total])];
-  const most = Math.min(10, Math.max(0, ...all.map(scaleOf)));
-  const decimals = s.calc.decimals ?? (s.calc.kind === "money" && most > 0 ? Math.max(2, most) : most);
+  const most = Math.min(30, Math.max(0, ...all.map(scaleOf)));
+  const decimals = d ?? (s.calc.kind === "money" && most > 0 ? Math.max(2, most) : most);
   const kind = s.calc.kind;
+  for (const v of all) if (v[0] !== 0n && !/[1-9]/.test(shown(v, decimals, kind))) return { refuse: "hidden", values, total, decimals };
   const asShown = (x: number) => shown(kind === "percent" ? times(excelQ(x), [100n, 1n]) : excelQ(x), decimals, kind);
   for (const [i, v] of values.entries()) if (asShown(excel[i]!) !== shown(v, decimals, kind)) return { refuse: "excel", values, total, decimals };
   if (total !== null && asShown(excelTotal) !== shown(total, decimals, kind)) return { refuse: "excel", values, total, decimals };
   return { refuse: null, values, total, decimals };
 }
+/** What the refusal says, by its reason (the model is told the reason the reference finds). */
+const SAID: Record<string, RegExp> = { json: /二进制小数/, digits: /有效数字/, zero: /除以 0/, hidden: /看不出来/, excel: /Excel 打开后/ };
 
 // --- reading the file back, as Excel would recalculate it ------------------------------------------------------------------------
 
@@ -212,15 +250,29 @@ async function partsOf(bytes: Buffer): Promise<Map<string, string>> {
   }
   return out;
 }
-/** Each cell of the first sheet: its cached value and formula, by reference. */
-function cellsOf(sheet: string): Map<string, { v: string; f?: string }> {
-  const out = new Map<string, { v: string; f?: string }>();
-  for (const m of sheet.matchAll(/<c r="([A-Z]+\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-    const v = /<v>([^<]*)<\/v>/.exec(m[2] ?? "")?.[1] ?? "";
-    const f = /<f>([^<]*)<\/f>/.exec(m[2] ?? "")?.[1];
-    out.set(m[1]!, { v, ...(f === undefined ? {} : { f }) });
+/** Each cell of the first sheet: its cached value, formula and style, by reference. */
+function cellsOf(sheet: string): Map<string, { v: string; f?: string; s: number }> {
+  const out = new Map<string, { v: string; f?: string; s: number }>();
+  for (const m of sheet.matchAll(/<c r="([A-Z]+\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const v = /<v>([^<]*)<\/v>/.exec(m[3] ?? "")?.[1] ?? "";
+    const f = /<f>([^<]*)<\/f>/.exec(m[3] ?? "")?.[1];
+    const s = Number(/\ss="(\d+)"/.exec(m[2]!)?.[1] ?? 0);
+    out.set(m[1]!, { v, s, ...(f === undefined ? {} : { f }) });
   }
   return out;
+}
+/** How a style shows a number, from the file's own styles: its format code read as our formats are written. */
+function showerOf(styles: string): (style: number, x: Q) => string {
+  const codes = new Map<number, string>([[0, "General"], [1, "0"], [2, "0.00"], [3, "#,##0"], [4, "#,##0.00"], [9, "0%"], [10, "0.00%"], [49, "@"]]);
+  for (const m of styles.matchAll(/<numFmt numFmtId="(\d+)" formatCode="([^"]*)"\/>/g)) codes.set(Number(m[1]), m[2]!);
+  const xfs = [.../<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)![1]!.matchAll(/<xf [^>]*numFmtId="(\d+)"/g)].map((m) => Number(m[1]));
+  return (style, x) => {
+    const code = codes.get(xfs[style]!) ?? "General";
+    const m = /^(#,##)?0(?:\.(0+))?(%)?$/.exec(code);
+    if (!m) throw new Error(`a format this test does not read: ${code}`);
+    const kind = m[3] ? "percent" : m[1] ? "money" : "number";
+    return shown(kind === "percent" ? times(x, [100n, 1n]) : x, m[2]?.length ?? 0, kind);
+  };
 }
 /** A formula of ours evaluated as Excel evaluates it, on doubles: + - * / ( ), ROUND, SUM and AVERAGE over a column. */
 function excelFormula(f: string, cell: (ref: string) => number): number {
@@ -276,7 +328,7 @@ function excelFormula(f: string, cell: (ref: string) => number): number {
 const answer = async (q: MakeQuestion): Promise<MakeReply> => (q.kind === "table" ? { kind: "table", names: {}, read: {} } : { kind: "document", pictures: [] });
 
 describe(`numbers (seed ${SEED}, ${CASES} cases)`, () => {
-  it("every random table either is refused for a reason the reference also finds, or shows exactly the reference's values — in the preview, in the cached values and after Excel's own recalculation", async () => {
+  it("every random table — read from its own text or from a parse — is refused for the reason the reference finds, or shows exactly the reference's values in the preview, in the cached values and after Excel's own recalculation under the file's own formats", async () => {
     const r = random(SEED);
     let made = 0;
     const why: Record<string, number> = {};
@@ -284,27 +336,28 @@ describe(`numbers (seed ${SEED}, ${CASES} cases)`, () => {
       const s = tableSpec(r);
       const want = expected(s);
       why[want.refuse ?? "made"] = (why[want.refuse ?? "made"] ?? 0) + 1;
-      const out = checkTable(sheetsOf(s));
-      const context = `case ${n}: ${JSON.stringify({ spec: { ...s, rows: s.rows.map(([a, b]) => [a.value, b.value]) }, want: want.refuse })}`;
+      const out = checkTable(inputOf(s));
+      const context = `case ${n}: ${JSON.stringify({ arguments: argumentsOf(s), written: s.written, want: want.refuse })}`;
       if (want.refuse !== null) {
         expect(out.ok, context).toBe(false);
+        if (!out.ok) expect(out.problems.some((p) => SAID[want.refuse!]!.test(p.text)), `${context} ${JSON.stringify(out.problems)}`).toBe(true);
         continue;
       }
       expect(out.ok, `${context} ${out.ok ? "" : JSON.stringify(out.problems)}`).toBe(true);
       if (!out.ok) continue;
       made++;
       const table = out.checked.table;
-      // Stored: the reference's exact values.
-      expect(table.sheets[0]!.rows.map((row) => text(ofText(String(row[3])))), context).toEqual(want.values.map(text));
-      if (want.total !== null) expect(text(ofText(String(table.sheets[0]!.totals!["丙"]))), context).toBe(text(want.total));
-      // The preview: as the reference shows them.
       const kind = s.calc.kind;
-      const preview = previewOf(table);
-      expect(preview.rows.map((row) => row[3]), context).toEqual(want.values.slice(0, 5).map((v) => shown(v, want.decimals, kind)));
-      // The file: its cached values are the reference's exact values (in the file's terms), and Excel's recalculation of its formulas
-      // shows the same.
+      // Stored: the reference's exact values.
+      expect(table.sheets[0]!.rows.map((row) => text(ofShortest(String(row[3])))), context).toEqual(want.values.map(text));
+      if (want.total !== null) expect(text(ofShortest(String(table.sheets[0]!.totals!["丙"]))), context).toBe(text(want.total));
+      // The preview: as the reference shows them.
+      expect(previewOf(table).rows.map((row) => row[3]), context).toEqual(want.values.slice(0, 5).map((v) => shown(v, want.decimals, kind)));
+      // The file: a formula in every calc and total cell (never a value alone); its cached values the reference's exact values (in the
+      // file's terms); Excel's recalculation of its formulas, shown under the cell's own format from the file's styles, the reference's.
       const parts = await partsOf(writeXlsx(workbookOf(out.checked)));
       const cells = cellsOf(parts.get("xl/worksheets/sheet1.xml")!);
+      const show = showerOf(parts.get("xl/styles.xml")!);
       const inFile = (x: Q) => (kind === "percent" ? over(x, [100n, 1n]) : x);
       const excel = new Map<string, number>();
       const valueOf = (ref: string): number => {
@@ -314,23 +367,56 @@ describe(`numbers (seed ${SEED}, ${CASES} cases)`, () => {
         excel.set(ref, v);
         return v;
       };
-      want.values.forEach((v, i) => {
-        const ref = `D${i + 2}`;
-        expect(cells.get(ref)!.v, context).toBe(text(inFile(v)));
-        const x = valueOf(ref);
-        expect(shown(kind === "percent" ? times(excelQ(x), [100n, 1n]) : excelQ(x), want.decimals, kind), context).toBe(shown(v, want.decimals, kind));
+      const formulaCells = [...want.values.map((_, i) => `D${i + 2}`), ...(want.total === null ? [] : [`D${want.values.length + 2}`])];
+      const exactly = [...want.values, ...(want.total === null ? [] : [want.total])];
+      formulaCells.forEach((ref, i) => {
+        const c = cells.get(ref)!;
+        expect(c.f, `${context} ${ref} has no formula`).toBeDefined();
+        expect(c.v, context).toBe(text(inFile(exactly[i]!)));
+        expect(show(c.s, excelQ(valueOf(ref))), `${context} ${ref}`).toBe(shown(exactly[i]!, want.decimals, kind));
+        expect(show(c.s, ofText(c.v)), `${context} ${ref}`).toBe(shown(exactly[i]!, want.decimals, kind));
       });
-      if (want.total !== null) {
-        const ref = `D${want.values.length + 2}`;
-        expect(cells.get(ref)!.v, context).toBe(text(inFile(want.total)));
-        const x = valueOf(ref);
-        expect(shown(kind === "percent" ? times(excelQ(x), [100n, 1n]) : excelQ(x), want.decimals, kind), context).toBe(shown(want.total, want.decimals, kind));
-      }
     }
     // (Many cases are made, and each reason to refuse is met: the property is not passing by refusing everything, or by never meeting
     // what it is to catch.)
-    expect(made, JSON.stringify(why)).toBeGreaterThan(CASES / 3);
-    if (CASES >= 200) for (const reason of ["json", "digits", "excel"]) expect(why[reason] ?? 0, JSON.stringify(why)).toBeGreaterThan(0);
+    expect(made, JSON.stringify(why)).toBeGreaterThan(CASES / 4);
+    if (CASES >= 200) for (const reason of ["json", "digits", "excel", "hidden"]) expect(why[reason] ?? 0, JSON.stringify(why)).toBeGreaterThan(0);
+  }, TIME);
+
+  it("a JSON number read from its own text is taken as written; one more precise than a double is refused, never stored as the double", () => {
+    const text = (n: string) => `{"sheets":[{"columns":[{"title":"名","type":"text"},{"title":"价","type":"money"}],"rows":[["a",${n}]]}]}`;
+    const read = (n: string) => checkTable((readWritten(text(n)) as { sheets: unknown }).sheets);
+    const big = read("1500000000");
+    expect(big.ok && big.checked.table.sheets[0]!.rows[0]![1]).toBe(1500000000);
+    for (const n of ["999999999.00000001", "1000000000000000.01", "0.10000000000000001"]) {
+      const out = read(n);
+      expect(out.ok, n).toBe(false);
+      expect(!out.ok && out.problems[0]!.text, n).toMatch(/有效数字/);
+    }
+    // A text cell keeps a long id's digits exactly, as written.
+    const id = checkTable((readWritten(`{"sheets":[{"columns":[{"title":"号","type":"text"}],"rows":[[1234567890123456789]]}]}`) as { sheets: unknown }).sheets);
+    expect(id.ok && id.checked.table.sheets[0]!.rows[0]![0]).toBe("1234567890123456789");
+  });
+});
+
+// --- typed totals: by their words, in any text cell; numbers alone never ---------------------------------------------------------
+
+describe(`typed totals (seed ${SEED}, ${CASES} cases)`, () => {
+  const TOTALS = ["Total", "合计", "合计（元）", "(Total)", "- Total", "Grand Total", "小計", "総計", "計", "SUBTOTAL", "本月合计", "Sum"];
+  const NOT_TOTALS = ["Total includes tax", "Summary", "设计费", "会計", "Summer sale", "茶", "第3项", "备注", ""];
+  it("a total's label in any text cell of any row is refused; anything else — notes that mention a total, 1, 2, 3, zeros — is a row", () => {
+    const r = random(SEED + 3);
+    for (let n = 0; n < CASES; n++) {
+      const rows = Array.from({ length: r.int(2, 6) }, (_, i) => [r.pick(["", `SKU-${i}`]), r.pick(NOT_TOTALS), r.pick([i + 1, 0, 100 * (i + 1)])]);
+      const typed = r.next() < 0.5;
+      if (typed) rows[r.int(0, rows.length - 1)]![r.int(0, 1)] = r.pick(TOTALS);
+      const out = checkTable([{ columns: [{ title: "编号", type: "text" }, { title: "说明", type: "text" }, { title: "金额", type: "money" }], rows }]);
+      const context = `case ${n}: ${JSON.stringify(rows)}`;
+      if (typed) {
+        expect(out.ok, context).toBe(false);
+        expect(!out.ok && out.problems.every((p) => p.check === "total_claim"), context).toBe(true);
+      } else expect(out.ok, `${context} ${out.ok ? "" : JSON.stringify(out.problems)}`).toBe(true);
+    }
   }, TIME);
 });
 
@@ -393,4 +479,4 @@ describe(`dates (seed ${SEED})`, () => {
   });
 });
 
-export { answer, cellsOf, decimal, excelFormula, partsOf, random, makeFile };
+export { answer, makeFile };

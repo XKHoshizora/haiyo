@@ -280,21 +280,24 @@ describe("made in a worker of its own", () => {
     expect((await made(one([{ title: "a", type: "text" }], [["x"]]))).ok).toBe(true);
   });
 
-  it("(third review) the run's mark is taken out of text alone: a number holding the mark's digits stays the number it is", async () => {
-    const marked = await makeFile({ ...job([{ name: "表", columns: [{ title: "名", type: "text" }, { title: "号", type: "number" }], rows: [["x123456", "11234562"]] }]), mark: "123456" }, new AbortController().signal, answer);
+  it("(fourth review) the run's mark goes only where it stands as itself — a server's label, or a token of its own — never as digits inside other text", async () => {
+    const rows = [["x123456", "11234562", "11234562"], ["〔123456 小王｜成员〕说了", "1", "a 123456 b"]];
+    const marked = await makeFile(
+      { ...job([{ name: "表", columns: [{ title: "名", type: "text" }, { title: "号", type: "number" }, { title: "编号", type: "text" }], rows }]), mark: "123456" },
+      new AbortController().signal,
+      answer,
+    );
     if (!marked.ok) throw new Error(marked.why);
-    expect((marked.made as { sheets: Array<{ rows: unknown[][] }> }).sheets[0]!.rows[0]).toEqual(["x", 11234562]);
+    expect((marked.made as { sheets: Array<{ rows: unknown[][] }> }).sheets[0]!.rows).toEqual([
+      ["x123456", 11234562, "11234562"],
+      ["说了", 1, "a  b"],
+    ]);
   });
 
-  it("(third review) a value shown rounded to the secret is caught: a calc of 0 decimals showing 884212", async () => {
+  it("(fourth review) a value a format shows rounded to the secret is caught by the shown value, not the cached one: 884211.75 shown with no decimals", async () => {
     const notes = [{ text: "门禁密码是 884212", vault: true }];
-    expect(await makeFile(job([{ columns: [{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/4", decimals: 0 }], rows: [[3536847]] }], 10_000_000, notes), new AbortController().signal, answer)).toEqual({ ok: false, why: "vault", where: "cell" });
-  });
-
-  it("the run's mark is taken out of every string in the worker", async () => {
-    const marked = await makeFile({ ...job([{ name: "表MARK", columns: [{ title: "名MARK", type: "text" }], rows: [["xMARK"]] }]), mark: "MARK" }, new AbortController().signal, answer);
-    if (!marked.ok) throw new Error(marked.why);
-    expect(JSON.stringify(marked.made)).not.toContain("MARK");
+    const made = await makeFile(job([{ columns: [{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*0.25", decimals: 0 }], rows: [[3536847]] }], 10_000_000, notes), new AbortController().signal, answer);
+    expect(made).toEqual({ ok: false, why: "vault", where: "cell" });
   });
 
   it("one at a time in a process: a few calls wait their turn, and one more is answered busy at once", async () => {

@@ -2,6 +2,7 @@ import type http from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
 import {
+  argumentText,
   createModelGateway,
   ModelError,
   Refusals,
@@ -923,6 +924,23 @@ describe("Chat Completions", () => {
       expect(deltas(events, "reasoning"), `cut at byte ${cut}`).toBe(CANNED_REASONING);
     }
   }, 120_000);
+});
+
+describe("a call's arguments as written", () => {
+  // (The office files' fourth review: a table's numbers are read from what the model wrote, never only from a double.)
+  for (const protocol of PROTOCOLS) {
+    it(`${protocol}: ${protocol === "gemini" ? "arguments handed over already parsed keep no text of their own" : "the arguments' own text is kept beside the call, a number in it as written"}`, async () => {
+      const args = ['{"query":"川菜",', '"limit":999999999.00000001}'];
+      stub.answer(sending(cannedStream(protocol, "tool", { toolArgs: args })));
+      const events = await collect(gateway.stream(call(protocol, { tools: TOOLS })));
+      const [made] = toolCallsIn(events);
+      expect(made!.input).toEqual({ query: "川菜", limit: 999999999 });
+      if (protocol === "gemini") expect(argumentText(made!)).toBeUndefined();
+      else expect(argumentText(made!)).toBe(args.join(""));
+      // Never one of the call's fields: nothing that stores or copies a call carries it.
+      expect(Object.keys(made!)).toEqual(["id", "name", "input"]);
+    });
+  }
 });
 
 describe("thinking_exhausted", () => {

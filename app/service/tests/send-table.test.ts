@@ -313,4 +313,22 @@ describe("the review's cases, end to end", () => {
     expect(pages.map((p) => p.text).join("")).toBe(JSON.stringify({ sheets: file!.made.sheets }));
     for (let i = 1; i < pages.length; i++) expect(pages[i]!.from).toBe(pages[i - 1]!.next);
   });
+
+  it("(fourth review) a number is read from the arguments as the model wrote them: 999999999.00000001 is refused, never stored as 999999999; 1500000000 is taken", async () => {
+    const w = await owned("st_written");
+    await say(w.owner, w.conv, "做个表");
+    const table = (n: string) => `{"name":"大数.xlsx","sheets":[{"columns":[{"title":"项","type":"text"},{"title":"金额","type":"money"}],"rows":[["a",${n}]]}]}`;
+    gateway
+      .callTools([{ name: SEND_FILE, input: JSON.parse(table("999999999.00000001")), text: table("999999999.00000001") }])
+      .callTools([{ name: SEND_FILE, input: JSON.parse(table("1500000000")), text: table("1500000000") }])
+      .reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const [refused] = resultsOf(gateway.calls[1]!);
+    expect(refused!.error).toBe(TABLE_NOT_MADE);
+    expect(refused!.problems[0]).toMatch(/999999999\.00000001 超过 15 位有效数字/);
+    const [made] = resultsOf(gateway.calls[2]!);
+    expect(made!.note).toBe(TABLE_ATTACHED);
+    const [file] = await filesOf(w.agent.id, w.conv);
+    expect(file!.made.sheets[0].rows).toEqual([["a", 1500000000]]);
+  });
 });

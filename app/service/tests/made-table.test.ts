@@ -185,12 +185,13 @@ describe("totals: only by declaration", () => {
   });
 
   it("a row typed as a total is refused — by its words, brackets and units aside, or unlabelled with a number that is the sum above", () => {
-    const said = (row: number, summed = false) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）${summed ? "；如果它不是合计，给它写上名字" : ""}。`;
+    const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`;
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["合计（元）", 3400]]))).toEqual([said(3)]);
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["Grand Total", 1]]))).toEqual([said(3)]);
-    expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], [null, 3400]]))).toEqual([said(3, true)]);
+    // By its words only: a row with no words is a row (1, 2, 3, zeros are data).
+    expect(ok(sheet(cols, [["房租", 3000], ["水电", 400], [null, 3400]])).table.sheets[0]!.rows).toHaveLength(3);
     expect(problems(sheet(cols, [["房租", 3000], ["合計", 3000], ["水电", 400]]))).toEqual([said(2)]);
-    expect([totalWord("小計"), totalWord("計"), totalWord("計："), totalWord("SUBTOTAL"), totalWord("設計費"), totalWord("会計"), totalWord("summary"), totalWord("Summer")]).toEqual([true, true, true, true, false, false, false, false]);
+    expect([totalWord("小計"), totalWord("計"), totalWord("計："), totalWord("SUBTOTAL"), totalWord("設計費"), totalWord("会計"), totalWord("summary"), totalWord("Summer"), totalWord("Total includes tax")]).toEqual([true, true, true, true, false, false, false, false, false]);
     // A real row is not a total because a number in it happens to equal the rows above: a label, or fewer than two rows above, is none.
     expect(ok(sheet(cols, [["A", 1], ["B", 2], ["C", 3]])).table.sheets[0]!.rows).toHaveLength(3);
     expect(ok(sheet(cols, [["A", 100], [null, 100]])).table.sheets[0]!.rows).toHaveLength(2);
@@ -277,7 +278,7 @@ describe("the reviews' stories", () => {
     // An exact ¥/Rp 10^15 total is no trouble: one significant digit.
     expect(ok(sheet([{ title: "a", type: "money", total: "sum" }], [["500000000000000"], ["500000000000000"]])).table.sheets[0]!.totals).toEqual({ a: 1000000000000000 });
     // A JSON number too large to be sure of its digits (1000000000000000.01 reads as 1000000000000000) is refused: write it in quotes.
-    expect(problems(sheet([{ title: "a", type: "money" }], [[1000000000000000.01]]))).toEqual(['「a」第 1 行的数不加引号写，10 位以上会丢精度；写成带引号的数字，比如 "100000000000"。']);
+    expect(problems(sheet([{ title: "a", type: "money" }], [[1000000000000000.01]]))).toEqual(['「a」第 1 行的 1000000000000000 不加引号写时，到这里已经变成了二进制小数，10 位以上的数看不出原来写的每一位；加引号写成 "1000000000000000" 这样。']);
   });
 
   it("charges 100 and 200 with a typed 合计（元） 300 are never 600: the row is refused; a total typed only in a calc column is refused too", () => {
@@ -286,7 +287,7 @@ describe("the reviews' stories", () => {
   });
 
   it("an id too long to hold exactly is never stored rounded; as text it stays as given", () => {
-    expect(problems(sheet([{ title: "单号", type: "text" }], [[1234567890123456789]]))).toEqual(["「单号」第 1 行写成了不加引号的数字，10 位以上会丢精度；编号这类加引号写成文字。"]);
+    expect(problems(sheet([{ title: "单号", type: "text" }], [[1234567890123456789]]))).toEqual(["「单号」第 1 行的 1234567890123456800 不加引号写时，到这里已经变成了二进制小数，10 位以上的数看不出原来写的每一位；编号这类加引号写成文字。"]);
     expect(ok(sheet([{ title: "单号", type: "text" }], [["1234567890123456789"]])).table.sheets[0]!.rows).toEqual([["1234567890123456789"]]);
   });
 
@@ -309,12 +310,24 @@ describe("the reviews' stories", () => {
     ]);
   });
 
-  it("(third review) totals typed as rows: (Total), - Total, a sum with no label, and a percent's (Total) are each refused", () => {
+  it("(third and fourth reviews) totals typed as rows, by their words in any text cell: (Total), - Total, a percent's (Total), a blank SKU with Total under its description; numbers alone never", () => {
     const cols = [{ title: "项目", type: "text" }, { title: "金额", type: "money" }];
     expect(problems(sheet(cols, [["a", 100], ["b", 200], ["(Total)", 300]]))).toHaveLength(1);
     expect(problems(sheet(cols, [["a", 100], ["b", 200], ["- Total", 300]]))).toHaveLength(1);
-    expect(problems(sheet([{ title: "金额", type: "money" }], [[100], [200], [300]]))).toHaveLength(1);
     expect(problems(sheet([{ title: "项", type: "text" }, { title: "率", type: "percent", total: "avg" }], [["a", 15], ["b", 20], ["(Total)", 35]]))).toHaveLength(1);
+    expect(problems(sheet([{ title: "SKU", type: "text" }, { title: "说明", type: "text" }, { title: "金额", type: "money", total: "sum" }], [["A1", "纸", 100], ["B2", "笔", 200], [null, "Total", 300]]))).toHaveLength(1);
+    expect(ok(sheet([{ title: "金额", type: "money" }], [[100], [200], [300]])).table.sheets[0]!.rows).toHaveLength(3);
+    expect(ok(sheet([{ title: "数", type: "number" }], [[1], [2], [3], [0], [0]])).table.sheets[0]!.rows).toHaveLength(5);
+  });
+
+  it("(fourth review) a calc that divides and states no decimals gets them from what it divides; nothing nonzero is shown or rounded as zero", () => {
+    const c = ok(sheet([{ title: "a", type: "money" }, { title: "b", type: "number" }, { title: "每份", type: "money", calc: "[a]/[b]" }], [[10.125, 3]]));
+    expect(c.table.sheets[0]!.columns[2]!.decimals).toBe(3);
+    expect(c.table.sheets[0]!.rows[0]![2]).toBe(3.375);
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*[a]", decimals: 2 }], [[0.001]]))[0]).toMatch(/看不出来/);
+    expect(ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*[a]" }], [[0.000001]])).table.sheets[0]!.rows[0]![1]).toBe(1e-12);
+    expect(previewOf(ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*[a]" }], [[0.000001]])).table).rows[0]![1]).toBe("0.000000000001");
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/1000000", decimals: 2 }], [[1]]))[0]).toMatch(/取整成了 0/);
   });
 
   it("(third review) a memo that says Total, and dated counts 1, 2, 3 with blank notes, are rows like any other", () => {
