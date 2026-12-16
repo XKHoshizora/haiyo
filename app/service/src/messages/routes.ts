@@ -264,11 +264,11 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       onRequest: async () => { if (config.chatChoices !== "on") throw notFound(); },
       schema: {
         params: z.object({ id: uuidParam, seq: positiveIntString() }), querystring: empty,
-        body: z.strictObject({ option: z.number().int().min(0).max(5), clientTxn: clientTxnParam }),
+        body: z.strictObject({ option: z.number().int().min(0).max(5), chosen: z.boolean().optional(), clientTxn: clientTxnParam }),
         response: { 200: sendResult, 201: sendResult },
       },
     },
-    (req, reply) => send(req, reply, { clientTxn: req.body.clientTxn, tap: { card: req.params.seq, option: req.body.option } }),
+    (req, reply) => send(req, reply, { clientTxn: req.body.clientTxn, tap: { card: req.params.seq, option: req.body.option, chosen: req.body.chosen } }),
   );
 
   // Several attachments in one message (design 2026-12-01 §4.2): 2–10 of your own unsent uploads here, all linked or none. With
@@ -310,14 +310,14 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     {
       schema: {
         params: z.object({ id: uuidParam, seq: positiveIntString() }),
-        querystring: empty,
+        querystring: z.strictObject({ voters: z.literal("all").optional() }),
         response: { 200: z.object({ message: wireMessageSchema, principals: principalMapSchema }) },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await oneMessageLimit(req, me.id);
-      const message = await getMessage(db, me.id, req.params.id, req.params.seq, config, app.deps.built);
+      const message = await getMessage(db, me.id, req.params.id, req.params.seq, req.query.voters ? { ...config, fullVoters: true } : config, app.deps.built);
       if (!message) throw notFound();
       return { message, principals: await principalsOf(db, [message], { id: me.id, config }) };
     },

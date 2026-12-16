@@ -6,6 +6,8 @@ export type MembershipListener = (conversationId: string, principalIds: string[]
 
 /** What a committed write announces. */
 export interface Change {
+  /** A retained answer has a different display name after account erasure. */
+  polls?: Array<{ room: string; id: string }>;
   /** Every stored message, system notices included. */
   messages: StoredMessage[];
   /**
@@ -19,6 +21,7 @@ export interface Change {
 
 /** Per-app registry of conversation listeners (on `Deps`), in the style of `SocialEvents`. */
 export interface ConversationEvents {
+  onPollChanged(fn: (room: string, id: string) => void): () => void;
   onMessages(fn: MessagesListener): () => void;
   onMembershipChanged(fn: MembershipListener): () => void;
   /** Call only after the transaction has committed. Never throws; listener failures are logged. */
@@ -45,9 +48,11 @@ function listeners<A extends unknown[]>(label: string) {
 }
 
 export function createConversationEvents(): ConversationEvents {
+  const polls = listeners<[string, string]>("poll");
   const messages = listeners<[StoredMessage[]]>("messages");
   const membership = listeners<[string, string[], string[]]>("membership");
   return {
+    onPollChanged: polls.on,
     onMessages: messages.on,
     onMembershipChanged: membership.on,
     publish(change, log) {
@@ -64,6 +69,7 @@ export function createConversationEvents(): ConversationEvents {
         });
         messages.emit(log, () => [[...published]]);
       }
+      for (const p of change.polls ?? []) polls.emit(log, () => [p.room, p.id]);
       for (const c of change.conversations) membership.emit(log, () => [c.conversationId, [...c.principalIds], [...(c.seatChanged ?? [])]]);
     },
   };

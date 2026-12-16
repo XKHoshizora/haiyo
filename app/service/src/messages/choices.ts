@@ -69,7 +69,7 @@ export async function postChoices(t: Tx, message: StoredMessage, runId: string, 
 }
 
 const closed = () => new AppError(409, "closed");
-export interface TapInput { card: number; option: number }
+export interface TapInput { card: number; option: number; chosen?: boolean | undefined }
 
 // The ordinary send holds the conversation lock, has checked the session, write permission
 // and retry key, and will trigger and publish this message just like a mention.

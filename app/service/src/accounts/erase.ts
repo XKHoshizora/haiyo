@@ -456,7 +456,18 @@ export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{
   );
   for (const { id } of agents.rows) await retireAgent(deps, personId, id);
   await leaveGroups(deps, personId);
-  const { notices, ...done } = await deps.db.tx((t) => eraseRows(t, personId));
+  // A voter can have left long before erasure. Change the card version with
+  // the tombstone so a slower read cannot put the old name back.
+  const { notices, polls, ...done } = await deps.db.tx(async t => {
+    const result = await eraseRows(t, personId);
+    const polls = result.erased ? (await t.query<{ room: string; id: string }>(
+      `update message_cards c set version=version+1
+        where c.kind <> 'choices' and (c.asked_id=$1 or c.message_id in
+          (select message_id from card_answers where person_id=$1))
+        returning c.conversation_id as room, c.message_id as id`, [personId])).rows : [];
+    return { ...result, polls };
+  });
+  if (polls.length) deps.conversations.publish({ messages: [], conversations: [], polls }, deps.log);
   for (const n of notices) deps.noticeAgain?.(n.conversationId, n.ownerId, n.seq);
   return done;
 }

@@ -73,7 +73,7 @@ it("checks the whole offer before accepting any labels", () => {
 
 it("a tap is textless, quotes its question and continues exactly M in one reply, including a chained offer", async () => {
   const { owner, room, seq, m } = await offer();
-  expect((await api(app, owner, "GET", "/api/site")).json.minWebBuild).toBe(3);
+  expect((await api(app, owner, "GET", "/api/site")).json.minWebBuild).toBe(4);
   const r = await tap(owner, room, seq, 1, "once");
   expect(r.status).toBe(201);
   expect(r.json.message).not.toHaveProperty("text");

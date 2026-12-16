@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -37,8 +38,8 @@ const say = async (who: Actor, room: string, text = "@host_bot 请大家投票",
   return r.json.message.seq as number;
 };
 const read = async (who: Actor, room: string, seq: number) => (await api(app, who, "GET", path(room) + "/" + seq)).json.message;
-const answer = (who: Actor, room: string, seq: number, option: number, clientTxn = "vote" + ++n) =>
-  api(app, who, "POST", path(room) + "/" + seq + "/card", { option, clientTxn });
+const answer = (who: Actor, room: string, seq: number, option: number, clientTxn = "vote" + ++n, chosen = true) =>
+  api(app, who, "POST", path(room) + "/" + seq + "/card", { option, chosen, clientTxn });
 
 it("the asker's clock and both inclusive bounds are checked, as are all labels", () => {
   const now = Date.parse("2026-12-16T00:00Z");
@@ -88,7 +89,7 @@ it("a vote changes or withdraws, retries do not toggle, and the last person clos
   expect((await vote(owner, 1, "first")).status).toBe(409);
   expect((await vote(owner, 1)).json.message.card.voters).toMatchObject([{ id: owner.id, options: [1] }]);
   expect((await vote(owner, 0, "first")).json.message.card.voters).toMatchObject([{ id: owner.id, options: [1] }]);
-  expect((await vote(owner, 1)).json.message.card.voters).toEqual([]);
+  expect((await answer(owner, room, seq, 1, undefined, false)).json.message.card.voters).toEqual([]);
   await vote(guest, 0);
   await Promise.all([vote(other, 1), vote(owner, 0)]);
   const card = (await read(owner, room, seq)).card;
@@ -117,7 +118,7 @@ it("sign-ups allow multiple items, stay open after everyone answers, survive the
   await answer(owner, room, seq, 2);
   const mine = async () => (await read(owner, room, seq)).card.voters.find((v: {id: string}) => v.id === owner.id);
   expect((await mine()).options).toEqual([2,5]);
-  await answer(owner, room, seq, 5);
+  await answer(owner, room, seq, 5, undefined, false);
   expect((await mine()).options).toEqual([2]);
   await db.query("update message_cards set closes_at=now()-interval '1 second'");
   expect((await answer(owner, room, seq, 1)).status).toBe(409);
@@ -198,7 +199,7 @@ it("a choice tap alone cannot start a poll, and undoing 162 preserves the choice
   gateway.callTools([{ name: "offer_choices", input: { question: "选哪个", options: input.options } }]).reply("选吧");
   await app.agentWorker.runOnce();
   const choice = source + 1;
-  expect((await answer(guest, room, choice, 1)).status).toBe(201);
+  expect((await api(app, guest, "POST", path(room) + "/" + choice + "/card", { option: 1, clientTxn: "choose" })).status).toBe(201);
   gateway.reply("好");
   await app.agentWorker.runOnce();
   expect(gateway.calls.at(-1)?.tools?.some(t => t.name === "start_poll")).toBe(false);
@@ -283,4 +284,151 @@ it("migration 162 rejects a missing option in an answer and out-of-range retry k
   await expect(db.query(
     "insert into card_answer_retries(message_id,request_hash,option) values ($1,'retry',6)",
     [id])).rejects.toMatchObject({ code: "23514" });
+});
+
+it("asking for the same selection with a fresh key leaves its version and state alone", async () => {
+  const { owner, room, ask } = await prepare();
+  const seq = await ask(owner, { ...input, mode: "signup" });
+  const tap = (chosen: boolean, key?: string) => answer(owner, room, seq, 0, key, chosen);
+  expect((await api(app, owner, "POST", path(room) + "/" + seq + "/card", { option: 0, clientTxn: "legacy" })).status).toBeGreaterThanOrEqual(400);
+  const picked = (await tap(true, "first")).json.message.card;
+  expect(picked.picks).toEqual([0]);
+  expect((await tap(true, "again")).json.message.card).toMatchObject({ picks: [0], version: picked.version });
+  expect((await tap(false, "first")).status).toBe(409);
+  const withdrawn = (await tap(false)).json.message.card;
+  expect((await tap(false)).json.message.card).toMatchObject({ picks: [], version: withdrawn.version });
+  expect((await tap(true, "again")).json.message.card.picks).toEqual([]);
+});
+
+it("only opening the poll fetches people beyond the first five for an option", async () => {
+  const { owner, guest, other, room, ask } = await prepare();
+  const people = [owner, guest, other];
+  for (let i = 0; i < 3; i++) {
+    const who = await signUp(app, "extra" + i);
+    await befriend(app, owner, who);
+    expect((await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: who.id })).status).toBe(201);
+    people.push(who);
+  }
+  const seq = await ask(owner);
+  const reader = people.at(-1)!;
+  for (const who of people) expect((await answer(who, room, seq, 0)).status).toBe(200);
+  const { card } = await read(reader, room, seq);
+  expect(card).toMatchObject({ counts: [6, 0], participants: 6, picks: [0] });
+  expect(card.voters).toHaveLength(5);
+  const url = path(room) + "/" + seq + "?voters=all";
+  expect((await api(app, reader, "GET", url)).json.message.card.voters).toHaveLength(6);
+  const late = await signUp(app, "later");
+  await befriend(app, owner, late);
+  await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: late.id });
+  expect((await api(app, late, "GET", url)).status).toBe(404);
+});
+
+it("a closed poll is sent again on departure and on erasure after departure", async () => {
+  const { owner, guest, room, ask } = await prepare();
+  const seq = await ask(owner);
+  await answer(guest, room, seq, 0);
+  await ask(owner);
+  const version = (await read(owner, room, seq)).card.version;
+  const socket = await connect(app, owner);
+  expect((await api(app, guest, "POST", "/api/conversations/" + room + "/leave", { keepAgents: false })).status).toBe(200);
+  const changed = (old: number) => socket.next(f => f.cardUpdate && f.message?.seq === seq && f.message.card.version > old, { timeoutMs: 5000 });
+  const left = (await changed(version)).message.card;
+  expect(left.voters[0].name.includes("已退群")).toBe(true);
+  await db.query("update principals set deletion_requested_at=now()-interval '15 days' where id=$1", [guest.id]);
+  expect((await eraseAccount({ ...app.deps, log: app.log }, guest.id)).erased).toBe(true);
+  expect((await changed(left.version)).message.card.voters[0].name === "已注销用户").toBe(true);
+});
+
+it("a different asker gets the open poll and latest recent result once each beyond a busy page", async () => {
+  const { owner, guest, other, room, ask } = await prepare();
+  await ask(guest, { ...input, question: "最早" });
+  const recent = await ask(guest, { ...input, question: "上回" });
+  await answer(owner, room, recent, 0);
+  await ask(guest, { ...input, question: "这回", mode: "signup" });
+  await db.tx(async t => {
+    for (let i = 0; i < 85; i++) await insertMessage(t, room, guest.id, "text", { text: "甲".repeat(500) }, "gap" + i);
+  });
+  const facts = async () => {
+    await say(other, room, "@host_bot 结果呢");
+    gateway.reply("好");
+    await app.agentWorker.runOnce();
+    return gateway.calls.at(-1)!.messages.filter(m => m.role === "user").map(m => JSON.stringify(m)).join("");
+  };
+  const shown = await facts();
+  expect(shown.includes("最早")).toBe(false);
+  expect(shown.split("上回").length).toBe(2);
+  expect(shown.split("这回").length).toBe(2);
+  expect(["系统记录", "replaced", "closedAt", "guest"].every(w => shown.includes(w))).toBe(true);
+  await db.query("update message_cards set closed_at=now()-interval '8 days' where closed_at is not null");
+  const older = await facts();
+  expect(older.includes("上回")).toBe(false);
+  expect(older.includes("这回")).toBe(true);
+});
+
+it("a stop accepted at the post leaves the original poll open with no replacement words", async () => {
+  const { owner, room, ask } = await prepare();
+  const seq = await ask(owner);
+  const source = await say(owner, room);
+  const post = app.agentPort.post.bind(app.agentPort);
+  let status = 0;
+  const spy = vi.spyOn(app.agentPort, "post").mockImplementationOnce(async (run, out) => {
+    status = (await api(app, owner, "POST", "/api/conversations/" + room + "/runs/" + run.id + "/stop")).status;
+    return post(run, out);
+  });
+  try {
+    gateway.callTools([{ name: "start_poll", input }], { text: "已发起" });
+    await app.agentWorker.runOnce();
+    expect(status).toBe(200);
+    expect((await read(owner, room, seq)).card.closed).toBeNull();
+    expect((await read(owner, room, source + 1)) === undefined).toBe(true);
+    expect((await db.query("select status from agent_runs where covers_seq=$1", [source])).rows[0].status).toBe("stopped");
+  } finally { spy.mockRestore(); }
+});
+
+it("a refused card discards its draft and the model hears the refusal once", async () => {
+  const { owner, guest, other, room, ask } = await prepare();
+  const seq = await ask(guest);
+  const source = await say(other, room);
+  const calls = gateway.calls.length;
+  gateway.callTools([{ name: "start_poll", input }], { text: "已发起" }).reply("沿用之前的投票");
+  await app.agentWorker.runOnce();
+  expect(gateway.calls.length - calls).toBe(2);
+  expect(JSON.stringify(gateway.calls.at(-1)!.steps).includes("already_open")).toBe(true);
+  expect(gateway.calls.at(-1)!.toolChoice).toBe("none");
+  const result = await read(owner, room, source + 1);
+  expect(result.text === "沿用之前的投票").toBe(true);
+  expect(result.replyTo.seq).toBe(seq);
+  expect(result.card).toBeUndefined();
+});
+
+it("a poll refused only at posting gets one correction without repeated tool work", async () => {
+  const { owner, guest, other, room } = await prepare();
+  const source = await say(owner, room);
+  const post = app.agentPort.post.bind(app.agentPort);
+  const spy = vi.spyOn(app.agentPort, "post").mockImplementationOnce(async (run, out) => {
+    await db.query("update memberships set left_seq=$3 where conversation_id=$1 and principal_id=any($2)", [room,[guest.id,other.id],source]);
+    return post(run, out);
+  });
+  try {
+    gateway.callTools([{ name: "start_poll", input }], { text: "已发起" }).reply("没发成");
+    await app.agentWorker.runOnce();
+    expect(gateway.calls.length).toBe(2);
+    expect(gateway.calls.at(-1)!.system.includes("未发出")).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.steps).includes('"state":"offered"')).toBe(false);
+    const result = await read(owner, room, source + 1);
+    expect(result.text === "没发成").toBe(true);
+    expect(result.card).toBeUndefined();
+    expect((await db.query("select 1 from usage_records")).rowCount).toBe(1);
+  } finally { spy.mockRestore(); }
+});
+
+it("an invalid choice cannot stand as a success even if the correction fails", async () => {
+  const { owner, room } = await prepare();
+  const source = await say(owner, room);
+  gateway.callTools([{ name: "offer_choices", input: { question: "选哪个", options: ["甲","甲"] } }], { text: "已发出" })
+    .fail("provider_unavailable", { status: 502 });
+  await app.agentWorker.runOnce();
+  expect(gateway.calls.length).toBe(2);
+  expect(gateway.calls[1]?.toolChoice).toBe("none");
+  expect((await db.query("select 1 from messages where conversation_id=$1 and seq>$2 and kind='text'", [room, source])).rowCount).toBe(0);
 });

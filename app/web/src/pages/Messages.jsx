@@ -625,7 +625,8 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
             maker={who}
             asked={msg.card.asked}
             gone={state.agents[msg.from]?.deleted || (conv.type === "group" && !conv.members.includes(msg.from))}
-            onPick={(option) => actions.tapChoice(conv.id, msg.seq, option)}
+            onPick={(option, chosen) => actions.tapChoice(conv.id, msg.seq, option, chosen)}
+            onNames={(version) => actions.pollVoters(conv.id, msg.seq, version)}
           />
         )}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);

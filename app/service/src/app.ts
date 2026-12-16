@@ -1472,7 +1472,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       mailDelivered: config.mailMode === "resend",
       termsRequired: config.legal.required,
       attachmentsPerMessage: config.attachmentsPerMessage,
-      ...(config.chatChoices === "on" ? { minWebBuild: 3 } : ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
+      ...(config.chatChoices === "on" ? { minWebBuild: 4 } : ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
     }),
   );
 

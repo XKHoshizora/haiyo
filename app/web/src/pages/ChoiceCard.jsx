@@ -1,7 +1,30 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useEffectEvent, useState } from "react";
 import { Avatar } from "../ui/primitives.jsx";
 
-export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick }) {
+function PollNames({ count, index, version, onNames }) {
+  const [open, setOpen] = useState(false);
+  const [result, setResult] = useState(null);
+  const load = useEffectEvent(() => onNames(version));
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    void load().then(voters => {
+      if (current) setResult({ version, names: voters?.filter(v => v.options.includes(index)).map(v => v.name).join("、") });
+    });
+    return () => { current = false; };
+  }, [open, index, version]);
+  return (
+    <details className="poll-names" onToggle={e => {
+      setOpen(e.currentTarget.open);
+      if (!e.currentTarget.open) setResult(null);
+    }}>
+      <summary>查看全部 {count} 人</summary>
+      {open && (result?.version === version ? result.names || "没能加载，请收起再试" : "正在加载…")}
+    </details>
+  );
+}
+
+export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onNames }) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const [expired, setExpired] = useState(() => Date.parse(card.closesAt) <= Date.now());
@@ -15,9 +38,9 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick }) {
 
   const choose = async (index) => {
     setPending(true);
-    const result = await onPick(index);
+    const result = card.mode ? await onPick(index, !card.picks.includes(index)) : await onPick(index);
     if (result?.ok) {
-      const action = !card.mode ? "已选" : card.picks?.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
+      const action = !card.mode ? "已选" : !result.picks.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
       setNotice(action + card.options[index]);
     } else if (result?.code === "closed") {
       setExpired(true);
@@ -37,14 +60,15 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick }) {
         {card.options.map((label, index) => {
           const by = card.voters.filter(v => v.options.includes(index));
           const names = by.map(v => v.name).join("、");
-          const count = by.length + (signup ? " 人" : " 票");
+          const total = card.counts[index];
+          const count = total + (signup ? " 人" : " 票");
           const picked = card.picks?.includes(index) ?? false;
           const action = signup && (!closed || picked) ? "我带" : "";
           return (
             <div className="poll-option" key={index}>
               <button type="button" className="btn poll-button" disabled={closed || pending} aria-pressed={picked}
                 aria-label={[label, count, names, action].filter(Boolean).join("，")} onClick={() => choose(index)}>
-                <span className="poll-bar" aria-hidden="true" style={{ width: `${100 * by.length / Math.max(1, card.eligible)}%` }} />
+                <span className="poll-bar" aria-hidden="true" style={{ width: `${100 * total / Math.max(1, card.eligible)}%` }} />
                 <span className="poll-label">{picked && <span aria-hidden="true">✓ </span>}{label}</span>
                 <span className="poll-count">{count}{action && " · " + action}</span>
                 {by.length > 0 && (
@@ -52,16 +76,16 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick }) {
                     <span className="poll-faces">
                       {by.slice(0, 5).map(v => <Avatar key={v.id} className="poll-face" id={v.id} size={20} name={v.name} />)}
                     </span>
-                    {by.length <= 5 && names}
+                    {total <= 5 && names}
                   </span>
                 )}
               </button>
-              {by.length > 5 && <details className="poll-names"><summary>查看全部 {by.length} 人</summary>{names}</details>}
+              {total > 5 && <PollNames count={total} index={index} version={card.version} onNames={onNames} />}
             </div>
           );
         })}
         <div className="poll-meta errand-who-2">
-          <span>{card.voters.length} / {card.eligible} 人参与</span>
+          <span>{card.participants} / {card.eligible} 人参与</span>
           {!closed && <span>{status}</span>}
         </div>
         <div className="errand-who-2" aria-live="polite">

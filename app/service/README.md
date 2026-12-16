@@ -4560,9 +4560,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 #### `GET /api/site`
 
 *Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "minWebBuild"?: number}`.
-`minWebBuild`: present only while pictures in chat are on (`IMAGES.enabled`): the oldest web build that draws a reply's picture
-(`2`; the web's own number is `app/web/src/build.js`). A signed-in tab reads `/api/site` on every connection, and one whose build is
-older reloads itself (at most once in 30 s). Absent otherwise: the answer is exactly as before.
+`minWebBuild` is 4 with `CHAT_CHOICES=on`, otherwise 2 with pictures in chat on (`IMAGES.enabled`), otherwise absent.
+A signed-in tab reads `/api/site` on every connection. An older build (`app/web/src/build.js`) reloads at most once in 30 s.
 `attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
 default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
@@ -5302,7 +5301,7 @@ owner also removes their Agent.
 
 #### `POST /api/conversations/:id/messages/:seq/card`
 
-`CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 3.
+`CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 4.
 The default is `off` (404). For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
@@ -5317,19 +5316,24 @@ If the question is invisible, the message has no `tap` detail. Reserve `removed`
 A message push with `cardUpdate: true` updates a held card without ending the current reply.
 
 The same switch enables `start_poll` for a person's typed call in an ordinary group of at least two people.
-The card adds `mode` (`vote` or `signup`), `eligible`, `voters` (each with `id`, current `name` and zero-based `options`),
-`version` and a plain `preview`. Every current human member who can see that message can submit the same request shape.
-A vote replaces the previous vote. A sign-up adds an item. Picking an already selected item withdraws it.
+The card adds `mode` (`vote` or `signup`), `eligible`, `participants`, per-option `counts`, the reader's `picks`,
+`voters` (the first five faces per option with `id`, current `name` and the indexes shown), `version` and a plain `preview`.
+Every current human member who can see the question may submit `{option, chosen, clientTxn}`.
+`chosen: true` replaces a vote or adds a sign-up. `chosen: false` withdraws just that option.
+Repeating a selection or withdrawal on an open poll leaves the answer and version unchanged, even with a fresh key.
 The response is 200 with the question message and its current card. An identical retry for this card returns
 `duplicate:true` without changing the answer again. Answers grant no authority, create no message, run or notification,
-and update readers' held cards at most once a second. Ignore older versions.
+and update readers' held cards at most once a second. Ignore older versions. Refresh every held poll on reconnect,
+including closed polls and detached windows. Open a name list with `GET …/messages/:seq?voters=all`.
+When answering people who could see the question, the Agent gets a dated record of its open poll in this group
+and its most recently closed poll within seven days, even outside the usual page of messages.
 
 A poll closes at its deadline (`time`, default 24 hours, 10 minutes to 7 days in the asker's zone).
 Votes also close on full turnout (`all_voted`). A sign-up stays open for more items. Only the original asker
 or the Agent's owner may replace that Agent's open poll in the room (`replaced`). Later joiners cannot read it.
 A departing member's answers remain. An erased member appears under the tombstone name. The Agent's departure
 leaves the poll running. The hub heartbeat records expired polls even without readers. No closing turn is scheduled.
-Migration 162 adds these polls and answers. Undo it before 161. Operator removal deletes the answers and retry keys
+Migration 162 adds these polls and answers. Roll back the service binary before undoing 162, then undo 161 if needed. Operator removal deletes the answers and retry keys
 with the question even when the switch is off.
 Only a search inside this conversation matches the question, options and tapped label.
 
@@ -5371,6 +5375,8 @@ order you give them, `text` its caption. One file, or none, is `POST …/message
 - 404 `not_found` unless you are a current member.
 
 #### `GET /api/conversations/:id/messages/:seq`
+
+For a visible poll, `?voters=all` includes all voters and their selected indexes when the reader opens the names.
 
 *Session: required.* → 200 `{"message": WireMessage, "principals": { "<id>": Principal }}` (as above, for this one message); 404 `not_found` when you cannot see it (from before
 you joined, not a member, no such seq — identical). Limit: 120 per minute per principal (what a reply's lookups open is a
@@ -7934,8 +7940,8 @@ the rounds used (or their estimate).
 A reply offered none is exactly the one call above, as before tools existed. A reply offered some calls the model round
 by round (Calling a model, Tools): each round carries the tools and, after the first, every round so far; a round that
 calls no tool ends the reply. A round with visible words and just one offered card call (`offer_choices` or
-`start_poll`) also ends the reply. Those words are posted once with the card, with no acknowledgement or further
-model call. A card without words or alongside other calls follows the ordinary loop and attaches to the final words.
+`start_poll`) also ends the reply when accepted. Those words are posted once with the card. If the tool or the posting
+check refuses the card, discard the draft and ask the model once more with the refusal and no additional tool work. A card without words or alongside other calls follows the ordinary loop and attaches to the final words.
 The tools passage counts towards the system budget, including the sentence that
 saying one will draw, search or send a file does none of those things.
 

@@ -104,6 +104,7 @@ import {
   BUSY,
   failedEnd,
   NOTHING,
+  CardRefused,
   RunNotRunning,
   UNAVAILABLE,
   type Activity,
@@ -6027,6 +6028,11 @@ export class DbAgentPort implements AgentPort {
       if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued, ...(turn.ended ? { ended: turn.ended } : {}) });
       return "posted";
     } catch (err) {
+      if (err instanceof CardRefused && flags) {
+        delete flags.choice;
+        if (err.point) flags.pollPoint = err.point;
+        throw err;
+      }
       if (err instanceof AppError && REFUSED.has(err.code)) {
         // A refused acknowledgement means the reply itself would be refused: stop it now (the worker's next poll), not after more rounds.
         if (as === "ack") this.flagsOf(run.id).stop = true;
@@ -6502,7 +6508,8 @@ export class DbAgentPort implements AgentPort {
       const refused = !posted && state.rows[0].interrupted === null && end.status === "cancelled" && end.error === undefined;
       // (Never in a social conversation: its refusals are the run's own marks, `access_ended` and the rest.)
       const removed = refused && run.conversationId !== agent.conversationId && (external ? !state.rows[0].social : this.flags.get(run.id)?.place !== "social") && !(await currentMembership(t, run.conversationId, agent.id));
-      const final = recorded(end, { posted, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
+      const final = recorded(refused && state.rows[0].stop_asked ? { status: "stopped" } : end,
+        { posted, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
       // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — of which NOTHING reached its owner
       // charges its owner nothing (fix round, review #1): no message, nothing streamed (`progressed`: its first text or thinking), and an

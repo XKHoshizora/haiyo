@@ -91,6 +91,20 @@ const waiting = `exists (
      and not exists (select 1 from card_answers x where x.message_id=c.message_id and x.person_id=p.id)
 )`;
 
+// One current poll and one recent result, independent of the history window
+// and of any summary. A deadline counts even before the next sweep.
+export async function recentPolls(q: Queryable, agent: string, room: string, after: number, through: number) {
+  const { rows } = await q.query<{ seq: string }>(
+    `select distinct on (ended is null) seq from (
+       select m.seq, coalesce(c.closed_at, case when c.closes_at <= statement_timestamp() then c.closes_at end) as ended
+         from messages m ${VISIBLE_JOIN} join message_cards c on c.message_id=m.id
+        where c.conversation_id=$2 and c.agent_id=$1 and c.kind <> 'choices'
+          and m.conversation_id=$2 and m.seq>$3 and m.seq<=$4 and m.removed_at is null
+     ) polls where ended is null or ended >= statement_timestamp() - interval '7 days'
+     order by (ended is null), ended desc, seq desc`, [agent, room, after, through]);
+  return rows.map(r => Number(r.seq));
+}
+
 export async function closePolls(q: Queryable, room?: string, id?: string) {
   return (await q.query<{ room: string; id: string }>(
     `update message_cards c
@@ -141,17 +155,24 @@ export async function answerPoll(t: Tx, room: string, sender: string, tap: TapIn
   const row = rows[0];
   if (!row) return null;
   const key = createHash("sha256").update(sender + ":" + txn).digest("hex");
-  const prior = (await t.query<{ option: number }>("select option from card_answer_retries where message_id=$1 and request_hash=$2", [row.id,key])).rows[0];
+  // Keep both directions in the existing retry ledger. Check both under the same
+  // lock so reusing a key for the opposite intent is still a conflict.
+  const withdrawal = key + ":withdraw";
+  const request = tap.chosen ? key : withdrawal;
+  const prior = (await t.query<{ option: number; request_hash: string }>(
+    "select option, request_hash from card_answer_retries where message_id=$1 and request_hash in ($2,$3)",
+    [row.id,key,withdrawal])).rows[0];
   const message = toStored(row);
   if (prior) {
-    if (prior.option !== tap.option) throw clientTxnReused();
+    if (prior.option !== tap.option || prior.request_hash !== request) throw clientTxnReused();
     return { message, duplicate: true };
   }
   if (row.closed || !row.valid) throw new AppError(409, "closed");
   const was = row.options ?? [];
-  const picks = was.includes(tap.option) ? was.filter(o => o !== tap.option)
+  await t.query("insert into card_answer_retries(message_id,request_hash,option) values ($1,$2,$3)", [row.id,request,tap.option]);
+  if (was.includes(tap.option) === tap.chosen) return { message, duplicate: true };
+  const picks = !tap.chosen ? was.filter(o => o !== tap.option)
     : row.mode === "vote" ? [tap.option] : [...was, tap.option].sort((a,b) => a-b);
-  await t.query("insert into card_answer_retries(message_id,request_hash,option) values ($1,$2,$3)", [row.id,key,tap.option]);
   if (picks.length) await t.query(
     `insert into card_answers(message_id,person_id,options) values ($1,$2,$3)
        on conflict (message_id,person_id) do update set options=excluded.options, at=excluded.at`, [row.id,sender,picks]);
@@ -167,6 +188,9 @@ export interface PollState {
   closedAt: Date | null;
   voters: { id: string; name: string; options: number[] }[];
   pending: string[];
+  counts: number[];
+  faces: PollState["voters"];
+  picks: Map<string, number[]>;
 }
 
 export async function pollStates(q: Queryable, ids: string[]) {
@@ -174,7 +198,7 @@ export async function pollStates(q: Queryable, ids: string[]) {
   if (!ids.length) return states;
   // Read each roster once for the batch, even when hundreds of sockets see the same
   // question. Only retained answers survive departure. No name is copied into storage.
-  const { rows } = await q.query<Pick<PollState, "version" | "closed" | "closedAt"> & { id: string; person: string | null; name: string; options: number[] | null }>(
+  const { rows } = await q.query<Pick<PollState, "version" | "closed" | "closedAt"> & { id: string; person: string | null; name: string; options: number[] | null; size: number }>(
     `with people as (
        select m.id, v.principal_id as person from messages m join memberships v
          on v.conversation_id=m.conversation_id and v.joined_seq<m.seq and v.left_seq is null
@@ -182,7 +206,7 @@ export async function pollStates(q: Queryable, ids: string[]) {
         where m.id=any($1::bigint[])
        union select message_id, person_id from card_answers where message_id=any($1::bigint[])
      )
-     select c.message_id as id, c.version, v.person, a.options,
+     select c.message_id as id, c.version, v.person, a.options, jsonb_array_length(m.body->'card'->'options') as size,
        coalesce(c.closed_why, case when c.closes_at <= statement_timestamp() then 'time' end) as closed,
        coalesce(c.closed_at, case when c.closes_at <= statement_timestamp() then c.closes_at end) as "closedAt",
        case when p.erased_at is not null then '已注销用户' else p.display_name ||
@@ -198,12 +222,23 @@ export async function pollStates(q: Queryable, ids: string[]) {
   for (const r of rows) {
     let state = states.get(r.id);
     if (!state) {
-      state = { version: r.version, closed: r.closed, closedAt: r.closedAt, voters: [], pending: [] };
+      state = { version: r.version, closed: r.closed, closedAt: r.closedAt, voters: [], pending: [],
+        counts: Array(r.size).fill(0), faces: [], picks: new Map() };
       states.set(r.id, state);
     }
     if (!r.person) continue;
-    if (r.options) state.voters.push({ id: r.person, name: r.name, options: r.options });
-    else state.pending.push(r.name);
+    if (!r.options) {
+      state.pending.push(r.name);
+      continue;
+    }
+    const voter = { id: r.person, name: r.name, options: r.options };
+    state.voters.push(voter);
+    state.picks.set(r.person, r.options);
+    // Compute the first faces once per card. A person may be among the first
+    // five for one item but further down the list for another.
+    const { counts } = state;
+    const options = r.options.filter(i => ++counts[i]! <= 5);
+    if (options.length) state.faces.push({ ...voter, options });
   }
   return states;
 }

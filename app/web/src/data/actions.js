@@ -1895,16 +1895,34 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     readDesk: (id, seqs) => attempt(() => api.readDesk(id, seqs), { text: commonErrorText }),
     controlDesk: (id, action, requestId) => attempt(() => api.controlDesk(id, action, requestId), { text: commonErrorText }),
     sendText,
+    // Keep the full roster only in the open disclosure. A newer version invalidates it.
+    pollVoters: async (conversationId, seq, version) => {
+      const token = tokenFor(conversationId);
+      try {
+        const { message } = await api.getMessage(conversationId, seq, { voters: "all" });
+        if (staleness(token) || message?.seq !== seq || message.conversationId !== conversationId) return null;
+        if (message.card?.version !== version) {
+          await actions.refreshMessage(conversationId, seq);
+          return null;
+        }
+        return message.card.voters;
+      } catch (err) {
+        if (!staleness(token) && errorOf(err).status === 401) signedOut();
+        return null;
+      }
+    },
     // A choice never enters the draft or the optimistic text queue. Keep a newer draft intact.
-    tapChoice: async (conversationId, seq, option) => {
+    tapChoice: async (conversationId, seq, option, chosen) => {
       const token = tokenFor(conversationId);
       const clientTxn = uuid();
       try {
-        const res = await api.tapChoice(conversationId, seq, { option, clientTxn });
+        const res = await api.tapChoice(conversationId, seq, { option, clientTxn, ...(chosen === undefined ? {} : { chosen }) });
         if (staleness(token)) return { ok: false };
         if (res.message.card?.mode) {
-          setModel(applyMessageUpdate(getModel(), res.message));
-          return { ok: true };
+          const model = applyMessageUpdate(getModel(), res.message);
+          setModel(model);
+          const held = [...(model.windows[conversationId]?.messages ?? []), ...(model.messages[conversationId] ?? [])].find(m => m.seq === seq);
+          return held?.card ? { ok: true, picks: held.card.picks } : { ok: false };
         }
         const model = applyPosted(getModel(), res.message);
         const held = [...(model.windows[conversationId]?.messages ?? []), ...(model.messages[conversationId] ?? [])].find(m => m.seq === seq);

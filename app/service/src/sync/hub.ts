@@ -105,7 +105,7 @@ type Task =
   | { kind: "choices"; ids: string[] }
   | { kind: "polls" }
   | { kind: "messages"; fromSeq: number; toSeq: number }
-  | { kind: "membership"; principalIds: string[] }
+  | { kind: "membership"; principalIds: string[]; seatChanged: string[] }
   | { kind: "read"; marker: ReadMarker }
   | { kind: "push"; principalId: string; event: PushEvent; wanted?: () => boolean }
   /**
@@ -204,9 +204,10 @@ export class Hub {
     const { conversations, social, reads, log } = this.deps;
     this.unsubscribe.push(
       conversations.onMessages((messages) => this.onMessages(messages)),
-      conversations.onMembershipChanged((id, principalIds) => {
+      conversations.onPollChanged((room, id) => this.pollChanged(room, id)),
+      conversations.onMembershipChanged((id, principalIds, seatChanged) => {
         this.announcedReads.delete(id.toLowerCase()); // (A member who comes back starts a marker of their own at 0.)
-        this.enqueue(id, { kind: "membership", principalIds });
+        this.enqueue(id, { kind: "membership", principalIds, seatChanged });
       }),
       reads.onRead((marker) => this.onRead(marker)),
       social.on((principalIds) => {
@@ -753,7 +754,7 @@ export class Hub {
       case "messages":
         return this.fanOut(conversationId, task.fromSeq, task.toSeq);
       case "membership":
-        return this.announceMembership(conversationId, task.principalIds);
+        return this.announceMembership(conversationId, task.principalIds, task.seatChanged);
       case "read":
         return this.announceRead(conversationId, task.marker);
       case "push":
@@ -947,13 +948,18 @@ export class Hub {
     if (this.fanned.size > REMEMBERED_CONVERSATIONS) this.fanned.delete(this.fanned.keys().next().value!);
   }
 
-  private async announceMembership(conversationId: string, principalIds: string[]): Promise<void> {
+  private async announceMembership(conversationId: string, principalIds: string[], seatChanged: string[]): Promise<void> {
     if (this.deps.config.chatChoices === "on") {
       for (const row of await closePolls(this.deps.db, conversationId)) this.pollChanged(row.room, row.id);
-      if (this.byPrincipal.size) {
-        const open = await this.deps.db.query<{ id: string }>(
-          "select message_id as id from message_cards where conversation_id=$1 and closed_at is null and kind <> 'choices'", [conversationId]);
-        for (const row of open.rows) this.pollChanged(conversationId, row.id);
+      // Only a departure can change an existing electorate. Keep closed
+      // cards in the update when a retained answer now needs a leave label.
+      if (seatChanged.length) {
+        const changed = await this.deps.db.query<{ id: string }>(
+          `update message_cards c set version=version+1
+            where c.conversation_id=$1 and c.kind <> 'choices' and (c.closed_at is null or exists
+              (select 1 from card_answers a where a.message_id=c.message_id and a.person_id=any($2::uuid[])))
+            returning c.message_id as id`, [conversationId,seatChanged]);
+        for (const row of changed.rows) this.pollChanged(conversationId, row.id);
       }
     }
     const affected = this.connectedAmong(principalIds);

@@ -925,7 +925,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     ...(m.removed === true ? { removed: true } : {}),
     ...(m.kind === "tap" && !m.removed ? { tap: m.tap ?? null } : {}),
     ...(m.kind === "text" && m.card && !m.removed ? { card: m.card.mode ? {
-      ...m.card, picks: m.card.voters.find(v => v.id === meId)?.options ?? [],
+      ...m.card,
       voters: m.card.voters.map(v => ({ ...v, id: alias(v.id) })),
     } : { ...m.card, mine: m.card.askedId === meId } } : {}),
     proposal: m.proposal ?? null,

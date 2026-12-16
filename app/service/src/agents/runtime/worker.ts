@@ -13,6 +13,7 @@ import {
   failedEnd,
   isRunEnd,
   NOTHING,
+  CardRefused,
   RunNotRunning,
   UNAVAILABLE,
   type Activity,
@@ -345,6 +346,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     try {
       return await port.post(run, reply);
     } catch (err) {
+      if (err instanceof CardRefused) throw err;
       log.error({ err, runId: run.id }, "agent run: could not post the reply");
       return "failed";
     }
@@ -948,6 +950,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
     let forced: RunDiagnostics["forced_final"] = null;
+    const isCard = (name: string) => name === "offer_choices" || name === "start_poll";
+    let cardOffered = false;
+    let cardRefused = false;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
     let plain = false;
     /** A round so far was answered with the earlier replies' replayed tool use reaching the model (`Answered`, ruling i). */
@@ -1179,11 +1184,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         trace = traces.slice(0, carried).flat();
         break;
       }
-      // A lone card belongs under this round's words. Leave the draft in the stream and run
-      // the ordinary tool checks, but never acknowledge it or buy another round for it.
-      const only = finished.toolCalls.length === 1 ? finished.toolCalls[0] : undefined;
-      const endsWithCard = !bounds.following && only !== undefined && offered.has(only.name) &&
-        (only.name === "offer_choices" || only.name === "start_poll") &&
+      // Keep the words provisional until we know whether the card can go with them.
+      const cardRound = !bounds.following && finished.toolCalls.some(c => isCard(c.name));
+      const endsWithCard = cardRound && finished.toolCalls.length === 1 &&
         hasVisibleText(withoutDeliveryLabels(cleanModelText(said.text)));
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
@@ -1195,7 +1198,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           out.restart();
           port.emit(run, { reset: true });
         }
-      } else if (!endsWithCard && !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      } else if (!cardRound && !cardOffered && !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
 
       guard.roundDone();
@@ -1260,6 +1263,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               output = { error: UNUSABLE };
             } else {
               carry(ran.outcome);
+              if (isCard(toolCall.name) && (ran.outcome.output as { state?: string } | null)?.state === "offered") cardOffered = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
@@ -1322,6 +1326,17 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         await toolsWorked(run);
       }
 
+      if (cardRound && !cardOffered) {
+        cardRefused = true;
+        ending = { last: round };
+        break;
+      }
+      // A mixed choice and lookup still gets its acknowledgement once
+      // the choice was accepted. A poll can still be refused at posting.
+      if (cardRound && !endsWithCard && !finished.toolCalls.some(c => c.name === "start_poll") &&
+          !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
+        acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      }
       if (endsWithCard) {
         // Replay only the lookups the model actually saw. The card itself is a dated input
         // fact on the next turn. Its result never went back to this model.
@@ -1376,10 +1391,50 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (rewriting && drawing === 0) port.activity(run, "picture_failed");
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
-    // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).
-    if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
-    const estimate = meter.estimated();
-    return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
+    const settle = () => {
+      const estimate = meter.estimated();
+      return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
+    };
+    if (!cardRefused) {
+      if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
+      try {
+        return await settle();
+      } catch (err) {
+        // A poll can still lose permission under the posting lock. The transaction
+        // rolled back and the port dropped the card before asking for new words.
+        if (!(err instanceof CardRefused)) throw err;
+      }
+    }
+    // One final call, with the refusal and no further tool work. Never fall
+    // back to the discarded success draft, even if the last call cannot run.
+    out.restart();
+    port.emit(run, { reset: true });
+    const reason = "卡片未发出。请如实说明，不能说已经发出。";
+    const system = withFinalLine(prepared.call.system, reason);
+    // If the transaction refused an earlier offer, its provisional result
+    // is no longer true. Preserve all unrelated calls and their results.
+    const corrected = cardRefused ? steps : steps.map(step => ({
+      ...step,
+      results: step.results.map(r => isCard(r.name) ? { ...r, output: { error: reason } } : r),
+    }));
+    const stepText = JSON.stringify(corrected);
+    const next = await extend(holdTokens([system, ...texts, toolsText, stepText], bounds.contextTokens, prepared.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS);
+    if (next === "stop" || next === "busy") {
+      ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
+      return settle();
+    }
+    const last = await call(run, { ...prepared.call, system, tools, steps: corrected, toolChoice: "none" },
+      (kind, delta) => out.add(kind, delta), shutdown,
+      Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())), prepared.diagnostics);
+    const input = prepared.inputChars + estimateTokens(toolsText + stepText + system.slice(prepared.call.system.length), bounds.ratio);
+    if (last.finished || (last.why && last.opened)) meter.add(last.finished?.usage ?? null, input, out.outputChars());
+    if (last.failure === null && (last.finished || last.said)) {
+      const given = pages.slice(credited).flat();
+      if (given.length) port.credit?.(run, given);
+    }
+    trace = traces.flat().filter(c => !isCard(c.name));
+    ending = { last: { ...last, ceiling: last.why === "timeout" && patient } };
+    return settle();
   }
 
   function track(run: RunTicket): Promise<void> {
