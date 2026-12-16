@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { connect } from "./helpers/ws.ts";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_MADE, IMAGE_OTHERS_WORDS, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_GROUP_UNCHECKED, IMAGE_MADE, IMAGE_OTHERS_WORDS, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -357,7 +357,7 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     }
   });
 
-  it("in a group, a check that gets no answer — the judgement fails, or answers without saying — is a yes: the description is not sent, nothing is drawn or charged", async () => {
+  it("in a group, a check that could not be asked or gets no answer — the judgement fails, or answers without saying — draws nothing in this reply: the model is told so (not to write it again), and a second call is refused without asking", async () => {
     for (const [i, answer] of [() => new Error("upstream down"), () => ({})].entries()) {
       const w = await grouped(`ii_tease_un${i}`, `iiteaseun${i}`);
       await say(w.member, w.conv, "给他加个猪鼻子");
@@ -366,10 +366,15 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
       try {
         judge.answer(answer);
         await say(w.owner, w.conv, `@iiteaseun${i} 帮我把这张修好看点`);
-        gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看：肤色自然，光线明亮", images: ["f1"] } }]).reply("我先不画了。");
+        const asked = judge.calls.length;
+        gateway
+          .callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看：肤色自然，光线明亮", images: ["f1"] } }])
+          .callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看", images: ["f1"] } }])
+          .reply("现在这个群里画不了。");
         expect(await app.agentWorker.runOnce()).toBe(true);
         const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
-        expect(outputs.map((o) => o.note)).toEqual([IMAGE_OTHERS_WORDS]);
+        expect(outputs).toEqual([{ error: IMAGE_GROUP_UNCHECKED }, { error: IMAGE_GROUP_UNCHECKED }]);
+        expect(judge.calls.length - asked).toBe(1);
         expect(edits.calls.slice(before)).toEqual([]);
         expect(await records(w.conv)).toEqual([]);
       } finally {

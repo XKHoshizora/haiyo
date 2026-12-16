@@ -8428,7 +8428,8 @@ out (nothing sent: no place among the client's calls, a key unset, the service s
 whatever came of it (it may be billed). So with every other kind at the whole of its share, the privacy guards and errands still have
 every unit of their own. A picture's question past its share is not asked, and each reads that as it reads any missing answer (no
 judgement model, a failure, an answer that does not say): what protects someone fails closed — the group check that keeps other
-members' words out of a description reads yes (not sent, written again), agreement to a portrait reads no (nothing drawn or set) —
+members' words out of a description draws nothing in that reply (the model is told the description could not be checked, not to write
+it again, and every later drawing call of the reply is refused at once), agreement to a portrait reads no (nothing drawn or set) —
 and what only offers something fails toward not offering (no portrait offered); which of several pictures is meant turns the reply's
 first call back once, as without a judgement model. At the limit nothing is judged until the next site day: nobody replies
 unasked, and mentions are untouched. Judgements are never charged to anyone, held, or shown in `GET /api/usage`.

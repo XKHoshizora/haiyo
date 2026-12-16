@@ -4895,6 +4895,9 @@ export class DbAgentPort implements AgentPort {
           seen.add(key);
           return true;
         },
+        // (The same memory: a key no `once` asks for.)
+        refuseMore: () => void (flags.pictureOnce ??= new Set<string>()).add("refused"),
+        refused: () => flags.pictureOnce?.has("refused") === true,
         // (Another call of this reply than this one, still running: this one is counted from before it runs.)
         drawing: () => (flags.drawing ?? 0) > 1,
         // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
