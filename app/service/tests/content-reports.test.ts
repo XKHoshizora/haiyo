@@ -197,6 +197,77 @@ describe("a removed message leaves every copy (the review of 2026-12-16, BLOCKS 
   }, 120_000);
 });
 
+describe("the re-review of 2026-12-16 (round 3)", () => {
+  async function socketOf(who: Actor): Promise<TestSocket> {
+    const r = await tryConnect(people, { ticket: await issueTicket(people, who), headers: { host: new URL(app.deps.config.appOrigin).host } });
+    if (!("socket" in r)) throw new Error(`socket refused: ${r.status}`);
+    return r.socket;
+  }
+  /** A message written straight into a conversation (a reply's or a notice's own way in): its id and seq. */
+  async function put(conversationId: string, senderId: string, kind: "text" | "system", body: Record<string, unknown>, clientTxn: string | null = null) {
+    const { rows } = await db.query<{ id: string; seq: string }>(
+      `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body, client_txn) select $1, c.seq, $2, $3, $4::jsonb, $5 from c returning id, seq::text`,
+      [conversationId, senderId, kind, JSON.stringify(body), clientTxn],
+    );
+    return { id: rows[0]!.id, seq: Number(rows[0]!.seq) };
+  }
+
+  it("the removed push goes only to members who could see the message (not one who joined after it)", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const seq = Number(await say(w.c, w.g, "之前说的"));
+    const late = await signUp(people, `cl${w.tag}`);
+    await befriend(people, w.a, late);
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: late.id })).status).toBe(201);
+    const early = await socketOf(w.a);
+    const after = await socketOf(late);
+    const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
+    expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
+    await early.next((e) => e.type === "removed");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(after.events.some((e) => e.type === "removed")).toBe(false);
+  }, 120_000);
+
+  it("a memory notice linked to the removed message loses the line, even with its hearsay and change records gone, and its owner's open page gets it again", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const x = (await mustCreateAgent(people, w.a, { handle: `cz${w.tag}` })) as { id: string; conversationId: string };
+    const seq = Number(await say(w.c, w.g, "HEARD_CANARY 一句话"));
+    const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [w.g, seq])).rows[0]!.at;
+    const notice = await put(x.conversationId, x.id, "system", {
+      event: "memory_changed", actorId: x.id, changeId: randomUUID(), lines: ["听说：「cc」在「读书会」里说：HEARD_CANARY 一句话"], vaultLines: [false],
+      heard: [{ conversationId: w.g, speakerId: w.c.id, saidAt: at.toISOString() }], pending: false, unlock: false, full: false, status: "applied", text: "记忆已更新",
+    });
+    const sock = await socketOf(w.a);
+    const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
+    expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
+    expect((await db.query("select count(*)::int as n from messages where body::text like '%HEARD_CANARY%'")).rows[0].n).toBe(0);
+    const again = await sock.next((e) => e.type === "message" && e.message?.seq === notice.seq && e.message?.conversationId === x.conversationId);
+    expect(JSON.stringify(again)).not.toContain("HEARD_CANARY");
+  }, 120_000);
+
+  it("a summary covering an Agent's reply by the place of the question it answered is dropped with the reply", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const x = (await mustCreateAgent(people, w.a, { handle: `cr${w.tag}` })) as { id: string };
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: x.id })).status).toBe(201);
+    const question = Number(await say(w.c, w.g, "问一句"));
+    await say(w.b, w.g, "插一句");
+    const run = (await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, lane, caller_id)
+       values ('reply', $1, $2, $3, 'done', $4, 'human', 'others', $5) returning id::text`,
+      [w.g, x.id, w.a.id, question, w.c.id],
+    )).rows[0]!.id;
+    const reply = await put(w.g, x.id, "text", { text: "REPLY_CANARY 回答" }, run);
+    expect(reply.seq).toBeGreaterThan(question + 1);
+    await db.query("insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, text) values ($1, $2, 1, $3, '摘要 REPLY_CANARY')", [w.g, x.id, question]);
+    const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq: reply.seq, attach: false })).json.id as string;
+    expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
+    expect((await db.query("select count(*)::int as n from conversation_summaries where conversation_id = $1", [w.g])).rows[0].n).toBe(0);
+  }, 120_000);
+});
+
 describe("not with a friend: a direct chat's message can be reported as well", () => {
   it("the other side of a direct chat reports a message there", async () => {
     const w = await world();

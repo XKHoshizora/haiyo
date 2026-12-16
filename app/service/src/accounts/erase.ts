@@ -14,6 +14,7 @@ import type { Built } from "../errands/basis.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
+import { forgetSpeakers, type NoticeChanged } from "../memory/heard-notices.ts";
 import { handleHash } from "../principals/store.ts";
 import { expireOfAgent } from "../whispers/store.ts";
 import { DELETION_GRACE_DAYS } from "./withdraw.ts";
@@ -228,6 +229,8 @@ export interface EraseDeps {
   log: Pick<FastifyBaseLogger, "error" | "info">;
   config?: Pick<Config, "errands">;
   built?: Built;
+  /** A memory notice whose lines changed, sent again to its owner's open pages (sync/hub.ts `pushNoticeAgain`). Absent: nobody now. */
+  noticeAgain?: (conversationId: string, ownerId: string, seq: number) => void;
   /** The reply worker's port, to announce what an Agent's leaving ended (none: nothing is at work, the request stopped it all). */
   runs?: Pick<DbAgentPort, "interruptRuns" | "announce" | "consumeIdle"> | null;
 }
@@ -301,14 +304,14 @@ export function planStatements(): string[] {
  * content of their own chats, the login, the tombstones, the erasure list, and every file held for the blob sweep. Idempotent: run again
  * (after a restore) it erases what came back. Returns how many files were held.
  */
-async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; files: number }> {
-  if (!(await stillDue(t, personId))) return { erased: false, files: 0 };
+async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; files: number; notices: NoticeChanged[] }> {
+  if (!(await stillDue(t, personId))) return { erased: false, files: 0, notices: [] };
   const person = await t.query<{ auth_user_id: string | null; avatar_key: string | null }>(
     "select auth_user_id, avatar_key from principals where id = $1 and kind = 'human' for update",
     [personId],
   );
   const row = person.rows[0];
-  if (!row) return { erased: false, files: 0 };
+  if (!row) return { erased: false, files: 0, notices: [] };
   const agents = (await t.query<{ id: string; avatar_key: string | null }>("select id, avatar_key from principals where owner_id = $1 order by id", [personId])).rows;
   const agentIds = agents.map((a) => a.id);
   const ids = [personId, ...agentIds];
@@ -348,7 +351,7 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
     `update messages set body = '{"erased": true}'::jsonb, mentions = null, client_fingerprint = null where conversation_id = any($1::uuid[])`,
     [own],
   );
-  await t.query("update conversations set closed_at = coalesce(closed_at, now()), avatar_key = null where id = any($1::uuid[])", [own]);
+  await t.query("update conversations set closed_at = coalesce(closed_at, now()), avatar_key = null, title = null where id = any($1::uuid[])", [own]);
 
   // Step "runs": what their replies' records carried of notes and diagnostics (the rows stay: usage rows hang on them; an errand's
   // report keeps its kind, which the errand's record needs).
@@ -372,8 +375,11 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   // The plan's deletes and clears, in order.
   for (const sql of planStatements()) await t.query(sql, [ids]);
 
-  // Step "names": where another person's record keeps their name as text.
+  // Step "names": where another person's record keeps their name as text — the hearsay entries, and what links to them in other owners'
+  // memory: the changes' operations and the notices' lines (memory/heard-notices.ts).
   await t.query("update agent_hearsay set speaker_name = $2 where speaker_id = any($1::uuid[])", [ids, ERASED_NAME]);
+  const spoken = (await t.query<{ n: string }>("select display_name as n from principals where id = any($1::uuid[])", [ids])).rows.map((r) => r.n);
+  const notices = await forgetSpeakers(t, ids, spoken, ERASED_NAME);
   await t.query("update errands set owner_name = $2 where owner_id = any($1::uuid[]) and owner_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set target_owner_name = $2 where target_owner_id = any($1::uuid[]) and target_owner_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set initiator_name = $2 where initiator_id = any($1::uuid[]) and initiator_name is not null", [ids, ERASED_NAME]);
@@ -390,8 +396,10 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
     await t.query(`delete from "user" where id = $1`, [row.auth_user_id]);
   }
 
-  // The tombstones.
-  await t.query("update principals set display_name = $2, avatar_key = null, avatar_version = avatar_version + 1 where id = any($1::uuid[])", [agentIds, ERASED_NAME]);
+  // The tombstones. Their Agents' names go like their own: 已注销用户, and a random name part in place of the one they chose.
+  for (const id of agentIds) {
+    await t.query("update principals set display_name = $2, handle = $3, avatar_key = null, avatar_version = avatar_version + 1 where id = $1", [id, ERASED_NAME, tombstoneHandle()]);
+  }
   await t.query(
     `update principals set display_name = $2, handle = $3, avatar_key = null, avatar_version = avatar_version + 1, handle_changed_at = null,
             erased_at = coalesce(erased_at, now())
@@ -402,7 +410,7 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
 
   // Step "files": every file of theirs held for the blob sweep, which deletes what nothing references any more (attachments/pending.ts).
   for (const key of files) await holdBlob(t, key);
-  return { erased: true, files: files.size };
+  return { erased: true, files: files.size, notices };
 }
 
 /**
@@ -426,14 +434,20 @@ async function stillDue(t: Tx, personId: string): Promise<boolean> {
  */
 export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{ erased: boolean; files: number }> {
   if (!(await deps.db.tx((t) => stillDue(t, personId)))) return { erased: false, files: 0 };
-  await recordErasure(deps, personId);
+  const held = await deps.db.query<{ handle: string }>(
+    "select handle::text as handle from principals where id = $1 and erased_at is null union select handle::text from reserved_handles where principal_id = $1",
+    [personId],
+  );
+  await recordErasure(deps, personId, held.rows.map((r) => handleHash(r.handle)));
   const agents = await deps.db.query<{ id: string }>(
     "select p.id from principals p join agents a on a.principal_id = p.id where p.owner_id = $1 and a.deleted_at is null order by p.id",
     [personId],
   );
   for (const { id } of agents.rows) await retireAgent(deps, personId, id);
   await leaveGroups(deps, personId);
-  return deps.db.tx((t) => eraseRows(t, personId));
+  const { notices, ...done } = await deps.db.tx((t) => eraseRows(t, personId));
+  for (const n of notices) deps.noticeAgain?.(n.conversationId, n.ownerId, n.seq);
+  return done;
 }
 
 // --- the receipts --------------------------------------------------------------------------------------------------------------------
@@ -457,14 +471,16 @@ async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId:
   const self = names.find((n) => n.full === null);
   const handles = [...names.flatMap((n) => (n.full ? [n.full] : [])), ...(self ? [self.handle] : []), ...given].sort((a, b) => b.length - a.length);
   const exact = new Set(names.map((n) => n.display_name));
-  const words = handles.map((h) => new RegExp(`(?<![A-Za-z0-9_.])${escapeRe(h)}(?![A-Za-z0-9_])`, "g"));
+  // (A handle is replaced where a receipt's words name it — `@handle` — and as a whole value; never as a bare token, which can be a year.)
+  const exactHandles = new Set(handles);
+  const words = handles.map((h) => new RegExp(`@${escapeRe(h)}(?![A-Za-z0-9_])`, "g"));
   const mail = email ? new RegExp(escapeRe(email), "gi") : null;
   const scrub = (v: unknown): unknown => {
     if (typeof v === "string") {
       if (UUID.test(v)) return v;
-      if (exact.has(v)) return ERASED_NAME;
+      if (exact.has(v) || exactHandles.has(v)) return ERASED_NAME;
       let s = mail ? v.replace(mail, "") : v;
-      for (const w of words) s = s.replace(w, ERASED_NAME);
+      for (const w of words) s = s.replace(w, `@${ERASED_NAME}`);
       return s;
     }
     if (Array.isArray(v)) return v.map(scrub);
@@ -485,13 +501,17 @@ async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId:
 // --- the erasure list outside the database ----------------------------------------------------------------------------------------------
 
 /**
- * The file store's copy of the erasure list (`erasures`): one small object, one id a line, only ever added to. A restored database
- * backup cannot lose it (the review of 2026-12-16, BLOCK 7): at start the server puts every id on it back (`reapplyErasureList`).
+ * The file store's copy of the erasure list (`erasures`) and of the erased handles (`erased_handles`): one small object, one line each —
+ * an id, or `h:` and a handle's SHA-256 — only ever added to. A restored database backup cannot lose it (the review of 2026-12-16, BLOCK 7;
+ * round 3: a backup from before a person signed up or renamed has no hash of their name either): at start the server puts every line of
+ * it back (`reapplyErasureList`).
  */
 export const ERASURE_LIST_KEY = "erasures-list";
 
-/** The ids on the file store's list (none when it does not exist yet). */
-export async function readErasureList(blobs: BlobStore): Promise<string[]> {
+const HASH_LINE = /^h:[0-9a-f]{64}$/;
+
+/** The lines of the file store's list (none when it does not exist yet), as written. */
+async function readLines(blobs: BlobStore): Promise<string[]> {
   let stream;
   try {
     stream = await blobs.get(ERASURE_LIST_KEY);
@@ -501,17 +521,27 @@ export async function readErasureList(blobs: BlobStore): Promise<string[]> {
   }
   const chunks: Buffer[] = [];
   for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as string));
-  return Buffer.concat(chunks).toString("utf8").split("\n").map((l) => l.trim().toLowerCase()).filter((l) => UUID.test(l));
+  return Buffer.concat(chunks).toString("utf8").split("\n").map((l) => l.trim().toLowerCase()).filter((l) => UUID.test(l) || HASH_LINE.test(l));
 }
 
-/** Adds `personId` to the file store's list, before anything of theirs is erased (a list that misses an erased account would be worse). */
-export async function recordErasure(deps: Pick<EraseDeps, "db" | "blobs">, personId: string): Promise<void> {
+/** The ids on the file store's list. */
+export async function readErasureList(blobs: BlobStore): Promise<string[]> {
+  return (await readLines(blobs)).filter((l) => UUID.test(l));
+}
+
+/**
+ * Adds `personId` — and the hashes of the handles they held (`handleHash`) — to the file store's list, before anything of theirs is erased
+ * (a list that misses an erased account would be worse).
+ */
+export async function recordErasure(deps: Pick<EraseDeps, "db" | "blobs">, personId: string, handleHashes: readonly string[] = []): Promise<void> {
   await deps.db.tx(async (t) => {
     // One writer at a time, across processes: the object is read, added to and written back whole.
     await t.query("select pg_advisory_xact_lock(hashtextextended('erasure_list', 0))");
-    const ids = await readErasureList(deps.blobs);
-    if (ids.includes(personId.toLowerCase())) return;
-    await deps.blobs.put(ERASURE_LIST_KEY, Buffer.from([...ids, personId.toLowerCase()].join("\n") + "\n", "utf8"));
+    const lines = await readLines(deps.blobs);
+    const have = new Set(lines);
+    const more = [personId.toLowerCase(), ...handleHashes.map((h) => `h:${h}`)].filter((l) => !have.has(l));
+    if (more.length === 0) return;
+    await deps.blobs.put(ERASURE_LIST_KEY, Buffer.from([...lines, ...more].join("\n") + "\n", "utf8"));
   });
 }
 
@@ -521,9 +551,13 @@ export async function recordErasure(deps: Pick<EraseDeps, "db" | "blobs">, perso
  * answers `account_deleted`), and the next sweep erases them again. Returns how many came back.
  */
 export async function reapplyErasureList(deps: Pick<EraseDeps, "db" | "blobs">): Promise<number> {
-  const ids = await readErasureList(deps.blobs);
-  if (ids.length === 0) return 0;
+  const lines = await readLines(deps.blobs);
+  const ids = lines.filter((l) => UUID.test(l));
+  const hashes = lines.filter((l) => HASH_LINE.test(l)).map((l) => l.slice(2));
+  if (lines.length === 0) return 0;
   return deps.db.tx(async (t) => {
+    // The names of erased accounts: nobody's ever again, whatever the restored database says.
+    if (hashes.length > 0) await t.query("insert into erased_handles (hash) select unnest($1::text[]) on conflict (hash) do nothing", [hashes]);
     const { rows } = await t.query<{ id: string }>(
       "select id from principals where id = any($1::uuid[]) and kind = 'human' and erased_at is null for update",
       [ids],

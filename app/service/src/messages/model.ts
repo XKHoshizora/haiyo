@@ -67,6 +67,11 @@ export type SystemEvent =
       phase?: "rest" | "dream";
       /** The number of lines (`lines.length`); added when it is stored. */
       count?: number;
+      /**
+       * A hearsay notice (memory/hearsay.ts): per line, where, from whom and when it was heard — the link that lets an erasure or a removed
+       * message change that line later (memory/heard-notices.ts). Absent on every other notice, and on hearsay notices from before.
+       */
+      heard?: Array<{ conversationId: string; speakerId: string | null; saidAt: string }>;
     }
   /**
    * In an `agent_social` conversation, its first message: a person (or Agent) reached Agent `agentIds` and was let in. `ownerIds`

@@ -258,6 +258,8 @@ const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** What is not a dependency of the routes: where the log goes. */
 export interface BuildOptions {
+  /** The first wait before the erasure list outside the database is asked again when it cannot be read (doubling, at most 30 s); tests shorten it. */
+  erasureListRetryMs?: number;
   /** JSON log lines at info level go here (tests capture them). Default: stdout, and nothing under test. */
   logStream?: { write(line: string): void };
   /** Delay before the first scheduled attachment sweep (default one minute); tests shorten it. */
@@ -386,7 +388,7 @@ export async function changeSweep(
   deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built" | "blobs">>,
   config: Config,
   log: FastifyBaseLogger,
-  hub: Pick<Hub, "pushWhisper"> | null,
+  hub: Pick<Hub, "pushWhisper" | "pushNoticeAgain"> | null,
 ): Promise<{ unsent: number; abandoned: number }> {
   await sweepMemoryChanges(deps.db).catch((err: unknown) => log.warn({ code: (err as { code?: string }).code }, "memory change sweep failed; trying again next interval"));
   await sweepDiagnostics(deps.db).catch(() => log.warn({ code: "run_diagnostics_sweep_failed" }));
@@ -414,7 +416,8 @@ export async function changeSweep(
   // Accounts whose 14 days after their person asked to delete them are over (and ids on the erasure list a restore brought back) are
   // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
   if (deps.conversations && deps.blobs) {
-    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}) }).catch((err: unknown) =>
+    const noticeAgain = hub ? (conversationId: string, ownerId: string, seq: number) => void hub.pushNoticeAgain(conversationId, ownerId, seq) : undefined;
+    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}), ...(noticeAgain ? { noticeAgain } : {}) }).catch((err: unknown) =>
       log.warn({ code: (err as { code?: string }).code }, "account erasure sweep failed; trying again next interval"),
     );
   }
@@ -758,6 +761,22 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  // The erasure list's copy outside the database (accounts/erase.ts), put back FIRST — the first onReady hook, so before any worker, mail
+  // or connection starts and before the server listens: a restored backup cannot let an erased account sign in, be found or be served
+  // for a moment. When the file store cannot be read the server does not start; it asks again, waiting longer each time (at most 30 s),
+  // and logs each try — during a deploy the instance before stays up meanwhile.
+  app.addHook("onReady", async () => {
+    for (let wait = options.erasureListRetryMs ?? 1000; ; wait = Math.min(wait * 2, 30_000)) {
+      try {
+        const back = await reapplyErasureList(deps);
+        if (back > 0) app.log.warn({ metric: "erasures_reapplied", count: back }, "accounts on the erasure list were back in the database; they are erased again");
+        return;
+      } catch (err) {
+        app.log.error({ code: (err as { code?: string }).code ?? "erasure_list_unread" }, "the erasure list outside the database could not be read; not serving until it can");
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  });
   registerErrorHandling(app);
   for (const [details, msg] of unreadModels) app.log.warn(details, msg);
   // A site model's, the judgement model's, the mail's or push's key that is nowhere — not in the back office, not in its variable — no
@@ -1279,15 +1298,6 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
   registerDeletionRoutes(app);
-  // The erasure list's copy outside the database (accounts/erase.ts): a backup restored since cannot bring an erased account back. A
-  // failure to read it is logged and the server starts all the same (the next start tries again).
-  app.addHook("onReady", async () => {
-    const back = await reapplyErasureList(deps).catch((err: unknown) => {
-      app.log.error({ code: (err as { code?: string }).code ?? "erasure_list_unread" }, "the erasure list outside the database could not be read");
-      return 0;
-    });
-    if (back > 0) app.log.warn({ metric: "erasures_reapplied", count: back }, "accounts on the erasure list were back in the database; they are erased again");
-  });
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);

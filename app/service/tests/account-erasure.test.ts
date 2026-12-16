@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eraseAccount, eraseDue, readErasureList, reapplyErasureList, recordErasure } from "../src/accounts/erase.ts";
+import { ERASED_NAME, ERASURE_LIST_KEY, eraseAccount, eraseDue, readErasureList, reapplyErasureList, recordErasure } from "../src/accounts/erase.ts";
+import type { BlobStore } from "../src/attachments/blob.ts";
+import { handleHash } from "../src/principals/store.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
 import { setCeiling } from "../src/admin/ceilings.ts";
 import { buildApp } from "../src/app.ts";
@@ -181,5 +183,84 @@ describe("the list of erased accounts outside the database (BLOCK 7)", () => {
     } finally {
       await second.close();
     }
+  });
+});
+
+describe("the re-review of 2026-12-16 (round 3)", () => {
+  it("the list is put back before the server serves anything, and asked again until the file store answers", async () => {
+    const r = await person();
+    await recordErasure(deps(), r.id);
+    let refused = 0;
+    const flaky: BlobStore = {
+      ...blobs,
+      get: async (key, range) => {
+        if (key === ERASURE_LIST_KEY && refused < 2) {
+          refused++;
+          throw Object.assign(new Error("simulated blob store outage"), { code: "EIO" });
+        }
+        return blobs.get(key, range);
+      },
+    };
+    const second = await buildApp({ config: app.deps.config, db: app.deps.db, blobs: flaky }, { answerFloor: NO_ANSWER_FLOOR, erasureListRetryMs: 5 });
+    try {
+      await second.ready();
+      expect(refused).toBe(2);
+      expect((await db.query("select count(*)::int as n from erasures where principal_id = $1", [r.id])).rows[0].n).toBe(1);
+    } finally {
+      await second.close();
+    }
+  });
+
+  it("the list carries the hashes of their handles: a backup from before they even signed up cannot free their name", async () => {
+    const p = await person();
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    await eraseDue(deps());
+    const hash = handleHash(p.handle);
+    // (A backup from before: the database has no word of the name.)
+    await db.query("delete from erased_handles where hash = $1", [hash]);
+    await reapplyErasureList(deps());
+    expect((await db.query("select count(*)::int as n from erased_handles where hash = $1", [hash])).rows[0].n).toBe(1);
+  });
+
+  it("a group of only their Agents loses its title, and their Agents' names (handles) go like their own", async () => {
+    const p = await person();
+    const x = (await mustCreateAgent(people, p, { handle: "xsecretname" })) as { id: string };
+    const y = (await mustCreateAgent(people, p, { handle: "ysecretname" })) as { id: string };
+    const made = await api(people, p, "POST", "/api/conversations", { title: "TITLE_CANARY 我的私密群", memberIds: [], agentIds: [x.id, y.id] });
+    expect(made.status).toBe(201);
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    await eraseDue(deps());
+    expect((await db.query("select title from conversations where id = $1", [made.json.id])).rows[0].title).toBeNull();
+    const handles = (await db.query<{ h: string }>("select handle::text as h from principals where id = any($1::uuid[])", [[x.id, y.id]])).rows.map((r) => r.h);
+    expect(handles.some((h) => h.includes("secretname"))).toBe(false);
+  });
+
+  it("another owner's memory: the speaker's name in a change's operations and in its notices becomes 已注销用户 — and in an older notice whose record has gone", async () => {
+    const p = await person();
+    const o = await person();
+    const z = (await mustCreateAgent(people, o)) as { id: string; conversationId: string };
+    const name = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [p.id])).rows[0]!.n;
+    const saidAt = new Date().toISOString();
+    const change = (await db.query<{ id: string }>(
+      `insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, 'applied', $4::jsonb) returning id::text`,
+      [o.id, z.id, z.conversationId, JSON.stringify([{ op: "hearsay_add", hearsayId: randomUUID(), conversationId: z.conversationId, speakerId: p.id, speakerName: name, text: "说了一句", saidAt, createdAt: null }])],
+    )).rows[0]!.id;
+    await put(z.conversationId, z.id, "system", {
+      event: "memory_changed", actorId: z.id, changeId: change, lines: [`听说：「${name}」在「群」里说：说了一句`], vaultLines: [false],
+      heard: [{ conversationId: z.conversationId, speakerId: p.id, saidAt }], pending: false, unlock: false, full: false, status: "applied", text: "记忆已更新",
+    });
+    await put(z.conversationId, z.id, "system", {
+      event: "memory_changed", actorId: z.id, changeId: randomUUID(), lines: [`听说：「${name}」在「群」里说：更早的一句`], vaultLines: [false],
+      pending: false, unlock: false, full: false, status: "applied", text: "记忆已更新",
+    });
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    await eraseDue(deps());
+    const ops = (await db.query<{ ops: Array<{ speakerName: string }> }>("select ops from memory_changes where id = $1", [change])).rows[0]!.ops;
+    expect(ops.map((op) => op.speakerName)).toEqual([ERASED_NAME]);
+    const notices = (await db.query<{ body: { lines: string[] } }>("select body from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'memory_changed' order by seq", [z.conversationId])).rows;
+    expect(notices.map((n) => n.body.lines[0])).toEqual([`听说：「${ERASED_NAME}」在「群」里说：说了一句`, `听说：「${ERASED_NAME}」在「群」里说：更早的一句`]);
   });
 });

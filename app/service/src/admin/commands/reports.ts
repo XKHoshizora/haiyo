@@ -206,8 +206,11 @@ export const messageHide: Command<ReportInput> = {
       [report.message_id],
     );
     const message = removed.rows[0] ? toStored(removed.rows[0]) : null;
-    // ... and from every copy of its words: a picture's record, other Agents' hearsay of it, summaries (messages/removed.ts).
-    if (message) await forgetRemovedWords(t, message);
+    // ... and from every copy of its words: a picture's record, other Agents' hearsay of it, summaries (messages/removed.ts); the memory
+    // notices that changed are sent again to their owners' open pages.
+    const notices = message ? await forgetRemovedWords(t, message) : [];
+    const noticeAgain = ctx.services?.noticeAgain;
+    if (noticeAgain && notices.length > 0) ctx.afterCommit(() => { for (const n of notices) noticeAgain(n.conversationId, n.ownerId, n.seq); });
     await t.query(
       "update agent_reports set handled_at = now(), outcome = 'hidden' where message_id = $1 and target_kind = 'message' and handled_at is null",
       [report.message_id],
