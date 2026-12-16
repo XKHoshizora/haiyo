@@ -1296,6 +1296,16 @@ describe("the models of a provider", () => {
       expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
     });
 
+    it("taking back a choice that was not in effect (its interface off) keeps showing where the model goes now", async () => {
+      // Chosen for Gemini, which this provider does not have: it goes through Responses, as it declares, and the service says so.
+      const provider = unknown({ interface: "gemini", interfaceBy: "owner", via: "openai_responses", basis: "declared" });
+      await openForm({ ...provider, endpoints: [{ protocol: "openai_chat", baseUrl: "https://api.example.com/v1", override: false }, { protocol: "openai_responses", baseUrl: "https://api.example.com/v1", override: false }] });
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
+      fireEvent.change(within(modelRow("house-think")).getByLabelText("接口"), { target: { value: "" } });
+      await flush();
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
+    });
+
     it("ticking all five thinking levels saves a list of five even on a model with no reported levels", async () => {
       const app = await openForm(unknown({ reasoningLevels: ["low", "max"] }));
       expect(ticked()).toEqual(["低", "最高"]);

@@ -174,38 +174,10 @@ export async function readOverrides(q: Queryable, log?: Log): Promise<SiteModelO
   }
 }
 
-/** Reusing a site's id for a different model, even at the same address, must not make that
- * model start thinking. Keep the whole route in the identity, as for a provider's saved model. */
-const effortRoute = (m: Pick<SiteModel, "id" | "protocol" | "baseUrl" | "model">) =>
-  createHash("sha256").update(JSON.stringify([m.id, m.protocol, m.baseUrl, m.model])).digest("hex");
-
-export async function markSiteEffortRefused(
-  q: Queryable,
-  config: Pick<Config, "siteModels">,
-  call: Pick<SiteModel, "protocol" | "baseUrl" | "model"> & { upstreamId?: string; reasoning: ReasoningLevel },
-): Promise<void> {
-  const site = config.siteModels.find((m) => `site:${m.id}` === call.upstreamId);
-  if (!site || site.protocol !== call.protocol || site.baseUrl !== call.baseUrl || site.model !== call.model) return;
-  await q.query("insert into site_effort_refusals (route, effort) values ($1, $2) on conflict do nothing", [effortRoute(site), call.reasoning]);
-  await publishSiteModels(q, config);
-}
-
 /** THE loader: the list the site uses, from the deployment's `deployed` and what is stored, with the entries it applied. */
 export async function loadSiteModels(q: Queryable, deployed: readonly SiteModel[], log?: Log): Promise<{ models: SiteModel[]; overrides: SiteModelOverrides }> {
   const overrides = await readOverrides(q, log);
   const models = withOverrides(deployed, overrides);
-  if (models.length === 0) return { models, overrides };
-  try {
-    const { rows } = await q.query<{ route: string; effort: ReasoningLevel }>("select route, effort from site_effort_refusals where route = any($1::text[])", [models.map(effortRoute)]);
-    for (const [i, model] of models.entries()) {
-      const route = effortRoute(model);
-      const refusedEfforts = rows.filter((row) => row.route === route).map((row) => row.effort);
-      if (refusedEfforts.length) models[i] = { ...model, refusedEfforts, deployed: deployed[i]! };
-    }
-  } catch (err) {
-    // The same pre-migration reads as readOverrides above.
-    if ((err as { code?: string }).code !== "42P01") throw err;
-  }
   return { models, overrides };
 }
 

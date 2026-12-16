@@ -154,8 +154,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
-  "147_run_reasoning_left_out":
-    "147's Down forgets which replies were made without the thinking level their run asked for (the upstream refused it): their line names the level asked for again. Nothing said or charged changes. It must be undone before 146.",
+  "152_run_reasoning_left_out":
+    "152's Down forgets which replies were made without the thinking level their run asked for (the upstream refused it): their line names the level asked for again. It also puts back the empty table site_effort_refusals, which code from before it reads. Nothing said or charged changes. It must be undone before 151.",
   "151_manners":
     "151's Down drops the tables agent_manners and agent_manner_lines: everything Agents had picked up of how their owners like to be spoken to, in force or still noticed, and which of the owners' messages it rested on. No note, message or Agent changes; the next complaints begin again. It must be undone before 150.",
   "150_report_people_and_messages":

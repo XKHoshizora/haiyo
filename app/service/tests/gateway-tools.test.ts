@@ -5,7 +5,7 @@ import {
   createModelGateway,
   ModelError,
   Refusals,
-  TOOLS_REFUSAL_TTL_MS,
+  ROUTE_MEMORY_MS, TOOLS_REFUSAL_TTL_MS,
   type ModelCall,
   type ModelEvent,
   type ToolCall,
@@ -843,18 +843,18 @@ describe("a remembered refusal of tools", () => {
     expect(toolsSent()).toEqual([false]);
   });
 
-  it("Refusals forgets tools after the TTL, and nothing else", () => {
+  it("Refusals forgets tools after the TTL, and every other field after an hour", () => {
     let now = 0;
     const refusals = new Refusals(() => now);
     refusals.add("provider:a", "tools");
     refusals.add("provider:a", "thinking");
-    now = TOOLS_REFUSAL_TTL_MS - 1;
+    now = ROUTE_MEMORY_MS - 1;
     expect([...refusals.of("provider:a")].sort()).toEqual(["thinking", "tools"]);
+    now = ROUTE_MEMORY_MS;
+    expect([...refusals.of("provider:a")]).toEqual(["tools"]);
     now = TOOLS_REFUSAL_TTL_MS;
-    expect([...refusals.of("provider:a")]).toEqual(["thinking"]);
-    now = 10 * TOOLS_REFUSAL_TTL_MS;
-    expect([...refusals.of("provider:a")]).toEqual(["thinking"]);
-    expect(TOOLS_REFUSAL_TTL_MS).toBe(6 * 60 * 60 * 1000);
+    expect([...refusals.of("provider:a")]).toEqual([]);
+    expect([TOOLS_REFUSAL_TTL_MS, ROUTE_MEMORY_MS]).toEqual([6 * 60 * 60 * 1000, 60 * 60 * 1000]);
   });
 });
 

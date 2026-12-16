@@ -997,7 +997,7 @@ export interface Plannable {
 interface PlanSource<M extends Plannable> {
   /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
   windows?: Pick<ReplyWindows, "start">;
-  resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>): Promise<M | null>;
+  resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>, viaChat?: boolean): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
 }
@@ -1597,7 +1597,7 @@ export class DbAgentPort implements AgentPort {
   private siteSource(windows: Pick<ReplyWindows, "start">): PlanSource<ResolvedRun> {
     return {
       windows,
-      resolve: (t, agent, level, hasAudio) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows, hasAudio),
+      resolve: (t, agent, level, hasAudio, viaChat) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows, hasAudio, viaChat),
       ratio: async (t, m) => {
         const key = ratioKey(m);
         return { key, ratio: await readRatio(t, key) };
@@ -2174,7 +2174,9 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const source = retry && "smaller" in retry.target ? this.siteSource(this.windows.forRetry(retry.target.smaller)) : this.siteModel;
+    const base = retry && "smaller" in retry.target ? this.siteSource(this.windows.forRetry(retry.target.smaller)) : this.siteModel;
+    // The recording Responses refused goes to Chat on this plan alone: nothing is remembered of that refusal until Chat answers.
+    const source: typeof base = retry && "keptChat" in retry.target ? { ...base, resolve: (t, agent, level, hasAudio) => base.resolve(t, agent, level, hasAudio, true) } : base;
     const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
@@ -2895,7 +2897,7 @@ export class DbAgentPort implements AgentPort {
       summary_backlog: loaded.leftOut?.messages ?? 0,
       summary_carried: loaded.summary !== null,
       tools_removed_for_room: removed !== undefined,
-    }, config.reply.promptCache === "on");
+    });
     diagnostics.gist_outcome = mine.gist ?? null;
     diagnostics.window_retry = retry !== undefined && "smaller" in retry.target;
     if (mine.following) diagnostics.promise = { asked: true, followed_up: true, acted: false };
@@ -3394,10 +3396,7 @@ export class DbAgentPort implements AgentPort {
     const retryWindow = smaller ? (deadline: number) => rebuild(deadline, { smaller }) : undefined;
     const { keptChat, keyStamp } = resolved;
     const retryOnChat = !retry && keptChat && keyStamp ? async (deadline: number, modelRefused: boolean) => {
-      // Remember only this Responses address and model. The kept interface still has to
-      // qualify on its own, including its formats and any refusal of audio learned there.
       // A model refusal retires its old proof independently of how the Chat reply ends.
-      refusedAudio(resolved.call);
       if (modelRefused) {
         const model = { providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, baseUrl: resolved.call.baseUrl, keyStamp };
         try {
@@ -3406,7 +3405,13 @@ export class DbAgentPort implements AgentPort {
           log.warn("provider reply outcome could not be recorded");
         }
       }
-      return rebuild(deadline, { keptChat, keyStamp });
+      const next = await rebuild(deadline, { keptChat, keyStamp });
+      // That this Responses address and model refused the recording is kept (for its route alone, in this process) once Chat has
+      // answered in its place: a refusal with nothing answered after it may have been something else. The kept interface still
+      // qualifies on its own, including its formats and any refusal of audio learned there.
+      const responses = resolved.call;
+      if ("call" in next) next.call.onAnswered = () => refusedAudio(responses);
+      return next;
     } : undefined;
     // A stamp is an entry before merging. Stamps themselves carry what people wrote and files they sent.
     return {
@@ -3416,7 +3421,11 @@ export class DbAgentPort implements AgentPort {
       ...(retryOnChat ? { retryOnChat } : {}),
       ...(retry ? { tidyMs: retry.tidyMs } : {}),
       ...(retry && "smaller" in retry.target ? { rememberWindow: () => this.windows.remember(resolved) } : {}),
-      diagnostics: { record: diagnostics, audio, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length, drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable" },
+      diagnostics: {
+        record: diagnostics, audio, reasoningBasis: resolved.reasoningBasis, entries: context.stamps.length,
+        drawing: removed === "drawing_removed_for_room" ? "removed_for_room" : offer?.draw ? "offered" : "unavailable",
+        ...(config.reply.promptCache === "on" ? { cachesPrompts: true as const } : {}),
+      },
     };
   }
 

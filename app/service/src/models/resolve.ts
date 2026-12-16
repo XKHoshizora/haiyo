@@ -127,13 +127,14 @@ export const siteAudio = (site: SiteModel) => takesAudio({ ...site, upstreamId: 
  * Chat having silently dropped the recording. Discovery's saved interfaces (provider_endpoints)
  * tell us where to try Responses. Waiting for proof from this model would mean never trying it:
  * each ordinary turn goes to Chat. Only an OpenAI entry can take audio on Responses (takesAudio).
- * A refusal there still leaves Chat's own answer, including any refusal at its own address. */
-export function providerAudio(id: string, model: ProviderModel, interfaces: ProviderInterfaces) {
+ * A refusal there still leaves Chat's own answer, including any refusal at its own address. `viaChat`: this reply's recording was
+ * refused on Responses and goes to Chat now — its own ability alone decides, before anything is remembered of that refusal. */
+export function providerAudio(id: string, model: ProviderModel, interfaces: ProviderInterfaces, viaChat = false) {
   const route = providerRoute(model, interfaces);
   if (!route) return null;
   const listens = (via: ModelCall["protocol"], baseUrl: string) =>
     takesAudio({ upstreamId: providerUpstream(id, via, baseUrl), protocol: via, model: model.name, baseUrl });
-  if (route.via === "openai_chat") {
+  if (route.via === "openai_chat" && !viaChat) {
     const via = "openai_responses";
     const endpoint = interfaces.endpoints.find((e) => e.protocol === via);
     if (endpoint) {
@@ -231,28 +232,13 @@ export const unlistedLevels = (protocol: ModelCall["protocol"], model: string): 
  * itself. The protocol fills in only when neither the owner nor that model has a list. Keep the raw list
  * until `sendableLevels`: an older Agent may still have a level its interface now sends under another name.
  */
-/**
- * The thinking levels this model was seen to refuse. A refusal of a level is a fact about the model at
- * that address, not about the interface it was called through: the two OpenAI interfaces reach the same
- * model, and one of them (Responses, on a relay) refuses `none` with a message that names nothing — so
- * what either learned serves both. Seen on acceptance, 2026-12-16: a recording routed to Responses for an
- * Agent saved at 不思考 failed, though Chat had already learned that this model cannot stop thinking.
- */
-export function refusedEffortsOf(model: Pick<ProviderModel, "learned">, protocol: ModelCall["protocol"]): ReasoningLevel[] | undefined {
-  const own = model.learned?.[protocol]?.efforts;
-  const other = protocol === "openai_chat" ? "openai_responses" : protocol === "openai_responses" ? "openai_chat" : null;
-  const shared = other ? model.learned?.[other]?.efforts : undefined;
-  if (!shared || (own && own.baseUrl !== shared.baseUrl)) return own?.values;
-  return REASONING_LEVELS.filter((level) => own?.values.includes(level) || shared.values.includes(level));
-}
-
 export function providerAbilities(model: ProviderModel, protocol: ModelCall["protocol"]) {
   const hints = modelHints(model.name);
   const reasoning = model.reasoning ?? hints.reasoning;
   const levels = reasoning ? model.reasoningLevels ?? hints.reasoningLevels ?? unlistedLevels(protocol, model.name) : [];
-  const refusedEfforts = refusedEffortsOf(model, protocol);
-  // A refusal to think decides the level on its own. Otherwise the list decides, even when the owner
-  // turned thinking on. Capture its basis before mapping to the protocol or the next catalogue refresh.
+  // The list decides, even when the owner turned thinking on: what a model takes is what it declares, never what an upstream's
+  // error seemed to say (models/gateway.ts keeps that for an hour in one process). Capture its basis before mapping to the protocol
+  // or the next catalogue refresh.
   const reasoningBasis: ResolvedRun["reasoningBasis"] = reasoning
     ? model.reasoningLevels ? "saved" : hints.reasoningLevels ? "catalogue" : "default"
     : model.reasoning !== undefined ? "saved" : hints.known ? "catalogue" : "default";
@@ -262,26 +248,23 @@ export function providerAbilities(model: ProviderModel, protocol: ModelCall["pro
     pdf: model.pdf ?? hints.pdf,
     reasoning,
     levels,
-    refusedEfforts,
-    allowed: sendableLevels(protocol, levels, refusedEfforts?.includes("none")),
+    allowed: sendableLevels(protocol, levels),
   };
 }
 
 /**
  * The levels a model on `protocol` that lists `levels` can RUN at. An empty list is a model that does not reason.
  * The old catalogue reducer and older provider forms could not keep an explicit off. Taking its
- * absence for a refusal would start charging for thinking on an Agent that never asked for it.
- * Only a refusal of that value on this model and interface takes it out of the choices. Where
- * there is no positive level at all we cannot invent one: keep the plain call and its limit.
+ * absence for a refusal would start charging for thinking on an Agent that never asked for it:
+ * off is always among them. Where there is no positive level at all we cannot invent one.
  */
-export function sendableLevels(protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[], offRefused = false): ReasoningLevel[] {
+export function sendableLevels(protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[]): ReasoningLevel[] {
   const positive = REASONING_LEVELS.filter((level) => level !== "none" && levels.some((listed) => sentLevel(protocol, listed) === level));
-  return offRefused && positive.length ? positive : ["none", ...positive];
+  return ["none", ...positive];
 }
 
 /** The picker, the maximum charge shown beside it, a save and the call itself read the same list. */
-export const siteLevels = (site: Pick<SiteModel, "protocol" | "reasoning" | "refusedEfforts">): ReasoningLevel[] =>
-  sendableLevels(site.protocol, site.reasoning, site.refusedEfforts?.includes("none"));
+export const siteLevels = (site: Pick<SiteModel, "protocol" | "reasoning">): ReasoningLevel[] => sendableLevels(site.protocol, site.reasoning);
 
 /**
  * The output limit a call at `level` is sent and held for: the reply's own limit (`replyLimit`: a site model's
@@ -416,6 +399,7 @@ export async function resolveForRun(
   agent: Parameters<typeof resolveModel>[2],
   windows?: Pick<ReplyWindows, "start">,
   hasAudio?: () => Promise<boolean>,
+  viaChat = false,
 ): Promise<ResolvedRun | null> {
   const choice = agent.model;
   if (choice === null) return null;
@@ -444,7 +428,6 @@ export async function resolveForRun(
         // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
         thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
         upstreamId: siteUpstream(site.id),
-        refusedEfforts: site.refusedEfforts,
       },
       contextTokens: site.contextTokens,
       vision: site.vision,
@@ -478,7 +461,7 @@ export async function resolveForRun(
   if (!provider || !listed) return null;
   // Ask about the assignment only when a recording would change the route. Decide before the
   // key check, thinking allowance, tools, window and ratio: all belong to the actual request.
-  const audio = providerAudio(choice.providerId, listed, provider.interfaces);
+  const audio = providerAudio(choice.providerId, listed, provider.interfaces, viaChat);
   const route = audio && (audio.basis !== "audio" || await hasAudio?.()) ? audio : providerRoute(listed, provider.interfaces);
   if (route === null) return null;
   const { via, basis, baseUrl } = route;
@@ -508,8 +491,6 @@ export async function resolveForRun(
       maxOutputTokens: output.maxOutputTokens,
       thinkingSwitch: abilities.reasoning,
       thinks: abilities.reasoning,
-      provider: { ownerId: agent.ownerId, providerId: choice.providerId },
-      refusedEfforts: abilities.refusedEfforts,
       // Its interface and its address too (design §8): what an upstream refused is its own on each interface, and forgotten when
       // the provider is pointed elsewhere.
       upstreamId: providerUpstream(choice.providerId, via, baseUrl),

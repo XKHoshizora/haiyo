@@ -4072,23 +4072,26 @@ With `thinkingSwitch` (a site model's configuration, or a provider model whose r
 `openai_chat` call also carries `thinking: {"type": "disabled"}` at `none` and `thinking: {"type": "enabled"}` at any
 other level, next to `reasoning_effort`: the switch that upstreams thinking by default (DeepSeek and others) read —
 without it `none` does not stop them. An upstream that answers 400 or 422 naming `thinking`, or a Responses upstream
-naming the reasoning summary, before anything streamed, is asked once more without it; once that request is answered,
-that site model's later calls, or that provider's through that interface at that address, leave it out until the
-service restarts (at most 1 000 upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
-the second request too, and nothing is remembered.
+naming the reasoning summary, before anything streamed, is asked once more without it; once that request is answered
+(finished as the model meant to, with visible text or a whole tool call), that site model's later calls, or that
+provider's through that interface at that address, leave it out for an hour, in that process only (at most 1 000
+upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
+the second request too, and nothing is remembered. Nothing learned from an upstream's error is ever written anywhere.
 
 A 400 or 422 refusing the reasoning effort before output also gets one retry. Leave out only the refused effort,
 including the disabled switch when the relay describes that as effort `none`. Keep any separate summary or
-enabled switch. The successful omission is remembered for that address, interface, model and value.
-A provider keeps these with the model's other learned facts under `learned[protocol].efforts`. Site models
-have no provider row, so migration 145 keeps their refusals by route. Both survive a restart.
+enabled switch. Once the retry answered, the omission is kept for that address, interface, model and value for an
+hour, in that process only. On Responses the off value is also left out once after a 400 or 422 that names nothing
+(no parameter, no code of its own, no field, length or attachment in its words), unless the model took it within the
+hour. Every fallback of a call — cache hints dropped, a recording replaced, a replay lowered, a field left out, the
+same call made again on Chat or at a smaller window — shares three sends, and an answer teaches only the last
+request's one change. A reply made without its level says so in its line (`via.levelLeftOut`, migration 152).
 
 Older catalogue snapshots and provider editors discarded explicit off. A list of positive levels alone
-cannot say that off is unavailable. Offer off until this model refuses it. The provider view then says
-`offRefused: true` on that interface. Where there are positive levels, the lowest replaces off in the
-picker, new Agent defaults and the effective level of older Agents. Their settings stay as saved. A
-draft and a provider test use the same rule. A model without a known positive level keeps its plain
-output limit and the refused field stays out.
+cannot say that off is unavailable: off is always offered, and a model's levels are what it declares (its
+owner's list, else the catalogue's), never what an upstream's error seemed to say. Migration 152 drops
+`site_effort_refusals` (145), and a provider model's `learned[protocol].efforts` of earlier releases is no
+longer read.
 
 **Tools.** A call may offer tools (`tools`: a name, a description and an input JSON Schema each); none is run by the
 gateway, and each call is one round. They go in the protocol's own shape, the model left to choose (`openai_chat`:
@@ -6218,7 +6221,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // an Agent's reply, for the Agent's owner only (absent for everyone else): the
                                        // model and reasoning level its run used (`levelLeftOut: true` only when the upstream
                                        // refused that level and the reply was made without it, at the model's own default;
-                                       // migration 147), and what you were charged for it (below);
+                                       // migration 152), and what you were charged for it (below);
                                        // `proactive: true` only when nobody called the Agent for it (otherwise absent)
   "lookups": { "search": 2, "file": 1, "time": 1 },   // an Agent's reply whose tools ran: how many calls of each kind
                                        // (only kinds above 0), to whoever reads the reply (What a reply looked up, below)

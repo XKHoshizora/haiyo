@@ -25,7 +25,9 @@ export interface Prepared {
    * Count entries before neighbouring ones merge into a turn. Keep that count and the plan's offer beside
    * the record until the worker opens the first stream. Neither the record nor those facts go on the request.
    */
-  readonly diagnostics?: { record: RunDiagnostics; audio?: () => RunDiagnostics["audio"]; reasoningBasis: NonNullable<RunDiagnostics["reasoning_basis"]>; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
+  readonly diagnostics?: { record: RunDiagnostics; audio?: () => RunDiagnostics["audio"]; reasoningBasis: NonNullable<RunDiagnostics["reasoning_basis"]>; entries: number; drawing: "unavailable" | "removed_for_room" | "offered";
+    /** The deployment caches prompts (`REPLY.promptCache`): the record keeps what the vendor says was read from and written to one. */
+    cachesPrompts?: true };
   /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
    * admission, before any output, and give that one retry precedence over lowering replay. */
   readonly retryWindow?: (deadline: number) => Promise<Prepared | RunEnd>;

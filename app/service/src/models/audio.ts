@@ -11,8 +11,9 @@ export type AudioOmission = "no_audio" | "audio_format" | "audio_size" | "audio_
  */
 export const AUDIO_ACCEPTANCE = { responses: true, paidSite: false };
 
-/** The lists and the reply must see the same refusal. Keep just the route, never a key or a call.
- * Six hours as for tools, but a model next to this one at the same address may still hear perfectly. */
+/** The lists and the reply must see the same refusal. Keep just the route, never a key or a call, in this process for an
+ * hour (as gateway.ts `ROUTE_MEMORY_MS`): learned from an answer that came without the recording, never written anywhere.
+ * A model next to this one at the same address may still hear perfectly. */
 const refusals = new Map<string, number>();
 const key = (r: Route) => JSON.stringify([r.upstreamId, r.baseUrl, r.protocol, r.model]);
 
@@ -20,7 +21,7 @@ export function refusedAudio(route: Route): void {
   if (!route.upstreamId) return;
   const id = key(route);
   refusals.delete(id);
-  refusals.set(id, Date.now() + 6 * 60 * 60 * 1000);
+  refusals.set(id, Date.now() + 60 * 60 * 1000);
   if (refusals.size > 1000) refusals.delete(refusals.keys().next().value!);
 }
 

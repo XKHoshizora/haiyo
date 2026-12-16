@@ -60,8 +60,9 @@ async function posted(id: string, before: string, after: string) {
 }
 async function record(run: string, asked: boolean, followed_up = false, acted = false) {
   await vi.waitFor(async () => {
-    const row = (await db.query("select diagnostics->'promise' as events from agent_runs where id = $1", [run])).rows[0];
-    expect(isDeepStrictEqual(row?.events, { asked, followed_up, acted })).toBe(true);
+    // (Every record is version nine now: the follow-up's mark on the announcing run's record names no version.)
+    const row = (await db.query("select diagnostics->'promise' as events, diagnostics->>'version' as version from agent_runs where id = $1", [run])).rows[0];
+    expect(isDeepStrictEqual([row?.version, row?.events], ["9", { asked, followed_up, acted }])).toBe(true);
   });
 }
 

@@ -231,7 +231,7 @@ interface ViaRow {
   via_source: "site" | "provider" | "external" | null;
   via_model: string | null;
   via_reasoning: ReasoningLevel | null;
-  /** The upstream refused that level and the reply was made without it (migration 147). */
+  /** The upstream refused that level and the reply was made without it (migration 152). */
   via_left_out?: boolean | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
   via_points: string | null;
