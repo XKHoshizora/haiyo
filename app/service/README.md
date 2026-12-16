@@ -293,7 +293,7 @@ request is refused),
 (booleans, default `true`, the owner's ruling of 2026-11-29; `crossOwner`, when absent, follows `enabled`, and is taken only with it),
 `onlyOwners` (empty: every owner), every count, share, weight and threshold listed there with its default and range; any other key, a
 value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with the other shares of the site's judgements over 1
-(`FRIENDS`', `MEMORY`'s and `PROACTIVE`'s `judgeShare` and the optional question's 0.05: Proactive replies, The day's judgements; the
+(`FRIENDS`', `MEMORY`'s and `PROACTIVE`'s `judgeShare`, the optional question's 0.05 and pictures' 0.05: Proactive replies, The day's judgements; the
 error says which value is a default), `routeReplyNoAt` not below `routeReplyAt` (likewise), `turnsPerSide` 1 (X's opening is the first of X's turns: Y could never
 answer), or a removed key (`askerTurnsPerDay`, `waitsYesAt`, `waitsNoAt`, `settledYesAt`) stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
 then reachable),
@@ -5413,7 +5413,7 @@ so that nothing of an unsent errand shows on the other side.
 - `judgePerOwnerDay` (6000; 1–100 000), `judgeShare` (0.3; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with the other shares at most 1 together: The day's judgements).
   **Milestone 2** (the plan's §5): a reference thread costs about 94 judge calls (157 at its bound; 366 / 669 run to the far fuse), so
   6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 40 000 and `judgeShare` 0.3 errands get 12 000 calls a day, all owners
-  together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.25 (10 000). Past an owner's count routing is unsure
+  together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.2 (8 000). Past an owner's count routing is unsure
   (bounded continuation) and X's steps stop with `privacy_spent`.
   **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
   turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
@@ -8213,7 +8213,7 @@ calibrated on the real judgement model (`docs/acceptance/batch2d/calibration.md`
 | `fuse` | `{"perSeconds": 10, "perHour": 30}` (1–3 600, 1–100 000) | At most one proactive reply of an Agent in a group within this many seconds, and this many within an hour |
 | `perGroupHour` | 600 (1–100 000) | Judgements asked for within any hour about one group, at most; beyond, its messages are not judged until the hour slides on |
 | `perSenderHour` | 300 (1–100 000) | The same about the messages of one sender, in all groups together, so no account can use up the site's `dailyLimit` |
-| `judgeShare` | 0.2 (0–1) | The judgements about what is said in groups that nobody asked an Agent about — whether an Agent volunteers a reply, and what Agents with memory hear (`MEMORY.listenShare` of this) — are held, all groups' together, to this share of `JUDGE.dailyLimit` (8 000 of 40 000): what errands' (0.3), friend chats' (0.2), memory's (0.25) and the optional question's (0.05) shares leave of it, so that however much is said in groups, it never takes what the privacy guards and errands need. Past it no Agent volunteers or listens until the next site day; whoever calls one is answered as ever |
+| `judgeShare` | 0.2 (0–1) | The judgements about what is said in groups that nobody asked an Agent about — whether an Agent volunteers a reply, and what Agents with memory hear (`MEMORY.listenShare` of this) — are held, all groups' together, to this share of `JUDGE.dailyLimit` (8 000 of 40 000): what errands' (0.3), friend chats' (0.2), memory's (0.2), pictures' (0.05) and the optional question's (0.05) shares leave of it, so that however much is said in groups, it never takes what the privacy guards and errands need. Past it no Agent volunteers or listens until the next site day; whoever calls one is answered as ever |
 
 `MEMORY`, JSON, every field optional (unset, empty or `{}`: every default; an unknown key or a value out of range stops the
 start, naming it): the numbers an Agent's memory is tuned by (`config.memory`). Sizes are in weight (How memory is measured), times in
@@ -8238,7 +8238,7 @@ milliseconds.
 | `dreamSweepMs`, `dreamIdleMs`, `dreamEveryMs` | 900 000 (1–86 400 000), 10 800 000 (1–604 800 000), 72 000 000 (1–2 592 000 000) | 入梦 (An Agent's memory): how often the sweep looks for owners to consolidate; how long an owner must have sent no message anywhere; the least time between two dreams of an owner, and between two naps of a room |
 | `napAt`, `faithfulAt` | 0.8, 0.6 (0–1) | A room a change leaves at or above this share of its limit is consolidated at once (a nap); a dream's merge, rewrite or split of entries is applied when the judgement model is at least this sure the result adds nothing the entries did not say and loses nothing they did (a merge or a rewrite: every one of its questions, one per entry and one whether anything was added, the lowest deciding; a review's merge is not judged: its notes are joined in their own words, `mergeAuto`) |
 | `judgePerOwnerDay` | 300 (1–1 000 000) | At most this many live judgements a site day are charged to one owner's memory (sorting, the duplicate test, the write gate, the faithful check, the hearsay pre-check, whether the owner asked, the persona aid's sentences — which stop at half of it, so that sorting keeps priority; `memory_judge_usage`, counted as `judge_usage` is): past it that owner's memory checks are skipped as "no answer" (a new note goes into the vault, a duplicate is not detected, a dream's op needing a check is dropped, a re-sort leaves the note alone, the hearsay pre-check fails open to its hourly cap, a review's remove waits for the owner's yes). One owner can never use up what everyone else's checks need; memory as a whole stops at `judgeShare` of the site's `dailyLimit` |
-| `judgeShare` | 0.25 (0–1; 0.5 before errands' milestone 2 doubled `dailyLimit`: 10 000 a day either way) | Memory's live judgement requests (all owners together) are held to this share of the site's judge `dailyLimit`, counted on memory's own requests (the day's sum of `memory_judge_usage`): once they have reached it, or the site's day is used up, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay`. What anybody else asks is never counted as memory's |
+| `judgeShare` | 0.2 (0–1; 0.25 until pictures' questions had a twentieth of their own, 0.5 before errands' milestone 2 doubled `dailyLimit`) | Memory's live judgement requests (all owners together) are held to this share of the site's judge `dailyLimit` (8 000 of 40 000), counted on memory's own requests (the day's sum of `memory_judge_usage`), each taken before it is asked, under the day's lock (a request that never went out gives it back): once they have reached it, or the site's day is used up, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay`. What anybody else asks is never counted as memory's |
 | `explicitAt` | 0.7 (above 0, up to 1) | In the owner's own conversation a review's `remove` is applied at once only when the judgement model is at least this sure the owner's words in the review's window asked to forget or delete something they had told before (An Agent's memory, *In the owner's own conversation memory asks as little as it can*); below it, or with no answer, it waits for the owner's yes. Asked whatever the words (no list decides it); a `lock` is never asked about. 0.7 as calibrated on the real judgement model over the 297 windows of `calibration/memory-explicit.jsonl`, every one asked as production asks it (`scripts/calibrate-memory.mjs --mode explicit`): at 0.7 no window that did not ask passes, and 3 of the 98 that did are missed (a card each). 0 is refused: every answer would be a yes |
 | `personaFactAt` | 0.38 (0–1) | The persona aid (Agent social, `POST /api/agents/:id/persona-facts/:seq`): a sentence of a persona the judgement model is at least this sure tells a stranger a fact of the owner's or another real person's life is a candidate for a card. 0.4 as calibrated on the real judgement model over the 200 sentences of `calibration/persona-facts.jsonl` (`scripts/calibrate-memory.mjs --mode persona`): no sentence about the Agent itself or how the owner wants to be answered scored above 0.26, no fact below 0.53; at 0.3 to 0.5 none on the wrong side |
 | `writeGate` | `"on"` (`"off"`, `"observe"`, `"on"`) | With the gate on, the review is told that most conversations leave nothing new, that a verdict on one result and directions for one task are not preferences, and to answer with no operations only when none applies (`seen` and, when offered, `used` still count). After the whole answer's duplicate, vault and forget checks, one judgement per remaining addition asks about a general rule, a fact of the owner's life, a taste or habit and an explicit request to remember. Only four answers below 0.5 leave it out. A missing or unusable answer keeps it. Only what remains can reach a note, a card or the count on a notice. With nothing left to change, nothing appears in chat. `"observe"` and `"off"` keep the previous review text and writes. `"observe"` counts what would have been left out. `"off"` skips the check on additions. In every mode a replace's new text is checked for counting alone (Memory counters). |
@@ -8309,8 +8309,10 @@ nothing more is judged, and what a decision still in flight decides is dropped (
    - One yes/no question, key `q_a{i}`, about each option that sent one of the messages shown (the quiet question):
      “群里有一个 AI 助手「{name}」。记录里标着“{name}（Agent）”的是它说过的话。最新这条消息是在让{name}别再说话、安静一点，
      或者表示它打扰到大家了。”
-2. *Ask, outside any transaction.* One call (the judgement client, below). Whatever comes of it, the call is counted
-   (`judge_usage.calls` + 1 and `unasked_calls` + 1, whether an Agent could be picked or it only listens) and every option is stamped as judged now (`judged_at`), each in a statement of its own.
+2. *Ask, outside any transaction.* First its unit is taken (`judge_usage.calls` + 1 and `unasked_calls` + 1, in one statement that
+   succeeds only under the groups' share — or, for a judgement that only listens, under `listenShare` of it): not taken, nothing is asked
+   and nothing stamped (two decisions racing for the last unit ask once). Then one call (the judgement client, below); the unit stays
+   whatever comes of it, unless its request never went out, and every option is stamped as judged now (`judged_at`).
 3. *Settle.* Only answers to the questions asked are read. The winner is the Agent option with the highest `pick`
    probability (a tie: the lowest id); `nobody`'s own probability is not compared — the winner's threshold decides —, and
    there is no winner unless `pick` gives a probability for every option asked, `nobody` included, and they add up to
@@ -8407,22 +8409,26 @@ delete ends a proactive reply as any reply (Agents and runs, Pause and delete), 
 **`memory_stats`** (migration `040_memory_stats.sql`; the memory counters below): `(day, name, n)`, one row per site day (midnight in
 `SITE_TIMEZONE`) and counter name.
 
-**`memory_judge_usage`** (migration `037_memory_judge_usage.sql`): `(owner_id, day, calls)`, one row per owner and site day, kept like `judge_usage` for the judgement calls made on behalf of one owner's memory (`MEMORY.judgePerOwnerDay`), and, summed over the day, all of memory's (`MEMORY.judgeShare`); a failed check means no answer, a failed count changes no answer.
+**`memory_judge_usage`** (migration `037_memory_judge_usage.sql`): `(owner_id, day, calls)`, one row per owner and site day, kept like `judge_usage` for the judgement calls made on behalf of one owner's memory (`MEMORY.judgePerOwnerDay`), and, summed over the day, all of memory's (`MEMORY.judgeShare`); each unit taken before memory asks, so a check or a count that fails means no answer.
 
-**`judge_usage`** (`src/judge/day.ts`; migrations `028_judge_usage.sql`, `147_judge_day_parts.sql`): `(day, calls, unasked_calls,
-optional_calls)`, one row per site day (midnight in `SITE_TIMEZONE`);
-each call made adds one to `calls`, a failed one too, whoever asked: errands and friend chats (which keep their own counts besides and
-reserve before they ask), memory, what is said in groups that nobody asked an Agent about (also `unasked_calls`: whether one
-volunteers, what listening Agents hear), the question after a reply that called no tool (also `optional_calls`; Agents and runs), and
-the one or two a picture asks (whether a reply invited a portrait and its owner agreed, which picture was meant, whose words a
-description carries: counted, never refused).
-*The day's judgements* are shared out: every kind that may be refused is held to a share of its own — errands 0.3
-(`ERRANDS.judgeShare`), friend chats' turns and privacy guards 0.2 (`FRIENDS.judgeShare`), memory 0.25 (`MEMORY.judgeShare`), the
-groups' 0.2 (`PROACTIVE.judgeShare`), the optional question 0.05 — and the shares add up to at most the whole day (more stops the
-start). So with every other kind at the whole of its share, the privacy guards and errands still have every unit of their own; only a
-picture's one or two questions, which a person asked for, are on no share. It is read before asking, so decisions at the same moment can pass
-`dailyLimit` by a few (no more than are in flight). At the limit nothing is judged until the next site day: nobody
-replies unasked, and mentions are untouched. Judgements are never charged to anyone, held, or shown in `GET /api/usage`.
+**`judge_usage`** (`src/judge/day.ts`; migrations `028_judge_usage.sql`, `147_judge_day_parts.sql`, `149_judge_picture_calls.sql`):
+`(day, calls, unasked_calls, optional_calls, picture_calls)`, one row per site day (midnight in `SITE_TIMEZONE`);
+each call adds one to `calls`, whoever asked: errands and friend chats (which keep their own counts besides), memory (and its own rows,
+`memory_judge_usage`), what is said in groups that nobody asked an Agent about (also `unasked_calls`: whether one volunteers, what
+listening Agents hear), the question after a reply that called no tool (also `optional_calls`; Agents and runs), and a picture's one or
+two questions (also `picture_calls`: whether a reply invited a portrait and its owner agreed, which picture was meant, whose words a
+description carries).
+*The day's judgements* are shared out: every kind is held to a share of its own — errands 0.3 (`ERRANDS.judgeShare`), friend chats'
+turns and privacy guards 0.2 (`FRIENDS.judgeShare`), memory 0.2 (`MEMORY.judgeShare`), the groups' 0.2 (`PROACTIVE.judgeShare`), a
+picture's questions 0.05, the optional question 0.05, each rounded down to whole calls — and the shares add up to at most the whole day
+(more stops the start: `ERRANDS`, `FRIENDS`, `MEMORY` and `PROACTIVE`'s `judgeShare` are read for it, the two twentieths are fixed).
+Every kind takes its unit BEFORE it asks, in one statement that succeeds only under its share (errands, friend chats and memory: in one
+transaction under the day's lock), so two callers racing for a kind's last unit never both have it; a unit whose request never went
+out (nothing sent: no place among the client's calls, a key unset, the service stopping) is given back, and one that went out stays
+whatever came of it (it may be billed). So with every other kind at the whole of its share, the privacy guards and errands still have
+every unit of their own. A picture's question past its share is not asked (its caller's no answer: no portrait offered, the reply's
+first call turned back once, or the group check reads no). At the limit nothing is judged until the next site day: nobody replies
+unasked, and mentions are untouched. Judgements are never charged to anyone, held, or shown in `GET /api/usage`.
 
 **The judgement client** (`src/judge/client.ts`). `POST <url>` with `Authorization: Bearer <key>` and `{"model", "state",
 "questions": {"<key>": {"type": "noul", "instructions"} | {"type": "choice", "instructions", "criteria": {"<option>":

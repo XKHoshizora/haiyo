@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { loadConfig, OPTIONAL_JUDGE_SHARE } from "../src/config.ts";
+import { loadConfig } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { createErrands } from "../src/errands/service.ts";
@@ -165,15 +165,15 @@ describe("ERRANDS", () => {
 
   test.each(Object.entries(RANGES))("%s: its bounds are taken; below its minimum and above its maximum stop the start naming ERRANDS", (key, [min, max, whole]) => {
     // judgeShare's maximum is taken only with every other share of the judgements' day at 0 (the cross-check): that is the row's world —
-    // and the optional question's twentieth is always there, so the most it can take is 0.95. Likewise routeReplyAt's and routeReplyNoAt's
+    // and the optional question's and pictures' twentieths are always there, so the most it can take is 0.9. Likewise routeReplyAt's and routeReplyNoAt's
     // whole range is taken only with the other closed (both set, No must be below: D2's cross-check, its own test).
     const other = key === "routeReplyAt" ? { routeReplyNoAt: null } : key === "routeReplyNoAt" ? { routeReplyAt: null } : {};
     const alone = { MEMORY: '{"judgeShare":0}', FRIENDS: '{"judgeShare":0,"startShare":0}', PROACTIVE: '{"judgeShare":0}' };
     const errands = (v: object) => loadConfig({ ...base, ...(key === "judgeShare" ? alone : {}), ERRANDS: JSON.stringify({ ...other, ...v }) }).errands;
-    const top = key === "judgeShare" ? 1 - OPTIONAL_JUDGE_SHARE : max;
+    const top = key === "judgeShare" ? 0.9 : max;
     expect(errands({ [key]: min })[key as keyof typeof DEFAULTS]).toBe(min);
     expect(errands({ [key]: top })[key as keyof typeof DEFAULTS]).toBe(top);
-    if (top !== max) expect(() => errands({ [key]: max }), `${key} with the optional question's share`).toThrow(/more than 1/);
+    if (top !== max) expect(() => errands({ [key]: max }), `${key} with the optional question's and pictures' shares`).toThrow(/more than 1/);
     const step = whole ? 1 : 0.01;
     expect(() => errands({ [key]: min - step }), `${key} below`).toThrow(/^Invalid configuration: ERRANDS: /);
     expect(() => errands({ [key]: max + step }), `${key} above`).toThrow(/^Invalid configuration: ERRANDS: /);
@@ -207,12 +207,13 @@ describe("ERRANDS", () => {
     // (Integration part 3, item 4: `enabled` defaults to true, so `crossOwner: true` alone is taken; only an explicit `enabled: false` with it stops.)
     expect(errands({ crossOwner: true }).crossOwner).toBe(true);
     expect(() => errands({ enabled: false, crossOwner: true })).toThrow(/ERRANDS.*crossOwner|crossOwner.*ERRANDS/);
-    // The others' shares at their defaults (friends 0.2, memory 0.25, groups 0.2, the optional question 0.05) and errands' at 0.9: over 1.
+    // The others' shares at their defaults (friends 0.2, memory 0.2, groups 0.2, the optional question and pictures 0.05 each) and errands'
+    // at 0.9: over 1.
     expect(() => errands({ judgeShare: 0.9 })).toThrow(/ERRANDS/);
     expect(errands({ judgeShare: 0.25 }).judgeShare).toBe(0.25);
     expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.9}', ERRANDS: '{"judgeShare":0.2}' })).toThrow(/ERRANDS/);
     // Exactly the whole day is taken.
-    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.35}', ERRANDS: '{"judgeShare":0.2}' }).errands.judgeShare).toBe(0.2);
+    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.3}', ERRANDS: '{"judgeShare":0.2}' }).errands.judgeShare).toBe(0.2);
     // Milestone 2, D2: routeReplyNoAt not below routeReplyAt, both set: refused (equal too); either unset, or below: taken.
     expect(() => errands({ routeReplyNoAt: 0.7, routeReplyAt: 0.6 })).toThrow(/ERRANDS.*routeReplyNoAt/);
     expect(() => errands({ routeReplyNoAt: 0.6, routeReplyAt: 0.6 })).toThrow(/ERRANDS.*routeReplyNoAt/);
@@ -226,11 +227,11 @@ describe("ERRANDS", () => {
     expect(() => errands({ routeReplyNoAt: 0.9 })).toThrow("ERRANDS: routeReplyNoAt (0.9) is not below routeReplyAt (0.85, its default)");
     expect(() => errands({ routeReplyNoAt: 0.7, routeReplyAt: 0.6 })).toThrow("ERRANDS: routeReplyNoAt (0.7) is not below routeReplyAt (0.6)");
     const over = (errands: string, friends: string, memory: string, groups: string) =>
-      `the shares of JUDGE's dailyLimit together are more than 1: ERRANDS judgeShare (${errands}), FRIENDS judgeShare (${friends}), MEMORY judgeShare (${memory}), PROACTIVE judgeShare (${groups}) and the optional question's 0.05`;
+      `the shares of JUDGE's dailyLimit together are more than 1: ERRANDS judgeShare (${errands}), FRIENDS judgeShare (${friends}), MEMORY judgeShare (${memory}), PROACTIVE judgeShare (${groups}), and the optional question's 0.05 and pictures' 0.05`;
     expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.8}' })).toThrow(over("0.3, its default", "0.2, its default", "0.8", "0.2, its default"));
-    expect(() => errands({ judgeShare: 0.9 })).toThrow(over("0.9", "0.2, its default", "0.25, its default", "0.2, its default"));
+    expect(() => errands({ judgeShare: 0.9 })).toThrow(over("0.9", "0.2, its default", "0.2, its default", "0.2, its default"));
     expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.9}', ERRANDS: '{"judgeShare":0.2}' })).toThrow(over("0.2", "0.2, its default", "0.9", "0.2, its default"));
-    expect(() => loadConfig({ ...base, PROACTIVE: '{"judgeShare":0.25}' })).toThrow(over("0.3, its default", "0.2, its default", "0.25, its default", "0.25"));
+    expect(() => loadConfig({ ...base, PROACTIVE: '{"judgeShare":0.25}' })).toThrow(over("0.3, its default", "0.2, its default", "0.2, its default", "0.25"));
   });
 
   test("turnsPerSide 1 stops the errands' start once steps are built (X's opening is the first of X's turns: Y could never answer); milestone 1's clamp keeps 1", () => {

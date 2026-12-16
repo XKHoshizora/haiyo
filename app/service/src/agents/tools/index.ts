@@ -110,7 +110,7 @@ export interface ToolDeps {
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
   /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
-  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone">;
+  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;

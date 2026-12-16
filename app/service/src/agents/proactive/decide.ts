@@ -6,7 +6,7 @@ import { appendSystem } from "../../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import { JudgeError, type Answer, type Judge } from "../../judge/client.ts";
-import { countJudgement, judgementsOn, unaskedJudgementsOn } from "../../judge/day.ts";
+import { judgementsOn, releaseJudgement, reserveJudgement, unaskedJudgementsOn, wentOut } from "../../judge/day.ts";
 import type { StoredMessage } from "../../messages/model.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent, othersAdmissible, othersReached } from "../../metering/others.ts";
@@ -118,7 +118,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
     deps.onAsk?.();
   };
   const ask = async (r: JudgeRequest) => {
-    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day);
+    if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day, invitation !== null || options.length > 0 ? "groups" : "listen");
     if (!config.friends) return null;
     const friends = { db, judge, config: { ...config, friends: config.friends }, log };
     if (await reserveFriendCalls(friends, invitation.senderId, 1, "continue")) return null;
@@ -181,13 +181,22 @@ export async function mayListen(db: Queryable, day: string, config: Pick<DecideD
 }
 
 /**
- * Asks the judgement model `request` once, each channel for at most `timeoutMs` and nothing longer than all of them together, and
- * counts one more of the site's judgements of `day`, and of the groups' share of it, whatever came of it — whether it asks if an Agent
- * volunteers or only listens. The answers, or null when there were none (logged, why coarsely: `judge_failed`).
+ * Asks the judgement model `request` once, each channel for at most `timeoutMs` and nothing longer than all of them together, after
+ * taking its unit of the groups' share of `day` (judge/day.ts `reserveJudgement`: `groups`, one that may pick an Agent; `listen`, one
+ * that only listens, within `MEMORY.listenShare` of that share) — not taken, nothing is asked (null, and `onAsk` is not called: two
+ * decisions racing for the last unit ask once). The unit stays whatever came of the request, unless it never went out. The answers, or
+ * null when there were none (logged, why coarsely: `judge_failed`).
  */
-export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "config" | "log" | "onAsk">, request: JudgeRequest, conversationId: string, day: string): Promise<Map<string, Answer> | null> {
+export async function askJudgement(
+  deps: Pick<DecideDeps, "db" | "judge" | "config" | "log" | "onAsk">,
+  request: JudgeRequest,
+  conversationId: string,
+  day: string,
+  kind: "groups" | "listen",
+): Promise<Map<string, Answer> | null> {
   const { db, judge, config, log } = deps;
   if (judge === null || config.judge === null) return null;
+  if (!(await reserveJudgement(db, config, day, kind))) return null;
   let answers: Map<string, Answer> | null = null;
   const deadline = AbortSignal.timeout(config.judge.timeoutMs * Math.max(1, config.judge.channels.length));
   deps.onAsk?.();
@@ -197,8 +206,8 @@ export async function askJudgement(deps: Pick<DecideDeps, "db" | "judge" | "conf
     // Why, coarsely (`JudgeError.reason`; out of all the channels' time together: `timeout`).
     const reason = err instanceof JudgeError ? err.reason : deadline.aborted ? "timeout" : "network";
     log.info({ metric: "judge_failed", reason, conversationId }, "the judgement model gave no answer: nothing comes of this judgement");
+    if (!wentOut(err)) await releaseJudgement(db, day, kind);
   }
-  await countJudgement(db, day, true);
   return answers;
 }
 

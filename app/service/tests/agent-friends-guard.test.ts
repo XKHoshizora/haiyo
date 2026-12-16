@@ -3,7 +3,7 @@ import { siteDay } from "../src/accounts/store.ts";
 import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
 import { mayListen } from "../src/agents/proactive/decide.ts";
 import { reserveCalls } from "../src/errands/judge.ts";
-import { countJudgement, OPTIONAL_SHARE, reserveOptional } from "../src/judge/day.ts";
+import { OPTIONAL_SHARE, PICTURE_SHARE, reserveJudgement, reserveMemoryJudgement, reserveOptional } from "../src/judge/day.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -260,7 +260,7 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
     }
   });
 
-  it("the shares of the site's day add up: with memory, the groups and the optional question each at the whole of theirs, the privacy guards and errands still have every unit of their own, and the day ends at its limit", async () => {
+  it("the shares of the site's day add up: with memory, the groups, pictures and the optional question each at the whole of theirs, the privacy guards and errands still have every unit of their own, and the day ends at its limit", async () => {
     const a = await signUp(app, `shares${++n}`);
     const b = await signUp(app, `shares${++n}`);
     const config = app.deps.config;
@@ -275,16 +275,22 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
     let optional = 0;
     while ((await reserveOptional(deps, signal)) === null) optional++;
     expect(optional).toBe(limit * OPTIONAL_SHARE);
-    // Every judgement about what is said in groups (whether an Agent volunteers, what listening Agents hear), counted as they are, to the
-    // whole of their share; memory's own, counted as memory counts them, to the whole of its.
-    const groups = Math.round(config.proactive.judgeShare * limit);
-    for (let i = 0; i < groups; i++) await countJudgement(db, day, true);
+    // Every judgement about what is said in groups (whether an Agent volunteers, what listening Agents hear), and a picture's questions,
+    // each taken as they take them until refused: the whole of their shares and no more. Memory's own to the whole of its (as counted).
+    let groups = 0;
+    while (await reserveJudgement(db, config, day, "groups")) groups++;
+    expect(groups).toBe(Math.round(config.proactive.judgeShare * limit));
+    let pictures = 0;
+    while (await reserveJudgement(db, config, day, "pictures")) pictures++;
+    expect(pictures).toBe(limit * PICTURE_SHARE);
     const memory = Math.round(config.memory.judgeShare * limit);
-    for (let i = 0; i < memory; i++) await countJudgement(db, day);
+    expect(memory).toBe(limit / 5);
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [b.id, day, memory]);
+    await db.query("update judge_usage set calls = calls + $2 where day = $1::date", [day, memory]);
     // Each of them is at its share: nothing more is asked of any.
     expect(await reserveOptional(deps, signal)).toBe("share");
     expect(await mayListen(db, day, config, deps.log)).toBe(false);
+    expect(await reserveMemoryJudgement(db, config, a.id, day)).toBe("site_share");
     // Errands, then friend chats' privacy guards: every unit of each one's own share, in one reservation each — and not one more.
     const errands = Math.round(config.errands.judgeShare * limit);
     const friends = Math.round(config.friends.judgeShare * limit);

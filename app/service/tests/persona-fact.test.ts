@@ -367,9 +367,10 @@ describe("the persona aid's worker", () => {
 
   it("the site's half: at half of memory's share of the site's day nothing more is asked, the version stays read (fix 1, F1)", async () => {
     await clearBacklog();
-    // judgeShare 0.25 (I3's flip; 0.5 before) of this file's dailyLimit 20 000: memory stops at 5 000, the persona aid at half of that.
+    // judgeShare 0.2 (0.25 before pictures had a share of their own) of this file's dailyLimit 20 000: memory stops at 4 000, the persona
+    // aid at half of that.
     const half = (app.deps.config.memory.judgeShare * JUDGE.dailyLimit) / 2;
-    expect(half).toBe(2500);
+    expect(half).toBe(2000);
     const w = await world(`${FACT}${FACT2}`);
     await setOwnerUsed(await elsewhere(), half - 1);
     judge.answer(scoring({ [FACT]: 0.9 }));
@@ -527,15 +528,34 @@ describe("why there is no answer, and what the aid does with it (round 1, A2)", 
     return j;
   };
   const high = (sentence: string) => (state: string) => (sentenceOf(state) === sentence ? 0.9 : 0.05);
+  /**
+   * `db` whose statements — its own and those of the transactions it opens (a judgement's unit is taken in one) — are shown to `on`
+   * first, which may refuse one by throwing.
+   */
+  const intercepted = (on: (sql: string) => void): Db => {
+    const wrap = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(t, prop, receiver) {
+          if (prop === "query")
+            return (sql: string, ...rest: unknown[]) => {
+              try {
+                on(sql);
+              } catch (err) {
+                return Promise.reject(err);
+              }
+              return (t as unknown as { query: (...a: unknown[]) => unknown }).query(sql, ...rest);
+            };
+          if (prop === "tx") return (fn: (c: object) => unknown) => (t as unknown as { tx: (f: (c: object) => unknown) => unknown }).tx((c) => fn(wrap(c)));
+          return Reflect.get(t, prop, receiver);
+        },
+      });
+    return wrap(db);
+  };
   /** `db`, with the `n`-th statement matching `when` and every later one failing. */
   const failingFrom = (when: RegExp, from: number): Db => {
     let seen = 0;
-    return new Proxy(db, {
-      get(target, prop, receiver) {
-        if (prop !== "query") return Reflect.get(target, prop, receiver);
-        return (sql: string, ...rest: unknown[]) =>
-          when.test(sql) && ++seen >= from ? Promise.reject(new Error("db hiccup")) : (target.query as (...a: unknown[]) => unknown)(sql, ...rest);
-      },
+    return intercepted((sql) => {
+      if (when.test(sql) && ++seen >= from) throw new Error("db hiccup");
     });
   };
 
@@ -556,15 +576,9 @@ describe("why there is no answer, and what the aid does with it (round 1, A2)", 
     // The stop while the limits are read (fix 1, F4): nothing is sent, nothing counted.
     const e = await claimed();
     const stopsOnRead = new AbortController();
-    const reading = new Proxy(db, {
-      get(target, prop, receiver) {
-        if (prop !== "query") return Reflect.get(target, prop, receiver);
-        return (sql: string, ...rest: unknown[]) => {
-          if (/^\s*select calls from judge_usage/.test(sql)) stopsOnRead.abort();
-          return (target.query as (...a: unknown[]) => unknown)(sql, ...rest);
-        };
-      },
-    }) as Db;
+    const reading = intercepted((sql) => {
+      if (/^\s*select calls from judge_usage/.test(sql)) stopsOnRead.abort();
+    });
     const unasked = answering(() => 0.9);
     expect(await run(unasked, e.agent, stopsOnRead.signal, { db: reading })).toBe(0);
     expect([unasked.calls, await stamp(e.agent), await ownerUsedOf(e.agent.ownerId)]).toEqual([0, 0, 0]);

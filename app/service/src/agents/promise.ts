@@ -1,6 +1,7 @@
+import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { askFriendJudge, type FriendJudgeDeps } from "./friends/judge.ts";
-import { reserveOptional } from "../judge/day.ts";
+import { releaseJudgement, reserveOptional } from "../judge/day.ts";
 
 /**
  * The question measured on the three languages (docs/design/2026-12-15-said-it-would.md, unkept_b).
@@ -35,8 +36,8 @@ const unkept = {
 } as const;
 
 /**
- * Count the question before sending it: on the site's day and on its own counter (judge/day.ts), on nobody's share.
- * A refused count or a stop while waiting for the day lock leaves the judge alone. Once asked, even a
+ * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
+ * waiting for the day's row leaves the judge alone; a stop after the unit was taken, before asking, gives it back. Once asked, even a
  * failed call costs that unit. This check can only give the Agent another turn: no answer can veto a post.
  */
 export async function unkeptPromise(
@@ -49,7 +50,10 @@ export async function unkeptPromise(
   const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
   if (mode === "off" || at === null || stop.aborted || stopped()) return false;
   if (await reserveOptional(deps, stop)) return false;
-  if (stop.aborted || stopped()) return false;
+  if (stop.aborted || stopped()) {
+    await releaseJudgement(deps.db, siteDay(new Date(), deps.config.siteTimezone), "optional").catch(() => {});
+    return false;
+  }
   asked();
   const answer = (await askFriendJudge(deps, stateOf(state), [unkept], stop))?.get(unkept.key);
   return !stop.aborted && !stopped() && mode === "on" && answer?.type === "noul" && answer.p >= at;

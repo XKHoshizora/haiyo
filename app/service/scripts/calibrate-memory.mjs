@@ -232,7 +232,7 @@ SN(F.persona, 'PERSONA_FACT key', 'const PERSONA_FACT = "persona_fact";')
 SN(F.persona, 'persona question', 'const QUESTION: Question = { key: PERSONA_FACT, type: "noul", instructions: PERSONA_FACT_INSTRUCTIONS };')
 // The state: the sentence's trimmed text (`asked`), then the Agent's and the owner's public names (persona-aid.ts personaState; the
 // worker's claim gives them as `labelName` of each one's display name and handle).
-SN(F.persona, 'persona state', 'personaState(s.asked, agent.names), [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE, chargeUnsent: false })')
+SN(F.persona, 'persona state', 'personaState(s.asked, agent.names), [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE })')
 SN(F.persona, 'personaState', '`句子：${asked}\\n公开的名字：助手「${labelSafe(names.agent)}」，主人「${labelSafe(names.owner)}」`;')
 /** persona-aid.ts `personaState`: the state a sentence is asked with. */
 const personaState = (asked, names) => `句子：${asked}\n公开的名字：助手「${labelSafe(names.agent)}」，主人「${labelSafe(names.owner)}」`

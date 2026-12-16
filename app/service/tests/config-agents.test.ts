@@ -688,7 +688,7 @@ describe("the memory configuration", () => {
     napAt: 0.8,
     faithfulAt: 0.6,
     judgePerOwnerDay: 300,
-    judgeShare: 0.25,
+    judgeShare: 0.2,
     explicitAt: 0.7,
     personaFactAt: 0.38,
     mergeAuto: "on",
