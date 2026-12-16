@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDate, clockTime, instantOf, momentWords, nextAfter, ruleOf, ruleWords, type Rule } from "../src/agents/timers/when.ts";
+import { calendarDate, clockTime, dueAt, endOfLocalDay, instantOf, isoIn, localDate, momentWords, nextAfter, nextAfterFiring, ruleOf, ruleWords, type Rule } from "../src/agents/timers/when.ts";
 
 /**
  * When a timer comes (agents/timers/when.ts; design 2026-12-16 step 2 as built): the next moment a rule names in the OWNER's zone,
@@ -53,6 +53,35 @@ describe("the next moment", () => {
     const once: Rule = { repeat: "once", at: "2026-12-17T07:00:00.000Z" };
     expect(next(once, "Asia/Shanghai", "2026-12-16T07:00:00Z")).toBe("2026-12-17T07:00:00.000Z");
     expect(next(once, "Asia/Shanghai", "2026-12-17T07:00:00Z")).toBeNull();
+  });
+});
+
+describe("at the moment, read again where the owner is now", () => {
+  const daily: Rule = { repeat: "daily", time: "08:00" };
+  it("Tokyo's 08:00 stored, the owner now in Shanghai: due at 08:00 Shanghai on that date, not at Tokyo's instant (07:00 there)", () => {
+    // Stored: Tokyo 2026-12-18 08:00 = 2026-12-17 23:00 UTC; it last fired at Tokyo 2026-12-17 08:00 (2026-12-16 23:00 UTC).
+    expect(dueAt(daily, "Asia/Shanghai", at("2026-12-17T23:00:00Z"), at("2026-12-16T23:00:05Z"))?.toISOString()).toBe("2026-12-18T00:00:00.000Z");
+  });
+
+  it("never on a local date it already fired on: a firing at 07:00 leaves that day's 21:00 to the next day", () => {
+    const evening: Rule = { repeat: "daily", time: "21:00" };
+    // Fired late at 07:00 Shanghai on the 18th (2026-12-17 23:00 UTC); the 18th's 21:00 would be a second firing that date.
+    expect(dueAt(evening, "Asia/Shanghai", at("2026-12-18T13:00:00Z"), at("2026-12-17T23:00:00Z"))?.toISOString()).toBe("2026-12-19T13:00:00.000Z");
+    expect(nextAfterFiring(evening, "Asia/Shanghai", at("2026-12-17T23:00:00Z"))?.toISOString()).toBe("2026-12-19T13:00:00.000Z");
+  });
+
+  it("a once is due at its instant; after a firing it has no next", () => {
+    const once: Rule = { repeat: "once", at: "2026-12-17T07:00:00.000Z" };
+    expect(dueAt(once, "Asia/Shanghai", at("2026-12-17T07:00:00Z"), null)?.toISOString()).toBe("2026-12-17T07:00:00.000Z");
+    expect(nextAfterFiring(once, "Asia/Shanghai", at("2026-12-17T07:00:00Z"))).toBeNull();
+  });
+
+  it("the day's end and date in a zone, and an instant as the model is told it (ISO with the owner's offset)", () => {
+    expect(localDate(at("2026-12-16T23:30:00Z"), "Asia/Shanghai")).toBe("2026-12-17");
+    expect(endOfLocalDay(at("2026-12-16T23:30:00Z"), "Asia/Shanghai").toISOString()).toBe("2026-12-17T15:59:59.999Z");
+    expect(isoIn(at("2026-12-21T00:00:00Z"), "Asia/Shanghai")).toBe("2026-12-21T08:00+08:00");
+    expect(isoIn(at("2026-12-21T00:00:00Z"), "America/New_York")).toBe("2026-12-20T19:00-05:00");
+    expect(isoIn(at("2026-12-21T00:00:00Z"), "UTC")).toBe("2026-12-21T00:00+00:00");
   });
 });
 

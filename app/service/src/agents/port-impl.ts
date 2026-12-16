@@ -85,9 +85,9 @@ import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, 
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
-import { missedForPoints, timedOfRun } from "./timers/store.ts";
+import { missedForRun, timedOfRun } from "./timers/store.ts";
 import { timerTool } from "./timers/tool.ts";
-import { TIMER, timedTurn, type Timed } from "./timers/words.ts";
+import { saidShown, TIMER, timedTurn, type Timed } from "./timers/words.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { finalLineTokens, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -2795,7 +2795,7 @@ export class DbAgentPort implements AgentPort {
         }
         if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
         // A timer's moment: the fact, last, in the system's voice (never as if the owner had just written).
-        if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, now), attachments: [], created: true });
+        if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, now, saidShown(timed, line, place === "own")), attachments: [], created: true });
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
@@ -4968,9 +4968,14 @@ export class DbAgentPort implements AgentPort {
     // set or changed go with the reply (`RunFlags.timers`), and whoever sees them is told once each has committed.
     if (call.name === TIMER) {
       const place = flags.place;
-      if (flags.errand !== null || flags.friend !== undefined || flags.timed !== undefined || (place !== "own" && place !== "group")) return { output: { error: UNUSABLE } };
+      if (flags.errand !== null || flags.friend !== undefined || flags.timed !== undefined || (place !== "own" && place !== "group") || !this.deps.judge) return { output: { error: UNUSABLE } };
       return timerTool(
-        { db: this.deps.db, now: this.deps.timers?.now ?? (() => this.now()), ...(this.deps.timers ? { changed: this.deps.timers.changed } : {}) },
+        {
+          db: this.deps.db,
+          now: this.deps.timers?.now ?? (() => this.now()),
+          judge: { judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log },
+          ...(this.deps.timers ? { changed: this.deps.timers.changed } : {}),
+        },
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
         (id) => {
@@ -6276,7 +6281,8 @@ export class DbAgentPort implements AgentPort {
       const reminder = await remindInSettlement(t, config, run.ownerId, settled, now, agent.deleted ? null : agent.id);
       // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
       const kept = quietGreeting(final, state.rows[0], agent);
-      if (quietTimed(final, s)) await missedForPoints(t, run.id);
+      // (A timer's reply that came to nothing: its timer remembers why — its owner's page says so; the members of a group are told nothing.)
+      if (s.triggered_by === "timed" && reply === undefined && (final.status === "failed" || quietTimed(final, s))) await missedForRun(t, run.id, quietTimed(final, s) ? "points" : "failed");
       const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
       const resetsAt = kept.status === "failed" && kept.resetsAt !== undefined ? kept.resetsAt : null;
       // Fix round 2, ruling 5: any other reply's end, while errands are on, learns in this statement it makes anyway whether its

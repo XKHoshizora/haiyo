@@ -10,7 +10,7 @@ import { timedOf, type Timed } from "./words.ts";
 
 export type TimerState = "on" | "paused" | "stopped" | "done";
 export type StopWhy = "unread" | "owner" | "member" | "deleted" | "left" | "gone";
-export type Missed = "paused" | "no_model" | "points";
+export type Missed = "paused" | "no_model" | "points" | "failed";
 
 export interface TimerRow {
   id: string;
@@ -28,9 +28,12 @@ export interface TimerRow {
   last_at: Date | null;
   missed: Missed | null;
   created_at: Date;
+  /** Its answers left unread are counted from here (its making, or the owner's 继续). */
+  unread_from: Date;
 }
 
-export const TIMER_COLUMNS = "t.id, t.agent_id, t.owner_id, t.conversation_id, t.n, t.rule, t.what, t.said, t.said_seq::text as said_seq, t.state, t.why, t.next_at, t.last_at, t.missed, t.created_at";
+export const TIMER_COLUMNS =
+  "t.id, t.agent_id, t.owner_id, t.conversation_id, t.n, t.rule, t.what, t.said, t.said_seq::text as said_seq, t.state, t.why, t.next_at, t.last_at, t.missed, t.created_at, t.unread_from";
 
 /**
  * How many of one Agent's timers may be on or paused at once: far from any use (the design's "far and silent" cap). The worker reads each
@@ -47,20 +50,40 @@ export const WHAT_MAX = 40;
 export const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
 
 /**
- * A new timer of `agentId` in `conversationId`, on, at `nextAt`, numbered after the Agent's last. The same sentence asking for the same rule in the same place again (a retry of the reply
- * that set it, the model calling twice) is the timer already there: it is returned as it is. `full` at `TIMERS_PER_AGENT`.
+ * The owner's own TYPED message the reply answers (the newest call of the run that its owner wrote: runs.ts `ownerCallOf`'s rule) — a
+ * text message with words, never a file, a caption-less upload or a quote: what a timer is set from, and what the decision model is
+ * asked about. Null when the reply answers none.
+ */
+export async function ownerTypedCall(q: Queryable, runId: string): Promise<{ seq: number; text: string; at: Date } | null> {
+  const { rows } = await q.query<{ seq: string; text: string; at: Date }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text, m.created_at as at
+       from agent_runs r
+       join messages m on m.conversation_id = r.conversation_id and m.seq = any(coalesce(r.call_seqs, array[r.covers_seq]))
+      where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id and m.kind = 'text'
+        and coalesce(btrim(m.body ->> 'text'), '') <> ''
+      order by m.seq desc
+      limit 1`,
+    [runId],
+  );
+  return rows[0] ? { seq: Number(rows[0].seq), text: rows[0].text, at: rows[0].at } : null;
+}
+
+/**
+ * A timer of `agentId` in `conversationId`, on, at `nextAt`, numbered after the Agent's last. ONE per owner's message and rule (the
+ * index `agent_timers_one_per_ask`): the same message asking for the same rule again — the reply that set it retried, the model calling
+ * twice — is that timer, made anew in its place (on again at `nextAt`, its note as now). `full` at `TIMERS_PER_AGENT`.
  */
 export async function createTimer(
   t: Tx,
-  input: { agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; said: string; saidSeq: number | null; nextAt: Date },
+  input: { agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; said: string; saidSeq: number; nextAt: Date },
 ): Promise<TimerRow | "full"> {
   // One at a time per Agent (two calls of one reply, or two of its replies in two rooms, may set one at once): a lock of the transaction's
   // own, on nothing anyone else locks — never a row a reply or the worker waits on.
   await t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [input.agentId]);
   const same = await t.query<TimerRow>(
-    `select ${TIMER_COLUMNS} from agent_timers t
-      where t.agent_id = $1 and t.conversation_id = $2 and t.said_seq is not distinct from $3::bigint and t.rule = $4::jsonb and t.state = 'on'`,
-    [input.agentId, input.conversationId, input.saidSeq, JSON.stringify(input.rule)],
+    `update agent_timers t set conversation_id = $2, what = $5, said = $6, state = 'on', why = null, next_at = $7, missed = null, changed_at = now()
+      where t.agent_id = $1 and t.said_seq = $3::bigint and t.rule = $4::jsonb returning ${TIMER_COLUMNS}`,
+    [input.agentId, input.conversationId, input.saidSeq, JSON.stringify(input.rule), cut(input.what, WHAT_MAX), cut(input.said, SAID_MAX), input.nextAt],
   );
   if (same.rows[0]) return same.rows[0];
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
@@ -91,12 +114,15 @@ export async function lockTimer(t: Tx, id: string): Promise<TimerRow | null> {
   return rows[0] ?? null;
 }
 
-/** The timer's rule replaced (and its note, when given): on again at `nextAt`. */
-export async function changeTimer(t: Tx, id: string, rule: Rule, nextAt: Date, what?: string): Promise<TimerRow> {
+/**
+ * The timer's WHEN replaced: on again at `nextAt`. What it does — the owner's sentence and the note made of it — never changes here: a new
+ * thing to do is a new timer, set from the owner's new words.
+ */
+export async function changeTimer(t: Tx, id: string, rule: Rule, nextAt: Date): Promise<TimerRow> {
   const { rows } = await t.query<TimerRow>(
-    `update agent_timers t set rule = $2::jsonb, what = coalesce($3, what), state = 'on', why = null, next_at = $4, missed = null, changed_at = now()
+    `update agent_timers t set rule = $2::jsonb, state = 'on', why = null, next_at = $3, missed = null, changed_at = now()
       where t.id = $1 returning ${TIMER_COLUMNS}`,
-    [id, JSON.stringify(rule), what === undefined ? null : cut(what, WHAT_MAX), nextAt],
+    [id, JSON.stringify(rule), nextAt],
   );
   return rows[0]!;
 }
@@ -111,10 +137,10 @@ export async function stopTimer(t: Tx, id: string, why: StopWhy): Promise<TimerR
   return rows[0]!;
 }
 
-/** A paused timer on again (继续), at `nextAt`. */
+/** A paused timer on again (继续), at `nextAt`: its unread answers are counted again from this moment. */
 export async function resumeTimer(t: Tx, id: string, nextAt: Date): Promise<TimerRow> {
   const { rows } = await t.query<TimerRow>(
-    `update agent_timers t set state = 'on', why = null, next_at = $2, missed = null, changed_at = now() where t.id = $1 returning ${TIMER_COLUMNS}`,
+    `update agent_timers t set state = 'on', why = null, next_at = $2, missed = null, unread_from = now(), changed_at = now() where t.id = $1 returning ${TIMER_COLUMNS}`,
     [id, nextAt],
   );
   return rows[0]!;
@@ -148,7 +174,10 @@ export async function timedOfRun(q: Queryable, runId: string): Promise<Timed | n
   return timedOf(rows[0]?.timed ?? null);
 }
 
-/** A timer's reply ended for want of its owner's points (port-impl.ts `quietTimed`): its timer remembers why that moment did not run. */
-export async function missedForPoints(t: Tx, runId: string): Promise<void> {
-  await t.query("update agent_timers t set missed = 'points', changed_at = now() from agent_runs r where r.id = $1 and t.id = (r.timed ->> 'id')::uuid", [runId]);
+/**
+ * A timer's reply ended without its answer (port-impl.ts `recordIn`): for want of its owner's points (`points`, ended quietly) or failed
+ * (`failed`) — its timer remembers why that moment did not come to anything; its owner's page says so.
+ */
+export async function missedForRun(t: Tx, runId: string, why: "points" | "failed"): Promise<void> {
+  await t.query("update agent_timers t set missed = $2, changed_at = now() from agent_runs r where r.id = $1 and t.id = (r.timed ->> 'id')::uuid", [runId, why]);
 }

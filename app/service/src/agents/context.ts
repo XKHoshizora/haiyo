@@ -41,7 +41,7 @@ import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
-import { timedHistory, timedOf } from "./timers/words.ts";
+import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
   ALBUM_NOTE,
@@ -1021,10 +1021,12 @@ async function loadPage(
     if (role === "user") loadedOne.personSaid = r.text ?? "";
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
     // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
-    // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both).
+    // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both). The owner's
+    // sentence in it is history at its own place: a reply whose reader came after it (its line, `group.after`) is not shown it.
     const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
     if (timed !== null) {
-      const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC"), attachments: [], created: true };
+      const shownSaid = saidShown(timed, run.group?.after ?? 0, run.group === null);
+      const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC", shownSaid), attachments: [], created: true };
       return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
     }
     if (!r.greeting || role !== "assistant") return [loadedOne];

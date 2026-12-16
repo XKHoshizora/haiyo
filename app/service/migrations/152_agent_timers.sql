@@ -19,8 +19,10 @@ create table agent_timers (
   why text check (why in ('unread', 'owner', 'member', 'deleted', 'left', 'gone')),
   next_at timestamptz,
   last_at timestamptz,
-  -- Why the last moment that came did not run (the list says it); null once one ran.
-  missed text check (missed in ('paused', 'no_model', 'points')),
+  -- Why the last moment that came did not run, or its reply did not come (the owner's list says it); null once one ran.
+  missed text check (missed in ('paused', 'no_model', 'points', 'failed')),
+  -- Its answers left unread are counted from here (its making, or the owner's 继续).
+  unread_from timestamptz not null default now(),
   created_at timestamptz not null default now(),
   changed_at timestamptz not null default now(),
   unique (agent_id, n),
@@ -28,6 +30,19 @@ create table agent_timers (
 );
 create index agent_timers_due on agent_timers (next_at) where state = 'on';
 create index agent_timers_room on agent_timers (conversation_id, created_at);
+-- One timer per owner's message and rule: a retry of the reply that set it is the same timer.
+create unique index agent_timers_one_per_ask on agent_timers (agent_id, said_seq, rule) where said_seq is not null;
+
+-- An Agent's stay in a room ends (removed, left with its owner): its timers there end at that moment, whatever path ended it.
+create function stop_timers_of_stay() returns trigger language plpgsql as $$
+begin
+  update agent_timers set state = 'stopped', why = 'left', next_at = null, changed_at = now()
+   where agent_id = new.principal_id and conversation_id = new.conversation_id and state in ('on', 'paused');
+  return null;
+end
+$$;
+create trigger timers_stay_ended after update of left_seq on memberships
+  for each row when (old.left_seq is null and new.left_seq is not null) execute function stop_timers_of_stay();
 
 -- The run a timer made carries the fact it was made from (the timer, the owner's sentence, when it was said and the moment that
 -- came), so a later reply's history shows it as it was, whatever the timer became since. A new cause: the clock, never a message.
@@ -47,4 +62,6 @@ alter table agent_runs add constraint agent_runs_triggered_by_check check (
   triggered_by in ('human', 'agent') or (triggered_by = 'notice' and agent_group_revision is not null)
 );
 alter table agent_runs drop column timed;
+drop trigger timers_stay_ended on memberships;
+drop function stop_timers_of_stay();
 drop table agent_timers;

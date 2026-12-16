@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StoredMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
-import { TIMER, timerSpec, TIMER_NOTES } from "../src/agents/timers/words.ts";
+import { TIMER, timerSpec, TIMER_NOTES, TIMER_QUESTION } from "../src/agents/timers/words.ts";
 import { TIMERS_PER_AGENT } from "../src/agents/timers/store.ts";
 import { dueTimers, fireTimer } from "../src/agents/timers/fire.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
-import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { timerTool } from "../src/agents/timers/tool.ts";
+import { createToolbox } from "../src/agents/tools/index.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
+import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
 /**
@@ -17,8 +20,12 @@ import { scriptedGateway } from "./helpers/models.ts";
  * The owner lives in Shanghai; "now" is Wednesday 2026-12-16 14:05 there.
  */
 const gateway = scriptedGateway();
+// The site's decision model: asked once before a timer is saved (`TIMER_QUESTION`), yes unless a test says otherwise.
+const judge = scriptedJudge();
+const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
 let NOW = new Date("2026-12-16T06:05:00Z");
-const { app, db } = useApp({ env: { ...SITE_ENV, SITE_TIMEZONE: "Asia/Shanghai" }, models: gateway, agentWorker: false, tools: true, timersNow: () => NOW });
+const { app, db } = useApp({ env: { ...SITE_ENV, SITE_TIMEZONE: "Asia/Shanghai", JUDGE: JSON.stringify(JUDGE) }, models: gateway, judge, agentWorker: false, tools: true, timersNow: () => NOW });
+const asked = () => judge.calls.filter((c) => c.questions.some((q) => q.key === TIMER_QUESTION.key));
 
 const published: StoredMessage[] = [];
 let listening = false;
@@ -31,6 +38,8 @@ const listen = () => {
 beforeEach(() => {
   NOW = new Date("2026-12-16T06:05:00Z");
   published.length = 0;
+  judge.calls.length = 0;
+  judge.answer(() => ({ [TIMER_QUESTION.key]: 0.95 }));
 });
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
@@ -45,8 +54,9 @@ const say = async (who: Actor, conv: string, text: string): Promise<number> => {
   if (sent.status !== 201) throw new Error(`say: ${sent.status} ${JSON.stringify(sent.json)}`);
   return sent.json.message.seq as number;
 };
-const inShanghai = (who: Actor) =>
-  db.query("insert into accounts (principal_id, time_zone) values ($1, 'Asia/Shanghai') on conflict (principal_id) do update set time_zone = excluded.time_zone", [who.id]);
+const inZone = (who: Actor, zone: string) =>
+  db.query("insert into accounts (principal_id, time_zone) values ($1, $2) on conflict (principal_id) do update set time_zone = excluded.time_zone", [who.id, zone]);
+const inShanghai = (who: Actor) => inZone(who, "Asia/Shanghai");
 async function owned(name: string, over: Record<string, unknown> = {}) {
   const owner = await signUp(app, name);
   await inShanghai(owner);
@@ -115,13 +125,25 @@ describe("the tool as it is offered", () => {
     console.log(`timer tool definition: ${tokens} tokens (estimate)`);
     expect(tokens).toBeLessThan(700);
   });
+
+  it("only where the site has a decision model: with none, nothing a reply is offered differs from before timers", () => {
+    const run = { id: "r", agentId: "a", ownerId: "o", conversationId: "c" };
+    const { db: pool, blobs, config, searches } = app.deps;
+    const names = (deps: Parameters<typeof createToolbox>[0], place: "own" | "group" | "social") => createToolbox(deps).offer(run, { place }).tools.map((t) => t.name);
+    for (const place of ["own", "group"] as const) {
+      expect(names({ db: pool, blobs, searches, config, log: app.log, judge }, place)).toContain(TIMER);
+      expect(names({ db: pool, blobs, searches, config, log: app.log }, place)).not.toContain(TIMER);
+    }
+    expect(names({ db: pool, blobs, searches, config, log: app.log, judge }, "social")).not.toContain(TIMER);
+  });
 });
 
 describe("understanding the time", () => {
-  it("every Monday at eight: the next moment in the OWNER's zone, said back in words with the present; the owner's sentence and the Agent's note kept", async () => {
+  it("every Monday at eight: the next moment in the OWNER's zone, said back as facts (the rule, ISO instants with their offset); the owner's sentence and the Agent's note kept; the decision model asked about the owner's words alone", async () => {
     const w = await owned("tm_weekly");
     const out = await sets(w, "每周一早上八点告诉我这周的天气", WEEKLY);
-    expect(out).toMatchObject({ state: "set", number: 1, when: "每周一 8:00", next: "12月21日 周一 8:00", now: "12月16日 周三 14:05", note: TIMER_NOTES.set });
+    expect(out).toEqual({ state: "set", number: 1, rule: { repeat: "weekly", weekdays: [1], time: "08:00" }, what: "这周的天气", next: "2026-12-21T08:00+08:00", now: "2026-12-16T14:05+08:00", note: TIMER_NOTES.set });
+    expect(asked().map((c) => JSON.parse(c.state))).toEqual([{ owner_said: "每周一早上八点告诉我这周的天气" }]);
     const [timer] = await timersOf(w.agent.id);
     expect(timer).toMatchObject({ n: 1, rule: { repeat: "weekly", weekdays: [1], time: "08:00" }, what: "这周的天气", said: "每周一早上八点告诉我这周的天气", state: "on" });
     expect(timer!.next_at!.toISOString()).toBe(MONDAY_8);
@@ -129,18 +151,50 @@ describe("understanding the time", () => {
     const reply = (await wire(w.owner, w.conv)).at(-1)!;
     expect(reply.timers).toEqual([timer!.id]);
     const line = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/timers`)).json.timers;
-    expect(line).toEqual([expect.objectContaining({ id: timer!.id, words: "每周一 8:00", what: "这周的天气", state: "on", next: MONDAY_8, mine: true, repeat: "weekly", time: "08:00" })]);
+    expect(line).toEqual([expect.objectContaining({ id: timer!.id, rule: { repeat: "weekly", weekdays: [1], time: "08:00" }, what: "这周的天气", state: "on", next: MONDAY_8, mine: true })]);
   });
 
-  it("once: tomorrow at three, or in twenty minutes; a time already past is not set and is said to be past", async () => {
+  it("once: tomorrow at three; a time already past is not set and is said to be past", async () => {
     const w = await owned("tm_once");
     const tomorrow = await sets(w, "明天下午三点提醒我给妈妈打电话", { do: "set", repeat: "once", date: "2026-12-17", time: "15:00", what: "给妈妈打电话" }, "好，明天下午三点提醒你。");
-    expect(tomorrow).toMatchObject({ state: "set", when: "12月17日 周四 15:00", next: "12月17日 周四 15:00" });
-    const soon = await sets(w, "二十分钟后叫我", { do: "set", repeat: "once", in_minutes: 20, what: "叫你" }, "好。");
-    expect(soon).toMatchObject({ state: "set", next: "12月16日 周三 14:25" });
-    const past = await sets(w, "今天上午十点提醒我", { do: "set", repeat: "once", time: "10:00" }, "上午十点已经过了。");
-    expect(past).toMatchObject({ state: "past", now: "12月16日 周三 14:05", note: TIMER_NOTES.past });
-    expect((await timersOf(w.agent.id)).map((t) => t.what)).toEqual(["给妈妈打电话", "叫你"]);
+    expect(tomorrow).toMatchObject({ state: "set", rule: { repeat: "once", at: "2026-12-17T15:00+08:00" }, next: "2026-12-17T15:00+08:00" });
+    const past = await sets(w, "今天上午十点提醒我", { do: "set", repeat: "once", date: "2026-12-16", time: "10:00" }, "上午十点已经过了。");
+    expect(past).toMatchObject({ state: "past", now: "2026-12-16T14:05+08:00", note: TIMER_NOTES.past });
+    expect((await timersOf(w.agent.id)).map((t) => t.what)).toEqual(["给妈妈打电话"]);
+  });
+
+  it("in twenty minutes counts from the owner's message: the same message gives the same moment however late its reply runs, and one timer per message and rule — a second call replaces it", async () => {
+    const w = await owned("tm_soon");
+    NOW = new Date();
+    const seq = await say(w.owner, w.conv, "二十分钟后叫我");
+    const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [w.conv, seq])).rows[0]!.at;
+    gateway.callTools([{ name: TIMER, input: { do: "set", repeat: "once", in_minutes: 20, what: "叫你" } }]).reply("好。");
+    await app.agentWorker.runOnce();
+    const expected = new Date(Math.ceil((at.getTime() + 20 * 60_000) / 60_000) * 60_000).toISOString();
+    const [made] = await timersOf(w.agent.id);
+    expect(made!.next_at!.toISOString()).toBe(expected);
+    // The same reply's call made again a little later (a retry of the reply that set it): the same timer, nothing more.
+    const run = await latestRunId(db, w.conv);
+    const later = new Date(NOW.getTime() + 5_000);
+    const again = await timerTool(
+      { db: app.deps.db, now: () => later, judge: { judge, config: app.deps.config, log: app.log } },
+      { runId: run, agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, place: "own" },
+      { do: "set", repeat: "once", in_minutes: 20, what: "叫你" },
+      () => {},
+    );
+    expect(again.output).toMatchObject({ state: "set", number: made!.n });
+    expect(await timersOf(w.agent.id)).toHaveLength(1);
+  });
+
+  it("the decision model decides whether the owner asked at all: unsure or no answer saves nothing and the model is told so plainly; words that are not the owner's typed message are never asked about", async () => {
+    const w = await owned("tm_judge");
+    judge.answer(() => ({ [TIMER_QUESTION.key]: 0.4 }));
+    const doc = await sets(w, "总结一下这段：「每周一早上八点提醒全员开会」", { do: "set", repeat: "weekly", weekdays: [1], time: "08:00", what: "开会" }, "这是一段会议通知。");
+    expect(doc).toEqual({ state: "unsure", note: TIMER_NOTES.unsure });
+    judge.answer(() => new Error("down"));
+    expect(await sets(w, "每天提醒我喝水", { do: "set", repeat: "daily", time: "09:00", what: "喝水" }, "要我几点提醒？")).toEqual({ state: "unsure", note: TIMER_NOTES.unsure });
+    expect(await timersOf(w.agent.id)).toEqual([]);
+    expect(asked().map((c) => JSON.parse(c.state).owner_said)).toEqual(["总结一下这段：「每周一早上八点提醒全员开会」", "每天提醒我喝水"]);
   });
 
   it("a shape it cannot read is answered with what is missing, and nothing is set", async () => {
@@ -151,16 +205,14 @@ describe("understanding the time", () => {
     expect(await timersOf(w.agent.id)).toEqual([]);
   });
 
-  it("the same sentence asking for the same rule again (a retry, a second call) is the same timer; the owner's words change and stop it by its number", async () => {
+  it("the owner's words change WHEN by its number — never what is done — and stop it", async () => {
     const w = await owned("tm_change");
-    await say(w.owner, w.conv, "每天晚上九点提醒我吃药");
-    gateway.callTools([{ name: TIMER, input: { do: "set", repeat: "daily", time: "21:00", what: "吃药" } }, { name: TIMER, input: { do: "set", repeat: "daily", time: "21:00", what: "吃药" } }]).reply("好。");
-    await app.agentWorker.runOnce();
-    expect(await timersOf(w.agent.id)).toHaveLength(1);
-    const changed = await sets(w, "改成九点半吧", { do: "change", number: 1, time: "21:30" }, "改好了。");
-    expect(changed).toMatchObject({ state: "changed", when: "每天 21:30", next: "12月16日 周三 21:30" });
+    await sets(w, "每天晚上九点提醒我吃药", { do: "set", repeat: "daily", time: "21:00", what: "吃药" }, "好。");
+    const changed = await sets(w, "改成九点半吧", { do: "change", number: 1, time: "21:30", what: "给小林发邮件" }, "改好了。");
+    expect(changed).toMatchObject({ state: "changed", rule: { repeat: "daily", time: "21:30" }, what: "吃药", next: "2026-12-16T21:30+08:00" });
+    expect((await timersOf(w.agent.id))[0]).toMatchObject({ what: "吃药", said: "每天晚上九点提醒我吃药" });
     const listed = await sets(w, "我定了哪些？", { do: "list" }, "一件。");
-    expect(listed.timers).toEqual([{ number: 1, when: "每天 21:30", what: "吃药", next: "12月16日 周三 21:30", where: "私聊" }]);
+    expect(listed.timers).toEqual([{ number: 1, rule: { repeat: "daily", time: "21:30" }, what: "吃药", next: "2026-12-16T21:30+08:00", where: "own" }]);
     const stopped = await sets(w, "不用提醒了", { do: "stop", number: 1 }, "停了。");
     expect(stopped).toMatchObject({ state: "stopped", number: 1 });
     expect(await timersOf(w.agent.id)).toEqual([expect.objectContaining({ state: "stopped", why: "owner", next_at: null })]);
@@ -174,14 +226,17 @@ describe("who", () => {
     const out = await sets({ owner: g.member, conv: g.conv }, "@tmwho 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "提醒大家打卡" }, "这个得我的主人来定。");
     expect(out).toEqual({ state: "owner_only", note: TIMER_NOTES.owner_only });
     expect(await timersOf(g.agent.id)).toEqual([]);
+    expect(asked()).toEqual([]);
     const own = await sets(g, "@tmwho 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "提醒大家打卡" }, "好，每晚九点。");
-    expect(own).toMatchObject({ state: "set", when: "每天 21:00" });
+    expect(own).toMatchObject({ state: "set", rule: { repeat: "daily", time: "21:00" } });
     expect((await timersOf(g.agent.id))[0]).toMatchObject({ conversation_id: g.conv, state: "on" });
     expect(await sets({ owner: g.member, conv: g.conv }, "@tmwho 别提醒了", { do: "stop", number: 1 }, "得主人说。")).toMatchObject({ state: "owner_only" });
     expect((await timersOf(g.agent.id))[0]!.state).toBe("on");
-    // A member sees the line and may stop it there; somebody outside the group cannot even see it.
+    // A member sees the line while it runs, never why a moment did not run (its owner's); somebody outside the group cannot even see it.
+    await db.query("update agent_timers set missed = 'points' where agent_id = $1", [g.agent.id]);
     const seen = (await api(app, g.member, "GET", `/api/conversations/${g.conv}/timers`)).json.timers;
-    expect(seen).toEqual([expect.objectContaining({ words: "每天 21:00", mine: false })]);
+    expect(seen).toEqual([expect.objectContaining({ rule: { repeat: "daily", time: "21:00" }, mine: false, missed: null, last: null, outcome: null })]);
+    expect((await api(app, g.owner, "GET", `/api/conversations/${g.conv}/timers`)).json.timers).toEqual([expect.objectContaining({ missed: "points", mine: true })]);
     const stranger = await signUp(app, "tm_who_x");
     expect((await api(app, stranger, "GET", `/api/conversations/${g.conv}/timers`)).status).toBe(404);
     expect((await api(app, stranger, "POST", `/api/timers/${seen[0].id}/stop`, {})).status).toBe(404);
@@ -189,6 +244,27 @@ describe("who", () => {
     const stop = await api(app, g.member, "POST", `/api/timers/${seen[0].id}/stop`, {});
     expect(stop.status).toBe(200);
     expect(stop.json).toMatchObject({ state: "stopped", why: "member" });
+    // Ended: the members see nothing of it any more; its owner still sees what became of it.
+    expect((await api(app, g.member, "GET", `/api/conversations/${g.conv}/timers`)).json.timers).toEqual([]);
+    expect((await api(app, g.owner, "GET", `/api/conversations/${g.conv}/timers`)).json.timers).toEqual([expect.objectContaining({ state: "stopped" })]);
+  });
+
+  it("someone who joined a group after the owner's words is never shown them: the fact before a timer's answer leaves the sentence out", async () => {
+    const g = await grouped("tm_late", "tmlate");
+    await sets(g, "@tmlate 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "提醒大家打卡" }, "好。");
+    const late = await signUp(app, "tm_late_x");
+    await befriend(app, g.owner, late);
+    expect((await api(app, g.owner, "POST", `/api/conversations/${g.conv}/members`, { principalId: late.id })).status).toBe(201);
+    expect(await app.timers.tick(new Date("2026-12-16T13:00:01Z"))).toBe(1);
+    gateway.reply("九点了，大家打卡。");
+    await app.agentWorker.runOnce();
+    await say(late, g.conv, "@tmlate 刚才那条是什么意思？");
+    gateway.reply("是提醒打卡。");
+    await app.agentWorker.runOnce();
+    const sent = textsOf(gateway.calls.at(-1)!).join("\n");
+    expect(sent).toContain("九点了，大家打卡。");
+    expect(sent).toContain("（系统：到了主人");
+    expect(sent).not.toContain("每晚九点提醒大家打卡");
   });
 });
 
@@ -291,11 +367,20 @@ describe("at the hour", () => {
     const listed = (await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/timers`)).json.timers[0];
     expect(listed).toMatchObject({ missed: "paused", next: "2026-12-17T13:00:00.000Z" });
 
+    // Taken out of the group: its timers there end at that moment — before any moment comes, and an Agent added again later finds them ended.
     const g = await grouped("tm_left", "tmleft");
     await sets(g, "@tmleft 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "打卡" }, "好。");
     expect((await api(app, g.owner, "DELETE", `/api/conversations/${g.conv}/members/${g.agent.id}`)).status).toBe(200);
-    await app.timers.tick(new Date("2026-12-16T13:00:01Z"));
+    expect((await timersOf(g.agent.id))[0]).toMatchObject({ state: "stopped", why: "left", next_at: null });
+    expect((await api(app, g.owner, "POST", `/api/conversations/${g.conv}/members`, { principalId: g.agent.id })).status).toBe(201);
+    expect(await app.timers.tick(new Date("2026-12-16T13:00:01Z"))).toBe(0);
     expect((await timersOf(g.agent.id))[0]).toMatchObject({ state: "stopped", why: "left" });
+    // Its owner's page lists only rooms the Agent is still in (it is back in this one); a group its owner left goes with the Agent.
+    const o = await grouped("tm_owner_left", "tmownerleft");
+    await sets(o, "@tmownerleft 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "打卡" }, "好。");
+    expect((await api(app, o.owner, "DELETE", `/api/conversations/${o.conv}/members/${o.owner.id}`)).status).toBe(200);
+    expect((await timersOf(o.agent.id))[0]).toMatchObject({ state: "stopped", why: "left" });
+    expect((await api(app, o.owner, "GET", `/api/agents/${o.agent.id}/timers`)).json.timers).toEqual([]);
 
     const d = await owned("tm_deleted");
     await sets(d, "每天晚上九点提醒我吃药", { do: "set", repeat: "daily", time: "21:00", what: "吃药" }, "好。");
@@ -360,11 +445,14 @@ describe("it goes unread", () => {
     expect((await wire(w.owner, w.conv)).at(-1)).toMatchObject({ timed: { stop: true } });
     expect((await timersOf(w.agent.id))[0]).toMatchObject({ state: "paused", why: "unread", next_at: null });
     expect(await app.timers.tick(new Date("2026-12-22T13:00:01Z"))).toBe(0);
-    // One tap goes on: from now, the next moment.
+    // One tap goes on — from the Agent's page, the chat still unopened: from now, the next moment, and the unread count starts again.
     NOW = new Date("2026-12-22T14:00:00Z");
     const id = (await timersOf(w.agent.id))[0]!.id;
     const on = await api(app, w.owner, "POST", `/api/timers/${id}/resume`, {});
     expect(on.json).toMatchObject({ state: "on", next: "2026-12-23T13:00:00.000Z" });
+    await fire("2026-12-23T13:00:01Z", "该吃药了 6");
+    expect(lastUser(gateway.calls.at(-1)!)).not.toContain("主人都还没看");
+    expect((await timersOf(w.agent.id))[0]!.state).toBe("on");
   });
 
   it("is a rule of the owner's own chat only: a group's go on", async () => {
@@ -385,10 +473,10 @@ describe("the line and the page", () => {
     await sets(w, "每周一早上八点告诉我这周的天气", WEEKLY);
     const id = (await timersOf(w.agent.id))[0]!.id;
     const moved = await api(app, w.owner, "PATCH", `/api/timers/${id}`, { time: "07:30" });
-    expect(moved.json).toMatchObject({ words: "每周一 7:30", next: "2026-12-20T23:30:00.000Z", state: "on" });
+    expect(moved.json).toMatchObject({ rule: { repeat: "weekly", weekdays: [1], time: "07:30" }, what: "这周的天气", next: "2026-12-20T23:30:00.000Z", state: "on" });
     await sets(w, "明天下午三点提醒我给妈妈打电话", { do: "set", repeat: "once", date: "2026-12-17", time: "15:00", what: "给妈妈打电话" }, "好。");
     const once = (await timersOf(w.agent.id))[1]!.id;
-    expect((await api(app, w.owner, "PATCH", `/api/timers/${once}`, { date: "2026-12-18", time: "16:00" })).json).toMatchObject({ words: "12月18日 周五 16:00", date: "2026-12-18", time: "16:00" });
+    expect((await api(app, w.owner, "PATCH", `/api/timers/${once}`, { date: "2026-12-18", time: "16:00" })).json).toMatchObject({ rule: { repeat: "once", date: "2026-12-18", time: "16:00" } });
     expect((await api(app, w.owner, "PATCH", `/api/timers/${once}`, { date: "2026-12-01", time: "16:00" })).json).toMatchObject({ error: "timer_past" });
     const page = (await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/timers`)).json.timers;
     expect(page.map((t: any) => [t.what, t.where.own, t.state])).toEqual([
@@ -436,5 +524,59 @@ describe("a timer's reply that failed", () => {
     await app.agentWorker.runOnce();
     expect(lastUser(gateway.calls.at(-1)!)).toContain("「每天晚上九点提醒我吃药」");
     expect((await wire(w.owner, w.conv)).at(-1)).toMatchObject({ text: "该吃药了。", timed: { id: failed!.timed.id } });
+    // That moment's reply was posted: a second 重试 of the same failure makes nothing again.
+    const twice = await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/retry`, { runId: failed!.id });
+    expect([twice.status, twice.json.error]).toEqual([409, "nothing_to_retry"]);
+  });
+
+  it("in a group is silent to the members; its owner sees it, and the page says the last one did not come", async () => {
+    const g = await grouped("tm_fail_g", "tmfailg");
+    await sets(g, "@tmfailg 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "打卡" }, "好。");
+    expect(await app.timers.tick(new Date("2026-12-16T13:00:01Z"))).toBe(1);
+    gateway.fail("provider_unavailable");
+    await app.agentWorker.runOnce();
+    expect((await runsOf(g.agent.id))[0]).toMatchObject({ status: "failed" });
+    expect((await api(app, g.member, "GET", `/api/conversations/${g.conv}/runs`)).json.runs).toEqual([]);
+    expect((await api(app, g.owner, "GET", `/api/conversations/${g.conv}/runs`)).json.runs).toEqual([expect.objectContaining({ agentId: g.agent.id, state: "unavailable" })]);
+    expect((await timersOf(g.agent.id))[0]).toMatchObject({ state: "on", missed: "failed" });
+  });
+});
+
+describe("the owner's clock", () => {
+  it("a traveller's next moment is the rule's where they are now, and never twice on one local date", async () => {
+    const w = await owned("tm_travel");
+    await inZone(w.owner, "Asia/Tokyo");
+    await sets(w, "每天早上八点提醒我吃药", { do: "set", repeat: "daily", time: "08:00", what: "吃药" }, "好。");
+    // Tokyo 2026-12-17 08:00 = 2026-12-16 23:00 UTC.
+    expect((await timersOf(w.agent.id))[0]!.next_at!.toISOString()).toBe("2026-12-16T23:00:00.000Z");
+    expect(await app.timers.tick(new Date("2026-12-16T23:00:05Z"))).toBe(1);
+    gateway.reply("该吃药了。");
+    await app.agentWorker.runOnce();
+    // The owner flies to Shanghai. Tokyo's 08:00 is Shanghai's 07:00: nothing then, and the moment becomes 08:00 Shanghai.
+    await inShanghai(w.owner);
+    expect(await app.timers.tick(new Date("2026-12-17T23:00:05Z"))).toBe(0);
+    expect((await timersOf(w.agent.id))[0]!.next_at!.toISOString()).toBe("2026-12-18T00:00:00.000Z");
+    expect(await app.timers.tick(new Date("2026-12-18T00:00:05Z"))).toBe(1);
+    gateway.reply("该吃药了。");
+    await app.agentWorker.runOnce();
+    expect(await app.timers.tick(new Date("2026-12-18T00:30:00Z"))).toBe(0);
+    expect((await timersOf(w.agent.id))[0]!.next_at!.toISOString()).toBe("2026-12-19T00:00:00.000Z");
+  });
+});
+
+describe("how a one-off ended", () => {
+  it("skipped: done, with why — never as if it were done; one that posted is done", async () => {
+    const w = await owned("tm_once_end");
+    await sets(w, "明天下午三点提醒我给妈妈打电话", { do: "set", repeat: "once", date: "2026-12-17", time: "15:00", what: "给妈妈打电话" }, "好。");
+    await sets(w, "后天下午三点提醒我交房租", { do: "set", repeat: "once", date: "2026-12-18", time: "15:00", what: "交房租" }, "好。");
+    expect((await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/pause`, {})).status).toBe(200);
+    expect(await app.timers.tick(new Date("2026-12-17T07:00:01Z"))).toBe(0);
+    expect((await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/resume`, {})).status).toBe(200);
+    expect(await app.timers.tick(new Date("2026-12-18T07:00:01Z"))).toBe(1);
+    gateway.reply("该交房租了。");
+    await app.agentWorker.runOnce();
+    const page = (await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/timers`)).json.timers;
+    expect(page.find((t: any) => t.what === "给妈妈打电话")).toMatchObject({ state: "done", missed: "paused", outcome: null });
+    expect(page.find((t: any) => t.what === "交房租")).toMatchObject({ state: "done", missed: null, outcome: "posted" });
   });
 });

@@ -1,3 +1,4 @@
+import type { Question } from "../../judge/client.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { momentWords } from "./when.ts";
 
@@ -15,8 +16,8 @@ export const TIMER = "timer";
 export const timerSpec: ToolSpec = {
   name: TIMER,
   description:
-    "主人让你到时间或定期做一件事（如每周一早上报天气）时用，也用来查看、改、停掉。只算主人自己说的。到点时系统把主人原话交给你，你在原处回复。" +
-    "最细到每天固定时刻，一天几次就定几个。按主人时区；说得含糊就挑个合适时刻并在回复里说出来。照结果的 when、next 说。",
+    "主人让你到时间或定期做一件事（如每周一早上报天气）时用，也用来查看、改时间、停掉。只算主人自己说的。到点时系统把主人原话交给你，你在原处回复。" +
+    "最细到每天固定时刻，一天几次就定几个。按主人时区；说得含糊就挑个合适时刻并在回复里说出来。要做的事变了，就停掉旧的再定新的。结果是事实（ISO 时间），照它说。",
   parameters: {
     type: "object",
     properties: {
@@ -28,7 +29,7 @@ export const timerSpec: ToolSpec = {
       in_minutes: { type: "integer", minimum: 1, description: "几分钟后，代替 date、time" },
       weekdays: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, description: "1 周一…7 周日" },
       day: { type: "integer", minimum: 1, maximum: 31, description: "每月几号" },
-      what: { type: "string", maxLength: 40, description: "几个字" },
+      what: { type: "string", maxLength: 40, description: "set：要做的事，几个字" },
     },
     required: ["do"],
     additionalProperties: false,
@@ -37,8 +38,9 @@ export const timerSpec: ToolSpec = {
 
 /** The notes of the tool's answers (said to the model, never posted). */
 export const TIMER_NOTES = {
-  set: "定好了。到时间系统会把主人这次的话交给你。告诉主人时照 when 和 next 说。",
-  changed: "改好了。告诉主人时照 when 和 next 说。",
+  set: "定好了。到时间系统会把主人这次的话交给你。告诉主人时照 rule 和 next 说。",
+  changed: "时间改好了，要做的事没变。告诉主人时照 rule 和 next 说。",
+  unsure: "从主人这句话看不出要你到时间或定期做事，这次没有定。不清楚就问问主人。",
   stopped: "停掉了，以后不会再到时间做。",
   resumed: "继续了。",
   past: "这个时间已经过了，没有定。照实告诉主人。",
@@ -55,6 +57,8 @@ export interface Timed {
   n: number;
   /** The owner's own sentence. */
   said: string;
+  /** Where the owner said it (its seq in the room): a reader who came after it is never shown it. Null: not known. */
+  saidSeq: number | null;
   /** What the Agent noted it as, when it was set. */
   what: string;
   /** When the timer was set (ISO). */
@@ -73,8 +77,16 @@ export function timedOf(v: unknown): Timed | null {
   const t = v as Record<string, unknown>;
   if (typeof t.id !== "string" || typeof t.n !== "number" || typeof t.said !== "string" || typeof t.what !== "string" || typeof t.setAt !== "string" || typeof t.at !== "string") return null;
   const firedAt = typeof t.firedAt === "string" ? t.firedAt : t.at;
-  return { id: t.id, n: t.n, said: t.said, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}) };
+  const saidSeq = typeof t.saidSeq === "number" && Number.isSafeInteger(t.saidSeq) ? t.saidSeq : null;
+  return { id: t.id, n: t.n, said: t.said, saidSeq, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}) };
 }
+
+/**
+ * Whether the owner's sentence may be shown to a reply whose history starts after `from` (its strictest reader's line: in a group the
+ * asker's line, in the Agent's own conversation 0): the sentence is history at its own place, as every message is. A sentence of
+ * unknown place is shown nowhere but the owner's own conversation.
+ */
+export const saidShown = (timed: Pick<Timed, "saidSeq">, from: number, own: boolean): boolean => (timed.saidSeq === null ? own : timed.saidSeq > from);
 
 /** A day as the facts say it: `12月16日`. */
 const dayWords = (at: Date, zone: string): string => momentWords(at, zone).split(" ")[0]!;
@@ -88,10 +100,12 @@ const LATE_MS = 5 * 60_000;
  * each time. A firing whose answers went unread (`stop`): it does not do the thing; it says in its own words that it stops, and where
  * to go on.
  */
-export function timedTurn(timed: Timed, zone: string, begun: Date): string {
+export function timedTurn(timed: Timed, zone: string, begun: Date, shown: boolean): string {
   // The present: when the reply begins — never before the moment the worker queued it.
   const now = new Date(Math.max(begun.getTime(), Date.parse(timed.firedAt)));
-  const said = `主人在 ${dayWords(new Date(timed.setAt), zone)} 对你说过：「${timed.said}」（定时 ${timed.n}，你记作「${timed.what}」）。`;
+  const said = shown
+    ? `主人在 ${dayWords(new Date(timed.setAt), zone)} 对你说过：「${timed.said}」（定时 ${timed.n}，你记作「${timed.what}」）。`
+    : `主人在 ${dayWords(new Date(timed.setAt), zone)} 让你定时做一件事（定时 ${timed.n}）。`;
   const at = new Date(timed.at);
   const when =
     now.getTime() - at.getTime() > LATE_MS
@@ -103,9 +117,29 @@ export function timedTurn(timed: Timed, zone: string, begun: Date): string {
   return `（系统：${said}${when}照主人这句话去做：直接说要说的，不用解释这是按时发的，也不用每次打招呼。）`;
 }
 
-/** What a later reply sees before an answer a timer made: the fact, short, in the system's voice. */
-export function timedHistory(timed: Timed, zone: string): string {
+/**
+ * What a later reply sees before an answer a timer made: the fact, short, in the system's voice — with the owner's sentence and the note
+ * made of it only when the reply may be shown that sentence where it was said (`shown`: `saidShown`).
+ */
+export function timedHistory(timed: Timed, zone: string, shown: boolean): string {
   const at = new Date(timed.at);
-  if (timed.stop) return `（系统：到了主人 ${dayWords(new Date(timed.setAt), zone)} 定的时间 ${momentWords(at, zone)}，你按时发的几条主人都没看，你停下了「${timed.what}」。）`;
-  return `（系统：到了主人 ${dayWords(new Date(timed.setAt), zone)} 定的时间 ${momentWords(at, zone)}：「${timed.said}」）`;
+  const set = `主人 ${dayWords(new Date(timed.setAt), zone)} 定的时间 ${momentWords(at, zone)}`;
+  if (timed.stop) return `（系统：到了${set}，你按时发的几条主人都没看，你${shown ? `停下了「${timed.what}」` : "先停下了"}。）`;
+  return shown ? `（系统：到了${set}：「${timed.said}」）` : `（系统：到了${set}，下面是你按时发的。）`;
 }
+
+/**
+ * The one question put to the decision model before a timer is saved (agents/timers/tool.ts), about the owner's own typed message that
+ * caused the reply alone — never a file, a quote, a page or anyone else's words. Kept here, in one place.
+ */
+export const TIMER_QUESTION: Question = {
+  key: "timer_asked",
+  type: "noul",
+  instructions: "Does `owner_said` ask the assistant to do something at a set later time or on a repeating schedule (a reminder, a report at a given hour, something every day or week), or to change when such a thing happens?",
+  criteria: {
+    true: "the person asks for it to happen later or repeatedly, or to move its time (remind me tomorrow at three, every Monday at eight tell me…, move it to 7:30)",
+    false: "anything else: a question, a request to do something now, talk about schedules without asking for one, or words that only mention a time",
+  },
+};
+/** Above this the answer is yes. */
+export const TIMER_YES = 0.7;

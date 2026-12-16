@@ -150,6 +150,48 @@ export function nextAfter(rule: Rule, zone: string, after: Date): Date | null {
   return null;
 }
 
+/** `at` as the owner's clock reads it, in ISO 8601 with its offset: `2026-12-21T08:00+08:00` (the facts the model is told: no words). */
+export function isoIn(at: Date, zone: string): string {
+  const w = wallOf(at.getTime(), zone);
+  const off = Math.round(offsetAt(at.getTime(), zone) / 60_000);
+  const sign = off < 0 ? "-" : "+";
+  const abs = Math.abs(off);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${w.y}-${pad(w.m)}-${pad(w.d)}T${pad(w.h)}:${pad(w.mi)}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/** The local date of `at` in `zone`, `YYYY-MM-DD`. */
+export function localDate(at: Date, zone: string): string {
+  const w = wallOf(at.getTime(), zone);
+  return `${w.y}-${String(w.m).padStart(2, "0")}-${String(w.d).padStart(2, "0")}`;
+}
+
+/** The last instant of `at`'s local day in `zone` (the next day's first instant, less a millisecond). */
+export function endOfLocalDay(at: Date, zone: string): Date {
+  const w = wallOf(at.getTime(), zone);
+  const next = addDays(w.y, w.m, w.d, 1);
+  return new Date(instantOf(next.y, next.m, next.d, "00:00", zone) - 1);
+}
+
+/**
+ * When a repeating timer is due, read again at its moment in the zone the owner is in NOW (a traveller's next moment is the rule's, not
+ * the instant counted where they were): the rule's first moment on or after the local date its stored instant falls on there — and never
+ * on a local date it already fired on (`lastAt`, read in the same zone). A once is due at its instant.
+ */
+export function dueAt(rule: Rule, zone: string, nextAt: Date, lastAt: Date | null): Date | null {
+  if (rule.repeat === "once") return new Date(rule.at);
+  const w = wallOf(nextAt.getTime(), zone);
+  const dayStart = new Date(instantOf(w.y, w.m, w.d, "00:00", zone) - 1);
+  const floor = lastAt !== null && endOfLocalDay(lastAt, zone).getTime() > dayStart.getTime() ? endOfLocalDay(lastAt, zone) : dayStart;
+  return nextAfter(rule, zone, floor);
+}
+
+/** A repeating timer's next moment once it fired at `firedAt`: on a later local date than that, in `zone`. A once has none. */
+export function nextAfterFiring(rule: Rule, zone: string, firedAt: Date): Date | null {
+  if (rule.repeat === "once") return null;
+  return nextAfter(rule, zone, endOfLocalDay(firedAt, zone));
+}
+
 const WEEKDAY_NAMES = ["一", "二", "三", "四", "五", "六", "日"] as const;
 
 /** `"08:00"` as a person reads it: `8:00`. */

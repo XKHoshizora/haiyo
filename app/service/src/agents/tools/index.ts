@@ -348,9 +348,11 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const sending = where.errand === undefined;
       const activity = where.activity && where.place === "own" && sending;
       // Timers (agents/timers, design 2026-12-16 step 2): `timer`, after those, in the Agent's own conversation and in a group — never in a
-      // social conversation, an errand's turn or a timer's own reply (`where.timed`). Its count is the reply's round cap alone, and nothing
-      // is shown while it runs. It acts only for its owner's own words: the tool decides that (timers/tool.ts), not its offer.
-      const timer = sending && (where.place === "own" || where.place === "group") && where.timed !== true;
+      // social conversation, an errand's turn or a timer's own reply (`where.timed`) — and only where the site has a decision model, which
+      // the tool asks before it saves one (with none, nothing a reply is offered or told differs from before timers). Its count is the
+      // reply's round cap alone, and nothing is shown while it runs. It acts only for its owner's own words: the tool decides that
+      // (timers/tool.ts), not its offer.
+      const timer = sending && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T =>
         sending ? { ...offer, tools: [...offer.tools, sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : [])] } : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {

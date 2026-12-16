@@ -11,7 +11,7 @@ import { requirePrincipal } from "../../session.ts";
 import { NO_GROUP_TITLE } from "../runtime/prompt.ts";
 import { readOwnedAgent } from "../store.ts";
 import { announceTimers } from "./announce.ts";
-import { changeTimer, lockTimer, nextOf, resumeTimer, stopTimer, TIMER_COLUMNS, wordsOf, type TimerRow } from "./store.ts";
+import { changeTimer, lockTimer, nextOf, resumeTimer, stopTimer, TIMER_COLUMNS, type TimerRow } from "./store.ts";
 import { calendarDate, clockTime, instantOf, nextAfter, ruleOf, wallOf, type Rule } from "./when.ts";
 
 /**
@@ -21,26 +21,36 @@ import { calendarDate, clockTime, instantOf, nextAfter, ruleOf, wallOf, type Rul
  * (its owner: the clock time, or a once's day and time). No dialog: each is done at once and can be done again.
  */
 
-/** What a person is shown of a timer. Never the owner's sentence: only the Agent's note of it (`what`). */
+/**
+ * What a person is shown of a timer. Never the owner's sentence: only the Agent's note of it (`what`). Its rule is facts on the owner's
+ * clock — the web says it in its own words and language. A member who is not its owner is shown a timer only while it runs, and never why
+ * a moment did not run (`missed`), when it last ran or how a one-off ended: those are its owner's.
+ */
 export const timerView = z.object({
   id: z.string(),
   agentId: z.string(),
   conversationId: z.string(),
   /** Where it is, for the Agent's page: its owner's own chat, or a group by its title as the owner may read it now. */
   where: z.object({ own: z.boolean(), title: z.string().nullable() }),
-  /** The rule in words, on the owner's clock: `每周一 8:00`. */
-  words: z.string(),
-  /** `once`, `daily`, `weekly`, `monthly`: whether 改 changes a day too (a once's). */
-  repeat: z.enum(["once", "daily", "weekly", "monthly"]),
-  /** Its clock time `HH:MM` on the owner's clock (a once's too), and a once's day `YYYY-MM-DD`: what 改 starts from. */
-  time: z.string(),
-  date: z.string().nullable(),
+  /**
+   * The rule on its owner's clock: `repeat`, its clock `time` (`HH:MM`), a week's `weekdays` (1 Monday … 7 Sunday), a month's `day`, a
+   * once's `date` (`YYYY-MM-DD`). What 改 starts from.
+   */
+  rule: z.object({
+    repeat: z.enum(["once", "daily", "weekly", "monthly"]),
+    time: z.string(),
+    weekdays: z.array(z.number()).optional(),
+    day: z.number().optional(),
+    date: z.string().optional(),
+  }),
   what: z.string(),
   state: z.enum(["on", "paused", "stopped", "done"]),
   why: z.enum(["unread", "owner", "member", "deleted", "left", "gone"]).nullable(),
   next: z.string().nullable(),
   last: z.string().nullable(),
-  missed: z.enum(["paused", "no_model", "points"]).nullable(),
+  missed: z.enum(["paused", "no_model", "points", "failed"]).nullable(),
+  /** Its owner's: whether a reply it made was posted (`posted`), one is still on its way (`pending`), or neither (null). */
+  outcome: z.enum(["posted", "pending"]).nullable(),
   /** The reader owns its Agent: 改 and 继续 are theirs. */
   mine: z.boolean(),
 });
@@ -50,35 +60,49 @@ const timersPage = z.object({ timers: z.array(timerView) });
 const idParams = z.object({ id: uuidParam });
 const change = z.strictObject({ time: z.string().max(5), date: z.string().max(10).optional() });
 
-/** The shared row read of the views: the timer, whether it is its Agent's own conversation, and its title as the owner may read it. */
+/**
+ * The shared row read of the views: the timer, whether it is its Agent's own conversation, its title as the owner may read it, whether
+ * its Agent is still in that room, and what became of the replies it made.
+ */
 const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_id as own,
                          case when t.conversation_id = ac.conversation_id then null
                               when exists (select 1 from memberships v where v.conversation_id = c.id and v.principal_id = t.owner_id and v.left_seq is null)
-                              then coalesce(nullif(c.title, ''), '${NO_GROUP_TITLE}') else '${LEFT_GROUP_TITLE}' end as title
+                              then coalesce(nullif(c.title, ''), '${NO_GROUP_TITLE}') else '${LEFT_GROUP_TITLE}' end as title,
+                         (t.conversation_id = ac.conversation_id
+                          or exists (select 1 from memberships s where s.conversation_id = t.conversation_id and s.principal_id = t.agent_id and s.left_seq is null)) as staying,
+                         case when exists (select 1 from agent_runs x join messages pm on pm.conversation_id = x.conversation_id and pm.sender_id = x.agent_id and pm.client_txn = x.id::text
+                                            where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text) then 'posted'
+                              when exists (select 1 from agent_runs x where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
+                                             and x.status in ('queued', 'running')) then 'pending' end as outcome
                     from agent_timers t join agent_conversations ac on ac.agent_id = t.agent_id join conversations c on c.id = t.conversation_id`;
 
-type ViewRow = TimerRow & { own: boolean; title: string | null };
+type ViewRow = TimerRow & { own: boolean; title: string | null; staying: boolean; outcome: "posted" | "pending" | null };
 
 function toView(r: ViewRow, zone: string, reader: string): TimerView {
   const rule = ruleOf(r.rule);
-  const at = rule?.repeat === "once" ? wallOf(Date.parse(rule.at), zone) : null;
   const pad = (n: number) => String(n).padStart(2, "0");
+  const at = rule?.repeat === "once" ? wallOf(Date.parse(rule.at), zone) : null;
+  const shownRule: TimerView["rule"] =
+    rule === null
+      ? { repeat: "once", time: "00:00" }
+      : rule.repeat === "once"
+        ? { repeat: "once", time: `${pad(at!.h)}:${pad(at!.mi)}`, date: `${at!.y}-${pad(at!.m)}-${pad(at!.d)}` }
+        : rule;
+  const mine = r.owner_id === reader;
   return {
     id: r.id,
     agentId: r.agent_id,
     conversationId: r.conversation_id,
     where: { own: r.own, title: r.title },
-    words: wordsOf(r, zone),
-    repeat: rule?.repeat ?? "once",
-    time: at ? `${pad(at.h)}:${pad(at.mi)}` : rule && rule.repeat !== "once" ? rule.time : "00:00",
-    date: at ? `${at.y}-${pad(at.m)}-${pad(at.d)}` : null,
+    rule: shownRule,
     what: r.what,
     state: r.state,
     why: r.why,
     next: r.next_at?.toISOString() ?? null,
-    last: r.last_at?.toISOString() ?? null,
-    missed: r.missed,
-    mine: r.owner_id === reader,
+    last: mine ? (r.last_at?.toISOString() ?? null) : null,
+    missed: mine ? r.missed : null,
+    outcome: mine ? r.outcome : null,
+    mine,
   };
 }
 
@@ -107,19 +131,24 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
     const agent = await readOwnedAgent(db, me.id, req.params.id);
     if (!agent || agent.deleted) throw notFound();
     const zone = await personZone(db, me.id);
-    // What is on or paused, then the latest of what ended (a short memory of it: the page is a list of what is set).
+    // What is on or paused, then the latest of what ended (a short memory of it: the page is a list of what is set) — in the rooms its
+    // Agent is still in.
     const { rows } = await db.query<ViewRow>(
       `${VIEW_SQL} where t.agent_id = $1 and t.owner_id = $2
         order by (t.state in ('on', 'paused')) desc, coalesce(t.next_at, t.changed_at) desc, t.n desc limit 60`,
       [agent.id, me.id],
     );
-    return { timers: rows.map((r) => toView(r, zone, me.id)) };
+    return { timers: rows.filter((r) => r.staying).map((r) => toView(r, zone, me.id)) };
   });
 
   api.get("/api/conversations/:id/timers", { schema: { params: idParams, response: { 200: timersPage } } }, async (req) => {
     const me = await requirePrincipal(req);
     if (!(await currentMembership(db, req.params.id, me.id))) throw notFound();
-    const { rows } = await db.query<ViewRow>(`${VIEW_SQL} where t.conversation_id = $1 order by t.created_at desc limit 200`, [req.params.id]);
+    // Its owner sees every timer of theirs there; any other member only those running now.
+    const { rows } = await db.query<ViewRow>(
+      `${VIEW_SQL} where t.conversation_id = $1 and (t.owner_id = $2 or t.state in ('on', 'paused')) order by t.created_at desc limit 200`,
+      [req.params.id, me.id],
+    );
     // Each in its owner's clock: the rule as it was set.
     const zones = new Map<string, string>();
     for (const r of rows) if (!zones.has(r.owner_id)) zones.set(r.owner_id, await personZone(db, r.owner_id));

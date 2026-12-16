@@ -251,13 +251,14 @@ export type GroupRunState = "replying" | "unavailable" | null;
  * (`external`, known only where the external seam is given: its standing) only while it is running (`replyingFor`): queued, nothing.
  */
 export function groupRunState(
-  r: (Pick<RunRow, "status" | "dismissed_at"> & { lane: Lane; external?: boolean }) | null | undefined,
+  r: (Pick<RunRow, "status" | "dismissed_at"> & { lane: Lane; triggered_by?: string | null; external?: boolean }) | null | undefined,
   to: "owner" | "member",
 ): GroupRunState {
   if (!r) return null;
   if (r.status === "queued" || r.status === "running") return replyingFor(r.status, r.external === true) ? "replying" : null;
   if (r.status !== "failed" || r.dismissed_at !== null) return null;
-  return to === "owner" || r.lane !== "proactive" ? "unavailable" : null;
+  // (Nor does a timer's reply that failed, agents/timers: nobody there asked for it at that moment; its owner sees it.)
+  return to === "owner" || (r.lane !== "proactive" && r.triggered_by !== "timed") ? "unavailable" : null;
 }
 
 /**
@@ -279,7 +280,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane, x.triggered_by from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -305,8 +306,8 @@ export interface GroupRunEntry {
 export async function groupRuns(q: Queryable, readerId: string, conversationId: string, config: Pick<Config, "siteModels" | "whispers"> & WithExternal): Promise<GroupRunEntry[]> {
   if ((await runSitePlace(q, conversationId)) === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
   const seam = config.external;
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; external?: unknown }>(
-    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; triggered_by: string; external?: unknown }>(
+    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
@@ -417,6 +418,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     status: RunStatus | null;
     dismissed_at: Date | null;
     lane: Lane | null;
+    triggered_by: string | null;
     whisper_id: string | null;
     errand: boolean;
     report: boolean;
@@ -425,7 +427,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
-            r.status, r.dismissed_at, r.lane${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
+            r.status, r.dismissed_at, r.lane, r.triggered_by${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
             (select ac.conversation_id from agent_conversations ac where ac.agent_id = a.agent_id) as own_conversation
        from agent_runs a
        join conversations c on c.id = a.conversation_id
@@ -436,7 +438,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   );
   const row = rows[0];
   if (!row) return null;
-  const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, external: row.external === true };
+  const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, triggered_by: row.triggered_by, external: row.external === true };
   return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report };
 }
 
@@ -3185,8 +3187,18 @@ export async function retryRun(
   if (failed.taken) throw new AppError(409, "nothing_to_retry");
   // What it answered that still stands (`standingSeqs`); with nothing left there is nothing to answer again. A told reply and a
   // reply nobody asked for (or a 重试 of one) answer no call: it is made again from its origin, answering none (T2 fix 1, F10).
-  // (So does a timer's reply, agents/timers: it is made again from the fact it was made from, `timed`, below.)
+  // (So does a timer's reply, agents/timers: it is made again from the fact it was made from, `timed`, below — once per moment: a moment
+  // whose reply some attempt already posted is answered, and never made again.)
   const zeroCall = failed.whisper_id !== null || failed.origin_seq !== null || failed.timed !== null;
+  if (failed.timed !== null) {
+    const moment = failed.timed as { id?: unknown; at?: unknown };
+    const posted = await t.query(
+      `select 1 from agent_runs x join messages m on m.conversation_id = x.conversation_id and m.sender_id = x.agent_id and m.client_txn = x.id::text
+        where x.agent_id = $1 and x.conversation_id = $2 and x.triggered_by = 'timed' and x.timed ->> 'id' = $3 and x.timed ->> 'at' = $4 limit 1`,
+      [agent.id, conversationId, String(moment.id), String(moment.at)],
+    );
+    if (posted.rowCount !== 0) throw new AppError(409, "nothing_to_retry");
+  }
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
   if (!zeroCall && calls.length === 0) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);

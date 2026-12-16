@@ -4,7 +4,6 @@ import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { toolSpecs, withAlbumWording } from "../src/agents/tools/index.ts";
 import { activitySpec } from "../src/agents/tools/activity.ts";
 import { sendFileSpec } from "../src/agents/tools/send-file.ts";
-import { timerSpec } from "../src/agents/timers/words.ts";
 import type { ToolSpec } from "../src/models/gateway.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { api, group, signUp } from "./helpers/actors.ts";
@@ -79,8 +78,8 @@ const BASE_FILE_POINTER = "，可以用 read_file 读";
 /** de3c6525's `toolSpecs({place})`, as JSON: [search, clock, file]. */
 const baseTools = (place: keyof typeof BASE_SEARCH) => [{ name: "search_messages", description: BASE_SEARCH[place], parameters: BASE_SEARCH_PARAMETERS }, BASE_CLOCK, BASE_FILE];
 /** What a reply's request is sent (no web search, no pictures on this site): de3c6525's three, then `send_file` (index.ts `createToolbox`). */
-// (Then `timer`, in the Agent's own conversation and in a group: an Agent does something at a set time, agents/timers — its own bytes.)
-const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec, ...(place === "own" ? [activitySpec] : []), ...(place === "social" ? [] : [timerSpec])];
+// (No `timer`: this site has no decision model, which a timer needs — agents/timers.)
+const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec, ...(place === "own" ? [activitySpec] : [])];
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 describe("the tools as de3c6525 offered them (no album shown)", () => {
@@ -167,7 +166,7 @@ describe("a text-only conversation, sent to the model", () => {
   });
 
   // The boundary: the longest persona at which a text-only reply is still offered tools is where the definitions' reservation decides.
-  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then send_file and timer), or none.
+  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then send_file), or none.
   it("at the context limit keeps the whole offer up to the last character that fits", async () => {
     let lo = 1;
     expect((await toolsSent(lo)).length).toBeGreaterThan(0);
@@ -183,7 +182,6 @@ describe("a text-only conversation, sent to the model", () => {
     }
     expect(JSON.stringify(await toolsSent(lo))).toBe(JSON.stringify(sentTools("own")));
     expect(await toolsSent(lo + 1)).toEqual([]);
-    // (About twenty replies, each of a fresh account: past the default 15 s on a busy machine — it timed out there three times in a row
-    // once the timer tool's definition joined the offer, which moves the boundary but not the number of steps.)
+    // (About twenty replies, each of a fresh account: past the default 15 s on a busy machine.)
   }, 60_000);
 });
