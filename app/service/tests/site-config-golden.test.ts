@@ -5,7 +5,7 @@ import type { SiteModel } from "../src/config.ts";
 import { memoryCall, memoryModel } from "../src/memory/call.ts";
 import { resolveModel } from "../src/models/resolve.ts";
 import { publishSite, readLive } from "../src/site-config.ts";
-import { bodyOf, deploymentRoutes, insertConnection, lockSite, movedIn, pinnedJobs, writeVersion } from "../src/site-store.ts";
+import { bodyOf, deploymentRoutes, lockSite, moveIn } from "../src/site-store.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -16,7 +16,8 @@ import { protocolStub, type ProtocolStub } from "./helpers/models.ts";
 /**
  * The golden test of docs/design/2026-12-16-admin-models-and-services.md §5 "First start after 153": the same environment with the back
  * office's tables EMPTY gives the deployment's configuration exactly — and after every deployment route is moved in (搬进后台: each a
- * connection of the back office, its models entries with their routes), a deep-equal list and THE SAME REQUEST BYTES for every job:
+ * connection of the back office, its models entries with their routes, its key copied into its own slot), a list deep-equal but for
+ * where each key is kept, and THE SAME REQUEST BYTES for every job:
  * a reply on each site model, and the jobs themselves as they run — a memory call (`memoryCall`) and a look description (看图重写,
  * `draftLookDescription`) —, each through its own code, not a call made up to look like it. Only where each value comes from changed; nothing is sent elsewhere,
  * with another key, or otherwise. (The jobs are pinned at that first publication to what they used: the same models.)
@@ -129,13 +130,11 @@ describe("golden: the back office's tables change nothing until it publishes, an
       ["gemini", "GOLDEN_KEY_B", ["golden/gem"]],
     ]);
     for (const route of routes) {
-      await db.tx(async (t) => {
+      const rows = await db.tx(async (t) => {
         await lockSite(t);
-        const live = await readLive(t);
-        const moved = movedIn(config, bodyOf(live), route);
-        await insertConnection(t, moved.connection, "1");
-        await writeVersion(t, { ...moved.body, jobs: pinnedJobs(moved.body.jobs, config) }, "1");
+        return (await moveIn(t, config, app.deps.siteKeys, bodyOf(await readLive(t)), route, "1")).rows;
       });
+      for (const row of rows) app.deps.siteKeys.stored(row);
       await publishSite(db, config);
     }
     expect((await db.query("select count(*)::int as n from site_connections where variable is not null")).rows[0]).toEqual({ n: 3 });
@@ -143,7 +142,12 @@ describe("golden: the back office's tables change nothing until it publishes, an
     expect(config.siteJobs).toEqual({ memory: "golden/gem", look: "golden/chat" });
 
     const after = await snapshot(owner, agent.id);
-    expect(isDeepStrictEqual(after.list, before.list)).toBe(true);
+    // The same list but for where each key is kept: a copy in its connection's own slot, one per route — the two routes that read
+    // GOLDEN_KEY_A each have theirs.
+    expect(isDeepStrictEqual(after.list.map(({ keySlot: _slot, ...m }) => m), before.list.map(({ apiKeyEnv: _variable, ...m }) => m))).toBe(true);
+    const slots = after.list.map((m) => m.keySlot);
+    expect([slots.every((s) => s?.startsWith("connection:")), new Set(slots).size]).toEqual([true, 3]);
+    expect(slots.map((s) => app.deps.siteKeys.siteKey(s!))).toEqual([env.GOLDEN_KEY_A, env.GOLDEN_KEY_A, env.GOLDEN_KEY_B]);
     expect(after.jobs).toEqual(before.jobs);
     expect(after.keys).toEqual(before.keys);
     expect(after.replies).toEqual(before.replies);
@@ -166,14 +170,14 @@ describe("golden: the back office's tables change nothing until it publishes, an
     const changed = structuredClone(config.siteModels);
     expect(changed.find((m) => m.id === "golden/claude")).toMatchObject({ label: "改过的名字", inputMicroPerToken: 2500, offShelf: true });
     const route = deploymentRoutes(config, bodyOf(await readLive(db))).find((r) => r.models.includes("golden/claude"))!;
-    await db.tx(async (t) => {
+    const rows = await db.tx(async (t) => {
       await lockSite(t);
-      const moved = movedIn(config, bodyOf(await readLive(t)), route);
-      await insertConnection(t, moved.connection, "2");
-      await writeVersion(t, moved.body, "2");
+      return (await moveIn(t, config, app.deps.siteKeys, bodyOf(await readLive(t)), route, "2")).rows;
     });
+    for (const row of rows) app.deps.siteKeys.stored(row);
     await publishSite(db, config);
-    expect(isDeepStrictEqual(config.siteModels, changed)).toBe(true);
+    const unkeyed = (list: SiteModel[]) => list.map(({ apiKeyEnv: _variable, keySlot: _slot, ...m }) => m);
+    expect(isDeepStrictEqual(unkeyed(config.siteModels), unkeyed(changed))).toBe(true);
     expect((await readLive(db))!.body.models.find((e) => e.id === "golden/claude")).toMatchObject({ audience: "no_new", route: { model: "claude-1" } });
   });
 });

@@ -4,7 +4,8 @@ import type { Config, Protocol, SiteJobs, SiteModel } from "./config.ts";
 import type { Queryable, Tx } from "./db.ts";
 import { memoryModel } from "./memory/call.ts";
 import { siteKeyOrigins } from "./models/resolve.ts";
-import { chatModelSlot } from "./site-key-slots.ts";
+import { chatModelSlot, connectionSlot } from "./site-key-slots.ts";
+import { storeSiteKey, type SiteKeys, type SiteSecretRow } from "./site-keys.ts";
 import { deploymentOf, readConnections, readLive, type ModelEntry, type RouteEntry, type SiteBody, type SiteConnection } from "./site-config.ts";
 import { vendorOfHost } from "./site-vendors.ts";
 
@@ -108,8 +109,9 @@ export function routeOf(m: SiteModel, connection: string, official?: RouteEntry[
 
 /**
  * 搬进后台 (§5 "First start after 153"): the deployment route `route` becomes a connection of the back office — same interface, same
- * address, same key (its slot stays `chat_models:<variable>`, so nothing is typed and nothing is called) — and each of its models an
- * entry with its route and the values in effect now (a name, a tier or a price 站点模型 changed included; whom it is offered to kept).
+ * address, the same key copied by the caller into the connection's own slot (`connection:<id>`: nothing is typed and nothing is called;
+ * two routes that read one variable get a copy each, and never share a key afterwards) — and each of its models an entry with its route
+ * and the values in effect now (a name, a tier or a price 站点模型 changed included; whom it is offered to kept).
  * The list the site uses is then what it was (the golden test): only where each model's values come from changed. Answers the new
  * body and the connection, both to be written by the caller (under `lockSite`).
  */
@@ -123,7 +125,7 @@ export function movedIn(config: Pick<Config, "siteModels">, body: SiteBody, rout
     protocol: route.protocol,
     baseUrl: route.baseUrl,
     keyOrigins: siteKeyOrigins(route),
-    slot: chatModelSlot(route.variable),
+    slot: connectionSlot(id),
     variable: route.variable,
     listing: [],
   };
@@ -133,6 +135,28 @@ export function movedIn(config: Pick<Config, "siteModels">, body: SiteBody, rout
   });
   for (const modelId of route.models) if (!models.some((e) => e.id === modelId)) models.push(movedEntry(config, modelId, id, null));
   return { body: { ...body, models }, connection };
+}
+
+/**
+ * 搬进后台, under the caller's lock (`connection.moveIn`; the golden test): the connection of `movedIn` inserted, the key in use now for
+ * the route — the table's row for its slot, else its variable — copied into the connection's own slot (ruling 8: from then on nothing
+ * reads the deployment's entry for it; none to copy when it has none yet), and the version written with the jobs pinned. Answers the
+ * key rows to make live once committed.
+ */
+export async function moveIn(
+  t: Tx,
+  config: Config,
+  keys: Pick<SiteKeys, "siteKey"> | undefined,
+  body: SiteBody,
+  route: DeploymentRoute,
+  auditId: string,
+): Promise<{ connection: SiteConnection; version: string; rows: SiteSecretRow[] }> {
+  const moved = movedIn(config, body, route);
+  const connection = await insertConnection(t, moved.connection, auditId);
+  const now = keys?.siteKey(chatModelSlot(route.variable)) ?? null;
+  const rows = now === null ? [] : [await storeSiteKey(t, config.providerKeySecret, { slot: connection.slot, value: now, auditId })];
+  const version = await writeVersion(t, { ...moved.body, jobs: pinnedJobs(moved.body.jobs, config) }, auditId);
+  return { connection, version, rows };
 }
 
 function movedEntry(config: Pick<Config, "siteModels">, modelId: string, connectionId: string, entry: ModelEntry | null): ModelEntry {

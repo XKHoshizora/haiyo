@@ -673,14 +673,15 @@ null when it used none; before that `MEMORY.model` / `LOOK.model`, which are onl
 that is no site model with vision is one log line, never a refusal to start). With both tables empty the list is exactly the deployment's (tests/site-config-golden.test.ts).
 A model offered to no new people, or only to someone else, is left out of that person's `GET /api/models` (listed in
 `offShelfModels`) and refused as a NEW choice; an Agent already on it goes on. A connection's key is a row of `site_secrets` under
-`connection:<id>` (no variable answers for it); a moved-in route keeps its slot `chat_models:<variable>`, and 搬进后台 copies its
-key into the table, which answers for that slot even once the deployment no longer names it. Every site model's call carries its
-address's origin as `keyOrigins`.
+`connection:<id>` (no variable answers for it) — a moved-in route's too: 搬进后台 copies the key in use for it there, so two routes
+that read one variable get a copy each and never share a key afterwards, and nothing reads the deployment's entry for it again.
+Every site model's call carries its key's origins as `keyOrigins`. A connection's model's id is `<vendor>/<model>` (`other` for
+其他地址; 60 characters at most, else the model name's hash; `~2`… when taken), never an address, and never changes once given.
 - `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
   site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
   no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 2000 tokens in, 500 out), agents, usable,
   deployed}`; `jobs` `{memory, look}`, each `{id, pinned}`; `connections` `[{id, vendor, name, host, moved, revision, keyNeeded (its
-  address is on no origin its key was entered for: the key is asked for again), keyLast4, keySource, models, listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved
+  address is on no origin its key was entered for: the key is asked for again), keyLast4, keySource, models, offered (the upstream names of its models on the list), listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved
   in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
   app/shared/official-endpoints.json — one per vendor and host, so a vendor with regions is one tile per region — and `other`
   (其他地址), each `{id, vendor, name, sub, host}`; `version` (a command's `expected`); `versions`: the last 20, newest first, each
@@ -705,9 +706,9 @@ address's origin as `keyOrigins`.
   `connection.save {trialId, expected, models: [{model, tier, audience: all | me}]}` (`site.secrets`; a vendor connected — its
   key stored under `connection:<id>` — or more models of one; each model tried in that trial and with a known official price:
   points = that price × `PRICE_SHARE`, rounded up), `connection.key {connection, trialId, expected}` (a new key, tried, bound to
-  the connection's address; `expected` the connection's `revision` as the page saw it, else 409 `site_changed`; a moved-in route's
-  written to every slot that still reads the old one), `connection.moveIn {route, expected}` (搬进后台: its key copied into the
-  table), `connection.retire
+  the connection's address; `expected` the connection's `revision` as the page saw it, else 409 `site_changed`; for a moved-in route
+  also written to each service — pictures, a judgement channel — that still reads the old one, never to another route or
+  connection), `connection.moveIn {route, expected}` (搬进后台: its key copied into its own slot), `connection.retire
   {connection, expected}` (none of its models on the list: its key deleted), `site.publish {expected, models?: [{id, audience?,
   tier?, label?}], jobs?: {memory?, look?}, trialId?}` (`site.models`; a job changes model only once that model answered — for
   looks, described a picture — in the trial named; a job's model is never one offered to the operator alone, 400

@@ -133,7 +133,9 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         keySource: state.source,
         models: list.filter((m) => connectionAt(m)?.id === c.id).map((m) => m.id),
         // Its vendor's list as read when it was connected: each with what an ordinary reply would cost (null: no official price known).
+        // (A route moved in was read nothing: the page reads its list with a trial, `{connection}`, and marks what `offered` names.)
         listing: c.listing.slice(0, 300).map((name) => ({ ...listed(name), offered: offered.includes(name) })),
+        offered,
       };
     });
     const routes = deploymentRoutes(config, body).map((r) => {

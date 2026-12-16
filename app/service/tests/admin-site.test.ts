@@ -160,15 +160,19 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect(saved.status).toBe(200);
     const host = new URL(stub.baseUrl).host;
     // (The deployment's model is at the same host, but a connection's first offer to people is a new recipient all the same.)
-    expect(saved.json.receipt.result).toMatchObject({ models: [`${host}/gpt-4.1-mini`], recipients: [host] });
+    // Its id names the vendor (其他地址: `other`) and the model, never the address: people see ids.
+    expect(saved.json.receipt.result).toMatchObject({ models: ["other/gpt-4.1-mini"], recipients: [host] });
     expect(JSON.stringify(saved.json)).not.toContain(KEY);
     const connection = saved.json.receipt.result.connection as string;
     const { rows } = await db.query<{ name: string }>("select name from site_secrets where name = $1", [`connection:${connection}`]);
     expect(rows).toHaveLength(1);
-    const model = app.deps.config.siteModels.find((m) => m.id === `${host}/gpt-4.1-mini`)!;
+    const model = app.deps.config.siteModels.find((m) => m.id === "other/gpt-4.1-mini")!;
     expect(model).toMatchObject({ protocol: "openai_chat", baseUrl: stub.baseUrl, keySlot: `connection:${connection}`, inputMicroPerToken: 400, outputMicroPerToken: 1600, vision: true, tools: true, tier: "paid" });
     const person = await signUp(people, "siteuser");
-    expect((await api(people, person, "GET", "/api/models")).json.siteModels.map((m: { id: string }) => m.id)).toContain(model.id);
+    const offered = (await api(people, person, "GET", "/api/models")).json;
+    expect(offered.siteModels.map((m: { id: string }) => m.id)).toContain(model.id);
+    // Nothing people read names the address.
+    expect(JSON.stringify(offered)).not.toContain(new URL(stub.baseUrl).hostname);
     expect((await resolveModel(db, app.deps.config, { model: { source: "site", id: model.id }, ownerId: person.id }))?.call).toMatchObject({ apiKey: KEY, baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin] });
     // The audit: the connection by its id and a count; never the key.
     const audit = (await db.query<{ target_ids: string[]; fields: unknown }>("select target_ids, fields from admin_audit where command = 'connection.save' and outcome = 'ok'")).rows;
@@ -300,7 +304,7 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
 });
 
 describe("a key changed, a route moved in, a connection taken back", () => {
-  it("搬进后台: nothing typed or called, the list the same, its key copied into the site's own store; its new key, tried first and holding the page's revision, is written to every slot that read the old one (the judgement channel too) — none keeps the dead key", async () => {
+  it("搬进后台: nothing typed or called, the list the same but for where the key is kept, its key copied into the connection's own slot; its new key, tried first and holding the page's revision, is written there and to every service that read the old one (the judgement channel) — none keeps the dead key", async () => {
     const owner = await enrolledOwner(app, db);
     const before = structuredClone(app.deps.config.siteModels);
     const page = await site(owner.b);
@@ -311,10 +315,13 @@ describe("a key changed, a route moved in, a connection taken back", () => {
     const moved = await command(owner.b, "connection.moveIn", { route: page.routes[0].token, expected: null });
     expect(moved.status).toBe(200);
     expect(stub.requests).toHaveLength(0);
-    expect(app.deps.config.siteModels).toEqual(before);
     const connection = moved.json.receipt.result.connection as string;
+    const slot = `connection:${connection}`;
+    // The same list; only where its key is kept changed (its own copy).
+    expect(app.deps.config.siteModels.map(({ keySlot: _slot, ...m }) => m)).toEqual(before.map(({ apiKeyEnv: _variable, ...m }) => m));
+    expect(app.deps.config.siteModels[0]!.keySlot).toBe(slot);
     expect((await site(owner.b)).routes).toEqual([]);
-    expect(app.deps.siteKeys.siteKeyState("chat_models:SHARED_DEPLOY_KEY").source).toBe("table");
+    expect([app.deps.siteKeys.siteKeyState(slot).source, app.deps.siteKeys.siteKey(slot)]).toEqual(["table", SHARED]);
     // A new key: tried at the connection's own address — its list, and one of its models asked a sentence — then written.
     expect((await trial(owner.b, { connection, key: REFUSED })).json).toEqual({ ok: false, error: "key_refused" });
     stub.reset();
@@ -328,15 +335,45 @@ describe("a key changed, a route moved in, a connection taken back", () => {
     expect(t.json.ok).toBe(true);
     const changed = await command(owner.b, "connection.key", { connection, trialId: t.json.trial.id, expected: 1 });
     expect(changed.json.receipt.result).toMatchObject({ connection, slots: 2, revision: 2 });
-    expect(app.deps.siteKeys.siteKey("chat_models:SHARED_DEPLOY_KEY")).toBe(NEW_KEY);
+    expect(app.deps.siteKeys.siteKey(slot)).toBe(NEW_KEY);
     expect(app.deps.siteKeys.siteKey("judge:judge.example.test")).toBe(NEW_KEY);
     expect(JSON.stringify(changed.json)).not.toContain(NEW_KEY);
     // A second key change from a page that saw the first revision: refused, nothing overwritten.
     const again = await trial(owner.b, { connection, key: KEY });
     expect((await command(owner.b, "connection.key", { connection, trialId: again.json.trial.id, expected: 1 })).json.error).toBe("site_changed");
-    expect(app.deps.siteKeys.siteKey("chat_models:SHARED_DEPLOY_KEY")).toBe(NEW_KEY);
+    expect(app.deps.siteKeys.siteKey(slot)).toBe(NEW_KEY);
     // Taken back while its model is on the list: refused.
     expect((await command(owner.b, "connection.retire", { connection, expected: (await site(owner.b)).version })).json.error).toBe("connection_in_use");
+  });
+
+  it("two routes of the deployment that read one variable, both moved in: a key each — changing one changes neither the other's key nor its revision", async () => {
+    const owner = await enrolledOwner(app, db);
+    const config = app.deps.config;
+    const saved = config.siteModels;
+    try {
+      // A second route on the same variable: another address.
+      const deployed = configured.siteModels as unknown as SiteModel[];
+      config.siteModels = [...deployed, { ...deployed[0]!, id: "deploy/second", label: "第二条", baseUrl: `${new URL(stub.baseUrl).origin}/second/v1` }];
+      await publishSite(db, config);
+      let page = await site(owner.b);
+      expect(page.routes).toHaveLength(2);
+      for (const route of page.routes) expect((await command(owner.b, "connection.moveIn", { route: route.token, expected: (await site(owner.b)).version })).status).toBe(200);
+      page = await site(owner.b);
+      const [a, b] = page.connections as Array<{ id: string; host: string; revision: number }>;
+      expect([a!.revision, b!.revision]).toEqual([1, 1]);
+      expect([app.deps.siteKeys.siteKey(`connection:${a!.id}`), app.deps.siteKeys.siteKey(`connection:${b!.id}`)]).toEqual([SHARED, SHARED]);
+      const first = page.connections.find((c: { id: string }) => config.siteModels.find((m) => m.id === "deploy/chat")!.keySlot === `connection:${c.id}`) as { id: string };
+      const other = page.connections.find((c: { id: string }) => c.id !== first.id) as { id: string };
+      const t = await trial(owner.b, { connection: first.id, key: NEW_KEY });
+      expect(t.json.ok).toBe(true);
+      expect((await command(owner.b, "connection.key", { connection: first.id, trialId: t.json.trial.id, expected: 1 })).status).toBe(200);
+      expect([app.deps.siteKeys.siteKey(`connection:${first.id}`), app.deps.siteKeys.siteKey(`connection:${other.id}`)]).toEqual([NEW_KEY, SHARED]);
+      const after = (await site(owner.b)).connections as Array<{ id: string; revision: number }>;
+      expect([after.find((c) => c.id === first.id)!.revision, after.find((c) => c.id === other.id)!.revision]).toEqual([2, 1]);
+    } finally {
+      config.siteModels = saved;
+      await publishSite(db, config);
+    }
   });
 
   it("after 搬进后台 nothing reads the deployment's entry: its model and its variable removed, the moved model still answers with the key the site holds", async () => {

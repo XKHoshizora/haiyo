@@ -80,7 +80,7 @@ describe("a key goes only to the host the operator sees", () => {
     const { asked, probe } = recordingProbe(() => ["claude-x"]);
     const moved: SiteConnection = {
       id: "0b5f3c1e-7a2d-4c1f-9e3b-5d6a7b8c9d0e", vendor: vendorOfHost("https://api.anthropic.com/v1"), name: "api.anthropic.com", protocol: "anthropic", baseUrl: "https://api.anthropic.com/v1",
-      keyOrigins: ["https://api.anthropic.com"], slot: "chat_models:CLAUDE_KEY", variable: "CLAUDE_KEY", listing: [], revision: 1, createdAt: new Date(0),
+      keyOrigins: ["https://api.anthropic.com"], slot: "connection:0b5f3c1e-7a2d-4c1f-9e3b-5d6a7b8c9d0e", variable: "CLAUDE_KEY", listing: [], revision: 1, createdAt: new Date(0),
     };
     const fine = await connectionTrial(deps(probe), "op", moved, { key: "sk-ant-api03-genuine-000" });
     expect(isRefusal(fine)).toBe(false);

@@ -75,9 +75,9 @@ export interface SiteConnection {
   protocol: Protocol;
   baseUrl: string;
   keyOrigins: string[];
-  /** Where its key is kept: `connection:<id>`, or a moved-in route's `chat_models:<variable>`. */
+  /** Where its key is kept: its own slot, `connection:<id>` (a moved-in route's too: its key was copied there). */
   slot: string;
-  /** A moved-in route's deployment variable (its models keep `apiKeyEnv`); null for a connection made on 供应商. */
+  /** The deployment variable a moved-in route read (which route it was: never where its key is); null for a connection made on 供应商. */
   variable: string | null;
   /** The model names its vendor listed when it was connected. */
   listing: string[];
@@ -165,7 +165,7 @@ function routeModel(entry: ModelEntry, route: RouteEntry, connection: SiteConnec
     tier: entry.tier!,
     protocol: connection.protocol,
     baseUrl: connection.baseUrl,
-    ...(connection.variable !== null ? { apiKeyEnv: connection.variable } : { keySlot: connection.slot }),
+    keySlot: connection.slot,
     // The origins its key was entered for — said only where they are not simply its address's, which a model without them means.
     ...(isOwnOrigin(connection) ? {} : { keyOrigins: [...connection.keyOrigins] }),
     model: route.model,

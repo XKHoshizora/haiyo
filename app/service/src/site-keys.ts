@@ -268,14 +268,8 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
     }
   };
 
-  /**
-   * Whether `slot` is read from the table alone when the deployment's configuration makes no use of it: a connection's
-   * (src/site-config.ts), and that of a route moved into the back office — a model of the list running now (`config.siteModels`, as
-   * src/site-config.ts published it) still names it — whose key the table holds: its deployment entry may be gone (搬进后台 copied the
-   * key here). A row of any other slot is never read.
-   */
-  const tableOnly = (slot: string): boolean =>
-    isConnectionSlot(slot) || (slot.startsWith("chat_models:") && held.has(slot) && deps.config.siteModels.some((m) => m.apiKeyEnv !== undefined && chatModelSlot(m.apiKeyEnv) === slot));
+  /** A connection's slot (src/site-config.ts; a moved-in route's too) is read from the table alone: no variable answers for it. */
+  const tableOnly = (slot: string): boolean => isConnectionSlot(slot);
   const stateOf = (slot: string): SiteKeyState => {
     const use = bySlot.get(slot);
     if (!use && !tableOnly(slot)) return { source: "none", last4: null, updatedAt: null };
@@ -288,7 +282,7 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
   return {
     siteKey(slot) {
       const use = bySlot.get(slot);
-      // A connection's key, or a moved-in route's whose deployment entry is gone: the table's row alone, no variable to fall back to.
+      // A connection's key: the table's row alone, no variable to fall back to.
       if (!use && !tableOnly(slot)) return null;
       refreshIfOld();
       const row = held.get(slot);

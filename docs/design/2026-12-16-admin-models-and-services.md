@@ -26,12 +26,12 @@ The built slice was attacked in turn; these rulings change it (the text below is
 5. An operator's own Agent on an "only me" model is like anybody's own model, chosen by its owner — not a defect. Such a model is used for nothing else.
 6. **撤回 is replaced by 历史版本**: the last versions, each earlier one with 恢复到这一版; the oldest is 部署时的设置 (version 0). Restoring writes that version again as the newest: no toggling.
 7. A version carries the jobs' choices: restoring restores both together. A model an Agent or a person's own memory choice is on stays, offered to no new people; a person's memory choice of a model the site no longer has gives way to the site's memory model. Nothing is stranded.
-8. **搬进后台 copies the key into the site's own store.** From then on nothing reads the deployment's entry for that connection: its model and its variable may be removed and everything still answers.
+8. **搬进后台 copies the key into the site's own store, one copy per connection.** From then on nothing reads the deployment's entry for that connection: its model and its variable may be removed and everything still answers. Two routes that read one variable never share a key afterwards: changing one changes neither the other's key nor its revision. A moved vendor stays usable: its tile shows, its connection is offered for new models, its model list loads.
 9. A moved-in connection knows its vendor by its host; a new key's known prefix is checked against that.
 10. A key change carries the connection's revision as the page saw it; a stale page is refused in plain words.
 11. The catalogue is read once in the first minute after start, then about hourly; its daily update writes official prices into the vendored copy (its test accepts them). While a model's price is not known, the page says when it is looked up again.
 
-Also: sight counts only when a model names the colour of the test picture; people's model picker says who processes each site model at an official vendor (its name; a relay's company is named with the recipients' notice, an address never); the golden test runs the memory and look jobs through their own code.
+Also: a model of a connection gets the id `<vendor>/<model>` (`other` for 其他地址), never an address, and keeps it; sight counts only when a model names the colour of the test picture; people's model picker says who processes each site model at an official vendor (its name; a relay's company is named with the recipients' notice, an address never); the golden test runs the memory and look jobs through their own code.
 
 ## 1. Three pages
 

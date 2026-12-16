@@ -39,7 +39,7 @@ const CONNECTION: SiteConnection = {
   createdAt: new Date(0),
 };
 const ROUTE = { connection: CONNECTION.id, model: "glm-5.3-flash", contextTokens: 128000, maxOutputTokens: 8192, vision: false, pdf: false, reasoning: ["none" as const, "low" as const], thinkingSwitch: true, tools: true, official: { input: 0.15, output: 0.5 } };
-const ADDED = { id: "api.z.ai/glm-5.3-flash", label: "GLM-5.3-Flash", tier: "free" as const, inputMicroPerToken: 150, outputMicroPerToken: 500, route: ROUTE };
+const ADDED = { id: "zhipu_zai/glm-5.3-flash", label: "GLM-5.3-Flash", tier: "free" as const, inputMicroPerToken: 150, outputMicroPerToken: 500, route: ROUTE };
 
 describe("the builder: the deployment's list, the live version and the connections", () => {
   it("no version: the deployment's list as it is, and no jobs", () => {
@@ -52,14 +52,14 @@ describe("the builder: the deployment's list, the live version and the connectio
     const me = randomUUID();
     const body: SiteBody = {
       models: [{ id: "d/paid", label: "改名", audience: "no_new" }, { ...ADDED, audience: "me", me }],
-      jobs: { memory: "api.z.ai/glm-5.3-flash", look: "d/free" },
+      jobs: { memory: "zhipu_zai/glm-5.3-flash", look: "d/free" },
     };
     const built = buildSite(DEPLOYED, body, [CONNECTION]);
-    expect(built.models.map((m) => m.id)).toEqual(["d/free", "d/paid", "api.z.ai/glm-5.3-flash"]);
+    expect(built.models.map((m) => m.id)).toEqual(["d/free", "d/paid", "zhipu_zai/glm-5.3-flash"]);
     expect(built.models[0]).toBe(DEPLOYED[0]);
     expect(built.models[1]).toEqual({ ...DEPLOYED[1], label: "改名", offShelf: true });
     expect(built.models[2]).toEqual({
-      id: "api.z.ai/glm-5.3-flash", label: "GLM-5.3-Flash", tier: "free", protocol: "openai_chat", baseUrl: CONNECTION.baseUrl, keySlot: CONNECTION.slot, model: "glm-5.3-flash",
+      id: "zhipu_zai/glm-5.3-flash", label: "GLM-5.3-Flash", tier: "free", protocol: "openai_chat", baseUrl: CONNECTION.baseUrl, keySlot: CONNECTION.slot, model: "glm-5.3-flash",
       inputMicroPerToken: 150, outputMicroPerToken: 500, maxOutputTokens: 8192, contextTokens: 128000, vision: false, pdf: false, reasoning: ["none", "low"], thinkingSwitch: true, tools: true, onlyFor: [me],
     });
     // (A job never names a model only the operator may choose: memory's gives way.)
@@ -71,11 +71,11 @@ describe("the builder: the deployment's list, the live version and the connectio
   });
 
   it("what is gone gives way: a model whose connection is not there is the deployment's (or not offered), a job naming no model — or the look one that cannot see — is none", () => {
-    const body: SiteBody = { models: [{ ...ADDED, id: "d/free" }, ADDED], jobs: { memory: "gone", look: "api.z.ai/glm-5.3-flash" } };
+    const body: SiteBody = { models: [{ ...ADDED, id: "d/free" }, ADDED], jobs: { memory: "gone", look: "zhipu_zai/glm-5.3-flash" } };
     const built = buildSite(DEPLOYED, body, []);
     expect(built.models).toEqual(DEPLOYED);
     expect(built.jobs).toEqual({});
-    expect(built.dropped).toEqual({ entries: ["d/free", "api.z.ai/glm-5.3-flash"], jobs: ["memory", "look"] });
+    expect(built.dropped).toEqual({ entries: ["d/free", "zhipu_zai/glm-5.3-flash"], jobs: ["memory", "look"] });
   });
 
   it("each stored entry is read alone: one the schema refuses, or a second of an id, is left out with one line; the others apply", () => {
@@ -95,7 +95,7 @@ describe("the builder: the deployment's list, the live version and the connectio
       },
       { warn: (_d, msg) => void lines.push(msg) },
     );
-    expect(body.models.map((m) => m.id)).toEqual(["d/free", "api.z.ai/glm-5.3-flash"]);
+    expect(body.models.map((m) => m.id)).toEqual(["d/free", "zhipu_zai/glm-5.3-flash"]);
     expect(body.models[0]).toEqual({ id: "d/free", label: "好" });
     expect(body.jobs).toEqual({});
     expect(lines).toHaveLength(6);
@@ -201,7 +201,7 @@ describe("the running list", () => {
     expect(app.deps.config.siteModels.map((m) => m.id)).toEqual(["d/free", "d/paid"]);
   });
 
-  it("153: applied last; its Down drops both tables and the connections' keys (a moved-in route's stays), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {
+  it("153: applied last; its Down drops both tables and the connections' keys (the deployment's own slots stay), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {
     const NAME = "153_site_connections";
     expect(lastMigration()).toBe(NAME);
     expect(DOWN_REMOVES[NAME] ?? "").toMatch(/site_versions/);

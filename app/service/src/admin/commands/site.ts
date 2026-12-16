@@ -9,7 +9,7 @@ import { modelHints } from "../../providers/hints.ts";
 import { buildSite, deploymentOf, parseBody, type ModelEntry, type SiteBody, type SiteConnection } from "../../site-config.ts";
 import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "../../site-keys.ts";
 import { holdShapeOf, pricesFit } from "../../site-models.ts";
-import { bodyOf, deploymentRoutes, insertConnection, lockSite, movedIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
+import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
 import { endTrial, priceOf, trialOf, type Trial } from "../../site-trials.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
@@ -70,7 +70,8 @@ function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connec
   const add = (m: SiteModel) => {
     const host = new URL(m.baseUrl).host;
     const connection = m.keySlot === undefined ? undefined : connections.find((c) => c.slot === m.keySlot);
-    if (connection === undefined) out.set(`host:${host}`, host);
+    // (A moved-in route is still the deployment's recipient, by its host: moving it in makes nobody new.)
+    if (connection === undefined || connection.variable !== null) out.set(`host:${host}`, host);
     else out.set(`connection:${connection.id}`, connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`);
   };
   for (const m of list) if (m.onlyFor === undefined) add(m);
@@ -136,12 +137,14 @@ function trialFor(ctx: CommandContext, id: string, kinds: ReadonlyArray<Trial["k
 }
 
 /**
- * A model of a connection's id: `<host>/<its name>` (64 characters at most, else its name's hash), with `~2`, `~3`… when the list or an
- * entry has it already (another connection at the same host offers that model) — never one in use, so no Agent's model changes route.
+ * A model of a connection's id: `<its vendor>/<its name>` — the vendor's id (`zhipu_zai`, `minimax`; `other` for 其他地址), never an
+ * address: people see the id (an Agent's model, the picker's search) — 60 characters at most, else the name's hash; with `~2`, `~3`…
+ * when the list or an entry has it already (another connection of that vendor offers that model). Given once and stored with the
+ * entry: never one in use, never made again, so no Agent's model changes route.
  */
-function connectionModelId(host: string, model: string, taken: ReadonlySet<string>): string {
-  const plain = `${host}/${model}`;
-  const base = plain.length <= 60 ? plain : `${host.slice(0, 40)}/${createHash("sha256").update(model).digest("hex").slice(0, 16)}`;
+function connectionModelId(vendor: string, model: string, taken: ReadonlySet<string>): string {
+  const plain = `${vendor}/${model}`;
+  const base = plain.length <= 60 ? plain : `${vendor}/${createHash("sha256").update(model).digest("hex").slice(0, 16)}`;
   for (let n = 1; n < 100; n++) {
     const id = n === 1 ? base : `${base}~${n}`;
     if (!taken.has(id)) return id;
@@ -216,13 +219,13 @@ export const connectionSave: Command<{ trialId: string; expected: string | null;
     if (connection === null && connections.some((c) => c.protocol === trial.protocol && c.baseUrl === trial.baseUrl)) throw new CommandRefused(409, "connection_exists");
     const me = input.models.some((m) => m.audience === "me") ? await linkedAccount(t, ctx) : null;
     const id = connection?.id ?? randomUUID();
-    const host = new URL(trial.baseUrl).host;
+    const vendor = connection?.vendor ?? trial.vendor;
     const taken = new Set([...list.map((m) => m.id), ...body.models.map((e) => e.id)]);
     const entries: ModelEntry[] = [];
     for (const choice of input.models) {
       // The same model of the same connection twice: once is enough.
       if (body.models.some((e) => e.route?.connection === id && e.route.model === choice.model)) throw new CommandRefused(409, "model_offered_already");
-      const entryId = connectionModelId(host, choice.model, taken);
+      const entryId = connectionModelId(vendor, choice.model, taken);
       taken.add(entryId);
       entries.push({ ...connectionEntry(ctx.config, trial, id, entryId, choice), ...audienceFields(choice.audience, me) });
     }
@@ -269,11 +272,15 @@ export const connectionKey: Command<{ connection: string; trialId: string; expec
     const offered = buildSite(deploymentOf(ctx.config), live?.body ?? null, connections).models.filter((m) => m.baseUrl === connection.baseUrl && m.protocol === connection.protocol);
     if (offered.length > 0 && trial.tried.size === 0) throw new CommandRefused(400, "model_not_tried");
     const auditId = await ctx.auditId();
-    // Every slot that reads the key in use now (After review 5): the connection's own, and — for a route moved in — each use of
-    // 外部服务 that still reads that same key (pictures, a judgement channel), so none of them keeps the dead one.
+    // The connection's own slot, and — for a route moved in — each use of 外部服务 that still reads that same key (pictures, a judgement
+    // channel: After review 5), so none of them keeps the dead one. Never another route's or connection's: each has its own copy, and
+    // its own revision.
     const keys = ctx.services?.siteKeys;
     const old = keys?.siteKey(connection.slot) ?? null;
-    const shared = connection.variable === null || keys === undefined || old === null ? [] : keys.uses().filter((u) => u.slot !== connection.slot && keys.siteKey(u.slot) === old).map((u) => u.slot);
+    const shared =
+      connection.variable === null || keys === undefined || old === null
+        ? []
+        : keys.uses().filter((u) => !u.slot.startsWith("chat_models:") && keys.siteKey(u.slot) === old).map((u) => u.slot);
     const rows: SiteSecretRow[] = [];
     for (const slot of [connection.slot, ...shared]) rows.push(await storeSiteKey(t, ctx.config.providerKeySecret, { slot, value: trial.key, auditId }));
     // The new key is bound to the address it was entered for, and the page's revision moves on.
@@ -300,17 +307,11 @@ export const connectionMoveIn: Command<{ route: string; expected: string | null 
     const { body } = await liveAsSeen(t, ctx, input.expected);
     const route = deploymentRoutes(ctx.config, body).find((r) => routeToken(r) === input.route);
     if (route === undefined) throw new CommandRefused(404, "route_gone");
-    const auditId = await ctx.auditId();
-    const moved = movedIn(ctx.config, body, route);
-    await insertConnection(t, moved.connection, auditId);
-    // Its key copied into the site's own store under the slot it had (ruling 8): from now on nothing reads the deployment's entry for it
-    // — its variable may be removed, and the deployment's model too, and everything still answers. (None to copy: it has none yet.)
-    const keys = ctx.services?.siteKeys;
-    const now = keys?.siteKeyState(moved.connection.slot).source === "table" ? null : (keys?.siteKey(moved.connection.slot) ?? null);
-    const rows = now === null ? [] : [await storeSiteKey(t, ctx.config.providerKeySecret, { slot: moved.connection.slot, value: now, auditId })];
-    const versionId = await writeVersion(t, { ...moved.body, jobs: pinnedJobs(moved.body.jobs, ctx.config) }, auditId);
-    publishAfter(ctx, rows);
-    return { result: { connection: moved.connection.id, models: route.models, version: versionId }, targetIds: [`connection:${moved.connection.id}`], fields: { models: route.models.length } };
+    // Its key copied into the connection's own slot (`moveIn`): its variable may be removed, and the deployment's model too, and
+    // everything still answers; a route that read the same variable keeps a copy of its own.
+    const moved = await moveIn(t, ctx.config, ctx.services?.siteKeys, body, route, await ctx.auditId());
+    publishAfter(ctx, moved.rows);
+    return { result: { connection: moved.connection.id, models: route.models, version: moved.version }, targetIds: [`connection:${moved.connection.id}`], fields: { models: route.models.length } };
   },
 };
 
@@ -329,8 +330,8 @@ export const connectionRetire: Command<{ connection: string; expected: string | 
     if (connection === undefined) throw new CommandRefused(404, "connection_gone");
     if (body.models.some((e) => e.route?.connection === connection.id)) throw new CommandRefused(409, "connection_in_use");
     await t.query("update site_connections set retired_at = now(), updated_at = now(), audit_id = $2 where id = $1", [connection.id, await ctx.auditId()]);
-    // Its own key goes with it; a moved-in route's slot is the deployment's model's too, and stays.
-    const cleared = connection.variable === null && (await clearSiteKey(t, connection.slot)) ? [connection.slot] : [];
+    // Its own key goes with it.
+    const cleared = (await clearSiteKey(t, connection.slot)) ? [connection.slot] : [];
     publishAfter(ctx, [], cleared);
     return { result: { connection: connection.id }, targetIds: [`connection:${connection.id}`], fields: {} };
   },
