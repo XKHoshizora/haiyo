@@ -121,8 +121,12 @@ describe("checking and calculating a table", () => {
     const c = ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number" }, { title: "和", type: "number", calc: "[a]+[b]" }, { title: "三分之一", type: "money", calc: "[a]/3", decimals: 2 }], [[0.1, 0.2]]));
     expect(c.table.sheets[0]!.rows[0]).toEqual([0.1, 0.2, 0.3, 0.03]);
     expect(c.file[0]![0]![3]).toEqual({ v: "0.03", f: "ROUND(A2/3,2)" });
-    // A division with an exact decimal is kept exactly.
-    expect(ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/8" }], [[1]])).table.sheets[0]!.rows[0]).toEqual([1, 0.125]);
+    // Every division is rounded to its column's decimals; one exactly halfway, where Excel's ROUND (half away from zero) and ours (half
+    // to even) part, is refused naming both — never cached as a value Excel would replace.
+    expect(ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/8", decimals: 3 }], [[1]])).table.sheets[0]!.rows[0]).toEqual([1, 0.125]);
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/8" }], [[1]]))).toEqual([
+      "「b」第 1 行准确算是 0.12，Excel 打开后用它的算法（二进制小数）会显示 0.13，两个不一样，没有放进文件。把这一列的 decimals 改大一位，或者改一下算式里的数。",
+    ]);
   });
 
   it("each problem is one plain fact the model can fix in the same reply, at most ten, then how many more", () => {
@@ -168,23 +172,23 @@ describe("totals: only by declaration", () => {
   it("sum on numbers and money, avg on a percentage; nothing else", () => {
     const c = ok(sheet([{ title: "项", type: "text" }, { title: "金额", type: "money", total: "sum" }, { title: "税率", type: "percent", total: "avg" }], [["a", 100, 15], ["b", 200, 20]]));
     expect(c.table.sheets[0]!.totals).toEqual({ 金额: 300, 税率: 17.5 });
-    expect(c.totals[0]).toEqual([undefined, { v: "300", f: "SUM(B2:B3)" }, { v: "0.175", f: "AVERAGE(C2:C3)" }]);
+    expect(c.totals[0]).toEqual([undefined, { v: "300", f: "SUM(B2:B3)" }, { v: "0.175", f: "ROUND(AVERAGE(C2:C3),4)" }]);
     expect(problems(sheet([{ title: "税率", type: "percent", total: "sum" }], [[15]]))).toEqual(['「税率」的 total：数字和金额列写 "sum"，百分比列写 "avg"，别的列不写。']);
     expect(problems(sheet([{ title: "名", type: "text", total: "count" }], [["x"]]))).toHaveLength(1);
     expect(problems(sheet([{ title: "金额", type: "money", total: "min" }], [[1]]))).toHaveLength(1);
   });
 
   it("an average with no exact decimal is rounded to the column's decimals, its formula carrying ROUND", () => {
-    const c = ok(sheet([{ title: "率", type: "percent", total: "avg", decimals: 1 }], [[10], [10], [20]]));
+    const c = ok(sheet([{ title: "名", type: "text" }, { title: "率", type: "percent", total: "avg", decimals: 1 }], [["a", 10], ["b", 10], ["c", 20]]));
     expect(c.table.sheets[0]!.totals).toEqual({ 率: 13.3 });
-    expect(c.totals[0]![0]).toEqual({ v: "0.133", f: "ROUND(AVERAGE(A2:A4),3)" });
+    expect(c.totals[0]![1]).toEqual({ v: "0.133", f: "ROUND(AVERAGE(B2:B4),3)" });
   });
 
   it("a row typed as a total is refused — by its words, brackets and units aside, or unlabelled with a number that is the sum above", () => {
-    const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`;
+    const said = (row: number, summed = false) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）${summed ? "；如果它不是合计，给它写上名字" : ""}。`;
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["合计（元）", 3400]]))).toEqual([said(3)]);
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["Grand Total", 1]]))).toEqual([said(3)]);
-    expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], [null, 3400]]))).toEqual([said(3)]);
+    expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], [null, 3400]]))).toEqual([said(3, true)]);
     expect(problems(sheet(cols, [["房租", 3000], ["合計", 3000], ["水电", 400]]))).toEqual([said(2)]);
     expect([totalWord("小計"), totalWord("計"), totalWord("計："), totalWord("SUBTOTAL"), totalWord("設計費"), totalWord("会計"), totalWord("summary"), totalWord("Summer")]).toEqual([true, true, true, true, false, false, false, false]);
     // A real row is not a total because a number in it happens to equal the rows above: a label, or fewer than two rows above, is none.
@@ -266,12 +270,14 @@ describe("the reviews' stories", () => {
 
   it("a calculated result beyond 15 significant digits is refused, never rounded: 10,000,000,000,000 + 0.01; 999999999999999 × 0.13; × 13", () => {
     const two = (a: unknown, b: unknown, calc: string) => problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number" }, { title: "c", type: "number", calc }], [[a, b]]));
-    expect(two(10000000000000, 0.01, "[a]+[b]")).toEqual(["「c」第 1 行算出来是 10000000000000.01，有 16 位有效数字，超过 Excel 能存的 15 位；不会四舍五入，检查一下用到的数。"]);
-    expect(two(999999999999999, 0.13, "[a]*[b]")[0]).toMatch(/算出来是 129999999999999\.87，有 17 位有效数字/);
-    expect(two(999999999999999, 13, "[a]*[b]")[0]).toMatch(/算出来是 12999999999999987/);
-    expect(problems(sheet([{ title: "a", type: "money", total: "sum" }], [[10000000000000], [0.01]]))).toEqual(["「a」的 total 算出来是 10000000000000.01，有 16 位有效数字，超过 Excel 能存的 15 位；不会四舍五入。"]);
+    expect(two("10000000000000", "0.01", "[a]+[b]")).toEqual(["「c」第 1 行算出来是 10000000000000.01，有 16 位有效数字，超过 Excel 能存的 15 位；不会四舍五入，检查一下用到的数。"]);
+    expect(two("999999999999999", 0.13, "[a]*[b]")[0]).toMatch(/算出来是 129999999999999\.87，有 17 位有效数字/);
+    expect(two("999999999999999", 13, "[a]*[b]")[0]).toMatch(/算出来是 12999999999999987/);
+    expect(problems(sheet([{ title: "a", type: "money", total: "sum" }], [["10000000000000"], [0.01]]))).toEqual(["「a」的 total 算出来是 10000000000000.01，有 16 位有效数字，超过 Excel 能存的 15 位；不会四舍五入。"]);
     // An exact ¥/Rp 10^15 total is no trouble: one significant digit.
-    expect(ok(sheet([{ title: "a", type: "money", total: "sum" }], [[500000000000000], [500000000000000]])).table.sheets[0]!.totals).toEqual({ a: 1000000000000000 });
+    expect(ok(sheet([{ title: "a", type: "money", total: "sum" }], [["500000000000000"], ["500000000000000"]])).table.sheets[0]!.totals).toEqual({ a: 1000000000000000 });
+    // A JSON number too large to be sure of its digits (1000000000000000.01 reads as 1000000000000000) is refused: write it in quotes.
+    expect(problems(sheet([{ title: "a", type: "money" }], [[1000000000000000.01]]))).toEqual(['「a」第 1 行的数不加引号写，10 位以上会丢精度；写成带引号的数字，比如 "100000000000"。']);
   });
 
   it("charges 100 and 200 with a typed 合计（元） 300 are never 600: the row is refused; a total typed only in a calc column is refused too", () => {
@@ -280,7 +286,7 @@ describe("the reviews' stories", () => {
   });
 
   it("an id too long to hold exactly is never stored rounded; as text it stays as given", () => {
-    expect(problems(sheet([{ title: "单号", type: "text" }], [[1234567890123456789]]))).toEqual(["「单号」第 1 行写成了数字，长到存不准（成了 1234567890123456800）；编号这类加引号写成文字。"]);
+    expect(problems(sheet([{ title: "单号", type: "text" }], [[1234567890123456789]]))).toEqual(["「单号」第 1 行写成了不加引号的数字，10 位以上会丢精度；编号这类加引号写成文字。"]);
     expect(ok(sheet([{ title: "单号", type: "text" }], [["1234567890123456789"]])).table.sheets[0]!.rows).toEqual([["1234567890123456789"]]);
   });
 
@@ -289,5 +295,37 @@ describe("the reviews' stories", () => {
     expect([sheetName("A", 0, taken), sheetName("Ａ", 1, taken), sheetName("ａ", 2, taken), sheetName("表／一", 3, taken)]).toEqual(["A", "Ａ (2)", "ａ (3)", "表_一"]);
     const two = (first: unknown[][]) => ok([{ name: "A", columns: [{ title: "名", type: "text" }], rows: first }, { name: "Ａ", columns: [{ title: "名", type: "text" }], rows: [["z"]] }]).table;
     expect(changesSince(two([["a"], ["b"]]), two([["a"]]))).toEqual(["「A」表：少了 1 行：「b」", "「A」表：其他格子没变", "「Ａ (2)」表：原来的 1 行都在", "「Ａ (2)」表：其他格子没变"]);
+  });
+
+  it("(third review) a title holding × is itself: [A×B] is never A*B", () => {
+    const c = ok(sheet([{ title: "A×B", type: "number" }, { title: "A*B", type: "number" }, { title: "两倍", type: "number", calc: "[A×B]*2" }], [[5, 90]]));
+    expect(c.table.sheets[0]!.rows[0]![2]).toBe(10);
+    expect(c.file[0]![0]![2]).toEqual({ v: "10", f: "A2*2" });
+  });
+
+  it("(third review) a division Excel's doubles would round the other way is refused: 8999999999999970 ÷ 11 to whole numbers", () => {
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/11", decimals: 0 }], [["8999999999999970"]]))).toEqual([
+      "「b」第 1 行准确算是 818181818181815，Excel 打开后用它的算法（二进制小数）会显示 818181818181816，两个不一样，没有放进文件。把这一列的decimals 改大一位，或者改一下算式里的数。".replace("这一列的decimals", "这一列的 decimals"),
+    ]);
+  });
+
+  it("(third review) totals typed as rows: (Total), - Total, a sum with no label, and a percent's (Total) are each refused", () => {
+    const cols = [{ title: "项目", type: "text" }, { title: "金额", type: "money" }];
+    expect(problems(sheet(cols, [["a", 100], ["b", 200], ["(Total)", 300]]))).toHaveLength(1);
+    expect(problems(sheet(cols, [["a", 100], ["b", 200], ["- Total", 300]]))).toHaveLength(1);
+    expect(problems(sheet([{ title: "金额", type: "money" }], [[100], [200], [300]]))).toHaveLength(1);
+    expect(problems(sheet([{ title: "项", type: "text" }, { title: "率", type: "percent", total: "avg" }], [["a", 15], ["b", 20], ["(Total)", 35]]))).toHaveLength(1);
+  });
+
+  it("(third review) a memo that says Total, and dated counts 1, 2, 3 with blank notes, are rows like any other", () => {
+    expect(ok(sheet([{ title: "品名", type: "text" }, { title: "金额", type: "money" }, { title: "备注", type: "text" }], [["电脑", 5000, "Total includes tax"], ["鼠标", 50, null]])).table.sheets[0]!.rows).toHaveLength(2);
+    expect(ok(sheet([{ title: "日", type: "date" }, { title: "数", type: "number" }, { title: "备注", type: "text" }], [["2026-12-01", 1, null], ["2026-12-02", 2, null], ["2026-12-03", 3, null]])).table.sheets[0]!.rows).toHaveLength(3);
+  });
+
+  it("(third review) Straße and STRASSE are one title; a number with spaces around it is not a number; a long number written in quotes lays out", () => {
+    expect(problems(sheet([{ title: "Straße", type: "text" }, { title: "STRASSE", type: "text" }], [["a", "b"]]))).toEqual(["有两列都叫「STRASSE」，列名要不一样。"]);
+    expect(problems(sheet([{ title: "n", type: "number" }], [[" 12"]]))).toHaveLength(1);
+    const c = ok(sheet([{ title: "n", type: "number" }], [["10000000000000000"]]));
+    expect(previewOf(c.table).rows[0]).toEqual(["10000000000000000"]);
   });
 });

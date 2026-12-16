@@ -138,4 +138,48 @@ describe("a reply that makes a document", () => {
     expect((await filesOf(agent.id, conv)).map((f) => f.name)).toEqual(["周报.pdf"]);
     expect(lines.join("\n")).not.toMatch(/884212|门禁/);
   });
+
+  /** What the run in `conv` was charged, and forgiven. */
+  const chargeOf = async (conv: string) =>
+    (
+      await db.query<{ status: string; cost: string; forgiven: string }>(
+        `select r.status, u.cost_micro::text as cost, u.forgiven_micro::text as forgiven
+           from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1 order by r.created_at desc limit 1`,
+        [conv],
+      )
+    ).rows[0];
+  const SPENT = { inputTokens: 1500, outputTokens: 4200 };
+
+  it("a reply whose last round is lost after it made a file: nothing reaches its owner — no message, no file — and nothing is charged", async () => {
+    const w = await owned("sd_lost");
+    await say(w.owner, w.conv, "写个周报");
+    gateway.callTools([make({ name: "周报.docx", content: MINUTES })], { usage: SPENT }).fail("provider_unavailable");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const wire = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages;
+    expect(wire.filter((m: { senderId: string }) => m.senderId === w.agent.id)).toEqual([]);
+    const charged = await chargeOf(w.conv);
+    expect(charged!.status).toBe("failed");
+    expect(Number(charged!.cost)).toBeGreaterThan(0);
+    expect(charged!.forgiven).toBe(charged!.cost);
+  });
+
+  it("stopped while its PDF is being made: no file, no message, no charge — and the making ends with the run", async () => {
+    const w = await owned("sd_stop");
+    const socket = await connect(app, w.owner);
+    await say(w.owner, w.conv, "写个长 PDF");
+    const paragraph = "本日の会議では、来期の計画について議論しました。売上目標、人員配置、新製品の発売時期について、各部署から意見が出されました。";
+    const long = `# 議事録\n\n${Array.from({ length: 30 }, (_, i) => `## 第${i + 1}章\n\n${Array.from({ length: 14 }, () => paragraph).join("\n\n")}`).join("\n\n")}`;
+    gateway.callTools([make({ name: "議事録.pdf", content: long })], { usage: SPENT });
+    const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2 order by created_at desc limit 1", [w.agent.id, w.conv])).rows[0]!;
+    const working = app.agentWorker.runOnce();
+    await socket.waitFor((e) => e.type === "run" && e.conversationId === w.conv && e.activity === "pdf");
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/${run.id}/stop`)).status).toBe(200);
+    expect(await working).toBe(true);
+    expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
+    const wire = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages;
+    expect(wire.filter((m: { senderId: string }) => m.senderId === w.agent.id)).toEqual([]);
+    const charged = await chargeOf(w.conv);
+    expect(charged!.status).toBe("stopped");
+    expect(charged!.forgiven).toBe(charged!.cost);
+  });
 });

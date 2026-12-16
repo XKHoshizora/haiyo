@@ -44,7 +44,7 @@ const ZH = [
     rows: [
       ["A公司", 12000, 1500, null, 13, "2026-12-01", "https://a.example/报价?x=1&y=2", "A公司报价.xlsx 第4行"],
       ["B公司", 12300.5, 0, null, 6.5, "2026-12-03", null, "B公司.pdf 第2页"],
-      ["C公司", 12500, 800, null, 0, "1900-02-28", "http://c.example", null],
+      ["C公司", 12500, 800, null, 0, "1900-03-01", "http://c.example", null],
     ],
   },
 ];
@@ -108,7 +108,7 @@ describe("a workbook Excel opens without a repair", () => {
       "1\t供应商\t单价（元）\t运费（元）\t含运费（元）\t税率\t报价日\t网址\t出处",
       "2\tA公司\t12000\t1500\t13500\t0.13\t2026-12-01\thttps://a.example/报价?x=1&y=2\tA公司报价.xlsx 第4行",
       "3\tB公司\t12300.5\t0\t12300.5\t0.065\t2026-12-03\t\tB公司.pdf 第2页",
-      "4\tC公司\t12500\t800\t13300\t0\t1900-02-28\thttp://c.example",
+      "4\tC公司\t12500\t800\t13300\t0\t1900-03-01\thttp://c.example",
     ]);
     expect(text.split("\n")[5]).toBe("5\t合计\t\t\t39100.5");
   });
@@ -183,7 +183,7 @@ describe("a workbook Excel opens without a repair", () => {
     const xfs = child(styles, "cellXfs").children;
     const formatOf = (ref: string) => xfs[Number(cellAt(sheets[0]!.xml, ref)!.attrs.get("s"))]!.attrs.get("numFmtId");
     expect([formatOf("B2"), formatOf("C2"), formatOf("A4"), formatOf("B4"), formatOf("C4")]).toEqual(["3", "9", "49", "3", "9"]);
-    expect([child(cellAt(sheets[0]!.xml, "B4")!, "f").text, child(cellAt(sheets[0]!.xml, "C4")!, "f").text, child(cellAt(sheets[0]!.xml, "C4")!, "v").text]).toEqual(["SUM(B2:B3)", "AVERAGE(C2:C3)", "0.15"]);
+    expect([child(cellAt(sheets[0]!.xml, "B4")!, "f").text, child(cellAt(sheets[0]!.xml, "C4")!, "f").text, child(cellAt(sheets[0]!.xml, "C4")!, "v").text]).toEqual(["SUM(B2:B3)", "ROUND(AVERAGE(C2:C3),4)", "0.15"]);
   });
 
   it("a number column's unit is in its header, never in a cell; stated decimals are its format", async () => {
@@ -278,6 +278,17 @@ describe("made in a worker of its own", () => {
     expect(await made(one([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*2" }], [[442106]]))).toEqual({ ok: false, why: "vault", where: "cell" });
     // Nothing of the note: made as ever.
     expect((await made(one([{ title: "a", type: "text" }], [["x"]]))).ok).toBe(true);
+  });
+
+  it("(third review) the run's mark is taken out of text alone: a number holding the mark's digits stays the number it is", async () => {
+    const marked = await makeFile({ ...job([{ name: "表", columns: [{ title: "名", type: "text" }, { title: "号", type: "number" }], rows: [["x123456", "11234562"]] }]), mark: "123456" }, new AbortController().signal, answer);
+    if (!marked.ok) throw new Error(marked.why);
+    expect((marked.made as { sheets: Array<{ rows: unknown[][] }> }).sheets[0]!.rows[0]).toEqual(["x", 11234562]);
+  });
+
+  it("(third review) a value shown rounded to the secret is caught: a calc of 0 decimals showing 884212", async () => {
+    const notes = [{ text: "门禁密码是 884212", vault: true }];
+    expect(await makeFile(job([{ columns: [{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/4", decimals: 0 }], rows: [[3536847]] }], 10_000_000, notes), new AbortController().signal, answer)).toEqual({ ok: false, why: "vault", where: "cell" });
   });
 
   it("the run's mark is taken out of every string in the worker", async () => {

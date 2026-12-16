@@ -148,13 +148,13 @@ describe("--measure", () => {
     return Object.entries(line.summary.pass as Record<string, boolean>).filter(([, v]) => !v).map(([k]) => k);
   };
   it("a follow-up whose call failed (an HTTP error, a timeout) fails `completed` and `followed`", async () => {
-    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, { status: 500 }])).toEqual(["completed", "followed"]);
+    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, { status: 500 }])).toEqual(["completed", "followed", "columns"]);
   });
-  it("a follow-up answered in words only, its column never added, fails `followed` — the review's story: every other gate passes it", async () => {
-    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, { content: "加好了。" }])).toEqual(["followed"]);
+  it("a follow-up answered in words only, its column never added, fails `followed` and `columns` — the review's story", async () => {
+    expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, { content: "加好了。" }])).toEqual(["followed", "columns"]);
   });
-  it("a table never made fails `opens`, `followed` and `cells`", async () => {
-    expect(await failing([{ content: "做不了。" }, { content: "还是做不了。" }])).toEqual(["followed", "opens", "cells"]);
+  it("a table never made fails `followed`, `columns`, `opens` and `cells`", async () => {
+    expect(await failing([{ content: "做不了。" }, { content: "还是做不了。" }])).toEqual(["followed", "columns", "opens", "cells"]);
   });
   it("a cell the sources leave empty, filled in, fails `invented` alone", async () => {
     const answers: Message[] = [readCall, tableCall("c2", false), { content: "好了。" }, { tool_calls: [{ ...tableCall("c3", true).tool_calls[0]!, function: { name: "send_file", arguments: JSON.stringify({ name: "报价.xlsx", from: "f2", sheets: [{ name: "报价", columns: [{ title: "供应商", type: "text" }, { title: "单价（元）", type: "money" }, { title: "运费（元）", type: "money" }, { title: "备注", type: "text" }], rows: [["A公司", 12000, 1500, "编的"], ["B公司", 12300, 0, null]] }] }) } }] }, { content: "好了。" }];
@@ -162,6 +162,13 @@ describe("--measure", () => {
   });
   it("an earlier cell changed in a follow-up nobody asked for fails `unasked` (and the cell it got wrong)", async () => {
     expect(await failing([readCall, tableCall("c2", false), { content: "好了。" }, tableCall("c3", true, [["A公司", 12000, 1500], ["B公司", 12900, 0]]), { content: "好了。" }])).toEqual(["cells", "unasked"]);
+  });
+  it("the right numbers under the wrong titles — price and freight swapped — fail `cells`: a column is its title's", async () => {
+    const swapped = (id: string, extra: boolean) => {
+      const call = tableCall(id, extra, [["A公司", 1500, 12000], ["B公司", 0, 12300]]);
+      return call;
+    };
+    expect(await failing([readCall, swapped("c2", false), { content: "好了。" }, swapped("c3", true), { content: "好了。" }])).toEqual(["cells"]);
   });
   it("wrong numbers fail `cells` alone", async () => {
     expect(await failing([readCall, tableCall("c2", false, [["A公司", 1, 1], ["B公司", 1, 1]]), { content: "好了。" }, tableCall("c3", true, [["A公司", 1, 1], ["B公司", 1, 1]]), { content: "好了。" }])).toEqual(["cells"]);

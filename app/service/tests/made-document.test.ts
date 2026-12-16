@@ -213,7 +213,8 @@ describe("the fonts and the two packages, only where a file is made", () => {
     expect(making(importers(/^import (?!type)[^;]*from "\.\/(docx|pdf)\.ts"/m))).toEqual([]);
     const lines = files.flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => /from "[^"]*making\/(docx|pdf)\.ts"/.test(l)));
     expect(lines.filter((l) => !l.startsWith("import type "))).toEqual([]);
-    expect(making(importers(/import\("\.\/(docx|pdf)\.ts"\)/))).toEqual(["attachments/making/worker.ts"]);
+    // (The worker loads either writer; the Word writer loads the PDF writer's glyph picker, inside the same worker.)
+    expect(making(importers(/import\("\.\/(docx|pdf)\.ts"\)/))).toEqual(["attachments/making/docx.ts", "attachments/making/worker.ts"]);
     expect(importers(/assets.*fonts|NotoSans/)).toEqual(["attachments/making/pdf.ts"]);
     // (9) Everything the model wrote is read, checked, calculated and laid out in the making worker: the service's own code calls none of
     // it (it hands the input over as it came, attachments/making/run.ts `makeFile`).
