@@ -576,7 +576,8 @@ describe("the post re-reads crossOwner and the thread's lifetime (C2 of round 1)
     const posting = db.tx((tx) => postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", c, "reply", t.errand.id, { ...CLAMPED }));
     // The post is waiting on the room (its advisory lock not granted).
     for (let i = 0; i < 100; i++) {
-      const w = await db.query("select 1 from pg_locks where locktype = 'advisory' and not granted");
+      // (One of this database's own sessions: other test files' databases share the server.)
+      const w = await db.query("select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid where l.locktype = 'advisory' and not l.granted and a.datname = current_database()");
       if ((w.rowCount ?? 0) > 0) break;
       await new Promise((r) => setTimeout(r, 20));
     }

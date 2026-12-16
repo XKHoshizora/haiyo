@@ -168,7 +168,8 @@ describe("Y's answer", () => {
       const vault = api(app, b, "PATCH", `/api/agents/${e.y}/memory/notes/${note}`, { vault: true }).then((res) => ((committed = true), res));
       // Until the vault change has committed, or is seen waiting for a lock.
       for (let i = 0; i < 200 && !committed; i++) {
-        const waiting = await db.query("select 1 from pg_locks where not granted");
+        // (A lock this database's own sessions wait for: other test files' databases share the server.)
+        const waiting = await db.query("select 1 from pg_locks l join pg_stat_activity a on a.pid = l.pid where not l.granted and a.datname = current_database()");
         if (waiting.rowCount !== 0) break;
         await new Promise((done) => setTimeout(done, 10));
       }
