@@ -1,7 +1,7 @@
 import type { Protocol } from "../config.ts";
 import { effectiveBaseUrl, ENDPOINT_ORDER, type ProviderInterfaces } from "./interfaces.ts";
 import { readAll, readGroups, snapshotOf, type ReadOutcome } from "./listing-reads.ts";
-import { ProviderCallError, type DetectTarget, type Detected, type ProviderProbe } from "./probe.ts";
+import { ProviderCallError, type DetectOptions, type DetectTarget, type Detected, type ProviderProbe } from "./probe.ts";
 
 /**
  * Detection and listing as functions (docs/design/2026-12-16-admin-models-and-services.md §6): what `POST /api/providers/detect` and
@@ -20,8 +20,8 @@ export const effectiveEndpoints = (p: ProviderInterfaces): Array<{ protocol: Pro
   });
 
 /** Detection through the probe (design §4); a probe without it (a test's stub) detects nothing and sends nothing. */
-export const detectWith = async (probe: Pick<ProviderProbe, "detect">, t: DetectTarget): Promise<Detected[]> =>
-  probe.detect ? probe.detect(t) : ENDPOINT_ORDER.map((protocol) => ({ protocol, result: "not_detected" as const }));
+export const detectWith = async (probe: Pick<ProviderProbe, "detect">, t: DetectTarget, options?: DetectOptions): Promise<Detected[]> =>
+  probe.detect ? probe.detect(t, options) : ENDPOINT_ORDER.map((protocol) => ({ protocol, result: "not_detected" as const }));
 
 /** Every address's list of a provider about to be called (`listing-reads.ts`), each failure told to `onFailure`. */
 export async function readEveryList(

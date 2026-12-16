@@ -31,9 +31,6 @@ export const linkRequestReceipt = (o: { handle: string; hours: number }): string
 /** 「已关联你的个人账号 @mika」 — the link confirmed. */
 export const linkConfirmedReceipt = (handle: string): string => `已关联你的个人账号 @${handle}`;
 
-/** A price past what one reply on the model can hold (src/site-models.ts `pricesFit`); the page's dialog says the same before sending. */
-export const PRICE_TOO_LARGE = "价格太大了：按这个价格，这个模型一条回复最多要预留的点数超过了系统能记录的上限";
-
 /** A refusal's sentence, by its code and the values the refusal carries (strings); undefined for a code that has none here. */
 export function refusalMessage(code: string, v: Readonly<Record<string, string>> = {}): string | undefined {
   switch (code) {
@@ -72,13 +69,39 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     // 外部服务 (docs/design/2026-12-09-admin-external-services.md), in the same voice.
     case "secret_slot_refused":
       return "本站的配置里没有这一项外部服务，不能在这里保存或测试它的密钥";
-    // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2): the second of two tabs, or a model the deployment has not.
-    case "site_model_changed":
+    // 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md): what cannot be done, and the one next step.
+    case "site_changed":
       return "别人刚改过，请重新打开";
-    case "site_model_unknown":
-      return "本站的部署配置里没有这个模型";
-    case "site_model_price_too_large":
-      return PRICE_TOO_LARGE;
+    case "proof_bound_required":
+      return `大家的话会多发给 ${v.to ?? "一家新的公司"}：这一步每次都要输入密码和验证码`;
+    case "trial_gone":
+      return "试过的结果已经过期（10 分钟），请再试一次";
+    case "connection_exists":
+      return "这个地址已经接上了，请在「供应商」里打开它";
+    case "no_linked_account":
+      return "先只给你自己试，需要先关联你自己的账号（在「找人」里找到它，点「关联」）";
+    case "model_not_tried":
+      return "这个模型还没有试过，请先试一次";
+    case "price_unknown":
+      return "查不到这个模型的官方价格，暂时不能给大家用";
+    case "model_window_small":
+      return "这个模型能记住的太短，放不下一条回复";
+    case "model_offered_already":
+      return "这个模型已经在列表里了";
+    case "connection_gone":
+      return "这家供应商已经撤下了，请重新打开页面";
+    case "route_gone":
+      return "这一项已经搬进后台了，请重新打开页面";
+    case "connection_in_use":
+      return "这家供应商还有模型在列表里，不能撤下";
+    case "model_gone":
+      return "列表里已经没有这个模型了，请重新打开页面";
+    case "job_model_refused":
+      return "这个模型做不了这件事（描述样子要会看图）";
+    case "nothing_changed":
+      return "没有改动";
+    case "nothing_to_undo":
+      return "没有可以撤回的修改";
     // Push's pair (revision 5 §2): which of the two is wrong; nothing was saved.
     case "push_pair_refused":
       return v.wrong === "key_id"

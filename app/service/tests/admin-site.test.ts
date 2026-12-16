@@ -1,0 +1,326 @@
+import { randomUUID } from "node:crypto";
+import type http from "node:http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { lookWriterModel } from "../src/agents/look-writer.ts";
+import { memoryModel } from "../src/memory/call.ts";
+import { resolveModel } from "../src/models/resolve.ts";
+import catalogFile from "../src/providers/model-catalog.json" with { type: "json" };
+import providerFile from "../src/providers/provider-catalog.json" with { type: "json" };
+import { replaceCatalogue } from "../src/providers/catalogue.ts";
+import { publishSite, readLive } from "../src/site-config.ts";
+import { clearTrials } from "../src/site-trials.ts";
+import { api, signUp } from "./helpers/actors.ts";
+import { mustCreateAgent } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { cannedStream, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
+import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, type Browser, type Owner } from "./helpers/operators.ts";
+
+/**
+ * 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1, with "After review"), end to end through the admin
+ * host against a local stand-in vendor (其他地址 at 127.0.0.1, the app built with `allowInsecureLocal`): a vendor connected by its key,
+ * its models listed and TRIED, offered — to everybody only with a proof bound to that change, which mails the owners —, or to the
+ * operator alone; whom a model is offered to, 免费/付费, the jobs (tried first), 撤回, a key changed (a moved-in one written to every
+ * slot that shared it), 搬进后台 and 撤下 — and the 15-minute window. No key in a receipt, an audit row or a page's read.
+ */
+
+const KEY = "stub-vendor-key-0123456789";
+const NEW_KEY = "stub-vendor-key-new-98765";
+const REFUSED = "stub-vendor-key-refused-00";
+const SHARED = "shared-deploy-key-00000000";
+/** What the vendor lists: one with a vision and a price, one with a price only, one the catalogue does not know. */
+const LISTED = ["gpt-4.1-mini", "glm-4.7-flash", "mystery-1"];
+
+let stub: ProtocolStub;
+/** The deployment: one model at the stub, its key in a variable a judgement channel reads too (to be moved in, then given a new key). */
+const configured: { siteModels: Array<Record<string, unknown>> } = { siteModels: [] };
+const env = { ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000", SHARED_DEPLOY_KEY: SHARED, JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/ask", apiKeyEnv: "SHARED_DEPLOY_KEY" }] }) };
+
+/** A key from a request's headers. */
+const keyOf = (req: StubRequest): string => String(req.headers.authorization ?? "").replace(/^Bearer /, "");
+/** The stand-in vendor: its list, the detection's plain answer, a sentence, a call of the tool `ok` when tools are offered; a refused key. */
+function vendor(req: StubRequest, res: http.ServerResponse): void {
+  const json = (status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (keyOf(req) === REFUSED) return json(401, { error: { message: "invalid api key" } });
+  if (req.method === "GET" && req.path.startsWith("/v1/models")) return json(200, { data: LISTED.map((id) => ({ id, object: "model" })) });
+  if (req.path === "/v1/chat/completions") {
+    if (req.body?.stream !== true) return json(200, { choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }] });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const tools = Array.isArray(req.body.tools) && req.body.tools.length > 0;
+    res.end(tools ? cannedStream("openai_chat", "tool", { toolArgs: ["{}"] }).replaceAll('"search_messages"', '"ok"') : cannedStream("openai_chat", "text"));
+    return;
+  }
+  json(404, { error: "no such endpoint" });
+}
+
+beforeAll(async () => {
+  stub = await protocolStub();
+  stub.answer(vendor);
+  configured.siteModels = [
+    { id: "deploy/chat", label: "部署的模型", tier: "free", protocol: "openai_chat", baseUrl: stub.baseUrl, apiKeyEnv: "SHARED_DEPLOY_KEY", model: "glm-4.7-flash", inputMicroPerToken: 100, outputMicroPerToken: 400, maxOutputTokens: 2048, contextTokens: 32000, vision: false, pdf: false, reasoning: [], tools: true },
+  ];
+  // The official prices this test's models have (the vendored catalogue is refreshed with them in production: catalog-reduction.ts).
+  const priced: Record<string, { input: number; output: number }> = { "gpt-4.1-mini": { input: 0.4, output: 1.6 }, "glm-4.7-flash": { input: 0.07, output: 0.4 } };
+  replaceCatalogue(
+    (catalogFile as Array<Record<string, unknown>>).map((e) => (typeof e.id === "string" && priced[e.id] ? { ...e, cost: priced[e.id] } : e)),
+    providerFile,
+  );
+});
+afterAll(async () => {
+  replaceCatalogue(catalogFile, providerFile);
+  await stub?.close();
+});
+const { app, db } = useApp({ agentWorker: false, allowInsecureLocal: true, env, config: configured as never });
+/** The app as the people's helpers reach it: on the user host. */
+const people = new Proxy(app, {
+  get(target, prop) {
+    if (prop !== "inject") return Reflect.get(target, prop);
+    return (opts: { headers?: Record<string, string> }) => target.inject({ ...opts, headers: { host: new URL(target.deps.config.appOrigin).host, ...opts.headers } } as never);
+  },
+});
+
+beforeEach(async () => {
+  await clearOperators(db);
+  clearTrials();
+  stub.reset();
+  stub.answer(vendor);
+  // (The harness emptied the tables: the running list and the keys are read again, as a restart would.)
+  await publishSite(db, app.deps.config);
+  await app.deps.siteKeys.reload();
+});
+
+const command = (b: Browser, name: string, input: Record<string, unknown>, operationId = randomUUID()) =>
+  b.call("POST", `/api/admin/commands/${name}`, { operationId, input, reasonCategory: "other" });
+/** A command sent again with a proof made for exactly it (the dialog's answer to `proof_bound_required`). */
+async function withProof(owner: Owner, name: string, input: Record<string, unknown>) {
+  const operationId = randomUUID();
+  const first = await command(owner.b, name, input, operationId);
+  expect([first.status, first.json.error]).toEqual([403, "proof_bound_required"]);
+  expect((await owner.prove({ operationId, command: name, input, reasonCategory: "other" })).status).toBe(200);
+  return command(owner.b, name, input, operationId);
+}
+const site = async (b: Browser) => (await b.call("GET", "/api/admin/site")).json;
+const trial = (b: Browser, body: Record<string, unknown>) => b.call("POST", "/api/admin/site/trials", body);
+const tryIt = (b: Browser, id: string, model: string) => b.call("POST", `/api/admin/site/trials/${id}/models`, { model });
+
+/** A vendor connected at the stub with `KEY`: its trial, `models` tried. */
+async function connected(b: Browser, models: string[] = ["gpt-4.1-mini"]) {
+  const t = await trial(b, { vendor: "other", key: KEY, address: stub.baseUrl });
+  expect(t.json).toMatchObject({ ok: true, trial: { vendor: "other", host: new URL(stub.baseUrl).host } });
+  // Each listed model with what the page shows of it: one ordinary reply's points at the official price (none known: null).
+  expect(t.json.trial.models).toEqual([
+    { name: "gpt-4.1-mini", label: "GPT-4.1 mini", vision: true, replyMicro: String(2000 * 400 + 500 * 1600) },
+    { name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: String(2000 * 70 + 500 * 400) },
+    { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null },
+  ]);
+  for (const model of models) expect((await tryIt(b, t.json.trial.id, model)).json).toMatchObject({ ok: true, tried: { answered: true, tools: true } });
+  return t.json.trial.id as string;
+}
+
+describe("connecting a vendor: the key, tried, then offered", () => {
+  it("another vendor's key is refused before anything is sent (其他地址 too); a key the vendor refuses is said so; the right one lists its models and each is tried with one sentence, its tool and — said to see — a picture", async () => {
+    const owner = await enrolledOwner(app, db);
+    for (const key of ["sk-ant-api03-abcdefghijk", "AIzaSyAbcdefghijklmnop"]) {
+      expect((await trial(owner.b, { vendor: "other", key, address: stub.baseUrl })).json).toMatchObject({ ok: false, error: "key_of_other_vendor" });
+    }
+    expect(stub.requests).toHaveLength(0);
+    expect((await trial(owner.b, { vendor: "other", key: REFUSED, address: stub.baseUrl })).json).toEqual({ ok: false, error: "key_refused" });
+    expect((await trial(owner.b, { vendor: "other", key: KEY, address: "http://10.0.0.1/v1" })).json).toMatchObject({ ok: false });
+    const id = await connected(owner.b, []);
+    stub.reset();
+    stub.answer(vendor);
+    const tried = await tryIt(owner.b, id, "gpt-4.1-mini");
+    expect(tried.json).toMatchObject({ ok: true, tried: { answered: true, tools: true, vision: true } });
+    // One sentence with the tool, one picture: both with the key typed, to the address tried, and nothing more.
+    expect(stub.requests.map((r) => [r.path, keyOf(r), Array.isArray(r.body?.tools)])).toEqual([
+      ["/v1/chat/completions", KEY, true],
+      ["/v1/chat/completions", KEY, false],
+    ]);
+    expect(JSON.stringify(tried.json)).not.toContain(KEY);
+    // A model the trial did not list is no model to try; a trial is this operator's alone and lives 10 minutes.
+    expect((await tryIt(owner.b, id, "elsewhere-1")).status).toBe(400);
+    expect((await tryIt(owner.b, randomUUID(), "gpt-4.1-mini")).json).toEqual({ ok: false, error: "trial_gone" });
+  });
+
+  it("offered to everybody: the first time people's words would go there, only with a proof made for exactly that, and every owner is mailed; then the model is a choice, called at that address with that key, at the vendor's official price", async () => {
+    const owner = await enrolledOwner(app, db);
+    const id = await connected(owner.b);
+    const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "paid", audience: "all" }] };
+    const saved = await withProof(owner, "connection.save", input);
+    expect(saved.status).toBe(200);
+    const host = new URL(stub.baseUrl).host;
+    // (The deployment's model is at the same host, but a connection's first offer to people is a new recipient all the same.)
+    expect(saved.json.receipt.result).toMatchObject({ models: [`${host}/gpt-4.1-mini`], recipients: [host] });
+    expect(JSON.stringify(saved.json)).not.toContain(KEY);
+    const connection = saved.json.receipt.result.connection as string;
+    const { rows } = await db.query<{ name: string }>("select name from site_secrets where name = $1", [`connection:${connection}`]);
+    expect(rows).toHaveLength(1);
+    const model = app.deps.config.siteModels.find((m) => m.id === `${host}/gpt-4.1-mini`)!;
+    expect(model).toMatchObject({ protocol: "openai_chat", baseUrl: stub.baseUrl, keySlot: `connection:${connection}`, inputMicroPerToken: 400, outputMicroPerToken: 1600, vision: true, tools: true, tier: "paid" });
+    const person = await signUp(people, "siteuser");
+    expect((await api(people, person, "GET", "/api/models")).json.siteModels.map((m: { id: string }) => m.id)).toContain(model.id);
+    expect((await resolveModel(db, app.deps.config, { model: { source: "site", id: model.id }, ownerId: person.id }))?.call).toMatchObject({ apiKey: KEY, baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin] });
+    // The audit: the connection by its id and a count; never the key.
+    const audit = (await db.query<{ target_ids: string[]; fields: unknown }>("select target_ids, fields from admin_audit where command = 'connection.save' and outcome = 'ok'")).rows;
+    expect(audit).toEqual([{ target_ids: [`connection:${connection}`], fields: { models: 1 } }]);
+    expect(JSON.stringify((await db.query("select * from admin_audit")).rows)).not.toContain(KEY);
+  });
+
+  it("the bound proof names whom, and every owner is mailed; a model without a known official price, or untried, is refused", async () => {
+    const owner = await enrolledOwner(app, db);
+    {
+      const id = await connected(owner.b, ["gpt-4.1-mini", "mystery-1"]);
+      expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "mystery-1", tier: "free", audience: "all" }] })).json.error).toBe("price_unknown");
+      expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "glm-4.7-flash", tier: "free", audience: "all" }] })).json.error).toBe("model_not_tried");
+      const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] };
+      const first = await command(owner.b, "connection.save", input);
+      expect(first.json).toMatchObject({ error: "proof_bound_required", to: new URL(stub.baseUrl).host });
+      expect(first.json.message).toContain(new URL(stub.baseUrl).host);
+      const saved = await withProof(owner, "connection.save", input);
+      expect(saved.json.receipt.result.recipients).toEqual([new URL(stub.baseUrl).host]);
+      // (The other operator notice is the password set at enrolment's.)
+      const mails = (await db.query<{ kind: string; body: string }>("select kind, body from mail_outbox where kind = 'operator_notice' and body like '%也会发给%'")).rows;
+      expect(mails).toHaveLength(1);
+      expect(mails[0]!.body).toContain(new URL(stub.baseUrl).host);
+    }
+  });
+
+  it("先只给我自己试: only with the operator's own account linked; then a choice for that person alone, and no proof beyond the window (nobody else's words)", async () => {
+    const owner = await enrolledOwner(app, db);
+    const id = await connected(owner.b);
+    const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "me" }] };
+    expect((await command(owner.b, "connection.save", input)).json.error).toBe("no_linked_account");
+    const me = await signUp(people, "siteop");
+    await db.query("update operators set linked_principal_id = $2, link_confirmed_at = now() where id = $1", [owner.operatorId, me.id]);
+    const saved = await command(owner.b, "connection.save", input);
+    expect(saved.status).toBe(200);
+    const other = await signUp(people, "siteother");
+    const ids = async (who: typeof me) => (await api(people, who, "GET", "/api/models")).json.siteModels.map((m: { id: string }) => m.id);
+    const modelId = saved.json.receipt.result.models[0];
+    expect(await ids(me)).toContain(modelId);
+    expect(await ids(other)).not.toContain(modelId);
+  });
+});
+
+describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the window", () => {
+  it("下架 (no new people) hides a model from new choices; a stale page is told 别人刚改过; nothing changed is said; past 15 minutes password and code are asked once, then not again", async () => {
+    const owner = await enrolledOwner(app, db);
+    const page = await site(owner.b);
+    expect(page).toMatchObject({ version: null, canUndo: false, linked: false, jobs: { memory: { id: "deploy/chat", pinned: false } } });
+    expect(Date.parse(page.proofUntil)).toBeGreaterThan(Date.now());
+    expect(page.models).toEqual([expect.objectContaining({ id: "deploy/chat", from: "deployment", audience: "all", replyMicro: String(2000 * 100 + 500 * 400), usable: true })]);
+    const published = await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "no_new", tier: "paid" }] });
+    expect(published.status).toBe(200);
+    expect(app.deps.config.siteModels[0]).toMatchObject({ offShelf: true, tier: "paid" });
+    // The first publication pins the jobs to what they used.
+    expect(app.deps.config.siteJobs).toEqual({ memory: "deploy/chat" });
+    const person = await signUp(people, "sitenew");
+    expect((await api(people, person, "GET", "/api/models")).json.siteModels).toEqual([]);
+    expect((await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("site_changed");
+    const version = (await site(owner.b)).version;
+    expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", tier: "paid" }] })).json.error).toBe("nothing_changed");
+    await db.query("update operator_sessions set factor_at = now() - interval '16 minutes' where operator_id = $1", [owner.operatorId]);
+    expect((await site(owner.b)).proofUntil).toBeNull();
+    expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("proof_required");
+    expect((await owner.prove()).status).toBe(200);
+    expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", audience: "all" }] })).status).toBe(200);
+    expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: "deploy/chat", label: "改个名字" }] })).status).toBe(200);
+  });
+
+  it("a job changes model only once that model answered in a trial (for looks: described a picture); 撤回 writes the version before, and a model Agents use stays, offered to no new people", async () => {
+    const owner = await enrolledOwner(app, db);
+    const id = await connected(owner.b);
+    const saved = await withProof(owner, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
+    const added = saved.json.receipt.result.models[0] as string;
+    let version = (await site(owner.b)).version;
+    // (Looks had no seeing model before: the first one offered is theirs — a job with a model never moves by itself, one without gets one.)
+    expect((await site(owner.b)).jobs).toEqual({ memory: { id: "deploy/chat", pinned: true }, look: { id: added, pinned: false } });
+    expect((await command(owner.b, "site.publish", { expected: version, jobs: { memory: added } })).json.error).toBe("model_not_tried");
+    const t = await trial(owner.b, { siteModel: added });
+    expect((await tryIt(owner.b, t.json.trial.id, "gpt-4.1-mini")).json).toMatchObject({ ok: true, tried: { vision: true } });
+    expect((await command(owner.b, "site.publish", { expected: version, jobs: { look: added, memory: added }, trialId: t.json.trial.id })).status).toBe(200);
+    expect(app.deps.config.siteJobs).toEqual({ memory: added, look: added });
+    expect([memoryModel(app.deps.config)?.id, lookWriterModel(app.deps.config)?.id]).toEqual([added, added]);
+    // An Agent on the added model; then 撤回 twice: the jobs back, then the model gone from the list — but it has an Agent, so it stays.
+    const person = await signUp(people, "siteagent");
+    await mustCreateAgent(people, person, { model: { source: "site", id: added } });
+    version = (await site(owner.b)).version;
+    expect((await site(owner.b)).canUndo).toBe(true);
+    expect((await command(owner.b, "site.undo", { expected: version })).status).toBe(200);
+    expect(memoryModel(app.deps.config)?.id).toBe("deploy/chat");
+    // (撤回 writes the one before the live one: the first version, before the model was added.)
+    await db.query("delete from site_versions where id not in (select min(id) from site_versions)");
+    await db.query("insert into site_versions (body, audit_id) values ('{\"models\":[],\"jobs\":{}}'::jsonb, 1)");
+    await db.query("insert into site_versions (body, audit_id) select body, 1 from site_versions where id = (select min(id) from site_versions)");
+    await publishSite(db, app.deps.config);
+    version = (await site(owner.b)).version;
+    const undone = await command(owner.b, "site.undo", { expected: version });
+    expect(undone.json.receipt.result.kept).toEqual([added]);
+    expect(app.deps.config.siteModels.find((m) => m.id === added)).toMatchObject({ offShelf: true });
+  });
+});
+
+describe("a key changed, a route moved in, a connection taken back", () => {
+  it("搬进后台: nothing typed or called, the list the same; its new key, tried first, is written to every slot that read the old one (the judgement channel too) — none keeps the dead key", async () => {
+    const owner = await enrolledOwner(app, db);
+    const before = structuredClone(app.deps.config.siteModels);
+    const page = await site(owner.b);
+    expect(page.routes).toEqual([{ token: expect.stringMatching(/^[0-9a-f]{16}$/), host: new URL(stub.baseUrl).host, protocol: "openai_chat", models: ["deploy/chat"], keyLast4: null, keySource: "variable" }]);
+    expect(JSON.stringify(page)).not.toContain("SHARED_DEPLOY_KEY");
+    stub.reset();
+    stub.answer(vendor);
+    const moved = await command(owner.b, "connection.moveIn", { route: page.routes[0].token, expected: null });
+    expect(moved.status).toBe(200);
+    expect(stub.requests).toHaveLength(0);
+    expect(app.deps.config.siteModels).toEqual(before);
+    const connection = moved.json.receipt.result.connection as string;
+    expect((await site(owner.b)).routes).toEqual([]);
+    // A new key: tried at the connection's own address — its list, and one of its models asked a sentence — then written.
+    expect((await trial(owner.b, { connection, key: REFUSED })).json).toEqual({ ok: false, error: "key_refused" });
+    stub.reset();
+    stub.answer(vendor);
+    const t = await trial(owner.b, { connection, key: NEW_KEY });
+    // Its list read with the new key, and its model on the list (the deployment's glm-4.7-flash) asked a sentence with it.
+    expect(stub.requests.map((r) => [r.path.split("?")[0], keyOf(r), r.body?.model ?? null])).toEqual([
+      ["/v1/models", NEW_KEY, null],
+      ["/v1/chat/completions", NEW_KEY, "glm-4.7-flash"],
+    ]);
+    expect(t.json.ok).toBe(true);
+    const changed = await command(owner.b, "connection.key", { connection, trialId: t.json.trial.id });
+    expect(changed.json.receipt.result).toMatchObject({ connection, slots: 2 });
+    expect(app.deps.siteKeys.siteKey("chat_models:SHARED_DEPLOY_KEY")).toBe(NEW_KEY);
+    expect(app.deps.siteKeys.siteKey("judge:judge.example.test")).toBe(NEW_KEY);
+    expect(JSON.stringify(changed.json)).not.toContain(NEW_KEY);
+    // Taken back while its model is on the list: refused.
+    expect((await command(owner.b, "connection.retire", { connection, expected: (await site(owner.b)).version })).json.error).toBe("connection_in_use");
+  });
+
+  it("a connection none of whose models is on the list is taken back: its key deleted, nothing calls it", async () => {
+    const owner = await enrolledOwner(app, db);
+    const id = await connected(owner.b);
+    const saved = await withProof(owner, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
+    const connection = saved.json.receipt.result.connection as string;
+    expect((await command(owner.b, "site.undo", { expected: (await site(owner.b)).version })).json.error).toBe("nothing_to_undo");
+    // (A version before it: the model leaves the list when it is taken back, as no Agent uses it.)
+    await db.query("insert into site_versions (body, audit_id) values ('{\"models\":[],\"jobs\":{}}'::jsonb, 1)");
+    await publishSite(db, app.deps.config);
+    expect((await command(owner.b, "connection.retire", { connection, expected: (await site(owner.b)).version })).status).toBe(200);
+    expect((await db.query("select 1 from site_secrets where name = $1", [`connection:${connection}`])).rowCount).toBe(0);
+    expect(app.deps.siteKeys.siteKey(`connection:${connection}`)).toBeNull();
+    expect((await readLive(db))!.body.models).toEqual([]);
+    expect((await site(owner.b)).connections).toEqual([]);
+  });
+});
+
+describe("who may", () => {
+  it("another role reads and tries nothing", async () => {
+    const owner = await enrolledOwner(app, db);
+    await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
+    expect((await owner.b.call("GET", "/api/admin/site")).status).toBe(403);
+    expect((await trial(owner.b, { vendor: "other", key: KEY, address: stub.baseUrl })).status).toBe(403);
+    expect(stub.requests).toHaveLength(0);
+    void makePerson;
+  });
+});

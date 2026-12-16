@@ -270,9 +270,10 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
 
   const stateOf = (slot: string): SiteKeyState => {
     const use = bySlot.get(slot);
-    if (!use) return { source: "none", last4: null, updatedAt: null };
+    // (A connection's slot is no use of the configuration: its row alone, src/site-config.ts.)
+    if (!use && !isConnectionSlot(slot)) return { source: "none", last4: null, updatedAt: null };
     const row = held.get(slot);
-    if (!row) return { source: fromVariable(use) === null ? "none" : "variable", last4: null, updatedAt: null };
+    if (!row) return { source: use && fromVariable(use) !== null ? "variable" : "none", last4: null, updatedAt: null };
     const updatedAt = row.updatedAt.toISOString();
     return opened(row) === null ? { source: "unreadable", last4: null, updatedAt } : { source: "table", last4: row.last4, updatedAt };
   };

@@ -1387,7 +1387,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   );
 
   // The back office's routes (src/admin/routes.ts): only with `ADMIN_ORIGIN`, and on the admin host only (src/admin/host.ts).
-  if (operatorAuth) registerAdminRoutes(app, operatorAuth);
+  if (operatorAuth) registerAdminRoutes(app, operatorAuth, { allowInsecureLocal: options.allowInsecureLocal === true });
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.
   registerAppLinks(app);
   // Last: the wildcard must never get ahead of an API route (a more specific route always wins, but be explicit).

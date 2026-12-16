@@ -428,6 +428,9 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, canUndo, proofUntil, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro}], expiresAt}}` or `{ok: false, error}`; never the key |
+| `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -671,6 +674,36 @@ A model offered to no new people, or only to someone else, is left out of that p
 `offShelfModels`) and refused as a NEW choice; an Agent already on it goes on. A connection's key is a row of `site_secrets` under
 `connection:<id>` (no variable answers for it); a moved-in route keeps its slot `chat_models:<variable>`. Every site model's call
 carries its address's origin as `keyOrigins`.
+- `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
+  site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
+  no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 2000 tokens in, 500 out), agents, usable,
+  deployed}`; `jobs` `{memory, look}`, each `{id, pinned}`; `connections` `[{id, vendor, name, host, moved, keyLast4, keySource,
+  models, listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved in, each
+  `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
+  app/shared/official-endpoints.json and `other` (其他地址); `version` (a command's `expected`), `canUndo`, `proofUntil` (until
+  when password and code are not asked again on these pages), `linked` (the operator's own account is linked: 先只给我自己试).
+- Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
+  model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
+  key's known prefix first (`sk-ant-`, `sk-or-`, `AIza`, `xai-`, `gsk_`: another vendor's key is refused, `key_of_other_vendor`,
+  其他地址 included), each official address in turn until one takes the key (international regions first), the list read;
+  `{vendor: "other", key, address}`: the address checked as people's are and its interface found by detection. `{connection,
+  key?}`: a connection as it is, or a new key read at its own address and one of its models on the list asked a sentence. `{siteModel}`: a
+  site model as it would be called now. A model is tried with one sentence and one tool it must call, and one picture when it
+  is said to see. `error`: `key_of_other_vendor` (`vendor`), `address_refused`, `key_refused`, `unreachable`, `nothing_answers`,
+  `model_refused`, `no_key`, `trial_gone`.
+- Commands, the owner's, each under one lock and holding the live version as the page saw it (`expected`; another written since:
+  409 `site_changed`), each taking password and code once per 15 minutes (`proofWindow`: the session's last factor proof,
+  `PAGE_PROOF_SECONDS`) unless it makes somebody a NEW recipient of people's words — a host no model offered to people, nor a
+  job, was called at — which needs a proof made for exactly it (403 `proof_bound_required`, `to`: whom) and mails every owner:
+  `connection.save {trialId, expected, models: [{model, tier, audience: all | me}]}` (`site.secrets`; a vendor connected — its
+  key stored under `connection:<id>` — or more models of one; each model tried in that trial and with a known official price:
+  points = that price × `PRICE_SHARE`, rounded up), `connection.key {connection, trialId}` (a new key, tried; a moved-in route's
+  written to every slot that still reads the old one), `connection.moveIn {route, expected}` (搬进后台), `connection.retire
+  {connection, expected}` (none of its models on the list: its key deleted), `site.publish {expected, models?: [{id, audience?,
+  tier?, label?}], jobs?: {memory?, look?}, trialId?}` (`site.models`; a job changes model only once that model answered — for
+  looks, described a picture — in the trial named), `site.undo {expected}` (the version before the live one written again; a
+  model Agents use that it lacks stays, offered to no new people). Receipts hold ids and counts; audit rows a connection's
+  `connection:<id>` and a count.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two

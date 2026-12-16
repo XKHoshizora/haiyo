@@ -1,0 +1,423 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { sendMail } from "../../auth/mailer.ts";
+import { PRODUCT_NAME } from "../../brand.ts";
+import type { Config, SiteModel } from "../../config.ts";
+import type { Tx } from "../../db.ts";
+import { providerAbilities, providerDefaultContext } from "../../models/resolve.ts";
+import { modelHints } from "../../providers/hints.ts";
+import { buildSite, deploymentOf, parseBody, type ModelEntry, type SiteBody, type SiteConnection } from "../../site-config.ts";
+import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "../../site-keys.ts";
+import { holdShapeOf, pricesFit } from "../../site-models.ts";
+import { bodyOf, deploymentRoutes, insertConnection, lockSite, movedIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
+import { endTrial, priceOf, trialOf, type Trial } from "../../site-trials.ts";
+import { REASON_CATEGORIES } from "../audit.ts";
+import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
+
+/**
+ * 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1, with "After review"): the commands that change the
+ * site's vendors and models. The owner's (`site.secrets` for what holds a key, `site.models` for what is offered), each on the
+ * dispatcher's transaction under ONE lock (src/site-store.ts `lockSite`), each holding the live version as the page saw it (`expected`:
+ * its id, null while there is none) — another one written since refuses `site_changed` (「别人刚改过，请重新打开」) and changes nothing.
+ * - `connection.save` — a vendor connected (a trial of kind `connect`: its key stored under `connection:<id>`), or more models of one
+ *   (kind `connection`): the models chosen, each TRIED in that trial, offered to everybody or to the operator alone (先只给我自己试);
+ * - `connection.key` — a new key of a connection, tried (kind `key`); a moved-in one's written to every slot that still reads the old
+ *   key (pictures, judgement channels: After review 5);
+ * - `connection.moveIn` — a deployment route taken over (搬进后台): nothing typed, nothing called, the list the same (the golden test);
+ * - `connection.retire` — a connection none of whose models is on the list any more: its key deleted;
+ * - `site.publish` — whom a model is offered to, 免费/付费, its name; which model memory and looks use (a job's model TRIED first);
+ * - `site.undo` — 撤回: the version before the live one written again (a model Agents use stays, offered to no new people).
+ * No price is ever typed: a connection's model costs what its vendor officially charges, by the one share rule (`PRICE_SHARE`).
+ *
+ * Password and code once per 15 minutes on these pages (`proofWindow`); a change that makes somebody a NEW recipient of people's words
+ * — a host none of the models offered to people, nor a job, was called at — needs a proof made for exactly it (`proof_bound_required`,
+ * naming whom), and each owner is mailed that it happened (After review 4). Each pins the jobs at the first publication (After review
+ * 6). After the commit the running list is rebuilt from what is committed. Audit rows name a connection (`connection:<id>`) and count;
+ * receipts hold ids and counts; no key, address or model's words are in either.
+ */
+
+/** The share of the vendor's official price that points follow, for the whole site (After review 2): 照厂商价. 额度与价格 chooses it later. */
+export const PRICE_SHARE = 1;
+/** The longest window a model of a connection is given (longer contexts cost more per token at some vendors: §5). */
+export const MAX_WINDOW = 200_000;
+
+const version = z.string().regex(/^[0-9]{1,19}$/).nullable();
+const modelId = z.string().min(1).max(64);
+const audience = z.enum(["all", "me", "no_new"]);
+const tier = z.enum(["free", "paid"]);
+
+/** Points per token (micro-points) for an official price in dollars per million tokens: up, so a vendor that charges is never 0. */
+export const pointsOf = (dollarsPerMillion: number): number => Math.ceil(Number((dollarsPerMillion * 1000 * PRICE_SHARE).toFixed(6)));
+
+/** Under the lock: the live version as the page saw it, its body, the connections and the list they make — or `site_changed`. */
+async function liveAsSeen(t: Tx, ctx: CommandContext, expected: string | null) {
+  await lockSite(t);
+  const { live, connections } = await readSite(t);
+  if ((live?.id ?? null) !== expected) throw new CommandRefused(409, "site_changed");
+  const body = bodyOf(live);
+  return { body, connections, list: buildSite(deploymentOf(ctx.config), live === null ? null : body, connections).models };
+}
+
+/**
+ * Who receives people's words under a list, each by whom it is (key → how the page and the mail name it): every connection made on
+ * 供应商 with a model offered to people (not the operator's own trial) — by itself, so that its FIRST offer to people is a new
+ * recipient whatever its address (After review 4) —, every address of the deployment's models (a moved-in route is still the
+ * deployment's: moving it in makes nobody new), and the models of the jobs.
+ */
+function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connections: readonly SiteConnection[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const add = (m: SiteModel) => {
+    const host = new URL(m.baseUrl).host;
+    const connection = m.keySlot === undefined ? undefined : connections.find((c) => c.slot === m.keySlot);
+    if (connection === undefined) out.set(`host:${host}`, host);
+    else out.set(`connection:${connection.id}`, connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`);
+  };
+  for (const m of list) if (m.onlyFor === undefined) add(m);
+  for (const id of [jobs.memory, jobs.look]) {
+    const m = list.find((x) => x.id === id);
+    if (m) add(m);
+  }
+  return out;
+}
+
+/**
+ * Whom `after` sends people's words to that `before` did not: nobody, or the proof made for exactly this change (refused
+ * `proof_bound_required`, naming them, otherwise) — and then each owner is mailed it (After review 4).
+ */
+async function newRecipients(t: Tx, ctx: CommandContext, before: Map<string, string>, after: Map<string, string>): Promise<string[]> {
+  const added = [...after].filter(([k]) => !before.has(k)).map(([, name]) => name).sort();
+  if (added.length === 0) return added;
+  if (!ctx.boundProof) throw new CommandRefused(403, "proof_bound_required", { to: added.join("、") });
+  const { rows } = await t.query<{ email: string }>(
+    `select u.email from public.operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by u.email`,
+  );
+  const subject = `${PRODUCT_NAME} 运营后台：大家的话会多发给一家公司`;
+  const body = [
+    "你好，",
+    `从现在起，大家和 Agent 的对话也会发给 ${added.join("、")}。`,
+    `这是刚刚在 ${PRODUCT_NAME} 运营后台的「供应商」或「模型与功能」里做的改动，做之前已经输入密码和验证码确认过。`,
+    "如果这不是你们中的某一位做的，请立刻登录后台点「撤回」，并联系站点所有者。",
+  ].join("\n");
+  for (const r of rows) await sendMail(t, "operator_notice", r.email, subject, body, ctx.mailPolicy);
+  return added;
+}
+
+/** The operator's own account (confirmed link), for 先只给我自己试; refused when there is none. */
+async function linkedAccount(t: Tx, ctx: CommandContext): Promise<string> {
+  const { rows } = await t.query<{ id: string | null }>("select linked_principal_id as id from operators where id = $1 and link_confirmed_at is not null", [ctx.operatorId]);
+  const id = rows[0]?.id;
+  if (!id) throw new CommandRefused(400, "no_linked_account");
+  return id;
+}
+
+/** After the commit: the running list rebuilt, and what was written of keys made live. */
+function publishAfter(ctx: CommandContext, rows: SiteSecretRow[] = [], cleared: string[] = []): void {
+  ctx.afterCommit(async () => {
+    const keys = ctx.services?.siteKeys;
+    for (const row of rows) keys?.stored(row);
+    for (const slot of cleared) keys?.cleared(slot);
+    if (rows.length > 0 || cleared.length > 0) await keys?.settle();
+    await ctx.services?.siteModels?.publish();
+  });
+}
+
+/** The trial `id` of this operator and of `kind`, still kept; refused `trial_gone` (试过的结果过期了) otherwise. */
+function trialFor(ctx: CommandContext, id: string, kinds: ReadonlyArray<Trial["kind"]>): Trial {
+  const trial = trialOf(id, ctx.operatorId);
+  if (trial === undefined || !kinds.includes(trial.kind)) throw new CommandRefused(400, "trial_gone");
+  return trial;
+}
+
+/**
+ * A model of a connection's id: `<host>/<its name>` (64 characters at most, else its name's hash), with `~2`, `~3`… when the list or an
+ * entry has it already (another connection at the same host offers that model) — never one in use, so no Agent's model changes route.
+ */
+function connectionModelId(host: string, model: string, taken: ReadonlySet<string>): string {
+  const plain = `${host}/${model}`;
+  const base = plain.length <= 60 ? plain : `${host.slice(0, 40)}/${createHash("sha256").update(model).digest("hex").slice(0, 16)}`;
+  for (let n = 1; n < 100; n++) {
+    const id = n === 1 ? base : `${base}~${n}`;
+    if (!taken.has(id)) return id;
+  }
+  throw new CommandRefused(409, "model_offered_already");
+}
+
+/** The entry of a tried model of a connection (see the head): everything copied now, nothing following the catalogue later. */
+function connectionEntry(config: Pick<Config, "providerDefaultMaxOutputTokens" | "providerDefaultContextTokens">, trial: Trial, connectionId: string, id: string, choice: { model: string; tier: "free" | "paid" }): ModelEntry {
+  const tried = trial.tried.get(choice.model);
+  if (!trial.listing.includes(choice.model) || tried === undefined || !tried.answered) throw new CommandRefused(400, "model_not_tried");
+  const official = priceOf(choice.model);
+  if (official === null) throw new CommandRefused(400, "price_unknown");
+  const hints = modelHints(choice.model);
+  const abilities = providerAbilities({ name: choice.model }, trial.protocol);
+  const contextTokens = Math.min(hints.contextTokens ?? providerDefaultContext(config), MAX_WINDOW);
+  const maxOutputTokens = config.providerDefaultMaxOutputTokens;
+  if (contextTokens <= maxOutputTokens) throw new CommandRefused(400, "model_window_small");
+  const entry: ModelEntry = {
+    id,
+    label: hints.label ?? choice.model,
+    tier: choice.tier,
+    inputMicroPerToken: pointsOf(official.input),
+    outputMicroPerToken: pointsOf(official.output),
+    route: {
+      connection: connectionId,
+      model: choice.model,
+      contextTokens,
+      maxOutputTokens,
+      // Seen only when a picture was described in the trial; tools as its tool call went; thinking as for people's own models.
+      vision: tried.vision === true,
+      pdf: abilities.pdf,
+      reasoning: [...abilities.levels],
+      thinkingSwitch: abilities.reasoning,
+      tools: tried.tools,
+      official,
+    },
+  };
+  if (!pricesFit(holdShapeOf({ contextTokens, maxOutputTokens, tools: entry.route!.tools }), { inputMicroPerToken: entry.inputMicroPerToken!, outputMicroPerToken: entry.outputMicroPerToken! })) {
+    throw new CommandRefused(400, "price_unknown");
+  }
+  return entry;
+}
+
+/** Whom an entry offers its model to, as its fields (absent: everybody). */
+const audienceFields = (a: "all" | "me" | "no_new", me: string | null): Pick<ModelEntry, "audience" | "me"> => (a === "all" ? {} : a === "me" ? { audience: "me", me: me! } : { audience: "no_new" });
+
+const withoutAudience = (e: ModelEntry): ModelEntry => {
+  const { audience: _a, me: _m, ...rest } = e;
+  return rest;
+};
+
+export const connectionSave: Command<{ trialId: string; expected: string | null; models: Array<{ model: string; tier: "free" | "paid"; audience: "all" | "me" }> }> = {
+  name: "connection.save",
+  permission: "site.secrets",
+  danger: "site-key",
+  proofWindow: true,
+  input: z.strictObject({
+    trialId: z.uuid(),
+    expected: version,
+    models: z.array(z.strictObject({ model: z.string().min(1).max(200), tier, audience: z.enum(["all", "me"]) })).min(1).max(20),
+  }),
+  reasons: REASON_CATEGORIES,
+  target: () => null,
+  audit: { models: "int" },
+  async run(t, ctx, input) {
+    const trial = trialFor(ctx, input.trialId, ["connect", "connection"]);
+    const { body, connections, list } = await liveAsSeen(t, ctx, input.expected);
+    const auditId = await ctx.auditId();
+    let connection: SiteConnection | null = trial.connectionId === null ? null : (connections.find((c) => c.id === trial.connectionId) ?? null);
+    if (trial.connectionId !== null && connection === null) throw new CommandRefused(400, "trial_gone");
+    if (connection === null && connections.some((c) => c.protocol === trial.protocol && c.baseUrl === trial.baseUrl)) throw new CommandRefused(409, "connection_exists");
+    const me = input.models.some((m) => m.audience === "me") ? await linkedAccount(t, ctx) : null;
+    const id = connection?.id ?? randomUUID();
+    const host = new URL(trial.baseUrl).host;
+    const taken = new Set([...list.map((m) => m.id), ...body.models.map((e) => e.id)]);
+    const entries: ModelEntry[] = [];
+    for (const choice of input.models) {
+      // The same model of the same connection twice: once is enough.
+      if (body.models.some((e) => e.route?.connection === id && e.route.model === choice.model)) throw new CommandRefused(409, "model_offered_already");
+      const entryId = connectionModelId(host, choice.model, taken);
+      taken.add(entryId);
+      entries.push({ ...connectionEntry(ctx.config, trial, id, entryId, choice), ...audienceFields(choice.audience, me) });
+    }
+    const next: SiteBody = { models: [...body.models, ...entries], jobs: pinnedJobs(body.jobs, ctx.config) };
+    const connectionsAfter = [...connections];
+    const rows: SiteSecretRow[] = [];
+    if (connection === null) {
+      connection = await insertConnection(t, { id, vendor: trial.vendor, name: trial.name, protocol: trial.protocol, baseUrl: trial.baseUrl, keyOrigins: trial.keyOrigins, slot: connectionSlot(id), variable: null, listing: trial.listing.slice(0, 500) }, auditId);
+      connectionsAfter.push(connection);
+      rows.push(await storeSiteKey(t, ctx.config.providerKeySecret, { slot: connection.slot, value: trial.key, auditId }));
+    }
+    const after = buildSite(deploymentOf(ctx.config), next, connectionsAfter).models;
+    const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, next.jobs, connectionsAfter));
+    const versionId = await writeVersion(t, next, auditId);
+    ctx.afterCommit(() => endTrial(trial.id));
+    publishAfter(ctx, rows);
+    return {
+      result: { connection: id, models: entries.map((e) => e.id), version: versionId, recipients },
+      targetIds: [`connection:${id}`],
+      fields: { models: entries.length },
+    };
+  },
+};
+
+export const connectionKey: Command<{ connection: string; trialId: string }> = {
+  name: "connection.key",
+  permission: "site.secrets",
+  danger: "site-key",
+  proofWindow: true,
+  input: z.strictObject({ connection: z.uuid(), trialId: z.uuid() }),
+  reasons: REASON_CATEGORIES,
+  target: (input) => `connection:${input.connection}`,
+  audit: { slots: "int" },
+  async run(t, ctx, input) {
+    const trial = trialFor(ctx, input.trialId, ["key"]);
+    if (trial.connectionId !== input.connection) throw new CommandRefused(400, "trial_gone");
+    await lockSite(t);
+    const { live, connections } = await readSite(t);
+    const connection = connections.find((c) => c.id === input.connection);
+    if (connection === undefined) throw new CommandRefused(404, "connection_gone");
+    // A key is used only once it answered: one of the connection's models on the list asked a sentence in the trial.
+    const offered = buildSite(deploymentOf(ctx.config), live?.body ?? null, connections).models.filter((m) => m.baseUrl === connection.baseUrl && m.protocol === connection.protocol);
+    if (offered.length > 0 && trial.tried.size === 0) throw new CommandRefused(400, "model_not_tried");
+    const auditId = await ctx.auditId();
+    // Every slot that reads the key in use now (After review 5): the connection's own, and — for a route moved in — each use of
+    // 外部服务 that still reads that same key (pictures, a judgement channel), so none of them keeps the dead one.
+    const keys = ctx.services?.siteKeys;
+    const old = keys?.siteKey(connection.slot) ?? null;
+    const shared = connection.variable === null || keys === undefined || old === null ? [] : keys.uses().filter((u) => u.slot !== connection.slot && keys.siteKey(u.slot) === old).map((u) => u.slot);
+    const rows: SiteSecretRow[] = [];
+    for (const slot of [connection.slot, ...shared]) rows.push(await storeSiteKey(t, ctx.config.providerKeySecret, { slot, value: trial.key, auditId }));
+    await t.query("update site_connections set updated_at = now(), audit_id = $2 where id = $1", [connection.id, auditId]);
+    ctx.afterCommit(() => endTrial(trial.id));
+    publishAfter(ctx, rows);
+    return { result: { connection: connection.id, last4: rows[0]!.last4, slots: rows.length }, targetIds: [`connection:${connection.id}`], fields: { slots: rows.length } };
+  },
+};
+
+/** A deployment route as the page names it (never its variable): a digest of its interface, address and variable. */
+export const routeToken = (r: { protocol: string; baseUrl: string; variable: string }): string => createHash("sha256").update(JSON.stringify([r.protocol, r.baseUrl, r.variable])).digest("hex").slice(0, 16);
+
+export const connectionMoveIn: Command<{ route: string; expected: string | null }> = {
+  name: "connection.moveIn",
+  permission: "site.secrets",
+  danger: "site-key",
+  proofWindow: true,
+  input: z.strictObject({ route: z.string().regex(/^[0-9a-f]{16}$/), expected: version }),
+  reasons: REASON_CATEGORIES,
+  target: () => null,
+  audit: { models: "int" },
+  async run(t, ctx, input) {
+    const { body } = await liveAsSeen(t, ctx, input.expected);
+    const route = deploymentRoutes(ctx.config, body).find((r) => routeToken(r) === input.route);
+    if (route === undefined) throw new CommandRefused(404, "route_gone");
+    const auditId = await ctx.auditId();
+    const moved = movedIn(ctx.config, body, route);
+    await insertConnection(t, moved.connection, auditId);
+    const versionId = await writeVersion(t, { ...moved.body, jobs: pinnedJobs(moved.body.jobs, ctx.config) }, auditId);
+    publishAfter(ctx);
+    return { result: { connection: moved.connection.id, models: route.models, version: versionId }, targetIds: [`connection:${moved.connection.id}`], fields: { models: route.models.length } };
+  },
+};
+
+export const connectionRetire: Command<{ connection: string; expected: string | null }> = {
+  name: "connection.retire",
+  permission: "site.secrets",
+  danger: "site-key",
+  proofWindow: true,
+  input: z.strictObject({ connection: z.uuid(), expected: version }),
+  reasons: REASON_CATEGORIES,
+  target: (input) => `connection:${input.connection}`,
+  audit: {},
+  async run(t, ctx, input) {
+    const { body, connections } = await liveAsSeen(t, ctx, input.expected);
+    const connection = connections.find((c) => c.id === input.connection);
+    if (connection === undefined) throw new CommandRefused(404, "connection_gone");
+    if (body.models.some((e) => e.route?.connection === connection.id)) throw new CommandRefused(409, "connection_in_use");
+    await t.query("update site_connections set retired_at = now(), updated_at = now(), audit_id = $2 where id = $1", [connection.id, await ctx.auditId()]);
+    // Its own key goes with it; a moved-in route's slot is the deployment's model's too, and stays.
+    const cleared = connection.variable === null && (await clearSiteKey(t, connection.slot)) ? [connection.slot] : [];
+    publishAfter(ctx, [], cleared);
+    return { result: { connection: connection.id }, targetIds: [`connection:${connection.id}`], fields: {} };
+  },
+};
+
+/** The Agents on each site model now (`agents.site_model_id`), by id. */
+export async function agentsOn(t: Pick<Tx, "query">): Promise<Map<string, number>> {
+  const { rows } = await t.query<{ id: string; n: number }>("select site_model_id as id, count(*)::int as n from agents where model_source = 'site' and deleted_at is null and site_model_id is not null group by 1");
+  return new Map(rows.map((r) => [r.id, r.n]));
+}
+
+export const sitePublish: Command<{
+  expected: string | null;
+  models?: Array<{ id: string; audience?: "all" | "me" | "no_new"; tier?: "free" | "paid"; label?: string }>;
+  jobs?: { memory?: string; look?: string };
+  trialId?: string;
+}> = {
+  name: "site.publish",
+  permission: "site.models",
+  danger: "money",
+  proofWindow: true,
+  input: z
+    .strictObject({
+      expected: version,
+      models: z.array(z.strictObject({ id: modelId, audience: audience.optional(), tier: tier.optional(), label: z.string().trim().min(1).max(100).optional() })).max(50).optional(),
+      jobs: z.strictObject({ memory: modelId.optional(), look: modelId.optional() }).optional(),
+      trialId: z.uuid().optional(),
+    })
+    .refine((i) => (i.models?.length ?? 0) > 0 || i.jobs?.memory !== undefined || i.jobs?.look !== undefined, "a change"),
+  reasons: REASON_CATEGORIES,
+  target: () => null,
+  audit: { changed: "int" },
+  async run(t, ctx, input) {
+    const { body, connections, list } = await liveAsSeen(t, ctx, input.expected);
+    const me = input.models?.some((m) => m.audience === "me") ? await linkedAccount(t, ctx) : null;
+    const models = [...body.models];
+    let changed = 0;
+    for (const change of input.models ?? []) {
+      const now = list.find((m) => m.id === change.id);
+      if (now === undefined) throw new CommandRefused(404, "model_gone");
+      const at = models.findIndex((e) => e.id === change.id);
+      const before = at < 0 ? { id: change.id } : models[at]!;
+      let entry: ModelEntry = { ...before };
+      if (change.audience !== undefined) entry = { ...withoutAudience(entry), ...audienceFields(change.audience, me) };
+      if (change.tier !== undefined) entry.tier = change.tier;
+      if (change.label !== undefined) entry.label = change.label;
+      if (JSON.stringify(entry) === JSON.stringify(before)) continue;
+      changed += 1;
+      if (at < 0) models.push(entry);
+      else models[at] = entry;
+    }
+    const jobs = pinnedJobs(body.jobs, ctx.config);
+    for (const job of ["memory", "look"] as const) {
+      const id = input.jobs?.[job];
+      if (id === undefined || id === jobs[job]) continue;
+      const site = list.find((m) => m.id === id);
+      if (site === undefined || (job === "look" && !site.vision)) throw new CommandRefused(400, "job_model_refused");
+      // A job changes model only once that model answered — and, for looks, described a picture — in a trial of it (试一次，然后换上).
+      const trial = input.trialId === undefined ? undefined : trialOf(input.trialId, ctx.operatorId);
+      const tried = trial?.kind === "siteModel" && trial.siteModel === id ? trial.tried.get(site.model) : undefined;
+      if (tried === undefined || !tried.answered || (job === "look" && tried.vision !== true)) throw new CommandRefused(400, "model_not_tried");
+      jobs[job] = id;
+      changed += 1;
+    }
+    if (changed === 0) throw new CommandRefused(400, "nothing_changed");
+    const next: SiteBody = { models, jobs };
+    const after = buildSite(deploymentOf(ctx.config), next, connections).models;
+    const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, jobs, connections));
+    const versionId = await writeVersion(t, next, await ctx.auditId());
+    if (input.trialId !== undefined) ctx.afterCommit(() => endTrial(input.trialId!));
+    publishAfter(ctx);
+    return { result: { version: versionId, changed, recipients }, targetIds: [], fields: { changed } };
+  },
+};
+
+export const siteUndo: Command<{ expected: string }> = {
+  name: "site.undo",
+  permission: "site.models",
+  danger: "money",
+  proofWindow: true,
+  input: z.strictObject({ expected: z.string().regex(/^[0-9]{1,19}$/) }),
+  reasons: REASON_CATEGORIES,
+  target: () => null,
+  audit: { kept: "int" },
+  async run(t, ctx, input) {
+    const { body, connections, list } = await liveAsSeen(t, ctx, input.expected);
+    const { rows } = await t.query<{ body: unknown }>("select body from site_versions where id < $1 order by id desc limit 1", [input.expected]);
+    if (rows[0] === undefined) throw new CommandRefused(409, "nothing_to_undo");
+    const before = parseBody(rows[0].body);
+    // A model Agents use now that the version before has not: it stays, offered to no new people (a choice is never emptied).
+    const using = await agentsOn(t);
+    const kept: ModelEntry[] = [];
+    for (const m of list) {
+      if ((using.get(m.id) ?? 0) === 0 || buildSite(deploymentOf(ctx.config), before, connections).models.some((x) => x.id === m.id)) continue;
+      const entry = body.models.find((e) => e.id === m.id);
+      if (entry !== undefined) kept.push({ ...withoutAudience(entry), audience: "no_new" });
+    }
+    const next: SiteBody = { models: [...before.models, ...kept], jobs: pinnedJobs(before.jobs, ctx.config) };
+    const after = buildSite(deploymentOf(ctx.config), next, connections).models;
+    const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, next.jobs, connections));
+    const versionId = await writeVersion(t, next, await ctx.auditId());
+    publishAfter(ctx);
+    return { result: { version: versionId, kept: kept.map((e) => e.id), recipients }, targetIds: [], fields: { kept: kept.length } };
+  },
+};
