@@ -216,6 +216,8 @@ const rowOfChoice = (choice) => ({
   terms: choice.terms ?? [lower(choice.name)],
   disabled: !choice.usable,
   reason: choice.reason ?? null,
+  // A site model's vendor: said under its name (`rowDescription`).
+  processor: choice.processor ?? null,
 });
 
 /** What the site's own models are called in the picker: its first tab. */
