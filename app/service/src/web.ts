@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import fastifyStatic from "@fastify/static";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { connectorHandedOut } from "./config.ts";
 import { notFound } from "./errors.ts";
 
 declare module "fastify" {
@@ -26,6 +27,8 @@ const CSP = [
 
 /** Vite writes its bundles, and copies everything from `public/assets/`, into this directory. (Also the admin app's: src/admin/files.ts.) */
 export const ASSETS_DIR = "assets";
+/** The connector the web build puts beside the page (app/connector/build.mjs), handed out only while the site says so (config.ts `connectorHandedOut`). */
+const CONNECTOR_FILE = "haiyo-connect.mjs";
 /**
  * What Vite 8 adds to a bundle's name: `-` and 8 base64url characters (`index-CdhHuwFq.js`). A hand-named
  * file can look the same (`brand-v2-notes.md`), so the 8 characters must also contain a capital letter,
@@ -102,6 +105,11 @@ export async function registerWebClient(app: FastifyInstance): Promise<void> {
       // Decided on the first real segment, before any other rule: `/api/..`, `/api/.x` are API paths too.
       if (wildcard.split("/").find((s) => s !== "" && s !== ".") === "api") throw notFound();
       const segments = segmentsOf(wildcard);
+      // (Review BLOCK 7) The connector the web build puts beside the page is handed out only while the site says so: otherwise it is the
+      // plain 404 of a file that is not there.
+      if (segments?.join("/") === CONNECTOR_FILE && !connectorHandedOut(app.deps.config.externalSwitch)) {
+        return reply.code(404).header("cache-control", "no-store").send({ error: "not_found" });
+      }
       if (segments !== null && segments.length > 0) {
         const info = await stat(path.join(root, ...segments)).catch(() => null);
         if (info?.isFile()) return sendPage(reply, segments.join("/"));

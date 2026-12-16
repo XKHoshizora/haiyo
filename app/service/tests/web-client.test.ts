@@ -24,6 +24,9 @@ writeFileSync(path.join(dist, "assets", "index-Ab12_xYz.css"), "body{margin:0}")
 writeFileSync(path.join(dist, "assets", "agent-family-mark-v2.png"), "png");
 writeFileSync(path.join(dist, "assets", "brand-v2-notes.md"), "notes");
 writeFileSync(path.join(outer, "outside.json"), SECRET);
+// The connector the web build puts beside the page (app/connector/build.mjs).
+const CONNECTOR = "#!/usr/bin/env node\n// the connector\n";
+writeFileSync(path.join(dist, "haiyo-connect.mjs"), CONNECTOR);
 afterAll(() => rmSync(outer, { recursive: true, force: true }));
 
 const csp = (socket: string) =>
@@ -234,5 +237,36 @@ describe("WEB_DIST configuration", () => {
       const config = { ...app.deps.config, webDist: bad };
       await expect(buildApp({ config, db: app.deps.db })).rejects.toThrow(/WEB_DIST/);
     }
+  });
+});
+
+describe("the connector beside the page is handed out only while EXTERNAL has enabled AND download on (review BLOCK 7: the post-quantum identity first)", () => {
+  /** What a signed-in person and anyone are given: the file, and whether `/api/models` says the site hands it out. */
+  const handedOut = async (app: Parameters<typeof signUp>[0]) => {
+    const file = await app.inject({ method: "GET", url: "/haiyo-connect.mjs" });
+    const me = await signUp(app, `wcx${Math.floor(Math.random() * 1e9)}`);
+    const models = (await api(app, me, "GET", "/api/models")).json as { external?: boolean; connectorDownload?: boolean };
+    return { status: file.statusCode, body: file.statusCode === 200 ? file.body : null, external: models.external ?? null, download: models.connectorDownload ?? null };
+  };
+  describe("external Agents off", () => {
+    const { app } = useApp({ env: { WEB_DIST: dist, EXTERNAL: JSON.stringify({ enabled: false, download: true }) } });
+    test("not served, not said — a plain 404, as if the file were not there", async () => {
+      expect(await handedOut(app)).toEqual({ status: 404, body: null, external: null, download: null });
+      const r = await app.inject({ method: "GET", url: "/haiyo-connect.mjs" });
+      expect([r.json(), r.headers["cache-control"]]).toEqual([{ error: "not_found" }, "no-store"]);
+    });
+  });
+  describe("external Agents on, distribution off (the default)", () => {
+    const { app } = useApp({ env: { WEB_DIST: dist, EXTERNAL: JSON.stringify({ enabled: true }) } });
+    test("not served, and the card is told so (no `connectorDownload`)", async () => {
+      expect(await handedOut(app)).toEqual({ status: 404, body: null, external: true, download: null });
+    });
+  });
+  describe("both on", () => {
+    const { app } = useApp({ env: { WEB_DIST: dist, EXTERNAL: JSON.stringify({ enabled: true, download: true }) } });
+    test("served as any file of the page, and said", async () => {
+      expect(await handedOut(app)).toEqual({ status: 200, body: CONNECTOR, external: true, download: true });
+      expectSecurityHeaders((await app.inject({ method: "GET", url: "/haiyo-connect.mjs" })).headers);
+    });
   });
 });

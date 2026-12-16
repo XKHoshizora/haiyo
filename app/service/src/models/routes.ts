@@ -5,7 +5,7 @@ import { aboutPoints, formatPoints } from "../accounts/store.ts";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
-import { REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
+import { connectorHandedOut, REASONING_LEVELS, type Config, type SiteModel } from "../config.ts";
 import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
@@ -78,6 +78,11 @@ const modelsResponse = z.object({
   externalOffers: z
     .array(z.object({ product: z.enum(PRODUCTS), forms: z.object({ subscription: z.enum(["full", "owner_only", "unconfined"]).optional(), key: z.enum(["full", "owner_only", "unconfined"]).optional() }) }))
     .optional(),
+  /**
+   * With it (review BLOCK 7): present (`true`) only while the site hands out its connector (`EXTERNAL.download` too, config.ts
+   * `connectorHandedOut`) — the card offers the file; absent, it tells testers to run the connector from the code.
+   */
+  connectorDownload: z.literal(true).optional(),
 });
 
 /**
@@ -143,7 +148,9 @@ export function registerModelRoutes(app: FastifyInstance): void {
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: providerDefaultContext(config), maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
-        ...(config.externalSwitch.enabled ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS) } : {}),
+        ...(config.externalSwitch.enabled
+          ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS), ...(connectorHandedOut(config.externalSwitch) ? { connectorDownload: true as const } : {}) }
+          : {}),
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
         // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the
         // key there). Then about what one costs, which model draws and who its description is sent to; absent otherwise.

@@ -517,8 +517,17 @@ export interface ExternalSwitch {
    * outcomes and its mark and company line stay.
    */
   enabled: boolean;
+  /**
+   * (Review BLOCK 7) The deployment's own switch for handing the connector out: only while it AND `enabled` are on does the site serve
+   * `/haiyo-connect.mjs` (web.ts) and say so to the connect card (`GET /api/models` `connectorDownload`). Off by default: the connector's
+   * post-quantum identity comes first (docs/design/2026-12-16-external-agents-last-slices.md); until then testers run it from the code.
+   */
+  download: boolean;
 }
-const externalSchema = z.strictObject({ enabled: z.boolean().default(false) });
+const externalSchema = z.strictObject({ enabled: z.boolean().default(false), download: z.boolean().default(false) });
+
+/** Whether this site hands out its connector (`ExternalSwitch.download`, and external Agents on at all). */
+export const connectorHandedOut = (s: ExternalSwitch): boolean => s.enabled && s.download;
 
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),

@@ -82,7 +82,7 @@ async function serve(hub: ExternalHub) {
   server.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(server);
   await server.register(rateLimit, { global: false, keyGenerator: clientIp, errorResponseBuilder: () => new AppError(429, "rate_limited") });
-  server.decorate("deps", { ...app.deps, config: { ...app.deps.config, externalSwitch: { enabled: true } } });
+  server.decorate("deps", { ...app.deps, config: { ...app.deps.config, externalSwitch: { enabled: true, download: false } } });
   server.decorate("auth", app.auth);
   server.decorate("agentPort", app.agentPort);
   server.decorate("realtime", app.realtime);
