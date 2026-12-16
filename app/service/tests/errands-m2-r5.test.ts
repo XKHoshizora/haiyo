@@ -757,8 +757,10 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     expect(r2.gateway.calls).toHaveLength(1);
     expect(await reportsOf(t0.errand.id)).toEqual([{ side: "target", kind: "final", text: "主人让我写的总结。", upto: String(endSeq) }]);
     expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["no_summary_b", "done_b"]);
-    // Button gone: a second press returns null.
-    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date(), built: LIFTED }))).toBeNull();
+    // Button gone: a second press at the card's version as it is now returns null (no refused final is left to press).
+    const now = (await readErrand(db, t0.errand.id))!.version;
+    expect(now).toBeGreaterThan(version);
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: now, now: () => new Date(), built: LIFTED }))).toBeNull();
   });
 
   test("refused by B's N (OthersLimit, A's share 0) records refusal with no_summary_b, nothing for A", async () => {
