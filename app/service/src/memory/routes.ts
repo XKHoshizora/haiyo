@@ -477,7 +477,9 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   );
 
   // The owner's two answers to what their Agent has noticed of how they like to be spoken to: it is so (from the next reply), or it is
-  // not — which is also how one in force is taken back. Nothing is asked and no model is called.
+  // not — which is also how one in force is taken back. Nothing is asked and no model is called. Only while the page can show it (the
+  // setting "on", the Agent's memory on): a page left open from before is refused as one that is gone is, and nothing is written or counted.
+  const mannersLive = (agent: { memory: boolean }): boolean => config.memory.learn.manner === "on" && agent.memory;
   api.post(
     "/api/agents/:id/manners/:mannerId/confirm",
     { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
@@ -485,7 +487,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      if (!(await db.tx((t) => startManner(t, agent.id, req.params.mannerId)))) throw notFound();
+      if (!mannersLive(agent) || !(await db.tx((t) => startManner(t, agent.id, req.params.mannerId)))) throw notFound();
       count(db, "manner_yes");
       return { ok: true as const };
     },
@@ -497,7 +499,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      const was = await db.tx((t) => forgetManner(t, agent.id, req.params.mannerId));
+      const was = mannersLive(agent) ? await db.tx((t) => forgetManner(t, agent.id, req.params.mannerId)) : null;
       if (was === null) throw notFound();
       count(db, was === "active" ? "manner_undone" : "manner_no");
       return { ok: true as const };

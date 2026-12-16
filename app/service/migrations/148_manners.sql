@@ -20,8 +20,8 @@ create index agent_manners_agent_idx on agent_manners (agent_id);
 create index agent_manners_against_idx on agent_manners (against_id) where against_id is not null;
 
 -- What each one rests on: the owner's own messages, as pointers — no text, and no day either (a message has its time). `score` is how sure
--- the decision model was that the line is such a complaint (null: it gave no answer). It is kept, and not a yes or no, so that a line
--- noticed before the threshold was measured counts once there is one.
+-- the decision model was that the line is such a complaint. A line is written only when it reached the threshold of the day; its score is
+-- kept so that a threshold raised later can tell what no longer reaches it.
 create table agent_manner_lines (
   manner_id uuid not null references agent_manners (id) on delete cascade,
   message_id bigint not null references messages (id) on delete cascade,

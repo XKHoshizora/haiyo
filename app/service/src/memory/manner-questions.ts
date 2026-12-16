@@ -14,6 +14,11 @@ import type { Question } from "../judge/client.ts";
 export const DIRECTIONS = ["shorter", "detailed", "plainer", "tone", "format", "order", "address", "language"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 export const isDirection = (v: unknown): v is Direction => (DIRECTIONS as readonly unknown[]).includes(v);
+/**
+ * The only two kinds that are each other's opposite across kinds. Of ONE kind, two wishes are always each other's opposite (memory/manners.ts
+ * `contrary`): 用中文 and 用英文, 正经 and 活泼 — the review has no word for two of one kind that go together, and at most one is in force.
+ */
+export const CONTRARY: Partial<Record<Direction, Direction>> = { shorter: "detailed", detailed: "shorter" };
 
 /** Every question has both wordings: which one the model reads better is measured, question by question, not assumed. */
 export type Wording = "en" | "zh";

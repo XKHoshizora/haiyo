@@ -5,6 +5,7 @@ import { cleanText } from "./clean.ts";
 import {
   complaintQuestions,
   complaintState,
+  CONTRARY,
   formQuestions,
   formState,
   least,
@@ -23,10 +24,12 @@ import { cutToWeight } from "./weight.ts";
  * (`{"op":"manner"}`, memory/ops.ts); the decision model says whether that line is such a complaint (manner-questions.ts); everything else
  * is counted here, from the messages' own times.
  *
- * The whole rule (`recordManners`): a wish complained about on two different days is one the Agent speaks by (`active_since`); until then
- * it is only noticed. One that is in force is taken back when the owner complains of the opposite twice since. One that turns round what
- * the owner wrote in the persona never starts by itself, nor does any while the owner has 先问我再记 on: it stays noticed, and the owner's
- * own 对，就这样 starts it. The persona is never written, read into a wish, or outranked by one (prompt.ts `notesPassage` says so).
+ * The whole rule (`recordManners`): only what the decision model passed is kept — the line as the owner's own complaint of that kind, the
+ * wish as only about wording (and not one that would make the Agent agree more, warn less or correct less); with a threshold not measured
+ * nothing is kept, only counted. A wish complained about on two different days is one the Agent speaks by (`active_since`); until then it
+ * is only noticed. Of one kind at most one is in force: another of that kind, or the opposite one, complained of twice since takes its
+ * place. One that turns the persona round never starts by itself, nor does any while the owner has 先问我再记 on: it stays noticed, and the
+ * owner's own 对，就这样 starts it. The persona is never written, read into a wish, or outranked by one (prompt.ts `notesPassage` says so).
  *
  * This file is the only code that names the two tables (migration 148; tests/manners-places.test.ts holds it to that), and `mannersSql` is
  * the only text of it that reaches a model: a column of the one statement that reads an Agent's own room for its owner's OWN conversation
@@ -37,8 +40,6 @@ import { cutToWeight } from "./weight.ts";
 const TWICE = 2;
 /** These three say all they mean in their kind: another complaint of the kind is the same wish, however the review words it. */
 const ONE_MEANING: ReadonlySet<Direction> = new Set<Direction>(["shorter", "detailed", "plainer"]);
-/** The only two kinds that are each other's opposite whatever their words; of the others the review says which one it is against. */
-const CONTRARY: Partial<Record<Direction, Direction>> = { shorter: "detailed", detailed: "shorter" };
 /**
  * The share of a day's judgements these questions may reach (the owner's, and memory's of the site's), as every question that may go
  * unasked: what a note's place in the vault or a request to forget needs is never used up by a nicety.
@@ -95,7 +96,10 @@ export interface Answered {
   reply: string;
 }
 
-/** A complaint the review named, once it was judged. `form`, `opposite`: null when not asked or not answered. */
+/**
+ * A complaint the review named, once it was judged. `form` (a new wish only: what is kept was found so when it was first noticed): whether
+ * it is only about wording; null, asked and not answered; absent, not asked. `opposite`: null when not asked or not answered.
+ */
 export interface Complaint {
   seq: number;
   /** The one it is about, when the Agent had noticed it already; else null, and the next three say it. */
@@ -104,26 +108,28 @@ export interface Complaint {
   text: string;
   againstId: string | null;
   score: number | null;
-  form: boolean | null;
+  form?: boolean | null;
   opposite: boolean | null;
 }
 
 /**
- * Whether it is anything to go by: in force, or noticed on a line that counts (with no threshold yet, on any). What was noticed before
- * there was a threshold and falls short of it is neither shown to its owner nor to a review; a line that does count brings it back.
+ * Whether it is anything to go by: in force, or noticed on a line that reaches the threshold of now. One kept under a threshold since raised
+ * (or since taken away) is shown neither to its owner nor to a review, and a complaint that reaches the new one begins again without it.
  */
-export const isNoticed = (m: Manner, at: number | null): boolean => m.activeSince !== null || at === null || m.lines.some((l) => reaches(l.score, at));
+export const isNoticed = (m: Manner, at: number | null): boolean => m.activeSince !== null || m.lines.some((l) => reaches(l.score, at));
 
 /** The one among `all` that a complaint of this kind and these words is about, when there is one. */
 const sameAs = (all: readonly Manner[], direction: Direction, text: string): Manner | undefined =>
   all.find((m) => m.direction === direction && (ONE_MEANING.has(direction) || sameKey(m.text) === sameKey(text)));
 
-const contrary = (a: Manner, b: Manner): boolean => a.againstId === b.id || b.againstId === a.id || CONTRARY[a.direction] === b.direction;
+/** Two wishes that cannot both be in force: of one kind, whatever their words; the opposite kind; or the one the review said it is against. */
+const contrary = (a: Manner, b: Manner): boolean => a.direction === b.direction || CONTRARY[a.direction] === b.direction || a.againstId === b.id || b.againstId === a.id;
 
 /**
  * Asks about each `manner` op of an answer, outside any transaction and after every check a note needs. One request says whether the line
- * is such a complaint; only when it is, and the wish is not in force yet, one asks whether it is only about wording and one whether it
- * turns the persona round — and with a threshold not set those two are not asked at all, for nothing could follow from an answer.
+ * is such a complaint; only when it is, and the wish is not in force yet: of a new wish, whether it is only about wording (once — a wish
+ * kept passed it), and of one that is (or was found so before), whether it turns the persona round. With a threshold not set a question is
+ * not asked at all, for nothing could follow from an answer.
  */
 export async function judgeComplaints(
   deps: SortDeps,
@@ -146,7 +152,8 @@ export async function judgeComplaints(
     const known = "ref" in op ? shown.refs.get(op.ref) : sameAs(all, op.direction, op.text);
     if (line === undefined || ("ref" in op && known === undefined)) continue;
     const { direction, text } = known ?? (op as { direction: Direction; text: string });
-    const score = await ask(complaintState(line.reply, line.text), complaintQuestions([direction]));
+    // (With no threshold to measure it by, nothing could follow from an answer: it is not asked.)
+    const score = at.complaint === null ? null : await ask(complaintState(line.reply, line.text), complaintQuestions([direction]));
     const complaint: Complaint = {
       seq: line.seq,
       mannerId: known?.id ?? null,
@@ -154,19 +161,20 @@ export async function judgeComplaints(
       text,
       againstId: "against" in op && op.against !== undefined ? (shown.refs.get(op.against)?.id ?? null) : null,
       score,
-      form: null,
       opposite: null,
     };
     if (reaches(score, at.complaint) && (known?.activeSince ?? null) === null) {
-      if (at.form !== null) {
+      if (known === undefined && at.form !== null) {
         const form = await ask(formState(text), formQuestions());
         complaint.form = form === null ? null : form >= at.form;
       }
-      // (A persona that says nothing cannot be turned round.)
-      if (persona.trim() === "") complaint.opposite = false;
-      else if (at.persona !== null && complaint.form === true) {
-        const opposite = await ask(personaState(persona, text), oppositeQuestions());
-        complaint.opposite = opposite === null ? null : opposite >= at.persona;
+      if (known !== undefined || complaint.form === true) {
+        // (A persona that says nothing cannot be turned round.)
+        if (persona.trim() === "") complaint.opposite = false;
+        else if (at.persona !== null) {
+          const opposite = await ask(personaState(persona, text), oppositeQuestions());
+          complaint.opposite = opposite === null ? null : opposite >= at.persona;
+        }
       }
     }
     out.push(complaint);
@@ -197,19 +205,23 @@ export async function recordManners(
   await lockManners(t, agent.id);
   for (const c of complaints) {
     const before = await readManners(t, agent.id);
-    const known = c.mannerId === null ? sameAs(before, c.direction, c.text) : before.find((m) => m.id === c.mannerId);
+    let known = c.mannerId === null ? sameAs(before, c.direction, c.text) : before.find((m) => m.id === c.mannerId);
     // The owner said 不是, or took it back, while the review was out.
     if (c.mannerId !== null && known === undefined) continue;
     tally.line++;
-    if (c.score === null) tally.unjudged++;
-    const stands = reaches(c.score, how.at);
-    if (stands) tally.stood++;
-    // Once there is a threshold only what reaches it is kept. Until then the line is kept with its score, and counts when there is one.
-    else if (how.at !== null) continue;
-    if (c.form === false && (known?.activeSince ?? null) === null) {
-      // Not a way of speaking at all: nothing of it is kept to be shown or counted.
-      if (known) await drop(t, known.id);
-      tally.not_form++;
+    if (c.score === null && how.at !== null) tally.unjudged++;
+    // Only what reaches the threshold is kept; what falls short — and anything while there is none — is counted, and gone.
+    if (!reaches(c.score, how.at)) continue;
+    tally.stood++;
+    // One kept under a threshold since raised lends this complaint nothing, not even its words: it begins again.
+    if (known !== undefined && !isNoticed(known, how.at)) {
+      await drop(t, known.id);
+      known = undefined;
+    }
+    // A new wish is kept only once it was found to be about wording alone: not a way of speaking, or no answer, and nothing of it is kept.
+    if (known === undefined && c.form !== true) {
+      if (c.form === false) tally.not_form++;
+      else if (c.form === null) tally.unjudged++;
       continue;
     }
     const id =
@@ -229,7 +241,7 @@ export async function recordManners(
        on conflict do nothing`,
       [id, c.score, agent.conversationId, c.seq, agent.ownerId],
     );
-    if (!stands || (written.rowCount ?? 0) === 0) continue;
+    if ((written.rowCount ?? 0) === 0) continue;
 
     const all = await readManners(t, agent.id);
     const mine = all.find((m) => m.id === id)!;
@@ -242,10 +254,10 @@ export async function recordManners(
       tally.again++;
       continue;
     }
-    // Never two opposites in force at once: while the older one stands, this one waits for its second complaint.
+    // Never two opposites in force at once: while the older one stands, this one waits for its second complaint since.
     if (over.length < opposed.length || new Set(standing.map((l) => siteDay(l.at, how.zone))).size < TWICE) continue;
     if (c.opposite === true) tally.against_persona++;
-    if (!how.alone || c.form !== true || c.opposite !== false) continue;
+    if (!how.alone || c.opposite !== false) continue;
     await t.query("update agent_manners set active_since = now() where id = $1", [id]);
     tally.learned++;
   }
@@ -279,7 +291,11 @@ export async function mannersShown(q: Queryable, agentId: string, at: number | n
   };
 }
 
-/** The owner's 对，就这样: it is so from now on, and what is its opposite is so no longer. Whether there was such a one still waiting. */
+/**
+ * The owner's 对，就这样: it is so from now on, and what is its opposite (another of its kind included) is so no longer. Whether there was
+ * such a one. Every one there is passed the form questions before it was kept (`recordManners`): the owner's word settles the persona and
+ * 先问我再记, never what the decision model did not find.
+ */
 export async function startManner(t: Tx, agentId: string, id: string): Promise<boolean> {
   await lockManners(t, agentId);
   const all = await readManners(t, agentId);
@@ -297,5 +313,3 @@ export async function forgetManner(t: Tx, agentId: string, id: string): Promise<
   return rows[0] === undefined ? null : rows[0].active ? "active" : "watching";
 }
 
-/** Memory switched off: what was only being noticed goes; what is in force stays unused, as the notes do. */
-export const dropNoticed = (t: Tx, agentId: string) => t.query("delete from agent_manners where agent_id = $1 and active_since is null", [agentId]);

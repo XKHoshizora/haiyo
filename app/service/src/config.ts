@@ -1174,7 +1174,7 @@ export interface MemoryConfig {
     manner: "off" | "observe" | "on";
     /**
      * How sure the decision model must be (memory/manner-questions.ts; scripts/calibrate-manners.mjs measures it). Null — as each is until
-     * it was measured — concludes nothing: what was noticed stays noticed. `complaint`: a line is the owner's own complaint of that kind,
+     * it was measured — concludes nothing, so nothing is kept: only what reaches them is. `complaint`: a line is the owner's own complaint of that kind,
      * at this or more. `form`: the wish is only about wording, at this or more. `persona`: it turns round what the persona sets, at this
      * or more (such a one never starts by itself).
      */

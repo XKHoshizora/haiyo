@@ -47,14 +47,18 @@ export const MAX_OPS = 8;
 /** The most `seen` entries of one answer that are looked at. */
 export const MAX_SEEN = 20;
 
-/** The entries of an answer's list that are looked at: the first `MAX_OPS` that are not a `seen`, and the first `MAX_SEEN` that are, in order. */
-export function lookedAt(list: ReadonlyArray<unknown>): unknown[] {
+/**
+ * The entries of an answer's list that are looked at: the first `MAX_OPS` that are not a `seen`, and the first `MAX_SEEN` that are, in order.
+ * `manners`: whether the review was offered `manner` (memory/manners.ts); when it was not, one is an unknown entry, as before it existed.
+ */
+export function lookedAt(list: ReadonlyArray<unknown>, manners = false): unknown[] {
   let ops = 0;
   let seen = 0;
   const kept: unknown[] = [];
   for (const raw of list) {
-    // (A `used` and a `manner` are no operation on a note either: they are capped with the `seen` ones.)
-    const isSeen = typeof raw === "object" && raw !== null && ["seen", "used", "manner"].includes((raw as { op?: string }).op!);
+    // (A `used`, and a `manner` offered, are no operation on a note either: they are capped with the `seen` ones.)
+    const op = typeof raw === "object" && raw !== null ? (raw as { op?: unknown }).op : undefined;
+    const isSeen = op === "seen" || op === "used" || (manners && op === "manner");
     if (isSeen ? seen >= MAX_SEEN : ops >= MAX_OPS) continue;
     if (isSeen) seen++;
     else ops++;
@@ -137,13 +141,13 @@ function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<strin
  * (`modelNote` refuses it), for its shape (a key too many or too few), or because it falls past the cap (`lookedAt`): since the in-place ops of
  * an answer stand or fall together (the room check of one counts on the space another frees) the caller drops the others too. Pure and total.
  */
-export function refusedInPlace(answer: string, refs: ReadonlySet<string>): boolean {
+export function refusedInPlace(answer: string, refs: ReadonlySet<string>, manners = false): boolean {
   try {
     const parsed = parseAnswer(answer);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
     const list = (parsed as { ops?: unknown }).ops;
     if (!Array.isArray(list)) return false;
-    const looked = new Set(lookedAt(list));
+    const looked = new Set(lookedAt(list, manners));
     return list.some((raw) => {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
       const o = raw as Record<string, unknown>;
@@ -182,7 +186,7 @@ export function parseOps(
     const usedRefs = new Set<string>();
     const complaints = new Set<string>();
     const ops: Op[] = [];
-    for (const raw of lookedAt(list)) {
+    for (const raw of lookedAt(list, manners.lines.size > 0)) {
       const op = one(raw, refs, replies, manners);
       if (op === null) continue;
       // A note is used once: the first claim of an answer stands.

@@ -15,7 +15,7 @@ import type { ModelGateway } from "../models/gateway.ts";
 import { applyDream, applyOps, discardPendingOf, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
 import { memoryCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
-import { dropNoticed, judgeComplaints, recordManners, type Tally } from "./manners.ts";
+import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
 import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
 import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
@@ -164,8 +164,6 @@ export async function memorySwitched(
   if (!on) await discardPendingOf(t, agent.ownerId, agent.id);
   // Its week's notes of what it learned go with the switch, their items with them (digest.ts): nothing of them is said or shown again.
   if (!on) await t.query("delete from lesson_digests where agent_id = $1", [agent.id]);
-  // So does what it had only noticed of how its owner likes to be spoken to; what is in force stays unused, as the notes do (manners.ts).
-  if (!on) await dropNoticed(t, agent.id);
   await t.query(
     `insert into memory_review_state (agent_id, conversation_id, reviewed_seq)
        select $1, c.id, c.seq from conversations c
@@ -399,7 +397,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
   // applied (apply.ts `plan`).
   const waits =
-    refusedInPlace(answer, new Set(input.refs.keys())) ||
+    refusedInPlace(answer, new Set(input.refs.keys()), input.manners.lines.size > 0) ||
     answered.some((op) => {
       const note = inPlace(op) ? input.refs.get(op.ref) : undefined;
       return note !== undefined && pending.touched.has(noteKey(note.kind, note.id));
@@ -432,7 +430,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     const n = o.op === "seen" ? input.refs.get(o.ref) : undefined;
     return n ? [{ kind: n.kind, id: n.id }] : [];
   });
-  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops))];
+  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops, input.manners.lines.size > 0))];
   // A `seen` only says the owner mentioned a note again (above): there is nothing in it to apply, record or tell.
   const changes = ops.filter((o) => o.op !== "seen");
   // Judged outside any transaction: for the replaces and removes, whether the owner asked to forget (one request for the answer, when it
@@ -772,13 +770,13 @@ async function sortOps(
  * (it is not new), and what the owner said again is what makes the note stronger. Only notes of the rooms this review may
  * change, whether or not it was shown them (in a group the vault is not shown, but is repeated all the same).
  */
-async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[]): Promise<Array<{ kind: NoteKind; id: string }>> {
+async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[], manners: boolean): Promise<Array<{ kind: NoteKind; id: string }>> {
   const parsed = parseAnswer(answer);
   const list = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as { ops?: unknown }).ops : undefined;
   if (!Array.isArray(list)) return [];
   const keptKeys = new Set(kept.flatMap((o) => (o.op === "add" ? [sameKey(o.text)] : [])));
   const said = new Set<string>();
-  for (const raw of lookedAt(list)) {
+  for (const raw of lookedAt(list, manners)) {
     if (typeof raw !== "object" || raw === null) continue;
     const { op, kind, text } = raw as { op?: unknown; kind?: unknown; text?: unknown };
     if (op !== "add" || (kind !== "owner" && kind !== "self") || !kinds.has(kind) || typeof text !== "string") continue;

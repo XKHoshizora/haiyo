@@ -79,7 +79,7 @@ async function fresh<T extends Record<string, unknown>>(sql: string, params: unk
  * An owner, their external Agent on a paired computer, and a queued run answering the owner's message in its own conversation — with a
  * text file when `file` is given (the plan shows a text file's content: its ref is served).
  */
-async function ownRun(o: { file?: { name: string; text: string } } = {}): Promise<{ run: RunTicket; connection: string; seq: number; attachmentId: string | null; owner: Actor }> {
+async function ownRun(o: { file?: { name: string; text: string }; test?: boolean } = {}): Promise<{ run: RunTicket; connection: string; seq: number; attachmentId: string | null; owner: Actor }> {
   const owner = await person();
   const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
   // The owner's message is sent while the Agent is still an in-site one (the route queues its run: agentWorker off, nothing claims it);
@@ -111,11 +111,17 @@ async function ownRun(o: { file?: { name: string; text: string } } = {}): Promis
   ]);
   const { rows } = await db.query<{ id: string }>(
     `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
-     values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
-    [made.conversationId, made.id, owner.id, seq],
+     values ('reply', $1, $2, $3, 'queued', 'own', $3, $5::bigint[], $4, 'human') returning id`,
+    // (A connection check answers no call: pairing.ts queues it with none.)
+    [made.conversationId, made.id, owner.id, seq, o.test ? [] : [seq]],
   );
   const id = rows[0]!.id;
-  const asks: Ask[] = [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }];
+  // (`test`: the owner's connection check instead, as pairing.ts queues it — one `owner_test` row at seq 0, answering no message.)
+  const asks: Ask[] = [
+    o.test
+      ? { seq: 0, rev: null, kind: "owner_test", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }
+      : { seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null },
+  ];
   await db.tx((t) => writeAsks(t, id, asks, "new"));
   return { run: { id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId }, connection: c.rows[0]!.id, seq, attachmentId, owner };
 }
@@ -126,6 +132,32 @@ const rowOf = async (id: string): Promise<Row> =>
   (await fresh<Row>("select status, error, offer_id::text as offer_id, offers, fetched, may_ask from agent_runs where id = $1", [id]))[0]!;
 const mayAskOf = (r: Row): boolean => r.may_ask === true;
 const tokensOf = async (id: string): Promise<number> => (await fresh("select 1 from external_tokens where run_id = $1", [id])).length;
+
+describe("how its owner likes to be spoken to (memory/manners.ts)", () => {
+  it("goes in the envelope of a reply to its owner's own words, and never in the envelope of the connection check", async () => {
+    const learn = app.deps.config.memory.learn;
+    const was = learn.manner;
+    learn.manner = "on";
+    try {
+      for (const test of [false, true]) {
+        const hub = hubWith();
+        const { run, connection } = await ownRun({ test });
+        // An Agent with a persona and its memory on, speaking shorter since yesterday.
+        await db.query("update agents set persona = 'A careful helper.', memory = true where principal_id = $1", [run.agentId]);
+        await db.query("insert into agent_manners (agent_id, direction, text, active_since) values ($1, 'shorter', 'WISH-SHORT 回答短一点', now())", [run.agentId]);
+        const s = await socketOf(connection);
+        hub.attach(s);
+        await hub.ready(s);
+        expect(offerIn(s), JSON.stringify({ test, run: await rowOf(run.id) })).toBeDefined();
+        const system = offerIn(s)!.envelope.system as string;
+        expect([test, system.includes("WISH-SHORT")]).toEqual([test, !test]);
+        hub.stop();
+      }
+    } finally {
+      learn.manner = was;
+    }
+  });
+});
 
 describe("the offer's envelope and tools (the real adapters)", () => {
   it("run.offer carries the envelope of the admitted plan (fresh history, the asked message, the run tools' passage in place of the site's no-tools sentence) and its MCP access — no session", async () => {
