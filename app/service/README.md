@@ -1219,14 +1219,17 @@ headers (cookies) are never logged.
 
 ## Tests
 
-`vitest` global setup runs the migrations once on `TEST_DATABASE_URL`. `useApp()` in
+`vitest` global setup runs the migrations once on `TEST_DATABASE_URL`, then gives each vitest worker a database of its own
+(`<that database>_w<n>`, a copy of it made by Postgres, or the one an earlier run left, migrated); every test database is set not
+to wait for the disk at a commit (`synchronous_commit = off`). `useApp()` in
 `tests/helpers/harness.ts` builds the app once per file (without an answer floor unless the file asks for one,
 `tests/answer-floor.test.ts`) and empties every table except `pgmigrations` before each test — by DELETE, children before the
 tables they reference, and its sequences restarted, in one statement (migration 084 refuses any TRUNCATE that reaches
 `errand_obligations`, and any DELETE of a report obligation but its errand's cascade; the clean-up deletes no obligation itself and
 sets no trigger aside: the obligations go with the errands it deletes). Its `env` is also put
-in `process.env` while the file runs (a site model's key is read from there when called). Test files run
-serially because they share one database. Tests never call a real model: rule tests inject `scriptedGateway()`, and
+in `process.env` while the file runs (a site model's key is read from there when called). Test files run side by side, one per worker
+(`maxWorkers` in `vitest.config.ts`, `--maxWorkers` to change it), and one after another within a worker; shards (`--shard=i/n`)
+split the files by their measured time (`tests/durations.json`, refreshed with `scripts/dev/test-durations.mjs`). Tests never call a real model: rule tests inject `scriptedGateway()`, and
 the gateway's own tests talk to `protocolStub()`, a local server speaking the four protocols' wire formats
 (`tests/helpers/models.ts`). `useApp({ agentWorker: false })` drives the reply worker by hand (`app.agentWorker.runOnce()`);
 files that insert queued runs themselves use it too, so no background worker picks them up. `useApp()` starts no
