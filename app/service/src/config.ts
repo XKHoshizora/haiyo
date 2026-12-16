@@ -1628,6 +1628,8 @@ const envSchema = z.object({
    * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means off.
    */
   CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
+  CHAT_CHOICES_HOLLOW: optionalString.transform(v => v ?? "observe").pipe(z.enum(["off", "observe", "on"])),
+  CHAT_CHOICES_HOLLOW_AT: optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.8)),
   SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
@@ -1928,6 +1930,8 @@ export interface Config {
   attachmentsPerMessage: 1 | 10;
   /** In-chat choices, group polls and the tap route. */
   chatChoices: "off" | "on";
+  chatChoicesHollow: "off" | "observe" | "on";
+  chatChoicesHollowAt: number;
   /** `SITE_MODEL_OFFICE`: whether site and personal models may make Excel, Word and PDF files. */
   siteModelOffice: "off" | "on";
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
@@ -2221,6 +2225,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
     attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
     chatChoices: e.CHAT_CHOICES,
+    chatChoicesHollow: e.CHAT_CHOICES_HOLLOW,
+    chatChoicesHollowAt: e.CHAT_CHOICES_HOLLOW_AT,
     siteModelOffice: e.SITE_MODEL_OFFICE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,

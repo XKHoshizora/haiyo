@@ -581,6 +581,19 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
   });
 
   describe("toolChoice", () => {
+    it("can require a tool for a card repair", async () => {
+      stub.answer(answering("tool"));
+      const events = await collect(gateway.stream(call(protocol, { tools: TOOLS, toolChoice: "required" })));
+      expect(finishOf(events).toolCalls.length).toBe(1);
+      const body = stub.requests[0]!.body;
+      expect(toolFields(protocol, body)).toMatchObject(protocol === "anthropic" ? { tool_choice: { type: "any" } }
+        : protocol === "gemini" ? { toolConfig: { functionCallingConfig: { mode: "ANY" } } } : { tool_choice: "required" });
+    });
+
+    it("keeps reported usage when the SDK rejects text instead of the required call", async () => {
+      await expect(collect(gateway.stream(call(protocol, { tools: TOOLS, toolChoice: "required" })))).rejects.toMatchObject({ usage: CANNED_USAGE });
+    });
+
     /** How each protocol's request says the model may call no tool. */
     const NONE: Record<Protocol, Record<string, unknown>> = {
       openai_chat: { tool_choice: "none" },

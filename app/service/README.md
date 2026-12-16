@@ -5302,7 +5302,25 @@ owner also removes their Agent.
 #### `POST /api/conversations/:id/messages/:seq/card`
 
 `CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 4.
-The default is `off` (404). For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
+By default `CHAT_CHOICES` is `off` (404).
+
+With choices enabled, `CHAT_CHOICES_HOLLOW` checks whether a reply promises something to tap here.
+The default `observe` adds a question to the ordinary post-settlement decision. `off` omits it.
+Only replies offered `offer_choices` in an own chat or `start_poll` in a group qualify.
+`CHAT_CHOICES_HOLLOW_AT` is the inclusive probability threshold (0–1, provisional default 0.8).
+The `chat_choices_hollow` event records just the probability (−1 if missing), threshold and numeric yes and enabled flags.
+
+With `on`, the shared decision runs before posting. A positive answer gives the model one optional
+round with just that card tool. The call requires a tool when the model cannot be thinking.
+Only the card can change. The original words and live draft stay intact, including if the card is
+refused, time runs out or the call fails. Both rounds settle together. A repair uses up the reply's
+one extra opportunity even if the judge also found an unkept action.
+
+Check the invented samples offline with `node scripts/calibrate-hollow.mjs --check`. With `JUDGE_URL`,
+`JUDGE_KEY` and optionally `JUDGE_MODEL`, use `node --import tsx scripts/calibrate-hollow.mjs --measure`
+on the tuning half. Add `--heldout` for the independent half.
+
+For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
 A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
@@ -7945,10 +7963,11 @@ check refuses the card, discard the draft and ask the model once more with the r
 The tools passage counts towards the system budget, including the sentence that
 saying one will draw, search or send a file does none of those things.
 
-Only after a whole answer has been posted and settled as `done` can the site ask about a promise of immediate
-action (`REPLY`, design 2026-12-15). Neither the post nor the worker slot waits. The question takes the words
-actually posted, the last incoming message, the abilities offered and which were used earlier in the reply. It
-needs a final round still offered tools that called none, in a reply to a person or a room of Agents. No check
+The site normally asks about a promise of immediate action (`REPLY`, design 2026-12-15) after a whole answer
+has been posted and settled as `done`. Only an enabled card repair can bring this decision forward.
+An action follow-up still requires settlement and the same published words. The question takes the visible
+answer, the last incoming message and the abilities offered. It needs a reply that used no tools and a final
+round still offered tools, in a reply to a person or a room of Agents. No check
 for a forced ending, a stop, a copied-label repair, a greeting, confirmation, summary, errand or follow-up.
 The keeper decides on the line first. The optional question checks affordability without taking a hold. It is
 counted in the site's day and on a counter of its own (`judge_usage.optional_calls`), on nobody else's share, and is

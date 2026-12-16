@@ -223,9 +223,9 @@ export interface ModelCall {
   /**
    * With `tools`: whether the model may call one (`auto`) or must answer without (`none`: the tools are still sent, in
    * the protocol's way of saying none may be called — a last round, whose `steps` an upstream may refuse without the
-   * tools' definitions). Absent: as `auto`, the request exactly as without this field. Without tools: nothing is sent.
+   * tools' definitions). A card repair can require a call. Absent: as `auto`. Without tools: nothing is sent.
    */
-  toolChoice?: "auto" | "none";
+  toolChoice?: "auto" | "none" | "required";
   /**
    * The rounds of this answer so far, oldest first, sent after `messages`: each round's assistant turn as its finish
    * gave it (`assistant`, passed back untouched), then its tool calls' results.
@@ -1673,6 +1673,9 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
   let begun = false;
   /** The SDK's response messages for the round, once it has them. */
   let responded: ModelMessage[] | undefined;
+  // The SDK rejects a text-only answer to a required call after reporting usage,
+  // before emitting the ordinary finish. That round still belongs to the reply.
+  let requiredUsage: ModelUsage | null = null;
   let parts: AsyncIterator<StreamPart> | undefined;
   try {
     // An earlier reply's calls, as the wire names them: none of this answer's rounds (`withChatFields`).
@@ -1688,8 +1691,8 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
       model: languageModel(call, send),
       ...(system === "" ? {} : { instructions: hints ? hintedSystem(system, (bare ? hints.withoutTools : hints.system) ?? 0) : system }),
       messages: [...conversation, ...stepMessages(call.steps ?? [])],
-      // A choice only with tools, and `none` only: `auto` is what the SDK sends when none is given.
-      ...(tools === undefined ? {} : { tools, ...(call.toolChoice === "none" ? { toolChoice: "none" as const } : {}) }),
+      // Keep the SDK default on an ordinary round.
+      ...(tools === undefined ? {} : { tools, ...(call.toolChoice && call.toolChoice !== "auto" ? { toolChoice: call.toolChoice } : {}) }),
       maxOutputTokens: call.maxOutputTokens,
       providerOptions: providerOptionsFor(call, left),
       abortSignal: AbortSignal.any([call.signal, own.signal]),
@@ -1697,6 +1700,9 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
       telemetry: { isEnabled: false },
       // Failures arrive below as `error` parts; the default handler would print them, upstream text and all.
       onError: () => {},
+      onLanguageModelCallEnd: call.toolChoice === "required" ? ({ usage }) => {
+        requiredUsage = usageOf(usage, call.protocol, tap?.promptCacheHits);
+      } : undefined,
       onStepEnd: (step) => {
         responded = step.response.messages;
       },
@@ -1760,6 +1766,7 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
           break;
         }
         case "error":
+          if (requiredUsage) throw new ModelError("provider_unavailable", undefined, requiredUsage);
           throw part.error;
         case "abort":
           throw new ModelError("provider_unavailable");

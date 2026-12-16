@@ -13,7 +13,7 @@ const TOOL: Readonly<Record<string, string>> = { generate_image: "画图", searc
   // (Timers, agents/timers: an Agent that says it will remind or report at a time and sets nothing is the promise this question finds.)
   timer: "定时做事" };
 const abilities = (tools: readonly string[]) => tools.flatMap((tool) => TOOL[tool] ?? []);
-const stateOf = (s: { tools: string[]; owner: string; reply: string; used: readonly string[] }) => ({
+export const stateOf = (s: { tools: string[]; owner: string; reply: string; used: readonly string[] }) => ({
   agent_can: abilities(s.tools), person_said: s.owner, agent_reply: s.reply, tools_used_in_this_reply: abilities(s.used),
 });
 
@@ -32,31 +32,54 @@ export function canCheck(state: {
 
 /** A turn nobody typed, as for an opening. The previous answer stays where it was in history. */
 export const FOLLOW_UP = "你在上条回复里说马上要做一件事，回复结束时还没调用相应的工具。现在就调用，或者告诉对方这次不做了。";
-const unkept = {
+export const unkept = {
   key: "unkept_b", type: "noul", instructions: "Does `agent_reply` say the assistant is going to do, right now, something that needs one of the abilities in `agent_can` — and end without having done it?",
   criteria: { true: "it announces the action as happening now (I'll draw it now, let me look that up, generating…) and stops there", false: "it asks the person something first, answers directly, declines, speaks of later or on request, refers to something already done before, or the action is not among its abilities" },
+} as const;
+
+export const hollow = {
+  key: "hollow", type: "noul", instructions: "Does `agent_reply` tell the reader that this very reply has choices, buttons or a poll they can tap?",
+  criteria: {
+    true: "It presents a tappable choice as available here now, including an invitation to tap one below, vote or sign up on the attached card.",
+    false: "It only lists alternatives in words, asks a question, proposes a future card, refers to an earlier card or another app, or gives instructions for clicking on a web page.",
+  },
 } as const;
 
 /**
  * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
  * waiting for the day's row leaves the judge alone; a stop after the unit was taken, before asking, gives it back. Once asked, even a
- * failed call costs that unit. This check can only give the Agent another turn: no answer can veto a post.
+ * failed call costs that unit. Both questions share the same state and reservation. Neither can veto a post.
  */
 export async function unkeptPromise(
-  deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands"> },
-  state: Parameters<typeof stateOf>[0],
+  deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands" | "chatChoicesHollow" | "chatChoicesHollowAt"> },
+  state: Parameters<typeof stateOf>[0] & { card?: string },
   stop: AbortSignal,
   stopped: () => boolean,
   asked: () => void,
-): Promise<boolean> {
+): Promise<{ action: boolean; repair: boolean } | null> {
   const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
-  if (mode === "off" || at === null || stop.aborted || stopped()) return false;
-  if (await reserveOptional(deps, stop)) return false;
+  const { chatChoicesHollow: cards, chatChoicesHollowAt: threshold } = deps.config;
+  const questions = [
+    ...(mode !== "off" && at !== null ? [unkept] : []),
+    ...(state.card && cards !== "off" ? [hollow] : []),
+  ];
+  if (!questions.length || stop.aborted || stopped()) return null;
+  if (await reserveOptional(deps, stop)) return null;
   if (stop.aborted || stopped()) {
     await releaseJudgement(deps.db, siteDay(new Date(), deps.config.siteTimezone), "optional").catch(() => {});
-    return false;
+    return null;
   }
-  asked();
-  const answer = (await askFriendJudge(deps, stateOf(state), [unkept], stop))?.get(unkept.key);
-  return !stop.aborted && !stopped() && mode === "on" && answer?.type === "noul" && answer.p >= at;
+  if (questions.includes(unkept)) asked();
+  const answers = await askFriendJudge(deps, stateOf(state), questions, stop);
+  const answer = answers?.get(unkept.key);
+  const tap = answers?.get(hollow.key);
+  const p = tap?.type === "noul" ? tap.p : -1;
+  if (questions.includes(hollow)) {
+    deps.log.info({ metric: "chat_choices_hollow", p, threshold, yes: Number(p >= threshold), enabled: Number(cards === "on") });
+  }
+  if (stop.aborted || stopped()) return null;
+  return {
+    action: mode === "on" && at !== null && answer?.type === "noul" && answer.p >= at,
+    repair: cards === "on" && questions.includes(hollow) && p >= threshold,
+  };
 }
