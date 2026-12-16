@@ -1,6 +1,7 @@
 # External Agents: the last slices before everybody can have them
 
-Status: design and first slice, 2026-12-16 (lane/c-hext). Not reviewed. Parents: `2026-12-01-external-agents-design.md` §4.7 (the
+Status: design and first slice, 2026-12-16 (lane/c-hext); reviewed (`.work/reviews/hext.out.md`) and reworked the same day (lane/c-hext2):
+the site hands the file out only behind a switch of its own, the post-quantum identity first (below). Parents: `2026-12-01-external-agents-design.md` §4.7 (the
 connector's packaging), `2026-12-08-external-agents-wiring.md`, `2026-12-10-connector-several-products.md`.
 
 ## The one thing that stops a stranger
@@ -35,11 +36,17 @@ old file says so itself and where to get the new one. Nothing is installed; dele
   (`mcp-shim`). Both now name one path — the program's own — and the second says `--mcp-shim`. In the source checkout that is
   `bin/haiyo-connect.mjs`; in the one file it is that file. One way of running, not two.
 - The file says in one sentence that Node is too old, before anything else of it runs.
+- **Handed out only when the deployment says so.** The file is in every web build, but the site serves it — and the card offers it — only
+  while `EXTERNAL` has `enabled` AND `download` on (`download` off by default). The owner asked for the post-quantum identity before the
+  connector is published (slice 4); a stranger who paired with today's key would have to pair again after it. Until then the card says
+  plainly that the program is not public yet and gives testers the line that runs it from Haiyo's own code, as before this note.
 
 ## What this does not do
 
-- **No Node, no connector.** Claude Code's own installer does not bring Node. Until there is a packaged program, the card names nodejs.org.
-  This is the next thing to take away (a single executable per system, signed) and needs a real Mac and certificates.
+- **No Node, no connector.** Claude Code's own installer does not bring Node. The card says what the line needs and links Node's official
+  download (one press). Decided 2026-12-16 against building Node's single executable application in the image now: it would need each
+  system's own Node binary fetched into the build, a signature per system (an unsigned program is blocked on a Mac and warned about on
+  Windows), and a real Mac — not small. It stays the next thing to take away, with the npm package.
 - **It does not start with the computer.** Its own slice (2 below).
 - No npm package, no self-update: the file is replaced by downloading it again. When the owner picks a name, the line becomes `npx …` and
   the download stays for who prefers it.
@@ -59,7 +66,18 @@ the same origin. It is served over TLS, is readable text, and is never fetched o
    `--no-autostart` removes it. It changes the person's computer, so it is asked, once, and only there.
 3. **Pictures.** `read_attachment` already serves an image to a product that may see one; `MEDIA` in `profile.ts` says nobody may, because
    nobody was measured. One picture through Claude Code and one through Codex on a real machine, then two words change.
-4. **The post-quantum identity** (`2026-12-09-connector-pq-identity.md`), before the site hands the file to strangers: a pairing made
+4. **The post-quantum identity** (`2026-12-09-connector-pq-identity.md`), before `EXTERNAL.download` is turned on: a pairing made
    before it has to be made again after it. It waits for two measurements: the first Node 24.x with ML-DSA-65, and whether DeepSeek
    Harness's own runtime has it at all. If the second is no, that design needs one more page: the plugin carries its own implementation, or
    its connections are marked as the older suite and stay allowed.
+
+## Words of others only after a proof (review BLOCK 1, 2026-12-16)
+
+Claude Code reads its whole stdin before it shows its `init` (EXT-INITWAIT), so the check of its tools could only ever come after it had the
+message. Now the first launch of an executable with its arguments in a window is a probe — the same program, launch block, environment and
+run folder, given only our own neutral system text and line — killed at its init. Only a combination it proved is ever given a run's words
+(then at once, its init still checked; one that fails later forgets its proof). The cost, honestly: one more start of Claude Code up to its
+init the first time a window launches each combination (in practice once on the login, once on the key, and again after the product
+updates itself or the site's tools change) — never per reply; and when Claude Code sends its first request before the kill lands, one tiny
+request of ours on the owner's plan or key. Codex was already proven before its message: `debug prompt-input` prints the launch's tools with
+no model call, every launch.
