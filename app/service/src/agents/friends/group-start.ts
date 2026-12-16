@@ -86,14 +86,18 @@ export interface GroupStartLease {
 
 /**
  * Leases ONE group that is due, the longest quiet first, or none: open, no fuse, no line being judged, nobody on the waiting list, no
- * reply under way, two Agents or more. One statement (`for update skip locked`): two workers never lease one group.
+ * reply under way, two Agents or more. One statement (`for update skip locked`): two workers never lease one group. The lease outlasts the
+ * question's own deadline, so no second worker pays for the same look. How long it has been quiet counts from its last text, or from
+ * when the group was made: never from a look, which moves.
  */
 export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease | null> {
   const F = deps.config.friends;
+  const J = deps.config.judge;
+  const leaseMs = Math.max(F.startLeaseMs, J ? 2 * J.timeoutMs * Math.max(1, J.channels.length) : 0);
   if (!groupsOn(deps.config) || F.groupStart === "off") return null;
   const { rows } = await deps.db.query<{ conversation_id: string; token: string; revision: number; last_seq: number; last_sender: string | null; quiet_hours: number }>(
     `with due as (
-       select g.conversation_id from agent_groups g join conversations c on c.id = g.conversation_id
+       select g.conversation_id, c.created_at from agent_groups g join conversations c on c.id = g.conversation_id
         where g.start_due_at <= now() - make_interval(hours => $1)
           and g.start_due_at + make_interval(hours => least($1 * power(2, least(g.start_backoff, 20))::int, $2)) <= now()
           and (g.start_lease_until is null or g.start_lease_until < now())
@@ -111,8 +115,8 @@ export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease 
         set start_lease_until = now() + make_interval(secs => $3::double precision / 1000), start_lease_token = gen_random_uuid()
        from due left join last on true where g.conversation_id = due.conversation_id
      returning g.conversation_id, g.start_lease_token as token, g.revision, coalesce(last.seq, 0)::float8 as last_seq, last.sender_id as last_sender,
-               (extract(epoch from (now() - coalesce(last.created_at, g.start_due_at))) / 3600)::float8 as quiet_hours`,
-    [F.startQuietHours, F.startMaxHours, F.startLeaseMs],
+               (extract(epoch from (now() - coalesce(last.created_at, due.created_at))) / 3600)::float8 as quiet_hours`,
+    [F.startQuietHours, F.startMaxHours, leaseMs],
   );
   const r = rows[0];
   return r ? { conversationId: r.conversation_id, token: r.token, revision: r.revision, lastSeq: r.last_seq, lastSender: r.last_sender, quietHours: r.quiet_hours } : null;

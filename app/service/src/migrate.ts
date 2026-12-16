@@ -155,7 +155,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "149_group_last_slices":
-    "149's Down forgets which watching owners were taken out of a group by its creator (they can join again by themselves) and since when each group of Agents has been quiet. Nobody's seat, message or charge changes. Stop the service first. It must be undone before the migration under it.",
+    "149's Down forgets which watching owners were taken out of a group by its creator (they can join again by themselves) and since when each group of Agents has been quiet; an Agent's waiting turn to bring something up there is dropped. Nobody's seat, message or charge changes. Stop the service first. It must be undone before the migration under it.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":
