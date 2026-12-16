@@ -204,8 +204,7 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     await w.hub.result(s, { offerId }, "对方想约周末吃饭，你哪天方便？", false, { seen: "key", costUsd: 0.001 });
     expect(s.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
     expect(await runOf(run)).toMatchObject({ status: "done" });
-    // (Written as B will read it: errands/text.ts `withoutLinksAndCalls` — review BLOCK 2.)
-    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: withoutLinksAndCalls("对方想约周末吃饭，你哪天方便？") }]);
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: "对方想约周末吃饭，你哪天方便？" }]);
   });
 
   /** A site judge that finds nothing revealed — so only what the guard itself reads decides. */
@@ -237,7 +236,8 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     const shown = withoutLinksAndCalls(said);
     expect(shown).not.toContain("@");
     expect(shown).not.toContain("example.com");
-    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: shown }]);
+    // (Stored as written; the outbox gives B exactly what the guard and the judge were shown — one function of it, errands/text.ts.)
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: said }]);
     expect(judge.calls.map((c) => (JSON.parse(c.state) as { opening: string }).opening)).toEqual([shown]);
     expect(await delivered(th.errandId)).toEqual([shown]);
   });
@@ -273,7 +273,7 @@ describe("Y has to ask its own owner: the question it writes for B (er review, B
     expect((await used()) - before).toBe(1);
     expect(s.frames.at(-1)).toMatchObject({ type: "run.stale" });
     expect(s2.frames.at(-1)).toMatchObject({ type: "run.done", outcome: "posted" });
-    expect(await written(th.errandId)).toEqual([{ kind: "interim", text: withoutLinksAndCalls(text) }]);
+    expect(await written(th.errandId)).toEqual([{ kind: "interim", text }]);
   }, 60_000);
 
   it("is refused when it carries a private note of A's: nothing written, the run ended", async () => {

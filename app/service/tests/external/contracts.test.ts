@@ -17,7 +17,7 @@ import * as contracts from "../../src/agents/external/contracts.ts";
 import { BOUNDS_KEY_LAUNCH, EXTERNAL_FRIEND_CHAT, EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
 import { parseInbound, readCostUsd, REPORTED_COST_CEILING_USD } from "../../src/agents/external/socket.ts";
 import { PRODUCT_BEFORE_PRODUCTS, PRODUCTS } from "../../src/agents/external/kind.ts";
-import { loadConfig } from "../../src/config.ts";
+import { connectorHandedOut, loadConfig } from "../../src/config.ts";
 
 // External Agents, wiring page 2026-12-08 §2 (Pairing), task X0: the contracts P1 (the service's pairing routes), C1 (the connector) and W1
 // (the web card) are built against apart from one another. No database: what is fixed here is arithmetic and shapes.
@@ -195,13 +195,16 @@ describe("the migrations this pass adds, and the switch", () => {
     });
   });
 
-  it("EXTERNAL: unset is off; {enabled} alone is read; anything else is refused", () => {
+  it("EXTERNAL: unset is off; {enabled, download} alone are read, the connector handed out only with both (review BLOCK 7); anything else is refused", () => {
     const base = { DATABASE_URL: "postgres://x/y", APP_ORIGIN: "http://localhost:5173", AUTH_SECRET: "x".repeat(32), PROVIDER_KEY_SECRET: "p".repeat(32) };
     const read = (v?: string) => loadConfig({ ...base, ...(v === undefined ? {} : { EXTERNAL: v }) }).externalSwitch;
-    expect(read()).toEqual({ enabled: false });
-    expect(read("")).toEqual({ enabled: false });
-    expect(read('{"enabled":true}')).toEqual({ enabled: true });
+    expect(read()).toEqual({ enabled: false, download: false });
+    expect(read("")).toEqual({ enabled: false, download: false });
+    expect(read('{"enabled":true}')).toEqual({ enabled: true, download: false });
+    expect(read('{"enabled":true,"download":true}')).toEqual({ enabled: true, download: true });
+    expect([read('{"enabled":true}'), read('{"download":true}'), read('{"enabled":true,"download":true}')].map(connectorHandedOut)).toEqual([false, false, true]);
     expect(() => read('{"enabled":"yes"}')).toThrow(/EXTERNAL/);
+    expect(() => read('{"enabled":true,"download":"yes"}')).toThrow(/EXTERNAL/);
     expect(() => read('{"enabled":true,"more":1}')).toThrow(/EXTERNAL/);
   });
 });
