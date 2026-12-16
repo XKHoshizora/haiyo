@@ -382,12 +382,11 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   const waiting = <Writing status={status} />;
   return (
     <li className="msg theirs streaming" aria-busy="true">
+      {/* (No name over it, as over the Agent's messages in its own conversation, a chat between two — Messages.jsx `isPairChat`: the
+          message that takes its place sits where it is. A screen reader hears whose it is.) */}
+      <span className="sr-only">{nameOf(state, conv.agentId)}</span>
       <Avatar id={conv.agentId} size={40} />
       <div className="msg-main">
-        <div className="msg-meta">
-          <strong>{nameOf(state, conv.agentId)}</strong>
-          <Tag>Agent</Tag>
-        </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
         {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={run.progress ?? null} failed={picture.failed} canRetry />}
         {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}

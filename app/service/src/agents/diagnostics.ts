@@ -72,23 +72,32 @@ const eighth = sixth.extend({
 });
 const promised = (r: Omit<z.infer<typeof eighth>, "version">) => heard(r) && (!r.promise.asked || (r.tools_offered ?? 0) > 0)
   && (!r.promise.followed_up || r.promise.asked) && (!r.promise.acted || r.promise.followed_up);
-// Whether the first call's level was left out (the upstream refused it): then `reasoning_sent` was asked for and not sent, and
-// the model thought at its own default. Known exactly when the level sent is.
-export const runDiagnostics = eighth.extend({
+
+/** The record a reply writes on a deployment that does not cache prompts (`REPLY.promptCache` off): what it wrote before there was one. */
+export const runDiagnostics = eighth.refine(promised);
+// What the vendor says came from a prompt cache and went into one, over all of the reply's rounds: written only with the deployment's
+// cache on, so that with it off every record, and every reader and writer of an older release beside this one, stays as it was. Null:
+// no call reported it.
+export const cachedDiagnostics = eighth.extend({
   version: z.literal(9),
-  reasoning_left_out: z.boolean().nullable(),
-}).refine((r) => promised(r) && (r.reasoning_left_out !== null) === (r.reasoning_sent !== null));
-export const storedDiagnostics = z.union([runDiagnostics, eighth.refine(promised), seventh, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
+  cache_read_tokens: count.nullable(),
+  cache_write_tokens: count.nullable(),
+}).refine((r) => promised(r) && (r.shown_entries !== null || (r.cache_read_tokens === null && r.cache_write_tokens === null)));
+const writtenDiagnostics = z.union([cachedDiagnostics, runDiagnostics]);
+export const storedDiagnostics = z.union([cachedDiagnostics, runDiagnostics, seventh, sixth.refine(heard), fifth.refine(observed), fourth.refine(consistent), third.refine(consistent), second.refine(consistent), fields.refine(consistent)]);
 export type StoredDiagnostics = z.infer<typeof storedDiagnostics>;
-export type RunDiagnostics = z.infer<typeof runDiagnostics>;
+/** A record this release writes: version 8, or 9 on a deployment that caches prompts. */
+export type RunDiagnostics = z.infer<typeof writtenDiagnostics>;
+type Plan = Omit<z.infer<typeof runDiagnostics>, "version" | "promise" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">;
 
 /**
  * An owner can stop the reply between admission and its first call. Even zero tools or rounds would claim
  * something about a call that never took place. Only the worker opening the stream can fill those fields in.
+ * `cached`: the deployment caches prompts, and the record is version 9, its cache counts unknown so far.
  */
-export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" | "audio" | "gist_outcome" | "window_retry" | "reasoning_sent" | "reasoning_left_out" | "reasoning_basis" | "shown_entries" | "tools_offered" | "drawing" | "tool_rounds" | "forced_final" | "plain_fallback">): RunDiagnostics {
-  return {
-    version: 9,
+export function diagnosticsOf(plan: Plan, cached = false): RunDiagnostics {
+  const record = {
+    version: 8 as const,
     promise: { asked: false, followed_up: false, acted: false },
     audio: null,
     gist_outcome: null,
@@ -100,7 +109,6 @@ export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" |
     thinking_allowance: plan.thinking_allowance,
     reasoning_asked: plan.reasoning_asked,
     reasoning_sent: null,
-    reasoning_left_out: null,
     reasoning_basis: null,
     system_tokens: plan.system_tokens,
     history_budget: plan.history_budget,
@@ -115,6 +123,7 @@ export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" |
     forced_final: null,
     plain_fallback: null,
   };
+  return cached ? { ...record, version: 9, cache_read_tokens: null, cache_write_tokens: null } : record;
 }
 
 /**
@@ -125,7 +134,7 @@ export function diagnosticsOf(plan: Omit<RunDiagnostics, "version" | "promise" |
  */
 export async function writeDiagnostics(db: Queryable, log: { warn(details: { code: string }): void }, id: string, revision: string, value: unknown): Promise<void> {
   try {
-    const record = runDiagnostics.parse(value);
+    const record = writtenDiagnostics.parse(value);
     await db.query(
       `update agent_runs set diagnostics = $3::jsonb
         where id = $1 and xmin::text = $2 and finished_at > now() - interval '30 days'`,

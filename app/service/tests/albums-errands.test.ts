@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
+import { EXTENSION_DATA, extensionSystemText, PERSON_EXTENSION_DATA, PERSON_STEP_DATA, REPORT_DATA, STEP_DATA } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { ASK_MATERIAL, ASK_NOTES, askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
@@ -197,8 +197,50 @@ describe("a report reads file messages (§7.2, S28)", () => {
   const reportsOf = async (errandId: string) =>
     (await db.query<{ n: number; kind: string }>("select n, kind from errand_reports where errand_id = $1 and side = 'initiator' order by n", [errandId])).rows.map((r) => [r.n, r.kind]);
 
+  /** The one clause every errand data sentence says of words and files (prompt.ts `FILES_DATA`). */
+  const FILES_CLAUSE = "text 是写的话；caption 是和文件一起发来的话；files 是一条文件消息带的文件个数，图片也算（只发了文件、没写话的消息只有 files；和文字消息一起发的图片或文件不在其中）。文件本身你看不到。";
+
   it("REPORT_DATA says what files is", () => {
-    expect(REPORT_DATA).toContain("files 是随这句话一起发的文件个数（文件本身你看不到）");
+    expect(REPORT_DATA).toContain(FILES_CLAUSE);
+  });
+
+  it("so do the step's and the extension's data sentences, which are given the same entries (MA-STEP-FILES)", () => {
+    for (const data of [STEP_DATA, PERSON_STEP_DATA, EXTENSION_DATA, PERSON_EXTENSION_DATA]) expect(data).toContain(FILES_CLAUSE);
+  });
+
+  it("what the clause says is exactly what a thread gives: words alone, a file message's count with or without its words, and nothing of a file sent with a text message", async () => {
+    const e = await openThread(await signUp(app, "fda"), await signUp(app, "fdb"));
+    const [bare, captioned, album, said] = await store(e.s!, e.y, [
+      { attachment: albumFiles(1)[0]! },
+      { text: "这是车票", attachment: albumFiles(2)[1]! },
+      { attachments: albumFiles(3) },
+      { text: "收到了吗" },
+    ]);
+    // An Agent's text reply that carries a file (as one that drew a picture or wrote a file does): a text message, its file not given.
+    const carried = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return (await insertMessage(t, e.s!, e.y, "text", { text: "附上图片", attachment: albumFiles(2)[0]! }, null)).seq;
+    });
+    const step = await loadStep(db, { errandId: e.errand.id, revision: 0, conversationId: e.s!, upTo: carried, maxWeight: 10_000 });
+    expect(step.thread.filter((m) => m.seq !== e.opening).map(({ seq, text, files, caption }) => ({ seq, text, files, caption }))).toEqual([
+      { seq: bare, text: "", files: 1, caption: true },
+      { seq: captioned, text: "这是车票", files: 1, caption: true },
+      { seq: album, text: "", files: 3, caption: true },
+      { seq: said, text: "收到了吗", files: undefined, caption: undefined },
+      { seq: carried, text: "附上图片", files: undefined, caption: undefined },
+    ]);
+  });
+
+  it("an extension's request gives a file message as a step's does: {from, files} with no caption, {from, caption, files} with one", () => {
+    const thread = [
+      { from: "you", text: "你好" },
+      { from: "them", text: "", caption: true as const, files: 3 },
+      { from: "them", text: "这是车票", caption: true as const, files: 2 },
+    ];
+    const at = new Date("2026-12-05T04:00:00Z");
+    const system = extensionSystemText({ name: "小助", persona: "我是小助。" }, { displayName: "阿丽" }, { to: { name: "阿默", handle: "amo" }, opening: "开场", instructions: [], notes: [], thread, instruction: "周日也行" }, at, "Asia/Shanghai").text;
+    const data = JSON.parse(system.split(`${EXTENSION_DATA}\n`)[1]!.split("\n")[0]!) as { thread: unknown };
+    expect(data.thread).toEqual([{ from: "you", text: "你好" }, { from: "them", files: 3 }, { from: "them", caption: "这是车票", files: 2 }]);
   });
 
   it("B's album with a caption: a late report is given {from, caption, files: N}, never a file's name", async () => {

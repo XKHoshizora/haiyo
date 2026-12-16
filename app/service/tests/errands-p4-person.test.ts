@@ -261,9 +261,9 @@ describe("an Agent errand's prompts are byte-for-byte what they were", () => {
 const AGENT_PROMPT_HASHES = {
   opening: "ed29d243372242d3",
   openingTools: "8045f92f86a6cc70",
-  step: "0894111bc351a8d0",
-  extension: "ca8413956c438417",
-  report: "2a44d44ff8003cf3",
+  step: "d94bd5fd47efa159",
+  extension: "20c3efb08cc800e7",
+  report: "e8924f67b78eee5c",
 };
 
 describe("the walk: ask, hold, opening, P replies, X answers, P replies, X settles, A's final", () => {

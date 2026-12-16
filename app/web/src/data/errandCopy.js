@@ -42,6 +42,9 @@ export const LINE_CODES = Object.freeze([
   "supplement_unsent",
   // The back office (migration 118): an operator ended it — to both owners alike.
   "ended_operator",
+  // `provisional` / `provisional_b` once that side's summary will not be written: nothing said of a summary.
+  "unsettled",
+  "unsettled_b",
 ]);
 
 /** Each line's sentence, as the service stores it (conversations/system.ts `ERRAND_LINES`; tests/errand-copy.test.js compares the two). */
@@ -78,6 +81,8 @@ const LINES = Object.freeze({
   no_reply: (n) => `${n.y} 还没回复，这次已结束。`,
   supplement_unsent: (n) => `${n.x} 还没发出的补充没有发给 ${n.y}。`,
   ended_operator: () => "这次托办已被管理员结束。",
+  unsettled: () => "先谈到这里，还有没定的。",
+  unsettled_b: () => "先谈到这里，还有没定的。",
 });
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";

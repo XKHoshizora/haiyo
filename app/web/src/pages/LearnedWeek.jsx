@@ -20,6 +20,9 @@ function cardOf(system) {
   return { text, items, vault, muted: c.muted === true };
 }
 
+/** Whether the week's card shows: only when what was sent is one this page reads. */
+export const learnedWeekDraws = (system) => cardOf(system) !== null;
+
 export function LearnedWeek({ msg, conv }) {
   const { state, actions } = useStore();
   const { mounted, busy, refusal, decide } = useDecision();

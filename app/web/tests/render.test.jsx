@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
-import { formatMessageAt, formatMessageTitle } from "../src/data/viewmodel.js";
+import { formatMessageAt, formatMessageTitle, formatTimeLine } from "../src/data/viewmodel.js";
 import { ChatView } from "../src/pages/ChatView.jsx";
 
 const person = (id, name) => ({ id, kind: "person", name, handle: `@${id}`, cell: [0, 0] });
@@ -70,7 +70,7 @@ describe("chat view smoke", () => {
     expect(screen.getByRole("button", { name: "群资料" })).toBeTruthy();
   });
 
-  it("shows a yesterday message as 昨天 HH:mm with the full time in its tooltip", () => {
+  it("shows a message from yesterday under a time line 昨天 HH:mm, with the full time on hover (none over the message itself)", () => {
     const state = stateWithChats();
     const ms = new Date(2026, 10, 16, 23, 5).getTime();
     const now = new Date(2026, 10, 17, 9, 0).getTime();
@@ -78,6 +78,7 @@ describe("chat view smoke", () => {
       text("m1", "ann", "昨晚的话", {
         at: formatMessageAt(ms, now),
         atTitle: formatMessageTitle(ms),
+        atLine: formatTimeLine(ms, now),
         createdAt: new Date(ms).toISOString(),
       }),
     ];
@@ -86,20 +87,21 @@ describe("chat view smoke", () => {
         <ChatView conv={state.convs.d1} />
       </StoreProvider>,
     );
-    const el = screen.getByText("昨天 23:05");
-    expect(el.tagName).toBe("TIME");
-    expect(el.getAttribute("title")).toBe("2026年11月16日 星期一 23:05");
-    expect(el.getAttribute("datetime")).toBe(new Date(ms).toISOString());
+    const line = screen.getByText("昨天 23:05");
+    expect(line.matches("li.msg-time")).toBe(true);
+    const item = line.nextElementSibling;
+    expect(item.dataset.msg).toBe("m1");
+    expect(item.querySelector(".msg-main").getAttribute("title")).toBe("2026年11月16日 星期一 23:05");
+    expect(item.querySelector("time")).toBeNull();
   });
 
-  it("puts my own message's time before my name, and another person's after theirs", () => {
+  it("names nobody over a direct chat's messages; a group names the others over theirs, never me", () => {
     mount("d1");
-    const order = (li) => [...li.querySelector(".msg-meta").children].map((c) => c.tagName);
-    const mine = document.querySelector('[data-msg="m2"]');
-    const theirs = document.querySelector('[data-msg="m1"]');
-    expect(mine.classList.contains("mine")).toBe(true);
-    expect(order(mine)).toEqual(["TIME", "STRONG"]);
-    expect(order(theirs)).toEqual(["STRONG", "TIME"]);
-    expect(mine.querySelectorAll("time")).toHaveLength(1);
+    expect(document.querySelectorAll(".msg-meta")).toHaveLength(0);
+    cleanup();
+    mount("g1");
+    const meta = (id) => document.querySelector(`[data-msg="${id}"] .msg-meta`);
+    expect(meta("m1").querySelector("strong").textContent).toBe("阿波");
+    expect(meta("m3")).toBeNull();
   });
 });

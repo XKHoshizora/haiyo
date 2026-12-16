@@ -6,7 +6,7 @@ import { clearResetToken, navigate, takeResetToken, takeReturn } from "./router.
 import * as rules from "./validation.js";
 import { AuthPage } from "../ui/AuthPage.jsx";
 import { LegalLink, LegalLinks } from "../legal/LegalLinks.jsx";
-import { LEGAL_VERSIONS } from "../legal/versions.js";
+import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../legal/versions.js";
 
 function Link({ to, children, primary = false }) {
   const onClick = (e) => {
@@ -412,7 +412,11 @@ export function AcceptTerms({ api, onAccepted, onSignOut }) {
     },
   });
   return (
-    <AuthCard title="请确认条款" lead={`继续使用 ${PRODUCT_NAME} 之前，请确认下面两项。`} footer={<Btn variant="text" onClick={onSignOut}>退出登录</Btn>}>
+    <AuthCard
+      title="请确认条款"
+      lead={`服务条款和隐私政策有了新版本：${LEGAL_CHANGES}继续使用 ${PRODUCT_NAME} 之前，请确认下面两项。`}
+      footer={<Btn variant="text" onClick={onSignOut}>退出登录</Btn>}
+    >
       <FormBody form={form} submitLabel="同意并继续">
         <AcceptanceChecks form={form} />
       </FormBody>

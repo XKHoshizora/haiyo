@@ -249,7 +249,7 @@ const STILL_FRAMES = 6;
 
 /**
  * `scrollPositions` once nothing scrolls any more: read at every animation frame until it has stayed the same for STILL_FRAMES frames
- * running (at most ~10 s), so a gesture's after-effects are over whatever the machine's speed — never a fixed wait.
+ * running (at most ~10 s; still moving then, it fails), so a gesture's after-effects are over whatever the machine's speed — never a fixed wait.
  */
 const settledScrollPositions = (page) =>
   page.evaluate(async (still) => {
@@ -259,12 +259,15 @@ const settledScrollPositions = (page) =>
         .map((el) => `${el.tagName}.${el.className}:${Math.round(el.scrollTop)}`);
     const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
     let last = read();
-    for (let same = 0, i = 0; same < still && i < 600; i += 1) {
+    let same = 0;
+    for (let i = 0; same < still && i < 600; i += 1) {
       await frame();
       const now = read();
       same = now.join("|") === last.join("|") ? same + 1 : 0;
       last = now;
     }
+    // (A reading still moving at the cap is no settled one: said, never returned as if it were.)
+    if (same < still) throw new Error(`the scroll positions never settled in 600 frames; last: ${last.join(" | ")}`);
     return last;
   }, STILL_FRAMES);
 
@@ -277,12 +280,15 @@ const settledBox = (locator) =>
     };
     const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
     let last = read();
-    for (let same = 0, i = 0; same < still && i < 600; i += 1) {
+    let same = 0;
+    for (let i = 0; same < still && i < 600; i += 1) {
       await frame();
       const now = read();
       same = Object.keys(now).every((k) => Math.abs(now[k] - last[k]) < 0.01) ? same + 1 : 0;
       last = now;
     }
+    // (A box still moving at the cap is no settled one: said, never returned as if it were.)
+    if (same < still) throw new Error(`the box never settled in 600 frames; last: ${JSON.stringify(last)}`);
     return last;
   }, STILL_FRAMES);
 
@@ -416,13 +422,13 @@ for (const [size, viewport, options] of [["402x874", { width: 402, height: 874 }
     expect(wide.h).toBeLessThanOrEqual(24);
     expect(wide.head).toBe(true);
     await shot(page, `f6-group-header-888-${size}`);
-    // Both member views: the side panel (会话资料 > 发言成员, where there is one) and the full page (群资料 > 群成员): nobody is labelled a person;
+    // Both member views: the side panel (会话资料 > 群成员, where there is one) and the full page (群资料 > 群成员): nobody is labelled a person;
     // the Agent keeps its tag and its owner, the creator her tag.
     const pane = chatPane(page, title);
     const panelButton = pane.getByRole("button", { name: "会话资料" });
     if (await panelButton.count()) {
       await panelButton.first().click();
-      await expect(page.getByRole("heading", { name: "发言成员" })).toBeVisible();
+      await expect(page.locator(".side").getByRole("heading", { name: "群成员" })).toBeVisible();
       await expect(page.locator("body")).not.toContainText("真人");
       await expect(page.getByText("主人：").first()).toBeVisible();
       await shot(page, `f6-details-panel-${size}`);

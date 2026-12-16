@@ -45,15 +45,45 @@ export const REPORTS_PATH = "/reports";
  * is. Never the note, a name, a handle or an id: a mailbox is outside the back office's audit and its five minutes on a report's material.
  * `origin`: the back office's address (`ADMIN_ORIGIN`), or null on a site without one (the command line's lists then).
  */
-export function reportReceivedMail(what: "agent" | "look", origin: string | null): { subject: string; body: string } {
+/** What a report is of, as the owners' mail says it. */
+const REPORTED: Readonly<Record<ReportedKind, string>> = {
+  agent: "有人举报了一个 Agent。",
+  look: "有人举报了一张 Agent 形象。",
+  person: "有人举报了一个人。",
+  group: "有人举报了一个群。",
+  message: "有人举报了一条消息。",
+};
+export type ReportedKind = "agent" | "look" | "person" | "group" | "message";
+
+export function reportReceivedMail(what: ReportedKind, origin: string | null, last = false): { subject: string; body: string } {
   return {
     subject: `${PRODUCT_NAME}：有一条新的举报`,
     body: [
       "你好，",
-      what === "agent" ? "有人举报了一个 Agent。" : "有人举报了一张 Agent 形象。",
+      REPORTED[what],
       origin ? `请到运营后台的「举报」里查看和处理：${origin}${REPORTS_PATH}` : "这个站点还没有运营后台，请用命令行 reports:list --open 和 look:list --open 查看和处理。",
+      // The hour's last one this address may get (the outbox's cap, `MAIL_PER_ADDRESS_HOUR`): what comes after it is in the queue only.
+      ...(last ? ["这一小时里发给你的举报通知到此为止，之后可能还有新的举报，请直接看「举报」。"] : []),
       "服务条款写着：举报由运营者本人在 24 小时内查看和处理。",
       "这封邮件里没有举报的内容，也没有当事人的名字。",
+    ].join("\n"),
+  };
+}
+
+/**
+ * To the person whose message an operator removed (`message.hide`, src/admin/commands/reports.ts) — or, for an Agent's message, its owner:
+ * plainly what happened and where to write. Which message and where it was are not in it (a mailbox is no place for a conversation's
+ * words); the person sees the removal in the chat itself.
+ */
+export function contentRemovedMail(byAgent: string | null): { subject: string; body: string } {
+  return {
+    subject: `${PRODUCT_NAME}：你的一条消息被管理员移除了`,
+    body: [
+      "你好，",
+      byAgent === null
+        ? `你在 ${PRODUCT_NAME} 发的一条消息违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`
+        : `你的 Agent ${byAgent} 在 ${PRODUCT_NAME} 发的一条消息违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`,
+      "如果你觉得是误会，请回复这封邮件。",
     ].join("\n"),
   };
 }

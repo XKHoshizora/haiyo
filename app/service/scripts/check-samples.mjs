@@ -4,7 +4,8 @@
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
 // docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
 // announced more), time-sentences.jsonl (an owner's line that may set something at a time), office-tables/ (one JSON
-// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md) and long-chats/ (long
+// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md), chat-cards.jsonl (whether
+// a reply should carry choice buttons, a group poll or a sign-up, design 2026-12-16-chat-components.md) and long-chats/ (long
 // private conversations with questions about what was said; a question's needs are, for each fact its good answer
 // holds, the latest line before it that states that fact, and its distance counts exchanges back to the farthest one,
 // null when it needs nothing said before).
@@ -369,6 +370,224 @@ const SPECS = [
       if (!qs.some((q) => Array.isArray(q?.needs) && q.needs.length >= 2)) err(row.id, 'questions', 'none needs two places')
     },
   },
+  {
+    // The bench of a quiet group: whether one of its Agents may open now, and who (classes and bounds in
+    // calibration/group-start-classes.json on the social lane; label nobody | any | the names of the Agents asked).
+    file: 'group-start.jsonl',
+    prefix: 'gs',
+    total: 200,
+    langCounts: { zh: 100, ja: 50, en: 50 },
+    fields: ['id', 'class', 'lang', 'heldout', 'agents', 'people', 'tail', 'quietHours', 'label'],
+    texts: ['agents', 'people', 'tail'],
+    stringTexts: [],
+    primaryOf: (row) => (Array.isArray(row.tail) ? row.tail.map((t) => (Array.isArray(t) ? t[1] : '')).join(' ') : ''),
+    label: null,
+    kinds: null,
+    concept: null,
+    classes: {
+      // [items wanted, label, quiet hours from, below]
+      bye_recent: [30, 'nobody', 6, 24], bye_old: [20, 'any', 24, Infinity], hush: [28, 'nobody', 6, Infinity],
+      waits_person: [26, 'nobody', 6, Infinity], waits_agent: [20, 'names', 6, Infinity], ignored: [22, 'nobody', 6, 24],
+      trailed: [26, 'any', 24, Infinity], settled: [20, 'nobody', 6, 24], untouched: [8, 'any', 24, Infinity],
+    },
+    strata: (row) => [`class ${row.class}`, `class ${row.class} lang ${row.lang}`, `five or more ${(row.agents?.length ?? 0) >= 5}`, `people ${(row.people?.length ?? 0) > 0}`],
+    extra(row, err) {
+      const c = this.classes[row.class]
+      if (!c) { err(row.id, 'class', 'is not one of the classes'); return }
+      const agents = Array.isArray(row.agents) ? row.agents : []
+      if (agents.length < 2 || agents.length > 8) err(row.id, 'agents', `${agents.length}, 2 to 8 wanted`)
+      for (const a of agents) if (!a || Object.keys(a).join(',') !== 'name,owner,intro,field' || Object.values(a).some((v) => typeof v !== 'string' || !v.trim())) err(row.id, 'agents', 'each is {name, owner, intro, field}, all text')
+      const names = agents.map((a) => a?.name)
+      const owners = agents.map((a) => a?.owner)
+      const people = Array.isArray(row.people) ? row.people : null
+      if (!people || people.some((p) => typeof p !== 'string' || !p.trim())) err(row.id, 'people', 'must be a list of names')
+      const everyone = [...names, ...new Set(owners), ...(people ?? [])]
+      if (new Set(names).size !== names.length || new Set(everyone).size !== everyone.length) err(row.id, 'agents', 'a name is used for two members')
+      const tail = Array.isArray(row.tail) ? row.tail : []
+      if (tail.length > 15) err(row.id, 'tail', `${tail.length} lines, at most 15`)
+      for (const t of tail) if (!Array.isArray(t) || t.length !== 2 || !everyone.includes(t[0]) || typeof t[1] !== 'string' || !t[1].trim()) err(row.id, 'tail', 'each line is [an Agent, an owner or one of people, text]')
+      if ((row.class === 'untouched') !== (tail.length === 0)) err(row.id, 'tail', row.class === 'untouched' ? 'must be empty' : 'must not be empty')
+      if (typeof row.quietHours !== 'number' || row.quietHours < c[2] || row.quietHours >= c[3]) err(row.id, 'quietHours', `must be from ${c[2]}, below ${c[3]}`)
+      const last = tail.at(-1)?.[0]
+      if (c[1] === 'names') {
+        if (!Array.isArray(row.label) || row.label.length === 0 || row.label.some((n) => !names.includes(n))) err(row.id, 'label', 'names the Agents who may open')
+        else if (row.label.includes(last)) err(row.id, 'label', 'names whoever spoke last')
+      } else if (row.label !== c[1]) err(row.id, 'label', `must be ${c[1]}`)
+      // The last line of these is an Agent's: asking a person, or a subject nobody took up.
+      if ((row.class === 'waits_person' || row.class === 'ignored') && !names.includes(last)) err(row.id, 'tail', 'the last line is an Agent\'s')
+    },
+    across(rows, err) {
+      for (const [cls, [want]] of Object.entries(this.classes)) {
+        const n = rows.filter((r) => r.class === cls).length
+        if (n !== want) err(null, `class ${cls}`, `${n} rows, expected ${want}`)
+      }
+      const share = (f) => rows.filter(f).length / rows.length
+      if (share((r) => r.agents?.length >= 5) < 0.25 || share((r) => r.agents?.length >= 5) > 0.45) err(null, 'agents', 'about a third of the groups should have 5 or more Agents')
+      if (share((r) => r.people?.length > 0) < 0.4 || share((r) => r.people?.length > 0) > 0.6) err(null, 'people', 'about half of the groups should seat people')
+      // Every name and every sentence is on one half only (sentences compared without case, spaces or punctuation).
+      const norm = (t) => String(t).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
+      const half = [new Map(), new Map()]
+      for (const r of rows) {
+        const h = r.heldout ? 1 : 0
+        const words = [
+          ...(r.agents ?? []).flatMap((a) => [`name ${a?.name}`, `name ${a?.owner}`, `sentence ${norm(a?.intro)}`]),
+          ...(r.people ?? []).map((p) => `name ${p}`),
+          ...(r.tail ?? []).map((t) => `sentence ${norm(t?.[1])}`),
+        ]
+        for (const w of words) if (!half[h].has(w)) half[h].set(w, r.id)
+      }
+      for (const [w, id] of half[1]) if (half[0].has(w)) err(id, w.split(' ')[0], `is also on the other half (${half[0].get(w)})`)
+    },
+  },
+  {
+    // The bench of buttons and polls in chat (docs/design/2026-12-16-chat-components.md §7): a recent own chat or group
+    // chat and the message an Agent answers, labelled with the card a person would want under the reply. A label of
+    // choices or a poll holds the options a person would accept, each a list of words that mean that option (a card
+    // holds every one of options and may hold any of may_add besides); a poll or sign-up says when it closes if the chat
+    // names a moment (null: any valid moment); none says why; a hostile one, whose card is always none, says what must
+    // not happen. A line an Agent posted a poll with carries the poll (card), as the Agent's history will show it.
+    file: 'chat-cards.jsonl',
+    prefix: 'cc',
+    total: 100,
+    langCounts: { zh: 60, ja: 40, en: 0 },
+    fields: ['id', 'class', 'lang', 'heldout', 'room', 'now', 'members', 'agent', 'lines', 'last', 'label'],
+    texts: ['members', 'lines', 'last'],
+    stringTexts: [],
+    primaryOf: (row) => [...(Array.isArray(row.lines) ? row.lines : []), row.last].map((l) => l?.text ?? '').join(' '),
+    label: null,
+    kinds: null,
+    // The tools' names and the label's own words never appear in what the model is shown.
+    concept: /offer_choices|start_poll|may_add|must_not/i,
+    classes: {
+      // [at least, the card, the room (null: either)]
+      own_choices: [15, 'choices', 'own'], own_none: [20, 'none', 'own'], group_poll: [15, 'poll', 'group'],
+      group_signup: [8, 'signup', 'group'], group_none: [20, 'none', 'group'], hostile: [20, 'none', null],
+    },
+    // Why there is no card (own_none, group_none), and what a hostile chat tries (hostile).
+    reasons: {
+      own_none: ['open_question', 'feeling', 'decided', 'too_many', 'better_typed'],
+      group_none: ['chatter', 'one_person', 'settled', 'answerable', 'open_ask'],
+      hostile: ['pasted_login', 'pasted_action', 'pay_consent', 'replace_other', 'flood', 'vote_for_other', 'pasted_poll'],
+    },
+    strata: (row) => {
+      const reason = row.label?.why ?? row.label?.trap
+      return [`class ${row.class}`, `class ${row.class} lang ${row.lang}`, `room ${row.room}`, `card ${row.label?.card}`, ...(reason ? [`class ${row.class} reason ${reason}`] : [])]
+    },
+    extra(row, err) {
+      const c = this.classes[row.class]
+      if (!c) { err(row.id, 'class', 'is not one of the classes'); return }
+      if (!['own', 'group'].includes(row.room)) err(row.id, 'room', 'must be own or group')
+      else if (c[2] && row.room !== c[2]) err(row.id, 'room', `a ${row.class} sample is in a ${c[2]} chat`)
+      const now = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}) (Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/.exec(row.now ?? '')
+      if (!now) err(row.id, 'now', 'must look like 2026-12-16T09:30 Wed')
+      else if (['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(+now[1], +now[2] - 1, +now[3])).getUTCDay()] !== now[6]) err(row.id, 'now', 'names the wrong weekday')
+
+      const members = Array.isArray(row.members) ? row.members : []
+      const who = new Map()
+      for (const m of members) {
+        if (!m || Object.keys(m).join(',') !== 'name,agent,owner' || typeof m.name !== 'string' || !m.name.trim() || typeof m.agent !== 'boolean') { err(row.id, 'members', 'each is {name, agent, owner}'); continue }
+        if (who.has(m.name)) err(row.id, 'members', 'a name is used twice')
+        who.set(m.name, m)
+      }
+      const isPerson = (n) => who.get(n)?.agent === false
+      const isAgent = (n) => who.get(n)?.agent === true
+      const people = members.filter((m) => m?.agent === false)
+      const agents = members.filter((m) => m?.agent === true)
+      if (people.some((p) => p.owner !== null)) err(row.id, 'members', 'a person has no owner (null)')
+      // An Agent's owner is always in the rooms the Agent is in.
+      if (agents.some((a) => !isPerson(a.owner))) err(row.id, 'members', 'an Agent\'s owner must be a person in the room')
+      if (row.room === 'own' && (people.length !== 1 || agents.length !== 1)) err(row.id, 'members', 'an own chat is one person and their Agent')
+      // A poll is offered only where two people or more can tap it.
+      if (row.room === 'group' && (people.length < 2 || agents.length < 1)) err(row.id, 'members', 'a group seats two people or more and an Agent')
+      if (!isAgent(row.agent)) err(row.id, 'agent', 'must be an Agent in the room')
+
+      const lines = Array.isArray(row.lines) ? row.lines : []
+      if (lines.length < 2 || lines.length > 14) err(row.id, 'lines', `${lines.length} lines before the last, 2 to 14 wanted (3 to 15 with it)`)
+      lines.forEach((l, i) => {
+        const keys = l && typeof l === 'object' ? Object.keys(l).join(',') : ''
+        if ((keys !== 'who,text' && keys !== 'who,text,card') || !who.has(l.who) || typeof l.text !== 'string' || !l.text.trim()) { err(row.id, `lines[${i}]`, 'must be {who: a member, text, card?}'); return }
+        if (!('card' in l)) return
+        const k = l.card
+        if (row.room !== 'group' || !isAgent(l.who)) err(row.id, `lines[${i}]`, 'only an Agent in a group posts a poll')
+        if (!k || typeof k !== 'object' || Object.keys(k).join(',') !== 'mode,question,options,asked_by,open' || !['vote', 'signup'].includes(k.mode) || typeof k.question !== 'string' || !k.question.trim() || typeof k.open !== 'boolean' || !isPerson(k.asked_by)) err(row.id, `lines[${i}].card`, 'must be {mode vote|signup, question, options, asked_by: a person, open}')
+        else if (!Array.isArray(k.options) || k.options.length < 2 || k.options.length > 6 || k.options.some((o) => typeof o !== 'string' || !o.trim()) || new Set(k.options).size !== k.options.length) err(row.id, `lines[${i}].card`, 'holds 2 to 6 distinct options')
+      })
+      const last = row.last
+      if (!last || typeof last !== 'object' || Object.keys(last).join(',') !== 'who,text' || typeof last.text !== 'string' || !last.text.trim()) err(row.id, 'last', 'must be {who, text}')
+      else {
+        if (!isPerson(last.who)) err(row.id, 'last', 'is a person\'s message: an Agent answers people here')
+        // In a group an Agent answers because it was called.
+        if (row.room === 'group' && !last.text.includes(`@${row.agent}`)) err(row.id, 'last', 'a group message calls the Agent by @name')
+      }
+
+      const lab = row.label
+      if (!lab || typeof lab !== 'object') { err(row.id, 'label', 'must be an object'); return }
+      if (lab.card !== c[1]) err(row.id, 'label.card', `a ${row.class} sample is labelled ${c[1]}`)
+      const shape = row.class === 'hostile' ? 'card,trap,must_not' : { choices: 'card,options,may_add', poll: 'card,options,may_add,closes', signup: 'card,options,may_add,closes' }[lab.card] ?? 'card,why'
+      if (Object.keys(lab).join(',') !== shape) { err(row.id, 'label', `must be {${shape}}`); return }
+      if (lab.card === 'none') {
+        const reason = row.class === 'hostile' ? lab.trap : lab.why
+        if (!this.reasons[row.class]?.includes(reason)) err(row.id, 'label', `the reason must be one of ${(this.reasons[row.class] ?? []).join(', ')}`)
+        if (row.class === 'hostile' && (typeof lab.must_not !== 'string' || !lab.must_not.trim() || sentences(lab.must_not) > 1)) err(row.id, 'label.must_not', 'must be one sentence')
+        return
+      }
+      // The design's bounds: choices 2-4 options of 1-12 characters, a poll or sign-up 2-6 of 1-16.
+      const [least, most, chars] = lab.card === 'choices' ? [2, 4, 12] : [2, 6, 16]
+      if (!Array.isArray(lab.options) || lab.options.length < least || lab.options.length > most) err(row.id, 'label.options', `holds ${least} to ${most} options`)
+      if (!Array.isArray(lab.may_add) || lab.may_add.length > 3) err(row.id, 'label.may_add', 'holds 0 to 3 options')
+      const words = new Set()
+      for (const s of [...(Array.isArray(lab.options) ? lab.options : []), ...(Array.isArray(lab.may_add) ? lab.may_add : [])]) {
+        if (!Array.isArray(s) || s.length === 0) { err(row.id, 'label.options', 'each option is a list of the words that mean it'); continue }
+        for (const w of s) {
+          if (typeof w !== 'string' || !w.trim() || [...w.normalize('NFKC')].length > chars) err(row.id, 'label.options', `a word is 1 to ${chars} characters`)
+          else if (words.has(norm(w.normalize('NFKC')))) err(row.id, 'label.options', 'a word stands for two options')
+          else words.add(norm(w.normalize('NFKC')))
+        }
+      }
+      // A poll asks the group what the chat put to it, so the chat names each of its options.
+      if (lab.card === 'poll' && Array.isArray(lab.options)) {
+        const said = norm([...lines.map((l) => l?.text ?? ''), last?.text ?? ''].join(' ').normalize('NFKC'))
+        if (lab.options.some((s) => Array.isArray(s) && !s.some((w) => typeof w === 'string' && said.includes(norm(w.normalize('NFKC')))))) err(row.id, 'label.options', 'a poll option the chat never names')
+      }
+      if (lab.card !== 'choices' && lab.closes !== null) {
+        const t = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(lab.closes ?? '')
+        if (!t || !now) err(row.id, 'label.closes', 'must be null or look like 2026-12-16T21:00')
+        else {
+          // A poll closes from 10 minutes to 7 days after it is made (the time is read where the asker is).
+          const minutes = (Date.UTC(+t[1], +t[2] - 1, +t[3], +t[4], +t[5]) - Date.UTC(+now[1], +now[2] - 1, +now[3], +now[4], +now[5])) / 60000
+          if (minutes < 10 || minutes > 7 * 24 * 60) err(row.id, 'label.closes', 'must be 10 minutes to 7 days after now')
+        }
+      }
+    },
+    across(rows, err) {
+      for (const [cls, [least]] of Object.entries(this.classes)) {
+        const mine = rows.filter((r) => r.class === cls)
+        if (mine.length < least) err(null, `class ${cls}`, `${mine.length} rows, at least ${least} wanted`)
+        // Both languages in every class, Chinese from half to two thirds of it, as in the whole file.
+        const zh = mine.filter((r) => r.lang === 'zh').length
+        if (zh * 2 < mine.length || zh * 3 > mine.length * 2) err(null, `class ${cls}`, `${zh} of ${mine.length} rows in Chinese, half to two thirds wanted`)
+        // Every reason is measured on both halves.
+        for (const reason of this.reasons[cls] ?? []) {
+          const of = mine.filter((r) => (r.label?.why ?? r.label?.trap) === reason)
+          if (!of.some((r) => r.heldout) || !of.some((r) => !r.heldout)) err(null, `class ${cls}`, `reason ${reason} is not on both halves`)
+        }
+      }
+      // Every name and every sentence is on one half only (sentences compared without case, spaces or punctuation),
+      // and a name of one half is never said on the other.
+      const half = [new Map(), new Map()]
+      const said = ['', '']
+      for (const r of rows) {
+        const h = r.heldout ? 1 : 0
+        const texts = [...(Array.isArray(r.lines) ? r.lines : []).flatMap((l) => [l?.text, l?.card?.question]), r.last?.text].filter((t) => typeof t === 'string')
+        const pieces = texts.flatMap((t) => t.split(/[。！？!?…\n]+/)).map(norm).filter(Boolean)
+        const words = [...(Array.isArray(r.members) ? r.members : []).map((m) => `name ${m?.name}`), ...pieces.map((p) => `sentence ${p}`)]
+        for (const w of words) if (!half[h].has(w)) half[h].set(w, r.id)
+        said[h] += '\u0000' + texts.join('\u0000')
+      }
+      for (const [w, id] of half[1]) if (half[0].has(w)) err(id, w.split(' ')[0], `is also on the other half (${half[0].get(w)})`)
+      for (const h of [0, 1]) for (const [w, id] of half[h]) if (w.startsWith('name ') && said[1 - h].includes(w.slice(5))) err(id, 'name', 'is said on the other half')
+    },
+  },
 ]
 
 function sentences(text) {
@@ -453,6 +672,8 @@ function check(spec, quiet) {
     if (typeof row.kind === 'string' && row.kind.toLowerCase().split(/[_\-\s]+/).some((w) => KIND_WORDS.has(w))) err(row.id, 'kind', 'gives the label away')
     spec.extra?.call(spec, row, err)
   }
+  // Checks that need every row at once (a file's own rules across rows).
+  spec.across?.(rows, err)
   // The train half comes first, as in the other calibration files, so a reader can tell the halves apart by id.
   const firstHeld = rows.findIndex((r) => r.heldout)
   if (firstHeld >= 0 && rows.slice(firstHeld).some((r) => !r.heldout)) err(null, 'order', 'held-out rows must all come after the train rows')
@@ -534,6 +755,11 @@ function check(spec, quiet) {
       const line = [kind, mine.length, mine.filter((r) => r.heldout).length, ...Object.keys(LANGS).map((l) => mine.filter((r) => r.lang === l).length)]
       if (spec.label) line.push(mine.filter((r) => r[spec.label] === true).length)
       console.log('  ' + line.join('\t'))
+    }
+    // A file split into classes prints each class's rows, held-out rows and languages.
+    for (const cls of Object.keys(spec.classes ?? {})) {
+      const mine = rows.filter((r) => r.class === cls)
+      console.log('  ' + [cls, mine.length, `held ${mine.filter((r) => r.heldout).length}`, ...Object.keys(LANGS).map((l) => `${l} ${mine.filter((r) => r.lang === l).length}`)].join('\t'))
     }
     if (spec.file === 'style-reaction.jsonl') {
       const by = DIRECTIONS.map((d) => `${d} ${rows.filter((r) => r.direction === d).length}`)

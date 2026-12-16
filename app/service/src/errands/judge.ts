@@ -288,6 +288,34 @@ const COUNTS: ReadonlySet<Refusal> = new Set<Refusal>(["owner", "share", "site"]
 export const isCountRefusal = (r: Refusal): boolean => COUNTS.has(r);
 
 /**
+ * Where a guard's judge calls are counted (agents/friends/guard.ts `friendGuard`'s `count`): one call reserved for `ownerId` — null when
+ * counted, else what the refusal makes of the line (`no_count` for a count used up, `hit` for anything else: fail closed) — and then the
+ * reserved call made (null: no answer, every item asked a hit).
+ */
+export interface GuardCount {
+  /** What the guard's counters and log lines name: the line it holds back (`line`, words only) and its metrics. */
+  log: { metric: string; capped: string; line: string };
+  reserve(ownerId: string): Promise<"hit" | "no_count" | null>;
+  ask(ownerId: string, state: string, questions: readonly Question[]): Promise<ReadonlyMap<string, Answer> | null>;
+}
+
+/**
+ * The no-release guard's calls counted on the errands' own allowance (`reveals`' bucket): for a line of an errand's that the guard holds
+ * back — Y's answer carrying the words its owner B gave it privately (agents/port-impl.ts) — so that a day of B's friend chats used up
+ * never stops B's answer, nor the errands' day a friend chat.
+ */
+export function errandGuardCount(deps: ErrandJudgeDeps): GuardCount {
+  return {
+    log: { metric: "errand_answer_guard", capped: "errand_answer_reveals_capped", line: "an errand answer carrying its owner's words" },
+    reserve: async (ownerId) => {
+      const refusal = await reserveCalls(deps, ownerId, 1, "reveals");
+      return refusal === null ? null : isCountRefusal(refusal) ? "no_count" : "hit";
+    },
+    ask: (ownerId, state, questions) => askErrandJudge(deps, ownerId, state, questions, "reveals", true),
+  };
+}
+
+/**
  * `n` errand calls of owner `ownerId` for `which`, reserved before any is sent: null when reserved (each call is then made with
  * `reserved`), else the refusal (counted `errand_judge_refused {which, reason}`, nothing counted). Resolver v4 (R-k) reserves a decision's
  * intent calls together; the notes pass and `reveals` reserve each call and only THEN read which notes it may carry (fix round 2 leftover

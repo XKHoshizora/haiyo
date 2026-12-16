@@ -74,6 +74,39 @@ function AgentCell({ row, link }) {
   );
 }
 
+/** What a report is of (migration 150): an Agent (the reports from before have no `kind`), a person, a group, one message. */
+const KINDS = { agent: "Agent", person: "用户", group: "群", message: "消息", look: "形象" };
+const kindOf = (row) => row.kind ?? "agent";
+
+/**
+ * 「举报对象」: an Agent's report, a look's and an Agent's message as the Agent (AgentCell); a person's and a person's message as that
+ * person (their name, their page, their handle); a group as its title. A message's words are never here: only 查看举报材料 opens them,
+ * and only when the reporter attached the message.
+ */
+function SubjectCell({ row, link }) {
+  const kind = kindOf(row);
+  const tag = kind === "agent" || kind === "look" ? null : <Tag style={{ alignSelf: "flex-start" }}>{KINDS[kind]}{kind === "message" && row.attached ? " · 附消息" : ""}</Tag>;
+  if (row.agentId) return tag ? <Stack>{tag}<AgentCell row={row} link={link} /></Stack> : <AgentCell row={row} link={link} />;
+  if (kind === "group") {
+    return (
+      <Stack>
+        {tag}
+        {named(row) && row.groupTitle != null ? <span>{row.groupTitle || "未命名的群"}</span> : null}
+        {row.conversationId ? <ShortId id={row.conversationId} small={named(row)} /> : null}
+      </Stack>
+    );
+  }
+  const person = row.person;
+  return (
+    <Stack>
+      {tag}
+      {named(row) ? (person ? <Name name={person.name} personId={person.id} link={link} /> : <Typography.Text type="secondary">已注销</Typography.Text>) : null}
+      {named(row) && person ? <Secondary>@{person.handle}</Secondary> : null}
+      {row.personId ? <ShortId id={row.personId} small={named(row)} /> : null}
+    </Stack>
+  );
+}
+
 /** 「举报人」: their name (their page), their handle; their id to copy. */
 function ReporterCell({ row, link }) {
   if (!named(row)) return <ShortId id={row.reporterId} />;
@@ -91,8 +124,10 @@ function ReporterCell({ row, link }) {
  * Two facts, each in its own words: what was decided on the report then (处理结果), and how the Agent is now (Agent 现状) — after
  * 恢复 Agent a report decided 「已停用 Agent」 shows the Agent 「已恢复」.
  */
-const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回" };
+const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", hidden: "已移除消息" };
 function agentNow(r) {
+  // (A person's or a group's report, or a person's message, names no Agent: a person is handled on their page, 找人.)
+  if (!r.agentId) return null;
   if (r.agentGone) return <Tag>已删除</Tag>;
   if (r.disabled) return <Tag color="red">已停用</Tag>;
   return r.outcome === "disabled" ? "已恢复" : "正常";
@@ -126,7 +161,7 @@ function Queue({ queue, empty, open }) {
     { title: "原因", dataIndex: "reason", render: (reason) => REASONS[reason] },
     { title: "举报时间", dataIndex: "createdAt", render: formatTime },
     { title: "举报 ID", dataIndex: "id", render: (id) => <ShortId id={id} /> },
-    { title: people ? "Agent" : "Agent ID", key: "agent", render: (_, row) => <AgentCell row={row} link={people} /> },
+    { title: people ? "举报对象" : "举报对象 ID", key: "agent", render: (_, row) => <SubjectCell row={row} link={people} /> },
     { title: people ? "举报人" : "举报人 ID", key: "reporter", render: (_, row) => <ReporterCell row={row} link={people} /> },
   ];
   if (queue === "handled") columns.push({ title: "处理结果", dataIndex: "outcome", render: (v) => OUTCOMES[v] ?? "" });
@@ -146,12 +181,14 @@ function Queue({ queue, empty, open }) {
       const decide = moderate && queue === "open";
       const restore = moderate && row.disabled && !row.agentGone;
       if (!material && !decide && !restore) return null;
+      const kind = kindOf(row);
       return (
         <Flex wrap gap={8} justify="center">
           {material ? <Button size="small" onClick={() => open("report.material", row)}>查看举报材料</Button> : null}
-          {decide && !row.agentGone ? (
+          {decide && kind === "agent" && !row.agentGone ? (
             <Button size="small" danger={!row.disabled} onClick={() => open("agent.disable", row)}>{row.disabled ? "记为已停用" : "停用这个 Agent"}</Button>
           ) : null}
+          {decide && kind === "message" ? <Button size="small" danger onClick={() => open("message.hide", row)}>移除这条消息</Button> : null}
           {restore ? <Button size="small" onClick={() => open("agent.enable", row)}>恢复 Agent</Button> : null}
           {decide ? <Button size="small" onClick={() => open("report.dismiss", row)}>驳回举报</Button> : null}
         </Flex>

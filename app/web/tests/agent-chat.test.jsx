@@ -197,6 +197,30 @@ describe("the header and the list row", () => {
     expect(input().disabled).toBe(false);
   });
 
+  it("in my own conversation with my own Agent, a chat between two, its replies carry no name, tag, owner or time over them (version B, as WeChat)", async () => {
+    await openAgentChat();
+    const reply = document.querySelector("li.msg.theirs");
+    expect(reply.querySelector(".msg-meta")).toBeNull();
+    expect(reply.querySelector("time")).toBeNull();
+    expect(reply.textContent).not.toContain("主人");
+    // A screen reader still hears whose it is and when.
+    expect(reply.querySelector(".sr-only").textContent).toMatch(/^小助手，\d{4}年\d{1,2}月\d{1,2}日 星期. \d\d:\d\d$/);
+  });
+
+  it("on a phone the header's second line is the model alone: 你的 Agent · 专属会话 and its dot give way, rather than both being cut short", async () => {
+    // (At 360px the line read 「你的 Age… · 演…」: the subtitle and the model each cut to a fragment.)
+    await openAgentChat();
+    const line = document.querySelector(".chat-head .chat-title p");
+    const [sub, dot] = line.children;
+    expect(sub.className).toBe("chat-sub");
+    expect(dot.className).toBe("head-dot");
+    expect(dot.getAttribute("aria-hidden")).toBe("true");
+    expect(dot.textContent).toBe(" · ");
+    const css = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
+    const phone = css.slice(css.indexOf("@media (max-width: 640px) {"));
+    expect(phone).toMatch(/\.chat-title p:has\(> \.model-select, > \.head-model\) > :is\(\.chat-sub, \.head-dot\) \{ display: none; \}/);
+  });
+
   it("the header names the Agent's model now, with its brand mark; the model opens the model picker right there; no model reads 未选模型", async () => {
     const subtitle = () => document.querySelector(".chat-head .chat-title p");
     await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
@@ -255,24 +279,27 @@ describe("the header and the list row", () => {
     expect(row.querySelector(".badge")).not.toBeNull();
   });
 
-  it("an Agent's message carries the Agent tag; my messages read 已读 up to the Agent's marker", async () => {
+  it("my messages read 已读 up to the Agent's marker (its own replies carry no Agent tag here: the header says whose conversation it is)", async () => {
     await openAgentChat({ messages: [...BASE, wire(A1, 3, ME_ID, "还在吗")], conv: { peerReadSeq: 2 } });
-    expect(within(storedLi(1)).getByText("Agent", { selector: ".tag" })).toBeTruthy();
+    expect(storedLi(1).querySelector(".tag")).toBeNull();
+    // (The row itself says it is an Agent's: `from-agent`, for what reads the page, the acceptance runner too.)
+    expect(storedLi(1).classList.contains("from-agent")).toBe(true);
+    expect(storedLi(2).classList.contains("from-agent")).toBe(false);
     expect(storedLi(2).querySelector(".receipt").textContent.trim()).toBe("已读");
     expect(storedLi(3).querySelector(".receipt").textContent.trim()).toBe("已发送");
   });
 
-  it("what was said at the desk carries one small quiet mark 「在 DeepSeek Harness」 next to its time, mine and the Agent's alike; under mine no 已发送 and no reason it would go unanswered (it was answered there)", async () => {
+  it("what was said at the desk carries one small quiet mark 「在 DeepSeek Harness」 over it, mine and the Agent's alike; under mine no 已发送 and no reason it would go unanswered (it was answered there)", async () => {
     await openAgentChat({
       agent: { replyMode: "mention" },
       messages: [...BASE, wire(A1, 3, ME_ID, "桌面上问的", { desk: true }), wire(A1, 4, AG1, "桌面上答的", { desk: true })],
     });
     const marks = (seq) => [...storedLi(seq).querySelectorAll(".msg-meta .tag")].filter((t) => t.textContent === "在 DeepSeek Harness");
     expect([1, 2, 3, 4].map((seq) => marks(seq).length)).toEqual([0, 0, 1, 1]);
-    // Next to its time: the mark and the time stand side by side in the line over the bubble.
+    // Alone in the line over the bubble (a chat between two: no name, no time there).
     for (const seq of [3, 4]) {
       const [mark] = marks(seq);
-      expect([mark.previousElementSibling?.tagName, mark.nextElementSibling?.tagName]).toContain("TIME");
+      expect(mark.parentElement.children).toHaveLength(1);
       expect(mark.classList.contains("tag-muted")).toBe(true);
     }
     expect(storedLi(3).querySelector(".receipt")).toBeNull();
@@ -468,6 +495,19 @@ describe("an Agent conversation with nothing in it yet", () => {
 });
 
 describe("the streaming bubble", () => {
+  it("has no name over it, as the Agent's messages in its own chat; a pause after the last message gives it the time line its message will take, still above the message when it comes", async () => {
+    // (The fixtures' messages are a month old by the page's clock: a pause.)
+    const { transport } = await openAgentChat();
+    await runPush(transport, runOf(R1, "running"));
+    expect(bubbleLi().querySelector(".msg-meta")).toBeNull();
+    expect(bubbleLi().querySelector(".sr-only").textContent).toBe("小助手");
+    expect(bubbleLi().previousElementSibling.matches("li.msg-time")).toBe(true);
+    await messagePush(transport, wire(A1, 3, AG1, "你好呀", { createdAt: new Date().toISOString() }));
+    expect(bubbleLi()).toBeNull();
+    expect(storedLi(3).previousElementSibling.matches("li.msg-time")).toBe(true);
+    expect(timeline().querySelectorAll("li.msg-time")).toHaveLength(2);
+  });
+
   it("shows 正在回复… until the first piece, then the text so far, and the stored message replaces it", async () => {
     const { transport } = await openAgentChat();
     expect(bubbleLi()).toBeNull();
@@ -1547,7 +1587,13 @@ describe("a new topic", () => {
     await openDetails();
     const side = document.querySelector(".side-col");
     expect(side.textContent).not.toMatch(/任务|设备|好友|拉黑/);
-    expect(side.textContent).toContain("不随关系获得对方的其他会话");
+    // (In words a person who never read the design understands: what the Agent cannot see, by its name.)
+    expect(side.textContent).toContain("小助手看不到小助手不在的会话");
+    expect(side.textContent).not.toMatch(/不随关系获得|发言成员/);
+    expect(within(side).getByRole("heading", { name: "成员" })).toBeTruthy();
+    expect(side.textContent).toContain("谁能看到这里的消息");
+    // (Its member row does not say 主人：你 either: in my own chat with my own Agent it is true of everything.)
+    expect(side.textContent).not.toContain("主人");
     expect(side.textContent).not.toMatch(/文件夹|电脑/);
     await click(within(side).getByRole("button", { name: "管理这个 Agent" }));
     expect(document.querySelector(".main-col .eyebrow").textContent).toBe("我的 Agent");
@@ -1689,6 +1735,15 @@ describe("the proposal card", () => {
     expect(card().textContent).toContain("你是一位耐心的旅行规划师。");
     expect(storedLi(3).querySelector(".bubble")).toBeNull();
     expect(cardButton("确认")).not.toBeNull();
+  });
+
+  it("a reply that is only a proposal opens its menu from the card (long-press, right-click), its time in full at the top", async () => {
+    await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "", { proposal: { id: PID, status: "open", persona: "你是一位耐心的旅行规划师。" } })] });
+    fireEvent.contextMenu(card().querySelector(".card-head"));
+    await flush();
+    const menu = screen.getByRole("menu", { name: "消息操作" });
+    expect(menu.querySelector(".bubble-menu-note").textContent).toBe(storedLi(3).querySelector(".msg-main").title);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复"]);
   });
 
   it("a quote of a proposal-only reply, and the chip while replying to one, say [设定提议] instead of nothing", async () => {

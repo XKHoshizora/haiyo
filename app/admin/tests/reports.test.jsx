@@ -87,7 +87,7 @@ describe("举报", () => {
     const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
     expect(row.getByText(formatTime(ROW.createdAt))).toBeTruthy();
     // Without people.read the service names nobody: the columns are the ids, as they were, and nothing opens a person's page.
-    for (const name of ["举报 ID", "Agent ID", "举报人 ID"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
+    for (const name of ["举报 ID", "举报对象 ID", "举报人 ID"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
     for (const id of [ROW.id, ROW.agentId, ROW.reporterId]) expect(row.getByTitle(id).textContent).toBe(id.slice(0, 8));
     expect(row.queryAllByRole("link")).toHaveLength(0);
     // No action: only each id's copy control.
@@ -245,7 +245,7 @@ describe("举报: who is involved (people.read)", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => void copied.push(text) }, configurable: true });
     reports(named());
     const row = within((await screen.findByText("垃圾信息或广告")).closest("tr"));
-    for (const name of ["Agent", "举报人"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
+    for (const name of ["举报对象", "举报人"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
     const agent = row.getByRole("link", { name: "<b>小助手</b>" });
     expect(agent.getAttribute("href")).toBe(`/people/${OWNER_ID}`);
     expect(document.querySelector("tr b")).toBeNull();
@@ -327,7 +327,7 @@ describe("查看举报材料", () => {
       [`GET ${MATERIAL}`]: () => ({ json: { kind: "agent", note, hasPicture: false } }),
     }, ["reports.read", "reports.material"]);
     const dialog = await open("查看举报材料");
-    expect(dialog.getByText("这次查看会记入操作记录。只能查看举报人提交的说明和被举报的形象图片。")).toBeTruthy();
+    expect(dialog.getByText("这次查看会记入操作记录。只能查看举报人提交的说明，以及举报人附上的那一条消息或被举报的形象图片。")).toBeTruthy();
     expect(screen.queryByText("驳回举报")).toBeNull();
     expect(screen.queryByText("停用这个 Agent")).toBeNull();
     const operation = await confirm(server, dialog, "确认查看", "report.material");
@@ -381,5 +381,45 @@ describe("查看举报材料", () => {
     }
     expect(await screen.findByText("被举报的形象图片已无法查看")).toBeTruthy();
     expect(screen.queryByAltText("被举报的形象图片")).toBeNull();
+  });
+});
+
+describe("a person's, a group's and a message's report (migration 150)", () => {
+  const PERSON = "44444444-4444-4444-8444-444444444444";
+  const GROUP = "55555555-5555-4555-8555-555555555555";
+  const message = { ...ROW, kind: "message", agentId: null, personId: PERSON, conversationId: GROUP, attached: true, reason: "harassment" };
+
+  it("a message's report: 举报对象 says 消息 and whether it is attached; 移除这条消息 instead of an Agent's decision; its receipt", async () => {
+    const server = reports({
+      [`GET ${BASE}`]: () => page([message]),
+      "POST /api/admin/commands/message.hide": ({ body }) => receipt(body, "message.hide", { reportId: ROW.id, messageRemoved: true, files: 0, told: true }),
+    });
+    expect(await screen.findByText("消息 · 附消息")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停用这个 Agent" })).toBeNull();
+    const dialog = await open("移除这条消息");
+    expect(dialog.getByText(/所有人看到的都会是“已被管理员移除”/)).toBeTruthy();
+    expect(dialog.getByText(`用户 ID：${PERSON}`)).toBeTruthy();
+    await confirm(server, dialog, "确认移除", "message.hide");
+    expect(await screen.findByText(/已移除这条消息，并已发邮件告诉发消息的人 · 操作号/)).toBeTruthy();
+  });
+
+  it("the attached message is the material: its words as text, its files' names", async () => {
+    const words = "<b>过分的话</b>";
+    const server = reports({
+      [`GET ${BASE}`]: () => page([message]),
+      "POST /api/admin/commands/report.material": ({ body }) => receipt(body, "report.material", { reportId: ROW.id, agentId: PERSON, kind: "message", hasNote: false, hasPicture: false, hasMessage: true }),
+      [`GET ${MATERIAL}`]: () => ({ json: { kind: "message", note: "", hasPicture: false, message: { text: words, files: ["截图.png"] } } }),
+    }, ["reports.read", "reports.material"]);
+    await confirm(server, await open("查看举报材料"), "确认查看", "report.material");
+    expect(await screen.findByText("举报人附上的消息：")).toBeTruthy();
+    expect(screen.getByText(words).childElementCount).toBe(0);
+    expect(screen.getByText("附带的文件：截图.png")).toBeTruthy();
+  });
+
+  it("a group's report: its tag and id; no Agent's decision, no 移除这条消息, 驳回举报 still", async () => {
+    reports({ [`GET ${BASE}`]: () => page([{ ...ROW, kind: "group", agentId: null, personId: null, conversationId: GROUP, attached: false }]) });
+    expect(await screen.findByText("群")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "驳回举报" })).toBeTruthy();
+    for (const name of ["停用这个 Agent", "移除这条消息"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 });

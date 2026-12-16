@@ -22,6 +22,9 @@ export const PERMISSIONS = [
   "site.secrets",
   // 站点模型 (docs/design/2026-12-10-admin-site-models-and-prices.md): a site model's name, 免费/付费, prices and shelf — change, restore, and the page's list.
   "site.models",
+  // 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the free points a day, others' daily part, memory's daily amount and the
+  // search and picture prices — change, take back or restore, and the page's list. The owner's alone.
+  "site.numbers",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

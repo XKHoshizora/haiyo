@@ -74,8 +74,8 @@ describe("the 14 new line codes (§4)", () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await tx((t) => storeAskNames(t, s.errand.id));
     // (27, then 28: an errand to a person's `unreachable`, P2; 29: its `declined_by_person`, P3; 30: its `no_reply`, P5; 31: one life's `supplement_unsent`;
-    // 32: the back office's `ended_operator`, migration 118.)
-    expect(Object.keys(ERRAND_LINES)).toHaveLength(32);
+    // 32: the back office's `ended_operator`, migration 118; 34: `unsettled` and `unsettled_b`, a provisional settling whose summary will not be written.)
+    expect(Object.keys(ERRAND_LINES)).toHaveLength(34);
     const rows = (await db.query<{ x: string; y: string }>("select px.display_name as x, py.display_name as y from principals px, principals py where px.id = $1 and py.id = $2", [s.x, s.y])).rows[0]!;
     const want: Record<string, string> = {
       provisional: `先谈到这里，还有没定的，${rows.x} 在总结里写了。`,
@@ -84,6 +84,8 @@ describe("the 14 new line codes (§4)", () => {
       share_self: `你今天能用 ${rows.y} 的额度用完了，这次先停在这里。`,
       no_summary: `对话已结束，今天的额度不够 ${rows.x} 写总结了。`,
       done_b: "已谈完",
+      unsettled: "先谈到这里，还有没定的。",
+      unsettled_b: "先谈到这里，还有没定的。",
     };
     for (const code of Object.keys(ERRAND_LINES)) {
       const e = { event: "errand_line", actorId: s.x, errandId: s.errand.id, code, n: 0 } as Extract<SystemEvent, { event: "errand_line" }>;

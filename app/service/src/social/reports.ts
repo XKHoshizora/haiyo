@@ -14,7 +14,7 @@ export const REPORT_REASONS = ["spam", "harassment", "privacy", "other"] as cons
 /** The far limit of a report's note, in characters: an Agent's (`POST /api/reports`) and a look's (`POST /api/agents/:id/look/report`; migration 089's check says the same). */
 export const REPORT_NOTE_MAX = 500;
 export type ReportReason = (typeof REPORT_REASONS)[number];
-export type ReportOutcome = "disabled" | "dismissed";
+export type ReportOutcome = "disabled" | "dismissed" | "hidden";
 
 /**
  * What a report statement answers: the report's id, and whether this call made it (`fresh`) or met the open one of the same reporter and
@@ -50,7 +50,7 @@ export async function reportAgent(
             $3::text, $4::text
        from principals p
       where p.id = $2::uuid and p.kind = 'agent' and ${agentSeenSql("p", "$1::uuid", config)}
-     on conflict (reporter_id, agent_id) where handled_at is null do update set reason = agent_reports.reason
+     on conflict (reporter_id, agent_id) where handled_at is null and target_kind = 'agent' do update set reason = agent_reports.reason
      returning id, (xmax = 0) as fresh`,
     [reporterId, agentId, reason, note],
   );
@@ -170,18 +170,27 @@ export async function closeReport(
   t: Tx,
   prefix: string,
   outcome: ReportOutcome,
-): Promise<{ closed: string; agentId: string; disabled?: { agentId: string; ended: EndedRuns; wasDisabled: boolean } } | { refused: "short" | "not_found" | "ambiguous" | "already" }> {
+): Promise<
+  | { closed: string; agentId: string | null; disabled?: { agentId: string; ended: EndedRuns; wasDisabled: boolean } }
+  | { refused: "short" | "not_found" | "ambiguous" | "already" | "not_an_agent" }
+> {
   const p = prefix.toLowerCase();
   if (!/^[0-9a-f-]+$/.test(p) || p.replace(/-/g, "").length < REPORT_PREFIX_MIN) return { refused: "short" };
-  const { rows } = await t.query<{ id: string; handled_at: Date | null; agent_id: string }>("select id, handled_at, agent_id from agent_reports where id::text like $1 || '%' order by id for update", [p]);
+  const { rows } = await t.query<{ id: string; handled_at: Date | null; agent_id: string | null; target_kind: string }>(
+    "select id, handled_at, agent_id, target_kind from agent_reports where id::text like $1 || '%' order by id for update",
+    [p],
+  );
   if (rows.length === 0) return { refused: "not_found" };
   if (rows.length > 1) return { refused: "ambiguous" };
   const report = rows[0]!;
   if (report.handled_at !== null) return { refused: "already" };
+  // Disabling an Agent closes only a report OF that Agent (a person's, a group's or a message's report is closed otherwise: migration 150).
+  if (outcome === "disabled" && (report.target_kind !== "agent" || report.agent_id === null)) return { refused: "not_an_agent" };
   await t.query("update agent_reports set handled_at = now(), outcome = $2 where id = $1", [report.id, outcome]);
-  if (outcome !== "disabled") return { closed: report.id, agentId: report.agent_id };
-  const live = await t.query("select 1 from agents where principal_id = $1 and deleted_at is null", [report.agent_id]);
-  if ((live.rowCount ?? 0) === 0) return { closed: report.id, agentId: report.agent_id };
-  const { wasDisabled, ...ended } = await disableAgentIn(t, report.agent_id);
-  return { closed: report.id, agentId: report.agent_id, disabled: { agentId: report.agent_id, ended, wasDisabled } };
+  if (outcome !== "disabled" || report.agent_id === null) return { closed: report.id, agentId: report.agent_id };
+  const agentId = report.agent_id;
+  const live = await t.query("select 1 from agents where principal_id = $1 and deleted_at is null", [agentId]);
+  if ((live.rowCount ?? 0) === 0) return { closed: report.id, agentId };
+  const { wasDisabled, ...ended } = await disableAgentIn(t, agentId);
+  return { closed: report.id, agentId, disabled: { agentId, ended, wasDisabled } };
 }

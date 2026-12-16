@@ -24,8 +24,9 @@ export function Avatar({ id, size = 44, online = false, className = "", name = "
   const who = entity(state, id);
   // Anyone has an avatar at the service (a generated one when none was uploaded), also a member who left;
   // only "me" before the first load is not known yet. Every URL carries the avatar's version, so a change shows at once.
-  const src = who?.avatar ?? (id && id !== ME ? avatarUrl(id, state.avatarVersions?.[id] ?? 0) : null);
-  const initial = [...String(who?.displayName ?? who?.name ?? name ?? "")][0] ?? "";
+  // An erased account (accounts/erase.ts) has no face: an empty circle, no picture, no initial.
+  const src = who?.erased ? null : who?.avatar ?? (id && id !== ME ? avatarUrl(id, state.avatarVersions?.[id] ?? 0) : null);
+  const initial = who?.erased ? "" : [...String(who?.displayName ?? who?.name ?? name ?? "")][0] ?? "";
   return (
     <span className={`avatar ${className}`} style={{ width: size, height: size }} role="img" aria-label={who?.name || name || "头像"}>
       <span className="avatar-img avatar-fallback" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }}>
@@ -220,6 +221,29 @@ export function Modal({ title, onClose, children, footer, wide, returnTo = null,
         </div>,
         document.body,
       )}
+    </>
+  );
+}
+
+/**
+ * A list not loaded yet, drawn as still rows of its own size (a label's height, then `rows` rows: a face and two lines), so that nothing moves
+ * when the real rows come in their place. No motion. For a screen reader: 正在读取….
+ */
+export function ListSkeleton({ rows = 6 }) {
+  return (
+    <>
+      <li className="rows-label rows-skeleton" role="status">
+        <span className="sr-only">正在读取…</span>
+      </li>
+      {Array.from({ length: rows }, (_, i) => (
+        <li key={i} className="row-skeleton" aria-hidden="true">
+          <span className="sk-face" />
+          <span className="sk-lines">
+            <span />
+            <span />
+          </span>
+        </li>
+      ))}
     </>
   );
 }

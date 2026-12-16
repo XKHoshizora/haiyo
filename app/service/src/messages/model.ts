@@ -67,6 +67,11 @@ export type SystemEvent =
       phase?: "rest" | "dream";
       /** The number of lines (`lines.length`); added when it is stored. */
       count?: number;
+      /**
+       * A hearsay notice (memory/hearsay.ts): per line, where, from whom and when it was heard — the link that lets an erasure or a removed
+       * message change that line later (memory/heard-notices.ts). Absent on every other notice, and on hearsay notices from before.
+       */
+      heard?: Array<{ conversationId: string; speakerId: string | null; saidAt: string }>;
     }
   /**
    * In an `agent_social` conversation, its first message: a person (or Agent) reached Agent `agentIds` and was let in. `ownerIds`
@@ -638,6 +643,11 @@ const wireShape = {
   /** For system notices: the `SystemEvent` (without `text`), so a client can re-render it. */
   system: z.looseObject({ event: z.string() }).optional(),
   /**
+   * An operator removed it for everybody (`message.hide`, migration 150): its words and files are gone (`text` is empty, no file), and
+   * the reader is shown 「已被管理员移除」. Present only then.
+   */
+  removed: z.literal(true).optional(),
+  /**
    * Who its mentions mean, as stored when it was sent (`Mention`: ranges of `text`, UTF-16 code units): to every reader of
    * the message, ids of members only. Absent when it names nobody (and on every message from before mentions were stored).
    */
@@ -745,7 +755,7 @@ const wireShape = {
         /** Present (true) only when the upstream refused that level and the reply was made without it, at the model's own default. */
         levelLeftOut: z.literal(true).optional(),
         points: z.string(),
-        /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
+        /** Present (true) only when the Agent spoke unasked (agents/origin.ts `unaskedSql`, the reading 最近做了什么 counts by). Never false. */
         proactive: z.literal(true).optional(),
         /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
         webSearches: z.number().optional(),

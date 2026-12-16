@@ -256,12 +256,28 @@ describe("audio on the wire", () => {
 });
 
 describe.each(PROTOCOLS)("%s", (protocol) => {
+  it("reports what came from a cache and what was written to one as parts of the whole input", async () => {
+    const stream = cannedStream(protocol, "text")
+      .replace('"prompt_tokens":11', '"prompt_tokens":11,"prompt_tokens_details":{"cached_tokens":5}')
+      .replace('"cached_tokens":0', '"cached_tokens":5')
+      .replace('"input_tokens":11,"output_tokens":1', '"input_tokens":11,"cache_read_input_tokens":5,"cache_creation_input_tokens":3,"output_tokens":1')
+      .replace('"promptTokenCount":11', '"promptTokenCount":11,"cachedContentTokenCount":5');
+    stub.answer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(stream);
+    });
+    const finish = (await collect(gateway.stream(call(protocol)))).at(-1);
+    expect(finish?.type === "finish" && finish.usage).toEqual({
+      inputTokens: protocol === "anthropic" ? 19 : 11, outputTokens: 7, cachedInputTokens: 5, ...(protocol === "anthropic" ? { cacheWriteTokens: 3 } : {}),
+    });
+  });
+
   it("streams the canned answer as text deltas, then one finish with the canned usage", async () => {
     const events = await collect(gateway.stream(call(protocol)));
     expect(deltas(events, "text").join("")).toBe(CANNED_TEXT);
     expect(deltas(events, "text").length).toBeGreaterThan(1);
     expect(deltas(events, "reasoning")).toEqual([]);
-    expect(events.at(-1)).toEqual({ type: "finish", usage: CANNED_USAGE, truncated: false, toolCalls: [], assistant: expect.anything() });
+    expect(events.at(-1)).toEqual({ type: "finish", usage: protocol === "openai_responses" ? { ...CANNED_USAGE, cachedInputTokens: 0 } : CANNED_USAGE, truncated: false, toolCalls: [], assistant: expect.anything() });
     expect(events.filter((e) => e.type === "finish")).toHaveLength(1);
   });
 
@@ -373,7 +389,7 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     stub.answer((req, res) => answerCanned(req, res, "length"));
     const events = await collect(gateway.stream(call(protocol)));
     expect(deltas(events, "text").join("")).toBe(CANNED_TEXT);
-    expect(events.at(-1)).toEqual({ type: "finish", usage: CANNED_USAGE, truncated: true, toolCalls: [], assistant: expect.anything() });
+    expect(events.at(-1)).toEqual({ type: "finish", usage: protocol === "openai_responses" ? { ...CANNED_USAGE, cachedInputTokens: 0 } : CANNED_USAGE, truncated: true, toolCalls: [], assistant: expect.anything() });
   });
 
   // Chat Completions: its `reasoning_content`, which the SDK does not read, is read off the stream by the gateway.
@@ -385,7 +401,7 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     const firstText = events.findIndex((e) => e.type === "text");
     const lastReasoning = events.findLastIndex((e) => e.type === "reasoning");
     expect(lastReasoning).toBeLessThan(firstText);
-    expect(events.at(-1)).toEqual({ type: "finish", usage: CANNED_REASONING_USAGE, truncated: false, toolCalls: [], assistant: expect.anything() });
+    expect(events.at(-1)).toEqual({ type: "finish", usage: protocol === "openai_responses" ? { ...CANNED_REASONING_USAGE, cachedInputTokens: 0 } : CANNED_REASONING_USAGE, truncated: false, toolCalls: [], assistant: expect.anything() });
   });
 });
 
@@ -419,6 +435,25 @@ const chatRuns = async (deltas: object[]) => {
   return runs(await collect(gateway.stream(call("openai_chat", { reasoning: "high" }))));
 };
 const text = (content: string) => ({ content });
+
+describe("Chat Completions cache reads", () => {
+  it.each([
+    { when: "the relay gives hits and misses", fields: { prompt_cache_hit_tokens: 5, prompt_cache_miss_tokens: 6 }, expected: 5 },
+    { when: "the relay explicitly reports no hits", fields: { prompt_cache_hit_tokens: 0 }, expected: 0 },
+    { when: "the standard count is zero and the relay gives a second count", fields: { prompt_tokens_details: { cached_tokens: 0 }, prompt_cache_hit_tokens: 5 }, expected: 0 },
+    { when: "the relay gives only misses", fields: { prompt_cache_miss_tokens: 6 }, expected: undefined },
+    { when: "the relay counts more hits than input", fields: { prompt_cache_hit_tokens: 12 }, expected: undefined },
+    { when: "the count is negative", fields: { prompt_cache_hit_tokens: -1 }, expected: undefined },
+    { when: "the count is fractional", fields: { prompt_cache_hit_tokens: 1.5 }, expected: undefined },
+    { when: "the count is a string", fields: { prompt_cache_hit_tokens: "5" }, expected: undefined },
+  ])("keeps the full input and counts only reported tokens when $when", async ({ fields, expected }) => {
+    // The usage event has no choices. A reader that only looks for text and reasoning
+    // misses the count, and the installed Chat adapter drops the relay's extra fields.
+    stub.answer(streaming(chatEvents([text("1")], "stop", { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, ...fields })));
+    const finish = (await collect(gateway.stream(call("openai_chat")))).at(-1);
+    expect(finish?.type === "finish" && finish.usage).toEqual(expected === undefined ? CANNED_USAGE : { ...CANNED_USAGE, cachedInputTokens: expected });
+  });
+});
 
 describe("Chat Completions reasoning", () => {
   it("reasoning_content, or reasoning as a string, becomes reasoning, in its place among the text and never in it", async () => {

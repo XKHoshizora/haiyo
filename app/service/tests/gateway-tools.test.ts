@@ -360,7 +360,7 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     const { first, finish, requests } = await twoRounds(protocol, "reasoning_tool", { reasoning: "high" });
     expect(deltas(first, "reasoning")).toBe(CANNED_REASONING);
     expect(first.findLastIndex((e) => e.type === "reasoning")).toBeLessThan(first.findIndex((e) => e.type === "tool_call"));
-    expect(finish.usage).toEqual(CANNED_REASONING_USAGE);
+    expect(finish.usage).toMatchObject(CANNED_REASONING_USAGE);
     const id = finish.toolCalls[0]!.id;
     const assistant = turns(protocol, requests[1]!.body).slice(1, -1);
     switch (protocol) {

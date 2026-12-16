@@ -82,8 +82,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
  * shipped) — an ending counted like `ENDING`'s only with `m2Wire` (S5 fix round 1 #2: as shipped a pending one is delivered exactly as
  * milestone 1 delivered any line it did not know).
  */
-const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent", "fuse_hours", "fuse_turns", "provisional"]);
-const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "fuse_turns", "provisional"]);
+const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent", "fuse_hours", "fuse_turns", "provisional", "unsettled"]);
+const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "fuse_turns", "provisional", "unsettled"]);
 
 /** Whether line code `code` is an ending line counted for A under milestone 2 (`ENDING` or `M2_ENDING`). */
 export const isEndingLine = (code: string): boolean => ENDING.has(code) || M2_ENDING.has(code);
@@ -122,6 +122,8 @@ export const CLOSING: ReadonlySet<string> = new Set<LineCode>([
   "too_long",
   "provisional",
   "provisional_b",
+  "unsettled",
+  "unsettled_b",
   "fuse_turns",
   "fuse_hours",
   "done_b",

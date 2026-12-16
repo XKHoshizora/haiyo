@@ -117,7 +117,7 @@ export async function admitExternal(
   }
   // Somebody other than the owner caused it: the owner's one number, as in-site (`othersAdmissible` takes the same account lock, held),
   // by THE counting rule every reader shares (the owner's external key and vendor chains count, as their provider chains do).
-  if (run.lane === "others" && !(await othersAdmissible(t, config, agent.ownerId, at))) throw new OthersLimit();
+  if (run.lane === "others" && !(await othersAdmissible(t, config, agent.ownerId, at))) throw new OthersLimit(at);
   const billing = billingOf(standing);
   await t.query("update agent_runs set source = 'external', billing = $2, admitted_at = $3 where id = $1", [runId, billing, at]);
   return { billing, at };
