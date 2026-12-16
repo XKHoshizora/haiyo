@@ -79,7 +79,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 import { AskerRefused } from "../errands/limits.ts";
 import { addRead, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
-import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
+import { closeOfRun, openPictureMicroOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
@@ -5116,9 +5116,12 @@ export class DbAgentPort implements AgentPort {
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
         if (draft === "optional" && row.charge_to !== "memory") {
           const { pots } = await lockPots(t, config, run.ownerId, new Date());
-          // As settlement will charge it: the searches on the allowance first, then the model's part on its class's pots.
-          const onBalance = searchedCharge > pots.A ? searchedCharge - pots.A : 0n;
-          const after = { A: pots.A - (searchedCharge - onBalance), B: pots.B - onBalance };
+          // Everything the reply has spent or spoken for, as it will be charged: its searches and a picture it drew that its post will
+          // charge (images/records.ts `capture`) on the allowance first, then the model's part on its class's pots. Asked only when
+          // something is left after all of it.
+          const first = searchedCharge + (await openPictureMicroOfRun(t, run.id));
+          const onBalance = first > pots.A ? first - pots.A : 0n;
+          const after = { A: pots.A - (first - onBalance), B: pots.B - onBalance };
           const free = classOf(row.charge_to) === "AB" ? after.A : 0n;
           if (free + (after.B > 0n ? after.B : 0n) <= chargeable) return "stop";
         }

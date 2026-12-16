@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import { ABOUT_MAX, mayPropose } from "../src/agents/persona.ts";
 import { CONFIRMED_LINE, CONFIRMED_TURN, OWN_WORDS_TURN, OWNER_NO_PRONOUN } from "../src/agents/runtime/prompt.ts";
 import { listAgentNotes, listOwnerNotes } from "../src/memory/store.ts";
@@ -303,6 +304,29 @@ describe("the card never comes bare", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(callsHere()).toHaveLength(3);
     expect((await lastFromAgent(other.owner, other.conv, other.agent.id)).text).toBe("这是我整理的设定卡片。");
+  });
+
+  it("with what is left after the reply AND the picture it drew already spoken for, the extra sentence is not asked for: a finished picture is part of what the reply spent", async () => {
+    const PAID = { source: "site", id: "thinker" } as const;
+    const { owner, agent, conv } = await owned({ model: PAID });
+    // Nothing left of today's free amount; the reply costs 900 of the 1 500 micro-points of the balance, and its finished picture, not yet
+    // charged, holds the other 600.
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, $3)", [owner.id, siteDay(new Date(), app.deps.config.siteTimezone), app.deps.config.freeDailyMicro.toString()]);
+    await grant(db, owner.id, 1500n);
+    const hold = gateway.hangAfter(BARE);
+    const seq = (await say(owner, conv, "好的")).json.message.seq as number;
+    const working = app.agentWorker.runOnce();
+    await hold.reached;
+    const runId = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and status = 'running'", [agent.id])).rows[0]!.id;
+    await db.query(
+      `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, run_id, state, model, price_version, reserved_micro, dispatched_at, stored_at)
+       values ($1, $2, $3, $4, $1, $5, 'stored', 'm', '1', 600, now(), now())`,
+      [owner.id, agent.id, conv, seq, runId],
+    );
+    hold.release("", { usage: { inputTokens: 100, outputTokens: 100 } });
+    expect(await working).toBe(true);
+    expect(callsHere()).toHaveLength(1);
+    expect((await lastFromAgent(owner, conv, agent.id)).proposal).toMatchObject({ status: "open", persona: PERSONA });
   });
 
   it("a proposal that came with its words is posted as it is, after one call", async () => {
