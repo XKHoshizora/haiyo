@@ -171,6 +171,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "memory_judge_usage.owner_id", act: "delete", why: COUNTER },
   { column: "memory_review_state.agent_id", act: "delete", why: "their Agents' memory" },
   { column: "memory_usage.owner_id", act: "delete", why: COUNTER },
+  { column: "card_answers.person_id", act: "keep", why: "group answers stay on the tombstone and display its current name" },
   { column: "message_cards.agent_id", act: "keep", why: "the maker of a group question remains on its tombstone, as for messages.sender_id" },
   { column: "message_cards.asked_id", act: "keep", why: "the addressee of a group question stays on the tombstone. Erasing an own chat removes its cards" },
   { column: "messages.sender_id", act: "keep", why: "a message where others are stays readable for them, from 已注销用户; in their own chats the content goes (step: own chats)" },
@@ -455,7 +456,18 @@ export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{
   );
   for (const { id } of agents.rows) await retireAgent(deps, personId, id);
   await leaveGroups(deps, personId);
-  const { notices, ...done } = await deps.db.tx((t) => eraseRows(t, personId));
+  // A voter can have left long before erasure. Change the card version with
+  // the tombstone so a slower read cannot put the old name back.
+  const { notices, polls, ...done } = await deps.db.tx(async t => {
+    const result = await eraseRows(t, personId);
+    const polls = result.erased ? (await t.query<{ room: string; id: string }>(
+      `update message_cards c set version=version+1
+        where c.kind <> 'choices' and (c.asked_id=$1 or c.message_id in
+          (select message_id from card_answers where person_id=$1))
+        returning c.conversation_id as room, c.message_id as id`, [personId])).rows : [];
+    return { ...result, polls };
+  });
+  if (polls.length) deps.conversations.publish({ messages: [], conversations: [], polls }, deps.log);
   for (const n of notices) deps.noticeAgain?.(n.conversationId, n.ownerId, n.seq);
   return done;
 }

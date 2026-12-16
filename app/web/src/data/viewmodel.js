@@ -924,7 +924,10 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     truncated: Boolean(m.truncated),
     ...(m.removed === true ? { removed: true } : {}),
     ...(m.kind === "tap" && !m.removed ? { tap: m.tap ?? null } : {}),
-    ...(m.kind === "text" && m.card && !m.removed ? { card: { ...m.card, mine: m.card.askedId === meId } } : {}),
+    ...(m.kind === "text" && m.card && !m.removed ? { card: m.card.mode ? {
+      ...m.card,
+      voters: m.card.voters.map(v => ({ ...v, id: alias(v.id) })),
+    } : { ...m.card, mine: m.card.askedId === meId } } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no
     // more), and the words searched for — only in my Agent's own conversation, whatever a message carries elsewhere.
@@ -1256,11 +1259,11 @@ function pendingBaseView(p, { held, alias, now }) {
           seq: quoted.seq,
           visible: true,
           from: alias(quoted.senderId),
-          text: quoted.text ?? "",
+          text: quoted.card?.preview ?? quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
           // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
-          ...(pictureOf(quoted) ? { picture: true } : {}),
+          ...(!quoted.card?.preview && pictureOf(quoted) ? { picture: true } : {}),
           // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
           // quote carries neither and reads exactly as before albums (its words as typed).
           ...(quotedAlbum
@@ -2110,7 +2113,7 @@ export function searchHitView(wireMessage, { meId, now }) {
   }
   const attachment = m.kind === "file" ? m.attachment : null;
   const words = m.kind === "tap" ? m.tap?.preview : m.text;
-  const text = [attachment?.name, words, m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
+  const text = [attachment?.name, words, m.card?.preview ?? m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
   return {
     key: `${m.conversationId}:${m.seq}`,
     conversationId: m.conversationId,

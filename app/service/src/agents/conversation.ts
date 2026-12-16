@@ -3,6 +3,7 @@ import { turnSpeaks, type FriendTurn } from "./friends/groups.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
+import { replacePoll } from "../messages/polls.ts";
 import { postChoices, type Choice } from "../messages/choices.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
@@ -35,7 +36,7 @@ import { cleanModelText, hasVisibleText } from "../schemas.ts";
 import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
 import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
 import { maxCallsOf, storedToolCalls } from "./replay.ts";
-import { RunNotRunning, type ToolTrace } from "./runtime/port.ts";
+import { CardRefused, RunNotRunning, type ToolTrace } from "./runtime/port.ts";
 import { withoutMarkPlaced } from "./runtime/prompt.ts";
 import {
   askersHandedDown,
@@ -343,6 +344,7 @@ export interface AgentReply extends LookupFields {
   /** The timers the reply's `timer` calls set or changed: stored as `timers`, sent to every reader — the line goes under it. */
   timers?: string[];
   choice?: Choice;
+  pollPoint?: number;
 }
 
 /**
@@ -552,6 +554,7 @@ export async function postAsAgent(
   const run = await t.query<{
     status: string;
     interrupted: string | null;
+    stop_asked: boolean;
     lane: Lane;
     caller_id: string | null;
     covers: string;
@@ -567,13 +570,16 @@ export async function postAsAgent(
     group_look_shown: boolean;
     producer?: "site" | "external";
   }>(
-    `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
+    `select status, interrupted, stop_asked, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
             group_look_shown, errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
   );
   if (run.rows[0]?.status !== "running") throw new RunNotRunning(runId, run.rows[0]?.status ?? null);
   if (run.rows[0].errand_id !== errandId) throw new Error("postAsAgent: the run's errand is not the one its caller read");
+  // Stop and posting take the same Agent lock. A stop can win after the
+  // worker's last check. Only its explicitly stopped partial reply may stand.
+  if (run.rows[0].stop_asked && !reply.stopped) throw new RunNotRunning(runId, "stopped");
   const interrupted = run.rows[0].interrupted;
   if (interrupted) throw new AppError(409, interrupted);
   if (agent.deleted) throw new AppError(409, "agent_deleted");
@@ -825,9 +831,18 @@ export async function postAsAgent(
   const hidden = own || cited.webSources === undefined ? null : (claim?.shown ?? (await guardItemsOf(t, { ownerId: agent.ownerId, agentId })));
   Object.assign(body, hidden === null ? cited : shownFields(cited, hidden));
   const choices = config.chatChoices === "on" && !social && !ack;
-  if (choices && reply.choice) body.card = reply.choice;
+  if (reply.choice && !choices) throw new CardRefused(null);
+  const card = reply.choice;
+  let changedPolls: string[] = [];
+  if (card?.mode) {
+    const checked = await replacePoll(t, conversationId, agentId, card);
+    changedPolls = checked.changed;
+    if (!checked.allowed) throw new CardRefused(checked.point);
+  } else if (choices && reply.pollPoint) body.replyToSeq = reply.pollPoint;
+  if (card) body.card = card;
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
-  if (choices) await postChoices(t, message, runId, reply.choice);
+  if (choices) await postChoices(t, message, runId, card);
+  if (changedPolls.length) message.changedPolls = changedPolls;
   // Spending the invitation and posting its words are one commit. A reply that was told to ask and did not is the end of it,
   // unless it was busy drawing what its owner asked for: then the next reply may ask instead.
   if (invite && (invite.asked || !invite.picture)) {

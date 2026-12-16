@@ -176,6 +176,7 @@ export function albumLabel(files: ReadonlyArray<{ inline: boolean }>): string {
 export interface LineInput {
   kind: string;
   tap?: { preview: string } | undefined;
+  card?: { preview?: string | undefined } | undefined;
   text?: string | undefined;
   mentions?: readonly MentionLike[] | undefined;
   attachment?: { inline: boolean } | undefined;
@@ -194,6 +195,7 @@ export interface LineInput {
  * Empty: the message has nothing to show (the caller falls back to the sender's form).
  */
 export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: string) => string | null }): { text: string; cut: boolean } {
+  if (m.card?.preview) return { text: m.card.preview, cut: false };
   if (m.kind === "tap") return { text: m.tap?.preview ?? "", cut: false };
   if (m.attachments && m.attachments.length > 1) {
     const caption = m.caption ? drawnText({ text: m.caption, mentions: m.mentions, fromAgent: o.fromAgent, known: o.known }) : "";

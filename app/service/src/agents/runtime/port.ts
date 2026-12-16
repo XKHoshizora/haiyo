@@ -378,6 +378,13 @@ export interface Reply extends LookupFields {
   replayed?: boolean;
 }
 
+/** Posting rolled back because the planned card can no longer be delivered. */
+export class CardRefused extends Error {
+  constructor(readonly point: number | null) {
+    super("card refused at post");
+  }
+}
+
 /** What a reply's calls used. The two cache counts are parts of the input, never added to it (models/gateway.ts `ModelUsage`). */
 export interface Usage {
   inputTokens: number;

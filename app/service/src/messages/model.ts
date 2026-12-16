@@ -438,6 +438,7 @@ export interface StoredMessage {
   choiceAgent?: string;
   /** Already posted questions whose state changed in this commit. Only the realtime hub repeats them. */
   changedChoices?: string[];
+  changedPolls?: string[];
   /** On the first words after creation only, for the run announcement after commit. Never part of the message on the wire. */
   cancelledOpening?: { id: string; ownerId: string };
   /** Only on the just-inserted message, for the after-commit phone notification. Never in the body or on the wire. */
@@ -627,7 +628,11 @@ const wireShape = {
   kind: z.enum(["text", "file", "system"]),
   card: z.object({
     question: z.string(), options: z.array(z.string()), askedId: z.string(), asked: z.string(), maker: z.string(),
-    selected: z.number().nullable(), closesAt: z.string(), closed: z.enum(["answered", "time", "gone", "moved_on"]).nullable(),
+    selected: z.number().nullable(), closesAt: z.string(), closed: z.enum(["answered", "time", "gone", "moved_on", "all_voted", "replaced"]).nullable(),
+    mode: z.enum(["vote","signup"]).optional(), preview: z.string().optional(),
+    eligible: z.number().optional(), version: z.number().optional(), participants: z.number().optional(),
+    counts: z.array(z.number()).optional(), picks: z.array(z.number()).optional(),
+    voters: z.array(z.object({ id: z.string(), name: z.string(), options: z.array(z.number()) })).optional(),
   }).optional(),
   tap: z.never().optional(),
   /**

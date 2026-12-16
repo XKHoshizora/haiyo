@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import { pollPreview } from "./polls.ts";
 import { cardsFor, cardText } from "./choices.ts";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
@@ -49,7 +50,7 @@ import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from ".
  * `errands`, `social` (optional; every caller passes the app's whole config): whether an errand's card offers anything to do (with
  * `ERRANDS.enabled` false a card is history only) and whether the Agent an errand's card names may still be found (`SOCIAL.enabled`).
  */
-export type ReadConfig = Partial<Pick<Config, "chatChoices">> & Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory" | "images">>;
+export type ReadConfig = { fullVoters?: boolean } & Partial<Pick<Config, "chatChoices">> & Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory" | "images">>;
 
 export const QUOTE_MAX_CHARS = 200;
 
@@ -888,7 +889,14 @@ export async function toWireForReaders(
       } else if (choice && config.chatChoices === "on" && !wire.removed) {
         const { question, options, askedId } = choice.card;
         wire.card = { question, options, askedId, asked: choice.asked, maker: choice.maker, selected: choice.selected,
-          closesAt: choice.closes.toISOString(), closed: choice.closed };
+          closesAt: choice.closes.toISOString(), closed: choice.closed,
+          ...(choice.poll && choice.card.mode ? { mode: choice.card.mode, version: choice.poll.version, preview: pollPreview(choice.card),
+            eligible: choice.poll.pending.length + choice.poll.voters.length, participants: choice.poll.voters.length,
+            counts: choice.poll.counts, picks: choice.poll.picks.get(reader) ?? [], voters: config.fullVoters ? choice.poll.voters : choice.poll.faces } : {}) };
+      }
+      if (quote && wire.replyTo?.visible && config.chatChoices === "on") {
+        const source = cards.get(reader + "|" + quote.id);
+        if (source?.poll) wire.replyTo = { seq: quote.seq, senderId: source.agent, kind: "text", visible: true, text: pollPreview(source.card) };
       }
       if (quote?.kind === "tap" && wire.replyTo?.visible) {
         const source = cards.get(reader + "|" + quote.id);

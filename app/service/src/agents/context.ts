@@ -43,6 +43,7 @@ import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
+import { recentPolls } from "../messages/polls.ts";
 import { cardsFor, cardText } from "../messages/choices.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
@@ -523,6 +524,7 @@ export type Speaker = Omit<Member, "appellation">;
 
 /** A message as loaded: its entry, its seq, and where it belongs (`answers`). */
 interface Loaded {
+  pollFact?: boolean;
   personSaid?: string;
   quote: number | null;
   calls: number[];
@@ -1098,10 +1100,21 @@ async function loadPage(
       // Keep the state on the input side even when the maker is this very Agent.
       const state = { question: choice.card.question, options: choice.card.options, asked: choice.asked, closed: choice.closed,
         closedAt: choice.closedAt ? stamp(choice.closedAt) : null, selected: choice.selected === null ? null : choice.card.options[choice.selected], closes: stamp(choice.closes) };
-      const text = `（系统记录 ${stamp(choice.at)}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
+      const poll = choice.poll;
+      const result = poll && {
+        question: choice.card.question, closed: choice.closed, closedAt: state.closedAt, closes: state.closes,
+        options: choice.card.options.map((label, i) => {
+          const by = poll.voters.filter(v => v.options.includes(i)).map(v => v.name);
+          return { label, count: by.length, by };
+        }),
+        not_yet: poll.pending,
+      };
+      const text = result
+        ? `（系统记录 ${stamp(choice.at)}，${choice.maker}发起的${choice.card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`
+        : `（系统记录 ${stamp(choice.at)}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
         (choice.closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
       const fact: ContextEntry = { role: "user", text, attachments: [], created: true };
-      return [loadedOne, { ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
+      return [loadedOne, { ...loadedOne, pollFact: !!poll, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
     }
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
     // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
@@ -1198,7 +1211,7 @@ const answeredOrder = (list: readonly Loaded[], mark: string | null = null): Con
  * In the owner's chat a turn can span several lines, with an acknowledgement beside the answer. In a group adjacency
  * says nothing about who asked: follow only the calls the posting run actually answered, never another member's chatter.
  */
-function exchanges(ordered: readonly Loaded[], run: ContextRun): number[][] {
+function exchanges(ordered: readonly Loaded[], run: ContextRun, polls: readonly number[] = []): number[][] {
   const newest = ordered.findLastIndex((l) => l.entry.role === "user");
   if (newest < 0) return [];
   const units = [[newest]];
@@ -1211,6 +1224,8 @@ function exchanges(ordered: readonly Loaded[], run: ContextRun): number[][] {
       if (unit.length) units.push(unit);
       for (const i of unit) taken.add(i);
     };
+    // Reserve the dated facts before older history can consume the budget.
+    for (let i = newest; i >= 0; i--) if (ordered[i]!.pollFact && polls.includes(ordered[i]!.seq)) add([i]);
     for (let i = newest; i >= 0; i--) if (assigned.includes(ordered[i]!.seq)) add([i]);
     for (let i = newest; i >= 0; i--) {
       const l = ordered[i]!;
@@ -1438,6 +1453,15 @@ export async function loadContext(
     }
     if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions], false, earlierFiles)).loaded);
   }
+  // Keep the same visibility boundary as the ordinary page. Restore only
+  // the dated fact, never the maker's old words, files or tool calls.
+  const polls = run.choices && run.group && run.group.place !== "social"
+    ? await recentPolls(q, run.agentId, run.conversationId, line, run.upTo ?? run.coversSeq) : [];
+  const missing = polls.filter(seq => !kept.some(l => l.pollFact && l.seq === seq));
+  if (missing.length) {
+    const extra = await loadPage(q, run, 0, null, missing.length, missing);
+    kept.push(...extra.loaded.filter(l => l.pollFact));
+  }
   albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
   const unmarked = withPassage("", speakers);
@@ -1466,7 +1490,7 @@ export async function loadContext(
     budget = budgetWith(text);
   }
 
-  const floor = reserve ? { window: resolved.contextTokens, units: exchanges(ordered, run) } : undefined;
+  const floor = reserve || polls.length ? { window: resolved.contextTokens, units: exchanges(ordered, run, polls) } : undefined;
   // The attachments of every message the plan could keep (those it keeps with no attachment contents at all).
   let could = new ContextPlan(entries, budget, ratio, floor);
   could.keepOlder();

@@ -187,6 +187,11 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
         // A send without a session: what its authority rests on, taken and checked under lock before anything is read or stored.
         if (!("session" in by)) await by.hold(t);
         const sent = await sendMessage(t, conversationId, me.id, input, config, gate ?? undefined);
+        if (sent.poll) {
+          const [wire] = await toWireFor(t, me.id, [sent.message], config, app.deps.built);
+          if (!wire?.card?.mode) throw notFound();
+          return { ...sent, wire, triggered: noneTriggered(), thread: null, desk: null };
+        }
         const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
         // A message of the person thread runs no trigger (B): P's reply is never the visitor's path, and A's interjection ended this card's
         // step only (`after`), never X's ordinary replies in S or the calls waiting there.
@@ -209,6 +214,10 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       throw err;
     }
     const { message, duplicate, wire, triggered, lock, thread, desk } = sentAll;
+    if (sentAll.poll) {
+      if (!duplicate) app.realtime.pollChanged(message.conversationId, message.id);
+      return { message, wire, duplicate };
+    }
     if (desk) hub?.deskWake?.(desk);
     // (H: a card whose turns changed — P's reply, A's interjection — is delivered again: its version was raised and its push marked.)
     if (thread !== null && (thread.queued !== null || thread.changed)) app.deps.errands.afterCommit(thread.errandId, thread.queued ? { queued: thread.queued } : {});
@@ -235,7 +244,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
   /** A send of the web's: the session's principal; the album route's answer is the same shape as today's. */
   async function send(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, input: SendInput) {
     const { wire, duplicate } = await sendAs(req, { session: true, plain: typed.has(req) }, req.params.id, input);
-    return reply.code(duplicate ? 200 : 201).send({ message: wire, duplicate });
+    return reply.code(duplicate || wire.card?.mode ? 200 : 201).send({ message: wire, duplicate });
   }
 
   api.post(
@@ -255,11 +264,11 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       onRequest: async () => { if (config.chatChoices !== "on") throw notFound(); },
       schema: {
         params: z.object({ id: uuidParam, seq: positiveIntString() }), querystring: empty,
-        body: z.strictObject({ option: z.number().int().min(0).max(3), clientTxn: clientTxnParam }),
+        body: z.strictObject({ option: z.number().int().min(0).max(5), chosen: z.boolean().optional(), clientTxn: clientTxnParam }),
         response: { 200: sendResult, 201: sendResult },
       },
     },
-    (req, reply) => send(req, reply, { clientTxn: req.body.clientTxn, tap: { card: req.params.seq, option: req.body.option } }),
+    (req, reply) => send(req, reply, { clientTxn: req.body.clientTxn, tap: { card: req.params.seq, option: req.body.option, chosen: req.body.chosen } }),
   );
 
   // Several attachments in one message (design 2026-12-01 §4.2): 2–10 of your own unsent uploads here, all linked or none. With
@@ -301,14 +310,14 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     {
       schema: {
         params: z.object({ id: uuidParam, seq: positiveIntString() }),
-        querystring: empty,
+        querystring: z.strictObject({ voters: z.literal("all").optional() }),
         response: { 200: z.object({ message: wireMessageSchema, principals: principalMapSchema }) },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await oneMessageLimit(req, me.id);
-      const message = await getMessage(db, me.id, req.params.id, req.params.seq, config, app.deps.built);
+      const message = await getMessage(db, me.id, req.params.id, req.params.seq, req.query.voters ? { ...config, fullVoters: true } : config, app.deps.built);
       if (!message) throw notFound();
       return { message, principals: await principalsOf(db, [message], { id: me.id, config }) };
     },

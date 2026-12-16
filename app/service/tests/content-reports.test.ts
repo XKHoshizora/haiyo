@@ -104,7 +104,7 @@ describe("POST /api/reports/content", () => {
 });
 
 describe("message.hide {reportId}", () => {
-  it("removes a question's card and searchable copy in the same command even with offers off", async () => {
+  it.each(["choices", "vote", "signup"])("removes a %s card, answers and searchable copy in the same command even with offers off", async kind => {
     const owner = await enrolledOwner(app, db);
     const w = await world();
     const agent = await mustCreateAgent(people, w.a, { model: { source: "site", id: "fast" } });
@@ -113,19 +113,25 @@ describe("message.hide {reportId}", () => {
     // Simulate an earlier deployment's post so this operator suite keeps the feature off.
     const seq = await db.tx(async t => {
       await lockConversation(t, w.g);
-      const card = { askedId: w.c.id, sourceSeq: Number(source), question: "选哪个", options: ["甲", "乙"] };
+      const card = { ...(kind === "choices" ? {} : { mode: kind }), askedId: w.c.id, sourceSeq: Number(source), question: "选哪个", options: ["甲", "乙"] };
       const question = await insertMessage(t, w.g, agent.id, "text", { text: "答", card }, randomUUID());
       await t.query(
         `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at, search_text)
-         values ($1,$2,$3,$4,$5,'choices',now()+interval '1 day',$6)`,
-        [question.id, w.g, agent.id, w.c.id, source, [card.question, ...card.options].join(" ")],
+         values ($1,$2,$3,$4,$5,$7,now()+interval '1 day',$6)`,
+        [question.id, w.g, agent.id, w.c.id, source, [card.question, ...card.options].join(" "), kind],
       );
+      if (kind !== "choices") {
+        await t.query("insert into card_answers(message_id,person_id,options) values ($1,$2,'{0}')", [question.id,w.a.id]);
+        await t.query("insert into card_answer_retries(message_id,request_hash,option) values ($1,'test',0)", [question.id]);
+      }
       return question.seq;
     });
     expect((await db.query("select 1 from message_cards")).rowCount).toBe(1);
     const report = await reportContent(w.b, { kind: "message", conversationId: w.g, seq: Number(seq), attach: true });
     expect((await proven(owner, "message.hide", { reportId: report.json.id })).status).toBe(200);
     expect((await db.query("select 1 from message_cards")).rowCount).toBe(0);
+    expect((await db.query("select 1 from card_answers")).rowCount).toBe(0);
+    expect((await db.query("select 1 from card_answer_retries")).rowCount).toBe(0);
   });
 
   it("is a stop of someone (agents.moderate) that takes a report's id and nothing else", () => {

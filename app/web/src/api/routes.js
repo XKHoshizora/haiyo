@@ -126,7 +126,7 @@ export const tapChoice = (conversationId, seq, body) => request("POST", `/api/co
 export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`);
 export const listMessages = (conversationId, { before, limit } = {}) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/messages`, { before, limit }));
-export const getMessage = (conversationId, seq) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}`);
+export const getMessage = (conversationId, seq, { voters } = {}) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}${voters === "all" ? "?voters=all" : ""}`);
 export const setMute = (conversationId, muted) => request("PUT", `/api/conversations/${seg(conversationId)}/mute`, { muted });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 

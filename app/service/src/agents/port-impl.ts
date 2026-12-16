@@ -24,6 +24,7 @@ import { activityHere, recentActivity, recentSql, type RecentActivity } from "./
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
+import { groupCanPoll, planPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, choiceInput, OFFER_CHOICES, type Choice } from "../messages/choices.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import { refusedAudio } from "../models/audio.ts";
@@ -103,6 +104,7 @@ import {
   BUSY,
   failedEnd,
   NOTHING,
+  CardRefused,
   RunNotRunning,
   UNAVAILABLE,
   type Activity,
@@ -281,7 +283,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; choices?: boolean; tapOnly?: boolean; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
+    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -720,6 +722,7 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  */
 interface RunFlags {
   choice?: Choice;
+  pollPoint?: number;
   /** A reply a timer made (agents/timers): the fact it was made from, for its last turn and its post's mark. */
   timed?: Timed;
   /** The timers this reply's `timer` calls set or changed: its post carries them, and the line goes under it. */
@@ -780,7 +783,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { tapOnly?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
+  tools: { tapOnly?: boolean; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -1099,7 +1102,7 @@ interface FirstPlan {
    * (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.)
    * (`timeZone`, task TZ: the zone of the person the run answers, `hearerOf` — its tools' dates are in it, as its "now" is.)
    */
-  tools: { tapOnly?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
+  tools: { tapOnly?: boolean; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies. */
   forOthers: boolean;
@@ -2699,7 +2702,8 @@ export class DbAgentPort implements AgentPort {
                 ? LOOK_CLOSED_LINE
                 : "";
           const buttons = offered && offer?.tools.some(t => t.name === OFFER_CHOICES) ? "只有调用 offer_choices 才会显示选项。点选只补充原来的请求，不能授权新的操作。" : "";
-          const extra = [remarked, first, received, answer, buttons].filter(Boolean).join("\n\n");
+          const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作。" : "";
+          const extra = [remarked, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =
@@ -2826,11 +2830,13 @@ export class DbAgentPort implements AgentPort {
       // tap cannot displace that call, even if the tap came last.
       const target = inSite && !unasked && timed === null && !state.follow_up_of
         ? evidence.find(c => !away || calls.includes(c.callSeq)) : undefined;
+      const poll = mayOffer && place === "group" && target && target.seq === target.callSeq && hasVisibleText(target.text)
+        && await groupCanPoll(t, run.conversationId);
       let offer: Offer | null =
         mayOffer
           ? this.deps.toolbox!.offer(run, {
               place,
-              ...(target ? { choices: true } : {}),
+              ...(target ? { choices: true, poll: !!poll } : {}),
               ...(state.tap_only ? { tapOnly: true } : {}),
               ...(activity ? { activity: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
@@ -2950,7 +2956,7 @@ export class DbAgentPort implements AgentPort {
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
-        ? { source: { askedId: target.senderId, sourceSeq: target.seq } } : {};
+        ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(state.tap_only ? { tapOnly: true } : {}) };
       const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
       return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
@@ -5083,9 +5089,16 @@ export class DbAgentPort implements AgentPort {
     // offered it: each posts only the text its guard read) — the site's limits, its transactions under the run's locks (`lockRun`), and
     // where a stored file is kept for the post (`RunFlags.files`). A reply that holds one is posted when it ends with no words or is
     // stopped (`ToolOutcome.carries` "note": a reply that FAILS still fails, and its files are retired with it).
-    if (call.name === OFFER_CHOICES) {
+    if (call.name === OFFER_CHOICES || call.name === START_POLL) {
       if (!flags.tools.source || this.deps.config.chatChoices !== "on") return { output: { error: UNUSABLE } };
       if (flags.choice) return { output: { state: "already_offered", note: "这条回复已有一组选项，其余内容请用文字说明。" } };
+      if (call.name === START_POLL) {
+        if (flags.place !== "group" || !flags.tools.poll || flags.tools.tapOnly) return { output: { error: UNUSABLE } };
+        const plan = await planPoll(this.deps.db, run, flags.tools.source, call.input);
+        if (plan.card) flags.choice = plan.card;
+        if (plan.point) flags.pollPoint = plan.point;
+        return { output: plan.output };
+      }
       const input = choiceInput.safeParse(call.input);
       if (!input.success) return { output: { error: "问题限 1 到 40 字，选项 2 到 4 个且不重复，每个 1 到 12 字。只用单行纯文字，不带链接、账号或引用。" } };
       flags.choice = { ...input.data, ...flags.tools.source };
@@ -5870,7 +5883,8 @@ export class DbAgentPort implements AgentPort {
       // (A timer's reply is marked as one, and a reply that set or changed a timer names it: the line goes under it. Never an acknowledgement.)
       const timers = as === "reply" && flags?.timed ? { timed: { id: flags.timed.id, at: flags.timed.at, ...(flags.timed.stop ? { stop: true as const } : {}) } } : {};
       const set = as === "reply" && flags?.timers?.length ? { timers: [...flags.timers] } : {};
-      const choice = as === "reply" && flags?.choice && !written.stopped && !written.truncated ? { choice: flags.choice } : {};
+      const choice = as === "reply" && !written.stopped && !written.truncated
+        ? flags?.choice ? { choice: flags.choice } : flags?.pollPoint ? { pollPoint: flags.pollPoint } : {} : {};
       const reply: AgentReply = { ...written, ...choice, ...remembered, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.
@@ -6014,6 +6028,11 @@ export class DbAgentPort implements AgentPort {
       if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued, ...(turn.ended ? { ended: turn.ended } : {}) });
       return "posted";
     } catch (err) {
+      if (err instanceof CardRefused && flags) {
+        delete flags.choice;
+        if (err.point) flags.pollPoint = err.point;
+        throw err;
+      }
       if (err instanceof AppError && REFUSED.has(err.code)) {
         // A refused acknowledgement means the reply itself would be refused: stop it now (the worker's next poll), not after more rounds.
         if (as === "ack") this.flagsOf(run.id).stop = true;
@@ -6489,7 +6508,8 @@ export class DbAgentPort implements AgentPort {
       const refused = !posted && state.rows[0].interrupted === null && end.status === "cancelled" && end.error === undefined;
       // (Never in a social conversation: its refusals are the run's own marks, `access_ended` and the rest.)
       const removed = refused && run.conversationId !== agent.conversationId && (external ? !state.rows[0].social : this.flags.get(run.id)?.place !== "social") && !(await currentMembership(t, run.conversationId, agent.id));
-      const final = recorded(end, { posted, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
+      const final = recorded(refused && state.rows[0].stop_asked ? { status: "stopped" } : end,
+        { posted, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
       // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — of which NOTHING reached its owner
       // charges its owner nothing (fix round, review #1): no message, nothing streamed (`progressed`: its first text or thinking), and an

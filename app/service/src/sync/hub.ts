@@ -8,6 +8,7 @@ import { currentMemberIds, currentMembership, peekConversation } from "../conver
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
 import type { Built } from "../errands/basis.ts";
+import { closePolls } from "../messages/polls.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { hasReceiptUpdate, toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
 import { agentKnownSql, handleOf } from "../principals/store.ts";
@@ -102,8 +103,9 @@ export interface Connection {
 /** One unit of delivery work for a conversation; a conversation's tasks run strictly one after another. */
 type Task =
   | { kind: "choices"; ids: string[] }
+  | { kind: "polls" }
   | { kind: "messages"; fromSeq: number; toSeq: number }
-  | { kind: "membership"; principalIds: string[] }
+  | { kind: "membership"; principalIds: string[]; seatChanged: string[] }
   | { kind: "read"; marker: ReadMarker }
   | { kind: "push"; principalId: string; event: PushEvent; wanted?: () => boolean }
   /**
@@ -130,7 +132,7 @@ interface Queue {
 export interface HubDeps {
   db: Db;
   /** The site models' labels, read when a message is rendered (`via`); the site's time zone and `WHISPERS`, a whisper's copy. */
-  config: Pick<Config, "siteModels" | "siteTimezone" | "whispers" | "social">;
+  config: Pick<Config, "siteModels" | "siteTimezone" | "whispers" | "social"> & Partial<Pick<Config, "chatChoices">>;
   conversations: ConversationEvents;
   social: SocialEvents;
   reads: ReadEvents;
@@ -192,6 +194,7 @@ export class Hub {
   private readonly lookOpened = new Map<string, Set<string>>();
   private readonly unsubscribe: Array<() => void> = [];
   private timer: NodeJS.Timeout | null = null;
+  private readonly polls = new Map<string, { ids: Set<string>; timer: NodeJS.Timeout }>();
   private stopped = false;
 
   constructor(private readonly deps: HubDeps) {}
@@ -201,9 +204,10 @@ export class Hub {
     const { conversations, social, reads, log } = this.deps;
     this.unsubscribe.push(
       conversations.onMessages((messages) => this.onMessages(messages)),
-      conversations.onMembershipChanged((id, principalIds) => {
+      conversations.onPollChanged((room, id) => this.pollChanged(room, id)),
+      conversations.onMembershipChanged((id, principalIds, seatChanged) => {
         this.announcedReads.delete(id.toLowerCase()); // (A member who comes back starts a marker of their own at 0.)
-        this.enqueue(id, { kind: "membership", principalIds });
+        this.enqueue(id, { kind: "membership", principalIds, seatChanged });
       }),
       reads.onRead((marker) => this.onRead(marker)),
       social.on((principalIds) => {
@@ -227,6 +231,8 @@ export class Hub {
 
   stop(): void {
     this.stopped = true;
+    for (const { timer } of this.polls.values()) clearTimeout(timer);
+    this.polls.clear();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const off of this.unsubscribe.splice(0)) off();
@@ -655,6 +661,9 @@ export class Hub {
         conn.ws.ping();
       }
     }
+    if (this.deps.config.chatChoices === "on") {
+      for (const row of await closePolls(this.deps.db)) this.pollChanged(row.room, row.id);
+    }
     const sessions = [...this.bySession.keys()];
     if (sessions.length === 0) return;
     const live = await liveSessions(this.deps.db, sessions);
@@ -666,6 +675,7 @@ export class Hub {
   private onMessages(messages: StoredMessage[]): void {
     const ranges = new Map<string, { fromSeq: number; toSeq: number }>();
     for (const m of messages) {
+      for (const id of m.changedPolls ?? []) this.pollChanged(m.conversationId, id);
       if (m.changedChoices) this.enqueue(m.conversationId, { kind: "choices", ids: m.changedChoices });
       const r = ranges.get(m.conversationId);
       ranges.set(m.conversationId, { fromSeq: Math.min(r?.fromSeq ?? m.seq, m.seq), toSeq: Math.max(r?.toSeq ?? m.seq, m.seq) });
@@ -737,12 +747,14 @@ export class Hub {
 
   private run(conversationId: string, task: Task): Promise<void> {
     switch (task.kind) {
+      case "polls":
+        return this.pushPolls(conversationId);
       case "choices":
         return this.pushChoices(conversationId, task.ids);
       case "messages":
         return this.fanOut(conversationId, task.fromSeq, task.toSeq);
       case "membership":
-        return this.announceMembership(conversationId, task.principalIds);
+        return this.announceMembership(conversationId, task.principalIds, task.seatChanged);
       case "read":
         return this.announceRead(conversationId, task.marker);
       case "push":
@@ -792,6 +804,31 @@ export class Hub {
     if (!slot) return;
     const { conversationId, agentId, run } = slot;
     this.enqueue(conversationId, { kind: "push", principalId: owner, event: { type: "run", conversationId, agentId, run } });
+  }
+
+  // Read on the trailing edge, never queue the answer or a snapshot of the audience.
+  // A poll push goes straight to the room queue and cannot ring a phone.
+  pollChanged(room: string, id: string): void {
+    if (this.stopped || !this.byPrincipal.size || this.deps.config.chatChoices !== "on") return;
+    const key = room.toLowerCase();
+    const pending = this.polls.get(key);
+    if (pending) pending.ids.add(id);
+    else this.polls.set(key, { ids: new Set([id]), timer: setTimeout(() => this.enqueue(key, { kind: "polls" }), 1000).unref() });
+  }
+
+  private async pushPolls(room: string): Promise<void> {
+    const pending = this.polls.get(room);
+    if (!pending) return;
+    const ids = [...pending.ids];
+    pending.ids.clear();
+    try {
+      if (this.deps.config.chatChoices === "on") await this.pushChoices(room, ids);
+    } finally {
+      // Changes during the read belong in the next delivery. Measure the second from
+      // actual delivery, even if this room's queue or a database read was slow.
+      this.polls.delete(room);
+      for (const id of pending.ids) this.pollChanged(room, id);
+    }
   }
 
   private async pushChoices(conversationId: string, ids: string[]): Promise<void> {
@@ -911,7 +948,20 @@ export class Hub {
     if (this.fanned.size > REMEMBERED_CONVERSATIONS) this.fanned.delete(this.fanned.keys().next().value!);
   }
 
-  private async announceMembership(conversationId: string, principalIds: string[]): Promise<void> {
+  private async announceMembership(conversationId: string, principalIds: string[], seatChanged: string[]): Promise<void> {
+    if (this.deps.config.chatChoices === "on") {
+      for (const row of await closePolls(this.deps.db, conversationId)) this.pollChanged(row.room, row.id);
+      // Only a departure can change an existing electorate. Keep closed
+      // cards in the update when a retained answer now needs a leave label.
+      if (seatChanged.length) {
+        const changed = await this.deps.db.query<{ id: string }>(
+          `update message_cards c set version=version+1
+            where c.conversation_id=$1 and c.kind <> 'choices' and (c.closed_at is null or exists
+              (select 1 from card_answers a where a.message_id=c.message_id and a.person_id=any($2::uuid[])))
+            returning c.message_id as id`, [conversationId,seatChanged]);
+        for (const row of changed.rows) this.pollChanged(conversationId, row.id);
+      }
+    }
     const affected = this.connectedAmong(principalIds);
     if (affected.length === 0) return;
     const current = new Set(await currentMemberIds(this.deps.db, conversationId));

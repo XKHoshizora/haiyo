@@ -1,3 +1,4 @@
+import { answerPoll } from "./polls.ts";
 import { tapChoice, type TapInput } from "./choices.ts";
 import { createHash } from "node:crypto";
 import { addressRanges, checkPicked, mentionsAtSend } from "../agents/mentions.ts";
@@ -91,10 +92,12 @@ export async function sendMessage(
   input: SendInput,
   config: Pick<Config, "social">,
   gate?: SendGate,
-): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock }> {
+): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock; poll?: true }> {
   const lock = await lockForWrite(t, conversationId, senderId);
   const fingerprint = input.tap
-    ? createHash("sha256").update(JSON.stringify(["tap", input.tap.card, input.tap.option])).digest("hex")
+    ? createHash("sha256").update(JSON.stringify(input.tap.chosen === undefined
+        ? ["tap", input.tap.card, input.tap.option]
+        : ["poll", input.tap.card, input.tap.option, input.tap.chosen])).digest("hex")
     : sendFingerprint(input);
 
   const prior = await t.query<MessageRow & { client_fingerprint: string | null }>(
@@ -112,6 +115,13 @@ export async function sendMessage(
 
   if (input.tap) {
     await assertCanSend(t, lock, config);
+    // Only polls take a desired state. A tap from an older tab cannot cast a vote.
+    if (input.tap.chosen !== undefined) {
+      if (lock.conversation.type !== "group") throw new AppError(409, "closed");
+      const answer = await answerPoll(t, conversationId, senderId, input.tap, input.clientTxn);
+      if (!answer) throw new AppError(409, "closed");
+      return { ...answer, lock, poll: true };
+    }
     return { message: await tapChoice(t, conversationId, senderId, input.tap, input.clientTxn, fingerprint), duplicate: false, lock };
   }
   const album = input.attachmentIds;

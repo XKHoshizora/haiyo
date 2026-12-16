@@ -448,3 +448,41 @@ it("updating an old choice during a reply leaves its stream and group status alo
   t.socket.emit(push(wire(A1, 2, AG1, "好")));
   expect(box.model.runs[A1].posted).toBe(true);
 });
+
+it("reconnecting refreshes old and detached polls once in each group, including closed results", async () => {
+  const ids = [G1, "second"];
+  const rooms = ids.map(id => group(id, { lastSeq: 40 }));
+  const poll = (id, seq, version) => wire(id, seq, AG1, "", { card: { mode: "vote", version, closed: seq === 2 || version > 1 ? "time" : null } });
+  const t = fakeTransport({
+    sync: () => syncOf(rooms, ids.flatMap(id => [poll(id, 1, 1), ...range(id, 2, 40)])),
+    message: (id, seq) => ({ message: poll(id, seq, 2), principals: {} }),
+  });
+  const { box, timers } = run(t);
+  await settle();
+  box.model.windows[G1] = { messages: [poll(G1, 1, 1), poll(G1, 2, 1)] };
+  t.handlers.sync = () => syncOf(rooms, ids.flatMap(id => range(id, 11, 40)));
+  t.socket.drop(1006);
+  timers.advance(timers.delays()[0]);
+  await settle();
+  for (const id of ids) expect(box.model.messages[id][0].card).toMatchObject({ version: 2, closed: "time" });
+  expect(box.model.windows[G1].messages.map(m => m.card.version)).toEqual([2,2]);
+  expect(t.agentLog.filter(([kind]) => kind === "message")).toHaveLength(3);
+});
+
+it("a rate limit on reconnect defers the poll refresh without losing it or blocking the chat", async () => {
+  const poll = version => wire(G1, 1, AG1, "", { card: { mode: "signup", version } });
+  const t = fakeTransport({
+    sync: () => syncOf([group(G1, { lastSeq: 1 })], [poll(1)]),
+    message: () => { throw apiError(429, "rate_limited"); },
+  });
+  const { box, timers, statuses } = run(t);
+  await settle();
+  t.socket.drop(1006);
+  timers.advance(timers.delays()[0]);
+  await settle();
+  expect(statuses.at(-1)).toBe("live");
+  t.handlers.message = () => ({ message: poll(2), principals: {} });
+  timers.advance(60_000);
+  await settle();
+  expect(box.model.messages[G1][0].card.version).toBe(2);
+});

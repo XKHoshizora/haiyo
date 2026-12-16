@@ -282,6 +282,9 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ["select status, interrupted, stop_asked, lane, caller_id, covers_seq::text as covers,",
+    "select status, interrupted, lane, caller_id, covers_seq::text as covers,",
+    "posting reads the accepted stop in the same statement under the Agent lock"],
   // 161. These existing reads distinguish a typed owner message from a textless tap.
   [shapeOf(`, (select bool_and(m.kind = 'tap') from messages m join principals p on p.id = m.sender_id
     where m.conversation_id = agent_runs.conversation_id and m.seq = any(coalesce(agent_runs.call_seqs, array[agent_runs.covers_seq]))

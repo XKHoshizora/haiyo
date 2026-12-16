@@ -17,8 +17,19 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
-const gateway = scriptedGateway();
-const { app, db } = useApp({ env: { ...SITE_ENV, CHAT_CHOICES: "on" }, models: gateway, agentWorker: false, tools: true });
+// A reply can end with a card call. Its script must not expect the next test's
+// independent reply to pass that call back for another model round.
+let gateway = scriptedGateway();
+const models = {
+  stream: (...args: Parameters<typeof gateway.stream>) => gateway.stream(...args),
+  listModels: (...args: Parameters<typeof gateway.listModels>) => gateway.listModels(...args),
+};
+afterEach(() => {
+  const left = gateway.pending();
+  gateway = scriptedGateway();
+  expect(left).toBe(0);
+});
+const { app, db } = useApp({ env: { ...SITE_ENV, CHAT_CHOICES: "on" }, models, agentWorker: false, tools: true });
 afterEach(closeAllSockets);
 const input = { question: "样式？", options: ["典雅", "素朴"] };
 const tool = { name: "offer_choices", input };
@@ -40,9 +51,10 @@ async function offer(shared = false) {
   const room: string = shared ? await group(app, owner, "出游", [who, await signUp(app, "third")]) : agent.conversationId;
   if (shared) expect((await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: agent.id })).status).toBe(201);
   const m = await say(who, room, shared ? "@host_bot 选风格" : "帮我画张卡片");
-  gateway.callTools([tool], { text: "先看看。" }).reply("你喜欢哪种？");
+  gateway.callTools([tool, { name: "search_messages", input: { query: "样式" } }], { text: "先看看。" }).reply("你喜欢哪种？");
   await run();
   const seq = m.seq + 2;
+  expect((await read(who, room, seq - 1)).text === "先看看。").toBe(true);
   expect((await read(who, room, seq - 1)).card).toBeUndefined();
   const message = await read(who, room, seq);
   expect(message.card).toMatchObject({ ...input, askedId: who.id, closed: null });
@@ -61,7 +73,7 @@ it("checks the whole offer before accepting any labels", () => {
 
 it("a tap is textless, quotes its question and continues exactly M in one reply, including a chained offer", async () => {
   const { owner, room, seq, m } = await offer();
-  expect((await api(app, owner, "GET", "/api/site")).json.minWebBuild).toBe(3);
+  expect((await api(app, owner, "GET", "/api/site")).json.minWebBuild).toBe(4);
   const r = await tap(owner, room, seq, 1, "once");
   expect(r.status).toBe(201);
   expect(r.json.message).not.toHaveProperty("text");
@@ -334,4 +346,40 @@ it.each([true, false])("typed calls keep their ordinary tools when folded with a
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "offer_choices")).toBe(true);
   const latest = await db.query("select source_seq::int as seq from message_cards where conversation_id=$1 and closed_at is null", [room]);
   expect(latest.rows).toEqual([{ seq: typed.seq }]);
+});
+
+it("the words with just a card finish the reply, settle once and keep the preceding lookup", async () => {
+  const owner = await signUp(app, "host");
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+  const room = agent.conversationId;
+  const socket = await connect(app, owner);
+  const start = await say(owner, room, "选风格");
+  const before = gateway.calls.length;
+  const usage = { inputTokens: 321, outputTokens: 42 };
+  gateway.callTools([{ name: "search_messages", input: { query: "样式" } }], { usage })
+    .callTools([tool], { text: "喜欢哪种？", usage });
+  await run();
+  expect(gateway.calls.length - before).toBe(2);
+  await socket.waitFor(f => f.type === "run" && f.run.status === "done");
+  const deltas = socket.events.filter(f => f.type === "delta");
+  expect(deltas.some(f => f.reset)).toBe(false);
+  expect(deltas.map(f => f.text ?? "").join("") === "喜欢哪种？").toBe(true);
+  const posted = socket.events.filter(f => f.type === "message" && f.message.senderId === agent.id);
+  expect(posted.map(f => f.message.seq)).toEqual([start.seq + 1, start.seq + 1]);
+  expect(posted.every(f => f.message.card && !f.message.ack)).toBe(true);
+  const reply = await read(owner, room, start.seq + 1);
+  expect(reply.text === "喜欢哪种？").toBe(true);
+  expect(reply.card).toMatchObject(input);
+  const runId = await latestRunId(db, room);
+  expect((await db.query("select input_tokens::int as i, output_tokens::int as o from usage_records where run_id=$1", [runId])).rows)
+    .toEqual([{ i: 642, o: 84 }]);
+  expect((await db.query("select 1 from messages where conversation_id=$1 and seq>$2", [room,start.seq])).rowCount).toBe(1);
+  await say(owner, room, "继续");
+  const ticket = (await app.agentPort.claimNext())!;
+  const begun = await app.agentPort.begin(ticket);
+  await app.agentPort.finish(ticket, { status: "done" }, null, NOTHING);
+  const history = "call" in begun ? JSON.stringify(begun.call.messages) : "";
+  expect(history.split("喜欢哪种？").length).toBe(2);
+  expect(history.includes("search")).toBe(true);
+  expect(history.includes("offer_choices")).toBe(false);
 });
