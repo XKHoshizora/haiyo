@@ -31,7 +31,11 @@ const places: Record<string, (m: Moment, forCache: boolean) => SystemText> = {
   "friend chat": (m, c) => friendSystemText(agent, owner, friend, m.now, ZONE, m.mark, c),
 };
 const still = (t: SystemText) => t.text.slice(0, t.stays);
-const letters = (s: string) => [...s.replace(/\s/g, "")].sort().join("");
+/** A text's sentences and lines, blank ones left out. The arranged text moves them whole: the day can leave the end of a line that
+ * stays (an Agent group's first line), never a word of an instruction. */
+const lines = (s: string) => s.split(/\n|(?<=[。！？])/).filter((l) => l.trim() !== "");
+/** Whether `part` is some of `whole`'s lines in `whole`'s order. */
+const inOrder = (part: string[], whole: string[]) => part.reduce((i, line) => (i < 0 ? i : whole.indexOf(line, i) < 0 ? -1 : whole.indexOf(line, i) + 1), 0) >= 0;
 const HEADING = "以上说明一直有效，到这里结束。下面由系统写明这次回复的情况和规则：";
 
 describe.each(Object.entries(places))("the text of a reply in %s", (place, build) => {
@@ -49,14 +53,19 @@ describe.each(Object.entries(places))("the text of a reply in %s", (place, build
     expect(text.slice(stays).startsWith(`\n\n${HEADING}\n今天是2026年11月1日`)).toBe(true);
   });
 
-  it("says everything the ordinary text says, once, and nothing more but that line", () => {
+  it("says every sentence the ordinary text says, word for word, once, each part in the ordinary order, and nothing more but that line", () => {
     for (const m of [one, other]) {
       const [was, now] = [build(m, false), build(m, true)];
       expect(was.stays).toBeUndefined();
       expect(was.text).not.toContain(HEADING);
-      expect(letters(now.text.replace(HEADING, ""))).toBe(letters(was.text));
+      for (const [arranged, ordinary] of [[now.text, was.text], [now.rest, was.rest]] as const) {
+        const after = arranged.slice(now.stays);
+        expect(after.startsWith(`\n\n${HEADING}\n`)).toBe(true);
+        const [first, then] = [lines(arranged.slice(0, now.stays)), lines(after.slice(HEADING.length + 3))];
+        expect([...first, ...then].sort()).toEqual(lines(ordinary).sort());
+        expect([inOrder(first, lines(ordinary)), inOrder(then, lines(ordinary))]).toEqual([true, true]);
+      }
       expect(now.passage).toBe(was.passage);
-      expect(letters(now.rest.replace(HEADING, ""))).toBe(letters(was.rest));
       expect(systemTokens(now, 1) - systemTokens(was, 1)).toBeLessThan(45);
     }
   });
