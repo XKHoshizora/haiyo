@@ -280,6 +280,13 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // Migrations 147 and 148 together: the admission's update writes 每日额度's three columns and then the price for cached input; this
+  // turns it into 每日额度's text alone, which its own entry below turns back again.
+  [
+    ", free_daily_micro = $14, cached_input_micro_per_token = $15 where id = $1",
+    ", free_daily_micro = $14 where id = $1",
+    "admission writes the price for cached input after 每日额度's columns (metering/admit.ts `admitRun`)",
+  ],
   // Migration 148: settlement keeps what the upstream said of a prompt cache, and a run keeps its price for cached input. The same
   // statements as before, each with one or two columns more: no statement, no lock.
   [", debt_micro, cache_read_tokens, cache_write_tokens) values", ", debt_micro) values", "settlement records the cache counts in its one insert"],
