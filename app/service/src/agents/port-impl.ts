@@ -2877,7 +2877,7 @@ export class DbAgentPort implements AgentPort {
       summary_backlog: loaded.leftOut?.messages ?? 0,
       summary_carried: loaded.summary !== null,
       tools_removed_for_room: removed !== undefined,
-    });
+    }, config.reply.promptCache === "on");
     diagnostics.gist_outcome = mine.gist ?? null;
     diagnostics.window_retry = retry !== undefined && "smaller" in retry.target;
     if (mine.following) diagnostics.promise = { asked: true, followed_up: true, acted: false };

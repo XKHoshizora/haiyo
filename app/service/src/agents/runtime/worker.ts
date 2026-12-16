@@ -466,8 +466,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       record.plain_fallback = false;
     }
     // A round that reported nothing says nothing about the others, and a reply none of whose rounds did stays unknown. Each count is
-    // a part of that round's input already: it is kept for the record alone and never reaches the meter.
-    if (diagnostics?.record.shown_entries != null) {
+    // a part of that round's input already. Only a deployment that caches prompts writes the record that has them (version 9).
+    if (diagnostics?.record.shown_entries != null && diagnostics.record.version === 9) {
       const { record } = diagnostics;
       const { cachedInputTokens: read, cacheWriteTokens: written } = finished?.usage ?? {};
       if (read !== undefined) record.cache_read_tokens = (record.cache_read_tokens ?? 0) + read;

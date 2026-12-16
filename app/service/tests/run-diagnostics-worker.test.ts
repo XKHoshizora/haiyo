@@ -47,7 +47,7 @@ const nothing = async () => {};
 async function run(models: ScriptedGateway, options: {
   window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean;
   stop?: boolean; ordinary?: boolean; resize?: boolean; shouldStop?: () => boolean;
-  check?: () => void; cachePrefix?: ModelCall["cachePrefix"];
+  check?: () => void; cachePrefix?: ModelCall["cachePrefix"]; cached?: boolean;
 } = {}) {
   const model = await resolve(options.window);
   const system = { rest: "界".repeat(1000), passage: "" };
@@ -60,7 +60,7 @@ async function run(models: ScriptedGateway, options: {
     window_tokens: model.contextTokens, window_basis: model.windowBasis, output_cap: model.call.maxOutputTokens, thinking_allowance: model.thinkingAllowance,
     reasoning_asked: "max", system_tokens: systemTokens(system), history_budget: budget, tool_reservation: reserved,
     floor_kept: true, summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
-  });
+  }, options.cached === true);
   const prepared: Prepared = {
     diagnostics: { record: diagnostics, reasoningBasis: model.reasoningBasis, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
     call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages, ...(options.cachePrefix ? { cachePrefix: options.cachePrefix } : {}) },
@@ -234,13 +234,16 @@ describe("a reply at the highest level", () => {
   it("adds up what each round read from a cache and wrote to one, a charged failure's included, and tells silence from zero", async () => {
     const usage = { inputTokens: 80, outputTokens: 3, cachedInputTokens: 50, cacheWriteTokens: 20 };
     const counts = async (models: ScriptedGateway, ordinary = false) => {
-      const { diagnostics: r } = await run(models, { ordinary });
-      return [r.cache_read_tokens, r.cache_write_tokens];
+      const { diagnostics: r } = await run(models, { ordinary, cached: true });
+      return r.version === 9 ? [r.cache_read_tokens, r.cache_write_tokens] : r.version;
     };
     expect(await counts(scriptedGateway().callTools([call], { usage }).fail("thinking_exhausted", { usage: { ...usage, cachedInputTokens: 16 } }))).toEqual([66, 40]);
     expect(await counts(scriptedGateway().callTools([call]).reply("1", { usage }))).toEqual([50, 20]);
     expect(await counts(scriptedGateway().reply("1", { usage: { inputTokens: 1, outputTokens: 1 } }), true)).toEqual([null, null]);
     expect(await counts(scriptedGateway().reply("1", { usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 } }), true)).toEqual([0, null]);
+    // A deployment that caches nothing keeps the record it always kept, whatever the vendor reports.
+    const { diagnostics: plain } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage }));
+    expect([plain.version, "cache_read_tokens" in plain, "cache_write_tokens" in plain]).toEqual([8, false, false]);
   });
 
   it("a call that can be made again behind the same text keeps its place in the cache, a one-off call asks for none", async () => {
