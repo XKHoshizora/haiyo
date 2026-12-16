@@ -5,7 +5,7 @@ import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
 import { asksOf, incomingErrands, leaveAsks, type Ask, type ExternalSeam, type WaitingNotice } from "./authority.ts";
 import type { CancelReason } from "./contracts.ts";
-import { vendorPays } from "./kind.ts";
+import { byUrlSql, vendorPays } from "./kind.ts";
 import { sweepWaiting } from "./waiting.ts";
 
 /**
@@ -114,7 +114,7 @@ export async function stampDeadlines(q: Queryable, runId: string | null = null):
             outcome_at_deadline = case when x.hosted or x.pull then 'agent_no_answer' when x.errand then 'agent_offline' when x.others_key then 'waiting' else 'agent_offline' end
        from (select q.id,
                     coalesce((select ${vendorPays("xa")} from external_agents xa where xa.agent_id = q.agent_id), false) as hosted,
-                    exists (select 1 from external_agents xa where xa.agent_id = q.agent_id and xa.route = 'mcp' and xa.billing = 'subscription') as pull,
+                    exists (select 1 from external_agents xa where xa.agent_id = q.agent_id and ${byUrlSql("xa")}) as pull,
                     q.errand_step is not null as errand,
                     q.errand_step in ('step', 'answer', 'extension') as turn,
                     q.lane = 'others'

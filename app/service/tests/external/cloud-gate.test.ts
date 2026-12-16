@@ -36,6 +36,24 @@ describe("wired, with no assistant open", () => {
     const models = JSON.parse((await app.inject({ method: "GET", url: "/api/models", headers: { cookie: me.cookie } })).body);
     expect([models.external, "externalCloud" in models]).toEqual([true, false]);
   });
+
+  it("answers at each of their addresses, signed in or not, exactly as at an address that never was", async () => {
+    const me = await signUp(app, "gatesame");
+    const answer = async (method: string, url: string, cookie: string | null) => {
+      const res = await app.inject({
+        method: method as "GET" | "POST" | "DELETE",
+        url,
+        headers: { ...(cookie === null ? {} : { cookie }), ...(method === "POST" ? { "content-type": "application/json", authorization: "Bearer hya_x" } : {}) },
+        ...(method === "POST" ? { payload: '{"request":"x"}' } : {}),
+      });
+      return [res.statusCode, res.body, res.headers["www-authenticate"] ?? null, res.headers.location ?? null, res.headers.allow ?? null];
+    };
+    for (const route of WHEN_CLOUD) {
+      const [method, url] = route.split(" ") as [string, string];
+      const never = url.startsWith("/api/") ? "/api/never-was" : "/never-was";
+      for (const cookie of [null, me.cookie]) expect([route, await answer(method, url, cookie)]).toEqual([route, await answer(method, never, cookie)]);
+    }
+  });
 });
 
 describe("one open, then closed", () => {

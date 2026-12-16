@@ -155,7 +155,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "150_external_cloud_connectors":
-    "150's Down REFUSES while an assistant is connected by URL or an Agent made for one is not deleted. Otherwise it drops external_oauth_clients and external_oauth_requests: every such app registers and signs in again. The rows of deleted Agents stay as they are. It must be undone before the migration under it.",
+    "150's Down REFUSES while an assistant is connected by URL or an Agent made for one is not deleted. Otherwise it drops external_oauth_requests: every sign-in under way is lost, and such an app signs in again. The rows of deleted Agents stay as they are. It must be undone before the migration under it.",
   "146_reply_follow_up":
     "146's Down drops the link from a follow-up to the reply that announced the action. Both runs and their messages remain. Finish queued and running follow-ups and stop the service first. It must be undone before 145.",
   "145_site_effort_refusals":

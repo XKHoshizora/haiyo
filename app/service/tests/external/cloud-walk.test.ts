@@ -61,7 +61,9 @@ describe("an assistant connected by URL, from the address to the answer and to �
     const listed = async () => (await call(owner, "GET", "/api/agents")).json.agents.find((a: any) => a.name === "出差时的我");
     const before = await listed();
     expect(before.external).toMatchObject({ product: id, mark: `外接 · ${name}`, family: "hosted", route: "mcp", form: "owner_only", billing: "subscription", bound: false });
-    expect([before.model, before.memory, before.proactive, before.webSearch, before.sharedNotes]).toEqual([null, false, false, false, false]);
+    expect([before.model, before.memory, before.proactive, before.sharedNotes]).toEqual([null, false, false, false]);
+    // (Web search is not in the view while this site offers none: what is stored is read.)
+    expect((await db.query<{ web: boolean }>("select web_search as web from agents where principal_id = $1", [before.id])).rows[0]!.web).toBe(false);
     const code = client.callback(begun, pressed.json.redirect);
     const tokens = await client.exchange(begun, code);
     expect([tokens.status, tokens.json.token_type, tokens.json.expires_in, tokens.json.scope, tokens.headers["cache-control"]]).toEqual([200, "Bearer", 900, "haiyo.agent", "no-store"]);
@@ -99,7 +101,9 @@ describe("an assistant connected by URL, from the address to the answer and to �
     expect(await answersIn(agent.conversationId, agent.id)).toEqual(["九点四十起飞，酒店订好了。"]);
     // (Its owner's own allowance: the site paid nothing, held nothing, recorded no use.)
     expect(await runsIn(agent.conversationId)).toEqual([{ status: "done", error: null, billing: "subscription", source: "external" }]);
-    expect((await db.query("select 1 from usage_records")).rowCount).toBe(0);
+    // (Settled as every external run is, migration 102: one row of its own, nothing charged to anybody.)
+    const used = await db.query("select source, cost_micro::int as cost, (free_micro + balance_micro + forgiven_micro)::int as charged from usage_records where agent_id = $1", [agent.id]);
+    expect(used.rows).toEqual([{ source: "external", cost: 0, charged: 0 }]);
     // The answer lost on its way and sent again: answered once.
     const again = await client.tool("haiyo_answer", { item, text: "九点四十起飞，酒店订好了。" });
     expect([again.isError, again.said.status]).toEqual([false, "answered"]);
@@ -232,7 +236,9 @@ describe("what the owner sees of it", () => {
     await db.query("update external_oauth_requests set expires_at = now() - interval '2 days'");
     await sweep();
     expect((await call(owner, "GET", `/api/agents/${c.agentId}`)).json.external.bound).toBe(false);
-    expect((await db.query("select (select count(*) from external_tokens)::int as tokens, (select count(*) from external_oauth_requests)::int as requests, (select count(*) from external_oauth_clients)::int as clients")).rows[0]).toEqual({ tokens: 0, requests: 0, clients: 1 });
+    expect((await db.query("select (select count(*) from external_tokens)::int as tokens, (select count(*) from external_oauth_requests)::int as requests")).rows[0]).toEqual({ tokens: 0, requests: 0 });
+    // (The client it registered is kept nowhere and is good still: its next sign-in begins.)
+    expect(await browserOf(app, owner).open(c.client.begin().url)).not.toBeNull();
   });
 
   it("it stays in the private chat: not in a group, no computer to pair, no test message", async () => {

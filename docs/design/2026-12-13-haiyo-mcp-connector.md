@@ -17,7 +17,7 @@ next call.
 | Groups | Everyone there reads the answer, and the assistant can read the owner's mail. Such an Agent cannot be added to one. |
 | Three of five tools, the profile tool, cursors | One thing can wait at a time, so looking and reading are one call. OpenAI: accounts connect without a profile tool. |
 | Claude Code and Codex by loopback address | They run on the computer and connect through the connector. Any local process could claim a loopback address. |
-| Client secrets, the client's own revoke endpoint, metadata documents (CIMD) | Every client is public and proves itself by PKCE, so there is no secret to keep. Haiyo's page is the one place to end it. CIMD makes the site fetch an address a stranger names. |
+| Client secrets, a stored registration, the client's own revoke endpoint, metadata documents (CIMD) | Every client is public and proves itself by PKCE, so there is no secret to keep. Its id says its product and carries the site's mark, so registering, which anybody may do, stores nothing. Haiyo's page is the one place to end it. CIMD makes the site fetch an address a stranger names. |
 | Doorbells, Claude's routines, Events, directories | Nothing wakes an assistant yet. First see whether looking when asked is good enough. |
 | A product per app, a new form `mcp` | `owner_only` already says it. Two products were added (`claude_app`, `chatgpt`), a hosted Agent may be on its owner's subscription, and a check on the row holds it to its owner alone. |
 
@@ -44,16 +44,16 @@ client in `cloud-walk.test.ts`, the gate is in `cloud-gate.test.ts`.
 |---|---|---|
 | A1–A6 | A code stolen, replayed, raced, late, shown by another client, or used after the owner changed their mind | PKCE; any presentation spends it; shown again it ends what it gave; one minute; bound to client, address, session and the binding the owner saw |
 | B1–B6 | A refresh token stolen or used twice at once; an old access token; a token at another door; what a leaked table or log gives | Rotation, and reuse ends the connection; a refresh voids the pair before it; a token opens one Agent's two tools; hashes only, nothing logged |
-| C1–C7 | A client posing as another, look-alike addresses, open redirects, a forged Host, somebody else answering the page, a consent skipped | Exact addresses from our own table; the client's name is never read; an unknown address keeps the browser on Haiyo; the first session owns the request; always a press |
-| D1–D2 | A page in the owner's browser calling with their cookie; the link in an image | The endpoint reads no cookie; foreign `Origin` refused; no CORS; beginning a sign-in does nothing |
-| E1–E6 | Somebody else's Agent or item; a disabled owner, a deleted or paused Agent, terms due; 断开 while an answer is on its way | Everything read from the token's row at every call, and again under the locks that post |
+| C1–C8 | A client posing as another, look-alike addresses, open redirects, a forged Host, somebody else answering the page, a consent skipped, a client id made up or altered | Exact addresses from our own table; the client's name is never read; an unknown address keeps the browser on Haiyo; the first session owns the request; always a press; a client id carries the site's mark |
+| D1–D2 | A page in the owner's browser calling with their cookie or asking leave first; the link in an image | The endpoint reads no cookie; foreign `Origin` refused; no CORS, no preflight granted; beginning a sign-in does nothing |
+| E1–E7 | Somebody else's Agent or item; a disabled owner, a deleted or paused Agent, terms due; 断开 while an answer is on its way; an Agent its vendor pays for, on the same product and route | Everything read from the token's row at every call, and again under the locks that post; one reading of "connected by URL" (route and the owner's own allowance) everywhere |
 | F1–F3 | Other people's words reaching the assistant: messages, quotes, names, titles, file names, notices, reports, old answers, errors | One reader, of the owner's own `text` in one conversation; every other sentence is a constant; the row cannot be set to answer others |
 | G1–G3 | An argument claiming a recipient, an owner or a permission; an answer posing as consent; headers that disagree with the body | Strict schemas; an answer is only text in the private chat, its markup for a card refused; mismatch refused |
-| H1–H2 | Parsing for strangers, long bodies, floods (H2 is in `cloud-gate.test.ts`) | The token is checked before the body; 64 KiB; per address and per connection limits |
+| H1–H3 | Parsing for strangers, long bodies, floods of calls, of registrations and of sign-ins begun (H2 is in `cloud-gate.test.ts`) | The token is checked before the body; 64 KiB; per address and per connection limits; registering stores nothing (C8); a sign-in nobody finished goes at its end |
 
-**Accepted.** A stolen access token works for up to a quarter of an hour. A refresh whose answer is lost costs a new sign-in. The owner can paste somebody else's words into
+**Accepted.** A stolen access token works for up to a quarter of an hour. A call already under way when the owner presses 断开 finishes: a look returns what the owner wrote until then; an answer is refused under the locks unless it was posted first (E6). A refresh whose answer is lost costs a new sign-in. The owner can paste somebody else's words into
 the chat, and they then go out as the owner's. The vendor keeps what it read. Somebody who presses 连接 on a link another person sent them connects that person's
-assistant, unless the vendor ties the answer to the browser that asked: the page names the app and the host and says to press 取消, and the trial by hand must try it. The connection says 已连接 until its refresh token runs out, also when the owner removed
+assistant, unless the vendor ties the answer to the browser that asked: the page names the app and the host and says to press 取消, and the trial by hand must try it. With the gate shut every address of this slice answers as one that never was (`cloud-gate.test.ts`), and the web's `/connect` goes home without a word of it. The connection says 已连接 until its refresh token runs out, also when the owner removed
 it in the vendor's app.
 
 ---

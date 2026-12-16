@@ -3,7 +3,6 @@ import { connectedByUrl } from "../agents/external/kind.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
-import { externalWire } from "../messages/principals.ts";
 import { ownerActive } from "../principals/active.ts";
 import { checkGroupAgents, checkGroupAudience, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
@@ -37,11 +36,11 @@ async function mayAdd(t: Tx, actorId: string, targetId: string): Promise<boolean
 
 /**
  * An assistant its owner connected by URL stays out of groups (409 `private_only`, its owner alone can be told: nobody else can bring an
- * external Agent in). It can reach its owner's mail and files, and what it says in a group is read by everyone there. No statement on a
- * site without external Agents.
+ * external Agent in). It can reach its owner's mail and files, and what it says in a group is read by everyone there. Given the external
+ * Agents only: none, no statement.
  */
-async function refusePrivateOnly(t: Tx, agentIds: readonly string[]): Promise<void> {
-  if (externalWire() !== null && (await connectedByUrl(t, agentIds))) throw new AppError(409, "private_only");
+async function refusePrivateOnly(t: Tx, externalIds: readonly string[]): Promise<void> {
+  if (await connectedByUrl(t, externalIds)) throw new AppError(409, "private_only");
 }
 
 /**
@@ -106,8 +105,7 @@ export async function createGroup(
   await t.query("lock table blocks in share mode");
   await checkGroupAudience(t, audience);
   for (const m of memberIds) if (!(await mayAdd(t, creatorId, m))) throw forbidden();
-  await checkGroupAgents(t, creatorId, agentIds, "create");
-  await refusePrivateOnly(t, agentIds);
+  await refusePrivateOnly(t, await checkGroupAgents(t, creatorId, agentIds, "create"));
 
   // Until the stored group types meet, only a group without people needs the judgement row. Neither a
   // friendship nor a pair conversation is created here. The new row is private until all stays and notices
@@ -222,9 +220,13 @@ async function seat(t: Tx, conversation: ConversationRow, actorId: string, princ
 async function addAgent(t: Tx, conversationId: string, actorId: string, agentId: string, ownerId: string | null): Promise<Change> {
   const { conversation } = await lockGroup(t, conversationId, actorId);
   if (ownerId !== actorId) throw forbidden();
-  const { rows } = await t.query<{ deleted: boolean }>("select deleted_at is not null as deleted from agents where principal_id = $1 for update", [agentId]);
+  const { rows } = await t.query<{ deleted: boolean; external: boolean }>(
+    "select deleted_at is not null as deleted, producer = 'external' as external from agents where principal_id = $1 for update",
+    [agentId],
+  );
   if (rows[0]?.deleted !== false) throw forbidden();
-  await refusePrivateOnly(t, [agentId]);
+  // (Asked of an external Agent only: an in-site Agent joins with the statements it always did, wire.test.ts.)
+  if (rows[0].external) await refusePrivateOnly(t, [agentId]);
   if (await currentMembership(t, conversationId, agentId)) throw new AppError(409, "already_member");
   return seat(t, conversation, actorId, agentId, true);
 }

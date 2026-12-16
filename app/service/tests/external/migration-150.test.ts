@@ -15,7 +15,7 @@ it("150 will not go while an assistant is connected by URL or its Agent is there
   const owner = await signUp(app, "downwithcloud");
   const c = await connect(app, owner, VENDORS.claude_app);
   expect(DOWN_REMOVES[name]).toMatch(/REFUSES/);
-  expect(DOWN_REMOVES[name]).toContain("external_oauth_clients");
+  expect(DOWN_REMOVES[name]).toContain("external_oauth_requests");
   const post = (path: string) => app.inject({ method: "POST", url: path, headers: { cookie: owner.cookie }, payload: {} });
   try {
     await undoAfter(url, name);
@@ -25,12 +25,12 @@ it("150 will not go while an assistant is connected by URL or its Agent is there
     await expect(down()).rejects.toThrow(/0 assistant.* 1 Agent/);
     expect((await app.inject({ method: "DELETE", url: `/api/agents/${c.agentId}`, headers: { cookie: owner.cookie } })).statusCode).toBe(200);
     await down();
-    expect((await db.query("select to_regclass('external_oauth_clients') as c, to_regclass('external_oauth_requests') as r")).rows[0]).toEqual({ c: null, r: null });
+    expect((await db.query("select to_regclass('external_oauth_requests') as r")).rows[0]).toEqual({ r: null });
     // (A hosted Agent is its vendor's to pay for again.)
     await expect(db.query("update external_agents set updated_at = now() where agent_id = $1", [c.agentId])).rejects.toThrow(/external_agents_hosted_vendor/);
   } finally {
     await runMigrations(url, { quiet: true });
   }
   expect((await db.query("select product, family, billing, form from external_agents where agent_id = $1", [c.agentId])).rows[0]).toEqual({ product: "claude_app", family: "hosted", billing: "subscription", form: "owner_only" });
-  expect((await db.query("select 1 from external_oauth_clients")).rowCount).toBe(0);
+  expect((await db.query("select 1 from external_oauth_requests")).rowCount).toBe(0);
 }, 120_000);

@@ -2663,8 +2663,10 @@ RFC 8414: the endpoints below, `code_challenge_methods_supported: ["S256"]`, `to
 
 #### `POST /oauth/register`
 RFC 7591, JSON. Of the body only `redirect_uris` is read, and of those only the one that is an open product's published address, character by
-character (`src/agents/external/cloud/products.ts`), is kept: 201 `{"client_id", "redirect_uris": [that one], "token_endpoint_auth_method": "none", …}`,
-no secret. None of them, or addresses of two products: 400 `invalid_redirect_uri`. What the client calls itself is neither kept nor shown.
+character (`src/agents/external/cloud/products.ts`), is taken: 201 `{"client_id", "redirect_uris": [that one], "token_endpoint_auth_method": "none", …}`,
+no secret. None of them, or addresses of two products: 400 `invalid_redirect_uri`. What the client calls itself is neither kept nor shown. Nothing is
+stored: the `client_id` names its product and carries a mark made with a key derived from `AUTH_SECRET`, and an id without the site's mark is unknown
+everywhere (`invalid_client`; the sign-in keeps the browser on Haiyo). A new `AUTH_SECRET` voids every id, and the apps register again.
 
 #### `GET /oauth/authorize`
 A sign-in begins: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` with `S256`, and `state`, `scope`, `resource` when given. 302

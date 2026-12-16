@@ -88,11 +88,11 @@ export async function joiningAgents(t: Tx, ids: string[]): Promise<Incoming[]> {
 
 /** Under the block lock and, for a later pull, the conversation. Only the owner can bring an external Agent
  * at creation. The existing pull into a running Agent group still takes in-site Agents only. A refused creation
- * says no more about another person's Agent than about a missing id. */
-export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when: "create" | "pull"): Promise<void> {
-  if (!ids.length) return;
-  const live = await t.query(
-    `select a.principal_id from agents a join principals p on p.id = a.principal_id
+ * says no more about another person's Agent than about a missing id. Gives the external ones among them (a creation's only). */
+export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when: "create" | "pull"): Promise<string[]> {
+  if (!ids.length) return [];
+  const live = await t.query<{ id: string; external: boolean }>(
+    `select a.principal_id as id, a.producer = 'external' as external from agents a join principals p on p.id = a.principal_id
       where p.id = any($1::uuid[]) and a.deleted_at is null and a.disabled_at is null
         and (a.producer <> 'external' or ($2 and p.owner_id = $3))
         and not ${disabledSql("p.owner_id")} order by a.principal_id for update of a`, [ids, when === "create", actor],
@@ -106,6 +106,7 @@ export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when
         where p.id in (f.lo_id, f.hi_id) and mine.owner_id = $2 and f.state = 'live' for share of f))`, [ids, actor],
   );
   if (allowed.rowCount !== ids.length) throw forbidden();
+  return live.rows.filter((r) => r.external).map((r) => r.id);
 }
 
 /** The group already exists. Keep a pull's narrower question about blocks: only pairs who would newly

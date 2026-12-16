@@ -4,6 +4,7 @@ import type { Queryable, Tx } from "../../../db.ts";
 import { accountEligible } from "../../../session.ts";
 import { lockAgent } from "../../store.ts";
 import type { HubControl } from "../contracts.ts";
+import { byUrlSql } from "../kind.ts";
 import { detach, endDetached, lockBinding, type Detached } from "../pairing.ts";
 import { CLOUD_SCOPE, type CloudProduct } from "./products.ts";
 
@@ -58,7 +59,7 @@ export async function grantOf(q: Queryable, raw: string | null, open: readonly C
        join agent_conversations ac on ac.agent_id = tk.agent_id and ac.owner_id = tk.owner_id
       where tk.token_hash = $1 and tk.kind = 'access' and tk.revoked_at is null and tk.expires_at > clock_timestamp()
         and xc.kind = 'oauth' and xc.revoked_at is null and tk.generation = xc.generation
-        and xa.route = 'mcp' and xa.product = any($2::text[]) and a.producer = 'external' and a.deleted_at is null`,
+        and ${byUrlSql("xa")} and xa.product = any($2::text[]) and a.producer = 'external' and a.deleted_at is null`,
     [hashOf(raw), [...open]],
   );
   const r = rows[0];

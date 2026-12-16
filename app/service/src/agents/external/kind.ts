@@ -65,12 +65,18 @@ export async function lockStanding(t: Tx, agentId: string): Promise<ExternalStan
 }
 
 /**
+ * SQL: whether `external_agents` row `xa` is an assistant its owner connected by URL (cloud/), on the owner's own allowance — THE reading,
+ * as the web's `connectedByUrl`. Not merely `route = 'mcp'`: 103's hosted kind, which its vendor pays for, takes that route too.
+ */
+export const byUrlSql = (xa: string): string => `(${xa}.route = 'mcp' and ${xa}.billing = 'subscription')`;
+
+/**
  * Whether any of `agentIds` is an assistant its owner connected by URL (cloud/products.ts): it answers in its owner's private chat and
  * nowhere else, has no computer to pair and no connection test. Read by the few paths made for the others.
  */
 export async function connectedByUrl(q: Queryable, agentIds: readonly string[]): Promise<boolean> {
   if (agentIds.length === 0) return false;
-  return ((await q.query("select 1 from external_agents where agent_id = any($1::uuid[]) and route = 'mcp' limit 1", [[...agentIds]])).rowCount ?? 0) > 0;
+  return ((await q.query(`select 1 from external_agents xa where xa.agent_id = any($1::uuid[]) and ${byUrlSql("xa")} limit 1`, [[...agentIds]])).rowCount ?? 0) > 0;
 }
 
 /**

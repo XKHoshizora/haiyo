@@ -6,10 +6,10 @@
 --  - 103 held a hosted Agent to be the vendor's to pay for, and that standing answers strangers by itself. An assistant its owner
 --    connected spends the owner's own allowance and answers only the owner. So a hosted Agent may now be on a subscription too, only
 --    through MCP, and then only ever in the form that answers its owner alone: that row cannot say otherwise, whoever writes it.
---  - `external_oauth_clients`: a client registered by itself (RFC 7591) with the one address a code may be sent to. Nothing the client
---    said of itself is kept: neither its name nor a link. The product is read from the address.
---  - `external_oauth_requests`: one sign-in, from the vendor's request to the code it is exchanged for. Its handle and its code are kept
---    as hashes only. It belongs to the one session that opened it first.
+--  - A client that registers itself (RFC 7591) is kept nowhere: its id says its product and carries the site's mark
+--    (agents/external/cloud/oauth.ts `clientIdOf`), so registering, which anybody may do, writes no row.
+--  - `external_oauth_requests`: one sign-in, from the vendor's request to the code it is exchanged for, with its client's id and product.
+--    Its handle and its code are kept as hashes only. It belongs to the one session that opened it first.
 -- The tokens themselves are 103's `external_tokens` (`access`, `refresh`), one family per connection.
 alter table external_agents drop constraint external_agents_product_check;
 alter table external_agents add constraint external_agents_product_check
@@ -24,16 +24,10 @@ alter table external_agents add constraint external_agents_hosted_vendor check (
        else billing <> 'vendor' end
 );
 
-create table external_oauth_clients (
-  id uuid primary key default gen_random_uuid(),
-  product text not null,
-  redirect_uri text not null,
-  created_at timestamptz not null default now()
-);
-
 create table external_oauth_requests (
   handle_hash text primary key,
-  client_id uuid not null references external_oauth_clients (id) on delete cascade,
+  client_id text not null,
+  product text not null check (product in ('claude_app', 'chatgpt', 'grok')),
   state text,
   code_challenge text not null,
   created_at timestamptz not null default now(),
@@ -55,13 +49,11 @@ create table external_oauth_requests (
   constraint external_oauth_requests_opened check ((owner_id is null) = (login is null)),
   constraint external_oauth_requests_code check ((code_hash is null) = (code_expires_at is null) and (code_hash is null) = (agent_id is null) and (code_hash is null or owner_id is not null))
 );
-create index external_oauth_requests_client on external_oauth_requests (client_id);
 
 -- Down Migration
 -- (Refused while an assistant is connected this way, or an Agent made for one is not deleted: the code before 150 reads a hosted Agent as
--- one its vendor pays for and lets it answer strangers by itself. Disconnect and delete those Agents first. Every registration and
--- every sign-in under way is lost: the vendor's app signs in again. The rows of deleted Agents keep what they say, so the old checks
--- come back for new rows only.)
+-- one its vendor pays for and lets it answer strangers by itself. Disconnect and delete those Agents first. Every sign-in under way is
+-- lost: the vendor's app signs in again. The rows of deleted Agents keep what they say, so the old checks come back for new rows only.)
 lock table external_connections, external_agents in access exclusive mode;
 do $$
 declare
@@ -76,7 +68,6 @@ begin
   end if;
 end $$;
 drop table external_oauth_requests;
-drop table external_oauth_clients;
 alter table external_agents drop constraint external_agents_hosted_vendor;
 alter table external_agents add constraint external_agents_hosted_vendor check ((family = 'hosted') = (billing = 'vendor')) not valid;
 alter table external_agents drop constraint external_agents_product_check;

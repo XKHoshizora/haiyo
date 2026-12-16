@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
+import { hubControl } from "../../src/agents/external/contracts.ts";
+import type { ExternalHub } from "../../src/agents/external/hub.ts";
 import { befriend, cookieHeaderFrom, signIn, signUp, type Actor } from "../helpers/actors.ts";
-import { SITE_ENV } from "../helpers/agents.ts";
+import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { ADDRESS, browserOf, CloudClient, connect, consent, SITE, VENDORS, type Vendor } from "../helpers/cloud.ts";
 import { useApp } from "../helpers/harness.ts";
 import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
@@ -42,6 +44,15 @@ const agentLines = async (agentId: string): Promise<Array<{ conversation: string
   (await db.query<{ conversation: string; text: string }>("select conversation_id as conversation, body ->> 'text' as text from messages where sender_id = $1 and kind = 'text' order by created_at", [agentId])).rows;
 const bound = async (agentId: string): Promise<boolean> =>
   (await db.query<{ bound: boolean }>("select xc.revoked_at is null as bound from external_agents xa join external_connections xc on xc.id = xa.connection_id where xa.agent_id = $1", [agentId])).rows[0]!.bound;
+/** How many rows each table of the site holds. */
+async function rowCounts(): Promise<Map<string, number>> {
+  const { rows } = await db.query<{ name: string }>("select table_name as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1");
+  const counts = new Map<string, number>();
+  for (const { name } of rows) counts.set(name, Number((await db.query<{ n: string }>(`select count(*) as n from "${name}"`)).rows[0]!.n));
+  return counts;
+}
+const changedTables = (a: Map<string, number>, b: Map<string, number>): string[] => [...new Set([...a.keys(), ...b.keys()])].filter((t) => a.get(t) !== b.get(t));
+const sweep = () => (hubControl() as ExternalHub).sweep();
 /** A client that has found its way and registered. */
 async function ready(vendor: Vendor = VENDORS.claude_app): Promise<CloudClient> {
   const client = new CloudClient(app, vendor);
@@ -200,7 +211,7 @@ describe("B. tokens: stolen, replayed, taken to the wrong door", () => {
     await say(owner, conv, "这句话不进日志");
     const { item } = (await client.tool("haiyo_waiting")).said.waiting[0];
     await client.tool("haiyo_answer", { item, text: "这句回答也不进日志" });
-    const tables = ["external_tokens", "external_oauth_requests", "external_oauth_clients", "external_connections"];
+    const tables = ["external_tokens", "external_oauth_requests", "external_connections"];
     const stored = JSON.stringify(await Promise.all(tables.map(async (t) => (await db.query(`select * from ${t}`)).rows)));
     const written = log.join("");
     for (const secret of [request, code, begun.verifier, client.access!, client.refresh!]) {
@@ -242,7 +253,6 @@ describe("C. clients mixed up, and browsers sent elsewhere", () => {
     for (const body of [{}, { redirect_uris: good }, { redirect_uris: [] }, [], null, { redirect_uris: [good, VENDORS.chatgpt.redirect] }]) {
       expect((await client.http("POST", client.metadata.registration_endpoint, { json: body })).json.error).toBe("invalid_redirect_uri");
     }
-    expect((await db.query("select 1 from external_oauth_clients")).rowCount).toBe(0);
   });
 
   it("C2. what is left out of a registration is said so, and cannot be used afterwards", async () => {
@@ -341,6 +351,27 @@ describe("C. clients mixed up, and browsers sent elsewhere", () => {
     const form = await app.inject({ method: "POST", url: "/api/register", headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "email=a" });
     expect(form.statusCode).toBe(415);
   });
+
+  it("C8. registering, which anybody may do as often as they like, keeps nothing; and an id the site did not give out is nobody's", async () => {
+    const before = await rowCounts();
+    const ids = new Set<string>();
+    for (let i = 0; i < 20; i += 1) {
+      const client = await ready(i % 2 === 0 ? VENDORS.claude_app : VENDORS.chatgpt);
+      ids.add(client.clientId!);
+    }
+    expect(ids.size).toBe(20);
+    expect(changedTables(before, await rowCounts())).toEqual([]);
+    const client = await ready();
+    const [, nonce, mark] = client.clientId!.split(".");
+    const other = `${"x".repeat(21)}${nonce!.endsWith("A") ? "B" : "A"}`;
+    const browser = browserOf(app, await person());
+    for (const forged of [`chatgpt.${nonce}.${mark}`, `claude_app.${other}.${mark}`, `claude_app.${nonce}.${other}`, `muse.${nonce}.${mark}`, `${client.clientId}.`, randomUUID()]) {
+      // Sent with the address the forged product would have: the browser stays on Haiyo all the same.
+      const redirect = forged.startsWith("chatgpt") ? VENDORS.chatgpt.redirect : client.vendor.redirect;
+      expect([forged, await browser.open(client.begin({ client_id: forged, redirect_uri: redirect }).url)]).toEqual([forged, null]);
+      expect([forged, (await client.token({ client_id: forged, grant_type: "refresh_token", refresh_token: `hyf_${"a".repeat(43)}` })).json.error]).toEqual([forged, "invalid_client"]);
+    }
+  });
 });
 
 describe("D. a page in the owner's browser", () => {
@@ -359,6 +390,11 @@ describe("D. a page in the owner's browser", () => {
     }
     for (const url of ["/oauth/register", "/oauth/token", "/api/external/grants/approve"]) expect([url, (await call(owner, "POST", url, {}, { origin: "https://evil.example" })).status]).toEqual([url, 403]);
     for (const method of ["GET", "DELETE"] as const) expect((await call(owner, method, "/api/mcp")).status).toBe(405);
+    // (Nor does a page get leave to ask first: no preflight is answered with a grant, and nothing is read to answer it.)
+    for (const url of ["/api/mcp", "/oauth/token", "/oauth/register", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/api/mcp"]) {
+      const pre = await app.inject({ method: "OPTIONS", url, headers: { origin: "https://evil.example", "access-control-request-method": "POST", "access-control-request-headers": "authorization, content-type" } });
+      expect([url, pre.statusCode, Object.keys(pre.headers).filter((h) => h.startsWith("access-control-"))]).toEqual([url, 404, []]);
+    }
   });
 
   it("D2. the link in an image or a frame does nothing: the sign-in reads no cookie and answers the same to everybody", async () => {
@@ -392,6 +428,26 @@ describe("E. somebody else's Agent, and somebody who may no longer act", () => {
     const extra = await browser.call("POST", "/api/external/grants/approve", { request, name: "甲", namePart: "extra", ownerId: other.id, agentId: theirs.agentId });
     expect(extra.status).toBe(400);
     expect((await theirs.client.rpc("tools/list")).status).toBe(200);
+  });
+
+  it("E7. an assistant its vendor pays for (103's hosted kind, on the same product and route) is not this kind: never offered, never chosen, no token of it opens anything", async () => {
+    const owner = await person();
+    const made = (await mustCreateAgent(app, owner, { handle: `vp${++n}`, name: "厂商付费的" })) as { id: string };
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+    const { id: conn, generation } = (await db.query<{ id: string; generation: string }>("insert into external_connections (owner_id, kind, oauth_client, product) values ($1, 'oauth', 'client', 'grok') returning id, generation::text", [owner.id])).rows[0]!;
+    await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, form) values ($1, $2, 'grok', 'hosted', 'mcp', 'vendor', 'full')", [made.id, conn]);
+    const client = await ready(VENDORS.grok);
+    const browser = browserOf(app, owner);
+    const request = (await browser.open(client.begin().url))!;
+    expect((await browser.ask(request)).json.agents).toEqual([]);
+    expect([(await browser.approve(request, { agentId: made.id })).status]).toEqual([404]);
+    // (A token on its connection, however it came to be, is no grant of this endpoint.)
+    const raw = `hya_${randomBytes(32).toString("base64url")}`;
+    await db.query(
+      "insert into external_tokens (kind, owner_id, agent_id, connection_id, family, token_hash, generation, expires_at) values ('access', $1, $2, $3, $3, encode(sha256(convert_to($4, 'UTF8')), 'hex'), $5, now() + interval '1 hour')",
+      [owner.id, made.id, conn, raw, generation],
+    );
+    expect((await client.rpc("tools/list", {}, { token: raw })).status).toBe(401);
   });
 
   it("E2. an item of another Agent, of another owner or of another place is the same nothing as one never made", async () => {
@@ -587,5 +643,25 @@ describe("H. floods", () => {
     const long = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { x: "x".repeat(70_000) } });
     expect((await post(long, c.client.access!)).statusCode).toBe(413);
     expect((await app.inject({ method: "POST", url: "/oauth/register", headers: { "content-type": "application/json" }, payload: long })).statusCode).toBe(413);
+  });
+
+  it("H3. a sign-in nobody finishes (anybody can begin one) is gone at the first sweep after its ten minutes; one that gave a code stays a day, for the code to be known", async () => {
+    const owner = await person();
+    const client = await ready();
+    const browser = browserOf(app, owner);
+    for (let i = 0; i < 3; i += 1) expect(await browser.open(client.begin().url)).not.toBeNull();
+    const given = await consent(app, owner, client, { name: "甲" });
+    expect((await client.exchange(given.begun, given.code)).status).toBe(200);
+    const left = async () => (await db.query("select 1 from external_oauth_requests where client_id = $1", [client.clientId])).rowCount;
+    expect(await left()).toBe(4);
+    await db.query("update external_oauth_requests set expires_at = now() - interval '1 second' where client_id = $1", [client.clientId]);
+    await sweep();
+    expect(await left()).toBe(1);
+    // (Shown again within that day, the code is known for what it is, and what it gave ends.)
+    expect((await client.exchange(given.begun, given.code)).json.error).toBe("invalid_grant");
+    expect((await client.rpc("tools/list")).status).toBe(401);
+    await db.query("update external_oauth_requests set expires_at = now() - interval '1 day 1 second' where client_id = $1", [client.clientId]);
+    await sweep();
+    expect(await left()).toBe(0);
   });
 });

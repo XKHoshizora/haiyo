@@ -195,12 +195,12 @@ describe("the migrations this pass adds, and the switch", () => {
     });
   });
 
-  it("EXTERNAL: unset is off; {enabled} alone is read; anything else is refused", () => {
+  it("EXTERNAL: unset is off; {enabled} and the list {cloud} are read, the list empty unless named (cloud-gate.test.ts); anything else is refused", () => {
     const base = { DATABASE_URL: "postgres://x/y", APP_ORIGIN: "http://localhost:5173", AUTH_SECRET: "x".repeat(32), PROVIDER_KEY_SECRET: "p".repeat(32) };
     const read = (v?: string) => loadConfig({ ...base, ...(v === undefined ? {} : { EXTERNAL: v }) }).externalSwitch;
-    expect(read()).toEqual({ enabled: false });
-    expect(read("")).toEqual({ enabled: false });
-    expect(read('{"enabled":true}')).toEqual({ enabled: true });
+    expect(read()).toEqual({ enabled: false, cloud: [] });
+    expect(read("")).toEqual({ enabled: false, cloud: [] });
+    expect(read('{"enabled":true}')).toEqual({ enabled: true, cloud: [] });
     expect(() => read('{"enabled":"yes"}')).toThrow(/EXTERNAL/);
     expect(() => read('{"enabled":true,"more":1}')).toThrow(/EXTERNAL/);
   });

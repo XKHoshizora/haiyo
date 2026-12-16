@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -14,10 +14,11 @@ import { agentName, uuidParam } from "../../../schemas.ts";
 import { accountEligible, liveSessions, requirePrincipal } from "../../../session.ts";
 import { createAgent } from "../../conversation.ts";
 import { lockAgent, readOwnedAgent } from "../../store.ts";
+import { byUrlSql } from "../kind.ts";
 import type { HubControl } from "../contracts.ts";
 import { detach, endDetached, lockBinding, type Detached } from "../pairing.ts";
 import { endConnection, hashOf, isSecret, issueTokens, refreshTokens, secretOf, type Tokens } from "./grant.ts";
-import { CLOUD_MCP_PATH, CLOUD_REDIRECTS, CLOUD_SCOPE, type CloudProduct } from "./products.ts";
+import { CLOUD_MCP_PATH, CLOUD_REDIRECTS, CLOUD_SCOPE, isCloudProduct, type CloudProduct } from "./products.ts";
 
 /**
  * THE SIGN-IN an assistant in a vendor's cloud connects through (docs/design/2026-12-13-haiyo-mcp-connector.md, "First slice,
@@ -26,8 +27,10 @@ import { CLOUD_MCP_PATH, CLOUD_REDIRECTS, CLOUD_SCOPE, type CloudProduct } from 
  *
  *  1. The documents (`/.well-known/…`), built from the configured origin, never from a request's Host.
  *  2. `POST /oauth/register`: a client registers itself. Of what it says only its addresses are read, and of those only the one that is an
- *     open product's is kept (`CLOUD_REDIRECTS`), character by character. Its name is not kept: it would only ever be a claim. Every client
- *     is public: there is no secret to steal, and what ties a code to whoever asked for it is the proof (PKCE, S256 only).
+ *     open product's is taken (`CLOUD_REDIRECTS`), character by character. Its name is not kept: it would only ever be a claim. Every client
+ *     is public: there is no secret to steal, and what ties a code to whoever asked for it is the proof (PKCE, S256 only). Nothing is
+ *     stored either: the id it is given says its product and carries a mark only this site can make (`clientIdOf`), so anybody may
+ *     register as often as they like and fill nothing.
  *  3. `GET /oauth/authorize`: reads no cookie and decides nothing. It keeps the request and sends the browser to Haiyo's own page with a
  *     handle after the `#`, where no log and no Referer sees it. It never redirects to a client or an address it does not know.
  *  4. That page's three routes (`/api/external/grants…`), signed in as any: what is asked, 连接, 取消. The first session that opens a request
@@ -55,10 +58,13 @@ const STATE_MAX = 4096;
 /** A SHA-256 in base64url, and what it was made from (RFC 7636 §4.1, §4.2). */
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A client's id (`clientIdOf`): its product, 128 random bits and the mark, the last two in base64url. */
+const CLIENT_ID = /^([a-z_]{1,32})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{22})$/;
+/** HKDF `info`: binds the key a client's id is marked with to this one use of `AUTH_SECRET` (as push/avatar-link.ts derives its own). */
+const CLIENT_ID_INFO = "agent-family/cloud-oauth-client/v1";
 /** No request of these needs more; a longer body is refused before it is read. */
 export const CLOUD_BODY_LIMIT = 64 * 1024;
-/** Registering and beginning a sign-in write a row for anyone who asks, so they are held per address. A vendor's servers share few. */
+/** Beginning a sign-in writes a row for anyone who asks, and registering costs a signature, so both are held per address. A vendor's servers share few. */
 const OPEN_WRITES_PER_MINUTE = 60;
 /** What `POST /api/agents` gives an Agent made without one, as pairing.ts. */
 const DEFAULT_CHAIN_BUDGET = 50n * MICRO_PER_POINT;
@@ -84,12 +90,13 @@ const ofForm =
     return all.length === 0 ? null : all.length === 1 ? all[0]! : undefined;
   };
 
-interface ClientRow {
+/** A registered client, as its id says it: the product, and from that the one address a code may be sent to. */
+interface Client {
   id: string;
   product: CloudProduct;
   redirect_uri: string;
 }
-interface RequestRow extends ClientRow {
+interface RequestRow extends Client {
   state: string | null;
   code_challenge: string;
   owner_id: string | null;
@@ -102,9 +109,11 @@ interface RequestRow extends ClientRow {
   connection_id: string | null;
   live: boolean;
 }
-const REQUEST = `select c.id, c.product, c.redirect_uri, r.state, r.code_challenge, r.owner_id, r.login, r.agent_id, r.replaces, r.replaces_generation::text as replaces_generation,
+const REQUEST = `select r.client_id as id, r.product, r.state, r.code_challenge, r.owner_id, r.login, r.agent_id, r.replaces, r.replaces_generation::text as replaces_generation,
     coalesce(r.code_expires_at > clock_timestamp(), false) as code_live, r.ended_at is not null as ended, r.connection_id, r.expires_at > clock_timestamp() as live
-  from external_oauth_requests r join external_oauth_clients c on c.id = r.client_id`;
+  from external_oauth_requests r`;
+/** A row of `REQUEST` with its client's address beside it. */
+const asRequest = (r: Omit<RequestRow, "redirect_uri"> | undefined): RequestRow | undefined => (r === undefined ? undefined : { ...r, redirect_uri: CLOUD_REDIRECTS[r.product] });
 
 export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
   const { db, config } = app.deps;
@@ -112,6 +121,26 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
   const resource = `${issuer}${CLOUD_MCP_PATH}`;
   const isOpen = (p: string): boolean => (o.open() as readonly string[]).includes(p);
   const anyone = { rateLimit: { max: Math.max(1, Math.round(OPEN_WRITES_PER_MINUTE * config.rateLimitScale)), timeWindow: "1 minute" } };
+
+  /**
+   * A client's id: `<product>.<128 random bits>.<mark>`, the mark an HMAC of the two under a key only this site holds. It is no secret
+   * (it travels in the browser's address bar) and confers nothing: it only lets the site know, without keeping anything, that it gave
+   * this id out and for which product. (A new `AUTH_SECRET` voids every one: the apps register again, as everybody signs in again.)
+   */
+  const clientKey = Buffer.from(hkdfSync("sha256", config.authSecret, Buffer.alloc(0), CLIENT_ID_INFO, 32));
+  const markOf = (product: string, nonce: string): string => createHmac("sha256", clientKey).update(`v1\u0000${product}\u0000${nonce}`, "utf8").digest().subarray(0, 16).toString("base64url");
+  const clientIdOf = (product: CloudProduct): string => {
+    const nonce = randomBytes(16).toString("base64url");
+    return `${product}.${nonce}.${markOf(product, nonce)}`;
+  };
+  /** The client `id` names, if this site gave it out (open product or not: the callers ask that themselves); null otherwise. */
+  const clientOf = (id: unknown): Client | null => {
+    const m = typeof id === "string" ? CLIENT_ID.exec(id) : null;
+    if (m === null || !isCloudProduct(m[1]!)) return null;
+    const made = Buffer.from(markOf(m[1], m[2]!), "ascii");
+    const given = Buffer.from(m[3]!, "ascii");
+    return made.length === given.length && timingSafeEqual(made, given) ? { id: id as string, product: m[1], redirect_uri: CLOUD_REDIRECTS[m[1]] } : null;
+  };
 
   // ───────── 1. what a client finds by itself
 
@@ -148,10 +177,9 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
       return refused(reply, 400, "invalid_redirect_uri", "Haiyo connects only the assistants it lists, each at its own published redirect address.");
     }
     const product = products[0]!;
-    const { rows } = await db.query<{ id: string; at: Date }>("insert into external_oauth_clients (product, redirect_uri) values ($1, $2) returning id, created_at as at", [product, CLOUD_REDIRECTS[product]]);
     return reply.code(201).header("cache-control", "no-store").send({
-      client_id: rows[0]!.id,
-      client_id_issued_at: Math.floor(rows[0]!.at.getTime() / 1000),
+      client_id: clientIdOf(product),
+      client_id_issued_at: Math.floor(Date.now() / 1000),
       redirect_uris: [CLOUD_REDIRECTS[product]],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -181,9 +209,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
   app.get(AUTHORIZE_PATH, { config: anyone }, async (req, reply) => {
     const read = ofQuery(req.query);
     const go = (to: string) => reply.headers({ "cache-control": "no-store", "referrer-policy": "no-referrer" }).redirect(to, 302);
-    const id = read("client_id");
-    const client =
-      typeof id === "string" && UUID.test(id) ? (await db.query<ClientRow>("select id, product, redirect_uri from external_oauth_clients where id = $1", [id])).rows[0] : undefined;
+    const client = clientOf(read("client_id"));
     // Who asks, or where to answer, is not certain: the person stays here, and Haiyo's page says what to do.
     if (!client || !isOpen(client.product) || read("redirect_uri") !== client.redirect_uri) return go(`${issuer}${CONNECT_PAGE}`);
     const state = read("state");
@@ -196,9 +222,10 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
     if (!scopeOk(read("scope"))) return no("invalid_scope");
     if (!resourceOk(read("resource"))) return no("invalid_target");
     const handle = secretOf("hyq");
-    await db.query("insert into external_oauth_requests (handle_hash, client_id, state, code_challenge, expires_at) values ($1, $2, $3, $4, now() + make_interval(mins => $5))", [
+    await db.query("insert into external_oauth_requests (handle_hash, client_id, product, state, code_challenge, expires_at) values ($1, $2, $3, $4, $5, now() + make_interval(mins => $6))", [
       hashOf(handle),
       client.id,
+      client.product,
       state,
       challenge,
       REQUEST_MINUTES,
@@ -217,7 +244,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
 
   /** The request the page holds, if it is `me`'s session's to decide now (or nobody's yet). `lock`: last, after the Agent's rows. */
   async function pending(t: Tx, handle: string, me: { id: string; sessionId: string }, lock: boolean): Promise<RequestRow> {
-    const r = isSecret(handle) ? (await t.query<RequestRow>(`${REQUEST} where r.handle_hash = $1${lock ? " for update of r" : ""}`, [hashOf(handle)])).rows[0] : undefined;
+    const r = isSecret(handle) ? asRequest((await t.query<Omit<RequestRow, "redirect_uri">>(`${REQUEST} where r.handle_hash = $1${lock ? " for update of r" : ""}`, [hashOf(handle)])).rows[0]) : undefined;
     if (!r || !r.live || r.ended || r.agent_id !== null || !isOpen(r.product)) throw gone();
     if (r.owner_id !== null && (r.owner_id !== me.id || r.login !== me.sessionId)) throw gone();
     return r;
@@ -242,7 +269,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
         `select p.id, p.display_name as name, xc.revoked_at is null as connected
            from external_agents xa join agents a on a.principal_id = xa.agent_id join principals p on p.id = xa.agent_id
            join external_connections xc on xc.id = xa.connection_id
-          where p.owner_id = $1 and xa.route = 'mcp' and xa.product = $2 and a.deleted_at is null order by a.created_at, p.id`,
+          where p.owner_id = $1 and ${byUrlSql("xa")} and xa.product = $2 and a.deleted_at is null order by a.created_at, p.id`,
         [me.id, r.product],
       );
       return { product: r.product, name: PRODUCT_NAMES[r.product], host: new URL(r.redirect_uri).host, processor: companyOf({ product: r.product, processor: null }), agents: rows };
@@ -264,7 +291,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
       if ("agentId" in b) {
         if (!(await readOwnedAgent(t, me.id, b.agentId))) throw notFound();
         const agent = await lockAgent(t, b.agentId);
-        const same = await t.query("select 1 from external_agents where agent_id = $1 and route = 'mcp' and product = $2", [agent.id, seen.product]);
+        const same = await t.query(`select 1 from external_agents xa where xa.agent_id = $1 and ${byUrlSql("xa")} and xa.product = $2`, [agent.id, seen.product]);
         if (agent.ownerId !== me.id || agent.deleted || same.rowCount !== 1) throw notFound();
         agentId = agent.id;
       } else {
@@ -355,7 +382,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
     if (!seen) return null;
     const done = await db.tx(async (t): Promise<{ tokens: Tokens | null; ended: Detached | null; again?: true }> => {
       const agent = await lockAgent(t, seen.agent_id);
-      const r = (await t.query<RequestRow>(`${REQUEST} where r.code_hash = $1 for update of r`, [hash])).rows[0];
+      const r = asRequest((await t.query<Omit<RequestRow, "redirect_uri">>(`${REQUEST} where r.code_hash = $1 for update of r`, [hash])).rows[0]);
       if (!r) return { tokens: null, ended: null };
       // Shown again: whoever holds the connection it made may not be who it was made for.
       if (r.ended) return { tokens: null, ended: r.connection_id === null ? null : await endConnection(t, agent.id, r.connection_id), again: true };
@@ -387,8 +414,7 @@ export function registerCloudOauth(app: FastifyInstance, o: CloudDeps): void {
     if (!(req.body instanceof URLSearchParams)) return refused(reply, 400, "invalid_request", "Send the parameters as application/x-www-form-urlencoded.");
     const read = ofForm(req.body);
     const clientId = read("client_id");
-    const known = typeof clientId === "string" && UUID.test(clientId) && (await db.query("select 1 from external_oauth_clients where id = $1", [clientId])).rowCount === 1;
-    if (!known) return refused(reply, 401, "invalid_client", "This client is not registered here.");
+    if (typeof clientId !== "string" || clientOf(clientId) === null) return refused(reply, 401, "invalid_client", "This client is not registered here.");
     if (!scopeOk(read("scope"))) return refused(reply, 400, "invalid_scope", "There is one scope.");
     if (!resourceOk(read("resource"))) return refused(reply, 400, "invalid_target", "Tokens are for Haiyo's own endpoint only.");
     let tokens: Tokens | null;
