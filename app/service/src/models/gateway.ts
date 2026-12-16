@@ -141,6 +141,8 @@ export interface ModelCall {
    */
   /** A retry without audio must carry through to this reply's later rounds and its coverage. */
   onAudioOmitted?: (reason: AudioOmission) => void;
+  /** The vendor began a request that carried the recordings: the only one its bill can hold them in. Once per such request. */
+  onAudioSent?: () => void;
   messages: Array<{ role: "user" | "assistant" | "tool"; parts: TurnPart[] }>;
   reasoning: ReasoningLevel;
   /** Sent as it is: the reply's limit and, at a level, its thinking allowance (src/models/resolve.ts `outputLimit`). */
@@ -1370,6 +1372,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       };
       try {
         for await (const event of attempt(call, hints ? sendHinted : send, left, native, hints)) {
+          if (!started && !begun && hasAudio(call)) call.onAudioSent?.();
           if (event.type === "begun") {
             begun = true;
             // Only a request that differs in the hints alone can say they were at fault. A later success,

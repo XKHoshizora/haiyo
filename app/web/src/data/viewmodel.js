@@ -771,7 +771,7 @@ const COVERAGE_PHRASES = {
   no_vision: "图片当前模型看不了",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "PDF 当前模型读不了",
-  no_audio: "这次对话不支持听语音",
+  no_audio: "音频当前模型听不了",
   audio_format: "音频格式不支持",
   audio_size: "音频超过本次附件大小上限",
   audio_length: "音频时长无法确认或超过限制",

@@ -57,14 +57,30 @@ describe("who can send audio to the model", () => {
   });
 
   it.each([
-    ["a group", "group", {}],
-    ["a group of Agents", "group", { group_turn: true, triggered_by: "agent" }],
-    ["a friend chat", "social", { caller_id: null, triggered_by: "agent" }],
-    ["an errand in the owner's conversation", "own", { errand_id: "e" }],
-    ["a visitor's chat", "social", { lane: "others", caller_id: "visitor" }],
-  ] as const)("%s gets only the file name even when the model can hear", async (_kind, place, changes) => {
-    const allowed = ownerTurn(true, place, "owner", { ...state, call_seqs: ["1"], ...changes });
+    ["an errand", { errand_id: "e" }],
+    ["a greeting", { greets: true }],
+    ["a reply nobody asked for", { lane: "proactive", caller_id: null, triggered_by: "agent" }],
+  ] as const)("in the owner's conversation %s gets only the file name even when the model can hear", async (_kind, changes) => {
+    const allowed = ownerTurn(true, "own", "owner", { ...state, call_seqs: ["1"], ...changes });
     expect(await plan(allowed, "gemini", "audio/wav", wave(1))).toMatchObject({ reads: 0, label: true, tokens: [] });
+  });
+
+  it("where other people are, a recording of the current turn goes whoever sent it, and an older one stays its name unread", async () => {
+    const clip = (id: string) => ({ id, name: `${id}.wav`, image: false, audio: true as const });
+    const loaded = {
+      system: { text: "", rest: "", passage: "" }, budget: 20000, planRatio: 1, places: [1, 2, 3], recorded: [3], audioSeqs: "turn",
+      entries: [
+        { role: "user", text: "", source: { seq: 1, senderId: "mia" }, attachments: [clip("a")] },
+        { role: "assistant", text: "ok" },
+        { role: "user", text: "", source: { seq: 3, senderId: "ned" }, attachments: [clip("b")] },
+      ],
+      attachments: new Map([1, 3].map((seq, i) => [fileKey(seq, i ? "b" : "a"), { mime: "audio/wav", inline: false, size: wave(1).length, blobKey: i ? "b" : "a" }])),
+    } as unknown as LoadedContext;
+    const read: string[] = [];
+    const built = await buildContext({ get: async (key: string) => { read.push(key); return Readable.from([wave(1)]); } } as never,
+      loaded, { vision: false, pdf: false, audioIn: true, call: { protocol: "gemini" } }, {} as never);
+    expect(read).toEqual(["b"]);
+    expect(built.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio")).length).toBe(1);
   });
 
   it("room uses window seconds and the hold uses billed seconds even for an old M4A", async () => {

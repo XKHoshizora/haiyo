@@ -16,7 +16,7 @@ import type { ConversationType } from "../conversations/store.ts";
 import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, friendRoomFor, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
-import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, AUDIO, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf, lockPots } from "../metering/wallet.ts";
@@ -79,7 +79,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../errands/limits.ts";
-import { addRead, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
+import { addRead, ContextPlan, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, openPictureMicroOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
@@ -454,8 +454,21 @@ const sameBasis = (a: PlanBasis, b: PlanBasis): boolean => a.calls === b.calls &
 /** The level a run of `agent` in `lane` is made at (`forOthers`: its level for others or for replies nobody asked for). */
 const levelOf = (agent: AgentRow, lane: Lane, forOthers: boolean): AgentRow["reasoning"] => (forOthers ? othersWanted(agent, lane) : agent.reasoning);
 
+/**
+ * The calls of a reply on its owner's own key that the vendor began with a recording in them (`RunFlags.clipCallsSent`), not counted
+ * yet, at what one such call costs at the vendor's list price (`clipMicro`): added to what the run is counted at toward its owner's
+ * number for others (`agent_runs.external_cost_micro`, metering/others.ts `chainCountSql`), for a reply somebody else caused only (a run
+ * whose lane is `own` is not counted there at all). No statement for a run that carried none.
+ */
+async function countClips(t: Tx, runId: string, flags: Pick<RunFlags, "clipMicro" | "clipCallsSent" | "clipCallsCounted"> | undefined): Promise<void> {
+  const owed = (flags?.clipCallsSent ?? 0) - (flags?.clipCallsCounted ?? 0);
+  if (!flags?.clipMicro || owed <= 0) return;
+  flags.clipCallsCounted = flags.clipCallsSent;
+  await t.query("update agent_runs set external_cost_micro = coalesce(external_cost_micro, 0) + $2 where id = $1 and lane <> 'own'", [runId, (flags.clipMicro * BigInt(owed)).toString()]);
+}
+
 /** The lane alone includes the owner's calls in groups. The conversation alone includes errand
- * reports. Both the private activity tools and audio require the actual owner asking here. */
+ * reports. The private activity tools, and a recording in the owner's own chat, require the actual owner asking here. */
 export function ownerTurn(
   inSite: boolean, place: Place, ownerId: string,
   state: Pick<RunState, "lane" | "caller_id" | "triggered_by" | "call_seqs" | "greets" | "confirms" | "told" | "group_turn" | "errand_id">,
@@ -806,6 +819,20 @@ interface RunFlags {
   audioOmitted?: true;
   /** When none of this assignment's recordings fitted, keep why while planning the ordinary request. */
   audioOmissions?: Map<string, CoverageReason>;
+  /** Where other people are: the first plan's turn held a recording its kept route would not hear; plan once more on the route that does. */
+  audioRoute?: true;
+  /** The recordings whose bytes the request carries (`BuiltContext.clips`): written as given (`agent_heard`) when its answer posts. */
+  clips?: readonly string[];
+  /** A call carrying them has completed: a later round that drops them takes nothing back from what was heard. */
+  clipsDelivered?: true;
+  /**
+   * On its owner's own key: what each call sending them costs at the vendor's list price, by the plan that sends them (a reply
+   * that returned to Chat is priced at Chat's). Counted for a reply somebody else caused, by `countClips`.
+   */
+  clipMicro?: bigint;
+  /** Calls carrying the clips that the vendor began (`ModelCall.onAudioSent`), and how many of them are counted already. */
+  clipCallsSent?: number;
+  clipCallsCounted?: number;
   /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
   shownChars?: ReadonlyMap<string, number>;
   /**
@@ -2247,6 +2274,15 @@ export class DbAgentPort implements AgentPort {
       return read();
     });
     let opened = await preview();
+    // Where other people are, a turn that holds a recording this Agent was never given may need the interface that hears it: the
+    // plan is made once more there. A reply in a room without one, or on a route that hears already, makes no statement more.
+    if ("loaded" in opened && !retry && !mine.audioRoute && !mine.audioOmissions && opened.resolved.hearsElsewhere && opened.loaded.audioSeqs === "turn") {
+      const { entries, budget, planRatio } = opened.loaded;
+      if (new ContextPlan(entries, budget, planRatio).attachments(false).some(([, a]) => a.audio === true && a.audioHistory === undefined)) {
+        mine.audioRoute = true;
+        opened = await preview();
+      }
+    }
     if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing, retry)) opened = await preview();
     return this.afterPlan(run, opened, mine, closing, retry);
   }
@@ -2454,15 +2490,20 @@ export class DbAgentPort implements AgentPort {
       // file, an earlier turn or an upload still waiting to be sent. The resolver asks only
       // where the two routes differ. The bytes and whether they fit wait for buildContext.
       const activity = ownerTurn(inSite, place, agent.ownerId, state);
+      // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
+      // Where other people are no statement is spent asking: the first plan shows whether its turn holds a recording
+      // (`DbAgentPort.beginOnce`), and only then is this reply planned once more on the route that hears it (`audioRoute`).
       const hasAudio = async () => (await t.query(
         `select 1 from messages m ${VISIBLE_JOIN}
            join attachments a on a.message_id = m.id and a.conversation_id = m.conversation_id
-          where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.sender_id = $4 and a.mime like 'audio/%' limit 1`,
+          where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.sender_id = $4 and a.mime like 'audio/%'
+            and not exists (select 1 from agent_heard h where h.agent_id = $1 and h.attachment_id = a.id) limit 1`,
         [agent.id, run.conversationId, state.call_seqs, agent.ownerId],
       )).rowCount === 1;
+      const asked = flagsOf().audioOmissions ? undefined : activity ? hasAudio : flagsOf().audioRoute ? async () => true : undefined;
       let resolved;
       try {
-        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers), activity && !flagsOf().audioOmissions ? hasAudio : undefined);
+        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers), asked);
       } catch (err) {
         if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
         if (!(err instanceof KeyUnreadableError)) throw err;
@@ -2692,6 +2733,7 @@ export class DbAgentPort implements AgentPort {
         timeZone: zone,
         group: cap,
         ...(activity ? { ownerTurn: true as const } : {}),
+        ...(inSite && state.errand_id === null ? { hears: true as const } : {}),
         skipSummary,
         planRatio: planned,
         summary,
@@ -2939,6 +2981,11 @@ export class DbAgentPort implements AgentPort {
     // the same omissions: swapping the protocol here would take the wrong tools, level and
     // ratio with it. A window retry already owns its route and must stay there.
     const sounds = context.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio"));
+    // On the owner's own key the site holds nothing. What each call sending the clips costs at the vendor's list price is what a reply
+    // somebody else caused counts toward the owner's number for others, instead of the nominal, whenever it is more (metering/others.ts).
+    const clipMicro = resolved.source === "provider" && sounds.length
+      ? BigInt(sounds.reduce((n, p) => n + p.billableTokens, 0)) * BigInt(AUDIO[resolved.call.protocol]?.listMicro ?? 0)
+      : 0n;
     if (!retry && resolved.basis === "audio" && !sounds.length) {
       mine.audioOmissions = new Map();
       for (const entry of context.coverage) for (const item of entry.items) {
@@ -3231,6 +3278,7 @@ export class DbAgentPort implements AgentPort {
       // an earlier attempt's). (`withheld_notes`, ring 1b's old design, is never written: it stays null.)
       // (An own-conversation reply's new notes, T0.2, go into the admission's one update below: no statement more for it.)
       if (first.social?.own !== true) await writeShownNotes(t, run.id, first.social);
+
       // Milestone 2, R2 (D6): a lifted step's basis — the record of the guard state its input was read with — on the run, with its admission.
       // (The integrated fix round, D: a person thread's run with what its input was written on, read where the input was loaded.)
       if (first.step !== undefined) {
@@ -3328,7 +3376,19 @@ export class DbAgentPort implements AgentPort {
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
     delete flags.audioOmitted;
-    const clips = new Set(loaded.entries.flatMap((e) => filesOf(e).filter((a) => a.audio).map((a) => a.id)));
+    delete flags.clipsDelivered;
+    if (context.clips) flags.clips = context.clips;
+    else delete flags.clips;
+    if (clipMicro > 0n) flags.clipMicro = clipMicro;
+    else delete flags.clipMicro;
+    // Only a request the vendor began carried them as far as its bill: a local size refusal, a refused interface or a refusal of the
+    // audio costs nothing. Counted between rounds (`extend`) and at the end (`recordIn`), by `countClips`.
+    if (sounds.length) result.prepared.call.onAudioSent = () => {
+      flags.clipsDelivered = true;
+      flags.clipCallsSent = (flags.clipCallsSent ?? 0) + 1;
+    };
+    // One given with an earlier answer is only its label here: nothing of this request is said about it.
+    const clips = new Set(loaded.entries.flatMap((e) => filesOf(e).filter((a) => a.audio && a.audioHistory !== "sent").map((a) => a.id)));
     const audio = (): RunDiagnostics["audio"] => {
       if (!clips.size || !flags.coverage) return null;
       const outcomes: NonNullable<RunDiagnostics["audio"]> = [];
@@ -3353,6 +3413,10 @@ export class DbAgentPort implements AgentPort {
       const fixed = context.fixedTokens - audioWindow;
       roundFixed = fixed + sounds.reduce((n, p) => n + Buffer.byteLength(p.label), 0);
       inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, ratio);
+      delete flags.clipMicro;
+      // An earlier call of this reply already carried them and was answered: the vendor heard them. Only the later calls go without.
+      if (flags.clipsDelivered) return;
+      delete flags.clips;
       if (!flags.coverage) return;
       flags.coverage = flags.coverage.map((entry) => ({
         ...entry,
@@ -5137,6 +5201,8 @@ export class DbAgentPort implements AgentPort {
     // Discarding a draft costs a call but gives the model no new tool results. Counting it as a round would make
     // a first ask_agent call too late and change what the reply can do with a web result.
     if (flags && draft !== "redraft") flags.roundsWithResults += 1;
+    // A call has completed with the request's recordings in it: what the vendor heard stays heard.
+    if (flags?.clips) flags.clipsDelivered = true;
     const money = flags?.money;
     // A run this process did not begin: nothing more is called for it.
     if (!money) return "stop";
@@ -5178,6 +5244,8 @@ export class DbAgentPort implements AgentPort {
         };
         // A provider's model costs nothing but the searches its tool held.
         if (price === null || row.charge_to === null) {
+          // ...and, for a reply somebody else caused, the clips its calls so far carried to the vendor, counted before it is decided.
+          if (forOthers && !share) await countClips(t, run.id, flags);
           if (await budgetReachedWith(t, lane, agent, searchedCharge)) return "final";
           if (share) return (await leaves(searchedCharge)) ? "ok" : "final";
           return !forOthers || (await othersRoomFor(t, config, run.ownerId, run.id, searchedCharge, new Date())) ? "ok" : "final";
@@ -5740,6 +5808,10 @@ export class DbAgentPort implements AgentPort {
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && (flags.audioOmitted || flags.filesRead?.size)) {
           await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(flags.filesRead ? withReads(flags.coverage, flags.filesRead, flags.shownChars) : flags.coverage)]);
+        }
+        // The one fact that a recording went to this Agent's model: whatever brings it back later, it goes as its label.
+        if (as === "reply" && done !== null && !("refused" in done) && !done.duplicate && flags?.clips?.length) {
+          await t.query("insert into agent_heard (agent_id, attachment_id) select $1, unnest($2::uuid[]) on conflict do nothing", [run.agentId, [...flags.clips]]);
         }
         return done;
       });
@@ -6304,6 +6376,8 @@ export class DbAgentPort implements AgentPort {
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
       // discarded, its file retired once this has committed). One statement, only while the ledger is read.
       const retire = this.ledger ? await closeOfRun(t, run.id) : [];
+      // On its owner's own key, what its calls carried of a clip somebody else sent and has not been counted yet (`countClips`).
+      if (!external) await countClips(t, run.id, this.flags.get(run.id));
       const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
