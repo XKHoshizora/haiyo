@@ -1139,3 +1139,34 @@ it("a guest's call reaches an Agent only its owner may call nowhere, whatever it
   await callOut(c, id, x, "还在吗？");
   expect((await row(id)).waiting).toEqual([]);
 });
+
+// The same holds for any line of a person's, called or not: a block that lands before the Agent's turn, or while it writes, keeps it from
+// answering that person (the owner's turns otherwise go on).
+it("a block between a guest and an Agent's owner that lands before the turn, or while it is written, keeps that Agent from answering the guest", async () => {
+  const { a, x, id } = await group();
+  const c = await signUp(app, `gmc${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  const block = async (on: boolean) => expect((await api(app, a, on ? "PUT" : "DELETE", `/api/blocks/${c.id}`)).status).toBe(200);
+  const address = async () => {
+    // Named in the words, not picked: addressed, not called.
+    judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
+    await say(c, id, `${x.name as string}，你怎么看？`);
+    expect((await row(id)).waiting).toEqual([x.id]);
+  };
+  // Waiting for its turn.
+  await address();
+  await block(true);
+  expect(await app.friends.tick()).toBe(0);
+  expect((await row(id)).waiting).toEqual([]);
+  // Already let in.
+  await block(false);
+  await address();
+  expect(await app.friends.tick()).toBe(1);
+  await block(true);
+  const calls = gateway.calls.length;
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect(gateway.calls.length).toBe(calls);
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
+});

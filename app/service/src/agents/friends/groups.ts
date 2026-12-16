@@ -138,10 +138,11 @@ type SpeakConfig = Pick<Config, "social"> & Partial<Pick<Config, "friends">>;
 
 /** The group row last (the only lock on a guard check). The conversation is the group's identity, never a friendship.
  * The head stays on the list while the run is
- * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. A call is
- * held to who may call this Agent, as in any group (`triggerInGroup`: its owner, or anyone here when 「群里谁能叫」 is everyone, never
- * across a block or a bar). An opener is held to the setting of the moment, not the one it was chosen under: openers on, and the answer
- * it was chosen with (`p`) still at the threshold. */
+ * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. A turn a
+ * person's line caused, however (called, addressed, something to add), is held to access as it stands, as in any group: never across a
+ * block or a bar between that person and the Agent or its owner (`refusedInGroup`), and a call only from its owner or when 「群里谁能叫」 is
+ * everyone (`triggerInGroup`). An opener is held to the setting of the moment, not the one it was chosen under: openers on, and the
+ * answer it was chosen with (`p`) still at the threshold. */
 async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
   const startAt = config.friends?.groupStart === "on" ? config.friends.groupStartAt : null;
@@ -151,9 +152,10 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
        join agents a on a.principal_id = m.principal_id join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
       where c.id = $1 and c.closed_at is null and not g.fused and g.revision = $3 and g.waiting[1] = $2
         and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' = 'called')
-        and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'called' or exists (
+        and ((coalesce(g.causes -> ($2::uuid)::text ->> 'writer', '') <> 'person' and coalesce(g.causes -> ($2::uuid)::text ->> 'why', '') <> 'called') or exists (
               select 1 from messages cm where cm.conversation_id = c.id and cm.seq = (g.causes -> ($2::uuid)::text ->> 'seq')::bigint
-                 and (cm.sender_id = o.id or (a.group_mentions = 'members' and not ${refusedInGroup("cm.sender_id", "a.principal_id")}))))
+                 and not ${refusedInGroup("cm.sender_id", "a.principal_id")}
+                 and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'called' or cm.sender_id = o.id or a.group_mentions = 'members')))
         and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'start' or (g.causes -> ($2::uuid)::text ->> 'p')::float8 >= $4::float8)
         and not a.paused and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external' and not ${principalDisabledSql("o")}
         and exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2)
