@@ -146,7 +146,7 @@ describe("request logging", () => {
 
   it("every route with a path parameter takes an id or a number, except the attachment's name and the lookup's key (the log redacts those)", () => {
     const params = new Set(app.routeList.flatMap((r) => [...r.url.matchAll(/:([A-Za-z]+)/g)].map((m) => m[1]!)));
-    expect([...params].sort()).toEqual(["agentId", "changeId", "clientTxn", "decision", "exp", "hearsayId", "id", "kind", "name", "noteId", "personId", "principalId", "proposalId", "runId", "seq", "sig", "size", "subjectId", "verb"].filter((p) => params.has(p)));
+    expect([...params].sort()).toEqual(["agentId", "changeId", "clientTxn", "decision", "exp", "hearsayId", "id", "kind", "mannerId", "name", "noteId", "personId", "principalId", "proposalId", "runId", "seq", "sig", "size", "subjectId", "verb"].filter((p) => params.has(p)));
     // (decision, kind, verb and size are fixed words, not user text; clientTxn is a client-minted retry key, not user text, and redacted; the
     // rest are ids and a sequence number — but the signed avatar link's `exp` and `sig`, whose whole path the log writes as its prefix.)
     // The Agent's look's `:size` is a fixed word by its schema: an enum of the two sizes, so a route never takes anything else there.

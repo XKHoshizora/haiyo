@@ -116,13 +116,15 @@ describe("075: access bars, contact policy, reports, the persona aid", () => {
     }
   });
 
-  test("a report is an Agent report until a later migration widens target_kind", async () => {
+  test("a report is of an Agent (075), or of a person, a group or a message since 150 widened target_kind; any other kind is refused", async () => {
     const reporter = await human();
     const owner = await human();
     const agent = await agentOf(owner);
     const report = (o: Record<string, unknown>) =>
       db.query(`insert into agent_reports (reporter_id, target_kind, agent_id, message_id, reason) values ($1, $2, $3, $4, 'spam')`, [reporter, o.target_kind ?? "agent", "agent_id" in o ? o.agent_id : agent, o.message_id ?? null]);
-    await expect(report({ target_kind: "message", message_id: 1 })).rejects.toThrow(/agent_reports_target_kind_check/);
+    // (The three kinds 150 added, and their shapes, are content-reports.test.ts's; a look's report is in a table of its own, 089.)
+    await expect(report({ target_kind: "look" })).rejects.toThrow(/agent_reports_target_kind_check/);
+    await expect(report({ target_kind: "message", message_id: 1 })).rejects.toThrow(/agent_reports_message_shape/);
     await expect(report({ target_kind: "agent", agent_id: null })).rejects.toThrow(/agent_reports_agent_shape/);
     await db.query(`insert into agent_reports (reporter_id, target_kind, agent_id, reason, note) values ($1, 'agent', $2, 'other', $3)`, [reporter, agent, "x".repeat(500)]);
     await expect(db.query(`insert into agent_reports (reporter_id, target_kind, agent_id, reason, note) values ($1, 'agent', $2, 'other', $3)`, [reporter, agent, "x".repeat(501)])).rejects.toThrow(/check/);

@@ -19,9 +19,10 @@ import { getMemoryModel, type MemoryModelChoice } from "./store.ts";
  *
  * Whose model: the owner's own choice (`accounts.memory_model`, a model they could give an Agent: a free-tier site model or a
  * model of their own provider) when they made one, else the site's memory model. A choice that cannot be used is never
- * replaced by the site's model — that would spend what the owner chose not to spend: the call is not made. The one exception
- * is a paid site model stored before such a choice was refused (`memoryChoice`): the site pays either way, so it is read as no
- * choice. A site model is charged to the memory allowance, a model of their own provider costs the site nothing (`admitRun`).
+ * replaced by the site's model — that would spend what the owner chose not to spend: the call is not made. The two exceptions
+ * are site models (`memoryChoice`), which the site pays for either way, so each is read as no choice: a paid one stored before
+ * such a choice was refused, and one the site no longer has. A site model is charged to the memory allowance, a model of their
+ * own provider costs the site nothing (`admitRun`).
  */
 
 /**

@@ -270,7 +270,9 @@ describe("no picture: the record is closed, the reservation released, nothing le
     expect(await drawPicture({ ...p, blobs: broken }, request(w))).toEqual({ kind: "unavailable" });
     expect(await recordOf(w)).toMatchObject({ state: "failed" });
     expect(await attachmentsOf(w)).toEqual([]);
-    expect(await pending()).toBe(0);
+    // The original's failed write is discarded beside the call, and nothing waits for that (pipeline.ts `dropOriginal`): its hold is
+    // waited for here rather than read at once (a busy machine answered first: the cloud run of 2026-12-16).
+    await vi.waitFor(async () => expect(await pending()).toBe(0), { timeout: 5000, interval: 50 });
   });
 
   it("the run ended, or was interrupted, while the vendor worked: the picture is not stored and its file is discarded", async () => {

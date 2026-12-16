@@ -51,7 +51,8 @@ describe("找人: an exact lookup", () => {
     const o = await enrolledOwner(app, db);
     const mika = await makePerson(db, "mika_look");
     await db.query("insert into principals (kind, handle, display_name, owner_id) values ('agent', 'mika_lookbot', 'Bot', $1)", [mika.id]);
-    const found = [{ id: mika.id, handle: mika.handle, disabled: false }];
+    // (`deleting`: whether they asked to delete their account — accounts/deletion.ts; tests/account-deletion.test.ts sets it.)
+    const found = [{ id: mika.id, handle: mika.handle, disabled: false, deleting: false }];
     for (const q of [`email=${encodeURIComponent(`  ${mika.email.toUpperCase()} `)}`, `handle=${mika.handle}`, `handle=${encodeURIComponent(`@${mika.handle}`)}`, `id=${mika.id}`]) {
       expect([q, (await get(o, `/api/admin/people?${q}`)).json]).toEqual([q, { people: found }]);
     }
@@ -94,7 +95,7 @@ describe("the person page", () => {
       expect((await o.b.call("POST", `/api/admin/commands/${command}`, b)).status).toBe(200);
     };
     await change("person.disable");
-    expect((await get(o, `/api/admin/people?id=${p.id}`)).json.people).toEqual([{ id: p.id, handle: p.handle, disabled: true }]);
+    expect((await get(o, `/api/admin/people?id=${p.id}`)).json.people).toEqual([{ id: p.id, handle: p.handle, disabled: true, deleting: false }]);
     expect(await page()).toMatchObject({ disabled: true, disableMail: "outbox" });
     for (const status of ["queued", "failed", "expired", "capped", "sent"]) {
       await db.query("update mail_outbox set deliver = true, status = $2 where recipient = $1 and kind = 'account_disabled'", [p.email, status]);
@@ -135,6 +136,8 @@ describe("the person page", () => {
       emailVerified: true,
       disabled: false,
       disableMail: null,
+      deleting: false,
+      deletion: null,
       joinedAt: expect.any(String),
       invite: "3fa9c2e1",
       tier: "free",

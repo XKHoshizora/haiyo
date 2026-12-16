@@ -53,6 +53,7 @@ const READS_NOTES: Readonly<Record<string, string>> = {
   "memory/write.ts": "the reads and writes themselves",
   "messages/read.ts": "what a social reply could refer to, for its owner",
   "agents/external/chat.ts": "the owner's own desk session",
+  "accounts/erase.ts": "nobody: an erased account's notes are deleted by the erasure plan, which names their tables and reads no row",
   // These three know of manners:
   "memory/passage.ts": "the passage of every reply: manners in the owner's own place alone",
   "memory/review.ts": "a review: manners in the owner's own conversation alone",
@@ -66,7 +67,9 @@ describe("the shape of the code", () => {
   });
 
   it("one file names the two tables (and the migrations' own list); one thing of it is for a model, and one place puts that in a statement", () => {
-    expect(naming(/agent_manner/)).toEqual(["memory/manners.ts", "migrate.ts"]);
+    expect(naming(/agent_manner/)).toEqual(["accounts/erase.ts", "memory/manners.ts", "migrate.ts"]);
+    // (The erasure plan, which every table naming a person must be in, names one of them once: its rows are deleted, never read.)
+    expect(sources.find((s) => s.file === "accounts/erase.ts")!.code.match(/.*agent_manner.*/g)).toEqual([expect.stringMatching(/^\s*\{ column: "agent_manners\.agent_id", act: "delete", /)]);
     expect(naming(/\bmannersSql\b/)).toEqual(["memory/manners.ts", "memory/passage.ts"]);
     expect(sources.find((s) => s.file === "memory/passage.ts")!.code.match(/mannersSql\(/g)).toHaveLength(1);
     // The rows with the owner's lines: the review that counts them, and the owner's own page (both through manners.ts itself).
