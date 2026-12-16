@@ -71,12 +71,15 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
                 <span className="poll-bar" aria-hidden="true" style={{ width: `${100 * total / Math.max(1, card.eligible)}%` }} />
                 <span className="poll-label">{picked && <span aria-hidden="true">✓ </span>}{label}</span>
                 <span className="poll-count">{count}{action && " · " + action}</span>
-                {by.length > 0 && (
+                {/* (There before anybody answered: a row that grows with its first face pushes the next options down under a finger.) */}
+                {(!closed || by.length > 0) && (
                   <span className="poll-people" aria-hidden="true">
-                    <span className="poll-faces">
-                      {by.slice(0, 5).map(v => <Avatar key={v.id} className="poll-face" id={v.id} size={20} name={v.name} />)}
-                    </span>
-                    {total <= 5 && names}
+                    {by.length > 0 && (
+                      <span className="poll-faces">
+                        {by.slice(0, 5).map(v => <Avatar key={v.id} className="poll-face" id={v.id} size={20} name={v.name} />)}
+                      </span>
+                    )}
+                    {total <= 5 && by.length > 0 && <span className="poll-who" title={names}>{names}</span>}
                   </span>
                 )}
               </button>

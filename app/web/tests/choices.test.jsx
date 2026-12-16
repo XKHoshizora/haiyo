@@ -111,6 +111,16 @@ it("a poll shows names, counts and at most five faces, announces a vote and expl
   expect(screen.getAllByText(/我带/).length).toBeGreaterThan(0);
 });
 
+it("every row of an open poll keeps its place for faces, so a first vote moves nothing under a finger", () => {
+  const draw = (extras) => <StoreProvider initialState={{ people: {}, agents: {} }}>
+    <ChoiceCard card={{ ...poll, voters: [], counts: [0, 0], participants: 0, picks: [], ...extras }} maker="向导" onPick={vi.fn()} onNames={vi.fn()} />
+  </StoreProvider>;
+  const { container, rerender } = render(draw({}));
+  expect(container.querySelectorAll(".poll-people")).toHaveLength(poll.options.length);
+  rerender(draw({ closed: "time" }));
+  expect(container.querySelectorAll(".poll-people")).toHaveLength(0);
+});
+
 it("an answer replaces only the held card and older updates cannot undo it", async () => {
   const offer = wire(G1, 1, ANN, "请选", { card: poll });
   const updated = { ...offer, card: { ...poll, version: 3, counts: [6, 1], participants: 7, picks: [1] } };

@@ -139,7 +139,9 @@
 .poll-count { flex: none; font-size: 13px; }
 .poll-people, .poll-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .poll-meta { justify-content: space-between; }
-.poll-people { grid-column: 1 / -1; }
+.poll-people { grid-column: 1 / -1; flex-wrap: nowrap; height: 20px; min-width: 0; }
+.poll-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poll-faces { flex: none; }
 .poll-people, .poll-names { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
 .poll-names summary { cursor: pointer; min-height: 44px; line-height: 44px; min-width: 44px; }
 .poll-faces { display: inline-flex; padding-left: 4px; }
