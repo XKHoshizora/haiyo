@@ -18,6 +18,7 @@ import {
   isPending,
   isSiteNumberName,
   publishSiteNumbers,
+  searchRoom,
   SITE_NUMBER_NAMES,
   SITE_NUMBER_RULES,
   storedOn,
@@ -288,6 +289,8 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
             // What each picture sent with a prompt adds to a picture's price (`IMAGES.edit.inputPointsMicro`), while pictures can be drawn from
             // pictures; null otherwise. The deployment's alone.
             pictureInputPoints: point.nullable(),
+            // How many web searches one reply may make (site-numbers.ts `searchRoom`, within `TOOLS.web.perReply`): the price changes it not.
+            searchesPerReply: z.number().int(),
             numbers: z.array(
               z.object({
                 name: z.enum(SITE_NUMBER_NAMES),
@@ -335,6 +338,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         resetsAt,
         timeZone: config.siteTimezone,
         pictureInputPoints: perInput === null ? null : formatPoints(perInput.pointsMicro),
+        searchesPerReply: Math.min(searchRoom(config), config.tools.web.perReply),
         numbers: SITE_NUMBER_NAMES.map((name) => {
           const rule = SITE_NUMBER_RULES[name];
           const deployed = deployedNumber(config, name);

@@ -461,7 +461,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
   ],
   // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; migration 151): the admission's update also writes the prices of a search and
-  // of a picture the reply keeps and the free allowance of its day; the extension's money read also returns the search price; settlement's
+  // of a picture the reply keeps and the free allowance of its day; the extension's money read also returns its searches; settlement's
   // run read also returns that allowance — columns more in statements that were already made, no statement more, no lock more. (Before
   // the site models' entries below, which turn the texts these leave back to the route's.)
   [
@@ -470,9 +470,9 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "每日额度: the admission's update also writes the search and picture prices the reply keeps and its day's allowance (metering/admit.ts `admitRun`)",
   ],
   [
-    " as owner_disabled, search_price_micro::text as search_price, input_micro_per_token",
+    " as owner_disabled, web_searches as searches, input_micro_per_token",
     " as owner_disabled, input_micro_per_token",
-    "每日额度: the extension's money read also returns the search price the reply keeps (port-impl.ts `extend`: the reply's bound follows it)",
+    "每日额度: the extension's money read also returns how many searches the reply made (port-impl.ts `extend`: they take of its bound at no more than the deployment's price each)",
   ],
   [
     " as over, free_daily_micro::text as promised_under, input_micro_per_token",

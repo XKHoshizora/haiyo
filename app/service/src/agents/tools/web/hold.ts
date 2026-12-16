@@ -7,7 +7,7 @@ import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro
 import { friendAdmissible, othersRoomFor } from "../../../metering/others.ts";
 import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
 import { lockPots, readParts } from "../../../metering/wallet.ts";
-import { replyCeilingMicro, siteNumber } from "../../../site-numbers.ts";
+import { searchRoom, siteNumber } from "../../../site-numbers.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
 import type { AgentRow } from "../../store.ts";
 import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAILABLE } from "./words.ts";
@@ -166,7 +166,9 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  *    site model what its calls have cost so far (`spent`, priced as the reply was admitted) up to the model's part of the hold, the
  *    room kept for a last call included (metering/prices.ts `chargeableModelMicro`, as port-impl.ts `extend` counts it), that whole
  *    part when `spent` is not given; 0 for a provider's model —
- *    with what its searches are charged so far and this one's price, within `TOOLS.maxPoints` (`reply_cap`); no chain budget
+ *    and the reply's searches so far below the number it may make (site-numbers.ts `searchRoom`: the deployment's `TOOLS.maxPoints`
+ *    over its own price of a search, whatever the price is now; `reply_cap`); with what its searches are charged so far and this
+ *    one's price, no chain budget
  *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for an ordinary reply to others, the owner's one number not
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
  *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
@@ -201,9 +203,9 @@ export async function holdSearch(
   now: Date | (() => Date),
 ): Promise<HeldSearch> {
   const web = config.tools.web;
-  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; search_price: string | null; admitted_in: string | null; admitted_out: string | null }>(
+  const { rows } = await t.query<{ source: string | null; charge_to: ChargeTo | null; money_rule: number; hold: string; web: string; web_charge: string; searches: number; search_price: string | null; admitted_in: string | null; admitted_out: string | null }>(
     `select source, charge_to, money_rule, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
-            search_price_micro::text as search_price, ${ADMITTED_PRICE_SQL}
+            web_searches as searches, search_price_micro::text as search_price, ${ADMITTED_PRICE_SQL}
        from agent_runs where id = $1`,
     [o.run.id],
   );
@@ -222,8 +224,9 @@ export async function holdSearch(
   const cost = o.spent === undefined || priced === null ? hold : costSoFarMicro(priced, o.spent.usage, o.spent.estimated);
   const model = site ? chargeableModelMicro(cost, hold, searched) : 0n;
   const spent = model + BigInt(row.web_charge) + price;
-  // The reply's own bound, raised with the price it searches at (每日额度): a price the back office set never leaves it no search.
-  if (spent > replyCeilingMicro(config, price)) throw new SearchRefused("reply_cap");
+  // The reply's own room for searches: a number of them, whatever their price (site-numbers.ts `searchRoom`; the controller's ruling of
+  // 2026-12-16: the search price never changes a ceiling).
+  if (Number(row.searches) >= searchRoom(config)) throw new SearchRefused("reply_cap");
   if (await budgetReachedWith(t, { conversationId: o.run.conversationId, ...o.lane }, o.agent, spent)) {
     throw new SearchRefused("lane_budget");
   }

@@ -199,7 +199,7 @@ export async function admit(
   // while only what the owner's other replies for others hold in flight stands in the way, it waits behind them (`othersAdmission`).
   if (purpose === "reply" && others !== null) {
     const n = await othersAdmission(t, config, ownerId, runId, now);
-    if (n === "limit") throw new OthersLimit();
+    if (n === "limit") throw new OthersLimit(now);
     if (n !== "ok") throw new HeldBack(n, "any");
   }
   if (resolved.source === "provider") return { chargeTo: null, holdMicro: 0n };

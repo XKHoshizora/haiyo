@@ -172,17 +172,26 @@ export function siteNumber(config: AnyNeeds & Published, name: SiteNumberName, d
 export const nextDay = (now: Date, timeZone: string): string => addDays(siteDay(now, timeZone), 1);
 
 /**
- * The most one reply may spend before it must answer (`TOOLS.maxPoints`), with the search price it searches at (`priceMicro`): raised by
- * as much as that price is above the deployment's — so a reply keeps beside one search exactly the room the deployment gave it (20 points
- * beside 13 leave 7 for the model; at 21 a search the bound is 28), and no price the back office sets can leave a search no room that
- * the deployment's own price left it. Lowering the price leaves the bound as the deployment set it. Read wherever the bound is
- * (agents/tools/web/hold.ts, agents/port-impl.ts `extend`, metering/others.ts `othersReplyCeilingMicro`); no relation between the two
- * numbers is ever typed.
+ * How many web searches one reply may make (the controller's ruling of 2026-12-16): the search price never changes a ceiling. The room
+ * the deployment gives a reply for searches — its bound (`TOOLS.maxPoints`) over its own price of one (`TOOLS.web.pointsMicroPerSearch`),
+ * at least one — is read as a NUMBER of searches, which a reply may make whatever the back office sets the price to; each is charged at
+ * the price the reply was admitted at. A deployment price of 0 sets no number (the tool's own `TOOLS.web.perReply` still does).
  */
-export function replyCeilingMicro(config: Pick<Config, "tools">, priceMicro: bigint): bigint {
-  const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
+export function searchRoom(config: Pick<Config, "tools">): number {
   const deployed = BigInt(config.tools.web.pointsMicroPerSearch);
-  return bound + (priceMicro > deployed ? priceMicro - deployed : 0n);
+  if (deployed === 0n) return Number.POSITIVE_INFINITY;
+  const room = (BigInt(config.tools.maxPoints) * MICRO_PER_POINT) / deployed;
+  return room < 1n ? 1 : Number(room);
+}
+
+/**
+ * What a reply's `searches` searches, charged `chargedMicro` together, take of its bound between two rounds (agents/port-impl.ts
+ * `extend`): what they were charged, at most the deployment's price each — a dearer search takes no more of the bound than the
+ * deployment's would, so the price changes no ceiling; a reply without searches is untouched.
+ */
+export function searchesAgainstBound(config: Pick<Config, "tools">, searches: number, chargedMicro: bigint): bigint {
+  const nominal = BigInt(searches) * BigInt(config.tools.web.pointsMicroPerSearch);
+  return chargedMicro < nominal ? chargedMicro : nominal;
 }
 
 /** The stored entries; none when there is no row, or no table yet (a schema from before migration 124). */

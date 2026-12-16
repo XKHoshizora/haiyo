@@ -2,7 +2,7 @@ import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDay, siteDayStart }
 import type { Config, ReasoningLevel, SiteModel } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { callLevel, outputLimit, siteLevels } from "../models/resolve.ts";
-import { replyCeilingMicro, siteNumber } from "../site-numbers.ts";
+import { searchRoom, siteNumber } from "../site-numbers.ts";
 import { costMicro } from "./prices.ts";
 
 /**
@@ -227,7 +227,8 @@ export async function othersRoomFor(
 
 /** A reply refused at admission because others' use today has reached its owner's N. */
 export class OthersLimit extends Error {
-  constructor() {
+  /** `at`: the moment admission decided it — the site day the owner's notice of it belongs to (agents/runs.ts `othersReachedNotice`). */
+  constructor(readonly at: Date = new Date()) {
     super("others' use of the owner's Agents has reached its daily number");
     this.name = "OthersLimit";
   }
@@ -425,9 +426,10 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
  * The most one reply to somebody other than the owner can cost on site model `site` at `level` (its effective level there): what the
  * owner's page says under each of the two level selects. One call at its most — the whole context beside the level's output limit in,
  * that limit out, at the model's prices — when it may not be offered tools. Offered them, what its rounds may spend as port-impl.ts
- * `extend` holds them — no round after its first is started that could take it past `TOOLS.maxPoints`, its web searches included
- * (tools/web/hold.ts), so its rounds come to at most that bound, or to its first call when that alone is more — and one last call
- * at its most, which a reply that has started always makes. Shown, never reserved: no reply is held to it.
+ * `extend` holds them — no round after its first is started that could take it past `TOOLS.maxPoints`, its web searches counted at no
+ * more than the deployment's price each, so its rounds come to at most that bound, or to its first call when that alone is more —, the
+ * searches it may make (site-numbers.ts `searchRoom`) at what one costs now, and one last call at its most, which a reply that has
+ * started always makes. Shown, never reserved: no reply is held to it.
  */
 export function othersReplyCeilingMicro(
   config: Pick<Config, "reasoningAllowanceTokens" | "tools"> & Partial<Pick<Config, "siteNumbers">>,
@@ -438,7 +440,10 @@ export function othersReplyCeilingMicro(
   const out = outputLimit(site.maxOutputTokens, site.contextTokens, run, config.reasoningAllowanceTokens);
   const call = costMicro(site, Math.max(0, site.contextTokens - out), out);
   if (!(config.tools.enabled && site.tools)) return call;
-  // (The reply's own bound as a search meets it now: raised with the search price, site-numbers.ts `replyCeilingMicro`.)
-  const bound = replyCeilingMicro(config, siteNumber(config, "searchPrice"));
-  return (call > bound ? call : bound) + call;
+  const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
+  // Its searches, while the site searches: as many as a reply may make (site-numbers.ts `searchRoom`, within `TOOLS.web.perReply`), each
+  // at the price now — the price is what they cost, never a ceiling.
+  const room = Math.min(searchRoom(config), config.tools.web.perReply);
+  const searches = config.tools.web.enabled ? BigInt(room) * siteNumber(config, "searchPrice") : 0n;
+  return (call > bound ? call : bound) + searches + call;
 }

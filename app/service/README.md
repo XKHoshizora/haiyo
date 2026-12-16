@@ -429,7 +429,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}]}`; never a route |
-| `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
+| `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -687,7 +687,8 @@ models list's 每次约 n 点), which reads the entries published on the running
 amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
 (`agent_runs.search_price_micro`, `picture_price_micro`, migration 151), as it keeps its model's.
 - `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset), `timeZone` (`SITE_TIMEZONE`),
-  `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none) and one row per number — `value` (today's,
+  `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none), `searchesPerReply` (how many
+  searches one reply may make, whatever their price) and one row per number — `value` (today's,
   in points), `deployed`, `source` (`deployment` | `backOffice`), `entry` (null when none), `next` (a change waiting for the next
   reset: `{value, from, at, source}`, else null), `min`, `max` (points), `whole` (whole points only), `available` (false: pictures
   are not priced in the deployment), `on` (the site uses it now); and `history`, the last 20 changes from the commands' receipts:
@@ -704,8 +705,9 @@ amount changes at the next reset (nobody's today moves); a price at once, and a 
   withdraw | restore), before, after (points), from, at, entry}`; audit target `number:<name>`, fields `{before, after (micro), from
   (day)}`. After the commit the running numbers are published from what is committed, tried again until that succeeds.
   What a reply was promised under a larger daily amount stays covered by it when it settles after the reset (`agent_runs.free_daily_micro`);
-  a reply's bound (`TOOLS.maxPoints`) rises by as much as the search price is raised above the deployment's, so the room beside one
-  search stays what the deployment gave.
+  the search price never changes a ceiling: a reply may make the deployment's number of searches (`TOOLS.maxPoints` over
+  `TOOLS.web.pointsMicroPerSearch`, at least one), each charged at the price it was admitted at, and between rounds a search takes
+  no more of `TOOLS.maxPoints` than the deployment's price.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
@@ -1454,7 +1456,7 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
   "web_site_fuse", "share": 80 }` once a site day, when the day's money for searches first reaches 80 % of
   `TOOLS.web.siteUsdPerDay`; `{ "metric": "web_cost_ignored" }` once for each cost report of the engine's outside a tenth
   to ten times the estimate (the estimate then stands); and once for each search a bound refused before the engine, by
-  the bound — `web_refused_reply_cap` (the reply's `TOOLS.maxPoints`), `web_refused_lane_budget` (the owner's number for
+  the bound — `web_refused_reply_cap` (the searches a reply may make, from `TOOLS.maxPoints`), `web_refused_lane_budget` (the owner's number for
   others' use, or the chain budget), `web_refused_no_points` (the owner's free allowance and balance),
   `web_site_fuse_refused` (the site's fuse), `web_query_refused` (the guard) — so the log shows which bound bites.
 - `{ "metric": "replay_lowered", "protocol", "model"? }` (`model`: a site model's `id`; an owner's provider is never
@@ -4167,8 +4169,9 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 - `othersCeiling`: for each level the model can run at, about the most one reply to somebody other
   than the owner can cost on it there, in points (rounded as `webSearchPoints`): one call at the most one call can cost — the whole
   context beside the level's output limit in, that limit out, at the model's prices — when the model may not be offered tools; when
-  it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it; or its first call, when that
-  alone is more) and one last call at its most (`metering/others.ts` `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
+  it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it at no more than the
+  deployment's price each; or its first call, when that alone is more), while the site searches the searches a reply may make at
+  their price now, and one last call at its most (`metering/others.ts` `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
   reserved: no reply is held to it (Agents and runs, The owner's number for others' use). It does say something of the model's
   prices; nothing else of them is shown.
 - `othersOwnKeyPoints`: what one reply chain on the owner's own provider key counts in their number for others' use (`"6"`),
@@ -8754,8 +8757,9 @@ row every pre-hold shares, never held while an account is waited for):
 1. the run must be admitted by this code (`money_rule` 1): on a site model, or on a provider's model — whose model costs
    nothing and which carries no class; else refused;
 2. the money, each bound its own words and metric: the model part of the reply so far at its bound (a site model's hold,
-   less the room kept on `AB` for a last call and less its searches; none for a provider's model) with what its searches
-   are charged so far and this one's price within `TOOLS.maxPoints`; no budget of its lane reached — the chain budget,
+   less the room kept on `AB` for a last call and less its searches; none for a provider's model); the reply's searches so
+   far below the number it may make (`TOOLS.maxPoints` over the deployment's price of a search, at least one, whatever the
+   price is now: the price changes no ceiling); no budget of its lane reached — the chain budget,
    counting what was settled, read under the Agent's row every pre-hold of it takes, and, for a reply others caused (lanes
    `others` and `proactive`), room left by the owner's number for that spend less this search's price — what is already spent:
    while anything is left the search is made and may carry the day past the number — beside others' use today and what the

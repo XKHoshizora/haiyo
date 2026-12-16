@@ -32,7 +32,7 @@ import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type 
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { replyCeilingMicro, siteNumber } from "../site-numbers.ts";
+import { searchesAgainstBound, siteNumber } from "../site-numbers.ts";
 import { canCheck, FOLLOW_UP, unkeptPromise } from "./promise.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
@@ -3679,7 +3679,8 @@ export class DbAgentPort implements AgentPort {
       told.refused.push(...refused);
       // Its owner is told only of a refused call, of the number that refused it.
       if (calls > 0) {
-        const at = new Date();
+        // (Of the moment admission refused it: the number of that day, and the notice of that day.)
+        const at = err.at;
         told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, at), at });
       }
     }
@@ -5091,11 +5092,11 @@ export class DbAgentPort implements AgentPort {
         await t.query("update agent_runs set progressed = true where id = $1 and not progressed", [run.id]);
         const lane = { conversationId: run.conversationId, lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) };
         const row = (
-          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean; search_price: string | null; admitted_in: string | null; admitted_out: string | null }>(
+          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean; searches: number; admitted_in: string | null; admitted_out: string | null }>(
             // (The disable of its owner or of the person who asked for it — B34 review B2 —, read with the run's money: no statement more.
             // A subquery in the select list takes no row lock.)
             `select charge_to, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
-                    ${runPartyDisabledSql("agent_runs")} as owner_disabled, search_price_micro::text as search_price, ${ADMITTED_PRICE_SQL}
+                    ${runPartyDisabledSql("agent_runs")} as owner_disabled, web_searches as searches, ${ADMITTED_PRICE_SQL}
                from agent_runs where id = $1`,
             [run.id],
           )
@@ -5148,10 +5149,10 @@ export class DbAgentPort implements AgentPort {
         // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
         // is not reached by what it has spent so far, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
-        const throughNext = chargeable + searchedCharge + next;
-        // (The reply's own bound as its searches meet it: raised with the search price it was admitted at, site-numbers.ts.)
-        const ceiling = replyCeilingMicro(config, row.search_price !== null ? BigInt(row.search_price) : siteNumber(config, "searchPrice"));
-        let tools = throughNext <= ceiling && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
+        // (Its searches take of the bound what they were charged, at most the deployment's price each: the search price changes no
+        // ceiling, site-numbers.ts `searchesAgainstBound`.)
+        const throughNext = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge) + next;
+        let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
         if (tools && share) {
           // raiseHold never lowers the model's part. The last call remains available even

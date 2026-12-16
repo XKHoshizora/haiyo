@@ -60,10 +60,19 @@ function deployed(ctx: CommandContext, n: SiteNumberName): bigint {
 
 /**
  * Under the setting's lock, the committed entry of `n`, held to what the page showed (see the head): the entry it opened, on the site day
- * it was opened on (`today`, the day now).
+ * it was opened on — the moment and the day sampled once the lock is held (`now`, `today`), so a command that waited for it across a
+ * midnight is told, never acted on a day the page did not show.
  */
-async function committed(t: Tx, n: SiteNumberName, expected: SiteNumberEntry | null, shownOn: string, today: string): Promise<SiteNumberEntry | null> {
+async function committed(
+  t: Tx,
+  ctx: CommandContext,
+  n: SiteNumberName,
+  expected: SiteNumberEntry | null,
+  shownOn: string,
+): Promise<{ entry: SiteNumberEntry | null; now: Date; today: string }> {
   await lockSetting(t, SITE_NUMBERS);
+  const now = new Date();
+  const today = siteDay(now, ctx.config.siteTimezone);
   if (shownOn !== today) throw new CommandRefused(409, "site_number_day_changed");
   // An entry this build cannot read refuses (as 站点模型's): the owner's next edit must never silently replace what is stored.
   const { rows } = await t.query<{ object: boolean; present: boolean; entry: unknown }>(
@@ -74,7 +83,7 @@ async function committed(t: Tx, n: SiteNumberName, expected: SiteNumberEntry | n
   const entry = row?.present ? readableEntry(n, row.entry) : null;
   if ((row && !row.object) || (row?.present && entry === null)) throw new CommandRefused(409, "site_number_changed");
   if (canonical(entry) !== canonical(expected)) throw new CommandRefused(409, "site_number_changed");
-  return entry;
+  return { entry, now, today };
 }
 
 /** An entry in effect with `value` (null: none — the deployment's). */
@@ -140,9 +149,7 @@ export const siteNumberSet: Command<{ name: SiteNumberName; expected: SiteNumber
     if (!inRange(n, value)) {
       throw new CommandRefused(400, "site_number_out_of_range", { min: String(rule.minPoints), max: String(rule.maxPoints), whole: String(rule.kind === "daily") });
     }
-    const now = new Date();
-    const today = siteDay(now, ctx.config.siteTimezone);
-    const entry = await committed(t, n, input.expected, input.day, today);
+    const { entry, now, today } = await committed(t, ctx, n, input.expected, input.day);
     const stored = storedOn(entry, today);
     const before = stored === null ? base : BigInt(stored);
     // A slip of a digit is caught by asking for the number again (the page asks before sending; the service holds to it).
@@ -176,9 +183,7 @@ export const siteNumberClear: Command<{ name: SiteNumberName; expected: SiteNumb
   async run(t, ctx, input) {
     const n = input.name;
     const base = deployed(ctx, n);
-    const now = new Date();
-    const today = siteDay(now, ctx.config.siteTimezone);
-    const entry = await committed(t, n, input.expected, input.day, today);
+    const { entry, now, today } = await committed(t, ctx, n, input.expected, input.day);
     const stored = storedOn(entry, today);
     const before = stored === null ? base : BigInt(stored);
     const waiting = isPending(entry, today) ? entry : null;

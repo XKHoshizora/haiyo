@@ -243,8 +243,8 @@ export interface ToolsConfig {
   /**
    * Whole points one reply may spend before it must answer: no tool round after its first is started that could take it
    * past this (src/agents/port-impl.ts `extend`), so a reply costs at most the larger of this and its first round (which
-   * admission alone bounds), and its one last call. Raised by as much as the back office raises the search price above
-   * `TOOLS.web.pointsMicroPerSearch` (src/site-numbers.ts `replyCeilingMicro`): the room beside one search stays the deployment's.
+   * admission alone bounds), and its one last call. The search price never changes it: a reply's searches are a number of them,
+   * this over `TOOLS.web.pointsMicroPerSearch` (src/site-numbers.ts `searchRoom`), whatever the back office sets the price to.
    */
   maxPoints: number;
   /**

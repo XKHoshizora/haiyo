@@ -6,9 +6,9 @@ import { lockAgent } from "../src/agents/store.ts";
 import { holdSearch } from "../src/agents/tools/web/hold.ts";
 import { admitRun, memoryLeft } from "../src/metering/admit.ts";
 import { settle } from "../src/metering/settle.ts";
-import { othersLimitOf } from "../src/metering/others.ts";
+import { othersLimitOf, othersReplyCeilingMicro } from "../src/metering/others.ts";
 import { lockPots } from "../src/metering/wallet.ts";
-import { nextDay, publishSiteNumbers, siteNumber } from "../src/site-numbers.ts";
+import { nextDay, publishSiteNumbers, searchRoom, siteNumber } from "../src/site-numbers.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ESTIMATE, METER_ENV, meteredAgent, runningRun, type MeteredAgent } from "./helpers/metering.ts";
@@ -277,17 +277,35 @@ describe("每日额度: a price", () => {
     expect(await stored()).toEqual([{ picturePrice: { value: 30_500_000 } }]);
   });
 
-  it("a price above what a reply may spend (20 points beside the deployment's 13) still leaves a reply its search: the reply's bound rises with the price", async () => {
+  it("a reply may make the deployment's number of searches whatever their price: 8 points spent, a search at 7 or at 21 goes through, and the next is refused by count", async () => {
     const o = await enrolledOwner(app, db);
-    const person = await signUp(people, "sn_dear");
-    expect((await set(o, "searchPrice", null, 21n * M)).status).toBe(200);
-    const agent = await meteredAgent(people, db, person, FREE_MODEL);
-    const run = await admitted(person, agent);
-    // Its first call held 2 points: 2 + 21 is past 20, within 20 + (21 − 13).
-    const held = await searchOn(person, agent, run);
-    expect(held.priceMicro).toBe(21n * M);
-    // A second search would pass even that: refused by the reply's bound, as before.
-    await expect(searchOn(person, agent, run)).rejects.toMatchObject({ by: "reply_cap" });
+    const person = await signUp(people, "sn_count");
+    // The deployment's 20 points beside its 13 a search: one search a reply.
+    expect(searchRoom(cfg())).toBe(1);
+    for (const [points, handle] of [[7n, "a"], [21n, "b"]] as const) {
+      const now = (await page(o)).rows.searchPrice!;
+      expect((await set(o, "searchPrice", now.entry, points * M)).status).toBe(200);
+      const agent = await meteredAgent(people, db, person, FREE_MODEL);
+      const run = await admitted(person, agent);
+      // Its model has spent 8 points so far (what its hold says, no usage reported).
+      await db.query("update agent_runs set hold_micro = $2 where id = $1", [run, (8n * M).toString()]);
+      expect([handle, (await searchOn(person, agent, run)).priceMicro]).toEqual([handle, points * M]);
+      await expect(searchOn(person, agent, run)).rejects.toMatchObject({ by: "reply_cap" });
+    }
+  });
+
+  it("the most a reply for others can cost: the bound stays the deployment's whatever the price; its searches are added at their price", async () => {
+    const o = await enrolledOwner(app, db);
+    const web = { ...cfg(), tools: { ...cfg().tools, enabled: true, web: { ...cfg().tools.web, enabled: true } } };
+    const model = cfg().siteModels.find((m) => m.id === "meter_free")!;
+    const toolsModel = { ...model, tools: true };
+    const at13 = othersReplyCeilingMicro(web, toolsModel, "none");
+    expect((await set(o, "searchPrice", null, 100n * M, 100n * M)).status).toBe(200);
+    const at100 = othersReplyCeilingMicro({ ...web, siteNumbers: cfg().siteNumbers }, toolsModel, "none");
+    expect(at100 - at13).toBe(87n * M);
+    // Without the web search, or for a model that takes no tools: the price changes nothing.
+    expect(othersReplyCeilingMicro(cfg(), toolsModel, "none")).toBe(othersReplyCeilingMicro({ ...cfg(), siteNumbers: {} }, toolsModel, "none"));
+    expect(othersReplyCeilingMicro(web, { ...model, tools: false }, "none")).toBe(othersReplyCeilingMicro({ ...web, siteNumbers: {} }, { ...model, tools: false }, "none"));
   });
 
   it("恢复 more than threefold asks for the number again, as a change does", async () => {

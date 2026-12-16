@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { siteNumberClear, siteNumberSet } from "../src/admin/commands/site-numbers.ts";
 import type { Config } from "../src/config.ts";
 import { pictureQuote, type Pictures } from "../src/images/pipeline.ts";
 import { nextSiteMidnight, siteDay } from "../src/accounts/store.ts";
@@ -10,8 +11,9 @@ import {
   nextDay,
   parseSiteNumbers,
   readableEntry,
-  replyCeilingMicro,
   republishSiteNumbers,
+  searchesAgainstBound,
+  searchRoom,
   siteNumber,
   storedOn,
   typedTwice,
@@ -115,18 +117,41 @@ describe("typing errors", () => {
   });
 });
 
-describe("a reply's ceiling follows the search price", () => {
+describe("the search price never changes a ceiling", () => {
   const tools = (maxPoints: number, deployed: number) => ({ tools: { maxPoints, web: { pointsMicroPerSearch: deployed } } }) as unknown as Config;
-  it("raised by as much as the price is above the deployment's, never lowered: the room beside one search stays the deployment's", () => {
-    // The deployment's 20 points a reply beside its 13 a search: as before.
-    expect(replyCeilingMicro(tools(20, 13 * M), 13n * 1_000_000n)).toBe(20n * 1_000_000n);
-    // 21 a search: 8 more, so the 7 points beside one search stay; one search alone always fits.
-    expect(replyCeilingMicro(tools(20, 13 * M), 21n * 1_000_000n)).toBe(28n * 1_000_000n);
-    expect(replyCeilingMicro(tools(20, 13 * M), 7n * 1_000_000n)).toBe(20n * 1_000_000n);
-    expect(replyCeilingMicro(tools(20, 13 * M), 100n * 1_000_000n)).toBe(107n * 1_000_000n);
-    // Whatever the deployment pairs (a bound of 1 beside its 13, as tests do), its own price leaves the bound as it is.
-    expect(replyCeilingMicro(tools(1, 13 * M), 13n * 1_000_000n)).toBe(1n * 1_000_000n);
-    expect(replyCeilingMicro(tools(1, 13 * M), 21n * 1_000_000n)).toBe(9n * 1_000_000n);
+  it("a reply's room for searches is a number of them, the deployment's bound over the deployment's price, at least one", () => {
+    expect([searchRoom(tools(20, 13 * M)), searchRoom(tools(30, 13 * M)), searchRoom(tools(5, 13 * M)), searchRoom(tools(20, 0))]).toEqual([1, 2, 1, Number.POSITIVE_INFINITY]);
+  });
+
+  it("between rounds the searches count against the bound at no more than the deployment's price: a dearer search takes no more room, a reply without one is untouched", () => {
+    // 13 a search (the deployment's): what they were charged, as before.
+    expect(searchesAgainstBound(tools(20, 13 * M), 1, 13n * 1_000_000n)).toBe(13n * 1_000_000n);
+    expect(searchesAgainstBound(tools(20, 13 * M), 1, 7n * 1_000_000n)).toBe(7n * 1_000_000n);
+    // 100 a search: still 13 of the bound; none: nothing, whatever the price.
+    expect(searchesAgainstBound(tools(20, 13 * M), 1, 100n * 1_000_000n)).toBe(13n * 1_000_000n);
+    expect(searchesAgainstBound(tools(20, 13 * M), 0, 0n)).toBe(0n);
+  });
+});
+
+describe("a command samples the site day under the setting's lock", () => {
+  afterEach(() => vi.useRealTimers());
+  it("撤回 opened before midnight and taken once the lock comes after it is told the day changed, and changes nothing", async () => {
+    // Shanghai: 23:59:59 on 2026-12-16, then the lock comes at 00:00:01 on the 17th, when the 300 it would take back is in effect.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-16T15:59:59Z") });
+    const entry = { value: 300 * M, from: "2026-12-17", earlier: null };
+    const written: string[] = [];
+    const t = {
+      query: async (sql: string) => {
+        if (sql.includes("pg_advisory_xact_lock")) vi.setSystemTime(new Date("2026-12-16T16:00:01Z"));
+        if (sql.includes("from site_settings")) return { rows: [{ object: true, present: true, entry }], rowCount: 1 };
+        written.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+    } as never;
+    const ctx = { config: { ...config(), siteTimezone: "Asia/Shanghai" }, auditId: async () => "1", afterCommit: () => {} } as never;
+    await expect(siteNumberClear.run(t, ctx, { name: "freeDaily", expected: entry, day: "2026-12-16", action: "withdraw" })).rejects.toMatchObject({ code: "site_number_day_changed" });
+    await expect(siteNumberSet.run(t, ctx, { name: "freeDaily", expected: entry, day: "2026-12-16", value: 250 * M })).rejects.toMatchObject({ code: "site_number_day_changed" });
+    expect(written.filter((q) => /insert|update|delete/i.test(q))).toEqual([]);
   });
 });
 
