@@ -66,7 +66,8 @@ export async function planPoll(q: Queryable, run: { conversationId: string; agen
   const now = Date.now();
   const at = pollDeadline(closes_at, zone, now);
   if (!at) return { output: { error: "截止时间请用当地时间 YYYY-MM-DD HH:mm，10 分钟到 7 天内。" } };
-  const card = { ...source, ...fields, ...(closes_at ? { closesAt: at.toISOString() } : {}) };
+  // Keep the offset used for this deadline. A later reader can be in another zone.
+  const card = { ...source, ...fields, ...(closes_at ? { closesAt: at.toISOString(), closesOffsetMs: pollTime(closes_at)!.wallMs - at.getTime() } : {}) };
   const minutes = Math.ceil((at.getTime() - now) / 60_000);
   const left = minutes % 60 ? minutes + " 分钟" : minutes / 60 + " 小时";
   return { card, output: { state: "offered", note: `会显示在回复下方。截止：${dateWords(at, zone)}，还有 ${left}。` } };

@@ -76,6 +76,15 @@ describe("The choice button bench", () => {
     }
   });
 
+  it("counts a sample answered without its earlier calls as incomplete", async () => {
+    const result = await bench.runItem(first, gateway(async function* () {
+      yield { type: "replay_lowered" };
+      yield words;
+      yield finish(valid);
+    }), {}, noWait, 1);
+    expect(bench.bars([result]).completed.pass).toBe(false);
+  });
+
   it("retries just the busy round up to three attempts and drops partial text", async () => {
     for (const status of [429, 503, 529, 401]) {
       let tries = 0;

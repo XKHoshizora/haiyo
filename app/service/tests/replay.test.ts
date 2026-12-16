@@ -643,6 +643,9 @@ describe("card history", () => {
       const stored = storedToolCalls([{ ...trace, name: pollSpec.name, input: poll }], refs);
       expect(replayOf(stored, { ...post, refs }, offered)?.[0]?.calls[0]?.input).toEqual(poll);
       expect(replayOf(stored, { ...post, refs: changed }, offered)).toBeNull();
+      if ("closes_at" in when) for (const closesAt of ["2026-11-23T09:06:00Z", "2026-11-26T09:05:00Z"]) {
+        expect(replayOf(stored, { ...post, refs, card: { ...post.card, closesAt } }, offered)).toBeNull();
+      }
     }
   });
 
@@ -657,5 +660,21 @@ describe("card history", () => {
     };
     expect(show(minimalTokens(fact) + minimalTokens(user))).toEqual([fact.text, user.text]);
     expect(show(5000).slice(-2)).toEqual([fact.cardFact.brief, user.text]);
+  });
+
+  it("reserves the dated status across a gap and retains the full fact alone when the exchange no longer fits", () => {
+    const reply = withReplay({ role: "assistant", text: "words" }, storedToolCalls([trace], null), { ...facts, card }, { tools: offered, maxCalls: CAP });
+    const user = { role: "user", text: "next" } as const;
+    const fact = { role: "user", text: "Q A B closed", created: true, cardFact: { seq: 2, brief: "closed" } } as const;
+    const entries = [user, reply, fact, { ...user, text: "字".repeat(1000) }, user];
+    const cost = [user, reply, fact, user].reduce((n, e) => n + minimalTokens(e), 0);
+    const plan = new ContextPlan(entries, cost, 1, { window: 5000, units: [[4], [0, 1]] });
+    plan.keepOlder();
+    expect(plan.shownAt()).toEqual([0, 1, 2, 4]);
+    expect(plan.floorKept()).toBe(true);
+    expect(plan.build().messages.at(-1)?.parts[0]).toEqual({ type: "text", text: fact.cardFact.brief, whenLowered: fact.text });
+    const tight = plan.withLessRoom(entries, cost - 1);
+    expect(tight.floorKept()).toBe(false);
+    expect(tight.build().messages.flatMap(m => m.parts.map(partText))).toEqual([fact.text, user.text]);
   });
 });

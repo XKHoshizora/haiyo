@@ -21,7 +21,7 @@ export const choiceSpec: ToolSpec = {
   },
 };
 
-export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string };
+export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string; closesOffsetMs?: number };
 
 // Only the first reply to a single tap may use M for web search, drawing and a follow-up
 // question. Any other call (including a relay) leaves just the actual human words in scope.

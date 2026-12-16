@@ -400,12 +400,16 @@ export interface ReplayFacts {
   /** The posted picture is still here and among the newest drawings with a kept call (agents/context.ts). */
   drawing?: boolean;
   /** Only the visible card attached to this very post can vouch for a stored call. */
-  card?: { seq: number; question: string; options: string[]; mode?: "vote" | "signup"; closesAt?: string };
+  card?: { seq: number; question: string; options: string[]; mode?: "vote" | "signup"; closesAt?: string; closesOffsetMs?: number };
 }
 
 function matchesCard(input: StoredInput, card: ReplayFacts["card"]): boolean {
   if (!card || !("options" in input) || !Array.isArray(input.options)) return false;
-  return ("mode" in input ? input.mode : undefined) === card.mode && ("closes_at" in input) === (card.closesAt !== undefined)
+  if ("closes_at" in input) {
+    const local = typeof input.closes_at === "string" && pollTime(input.closes_at);
+    if (!local || !card.closesAt || local.wallMs !== Date.parse(card.closesAt) + (card.closesOffsetMs ?? 0)) return false;
+  } else if (card.closesAt !== undefined) return false;
+  return ("mode" in input ? input.mode : undefined) === card.mode
     && input.question === card.question && input.options.length === card.options.length && input.options.every((s, i) => s === card.options[i]);
 }
 

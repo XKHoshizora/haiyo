@@ -604,18 +604,31 @@ export class ContextPlan {
     if (floor) {
       let room = Math.min(budget, Math.floor(floor.window / 2));
       let reserving = true;
-      for (const unit of floor.units) {
+      const reserve = (unit: number[]) => {
         const cost = unit.reduce((n, at) => n + minimalTokens(entries[at]!, ratio), 0);
         if (cost > room) reserving = false;
         if (!reserving) {
           // The ordinary walk may still have room beyond the half-window promise. At its first encounter
           // with a longer turn check the price of the whole exchange; don't silently lose its first line.
           if (unit.length > 1) this.whole.set(unit.at(-1)!, unit);
-          continue;
+          return;
         }
         room -= cost;
         this.left -= cost;
         for (const at of unit) this.reserved.add(at);
+      };
+      // Buy the full fact first so it survives even if the replay cannot fit. A recent poll
+      // may already have its own place, and a tap with the same sequence is a separate input.
+      const dated = new Set<number>();
+      for (const unit of floor.units) {
+        for (const at of unit) {
+          const fact = entries[at + 1]?.cardFact;
+          if (fact && entries[at]!.replay?.some(r => r.cardSeq === fact.seq) && !this.reserved.has(at + 1)) {
+            reserve([at + 1]);
+            dated.add(at + 1);
+          }
+        }
+        reserve(unit.filter(at => !dated.has(at)));
       }
     }
     let fits = true;
