@@ -167,7 +167,7 @@ describe("a text-only conversation, sent to the model", () => {
   });
 
   // The boundary: the longest persona at which a text-only reply is still offered tools is where the definitions' reservation decides.
-  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then send_file), or none.
+  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then send_file and timer), or none.
   it("at the context limit keeps the whole offer up to the last character that fits", async () => {
     let lo = 1;
     expect((await toolsSent(lo)).length).toBeGreaterThan(0);
@@ -183,5 +183,7 @@ describe("a text-only conversation, sent to the model", () => {
     }
     expect(JSON.stringify(await toolsSent(lo))).toBe(JSON.stringify(sentTools("own")));
     expect(await toolsSent(lo + 1)).toEqual([]);
-  });
+    // (About twenty replies, each of a fresh account: past the default 15 s on a busy machine — it timed out there three times in a row
+    // once the timer tool's definition joined the offer, which moves the boundary but not the number of steps.)
+  }, 60_000);
 });
