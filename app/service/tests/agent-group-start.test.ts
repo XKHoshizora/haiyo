@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { decideGroupStart, GROUP_START, GROUP_START_KEY, GROUP_START_NOBODY, groupStartRequest, leaseQuietGroup, readOpener } from "../src/agents/friends/group-start.ts";
+import { reserveFriendCalls } from "../src/agents/friends/judge.ts";
 import { createFriendsWorker } from "../src/agents/friends/worker.ts";
+import { siteDay } from "../src/accounts/store.ts";
 import type { Answer } from "../src/judge/client.ts";
 import { settled } from "../src/memory/stats.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -131,6 +133,36 @@ describe("as shipped it only observes", () => {
     await app.friends.tick();
     expect(asked(from)).toHaveLength(2);
     expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status <> 'cancelled'", [id])).rowCount).toBe(0);
+  });
+
+  // An optional question: nobody's line asks it. It takes nothing from what any owner's Agents need to answer, and only the first half
+  // of the site's day, as every optional question (friends/judge.ts `reserveOptional`).
+  it("spends nothing of an owner's own allowance and stops at half of the site's day", async () => {
+    const { id, owner, members } = await makeGroup();
+    await said(id, members[0]!.id, "新炉子到了。", 7);
+    says({ [members[1]!.name]: 0.7 });
+    const from = judge.calls.length;
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    const used = async () => (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from judge_usage where day = $1::date", [day])).rows[0]!.calls;
+    const before = await used();
+    await with_({ judgePerOwnerDay: 1 }, async () => {
+      expect(await app.friends.tick()).toBe(0);
+      expect(asked(from)).toHaveLength(1);
+      expect((await db.query("select 1 from friend_judge_usage where owner_id = $1", [owner.id])).rowCount).toBe(0);
+      // The one call the owner's day still has is there for a person's line.
+      expect(await reserveFriendCalls(deps(), owner.id, 1, "continue")).toBeNull();
+    });
+    // Counted in the site's day all the same.
+    expect(await used()).toBe(before + 1);
+    const half = app.deps.config.judge!.dailyLimit / 2;
+    await db.query("update judge_usage set calls = $1 where day = $2::date", [half, day]);
+    await db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
+    expect(await app.friends.tick()).toBe(0);
+    expect(asked(from)).toHaveLength(1);
+    await db.query("update judge_usage set calls = $1 where day = $2::date", [half - 1, day]);
+    await db.query("update agent_groups set start_backoff = 0, start_due_at = now() - interval '7 hours' where conversation_id = $1", [id]);
+    expect(await app.friends.tick()).toBe(0);
+    expect(asked(from)).toHaveLength(2);
   });
 
   it("switched off, or with groups off, takes no lease and asks nothing", async () => {

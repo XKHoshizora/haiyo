@@ -69,6 +69,24 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
 /** The share of each daily allowance an optional question may use (`reserveOptional`). */
 const OPTIONAL_PART = 0.5;
 
+/**
+ * A quiet group's question (group-start.ts): nobody's line asks it, so it is optional. Counted in the site's day alone and on no owner,
+ * so it never takes what an owner's Agents need to answer; refused once it would take the site's day past `OPTIONAL_PART`, as every
+ * optional question (`reserveOptional`). Null when reserved, else why not (counted as every refusal here).
+ */
+export async function reserveGroupStart(deps: FriendJudgeDeps): Promise<FriendJudgeRefusal | null> {
+  const judgeConfig = deps.config.judge;
+  const day = siteDay(new Date(), deps.config.siteTimezone);
+  const refusal = deps.judge === null || judgeConfig === null ? "no_judge" : await deps.db.tx(async (t) => {
+    await lockJudgementsOn(t, day);
+    if ((await judgementsOn(t, day)) + 1 > judgeConfig.dailyLimit * OPTIONAL_PART) return "site" as const;
+    await t.query("insert into judge_usage (day, calls) values ($1::date, 1) on conflict (day) do update set calls = judge_usage.calls + 1", [day]);
+    return null;
+  }).catch(() => "unread" as const);
+  if (refusal !== null) deps.log.info({ metric: "friend_judge_refused", which: "group_start", reason: refusal }, "a quiet group's question was not asked");
+  return refusal;
+}
+
 /** The group's row if any, then the site day's advisory lock, then the two counters, in the same order for every caller. */
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,

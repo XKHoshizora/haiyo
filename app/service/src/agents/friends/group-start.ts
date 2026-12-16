@@ -6,7 +6,7 @@ import { topOption } from "../proactive/occasion.ts";
 import { chatTranscript, NOBODY, type TranscriptLine } from "./continue.ts";
 import { candidates, GROUP_OPTIONS } from "./group-decision.ts";
 import { groupRoster, type GroupCause } from "./groups.ts";
-import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
+import { askFriendJudge, reserveGroupStart } from "./judge.ts";
 import { quietLabel, startOption, type StartDeps } from "./start.ts";
 
 /**
@@ -20,6 +20,7 @@ import { quietLabel, startOption, type StartDeps } from "./start.ts";
  *    therefore held against all the Agents' shares TOGETHER (somebody, as against nobody) and the highest one opens.
  *  - A stop in words was judged when it was said (groups.ts `decideGroup`): such a group has no due time until a person writes again.
  *  - An opener nobody took up does not begin the waits afresh (`groupPosted`), so the next comes later, and from somebody else.
+ *  - Nobody's line asks the question: it is optional (judge.ts `reserveGroupStart`), counted on no owner and within half the site's day.
  *
  * `FRIENDS.groupStart`: `observe` (as shipped) asks and counts and never opens; `on` opens, and cannot be set without a measured
  * `groupStartAt` (config.ts); `off` leases and asks nothing. THE WORDINGS below are the bench's (scripts/calibrate-group-start.ts reads
@@ -120,7 +121,7 @@ export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease 
 export type GroupStarted = { opener: string } | { nobody: "ineligible" | "refused" | "no_answer" | "judged" | "observed" | "moved" };
 
 /**
- * The look at a leased group (`lease`, this worker's). Nobody who could open, or no room in START's own capacity: nothing is asked and
+ * The look at a leased group (`lease`, this worker's). Nobody who could open, or no room for an optional question: nothing is asked and
  * the group is due again after the same wait. Otherwise ONE call. No answer, "nobody" and an observation double the wait. An opener is
  * written as the one place on the group's waiting list, due now, only while the group is exactly the one that was judged: the lease still
  * this one, its revision, its latest text, nobody waiting, no line being judged. The keeper's own pass makes the run (`queueGroup`), with
@@ -155,8 +156,8 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
     await release(false);
     return done({ nobody: "ineligible" });
   }
-  // Nobody's line asks this, so it is counted on the owner of the first Agent offered, as START's own.
-  if ((await reserveFriendCalls(deps, able[0]!.ownerId, 1, "start")) !== null) {
+  // Nobody's line asks this: an optional question, on no owner's allowance, observing or not.
+  if ((await reserveGroupStart(deps)) !== null) {
     await release(false);
     return done({ nobody: "refused" });
   }
