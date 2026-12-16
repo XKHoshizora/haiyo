@@ -177,8 +177,10 @@ export function AddVendorDrawer({ page, run, onClose, onDone, onOpenConnection }
   const [key, setKey] = useState("");
   const [address, setAddress] = useState("");
   const [state, setState] = useState({ phase: "form" });
-  // One tile per vendor and host (a vendor with regions: one per region); one whose host is connected already is opened instead.
-  const tiles = page.vendors.filter((v) => v.id === "other" || !page.connections.some((c) => c.host === v.host));
+  // One tile per vendor and host (a vendor with regions: one per region). A tile whose host is connected already — moved in from the
+  // deployment too — opens that connection (another of its models offered), never a second one.
+  const tiles = page.vendors;
+  const connectedAt = (v) => (v.host === null ? undefined : page.connections.find((c) => c.host === v.host));
   const prefix = keyVendorOf(key.trim());
   const wrongVendor = prefix !== null && prefix.vendor !== vendor?.vendor ? prefix : null;
   const tileOf = (id) => page.vendors.find((v) => v.vendor === id);
@@ -195,7 +197,7 @@ export function AddVendorDrawer({ page, run, onClose, onDone, onOpenConnection }
 
   let body;
   if (vendor === null) {
-    const mine = page.connections.filter((c) => !c.moved);
+    const mine = page.connections;
     body = (
       <div>
         {mine.length > 0 && onOpenConnection ? (
@@ -214,10 +216,18 @@ export function AddVendorDrawer({ page, run, onClose, onDone, onOpenConnection }
         <Typography.Paragraph strong style={{ marginBottom: 8 }}>选一家供应商</Typography.Paragraph>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 8 }} data-testid="vendor-tiles">
           {tiles.map((v) => (
-            <Button key={v.id} onClick={() => setVendor(v)} style={{ height: "auto", minHeight: 48, padding: "6px 10px", textAlign: "left", whiteSpace: "normal" }}>
+            <Button
+              key={v.id}
+              onClick={() => (connectedAt(v) && onOpenConnection ? onOpenConnection(connectedAt(v).id) : setVendor(v))}
+              style={{ height: "auto", minHeight: 48, padding: "6px 10px", textAlign: "left", whiteSpace: "normal" }}
+            >
               <div style={{ width: "100%" }}>
                 <div>{v.name}</div>
-                {v.sub ? (
+                {connectedAt(v) ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    已经接上，直接挑模型
+                  </Typography.Text>
+                ) : v.sub ? (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     {v.sub}
                   </Typography.Text>
@@ -302,6 +312,22 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
   const [error, setError] = useState(null);
   const [offer, setOffer] = useState(null);
   const labels = connection.models.map((id) => page.models.find((m) => m.id === id)?.label ?? id);
+  // A route moved in from the deployment was read nothing: its vendor's list is read now with the key it has (a trial, nothing saved).
+  const [read, setRead] = useState({ models: null, error: null });
+  const needsRead = connection.listing.length === 0 && connection.keySource !== "none" && !connection.keyNeeded;
+  useEffect(() => {
+    if (!needsRead) return;
+    let gone = false;
+    setRead({ models: null, error: null });
+    api
+      .post("/api/admin/site/trials", { connection: connection.id })
+      .then((t) => !gone && setRead(t.ok ? { models: t.trial.models.map((m) => ({ ...m, offered: (connection.offered ?? []).includes(m.name) })), error: null } : { models: [], error: trialLine(t) }))
+      .catch((err) => !gone && setRead({ models: [], error: err?.line ?? String(err) }));
+    return () => {
+      gone = true;
+    };
+  }, [connection.id, connection.keyLast4, needsRead]);
+  const listing = connection.listing.length > 0 ? connection.listing : (read.models ?? []);
 
   const changeKey = async () => {
     setBusy("key");
@@ -329,7 +355,8 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
     try {
       const t = await api.post("/api/admin/site/trials", { connection: connection.id });
       if (!t.ok) setError(trialLine(t));
-      else setOffer({ ...t.trial, models: connection.listing.filter((m) => m.name === name) });
+      else if (!t.trial.models.some((m) => m.name === name)) setError("这家现在的模型列表里没有它了");
+      else setOffer({ ...t.trial, models: t.trial.models.filter((m) => m.name === name) });
     } catch (err) {
       setError(err?.line ?? String(err));
     } finally {
@@ -389,13 +416,19 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
             </div>
           ) : null}
           {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 12 }} /> : null}
-          {connection.listing.length > 0 ? (
+          {needsRead && read.models === null ? (
+            <Typography.Paragraph type="secondary" style={{ marginTop: 20 }}>
+              <Spin size="small" /> 正在读取这家的模型……
+            </Typography.Paragraph>
+          ) : null}
+          {read.error ? <Alert type="warning" showIcon title={read.error} style={{ marginTop: 12 }} /> : null}
+          {listing.length > 0 ? (
             <>
               <Typography.Paragraph strong style={{ margin: "20px 0 8px" }}>
                 这家的模型
               </Typography.Paragraph>
               <Flex vertical gap={8}>
-                {connection.listing.map((m) => (
+                {listing.map((m) => (
                   <Card key={m.name} size="small" styles={{ body: { padding: "8px 12px" } }}>
                     <Flex justify="space-between" align="center" gap={8}>
                       <div style={{ minWidth: 0 }}>

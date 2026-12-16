@@ -36,6 +36,7 @@ const PAGE = {
       keyLast4: "e05b",
       keySource: "table",
       models: [],
+      offered: [],
       listing: [
         { name: "glm-5.3-flash", label: "GLM-5.3-Flash", vision: true, replyMicro: "500000", offered: false },
         { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null, offered: false },
@@ -248,19 +249,48 @@ describe("供应商", () => {
     expect(commands(server, "connection.key")[0].body.input).toEqual({ connection: PAGE.connections[0].id, trialId: "t-key", expected: 3 });
   });
 
-  it("a vendor with regions is one tile per region, each with its own address; a connected host is not offered again; a key is checked against the tile's vendor", async () => {
+  it("a vendor with regions is one tile per region, each with its own address; a connected host's tile opens that connection; a key is checked against the tile's vendor", async () => {
     const server = siteServer();
     renderApp(server, "/vendors");
     await screen.findByText("Zhipu AI");
     click("添加供应商");
     expect(await screen.findByRole("button", { name: /MiniMax 国际/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /MiniMax 中国/ })).toBeTruthy();
-    // (api.z.ai is connected: its tile is not offered.)
-    expect(screen.queryByRole("button", { name: /Zhipu AI 国际/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /MiniMax 中国/ }));
+    // (api.z.ai is connected: its tile says so, and opens the connection — never a second one.)
+    fireEvent.click(screen.getByRole("button", { name: /Zhipu AI 国际.*已经接上，直接挑模型/ }));
+    expect((await screen.findAllByText("····e05b")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "换一把" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    click("添加供应商");
+    fireEvent.click(await screen.findByRole("button", { name: /MiniMax 中国/ }));
     expect(screen.getByText("api.minimax.cn")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-ant-api03-synthetic-0000" } });
     expect(await screen.findByText("这是 Anthropic 的密钥，没有发出去。")).toBeTruthy();
+  });
+
+  it("a route moved in from the deployment stays usable: its tile and 已经接上的 open it, its vendor's list is read with its key, and another of its models can be offered", async () => {
+    const moved = { ...PAGE.connections[0], moved: true, name: "api.z.ai", listing: [], models: ["chat-small"], offered: ["glm-4.7-flash"] };
+    const server = fakeServer({
+      ...signedInRoutes(),
+      "GET /api/admin/site": () => ({ json: { ...PAGE, connections: [moved] } }),
+      "POST /api/admin/site/trials": () => ({
+        json: {
+          ok: true,
+          trial: { ...TRIAL, id: "t-moved", models: [{ name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: "300000" }, { name: "glm-5.3-flash", label: "GLM-5.3-Flash", vision: true, replyMicro: "500000" }] },
+        },
+      }),
+    });
+    renderApp(server, "/models");
+    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    click("添加模型");
+    expect(await screen.findByText("已经接上的，直接挑模型")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^api\.z\.ai/ }));
+    // Its list read with the key it has: the model it has on the list marked, the other offered.
+    expect(await screen.findByText("GLM-5.3-Flash")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/site/trials")[0].body).toEqual({ connection: moved.id });
+    expect(within(screen.getByText("GLM-4.7-Flash").closest(".ant-card")).getByText("在列表里")).toBeTruthy();
+    fireEvent.click(within(screen.getByText("GLM-5.3-Flash").closest(".ant-card")).getByRole("button", { name: "加上" }));
+    expect(await screen.findByRole("checkbox", { name: "GLM-5.3-Flash" })).toBeTruthy();
   });
 
   it("a connection whose address its key was not entered for asks for the key again", async () => {

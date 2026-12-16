@@ -91,7 +91,7 @@ export function VendorsScreen() {
       </Flex>
       <Typography.Paragraph type="secondary">{VENDORS_LINE}</Typography.Paragraph>
       <DataTable rowKey="key" columns={columns} dataSource={rows} pagination={false} locale={{ emptyText: "还没有供应商。点「添加供应商」，粘贴一把密钥" }} />
-      {drawer?.kind === "add" ? <AddVendorDrawer page={page} run={run} onClose={close} onDone={done} /> : null}
+      {drawer?.kind === "add" ? <AddVendorDrawer page={page} run={run} onClose={close} onDone={done} onOpenConnection={(id) => setDrawer({ kind: "connection", id })} /> : null}
       {connection ? <ConnectionDrawer page={page} connection={connection} run={run} onClose={close} onDone={(closeIt) => (closeIt ? done() : void reread())} /> : null}
       {prompt}
     </div>
