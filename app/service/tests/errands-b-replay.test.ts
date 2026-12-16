@@ -258,36 +258,22 @@ describe("B11: ask_agent in the replay", () => {
     expect(await sees()).toBe(false);
   });
 
-  it("after B's 新话题 Y is given no report delivered before it — also when it was pressed between two words one reply answers — unless Y's question to B is still open; one delivered after it is given", async () => {
+  it("after B's 新话题 Y is given no report delivered before it, and again one delivered after it", async () => {
     const a = await owned("replaytx");
     const b = await owned("replayty");
     const e = await seedErrand(app, { a: a.owner, b: b.owner, x: a.agent.id, y: b.agent.id, state: "open" });
     const r = rig();
-    const topic = async () => expect((await api(app, b.owner, "POST", `/api/conversations/${b.own}/topic`)).status).toBe(201);
-    const sent = async (o: { topicBetween?: true } = {}) => {
+    const sent = async () => {
       await say(b.owner, b.own, "我们聊点别的。");
-      if (o.topicBetween) {
-        // 新话题 pressed while the reply waits, then another word: the waiting reply answers both, its first call before the topic.
-        await topic();
-        await say(b.owner, b.own, "说正事。");
-      }
-      const n = r.gateway.calls.length;
       r.gateway.reply("好的。");
-      for (let i = 0; i < 2 && r.gateway.calls.length === n; i++) expect(await r.worker.runOnce()).toBe(true);
-      expect(r.gateway.calls.length).toBe(n + 1);
+      expect(await r.worker.runOnce()).toBe(true);
       return JSON.stringify(r.gateway.calls.at(-1)!);
     };
     await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "target", kind: "interim", text: "BEFORE_TOPIC" }));
     await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
     expect((await sent()).includes("BEFORE_TOPIC")).toBe(true);
-    // Pressed between two words of B's that one reply answers: its history starts after the topic, and so do the reports it is given.
-    expect((await sent({ topicBetween: true })).includes("BEFORE_TOPIC")).toBe(false);
+    expect((await api(app, b.owner, "POST", `/api/conversations/${b.own}/topic`)).status).toBe(201);
     expect((await sent()).includes("BEFORE_TOPIC")).toBe(false);
-    // Y asked B something that is still open (B's card asks): the report stays, or B's answer typed here could not be carried back.
-    await db.query("update errands set target_consults = 1 where id = $1", [e.errand.id]);
-    expect((await sent()).includes("BEFORE_TOPIC")).toBe(true);
-    await db.query("update errands set target_consults = 0 where id = $1", [e.errand.id]);
-    await topic();
     await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "target", kind: "interim", text: "AFTER_TOPIC" }));
     await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
     const after = await sent();
