@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDate, clockTime, dueAt, endOfLocalDay, instantOf, isoIn, localDate, momentWords, nextAfter, nextAfterFiring, ruleOf, ruleWords, type Rule } from "../src/agents/timers/when.ts";
+import { calendarDate, clockTime, instantOf, isoIn, localDate, momentAfter, momentWords, nextAfter, ruleOf, ruleWords, type Rule } from "../src/agents/timers/when.ts";
 
 /**
  * When a timer comes (agents/timers/when.ts; design 2026-12-16 step 2 as built): the next moment a rule names in the OWNER's zone,
@@ -56,29 +56,43 @@ describe("the next moment", () => {
   });
 });
 
-describe("at the moment, read again where the owner is now", () => {
+describe("the next moment: from the rule, the owner's zone now, when it was set or last came, and the local date it last came", () => {
   const daily: Rule = { repeat: "daily", time: "08:00" };
-  it("Tokyo's 08:00 stored, the owner now in Shanghai: due at 08:00 Shanghai on that date, not at Tokyo's instant (07:00 there)", () => {
-    // Stored: Tokyo 2026-12-18 08:00 = 2026-12-17 23:00 UTC; it last fired at Tokyo 2026-12-17 08:00 (2026-12-16 23:00 UTC).
-    expect(dueAt(daily, "Asia/Shanghai", at("2026-12-17T23:00:00Z"), at("2026-12-16T23:00:05Z"))?.toISOString()).toBe("2026-12-18T00:00:00.000Z");
+  const iso = (d: Date | null) => d?.toISOString() ?? null;
+  it("Shanghai → Tokyo: 08:00 where the owner is now — never Shanghai's 08:00 instant, which is 09:00 in Tokyo", () => {
+    // Set in Shanghai on the 16th at 14:05 (06:05 UTC); the owner is in Tokyo now: Tokyo 2026-12-17 08:00 = 2026-12-16 23:00 UTC.
+    expect(iso(momentAfter(daily, "Asia/Tokyo", at("2026-12-16T06:05:00Z"), null))).toBe("2026-12-16T23:00:00.000Z");
+    // It came on the 17th in Shanghai (00:00 UTC); in Tokyo now, the next is the 18th's 08:00 there.
+    expect(iso(momentAfter(daily, "Asia/Tokyo", at("2026-12-17T00:00:05Z"), "2026-12-17"))).toBe("2026-12-17T23:00:00.000Z");
   });
 
-  it("never on a local date it already fired on: a firing at 07:00 leaves that day's 21:00 to the next day", () => {
-    const evening: Rule = { repeat: "daily", time: "21:00" };
-    // Fired late at 07:00 Shanghai on the 18th (2026-12-17 23:00 UTC); the 18th's 21:00 would be a second firing that date.
-    expect(dueAt(evening, "Asia/Shanghai", at("2026-12-18T13:00:00Z"), at("2026-12-17T23:00:00Z"))?.toISOString()).toBe("2026-12-19T13:00:00.000Z");
-    expect(nextAfterFiring(evening, "Asia/Shanghai", at("2026-12-17T23:00:00Z"))?.toISOString()).toBe("2026-12-19T13:00:00.000Z");
+  it("a Monday 23:30 rule across a zone change keeps its Monday — never the week after", () => {
+    const monday: Rule = { repeat: "weekly", weekdays: [1], time: "23:30" };
+    // It came on Monday the 14th in Shanghai (15:30 UTC); in Tokyo now: Monday the 21st 23:30 Tokyo (14:30 UTC).
+    expect(iso(momentAfter(monday, "Asia/Tokyo", at("2026-12-14T15:30:05Z"), "2026-12-14"))).toBe("2026-12-21T14:30:00.000Z");
+    // Tokyo → Shanghai: Monday the 21st 23:30 Shanghai (15:30 UTC).
+    expect(iso(momentAfter(monday, "Asia/Shanghai", at("2026-12-14T14:30:05Z"), "2026-12-14"))).toBe("2026-12-21T15:30:00.000Z");
   });
 
-  it("a once is due at its instant; after a firing it has no next", () => {
+  it("never on a local date it already came on: flown west, the same date's moment still ahead there is passed over", () => {
+    // Came at Tokyo 2026-12-17 08:00 (2026-12-16 23:00 UTC); in Los Angeles the 17th's 08:00 is still ahead — the 18th's is next.
+    expect(iso(momentAfter(daily, "America/Los_Angeles", at("2026-12-16T23:00:05Z"), "2026-12-17"))).toBe("2026-12-18T16:00:00.000Z");
+  });
+
+  it("a moment that came late, after midnight, leaves the next day's moment as it is", () => {
+    const late: Rule = { repeat: "daily", time: "23:30" };
+    // Monday the 21st's 23:30 (15:30 UTC) came at Tuesday 00:10 (16:10 UTC): Tuesday's 23:30 is next.
+    expect(iso(momentAfter(late, "Asia/Shanghai", at("2026-12-21T16:10:00Z"), "2026-12-21"))).toBe("2026-12-22T15:30:00.000Z");
+  });
+
+  it("a once is its instant while that is after when it was set; after it came, none", () => {
     const once: Rule = { repeat: "once", at: "2026-12-17T07:00:00.000Z" };
-    expect(dueAt(once, "Asia/Shanghai", at("2026-12-17T07:00:00Z"), null)?.toISOString()).toBe("2026-12-17T07:00:00.000Z");
-    expect(nextAfterFiring(once, "Asia/Shanghai", at("2026-12-17T07:00:00Z"))).toBeNull();
+    expect(iso(momentAfter(once, "Asia/Tokyo", at("2026-12-16T06:05:00Z"), null))).toBe("2026-12-17T07:00:00.000Z");
+    expect(momentAfter(once, "Asia/Shanghai", at("2026-12-17T07:00:05Z"), "2026-12-17")).toBeNull();
   });
 
-  it("the day's end and date in a zone, and an instant as the model is told it (ISO with the owner's offset)", () => {
+  it("the date in a zone, and an instant as the model is told it (ISO with the owner's offset)", () => {
     expect(localDate(at("2026-12-16T23:30:00Z"), "Asia/Shanghai")).toBe("2026-12-17");
-    expect(endOfLocalDay(at("2026-12-16T23:30:00Z"), "Asia/Shanghai").toISOString()).toBe("2026-12-17T15:59:59.999Z");
     expect(isoIn(at("2026-12-21T00:00:00Z"), "Asia/Shanghai")).toBe("2026-12-21T08:00+08:00");
     expect(isoIn(at("2026-12-21T00:00:00Z"), "America/New_York")).toBe("2026-12-20T19:00-05:00");
     expect(isoIn(at("2026-12-21T00:00:00Z"), "UTC")).toBe("2026-12-21T00:00+00:00");

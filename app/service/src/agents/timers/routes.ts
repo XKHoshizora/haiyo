@@ -11,8 +11,8 @@ import { requirePrincipal } from "../../session.ts";
 import { NO_GROUP_TITLE } from "../runtime/prompt.ts";
 import { readOwnedAgent } from "../store.ts";
 import { announceTimers } from "./announce.ts";
-import { changeTimer, lockTimer, nextOf, resumeTimer, stopTimer, TIMER_COLUMNS, type TimerRow } from "./store.ts";
-import { calendarDate, clockTime, instantOf, nextAfter, ruleOf, wallOf, type Rule } from "./when.ts";
+import { changeTimer, countFrom, lockTimer, ownerClock, resumeTimer, stopTimer, TIMER_COLUMNS, type OwnerClock, type TimerRow } from "./store.ts";
+import { calendarDate, clockTime, instantOf, ruleOf, wallOf, type Rule } from "./when.ts";
 
 /**
  * Timers on the web (design 2026-12-16, step 2 as built; README "An Agent's timers"): the line under an answer (`GET
@@ -22,9 +22,10 @@ import { calendarDate, clockTime, instantOf, nextAfter, ruleOf, wallOf, type Rul
  */
 
 /**
- * What a person is shown of a timer. Never the owner's sentence: only the Agent's note of it (`what`). Its rule is facts on the owner's
- * clock — the web says it in its own words and language. A member who is not its owner is shown a timer only while it runs, and never why
- * a moment did not run (`missed`), when it last ran or how a one-off ended: those are its owner's.
+ * What a person is shown of a timer. Never the owner's sentence: only the Agent's note of it (`what`) — and that only to whoever could see
+ * it asked for (its owner; a member whose stay began before the owner's words), else null: the line without its label. Its rule is facts
+ * on the owner's clock — the web says it in its own words and language. A member who is not its owner is shown a timer only while it runs,
+ * and never why a moment did not run (`missed`), when it last ran or how a one-off ended: those are its owner's.
  */
 export const timerView = z.object({
   id: z.string(),
@@ -43,7 +44,7 @@ export const timerView = z.object({
     day: z.number().optional(),
     date: z.string().optional(),
   }),
-  what: z.string(),
+  what: z.string().nullable(),
   state: z.enum(["on", "paused", "stopped", "done"]),
   why: z.enum(["unread", "owner", "member", "deleted", "left", "gone"]).nullable(),
   next: z.string().nullable(),
@@ -78,7 +79,11 @@ const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_i
 
 type ViewRow = TimerRow & { own: boolean; title: string | null; staying: boolean; outcome: "posted" | "pending" | null };
 
-function toView(r: ViewRow, zone: string, reader: string): TimerView {
+/**
+ * `r` as `reader` is shown it, on its owner's clock `zone`. `seesFrom`: where the reader's view of its room begins (their stay's joining
+ * seq) — its note is shown only when it was asked for after that; null: from the start (its owner).
+ */
+function toView(r: ViewRow, zone: string, reader: string, seesFrom: number | null): TimerView {
   const rule = ruleOf(r.rule);
   const pad = (n: number) => String(n).padStart(2, "0");
   const at = rule?.repeat === "once" ? wallOf(Date.parse(rule.at), zone) : null;
@@ -89,13 +94,14 @@ function toView(r: ViewRow, zone: string, reader: string): TimerView {
         ? { repeat: "once", time: `${pad(at!.h)}:${pad(at!.mi)}`, date: `${at!.y}-${pad(at!.m)}-${pad(at!.d)}` }
         : rule;
   const mine = r.owner_id === reader;
+  const sees = mine || seesFrom === null || (r.said_seq !== null && Number(r.said_seq) > seesFrom);
   return {
     id: r.id,
     agentId: r.agent_id,
     conversationId: r.conversation_id,
     where: { own: r.own, title: r.title },
     rule: shownRule,
-    what: r.what,
+    what: sees ? r.what : null,
     state: r.state,
     why: r.why,
     next: r.next_at?.toISOString() ?? null,
@@ -138,12 +144,13 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
         order by (t.state in ('on', 'paused')) desc, coalesce(t.next_at, t.changed_at) desc, t.n desc limit 60`,
       [agent.id, me.id],
     );
-    return { timers: rows.filter((r) => r.staying).map((r) => toView(r, zone, me.id)) };
+    return { timers: rows.filter((r) => r.staying).map((r) => toView(r, zone, me.id, null)) };
   });
 
   api.get("/api/conversations/:id/timers", { schema: { params: idParams, response: { 200: timersPage } } }, async (req) => {
     const me = await requirePrincipal(req);
-    if (!(await currentMembership(db, req.params.id, me.id))) throw notFound();
+    const stay = await currentMembership(db, req.params.id, me.id);
+    if (!stay) throw notFound();
     // Its owner sees every timer of theirs there; any other member only those running now.
     const { rows } = await db.query<ViewRow>(
       `${VIEW_SQL} where t.conversation_id = $1 and (t.owner_id = $2 or t.state in ('on', 'paused')) order by t.created_at desc limit 200`,
@@ -152,21 +159,22 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
     // Each in its owner's clock: the rule as it was set.
     const zones = new Map<string, string>();
     for (const r of rows) if (!zones.has(r.owner_id)) zones.set(r.owner_id, await personZone(db, r.owner_id));
-    return { timers: rows.map((r) => toView(r, zones.get(r.owner_id)!, me.id)) };
+    return { timers: rows.map((r) => toView(r, zones.get(r.owner_id)!, me.id, stay.joinedSeq)) };
   });
 
   /** One timer acted on under its row's lock, by `me`, and its view after. */
-  const act = async (meId: string, id: string, fn: (t: Tx, row: TimerRow, zone: string) => Promise<TimerRow | null>): Promise<TimerView> => {
+  const act = async (meId: string, id: string, fn: (t: Tx, row: TimerRow, clock: OwnerClock) => Promise<TimerRow | null>): Promise<TimerView> => {
     const done = await db.tx(async (t) => {
       const row = await lockTimer(t, id);
       if (row === null) throw notFound();
-      const zone = await personZone(t, row.owner_id);
-      const after = await fn(t, row, zone);
-      return { row: after ?? row, zone, changed: after !== null };
+      const clock = await ownerClock(t, row.owner_id);
+      const after = await fn(t, row, clock);
+      const stay = row.owner_id === meId ? null : await currentMembership(t, row.conversation_id, meId);
+      return { row: after ?? row, zone: clock.zone, changed: after !== null, seesFrom: stay?.joinedSeq ?? null };
     });
     if (done.changed) changed(done.row.conversation_id);
     const { rows } = await db.query<ViewRow>(`${VIEW_SQL} where t.id = $1`, [id]);
-    return toView(rows[0]!, done.zone, meId);
+    return toView(rows[0]!, done.zone, meId, done.seesFrom);
   };
 
   // 停掉: its owner anywhere; any current member of its group, there. Stopped already: as it is.
@@ -186,26 +194,29 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
   // 继续: its owner, after it paused because nobody read it. On again from now.
   api.post("/api/timers/:id/resume", { schema: { params: idParams, response: { 200: timerView } } }, async (req) => {
     const me = await requirePrincipal(req);
-    return act(me.id, req.params.id, async (t, row, zone) => {
+    return act(me.id, req.params.id, async (t, row, clock) => {
       if (row.owner_id !== me.id) throw notFound();
       if (row.state === "on") return null;
       if (row.state !== "paused") throw new AppError(409, "timer_ended");
-      const next = nextOf(row, zone, now());
-      if (next === null) throw new AppError(409, "timer_past");
-      return resumeTimer(t, row.id, next);
+      const count = countFrom(row, clock, now());
+      if (count === null) throw new AppError(409, "timer_past");
+      return resumeTimer(t, row.id, count);
     });
   });
 
-  // 改: its owner — the clock time (a once's day too). On again at the next moment of the new rule.
+  // 改: its owner — the clock time (a once's day too). On again at the next moment of the new rule; the same as another running timer of
+  // the same words is refused (`timer_same`: it would be that one twice).
   api.patch("/api/timers/:id", { schema: { params: idParams, body: change, response: { 200: timerView } } }, async (req) => {
     const me = await requirePrincipal(req);
-    return act(me.id, req.params.id, async (t, row, zone) => {
+    return act(me.id, req.params.id, async (t, row, clock) => {
       if (row.owner_id !== me.id) throw notFound();
       if (row.state === "stopped" || row.state === "done") throw new AppError(409, "timer_ended");
-      const rule = changedRule(row, req.body, zone);
-      const next = nextAfter(rule, zone, now());
-      if (next === null) throw new AppError(409, "timer_past");
-      return changeTimer(t, row.id, rule, next);
+      const rule = changedRule(row, req.body, clock.zone);
+      const count = countFrom({ rule, last_on: row.last_on }, clock, now());
+      if (count === null) throw new AppError(409, "timer_past");
+      const changed = await changeTimer(t, row, rule, count);
+      if ("same" in changed) throw new AppError(409, "timer_same");
+      return changed;
     });
   });
 }

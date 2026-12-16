@@ -1,11 +1,10 @@
-import { personZone } from "../../accounts/zone.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import { currentMembership, lockConversation } from "../../conversations/store.ts";
 import { canReply } from "../external/authority.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
 import { lockAgent } from "../store.ts";
-import { lockTimer, stopTimer, TIMER_COLUMNS, type Missed, type TimerRow } from "./store.ts";
-import { dueAt, nextAfter, nextAfterFiring, ruleOf, type Rule } from "./when.ts";
+import { countFrom, lockTimer, ownerClock, stopTimer, TIMER_COLUMNS, type Missed, type OwnerClock, type TimerRow } from "./store.ts";
+import { localDate, momentAfter, ruleOf } from "./when.ts";
 import type { Timed } from "./words.ts";
 
 /**
@@ -16,7 +15,8 @@ import type { Timed } from "./words.ts";
  * What it comes to:
  * - `queued`: an ordinary reply of the owner's own lane (caller the owner, `triggered_by = 'timed'`), answering no call, covering the
  *   room's latest message, carrying the fact it was made from (`agent_runs.timed`); the timer moves to its next moment, counted from
- *   NOW in the owner's zone — a service that was down fires once, late, never a burst — and a once is done.
+ *   NOW and on a later local date, in the owner's zone — a service that was down fires once, late, never a burst — and a once is done.
+ * - `recounted`: not due — the owner's zone is no longer the one its next moment was counted in, and counted again it is still ahead.
  * - `waits`: the Agent has a reply queued or running there, or its owner has started their replies of the minute: nothing changes; the
  *   next pass looks again (it goes after, as anything else waits its turn).
  * - `skipped`: the Agent is paused, or cannot reply (no model): nothing is said; the timer moves on and remembers why (the list says it).
@@ -29,6 +29,7 @@ import type { Timed } from "./words.ts";
 export type Fired =
   | { queued: Announced; timer: TimerRow }
   | { waits: true }
+  | { recounted: TimerRow }
   | { skipped: Missed; timer: TimerRow }
   | { stopped: TimerRow }
   | { gone: true };
@@ -36,10 +37,16 @@ export type Fired =
 /** How many of a timer's answers in a row its owner left unread before it stops and says so. */
 export const UNREAD_STOP = 3;
 
-/** The timers that are due at `now`, oldest moment first (at most `limit`); read without locks — `fireTimer` looks again under them. */
+/**
+ * The timers to look at `now`, oldest moment first (at most `limit`): those due, and those whose owner's zone is no longer the one their
+ * next moment was counted in (a traveller's 8:00 is 8:00 where they are). Read without locks — `fireTimer` looks again under them.
+ */
 export async function dueTimers(q: Queryable, now: Date, limit: number): Promise<Array<{ id: string; conversationId: string; agentId: string }>> {
   const { rows } = await q.query<{ id: string; conversation_id: string; agent_id: string }>(
-    "select id, conversation_id, agent_id from agent_timers where state = 'on' and next_at <= $1 order by next_at, id limit $2",
+    `select t.id, t.conversation_id, t.agent_id from agent_timers t
+      where t.state = 'on'
+        and (t.next_at <= $1 or t.zone is distinct from (select to_jsonb(a) ->> 'time_zone' from accounts a where a.principal_id = t.owner_id))
+      order by t.next_at, t.id limit $2`,
     [now, limit],
   );
   return rows.map((r) => ({ id: r.id, conversationId: r.conversation_id, agentId: r.agent_id }));
@@ -64,15 +71,17 @@ async function unreadInARow(t: Tx, timer: TimerRow): Promise<boolean> {
 }
 
 /**
- * The timer moved on from a moment that did not run, remembering why (a once is over: `done`, with why — its line says 没做 and why, never
- * 已做完). It fired nothing: its last firing stays what it was.
+ * The timer moved on from moment `at` (on `clock`), which did not run, remembering why (a once is over: `done`, with why — its line says
+ * 没做 and why, never 已做完). It fired nothing: its last firing stays what it was; that date is passed all the same.
  */
-async function skip(t: Tx, timer: TimerRow, rule: Rule, zone: string, why: Missed, now: Date): Promise<TimerRow> {
-  const next = nextAfter(rule, zone, now);
+async function skip(t: Tx, timer: TimerRow, at: Date, clock: OwnerClock, why: Missed, now: Date): Promise<TimerRow> {
+  const lastOn = localDate(at, clock.zone);
+  const next = countFrom({ rule: timer.rule, last_on: lastOn }, clock, now);
   const { rows } = await t.query<TimerRow>(
-    `update agent_timers t set missed = $2, next_at = $3, state = case when $3::timestamptz is null then 'done' else 'on' end, changed_at = now()
+    `update agent_timers t set missed = $2, next_at = $3, zone = $4, from_at = $5, last_on = $6::date,
+            state = case when $3::timestamptz is null then 'done' else 'on' end, changed_at = now()
       where t.id = $1 returning ${TIMER_COLUMNS}`,
-    [timer.id, why, next],
+    [timer.id, why, next?.nextAt ?? null, clock.held, now, lastOn],
   );
   return rows[0]!;
 }
@@ -83,17 +92,19 @@ export async function fireTimer(t: Tx, config: RunLimits, due: { id: string; con
   if (room === null) return { gone: true };
   const agent = await lockAgent(t, due.agentId, due.conversationId, config.external?.standingSql);
   const timer = await lockTimer(t, due.id);
-  if (timer === null || timer.state !== "on" || timer.next_at === null || timer.next_at.getTime() > now.getTime()) return { gone: true };
-  if (timer.conversation_id !== due.conversationId || timer.agent_id !== due.agentId) return { gone: true };
+  if (timer === null || timer.state !== "on" || timer.conversation_id !== due.conversationId || timer.agent_id !== due.agentId) return { gone: true };
+  const clock = await ownerClock(t, timer.owner_id);
+  // Counted in this zone already and not due: another pass took it, or its owner changed it.
+  if (timer.zone === clock.held && timer.next_at !== null && timer.next_at.getTime() > now.getTime()) return { gone: true };
   const rule = ruleOf(timer.rule);
   if (rule === null) return { stopped: await stopTimer(t, timer.id, "gone") };
-  // When it is due, read again in the owner's zone now (a traveller's moment is the rule's, never the instant counted where they were),
-  // and never on a local date it already fired on: not due yet, it waits for that moment.
-  const zone = await personZone(t, timer.owner_id);
-  const at = dueAt(rule, zone, timer.next_at, timer.last_at);
-  if (at === null || at.getTime() > now.getTime()) {
-    if (at !== null && at.getTime() !== timer.next_at.getTime()) await t.query("update agent_timers set next_at = $2 where id = $1", [timer.id, at]);
-    return { waits: true };
+  // Its moment, counted again where the owner is now — from the rule, when it was set or last came, and the date it last came — never
+  // from the instant kept: not due yet, that is kept instead (and whoever sees it is told).
+  const at = momentAfter(rule, clock.zone, timer.from_at, timer.last_on);
+  if (at === null) return { stopped: await stopTimer(t, timer.id, "gone") };
+  if (at.getTime() > now.getTime()) {
+    const { rows } = await t.query<TimerRow>(`update agent_timers t set next_at = $2, zone = $3, changed_at = now() where t.id = $1 returning ${TIMER_COLUMNS}`, [timer.id, at, clock.held]);
+    return { recounted: rows[0]! };
   }
   // For good: the Agent deleted; the room closed; in a group, the Agent no longer a member there.
   if (agent.deleted) return { stopped: await stopTimer(t, timer.id, "deleted") };
@@ -102,8 +113,8 @@ export async function fireTimer(t: Tx, config: RunLimits, due: { id: string; con
   if (!own && !(await currentMembership(t, due.conversationId, agent.id))) return { stopped: await stopTimer(t, timer.id, "left") };
   // This moment does not run, quietly: the Agent paused (a resume does not bring back what a pause missed, as for messages), or unable
   // to reply at all.
-  if (agent.paused) return { skipped: "paused", timer: await skip(t, timer, rule, zone, "paused", now) };
-  if (!canReply(agent) || (agent.external !== undefined && agent.external !== null)) return { skipped: "no_model", timer: await skip(t, timer, rule, zone, "no_model", now) };
+  if (agent.paused) return { skipped: "paused", timer: await skip(t, timer, at, clock, "paused", now) };
+  if (!canReply(agent) || (agent.external !== undefined && agent.external !== null)) return { skipped: "no_model", timer: await skip(t, timer, at, clock, "no_model", now) };
   // Its turn: after a reply under way there, and within its owner's replies of the minute.
   const busy = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, due.conversationId]);
   if (busy.rowCount !== 0) return { waits: true };
@@ -126,13 +137,15 @@ export async function fireTimer(t: Tx, config: RunLimits, due: { id: string; con
     [due.conversationId, agent.id, timer.owner_id, room.seq, JSON.stringify(timed)],
   );
   const queued: Announced = { ownerId: timer.owner_id, conversationId: due.conversationId, run: toWireRun(rows[0]!) };
-  if (stop) return { queued, timer: await stopTimer(t, timer.id, "unread") };
-  // Next: on a later local date than this firing (a repeating timer never fires twice on one date); a once is over.
-  const next = nextAfterFiring(rule, zone, now);
+  // Next: after now, on a later local date than this moment's (a repeating timer never comes twice on one date); a once is over. (Its
+  // answers unread, it pauses there: going on later that day does not bring that date back.)
+  const lastOn = localDate(at, clock.zone);
+  const next = countFrom({ rule: timer.rule, last_on: lastOn }, clock, now);
   const moved = await t.query<TimerRow>(
-    `update agent_timers t set last_at = $2, missed = null, next_at = $3, state = case when $3::timestamptz is null then 'done' else 'on' end, changed_at = now()
+    `update agent_timers t set last_at = $2, last_on = $3::date, from_at = $2, missed = null, next_at = $4, zone = $5,
+            state = case when $4::timestamptz is null then 'done' else 'on' end, changed_at = now()
       where t.id = $1 returning ${TIMER_COLUMNS}`,
-    [timer.id, now, next],
+    [timer.id, now, lastOn, next?.nextAt ?? null, clock.held],
   );
-  return { queued, timer: moved.rows[0]! };
+  return { queued, timer: stop ? await stopTimer(t, timer.id, "unread") : moved.rows[0]! };
 }

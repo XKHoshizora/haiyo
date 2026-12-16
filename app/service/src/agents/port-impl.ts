@@ -85,7 +85,7 @@ import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, 
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type StoredMessage } from "../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
-import { missedForRun, timedOfRun } from "./timers/store.ts";
+import { timedOfRun, timedRunEnded } from "./timers/store.ts";
 import { timerTool } from "./timers/tool.ts";
 import { saidShown, TIMER, timedTurn, type Timed } from "./timers/words.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
@@ -6281,8 +6281,11 @@ export class DbAgentPort implements AgentPort {
       const reminder = await remindInSettlement(t, config, run.ownerId, settled, now, agent.deleted ? null : agent.id);
       // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
       const kept = quietGreeting(final, state.rows[0], agent);
-      // (A timer's reply that came to nothing: its timer remembers why — its owner's page says so; the members of a group are told nothing.)
-      if (s.triggered_by === "timed" && reply === undefined && (final.status === "failed" || quietTimed(final, s))) await missedForRun(t, run.id, quietTimed(final, s) ? "points" : "failed");
+      // (A timer's reply that came to nothing: its timer remembers why — its owner's page says so; the members of a group are told nothing.
+      // One that came, a 重试's: that is forgotten.)
+      if (s.triggered_by === "timed" && (reply !== undefined || final.status === "failed" || quietTimed(final, s))) {
+        await timedRunEnded(t, run.id, reply !== undefined ? "posted" : quietTimed(final, s) ? "points" : "failed");
+      }
       const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
       const resetsAt = kept.status === "failed" && kept.resetsAt !== undefined ? kept.resetsAt : null;
       // Fix round 2, ruling 5: any other reply's end, while errands are on, learns in this statement it makes anyway whether its

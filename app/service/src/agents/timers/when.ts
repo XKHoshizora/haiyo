@@ -5,7 +5,7 @@
  * - `once`: one instant (`at`), fixed when it is set — a change of the owner's zone later does not move "tomorrow at three" they
  *   already agreed on.
  * - `daily`, `weekly` (days 1–7, Monday first), `monthly` (day 1–31): a clock time in the zone the next moment is counted in, which
- *   is the owner's at the time of counting (a traveller's 8:00 follows them).
+ *   is the owner's at the time of counting (a traveller's 8:00 follows them: `momentAfter`).
  *
  * A clock time that does not exist in the zone that day (a spring-forward night) moves on by the gap: 02:30 becomes 03:30. One that
  * happens twice (an autumn night) is the first. Day 31 of a month without it is that month's last day. The shortest step is a day:
@@ -166,30 +166,22 @@ export function localDate(at: Date, zone: string): string {
   return `${w.y}-${String(w.m).padStart(2, "0")}-${String(w.d).padStart(2, "0")}`;
 }
 
-/** The last instant of `at`'s local day in `zone` (the next day's first instant, less a millisecond). */
-export function endOfLocalDay(at: Date, zone: string): Date {
-  const w = wallOf(at.getTime(), zone);
-  const next = addDays(w.y, w.m, w.d, 1);
-  return new Date(instantOf(next.y, next.m, next.d, "00:00", zone) - 1);
-}
-
 /**
- * When a repeating timer is due, read again at its moment in the zone the owner is in NOW (a traveller's next moment is the rule's, not
- * the instant counted where they were): the rule's first moment on or after the local date its stored instant falls on there — and never
- * on a local date it already fired on (`lastAt`, read in the same zone). A once is due at its instant.
+ * A timer's next moment, counted only from what does not move with a stored instant: the rule, the zone the owner is in NOW, when it was
+ * set or last came (`from`: the moment is after it) and the local date it last came (`lastOn`, `YYYY-MM-DD`: the moment is on a later
+ * date, read in that zone — a repeating timer never comes twice on one date, wherever its owner is). A traveller's 8:00 is 8:00 where
+ * they are; a Monday rule stays a Monday. A once is its instant while that is after `from`; else it has none.
  */
-export function dueAt(rule: Rule, zone: string, nextAt: Date, lastAt: Date | null): Date | null {
-  if (rule.repeat === "once") return new Date(rule.at);
-  const w = wallOf(nextAt.getTime(), zone);
-  const dayStart = new Date(instantOf(w.y, w.m, w.d, "00:00", zone) - 1);
-  const floor = lastAt !== null && endOfLocalDay(lastAt, zone).getTime() > dayStart.getTime() ? endOfLocalDay(lastAt, zone) : dayStart;
-  return nextAfter(rule, zone, floor);
-}
-
-/** A repeating timer's next moment once it fired at `firedAt`: on a later local date than that, in `zone`. A once has none. */
-export function nextAfterFiring(rule: Rule, zone: string, firedAt: Date): Date | null {
-  if (rule.repeat === "once") return null;
-  return nextAfter(rule, zone, endOfLocalDay(firedAt, zone));
+export function momentAfter(rule: Rule, zone: string, from: Date, lastOn: string | null): Date | null {
+  if (rule.repeat === "once") {
+    const at = Date.parse(rule.at);
+    return at > from.getTime() ? new Date(at) : null;
+  }
+  const last = lastOn === null ? null : calendarDate(lastOn);
+  // (The end of that date where the owner is now: the next date's first instant, less a millisecond.)
+  const dayAfter = last === null ? null : addDays(last.y, last.m, last.d, 1);
+  const endOfLast = dayAfter === null ? -Infinity : instantOf(dayAfter.y, dayAfter.m, dayAfter.d, "00:00", zone) - 1;
+  return nextAfter(rule, zone, new Date(Math.max(from.getTime(), endOfLast)));
 }
 
 const WEEKDAY_NAMES = ["一", "二", "三", "四", "五", "六", "日"] as const;

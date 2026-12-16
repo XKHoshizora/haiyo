@@ -56,6 +56,9 @@ export function createTimersWorker(deps: TimersWorkerDeps): TimersWorker {
         } else if ("skipped" in fired) {
           deps.changed(due.conversationId);
           log.info({ metric: "timer_skipped", why: fired.skipped }, "a timer's moment came and did not run");
+        } else if ("recounted" in fired) {
+          // (Its owner's zone changed: its next moment is counted again where they are — the page's 下次 moves.)
+          deps.changed(due.conversationId);
         } else if ("stopped" in fired) {
           deps.changed(due.conversationId);
           log.info({ metric: "timer_stopped", why: fired.stopped.why }, "a timer stopped for good at its moment");

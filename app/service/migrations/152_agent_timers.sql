@@ -1,9 +1,11 @@
 -- Up Migration
 -- An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2). What is kept is the owner's own
 -- sentence and a closed rule; at the hour the sentence is put to the Agent again in the same room, as an ordinary reply of the
--- owner's lane. `n` is how the Agent names one of its own to the model ("定时 3"): it never leaves that Agent. `next_at` is set
--- exactly while the timer is on: the worker reads only those rows. A timer is never deleted while its Agent lives: the line under
--- an answer that set it still says what became of it.
+-- owner's lane. `n` is how the Agent names one of its own to the model ("定时 3"): it never leaves that Agent. Its next moment is
+-- counted from the rule, the owner's zone now, when it was set or last came (`from_at`) and the local date it last came (`last_on`);
+-- `next_at` keeps that count for the zone it was made in (`zone`, as the owner's account held it), set exactly while the timer is on:
+-- the worker reads those rows that are due, or whose owner's zone is no longer the one counted in. A timer is never deleted while its
+-- Agent lives: the line under an answer that set it still says what became of it.
 create table agent_timers (
   id uuid primary key default gen_random_uuid(),
   agent_id uuid not null references principals(id) on delete cascade,
@@ -18,6 +20,9 @@ create table agent_timers (
   -- Why it is not on: paused because its answers went unread; stopped by whom or what. Null while on, and once done.
   why text check (why in ('unread', 'owner', 'member', 'deleted', 'left', 'gone')),
   next_at timestamptz,
+  zone text,
+  from_at timestamptz not null default now(),
+  last_on date,
   last_at timestamptz,
   -- Why the last moment that came did not run, or its reply did not come (the owner's list says it); null once one ran.
   missed text check (missed in ('paused', 'no_model', 'points', 'failed')),
@@ -30,8 +35,9 @@ create table agent_timers (
 );
 create index agent_timers_due on agent_timers (next_at) where state = 'on';
 create index agent_timers_room on agent_timers (conversation_id, created_at);
--- One timer per owner's message and rule: a retry of the reply that set it is the same timer.
-create unique index agent_timers_one_per_ask on agent_timers (agent_id, said_seq, rule) where said_seq is not null;
+-- One running timer per owner's message (a seq is its room's) and rule: a retry of the reply that set it is the same timer. One that
+-- ended holds nothing: the same time may be set again.
+create unique index agent_timers_one_per_ask on agent_timers (agent_id, conversation_id, said_seq, rule) where said_seq is not null and state in ('on', 'paused');
 
 -- An Agent's stay in a room ends (removed, left with its owner): its timers there end at that moment, whatever path ended it.
 create function stop_timers_of_stay() returns trigger language plpgsql as $$
