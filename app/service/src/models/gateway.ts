@@ -541,22 +541,33 @@ export class PromptCaches {
   }
 }
 
-/** Answers that say the upstream is busy, whatever was asked: the same question in another form would only add to it. */
-const BUSY_STATUS: ReadonlySet<number> = new Set([429, 503, 529]);
-const NAMES_HINT = /cache[_ -]?control|prompt[_ -]?cach/i;
+/** Answers that say the upstream is busy or slow, whatever was asked: the same question in another form would only add to it. */
+const BUSY_STATUS: ReadonlySet<number> = new Set([408, 429, 503, 529]);
+/**
+ * Words about caching: Anthropic's field (`cache_control`), prompt caching, caching, a cache. Never the HTTP header
+ * `Cache-Control`, which an error page of any proxy may print.
+ */
+const SPEAKS_OF_CACHING = /cache[_ ]?control|prompt[_ -]?cach|\bcach(?:e|ed|ing)\b(?!-control)/i;
 
 /**
- * Whether a hinted request that failed before any answer is asked once more without its hints. A relay can blame the model or its
- * tools for the second system block, wrap the refusal in any status, or accept the stream and fail inside it: so until a model has
- * answered a hinted request, any failure may be the hints'. After that only one that names them is.
+ * What a hinted request that failed before the vendor began says of its hints (`hintsAt`). `refused`: the hints were turned down — a
+ * refusal (4xx) whose words speak of caching, or such words on a route that never took hints, in whatever status a relay wraps them —
+ * so they go off for that model at once and the request is made once more without them; the model is never blamed for it. `maybe`: a
+ * route that never took hints refused the request (4xx, but a key's refusal) in words of its own, which may be about the second system
+ * block, so it is asked once more without them, and they go off only if that one is answered. Anything else (null) is the request's or the upstream's:
+ * nothing is asked again, which keeps a failing upstream at the requests it gets today (the service tries a reply again by itself after
+ * a 5xx, and each of those tries stays one request), and a route that has answered hints keeps them.
  */
-function blamesHints(err: unknown, known: boolean): boolean {
+function hintsAt(err: unknown, known: boolean): "refused" | "maybe" | null {
   // An `error` event of a stream it had accepted is an object of the adapter's own, with the status its type stands for.
-  const refusal = apiFailure(err);
+  const answer = apiFailure(err);
   const event = record(err);
-  if (BUSY_STATUS.has((refusal?.statusCode ?? event?.statusCode) as number)) return false;
-  const words = refusal?.responseBody ?? event?.message;
-  return !known || (typeof words === "string" && NAMES_HINT.test(words.slice(0, REFUSAL_CHARS)));
+  const status = answer?.statusCode ?? event?.statusCode;
+  if (typeof status === "number" && BUSY_STATUS.has(status)) return null;
+  const words = answer?.responseBody ?? event?.message;
+  const refusal = typeof status === "number" && status >= 400 && status < 500;
+  if (typeof words === "string" && SPEAKS_OF_CACHING.test(words.slice(0, REFUSAL_CHARS)) && (refusal || !known)) return "refused";
+  return refusal && !known && !OWN_MEANING.has(status) ? "maybe" : null;
 }
 
 function apiFailure(err: unknown): APICallError | undefined {
@@ -1231,10 +1242,35 @@ function responsesRefusal(err: unknown): number | null {
   return refused ? status : null;
 }
 
-/** `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). */
+/**
+ * `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). `begun`, once and before any
+ * other: the vendor has begun to generate — it took the request and reported its usage (Anthropic's `message_start`: `usage`, the
+ * input it counted) or sent the first of the answer. From there it may charge for the request whatever happens.
+ */
 type AttemptEvent =
   | Exclude<ModelEvent, { type: "finish" } | { type: "replay_lowered" }>
-  | (Omit<Extract<ModelEvent, { type: "finish" }>, "toolsRefused"> & { reasoningTokens: number });
+  | (Omit<Extract<ModelEvent, { type: "finish" }>, "toolsRefused"> & { reasoningTokens: number })
+  | { type: "begun"; usage: ModelUsage | null };
+
+/** The stream's own parts, which say nothing of the vendor: its start, a step's, a failure, a keep-alive. */
+const BEFORE_THE_VENDOR: ReadonlySet<StreamPart["type"]> = new Set(["start", "start-step", "error", "abort", "ping", "raw"]);
+
+/**
+ * What Anthropic's `message_start` says the request used so far (its usage, as the adapter passes it on), in the gateway's terms:
+ * the input with what was read from the cache and written to it, as `usageOf` counts it at the finish. Null: it said no input.
+ */
+function startUsage(metadata: unknown): ModelUsage | null {
+  const raw = record(record(record(metadata)?.anthropic)?.usage);
+  const count = (n: unknown): number | undefined => (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined);
+  const input = count(raw?.input_tokens);
+  if (input === undefined) return null;
+  const read = count(raw?.cache_read_input_tokens);
+  const written = count(raw?.cache_creation_input_tokens);
+  return {
+    inputTokens: input + (read ?? 0) + (written ?? 0), outputTokens: count(raw?.output_tokens) ?? 0,
+    ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }),
+  };
+}
 
 /** Whether `err` is the upstream answering 400 or 422 (looking through causes): a request it will not take as it is. */
 function rejected(err: unknown): boolean {
@@ -1272,11 +1308,15 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * that is the request the conversation makes with no replay, and it gets all of the above as any call does — its own
  * refusal of a field included. Nothing is remembered of the first one, nor is any field taken for refused by it.
  *
- * Before all of this, a request that carried cache hints (`ModelCall.cachePrefix`, on Anthropic) and failed before any answer is
- * made once more as the call without them would be, with the same tools and replay (`blamesHints`). A hint never costs a reply, and
- * only that plain request says anything about the model, its tools, a field or the length of the input.
+ * Before all of this, a request that carried cache hints (`ModelCall.cachePrefix`, on Anthropic) and failed before the vendor began
+ * may be made once more as the call without them would be, with the same tools and replay (`hintsAt`): a hint never costs a reply, and
+ * only that plain request says anything about the model, its tools, a field or the length of the input. Once the vendor began, nothing
+ * is asked again, and on a deployment that caches prompts the failure carries the usage the vendor reported for it (the worker charges
+ * it): no error from inside a stream is one any rule here asks again for, so that attempt is the call's last.
  */
 async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void, rememberEffort?: GatewayOptions["rememberEffort"]): AsyncGenerator<ModelEvent> {
+  /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
+  let reported: ModelUsage | null = null;
   try {
     call.signal.throwIfAborted();
     const left = refusals.of(call.upstreamId);
@@ -1303,6 +1343,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       const toolsRefused = offersTools(call) && !sent.includes("tools");
       const native = sendsReplay(call, sent, lowered);
       let started = false;
+      /** The vendor began this attempt (`begun`). */
+      let begun = false;
       let answered = false;
       let thought = false;
       // The planner knows the base64 lengths, but only here do we have the actual JSON,
@@ -1327,9 +1369,14 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
       };
       try {
         for await (const event of attempt(call, hints ? sendHinted : send, left, native, hints)) {
-          // Only a request that differs in the hints alone can say they were at fault. A later success,
-          // with a shorter replay or without the tools, cannot.
-          if (!started && (hints || unhinted)) caches.learned(modelId, !unhinted);
+          if (event.type === "begun") {
+            begun = true;
+            // Only a request that differs in the hints alone can say they were at fault. A later success,
+            // with a shorter replay or without the tools, cannot. A vendor that began took the request as it was.
+            if (hints || unhinted) caches.learned(modelId, !unhinted);
+            if (call.cachePrefix !== undefined) reported = event.usage;
+            continue;
+          }
           if (!started && omitted === "no_audio") refusedAudio(call);
           if (!started && refused !== undefined) {
             refusals.add(refused === "effort" ? effortId : refused === "thinking" ? modelId : call.upstreamId, refused);
@@ -1341,6 +1388,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           }
           started = true;
           if (event.type === "finish") {
+            reported = null;
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
             if (truncated && !answered && (thought || reasoningTokens > 0)) throw new ModelError("thinking_exhausted", undefined, usage ?? undefined);
             yield { type: "finish", usage, truncated, toolCalls, assistant, ...(toolsRefused ? { toolsRefused: true as const } : {}) };
@@ -1353,8 +1401,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
-        unhinted = hints !== undefined && reached && !started && !call.signal.aborted && blamesHints(err, caches.takes(modelId));
+        const blamed = hints !== undefined && reached && !begun && !call.signal.aborted ? hintsAt(err, caches.takes(modelId)) : null;
+        unhinted = blamed !== null;
         if (unhinted) {
+          if (blamed === "refused") caches.learned(modelId, false);
           hints = undefined;
           continue;
         }
@@ -1411,7 +1461,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     }
   } catch (err) {
     call.signal.throwIfAborted();
-    throw toModelError(err);
+    const failed = toModelError(err);
+    // Its own class says what the worker does next (`InputTooLong`, `RecordingRefused`): those come before anything began.
+    if (reported === null || failed.usage !== undefined || Object.getPrototypeOf(failed) !== ModelError.prototype) throw failed;
+    throw new ModelError(failed.code, failed.upstreamStatus, reported);
   }
 }
 
@@ -1449,6 +1502,8 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     return deltas;
   };
   const toolCalls: ToolCall[] = [];
+  /** The vendor began (`begun` was given). */
+  let begun = false;
   /** The SDK's response messages for the round, once it has them. */
   let responded: ModelMessage[] | undefined;
   let parts: AsyncIterator<StreamPart> | undefined;
@@ -1495,6 +1550,10 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
       next = null;
       if (got.done) break;
       const part = got.value;
+      if (!begun && !BEFORE_THE_VENDOR.has(part.type)) {
+        begun = true;
+        yield { type: "begun", usage: part.type === "custom" && part.kind === "anthropic.message_start" ? startUsage(part.providerMetadata) : null };
+      }
       switch (part.type) {
         case "text-delta":
           if (part.text === "") break;
