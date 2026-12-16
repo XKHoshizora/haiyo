@@ -166,6 +166,12 @@ export const numberHint = (name) => NUMBERS[name]?.hint ?? "";
 /** Why a number is not in use now, or cannot be changed here. */
 export const NUMBER_OFF = { searchPrice: "联网搜索现在没有开启。", picturePrice: "画图现在没有开启。" };
 export const PICTURES_UNPRICED = "画图还没有在部署配置里定价，不能在这里改。";
+/** When the day starts again: the site's zone, and the instant in this browser's time. */
+export const resetLine = (timeZone, time) => `每天按站点时区（${timeZone}）的 0 点恢复，下一次是你这里的 ${time}。`;
+/** The last spend may pass a daily amount (docs/design: whatever is left can be spent). */
+export const OVERSHOOT_LINE = "额度只看已经用掉的：还有剩余就放行，最后一次可能超出一点。";
+/** What a picture made from pictures adds: the deployment's own, not changed here. */
+export const pictureInputLine = (points) => `照着图片画时，每张参考图另加 ${points} 点（部署配置）。`;
 /** When a change takes effect, by kind. */
 export const dailyWhen = (time) => `${time} 起生效，今天谁的点数都不变。在那之前可以撤回。`;
 export const PRICE_WHEN = "从下一条回复起生效；已经开始的回复仍按开始时的价格。";

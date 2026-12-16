@@ -4,7 +4,22 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
 import { DataTable } from "../kit/DataTable.jsx";
-import { MODEL_SOURCES, NUMBER_OFF, PICTURES_UNPRICED, PRICE_WHEN, SITE_NUMBERS_LINE, TYPE_AGAIN, dailyWhen, numberHint, numberLabel, numberRange, operationShort } from "../kit/copy.js";
+import {
+  MODEL_SOURCES,
+  NUMBER_OFF,
+  OVERSHOOT_LINE,
+  PICTURES_UNPRICED,
+  PRICE_WHEN,
+  SITE_NUMBERS_LINE,
+  TYPE_AGAIN,
+  dailyWhen,
+  numberHint,
+  numberLabel,
+  numberRange,
+  operationShort,
+  pictureInputLine,
+  resetLine,
+} from "../kit/copy.js";
 import { formatTime } from "../kit/format.js";
 import { formatPoints, toMicro } from "../kit/points.js";
 
@@ -15,12 +30,14 @@ import { formatPoints, toMicro } from "../kit/points.js";
  * after). `GET /api/admin/site-numbers` answers each row as the service reads it today; the rows are the service's, in its order (a number
  * added there — the operators' warning amount of another lane — needs only its words in kit/copy.js).
  *
- * 修改 (`siteNumber.set`) sends the new value with the entry as the page opened it (`expected`): if someone changed it since, the service
- * refuses with 「别人刚改过，请重新打开」 and the list is read again when the dialog closes. The dialog shows today's → the new value, when it
- * takes effect (a daily amount at the next reset, a price from the next reply), refuses what is out of range as the service does, and past
- * threefold asks for the number again. 撤回 (`siteNumber.clear` on a change still waiting) takes it back; 恢复 (the same command otherwise)
- * puts the deployment's value back — a daily amount from the next reset. All are money commands: a fresh password + code. The owner's
- * alone (`site.numbers`). What an ordinary day would cost with the new number is not said: no measured day exists to say it honestly from.
+ * Every dialog sends what the page showed: the entry as the page opened it (`expected`) and the site day it was opened on (`day`) — if
+ * someone changed it since, or a reset came meanwhile, the service refuses in plain words and the list is read again when the dialog
+ * closes. 修改 (`siteNumber.set`) shows today's → the new value and when it takes effect (a daily amount at the next reset, a price from
+ * the next reply), refuses what is out of range as the service does, and past threefold asks for the number again. 撤回 and 恢复
+ * (`siteNumber.clear`, `action` `withdraw` / `restore`) are two buttons for two intentions: take back a change still waiting, or put the
+ * deployment's value back — a daily amount from the next reset, asked twice past threefold as a change is. All are money commands: a fresh
+ * password + code. The owner's alone (`site.numbers`). What an ordinary day would cost with the new number is not said: no measured day
+ * exists to say it honestly from.
  */
 
 const NUMBERS = ["site-numbers"];
@@ -45,13 +62,28 @@ export function typedTwice(before, after) {
 /** What `row` will be once the change waiting for the next reset (if any) has come: what a new value would replace. */
 export const settledOf = (row) => toMicro(row.next?.value ?? row.value);
 
-/** The request of 修改, or null while the form is not one that may be sent (not a number, out of range, not typed again, no change). */
-export function setInput(row, values) {
+/**
+ * The request of 修改 on the page of site day `day`, or null while the form is not one that may be sent (not a number, out of range, not
+ * typed again, no change).
+ */
+export function setInput(row, values, day) {
   const after = numberOf(values.value, row);
   if (after === null || after === settledOf(row)) return null;
   const twice = typedTwice(toMicro(row.value), after);
   if (twice && numberOf(values.again, row) !== after) return null;
-  return { name: row.name, expected: row.entry, value: Number(after), ...(twice ? { again: Number(after) } : {}) };
+  return { name: row.name, expected: row.entry, day, value: Number(after), ...(twice ? { again: Number(after) } : {}) };
+}
+
+/**
+ * The request of 撤回 (a change still waiting) or 恢复 (the deployment's value back) on the page of site day `day`, or null while 恢复
+ * past threefold is not typed again.
+ */
+export function backInput(row, values, day) {
+  if (row.next) return { name: row.name, expected: row.entry, day, action: "withdraw" };
+  const deployed = toMicro(row.deployed);
+  const twice = typedTwice(toMicro(row.value), deployed);
+  if (twice && numberOf(values.again, { ...row, min: "0", max: row.deployed }) !== deployed) return null;
+  return { name: row.name, expected: row.entry, day, action: "restore", ...(twice ? { again: Number(deployed) } : {}) };
 }
 
 const points = (micro) => `${formatPoints(micro)} 点`;
@@ -71,7 +103,7 @@ export function SiteNumbersScreen() {
 
   if (list.isPending) return <Spin style={{ display: "block", marginTop: 64 }} />;
   if (list.isError) return <Result status="warning" title={list.error?.line} extra={<Button onClick={() => list.refetch()}>重试</Button>} />;
-  const { numbers, history, resetsAt } = list.data;
+  const { numbers, history, resetsAt, today, timeZone, pictureInputPoints } = list.data;
 
   const columns = [
     {
@@ -83,6 +115,7 @@ export function SiteNumbersScreen() {
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {numberHint(row.name)}
+              {row.name === "picturePrice" && row.available && pictureInputPoints ? pictureInputLine(pictureInputPoints) : ""}
               {!row.available ? PICTURES_UNPRICED : !row.on && NUMBER_OFF[row.name] ? NUMBER_OFF[row.name] : ""}
             </Typography.Text>
           </div>
@@ -146,8 +179,12 @@ export function SiteNumbersScreen() {
       <Space style={{ margin: "16px 0 8px" }} align="center" wrap>
         <Typography.Title level={4} style={{ margin: 0 }}>每日额度</Typography.Title>
       </Space>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+        {SITE_NUMBERS_LINE}
+      </Typography.Paragraph>
       <Typography.Paragraph type="secondary">
-        {SITE_NUMBERS_LINE} 下次恢复：{formatTime(resetsAt)}。
+        {resetLine(timeZone, formatTime(resetsAt))}
+        {OVERSHOOT_LINE}
       </Typography.Paragraph>
       <DataTable rowKey="name" columns={columns} dataSource={numbers} pagination={false} />
 
@@ -169,8 +206,8 @@ export function SiteNumbersScreen() {
         </ul>
       )}
 
-      {dialog?.kind === "edit" ? <EditDialog row={dialog.row} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
-      {dialog?.kind === "back" ? <BackDialog row={dialog.row} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
+      {dialog?.kind === "edit" ? <EditDialog row={dialog.row} day={today} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
+      {dialog?.kind === "back" ? <BackDialog row={dialog.row} day={today} resetsAt={resetsAt} onReceipt={reread} onClose={close} /> : null}
     </div>
   );
 }
@@ -184,7 +221,7 @@ export function historyLine(h) {
 }
 
 /** 修改: the new value, typed twice past threefold; today's → new and when, before the proof. */
-function EditDialog({ row, resetsAt, onReceipt, onClose }) {
+function EditDialog({ row, day, resetsAt, onReceipt, onClose }) {
   const today = toMicro(row.value);
   const range = numberRange(row);
   const rule = { validator: (_, v) => (String(v ?? "").trim() === "" || numberOf(v, row) !== null ? Promise.resolve() : Promise.reject(new Error(range))) };
@@ -223,7 +260,7 @@ function EditDialog({ row, resetsAt, onReceipt, onClose }) {
           </Form.Item>
         </>
       }
-      toInput={(v) => setInput(row, v)}
+      toInput={(v) => setInput(row, v, day)}
       preview={(v) => {
         const after = numberOf(v.value, row);
         if (after === null) return null;
@@ -247,9 +284,11 @@ function EditDialog({ row, resetsAt, onReceipt, onClose }) {
   );
 }
 
-/** 撤回 a change still waiting, or 恢复 the deployment's value (a daily amount from the next reset). */
-function BackDialog({ row, resetsAt, onReceipt, onClose }) {
+/** 撤回 a change still waiting, or 恢复 the deployment's value (a daily amount from the next reset), typed again past threefold. */
+function BackDialog({ row, day, resetsAt, onReceipt, onClose }) {
   const withdraw = row.next !== null;
+  const deployed = row.deployed === null ? null : toMicro(row.deployed);
+  const twice = !withdraw && deployed !== null && typedTwice(toMicro(row.value), deployed);
   return (
     <CommandDialog
       command="siteNumber.clear"
@@ -257,7 +296,22 @@ function BackDialog({ row, resetsAt, onReceipt, onClose }) {
       target={row.name}
       title={`${withdraw ? "撤回" : "恢复"}：${numberLabel(row.name)}`}
       fixedReason="other"
-      toInput={() => ({ name: row.name, expected: row.entry })}
+      toInput={(v) => backInput(row, v, day)}
+      fields={
+        twice ? (
+          <Form.Item
+            label="再输一遍恢复后的数量（点）"
+            name="again"
+            extra={TYPE_AGAIN}
+            rules={[
+              { required: true, message: TYPE_AGAIN },
+              { validator: (_, v) => (String(v ?? "").trim() === "" || toMicro(String(v).trim()) === deployed ? Promise.resolve() : Promise.reject(new Error(`恢复后是 ${row.deployed} 点，请输入这个数`))) },
+            ]}
+          >
+            <Input inputMode={row.whole ? "numeric" : "decimal"} autoComplete="off" style={{ width: 180 }} />
+          </Form.Item>
+        ) : null
+      }
       preview={() => (
         <div data-testid="change">
           <div>

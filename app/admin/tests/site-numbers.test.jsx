@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { historyLine, numberOf, setInput, typedTwice } from "../src/screens/SiteNumbers.jsx";
+import { backInput, historyLine, numberOf, setInput, typedTwice } from "../src/screens/SiteNumbers.jsx";
 import { formatTime } from "../src/kit/format.js";
 import { ALL_PERMISSIONS, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
 import { click, renderApp, type } from "./render.jsx";
@@ -13,6 +13,7 @@ import { click, renderApp, type } from "./render.jsx";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RESETS_AT = "2026-12-16T15:00:00.000Z";
+const TODAY = "2026-12-16";
 const row = (name, kind, value, o = {}) => ({
   name,
   kind,
@@ -49,7 +50,7 @@ function numbersServer(extra = {}, { numbers = [FREE, OTHERS, MEMORY, SEARCH, PI
   return fakeServer({
     ...signedInRoutes(permissions),
     ...stepUp(),
-    "GET /api/admin/site-numbers": () => ({ json: { today: "2026-12-16", resetsAt: RESETS_AT, numbers, history } }),
+    "GET /api/admin/site-numbers": () => ({ json: { today: TODAY, resetsAt: RESETS_AT, timeZone: "UTC", pictureInputPoints: "1", numbers, history } }),
     ...extra,
   });
 }
@@ -87,23 +88,28 @@ describe("每日额度: the list", () => {
     const picture = await rowOf("picturePrice");
     expect(cells(picture)[0]).toContain("画图还没有在部署配置里定价，不能在这里改。");
     expect(cells(picture)[1]).toBe("没有开启");
+    expect(cells(picture)[0]).not.toContain("参考图");
     expect(buttonsOf(picture)).toEqual([]);
     expect([...screen.getByTestId("history").querySelectorAll("li")].map((li) => li.firstChild.textContent)).toEqual([
       `每人每天的免费点数：200 点 → 300 点（${at} 起）`,
       "联网搜索一次：13 点 → 7 点（从下一条回复起）",
     ]);
     expect(screen.getByTestId("history").textContent).toContain("所有者");
+    // Whose midnight the reset is, that the last spend may pass the amount, and what a picture made from pictures adds.
+    expect(screen.getByText(`每天按站点时区（UTC）的 0 点恢复，下一次是你这里的 ${at}。额度只看已经用掉的：还有剩余就放行，最后一次可能超出一点。`)).toBeTruthy();
   });
 
   it("at a phone's width: each number a card, its buttons at the bottom; 修改 opens its dialog", async () => {
     window.innerWidth = 375;
-    renderApp(numbersServer(), "/site-numbers");
+    renderApp(numbersServer({}, { numbers: [FREE, OTHERS, MEMORY, SEARCH, row("picturePrice", "price", "25", { max: "500" })] }), "/site-numbers");
     await waitFor(() => expect(document.querySelector('.ant-card[data-row-key="freeDaily"]')).toBeTruthy());
     expect(document.querySelector(".ant-table")).toBeNull();
     const card = (name) => document.querySelector(`.ant-card[data-row-key="${name}"]`);
     const footer = (name) => within(card(name).querySelector(".ant-card-actions")).getAllByRole("button").map((b) => b.textContent);
     expect(footer("freeDaily")).toEqual(["修改", "撤回"]);
-    expect(card("picturePrice").querySelector(".ant-card-actions")).toBeNull();
+    // A picture's price says what each picture sent adds — the deployment's, not changed here.
+    expect(card("picturePrice").textContent).toContain("照着图片画时，每张参考图另加 1 点（部署配置）。");
+    expect(screen.getByText(/^每天按站点时区（UTC）的 0 点恢复/)).toBeTruthy();
     fireEvent.click(within(card("memoryDaily")).getByRole("button", { name: "修改" }));
     expect(within(await screen.findByRole("dialog")).getByText("修改：记忆整理，站点每天出")).toBeTruthy();
   });
@@ -129,11 +135,17 @@ describe("每日额度: the list", () => {
     expect([numberOf("7.25", SEARCH), numberOf("0", SEARCH), numberOf("100.000001", SEARCH), numberOf("1.1234567", SEARCH)]).toEqual([7_250_000n, 0n, null, null]);
     expect([typedTwice(200n, 600n), typedTwice(200n, 601n), typedTwice(13n, 0n), typedTwice(0n, 0n)]).toEqual([false, true, true, false]);
     // 300 waits for tomorrow: typing it again is no change; today's 200 is (it drops the change).
-    expect(setInput(FREE, { value: "300" })).toBeNull();
-    expect(setInput(FREE, { value: "200" })).toEqual({ name: "freeDaily", expected: FREE.entry, value: 200_000_000 });
-    expect(setInput(FREE, { value: "700" })).toBeNull();
-    expect(setInput(FREE, { value: "700", again: "700" })).toEqual({ name: "freeDaily", expected: FREE.entry, value: 700_000_000, again: 700_000_000 });
-    expect(setInput(SEARCH, { value: "7" })).toEqual({ name: "searchPrice", expected: null, value: 7_000_000 });
+    expect(setInput(FREE, { value: "300" }, TODAY)).toBeNull();
+    expect(setInput(FREE, { value: "200" }, TODAY)).toEqual({ name: "freeDaily", expected: FREE.entry, day: TODAY, value: 200_000_000 });
+    expect(setInput(FREE, { value: "700" }, TODAY)).toBeNull();
+    expect(setInput(FREE, { value: "700", again: "700" }, TODAY)).toEqual({ name: "freeDaily", expected: FREE.entry, day: TODAY, value: 700_000_000, again: 700_000_000 });
+    expect(setInput(SEARCH, { value: "7" }, TODAY)).toEqual({ name: "searchPrice", expected: null, day: TODAY, value: 7_000_000 });
+    // 撤回 and 恢复 are two intentions, each bound to the entry and the day; 恢复 past threefold typed again.
+    expect(backInput(FREE, {}, TODAY)).toEqual({ name: "freeDaily", expected: FREE.entry, day: TODAY, action: "withdraw" });
+    expect(backInput(OTHERS, {}, TODAY)).toEqual({ name: "othersDaily", expected: OTHERS.entry, day: TODAY, action: "restore" });
+    const free = row("searchPrice", "price", "0", { source: "backOffice", deployed: "13", entry: { value: 0 } });
+    expect([backInput(free, {}, TODAY), backInput(free, { again: "12" }, TODAY)]).toEqual([null, null]);
+    expect(backInput(free, { again: "13" }, TODAY)).toEqual({ name: "searchPrice", expected: { value: 0 }, day: TODAY, action: "restore", again: 13_000_000 });
     expect(historyLine({ name: "searchPrice", kind: "restore", before: "7", after: "13", from: "2026-12-16", effectiveAt: null })).toBe("联网搜索一次：恢复为部署配置，7 点 → 13 点（从下一条回复起）");
     expect(historyLine({ name: "freeDaily", kind: "withdraw", before: "300", after: "200", from: "2026-12-16" })).toBe("每人每天的免费点数：撤回了还没生效的改动（300 点），仍是 200 点");
   });
@@ -162,7 +174,7 @@ describe("修改", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(new RegExp(`^已保存，${at} 起生效 · 操作号 `))).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/siteNumber.set");
-    expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { name: "memoryDaily", expected: null, value: 100_000_000, again: 100_000_000 }, reasonCategory: "other" });
+    expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { name: "memoryDaily", expected: null, day: TODAY, value: 100_000_000, again: 100_000_000 }, reasonCategory: "other" });
     const [verify] = server.to("POST", "/api/admin/auth/two-factor/verify-totp");
     expect(verify.body.proof).toEqual({ command: "siteNumber.set", ...sent.body });
     click("完成");
@@ -183,7 +195,7 @@ describe("修改", () => {
     expect(within(dialog).getByTestId("change").textContent).toBe("13 点 → 7.5 点从下一条回复起生效；已经开始的回复仍按开始时的价格。");
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已保存，从下一条回复起生效 · 操作号 /)).toBeTruthy();
-    expect(server.to("POST", "/api/admin/commands/siteNumber.set")[0].body.input).toEqual({ name: "searchPrice", expected: null, value: 7_500_000 });
+    expect(server.to("POST", "/api/admin/commands/siteNumber.set")[0].body.input).toEqual({ name: "searchPrice", expected: null, day: TODAY, value: 7_500_000 });
   });
 
   it("someone changed it since: 别人刚改过，请重新打开, nothing shown as saved, and closing reads the list again", async () => {
@@ -212,7 +224,7 @@ describe("撤回 and 恢复", () => {
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "撤回" }));
     expect(await screen.findByText(/^已撤回 · 操作号 /)).toBeTruthy();
-    expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "freeDaily", expected: FREE.entry });
+    expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "freeDaily", expected: FREE.entry, day: TODAY, action: "withdraw" });
   });
 
   it("恢复 a daily amount in effect: the deployment's value from the next reset", async () => {
@@ -225,6 +237,28 @@ describe("撤回 and 恢复", () => {
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
     expect(await screen.findByText(new RegExp(`^已恢复为部署配置，${at} 起生效 · 操作号 `))).toBeTruthy();
-    expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "othersDaily", expected: { value: 150_000_000 } });
+    expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "othersDaily", expected: { value: 150_000_000 }, day: TODAY, action: "restore" });
+  });
+
+  it("恢复 more than threefold (0 → 13 a search) asks for the number it restores again, as a change does", async () => {
+    const zero = row("searchPrice", "price", "0", { source: "backOffice", deployed: "13", entry: { value: 0 } });
+    const server = numbersServer(
+      { "POST /api/admin/commands/siteNumber.clear": ({ body }) => receipt(body, "siteNumber.clear", { name: "searchPrice", kind: "restore", before: "0", after: "13", from: TODAY, at: null, entry: null }) },
+      { numbers: [FREE, zero] },
+    );
+    renderApp(server, "/site-numbers");
+    fireEvent.click(within(await rowOf("searchPrice")).getByRole("button", { name: "恢复" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("恢复：联网搜索一次")).toBeTruthy();
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
+    await waitFor(() => expect(dialog.querySelector(".ant-form-item-explain-error")?.textContent).toBe("改动超过三倍，请把新的数字再输一遍。"));
+    type("再输一遍恢复后的数量（点）", "12");
+    expect(await within(dialog).findByText("恢复后是 13 点，请输入这个数")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/siteNumber.clear")).toHaveLength(0);
+    type("再输一遍恢复后的数量（点）", "13");
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
+    expect(await screen.findByText(/^已恢复为部署配置，从下一条回复起生效 · 操作号 /)).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "searchPrice", expected: { value: 0 }, day: TODAY, action: "restore", again: 13_000_000 });
   });
 });
