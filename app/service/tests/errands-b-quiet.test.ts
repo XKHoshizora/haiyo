@@ -280,6 +280,12 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // Migration 148: settlement keeps what the upstream said of a prompt cache, and a run keeps its price for cached input. The same
+  // statements as before, each with one or two columns more: no statement, no lock.
+  [", debt_micro, cache_read_tokens, cache_write_tokens) values", ", debt_micro) values", "settlement records the cache counts in its one insert"],
+  ["$18, $19, $20, $21) returning id::text", "$18, $19) returning id::text", "settlement records the cache counts in its one insert"],
+  [", output_micro_per_token = $11, cached_input_micro_per_token = $12 where id = $1", ", output_micro_per_token = $11 where id = $1", "admission writes the price for cached input with the two others"],
+  [", cached_input_micro_per_token::text as admitted_cached", "", "the admitted prices are read with the price for cached input (metering/prices.ts `ADMITTED_PRICE_SQL`)"],
   // These changes precede the post or share an existing read. In particular even the
   // tool reply still posts and settles with the same statements and locks as before.
   ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],

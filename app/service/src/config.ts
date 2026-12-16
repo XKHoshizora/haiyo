@@ -73,6 +73,11 @@ export interface SiteModel {
   /** Micro-points per token. */
   inputMicroPerToken: number;
   outputMicroPerToken: number;
+  /**
+   * Micro-points per token of input the vendor read from its prompt cache (metering/prices.ts `costMicro`), never charged above
+   * `inputMicroPerToken`. Absent: such input costs what any input costs, as before there was one.
+   */
+  cachedInputMicroPerToken?: number;
   maxOutputTokens: number;
   contextTokens: number;
   vision: boolean;
@@ -120,6 +125,7 @@ const siteModelSchema = z.strictObject({
   model: z.string().min(1),
   inputMicroPerToken: z.number().int().min(0),
   outputMicroPerToken: z.number().int().min(0),
+  cachedInputMicroPerToken: z.number().int().min(0).optional(),
   maxOutputTokens: z.number().int().positive(),
   contextTokens: z.number().int().positive(),
   vision: z.boolean(),
@@ -778,9 +784,13 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 
 // A reply that ends in a promise (docs/design/2026-12-15-said-it-would.md). The measured question
 // belongs to the reply in every room. A null threshold closes it as it closes the other judgements.
+// `promptCache` changes the input itself: the changing lines of the system text move behind the ones that
+// stay, on every protocol, and Anthropic is told where to cache. Off until a trial on a real vendor has
+// shown both what it saves and that the answers are as good (README, "Calling a model").
 const replySchema = z.strictObject({
   unkeptPromise: z.enum(["off", "observe", "on"]).default("on"),
   unkeptPromiseAt: threshold(0.7),
+  promptCache: z.enum(["off", "on"]).default("off"),
 });
 
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
@@ -1405,7 +1415,7 @@ const envSchema = z.object({
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
-  /** JSON object of reply judgements. Observe asks and counts the question but never adds a turn. */
+  /** JSON object of how replies are made: their judgements (observe asks and counts the question but never adds a turn) and the prompt cache. */
   REPLY: jsonVariable(replySchema, replySchema.parse({})),
   /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
   IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),

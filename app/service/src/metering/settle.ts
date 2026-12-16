@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
-import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, costMicro, isCount } from "./prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount } from "./prices.ts";
 import { ledgerForMoney } from "../images/settings.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { learnRatio } from "./tokens.ts";
@@ -21,13 +21,18 @@ export interface SettleLog {
   warn(details: Record<string, unknown>, msg: string): void;
 }
 
-/** Token counts the upstream reported. */
+/** Token counts the upstream reported. Input read from a prompt cache and written to one are parts of `inputTokens`, when it said. */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+
+/** A cache count the upstream reported, kept when it can be a part of `input`; else none. */
+const cacheCount = (n: number | undefined, input: number): number | null => (n !== undefined && isCount(n) && n <= input ? n : null);
 
 /**
  * Q4 of the wallet design (others' calls never below zero), still the product owner's to answer: until then a paid-tier
@@ -65,6 +70,7 @@ interface SettleRow extends PoolColumns {
   /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
   admitted_in: string | null;
   admitted_out: string | null;
+  admitted_cached: string | null;
   /** The free allowance of the day it was admitted on (migration 147); null for a run admitted before it. */
   promised_under: string | null;
 }
@@ -88,7 +94,8 @@ interface Taken {
  *   caller's estimate: text in weight, the input's times the model's learned ratio, images and PDFs at their
  *   constants; tokens.ts) and the record says `estimated`. `fallback` is ours, so its counts must be
  *   whole numbers of 0 or more: anything else throws before anything is read or written.
- * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run (prices.ts `admittedPrice`: a
+ * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run, input the upstream said it read
+ *   from a prompt cache at the price for that when the model has one (prices.ts `costMicro`; `admittedPrice`: a
  *   reply keeps the price it started with, whatever the back office changed since), or — a run admitted before those were written —
  *   at the site model's configured price now; 0 for a provider model, for a
  *   `failed` call that produced no output, for no tokens at all (a run recovered at start-up settles so), and for a
@@ -152,7 +159,7 @@ export async function settle(
     // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
-      modelCost = costMicro(site, input, output);
+      modelCost = costMicro(site, input, output, reported ? cachedCount(usage) : 0);
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");
@@ -166,13 +173,16 @@ export async function settle(
 
   const inserted = await t.query<{ id: string }>(
     `insert into usage_records (owner_id, agent_id, run_id, purpose, source, model, input_tokens, output_tokens, estimated,
-                                cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+                                cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro,
+                                cache_read_tokens, cache_write_tokens)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
      returning id::text`,
     [
       run.owner_id, run.agent_id, runId, run.purpose, run.source, run.model, input, output, !reported || !priced,
       cost.toString(), taken.freeMicro.toString(), taken.balanceMicro.toString(), taken.memoryMicro.toString(), forgivenMicro.toString(), outcome,
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
+      // What the upstream said of a prompt cache, as it said it (a part of the input): never guessed for an estimate.
+      reported ? cacheCount(usage.cachedInputTokens, input) : null, reported ? cacheCount(usage.cacheWriteTokens, input) : null,
     ],
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);

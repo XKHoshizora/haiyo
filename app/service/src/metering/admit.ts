@@ -252,7 +252,8 @@ export async function admit(
  * `admit` for the run `runId`, which must be `running`, belong to `ownerId` and be neither admitted nor settled yet (a
  * hold taken after its usage record would never be released): locks the run row, admits, and records on it the call's
  * `source` and `model` (`resolved.name`) with its `charge_to`, `hold_micro` and `hold_over_micro` and the two unit prices held at
- * (`input_micro_per_token`, `output_micro_per_token`: a reply keeps the price it started with) — what settlement goes by — `money_rule` 1 (the pool's; the one place it is set, migration 066), and the reasoning level the call is sent at
+ * (`input_micro_per_token`, `output_micro_per_token`: a reply keeps the price it started with; `cached_input_micro_per_token`, its price
+ * for input read from a prompt cache, null when it has none) — what settlement goes by — `money_rule` 1 (the pool's; the one place it is set, migration 066), and the reasoning level the call is sent at
  * (`resolved.reasoning`: what its reply's `via` shows its owner) and the route it is called on (models/resolve.ts `routeOf`: what a
  * `model_refused` run is told apart by, agents/runs.ts `retryable`), all in the caller's transaction; a reply held back
  * before has its mark cleared (`held_back_by`, `held_back_on`: the owner's younger replies stop waiting behind it,
@@ -306,15 +307,16 @@ export async function admitRun(
   const at = typeof now === "function" ? (await lockAccount(t, ownerId), now()) : now;
   if (hook) await hook(at);
   const admission = await admit(t, config, ownerId, resolved, inputTokensEstimate, at, run.purpose, lastCallMicro, runId, others);
-  // The two unit prices the hold was taken at (a site model's; none for a provider's): what settlement prices this run's tokens with,
-  // whatever the back office changes while it runs (prices.ts `admittedPrice`). So too the price of a web search and of a picture
-  // (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those in effect now (migration 147); and the
-  // free allowance of this day, which what it is promised stays covered by when it settles on a later one (metering/wallet.ts `lockPots`).
+  // The two unit prices the hold was taken at (a site model's; none for a provider's), and its price for cached input when it has one:
+  // what settlement prices this run's tokens with, whatever the back office changes while it runs (prices.ts `admittedPrice`). So too
+  // the price of a web search and of a picture (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those
+  // in effect now (migration 147); and the free allowance of this day, which what it is promised stays covered by when it settles on a
+  // later one (metering/wallet.ts `lockPots`).
   const picture = siteNumber(config, "picturePrice");
   await t.query(
     `update agent_runs set source = $2, model = $3, charge_to = $4, hold_micro = $5, hold_over_micro = $6, money_rule = 1, reasoning = $7,
             held_back_by = null, held_back_on = null, admitted_at = $8, route = $9, input_micro_per_token = $10, output_micro_per_token = $11,
-            search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14
+            search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14, cached_input_micro_per_token = $15
       where id = $1`,
     [
       runId,
@@ -331,6 +333,7 @@ export async function admitRun(
       config.tools === undefined ? null : siteNumber({ tools: config.tools, siteNumbers: config.siteNumbers }, "searchPrice").toString(),
       picture === null ? null : picture.toString(),
       siteNumber(config, "freeDaily", siteDay(at, config.siteTimezone)).toString(),
+      resolved.price?.cachedInputMicroPerToken ?? null,
     ],
   );
   return admission;

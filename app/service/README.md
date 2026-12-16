@@ -155,7 +155,9 @@ the name is one of the service's own `DATABASE_URL`,
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
 DeepSeek model reached through a proxy host needs the key in a variable of its own; the same for a judge channel); two models may share
-one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), `maxOutputTokens`, `contextTokens` (larger than
+one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), optionally `cachedInputMicroPerToken` (input the
+vendor read from its prompt cache, never charged above the input price; absent: at the input price, as all input was before),
+`maxOutputTokens`, `contextTokens` (larger than
 `maxOutputTokens`, else start-up fails naming the model),
 `vision`, `pdf`, `reasoning` (levels from `low`..`max`), and optionally `thinkingSwitch` (`true` for an `openai_chat`
 upstream that thinks unless told not to, such as DeepSeek: it is then sent `thinking: {"type": ...}`, see Calling a
@@ -232,9 +234,11 @@ Gemini's `gemini-nano-banana-3`, OpenAI's the site image model), and what EACH p
 for its owner, `inputCostMicroUsd` for the fuse, from the vendor's measured tokens per input picture at list price; all unset by
 default, and until the engine, its key and both amounts are set `generate_image` is offered without `images` and drawing from
 words is exactly what it was)),
-`REPLY` (reply judgements, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
+`REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question).
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
+`off` by default: every request is byte for byte what it was before there was such a thing. `on` arranges the system text
+of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -435,7 +439,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/usage/runs` | `people.read` — the same days' settled site and provider replies, newest first (`before`, `limit` as for the ledger) → `{rows: [{id, at}], next}`, the run id and settlement time |
-| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
+| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 9, written only while `REPLY.promptCache` is on (off: version 8, as before), adds `cache_read_tokens` and `cache_write_tokens`, the input its rounds read from a prompt cache and wrote to one as the vendor reported it (null: not reported). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
 | `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
@@ -1079,6 +1083,12 @@ before: it needs no stop. Its Down drops all three — every change made on 站�
 reply still running settles at the deployment's price:
 `node dist/cli.js migrate:down --name 124_site_settings --i-understand-this-deletes-data --in-production`. It must be undone
 before 123.
+
+**Migration 148 (cached input: `148_cached_input_price.sql`).** It adds `agent_runs.cached_input_micro_per_token`, the price for input
+read from a prompt cache a run was admitted at (null: none, the input price), and `usage_records.cache_read_tokens`,
+`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said, or
+estimated). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
+input price: `node dist/cli.js migrate:down --name 148_cached_input_price --i-understand-this-deletes-data --in-production`.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -4056,6 +4066,29 @@ sent it, before anything streamed, is asked once more with it lowered (before th
 remembered nowhere and marks nothing), and that request is then handled as any call is; the stream says so first
 (`replay_lowered`).
 
+**Prompt caching** (`REPLY.promptCache`, off by default; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
+the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
+the Agent is, its tools' rules, its persona) before what is of this reply alone (the day, the language of the message it answers, a
+room's people and the run's mark, the notes), with one line between the two that says so. Nothing else is said, left out or said
+twice. The order is another input to the model on all four protocols, which is why the switch covers it and not the hints alone.
+OpenAI's interfaces and Gemini then reuse the prefix by themselves and are sent nothing more. `anthropic` caches only what it is told
+to: the call says where its lasting part ends (`ModelCall.cachePrefix`), the system text goes as two blocks, the first with
+`cache_control: {type: "ephemeral"}` (the tools, which Anthropic puts before it, are in that part), and the last turn of the finished
+history carries a second one. The newest question, this answer's own rounds and a draft that was never posted are never in it, nor is
+any turn of a room: its labels carry a fresh mark each time.
+A hint never costs a reply, and never a request more than the upstream gets today when it fails. A hinted request that reached the
+upstream and failed before the vendor began (Anthropic's `message_start`, or any of the answer) is asked once more without hints, the
+same in everything else, in two cases. A refusal (4xx) whose words speak of caching (`cache_control`, prompt caching, caching; never the
+HTTP header `Cache-Control`), or such words in any status from a route that never answered a hinted request, are the hints' refusal:
+that address, interface and model go without hints for 6 hours at once, and the model is never taken for refused by it. A refusal in
+words of its own (4xx, but 401, 403, 408 and 429) from a route that never answered a hinted request may be about the second system
+block: they go off only if the plain request is answered. Nothing else is asked again: a busy or slow upstream (408, 429, 503, 529), a
+5xx in words of its own (the service tries a reply again by itself after one, and each of those tries stays one request), and any
+failure on a route that has answered a hinted request, where the hints stay on. Only the plain request says anything about the model,
+its tools, a field or the length of the input. Once the vendor began nothing is asked again, and with the switch on the failure carries
+the usage the vendor reported in `message_start` (its input, read and written included), which the reply is charged.
+Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
+
 What follows for a person choosing a model and a level:
 
 - A refusal of a level can be retried without it. A model that also refuses the remaining options
@@ -4079,7 +4112,9 @@ the stream, or a leading `<think>` block; reasoning comes out in its place among
 becomes text. The gateway reads the stream in time proportional to its bytes however they are cut, and stops reading
 it — the SDK still reads all of it, so the answer is whole — at a line, or an event's data, over 1 048 576
 characters), and each tool call the model makes (its id, the tool's name, its input); then one finish: the usage the
-upstream reported for this round alone (reasoning tokens count as output; none reported: no usage), whether the model
+upstream reported for this round alone (reasoning tokens count as output; input read from a prompt cache or written to one counts as
+input, at its full number, and is named apart when the upstream says so: `cachedInputTokens`, `cacheWriteTokens`; none reported: no
+usage), whether the model
 stopped for length, the round's tool calls (none: the model answered), and the round's assistant turn — opaque, plain
 JSON, to be passed back untouched in the next call's `steps` — and `toolsRefused` when the tools offered were not sent.
 A tool call is guaranteed this, and nothing more (the caller decides the rest): its name is one of the tools the call
@@ -8740,7 +8775,9 @@ reported none, the estimate — its input in weight times its model's learned ra
 their estimate), its output in weight — and the record says
 `estimated`, at the unit prices its admission wrote on the run (`agent_runs.input_micro_per_token`,
 `output_micro_per_token`: a reply keeps the price it started with, whatever 站点模型 changed since; its tool rounds are held
-at them too). A run admitted before those columns is priced at the model's configured price — unless the operator has
+at them too). Input the upstream said it read from a prompt cache is priced at `cached_input_micro_per_token` when the model has one
+(at most the input price; what was written to a cache is input like any other), and the record keeps both counts
+(`cache_read_tokens`, `cache_write_tokens`). A run admitted before those columns is priced at the model's configured price — unless the operator has
 removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
