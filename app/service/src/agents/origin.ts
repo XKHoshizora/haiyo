@@ -28,3 +28,12 @@ export const unaskedSql = (r: string): string =>
          when ${r}.agent_group_revision is not null
            then coalesce(${r}.group_cause ->> 'why' in ('adds', 'opening', 'start'), ${r}.group_cause is null and ${originOnlySql(r)})
          else ${r}.lane = 'proactive' or ${originOnlySql(r)} end)`;
+
+/**
+ * The columns `unaskedSql` reads, with their types, for a reader that must still serve a schema rolled back before some of them
+ * (messages/read.ts: `group_cause` is 142's, `follow_up_of` 146's): `jsonb_to_record(to_jsonb(<run>)) as <alias> (UNASKED_COLUMNS)` has
+ * each of them, null where the schema has none, and `unaskedSql(<alias>)` reads them there. A column `unaskedSql` comes to read that is
+ * not listed here fails every such read at once (no column of that name on the alias).
+ */
+export const UNASKED_COLUMNS =
+  "errand_id uuid, follow_up_of uuid, friendship_id uuid, opener text, agent_group_revision integer, group_cause jsonb, lane text, origin_seq bigint";

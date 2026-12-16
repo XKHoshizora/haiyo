@@ -4,7 +4,7 @@ import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
-import { unaskedSql } from "../agents/origin.ts";
+import { UNASKED_COLUMNS, unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
@@ -587,12 +587,15 @@ export async function toWireForReaders(
        left join lateral (
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
-         select run.source, run.model, run.reasoning, run.reasoning_left_out as left_out, ${unaskedSql("run")} as proactive,
+         -- The run's later columns (\`late\`: \`reasoning_left_out\` is 159's, and what \`unaskedSql\` reads, UNASKED_COLUMNS) are read by name
+         -- from the row, so this code still serves on a schema rolled back before them (none: null, read as not).
+         select run.source, run.model, run.reasoning, late.reasoning_left_out as left_out, ${unaskedSql("late")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
                 case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}
            from agent_runs run
            left join usage_records u on u.run_id = run.id
+          cross join lateral jsonb_to_record(to_jsonb(run)) as late (reasoning_left_out boolean, ${UNASKED_COLUMNS})
           where sender.owner_id = r.reader_id and m.kind = 'text' and ${postingRun("m", "run")} and m.client_txn = run.id::text
        ) posting on true
        left join lateral (
