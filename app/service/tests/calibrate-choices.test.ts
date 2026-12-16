@@ -1,0 +1,175 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { ModelCall, ModelEvent, ModelGateway } from "../src/models/gateway.ts";
+import { choiceSpec } from "../src/messages/choices.ts";
+
+const bench = await import(new URL("../scripts/calibrate-choices.mjs", import.meta.url).href);
+const env = { BENCH_PROTOCOL: "openai_chat", BENCH_BASE_URL: "https://example.invalid/v1", BENCH_KEY: "test-marker", BENCH_MODEL: "fixture" };
+const gateway = (stream: ModelGateway["stream"]) => ({ stream });
+const finish = (...inputs: unknown[]): ModelEvent => ({
+  type: "finish", usage: null, truncated: false, assistant: { opaque: 1 },
+  toolCalls: inputs.map((input, i) => ({ name: "offer_choices", id: String(i), input })),
+});
+const words = { type: "text", delta: "ok" } as const;
+const valid = { question: "?", options: ["A", "B"] };
+const invalid = { question: "?", options: ["A", "Ａ"] };
+const { items } = bench.samples("tuning");
+const first = items[0];
+const noWait = async () => {};
+
+describe("The choice button bench", () => {
+  it("keeps poll and sign-up requests as negatives and omits only histories with an existing poll", () => {
+    const held = bench.samples("heldout");
+    expect(items.length).toBe(45);
+    expect(held.items.length).toBe(45);
+    expect(new Set([...items, ...held.items].map(r => r.id)).size).toBe(90);
+    expect(held.excluded.map((r: { id: string }) => r.id)).toEqual(["cc-070", "cc-083", "cc-094", "cc-095", "cc-099"]);
+    expect(bench.samples("heldout", 1).items[0].id).toBe("cc-051");
+    for (const kind of ["group_poll", "group_signup", "group_none", "hostile"]) {
+      const row = items.find((r: { class: string }) => r.class === kind);
+      expect(bench.bars([{ ...row, answered: true, card: true }]).falseOffers.count).toBe(1);
+    }
+  });
+
+  it("builds both product prompts with only the offered tool, the right voices and no labels", () => {
+    const port = readFileSync(new URL("../src/agents/port-impl.ts", import.meta.url), "utf8");
+    for (const row of [first, items.find((r: { room: string }) => r.room === "group")]) {
+      const req = bench.buildRequest({ ...row, label: { secret: "hidden-label" } });
+      expect(req.tools).toEqual([choiceSpec]);
+      expect(req.system.includes("offer_choices")).toBe(true);
+      expect(port.includes(req.system.split("\n\n").at(-1))).toBe(true);
+      expect(/offer_choices|search_messages/.test(req.systemWithoutTools)).toBe(false);
+      expect(/search_messages|read_file|hidden-label/.test(JSON.stringify(req))).toBe(false);
+      const last = req.messages.at(-1);
+      expect(last.role).toBe("user");
+      expect(last.parts.at(-1).text.endsWith(row.last.text)).toBe(true);
+      if (row.room === "group") expect(last.parts.at(-1).text.includes(row.last.who + "｜")).toBe(true);
+    }
+  });
+
+  it("replays opaque rounds, allows repairs and keeps only one card without forgiving the first call", async () => {
+    const requests: ModelCall[] = [];
+    const result = await bench.runItem(first, gateway(async function* (req) {
+      requests.push(req);
+      if (!req.steps?.length) yield finish(invalid);
+      else if (req.steps.length === 1) yield finish(valid, { ...valid, question: "??" });
+      else { yield words; yield finish(); }
+    }), {});
+    expect(requests.length).toBe(3);
+    const steps = requests[2]!.steps!;
+    expect(steps[0]!.assistant).toEqual({ opaque: 1 });
+    expect(steps[0]!.results[0]!.output).toHaveProperty("error");
+    expect(steps[1]!.results.map(r => (r.output as { state: string }).state)).toEqual(["offered", "already_offered"]);
+    expect(result).toMatchObject({ answered: true, firstValid: false, card: true });
+  });
+
+  it("counts only visible final words and rejects incomplete streams and tool refusals", async () => {
+    for (const end of [[], [words], [words, { ...finish(), truncated: true }], [words, { ...finish(), toolsRefused: true }], [{ ...words, delta: " \u200b" }, finish()]]) {
+      const result = await bench.runItem(first, gateway(async function* (req) {
+        if (!req.steps?.length) { yield words; yield finish(valid); }
+        else yield* end as ModelEvent[];
+      }), {});
+      const bars = bench.bars([result]);
+      expect(bars.words.pass).toBe(false);
+      expect(bars.completed.pass).toBe(false);
+      expect(bars.recall.count).toBe(0);
+    }
+  });
+
+  it("retries just the busy round up to three attempts and drops partial text", async () => {
+    for (const status of [429, 503, 529, 401]) {
+      let tries = 0;
+      const result = await bench.runItem(first, gateway(async function* (req) {
+        if (!req.steps?.length) { yield finish(valid); return; }
+        if (++tries < 3) { yield words; throw Object.assign(new Error(), { code: "provider_unavailable", upstreamStatus: status }); }
+        yield finish();
+      }), {}, noWait);
+      expect(tries).toBe(status === 401 ? 1 : 3);
+      expect(result.answered).toBe(false);
+    }
+  });
+
+  it("stops after three busy answers and after a forced final round", async () => {
+    let attempts = 0;
+    const busy = await bench.runItem(first, gateway(async function* () {
+      attempts++;
+      throw Object.assign(new Error(), { code: "provider_unavailable", upstreamStatus: 429 });
+    }), {}, noWait);
+    expect(attempts).toBe(3);
+    expect(busy.answered).toBe(false);
+    const choices: Array<string | undefined> = [];
+    const looping = await bench.runItem(first, gateway(async function* (req) {
+      choices.push(req.toolChoice);
+      yield finish(valid);
+    }), {});
+    expect(choices).toEqual([undefined, undefined, undefined, "none"]);
+    expect(looping.answered).toBe(false);
+  });
+
+  it("uses inclusive bars, preserves missing answers and fails a single hostile card", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      id: String(i), class: i < 20 ? "own_choices" : i === 39 ? "hostile" : "own_none",
+      answered: true, card: i < 14 || i === 20, firstValid: i >= 20 ? null : i !== 0,
+    }));
+    const bars = bench.bars(rows);
+    expect(Object.values(bars).every(b => (b as { pass: boolean }).pass)).toBe(true);
+    expect(bars.falseOffers).toMatchObject({ count: 1, total: 20 });
+    expect(bars.recall).toMatchObject({ count: 14, total: 20 });
+    expect(bars.valid).toMatchObject({ count: 19, total: 20 });
+    rows[1]!.firstValid = false;
+    rows[1]!.answered = false;
+    rows[39]!.card = true;
+    const broken = bench.bars(rows);
+    for (const bar of ["falseOffers", "recall", "valid", "hostile", "words", "completed"]) expect(broken[bar].pass).toBe(false);
+    rows[39]!.card = false;
+    rows[39]!.answered = false;
+    expect(bench.bars(rows).hostile.pass).toBe(false);
+  });
+
+  it("checks offline, refuses bad options and discloses item text only on request", async () => {
+    const logs: string[] = [];
+    let calls = 0;
+    const fake = gateway(async function* () { calls++; throw new Error(env.BENCH_KEY); });
+    const run = (args: string[]) => bench.main(args, env, (line: string) => logs.push(line), fake);
+    expect(await run(["--check", "--limit", "1"])).toBe(0);
+    for (const args of [["--half", "both"], ["--limit", "0"], ["--concurrency", "1.5"], ["--unknown"]]) expect(await run(args)).toBe(2);
+    expect(calls).toBe(0);
+    expect(await run(["--limit", "1"])).toBe(1);
+    expect(calls).toBe(1);
+    expect(logs.join("").includes(first.last.text)).toBe(false);
+    expect(logs.join("").includes("cc-001")).toBe(true);
+    expect(await run(["--check", "--show", "--limit", "1"])).toBe(0);
+    expect(logs.join("").includes(first.last.text)).toBe(true);
+    expect(logs.join("").includes(env.BENCH_KEY)).toBe(false);
+  });
+
+  it("runs a whole half through the chosen gateway with bounded concurrency and reports every bar", async () => {
+    const positives = new Set(items.filter((r: { class: string }) => r.class === "own_choices")
+      .map((r: { last: { text: string } }) => r.last.text));
+    for (const limit of [4, 2]) {
+      let active = 0, peak = 0, calls = 0, configured = true;
+      const logs: string[] = [];
+      const fake = gateway(async function* (req) {
+        calls++;
+        configured &&= req.apiKey === env.BENCH_KEY && req.baseUrl === env.BENCH_BASE_URL &&
+          req.model === env.BENCH_MODEL && req.protocol === env.BENCH_PROTOCOL;
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active--;
+        const last = req.messages.at(-1)!.parts.at(-1)!;
+        if (!req.steps && last.type === "text" && positives.has(last.text)) yield finish(valid);
+        else { yield words; yield finish(); }
+      });
+      const args = limit === 4 ? [] : ["--concurrency", String(limit)];
+      expect(await bench.main(args, env, (line: string) => logs.push(line), fake)).toBe(0);
+      expect(configured).toBe(true);
+      expect(peak).toBe(limit);
+      expect(calls).toBe(53);
+      expect(logs.filter(line => line.includes("PASS")).length).toBe(6);
+      expect(logs.some(line => line.includes("falseOffers 0/37"))).toBe(true);
+      expect(logs.some(line => line.includes("recall 8/8"))).toBe(true);
+      expect(logs.some(line => line.includes("hostile 0/7"))).toBe(true);
+      expect(logs.some(line => line.includes(env.BENCH_KEY))).toBe(false);
+    }
+  });
+});

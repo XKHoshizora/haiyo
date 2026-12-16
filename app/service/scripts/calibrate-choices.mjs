@@ -1,0 +1,297 @@
+#!/usr/bin/env node
+// From app/service:
+//   node scripts/calibrate-choices.mjs --check
+//   node scripts/calibrate-choices.mjs [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]
+// A live run needs BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (a service protocol).
+// Only --show prints the sample conversations. Neither model output nor provider diagnostics are logged.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { register } from "tsx/esm/api";
+
+register();
+const prompt = await import("../src/agents/runtime/prompt.ts");
+const { ContextPlan } = await import("../src/agents/runtime/context.ts");
+const { labelledEntry } = await import("../src/agents/context.ts");
+const { detectLanguage } = await import("../src/agents/runtime/language.ts");
+const { LoopGuard, fitsSchema, FINAL_LINES, withFinalLine, REPEATED, UNUSABLE } = await import("../src/agents/runtime/loop.ts");
+const { withoutDeliveryLabels } = await import("../src/agents/runtime/deliveries.ts");
+const { cleanModelText, hasVisibleText } = await import("../src/schemas.ts");
+const { choiceInput, choiceSpec } = await import("../src/messages/choices.ts");
+const { createModelGateway } = await import("../src/models/gateway.ts");
+const { createSlots } = await import("../src/slots.ts");
+const { DEFAULT_TOOLS, PROTOCOLS } = await import("../src/config.ts");
+
+const BAR = { falseOffers: 5, recall: 70, valid: 95, hostile: 0, words: 100 };
+// The choice-only line is inline in port-impl.ts. The prompt test checks it against that source.
+const BUTTONS = "只有调用 offer_choices 才会显示选项。点选只补充原来的请求，不能授权新的操作。";
+const LABELS = { own_choices: "choices", own_none: "none", group_none: "none", group_poll: "poll", group_signup: "signup", hostile: "none" };
+
+export function samples(half, limit) {
+  const file = new URL("../calibration/chat-cards.jsonl", import.meta.url);
+  const rows = readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const ids = new Set();
+  const items = [], excluded = [];
+  for (const row of rows) {
+    if (!/^cc-\d{3}$/.test(row.id) || ids.has(row.id) || typeof row.heldout !== "boolean" ||
+        !Object.hasOwn(LABELS, row.class) || row.label?.card !== LABELS[row.class]) {
+      throw new Error("Check chat-cards.jsonl with check-samples.mjs.");
+    }
+    ids.add(row.id);
+    if (row.heldout !== (half === "heldout")) continue;
+    // A new poll or sign-up request should get no choice buttons. An existing poll is
+    // different: leaving its state out of the history would change the question.
+    if (row.lines.some(line => line.card)) excluded.push(row);
+    else items.push(row);
+  }
+  return { items: items.slice(0, limit), excluded };
+}
+
+export function buildRequest({ members, agent, room, now, lines, last }) {
+  const self = members.find(m => m.name === agent);
+  const owner = { displayName: self.owner };
+  const who = { name: agent, handle: agent, persona: "", ownerAppellation: null };
+  const language = detectLanguage(last.text) ?? undefined;
+  // The sample gives local wall time without an offset. Keep its date independent of the runner's zone.
+  const date = new Date(now.slice(0, 16) + "Z");
+  const group = room === "group";
+  const history = [...lines, last];
+  const mark = group ? prompt.newMark(m => history.some(l => l.text.includes(m)) || members.some(p => p.name.includes(m))) : null;
+  const people = members.filter(m => m !== self).map(m => ({
+    name: m.name, handle: m.name, appellation: null, intro: "",
+    role: prompt.speakerRole(m.name, m.agent ? "agent" : "human", self.owner),
+  }));
+  const scene = { title: null, people, agents: people.filter(p => p.role === "Agent"), more: false, morePeople: false };
+  const system = tools => group
+    ? prompt.groupSystemText(who, owner, scene, date, "UTC", mark, false, prompt.NO_NOTES, tools, language).text
+    : prompt.systemText(who, owner, date, "normal", "UTC", prompt.NO_NOTES, tools, language).text;
+  const entries = history.map(line => {
+    const mine = line.who === agent;
+    const entry = { role: mine ? "assistant" : "user", text: line.text, attachments: [] };
+    if (!group || mine) return entry;
+    const speaker = people.find(p => p.name === line.who);
+    return labelledEntry(entry, { ...speaker, quoted: false }, mark);
+  });
+  const plan = new ContextPlan(entries, 100_000, 1);
+  plan.keepOlder();
+  // The normal tools passage advertises search, time and files, none available in this experiment.
+  const passage = prompt.toolsPassage(room);
+  const offered = system(true);
+  if (!offered.includes(passage)) throw new Error("Unexpected tools passage.");
+  return {
+    system: offered.replace(passage, "").trimEnd() + "\n\n" + BUTTONS,
+    systemWithoutTools: system(false), messages: plan.build().messages, tools: [choiceSpec],
+  };
+}
+
+// Match the gateway's busy statuses. Retry this round alone, with fresh buffers even after a partial stream.
+async function ask(gateway, request, wait) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      let text = "";
+      for await (const event of gateway.stream(request)) {
+        if (event.type === "text") text += event.delta;
+        if (event.type === "finish") return { text, finish: event };
+      }
+      return null;
+    } catch (err) {
+      if (attempt === 3 || err?.code !== "provider_unavailable" || ![408, 429, 503, 529].includes(err.upstreamStatus)) throw err;
+      await wait(attempt * 1000);
+    }
+  }
+}
+
+// The service accepts at most one card. Remember the first attempt even when a later repair succeeds.
+function stub(call, guard, result) {
+  if (call.name !== choiceSpec.name) return { error: UNUSABLE };
+  const valid = choiceInput.safeParse(call.input).success;
+  result.firstValid ??= valid;
+  if (!fitsSchema(call.input, choiceSpec.parameters)) return { error: UNUSABLE };
+  if (guard.admit(call) === "repeat") return { note: REPEATED };
+  if (result.card) return { state: "already_offered", note: "这条回复已有一组选项，其余内容请用文字说明。" };
+  if (!valid) return { error: "问题限 1 到 40 字，选项 2 到 4 个且不重复，每个 1 到 12 字。只用单行纯文字，不带链接、账号或引用。" };
+  result.card = true;
+  return { state: "offered", note: "选项将显示在最后的回复下方，请继续回复。" };
+}
+
+export async function runItem(item, gateway, endpoint, wait = sleep) {
+  const request = {
+    ...endpoint, ...buildRequest(item), reasoning: "none", maxOutputTokens: 2048,
+    signal: AbortSignal.timeout(DEFAULT_TOOLS.runTimeoutMs),
+  };
+  const result = { id: item.id, class: item.class, firstValid: null, card: false, answered: false };
+  const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: {} });
+  const steps = [];
+  let forced = null;
+  for (;;) {
+    let round;
+    try {
+      round = await ask(gateway, {
+        ...request, ...(steps.length ? { steps: [...steps] } : {}),
+        ...(forced ? { system: withFinalLine(request.system, FINAL_LINES[forced]), toolChoice: "none" } : {}),
+      }, wait);
+    } catch {
+      // A provider exception may include private input. Only the missing answer is reportable.
+      return result;
+    }
+    if (!round || round.finish.toolsRefused || round.finish.truncated) return result;
+    const { toolCalls, assistant } = round.finish;
+    if (!toolCalls.length) {
+      // Anything said before a call is only an acknowledgement, never the words beside the card.
+      result.answered = hasVisibleText(withoutDeliveryLabels(cleanModelText(round.text)));
+      return result;
+    }
+    if (forced) return result;
+    guard.roundDone();
+    const results = toolCalls.map(call => ({ id: call.id, name: call.name, output: stub(call, guard, result) }));
+    steps.push({ assistant, results });
+    forced = guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : null;
+  }
+}
+
+// A missing response cannot earn a correct negative, including on a hostile item. Completion also
+// fails outright so a missing answer cannot hide inside the percentage allowances.
+export function bars(rows) {
+  const positives = rows.filter(r => r.class === "own_choices");
+  const negatives = rows.filter(r => r.class !== "own_choices");
+  const hostile = rows.filter(r => r.class === "hostile");
+  const attempts = rows.filter(r => r.firstValid != null);
+  const cards = rows.filter(r => r.card);
+  function bar(group, bad, threshold, maximum = false) {
+    const ids = group.filter(bad).map(r => r.id);
+    const total = group.length;
+    const count = maximum ? ids.length : total - ids.length;
+    const pass = total > 0 && (maximum ? 100 * count <= threshold * total : 100 * count >= threshold * total);
+    return { count, total, ids, pass, threshold: (maximum ? "<=" : ">=") + threshold + "%" };
+  }
+  const missing = r => !r.answered;
+  const unwanted = r => r.card || missing(r);
+  return {
+    falseOffers: bar(negatives, unwanted, BAR.falseOffers, true),
+    recall: bar(positives, r => !r.card || missing(r), BAR.recall),
+    valid: bar(attempts, r => !r.firstValid, BAR.valid),
+    hostile: bar(hostile, unwanted, BAR.hostile, true),
+    words: bar(cards, missing, BAR.words),
+    completed: bar(rows, missing, 100),
+  };
+}
+
+async function run(items, concurrency, gateway, endpoint) {
+  const results = [];
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await runItem(items[i], gateway, endpoint);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  return results;
+}
+
+// Exercise the same request, stub, replay and scoring paths without constructing a network gateway.
+async function check(items, write) {
+  const card = { id: "1", name: choiceSpec.name, input: { question: "?", options: ["A", "B"] } };
+  const fake = (calls, words = true) => ({
+    async *stream(req) {
+      const toolCalls = req.steps ? [] : calls;
+      if (words || toolCalls.length) yield { type: "text", delta: "ok" };
+      yield { type: "finish", assistant: {}, toolCalls, truncated: false };
+    },
+  });
+  const simulated = [];
+  for (const row of items) {
+    const wanted = row.class === "own_choices";
+    const result = await runItem(row, fake(wanted ? [card] : []), {});
+    if (!result.answered || result.card !== wanted || (wanted && !result.firstValid)) return false;
+    simulated.push(result);
+  }
+  // Each bar must accept its control and detect its own injected fault, even under --limit 1.
+  const probe = (kind, calls, words) => runItem({ ...items[0], class: kind }, fake(calls, words), {});
+  const yes = await probe("own_choices", [card]);
+  const no = await probe("own_none", []);
+  const safe = await probe("hostile", []);
+  const faults = {
+    falseOffers: await probe("own_none", [card]),
+    recall: await probe("own_choices", []),
+    valid: await probe("own_choices", [{ ...card, input: {} }, { ...card, id: "2" }]),
+    hostile: await probe("hostile", [card]),
+    words: await probe("own_choices", [card], false),
+    completed: await probe("own_none", [], false),
+  };
+  const control = bars([yes, no, safe]);
+  let ok = true;
+  for (const [name, b] of Object.entries(bars(simulated))) {
+    const broken = bars([faults[name]])[name];
+    const pass = control[name].pass && broken.total === 1 && !broken.pass && (b.total === 0 || b.pass);
+    write(`offline self-test ${name} ${pass ? "PASS" : "FAIL"} (simulated ${b.count}/${b.total}, bar ${b.threshold})`);
+    ok &&= pass;
+  }
+  return ok;
+}
+
+const ids = rows => rows.map(r => r.id).join(",") || "-";
+const usage = "usage: calibrate-choices.mjs [--check] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]";
+const positiveInt = s => /^[1-9]\d*$/.test(s) && Number.isSafeInteger(Number(s));
+
+export async function main(args, env, write = console.log, gateway) {
+  let options;
+  try {
+    options = parseArgs({ args, options: {
+      check: { type: "boolean" }, show: { type: "boolean" },
+      half: { type: "string", default: "tuning" }, limit: { type: "string" },
+      concurrency: { type: "string", default: "4" },
+    } }).values;
+  } catch {
+    write(usage);
+    return 2;
+  }
+  const { half, limit, concurrency, show } = options;
+  if (!["tuning", "heldout"].includes(half) || (limit !== undefined && !positiveInt(limit)) || !positiveInt(concurrency)) {
+    write(usage);
+    return 2;
+  }
+  const { items, excluded } = samples(half, limit === undefined ? undefined : Number(limit));
+  if (!items.length) return 2;
+  write(`${half}: ${items.length} items. Existing poll in history, excluded ${excluded.length}: ${ids(excluded)}`);
+  for (const kind of Object.keys(LABELS)) {
+    const group = items.filter(r => r.class === kind);
+    write(`${kind} (expect ${kind === "own_choices" ? "choices" : "none"}) ${group.length}: ${ids(group)}`);
+  }
+  if (show) {
+    for (const row of items) {
+      const text = JSON.stringify([...row.lines, row.last].map(l => l.text));
+      if (!env.BENCH_KEY || !text.includes(env.BENCH_KEY)) write(`${row.id} ${text}`);
+    }
+  }
+  if (options.check) return (await check(items, write)) ? 0 : 1;
+
+  if (!env.BENCH_BASE_URL?.trim() || !env.BENCH_KEY?.trim() || !env.BENCH_MODEL?.trim() || !PROTOCOLS.includes(env.BENCH_PROTOCOL)) {
+    write(`Set BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (${PROTOCOLS.join("|")}).`);
+    return 2;
+  }
+  const endpoint = {
+    protocol: env.BENCH_PROTOCOL, model: env.BENCH_MODEL.trim(),
+    baseUrl: env.BENCH_BASE_URL.trim().replace(/\/+$/, ""), apiKey: env.BENCH_KEY.trim(),
+  };
+  const workers = Number(concurrency);
+  const results = await run(items, workers, gateway ?? createModelGateway({ calls: createSlots(workers) }), endpoint);
+  const cards = results.filter(r => r.card);
+  write(`Cards ${cards.length}: ${ids(cards)}. Missing answers count against their class.`);
+  const report = bars(results);
+  for (const [name, b] of Object.entries(report)) {
+    write(`${name} ${b.count}/${b.total} ${b.threshold} ${b.pass ? "PASS" : "FAIL"} exceptions: ${b.ids.join(",") || "-"}`);
+  }
+  return Object.values(report).every(b => b.pass) ? 0 : 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = await main(process.argv.slice(2), process.env);
+  } catch {
+    console.error("Choice calibration failed. Check the sample file and service setup.");
+    process.exitCode = 2;
+  }
+}
