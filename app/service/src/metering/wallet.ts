@@ -106,7 +106,7 @@ export async function readParts(q: Queryable, ownerId: string, except: string | 
  * Locks the payer's account (lock order: after the run's row) and reads its pots: A, what is left of the allowance of the
  * site day `now` is in (that day's, `siteNumber` `freeDaily`; never below 0), and B, the balance (it may be below 0); with what the
  * day has used. `promisedUnder`: when what is paid was promised under another day's allowance — a reply admitted before the reset,
- * settled or its picture captured after it (`agent_runs.free_daily_micro`, migration 151) — the larger of the two is today's: lowering
+ * settled or its picture captured after it (`agent_runs.free_daily_micro`, migration 147) — the larger of the two is today's: lowering
  * the daily amount (每日额度) never leaves a promise uncovered, so it never turns into a debt.
  */
 export async function lockPots(

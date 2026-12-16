@@ -266,7 +266,7 @@ describe("每日额度: a price", () => {
     // The search of the reply admitted before is held at 13, the later one's at 7.
     expect((await searchOn(person, one, before)).priceMicro).toBe(13n * M);
     expect((await searchOn(person, three, after)).priceMicro).toBe(7n * M);
-    // A run admitted before migration 151 has none: the price in effect now.
+    // A run admitted before migration 147 has none: the price in effect now.
     await db.query("update agent_runs set search_price_micro = null, picture_price_micro = null where id = $1", [older]);
     expect((await searchOn(person, two, older)).priceMicro).toBe(7n * M);
 

@@ -65,7 +65,7 @@ interface SettleRow extends PoolColumns {
   /** The unit prices it was admitted at (prices.ts `ADMITTED_PRICE_SQL`); null for a provider's run and one admitted before them. */
   admitted_in: string | null;
   admitted_out: string | null;
-  /** The free allowance of the day it was admitted on (migration 151); null for a run admitted before it. */
+  /** The free allowance of the day it was admitted on (migration 147); null for a run admitted before it. */
   promised_under: string | null;
 }
 
@@ -225,7 +225,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   }
   const mine = partsOf(rowOf(run));
   if (mine.length === 0) return nothing;
-  // (Under the allowance it was admitted under, when that was larger: what it was promised stays covered, migration 151.)
+  // (Under the allowance it was admitted under, when that was larger: what it was promised stays covered, migration 147.)
   const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now, run.promised_under === null ? null : BigInt(run.promised_under));
   const others = await readParts(t, run.owner_id, run.id, ledgerForMoney(config));
   const modelPart = run.charge_to === null ? null : mine[0]!;

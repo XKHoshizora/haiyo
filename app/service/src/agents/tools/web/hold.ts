@@ -214,7 +214,7 @@ export async function holdSearch(
   const admitted = site ? row?.charge_to === "free" || row?.charge_to === "balance" : row?.source === "provider" && row.charge_to === null;
   if (!row || Number(row.money_rule) !== 1 || !admitted) throw new SearchRefused("unavailable");
   // The price the reply was admitted at (每日额度: a change in the back office reaches only replies that start after it); a run admitted
-  // before migration 151, the price in effect now.
+  // before migration 147, the price in effect now.
   const price = row.search_price !== null ? BigInt(row.search_price) : siteNumber(config, "searchPrice");
   const hold = BigInt(row.hold);
   const searched = BigInt(row.web);

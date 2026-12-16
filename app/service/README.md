@@ -693,7 +693,7 @@ the service asks `siteNumber` (the wallet's pots, admission and settlement, the 
 usage page, the person page, others' number and its friend share, memory's allowance, a search's and a picture's price, the
 models list's 每次约 n 点), which reads the entries published on the running configuration: no statement per reply. A daily
 amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
-(`agent_runs.search_price_micro`, `picture_price_micro`, migration 151), as it keeps its model's.
+(`agent_runs.search_price_micro`, `picture_price_micro`, migration 147), as it keeps its model's.
 - `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset), `timeZone` (`SITE_TIMEZONE`),
   `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none), `searchesPerReply` (how many
   searches one reply may make, whatever their price) and one row per number — `value` (today's,

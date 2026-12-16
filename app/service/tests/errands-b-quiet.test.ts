@@ -460,7 +460,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "x.lane <> ?) < $2",
     "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
   ],
-  // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; migration 151): the admission's update also writes the prices of a search and
+  // 每日额度 (docs/design/2026-12-16-free-allowance.md §4; migration 147): the admission's update also writes the prices of a search and
   // of a picture the reply keeps and the free allowance of its day; the extension's money read also returns its searches; settlement's
   // run read also returns that allowance — columns more in statements that were already made, no statement more, no lock more. (Before
   // the site models' entries below, which turn the texts these leave back to the route's.)

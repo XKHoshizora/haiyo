@@ -115,7 +115,7 @@ export function picturesOf(
 
 /**
  * What one picture is quoted at: the deployment's quote (`Pictures.quote`) at the price `admitted` — a reply's, the price it was admitted
- * at (`agent_runs.picture_price_micro`, migration 151) — or, without one, the price in effect now (`siteNumber` `picturePrice`: the back
+ * at (`agent_runs.picture_price_micro`, migration 147) — or, without one, the price in effect now (`siteNumber` `picturePrice`: the back
  * office's, else the deployment's). A price that is not the deployment's is named in the record as the back office's
  * (`image_generations.price_version`).
  */
@@ -124,7 +124,7 @@ export function pictureQuote(p: Pick<Pictures, "quote" | "config">, admitted: bi
   return points === p.quote.pointsMicro ? p.quote : { ...p.quote, pointsMicro: points, priceVersion: `back-office:${points}` };
 }
 
-/** The price of a picture run `runId` was admitted at (`agent_runs.picture_price_micro`); null: none (admitted before 151, or unpriced). */
+/** The price of a picture run `runId` was admitted at (`agent_runs.picture_price_micro`); null: none (admitted before 147, or unpriced). */
 export async function admittedPictureMicro(q: Pick<Db, "query"> | Tx, runId: string): Promise<bigint | null> {
   const { rows } = await q.query<{ price: string | null }>("select picture_price_micro::text as price from agent_runs where id = $1", [runId]);
   const price = rows[0]?.price ?? null;

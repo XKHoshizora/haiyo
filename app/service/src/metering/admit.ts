@@ -308,7 +308,7 @@ export async function admitRun(
   const admission = await admit(t, config, ownerId, resolved, inputTokensEstimate, at, run.purpose, lastCallMicro, runId, others);
   // The two unit prices the hold was taken at (a site model's; none for a provider's): what settlement prices this run's tokens with,
   // whatever the back office changes while it runs (prices.ts `admittedPrice`). So too the price of a web search and of a picture
-  // (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those in effect now (migration 151); and the
+  // (每日额度, src/site-numbers.ts): the reply's searches and its picture are charged at those in effect now (migration 147); and the
   // free allowance of this day, which what it is promised stays covered by when it settles on a later one (metering/wallet.ts `lockPots`).
   const picture = siteNumber(config, "picturePrice");
   await t.query(

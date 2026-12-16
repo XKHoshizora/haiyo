@@ -338,7 +338,7 @@ export async function capture(
   if (record === null || record.state !== "stored" || record.attachmentId === null) throw new PictureNotStored(id);
   if (!(await linkAttachment(t, record.attachmentId, messageId))) throw new Error(`picture ${id}: its attachment is already linked`);
   // (Its run's row, locked; with the free allowance the run was admitted under — what the picture was promised stays covered by it
-  // when it is captured on a later day with a smaller one, migration 151.)
+  // when it is captured on a later day with a smaller one, migration 147.)
   const promisedUnder =
     record.runId === null
       ? null

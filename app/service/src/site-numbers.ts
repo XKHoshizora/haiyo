@@ -18,7 +18,7 @@ import type { Queryable } from "./db.ts";
  * - a DAILY amount changes at the next reset of the accounting day (`SITE_TIMEZONE`'s midnight): nobody's today moves, and until then
  *   the change can be taken back (`siteNumber.clear` withdraws it). 恢复 of a daily amount waits for the next reset too;
  * - a PRICE changes at once for every reply that starts after it; a reply keeps the prices it was admitted at (`agent_runs`'s
- *   `search_price_micro` and `picture_price_micro`, migration 151; metering/admit.ts `admitRun`), as it keeps its model's.
+ *   `search_price_micro` and `picture_price_micro`, migration 147; metering/admit.ts `admitRun`), as it keeps its model's.
  *
  * Kept in ONE row of `site_settings` (migration 124), `name = 'site_numbers'`: a JSON object from a number's name to its entry —
  * `{value}` (in effect, the back office's), or `{value, from, earlier}` (from the site day `from` on `value`, before it `earlier`; a null
