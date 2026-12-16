@@ -1,14 +1,21 @@
 // An Agent makes a real Excel file or PDF (design 2026-12-16, docs/design/2026-12-16-office-files.md §3), in a real browser against the real
-// service, the model being the local stub (support/model-stub.mjs) on a provider of the owner's own — whose models may always make
-// tables. What the owner sees: 正在做表格… while the table is written and made, then the reply with the file card and, under it, the
+// service, the model being the local stub (support/model-stub.mjs) on a provider of the owner's own with file creation enabled.
+// What the owner sees: 正在做表格… while the table is written and made, then the reply with the file card and, under it, the
 // table's first rows, quiet and narrow enough for a phone (it scrolls sideways by itself, the page never does); the card downloads a
 // real workbook. Nothing else on the page changes.
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, openChat, sendText, streamingBubble } from "./support/app.mjs";
-import { canControlService } from "./support/control.mjs";
+import { canControlService, restartService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { agentApi, slowLineAfter } from "./support/tools.mjs";
+
+test.beforeAll(async () => {
+  if (canControlService) await restartService({ SITE_MODEL_OFFICE: "on" });
+});
+test.afterAll(async () => {
+  if (canControlService) await restartService({});
+});
 
 test.beforeEach(async () => {
   test.skip(!canControlService, "needs the local service and its model stub");

@@ -64,6 +64,11 @@ export function reducer(state, action) {
       return state.left?.includes(action.convId) ? state : { ...state, left: [...(state.left ?? []), action.convId] };
     case "toast":
       return { ...state, seq: state.seq + 1, toast: { id: state.seq + 1, text: action.text } };
+    // The report dialog (pages/ReportModal.jsx `ReportHost`): opened from a message's menu, a person's sheet or a group's page.
+    case "report/open":
+      return { ...state, reportTarget: action.target ?? null };
+    case "report/close":
+      return { ...state, reportTarget: null };
     case "toast/clear":
       return state.toast?.id === action.id ? { ...state, toast: null } : state;
     default:

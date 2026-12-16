@@ -12,6 +12,10 @@ WORKDIR /build/app/web
 COPY app/web/package.json app/web/package-lock.json ./
 RUN npm ci
 COPY app/web/ ./
+# The connector's sources: the web build bundles them into the one file the site hands out (dist/haiyo-connect.mjs).
+COPY app/connector/ /build/app/connector/
+# What the web client and the service both read (official vendor addresses): app/shared, beside app/web as in the repository.
+COPY app/shared/ /build/app/shared/
 RUN npm run build
 
 # --- 1b. the admin app: app/admin -> static files (served on ADMIN_ORIGIN's host only) ----
@@ -47,6 +51,8 @@ COPY app/service/migrations ./migrations
 # The fonts a PDF an Agent makes embeds (Noto Sans CJK SC and JP, SIL OFL 1.1, with their licence): read only by the worker that makes
 # a PDF (src/attachments/making/pdf.ts finds them two levels above dist/attachments/making).
 COPY app/service/assets ./assets
+# Read at run time by the service (src/site-vendors.ts: ../../shared from dist/), as by the web client at its build.
+COPY app/shared /app/shared
 COPY --from=web /build/app/web/dist /app/web
 COPY --from=admin /build/app/admin/dist /app/admin
 # The unprivileged user ships with the official Node image. Local blob storage (when S3_* is not set)

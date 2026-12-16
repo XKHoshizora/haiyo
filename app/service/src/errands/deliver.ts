@@ -14,7 +14,7 @@ import { discoverableSql } from "../social/reach.ts";
 import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
 import { lockErrand, oweFinal, personCloseSql, personSql, takeOwed } from "./store.ts";
-import { withoutLinksAndCalls } from "./text.ts";
+import { reportAsShown } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
 /**
@@ -82,8 +82,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
  * shipped) — an ending counted like `ENDING`'s only with `m2Wire` (S5 fix round 1 #2: as shipped a pending one is delivered exactly as
  * milestone 1 delivered any line it did not know).
  */
-const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent", "fuse_hours", "fuse_turns", "provisional"]);
-const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "fuse_turns", "provisional"]);
+const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent", "fuse_hours", "fuse_turns", "provisional", "unsettled"]);
+const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "fuse_turns", "provisional", "unsettled"]);
 
 /** Whether line code `code` is an ending line counted for A under milestone 2 (`ENDING` or `M2_ENDING`). */
 export const isEndingLine = (code: string): boolean => ENDING.has(code) || M2_ENDING.has(code);
@@ -122,6 +122,8 @@ export const CLOSING: ReadonlySet<string> = new Set<LineCode>([
   "too_long",
   "provisional",
   "provisional_b",
+  "unsettled",
+  "unsettled_b",
   "fuse_turns",
   "fuse_hours",
   "done_b",
@@ -180,7 +182,8 @@ const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.
 
 /**
  * The message of one delivery row, in transaction `t` (the conversation's row and its Agent's are held): a `report` as the Agent's
- * message, body `{text, errand: {id, conversationId}, report: true}` — the text with links and calls stripped (`withoutLinksAndCalls`), no
+ * message, body `{text, errand: {id, conversationId}, report: true}` — the text as its guard was shown it (`reportAsShown`: links and calls
+ * stripped), no
  * mentions stored; the rest as system notices, whose stored body is only `event`, `actorId`, `errandId`, `text` and, for the vault card
  * `revision`, for a line `code` and `n`.
  */
@@ -195,7 +198,7 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
     const r = rows[0];
     if (!r) throw new Error("errands: a report delivery without its report");
     const body: MessageBody = {
-      text: withoutLinksAndCalls(r.text),
+      text: reportAsShown(r.text),
       ...(r.conversation_id === null ? {} : { errand: { id: d.errand_id, conversationId: r.conversation_id } }),
       report: true,
     };

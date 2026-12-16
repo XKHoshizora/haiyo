@@ -8,7 +8,7 @@ import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
 import { titled } from "../src/brand.js";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
 import { signInLockedText } from "../src/auth/errors.js";
-import { LEGAL_VERSIONS } from "../src/legal/versions.js";
+import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";
 import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
 import { SettingsList, SettingsMain } from "../src/pages/Settings.jsx";
@@ -245,6 +245,8 @@ describe("sign-in", () => {
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
     // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
     ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
+    // An account whose 14 days after asking to delete it are over: the request is final, the account no longer exists.
+    ["account_deleted", 401, "这个账号已经删除，不能再登录了。"],
     ["network_error", 0, "连不上服务，请检查网络后重试。"],
   ])("%s is shown on the form", async (code, status, text) => {
     const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(status, code))) });
@@ -538,9 +540,10 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
     expect(place()).toBe("/chat/00000000-0000-4000-8000-0000000000c1");
   });
 
-  it("names the third-party AI beside the agreement there too", async () => {
+  it("names the third-party AI beside the agreement there too, and says in one line what the new versions changed", async () => {
     await gate();
     expect(screen.getByText(AI_LINE)).toBeTruthy();
+    expect(document.body.textContent).toContain(`服务条款和隐私政策有了新版本：${LEGAL_CHANGES}`);
   });
 
   it("sends nothing until both are ticked; then records them and opens the app", async () => {

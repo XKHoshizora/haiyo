@@ -101,6 +101,11 @@ describe("what a Down removes is declared", () => {
     expect(DOWN_REMOVES[ZONE]).toMatch(/time_zone/);
   });
 
+  it("the made file migration describes the structure and preview lost before undoing 159", () => {
+    expect(migrationBefore("160_made_files")).toBe("159_run_reasoning_left_out");
+    expect(DOWN_REMOVES["160_made_files"]).toMatch(/attachments\.made and attachments\.preview.*must be undone before 159\./);
+  });
+
   it("a note's 'must be undone before NNN' names the migration right under it in the folder (083's names 082, not the 081 its branch was written over)", () => {
     const said = Object.entries(DOWN_REMOVES).flatMap(([name, text]) => {
       const m = /must be undone before (\d{3})/.exec(text);

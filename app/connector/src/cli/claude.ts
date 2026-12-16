@@ -1,6 +1,8 @@
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Binary } from "../products/product.ts";
+import { npmProgram } from "./npm.ts";
+import { PROXY_NAMES } from "../proxy.ts";
 
 /**
  * THE LAUNCH BLOCK of Claude Code (wiring 2026-12-08 §3; E1 "Recommended launch", q5b), THE SAME ON EVERY RUN — there is no resume — and
@@ -75,7 +77,12 @@ export function launchArgs(o: { model: string; mcpConfig: string; systemPromptFi
 /**
  * The OS basics a launch keeps (E1's clean environment, the one its runs used: what a process needs to start, find its login and write its
  * temp files on Windows; the same on macOS / Linux). Everything else is dropped: `ANTHROPIC_*` (a key or a base URL beats the login and
- * moves the traffic), `CLAUDE*` (the caller's own session), `CLAUDE_CODE_OAUTH_TOKEN`, `GIT_*`, `NODE_OPTIONS`, proxies, anything of Haiyo.
+ * moves the traffic), `CLAUDE*` (the caller's own session), `CLAUDE_CODE_OAUTH_TOKEN`, `GIT_*`, `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`,
+ * anything of Haiyo.
+ * A PROXY IS KEPT (2026-12-16; dropped before): somebody whose network reaches the vendor only through one has it in this very window, where
+ * the product works for them — without it every reply failed with nothing to say why. It carries the same encrypted traffic to the same
+ * vendor: no certificate of the proxy's own is taken with it (`NODE_EXTRA_CA_CERTS` stays out), so it can read none of it, and neither the
+ * run's words nor the site can name one.
  */
 const KEEP = [
   // Windows (E1)
@@ -108,6 +115,8 @@ const KEEP = [
   "LANG",
   "LC_ALL",
   "LC_CTYPE",
+  // The owner's own way out to the network, as programs read it: either case outside Windows (where a name has none)
+  ...PROXY_NAMES.flatMap((k) => [k, k.toLowerCase()]),
 ];
 export const FIXED_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1" } as const;
 
@@ -148,8 +157,8 @@ export function readLoggedIn(stdout: string): boolean | null {
 export type { Binary };
 
 /**
- * Finds Claude Code on PATH: `claude.exe` on Windows (the native install; an npm `.cmd` shim would need a shell, which a launch never
- * uses), `claude` elsewhere. Null: not installed (the connector says so).
+ * Finds Claude Code on PATH: on Windows, folder by folder, `claude.exe` (the native install), else the program an npm `claude.cmd` names
+ * (npm.ts: the shim itself would need a shell, which a launch never uses); `claude` elsewhere. Null: not installed (the connector says so).
  */
 export function findClaude(env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): Binary | null {
   const path = Object.entries(env).find(([k]) => (platform === "win32" ? k.toUpperCase() === "PATH" : k === "PATH"))?.[1] ?? "";
@@ -162,6 +171,8 @@ export function findClaude(env: Readonly<Record<string, string | undefined>> = p
     } catch {
       // unreadable PATH entry: next
     }
+    const npm = platform === "win32" ? npmProgram(dir, "claude") : null;
+    if (npm !== null) return npm;
   }
   return null;
 }

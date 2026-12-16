@@ -44,6 +44,7 @@ import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
+import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
   ALBUM_NOTE,
@@ -107,6 +108,12 @@ export class SummaryReadFailed extends Error {}
 export interface ContextRun {
   /** Only the locked run knows that this is an ordinary call from the owner in their own chat. */
   ownerTurn?: true;
+  /**
+   * An in-site reply (port-impl.ts `begin`; never an errand's turn, nor what an external Agent is given): a recording may reach its model
+   * (`LoadedContext.audioSeqs`) and an earlier one is labelled by what went with this Agent's posted answers. In the owner's own
+   * conversation only the owner's own turn (`ownerTurn`) sends one; where other people are, any of the reply's current turn, as a picture.
+   */
+  hears?: true;
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
   skipSummary?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
@@ -116,6 +123,8 @@ export interface ContextRun {
   ownerId: string;
   conversationId: string;
   coversSeq: number;
+  /** The zone the run's facts are dated in (a timer's answer's moment, agents/timers): its hearer's. Absent: the replay's, else UTC. */
+  timeZone?: string;
   /**
    * The run's conversation is a group, not the Agent's own conversation with its owner (null): the most of the group's
    * history its model is shown — `maxTokens` tokens, counted as the plan counts them (text in weight, attachments at their
@@ -208,7 +217,8 @@ export interface LoadedContext {
   /** The last incoming message on this page, before adding a quote, speaker label or attachment.
    * A judgement of the reply needs the words alone, never a rendering or a second read of the chat. */
   personSaid?: string;
-  audioSeqs?: readonly number[];
+  /** The messages whose recordings may go with this reply, by seq, or `turn`: every message of its current turn. Absent: none. */
+  audioSeqs?: readonly number[] | "turn";
   /** The unadorned system and what the model can actually see. Kept apart for the no-tools call and for a smaller retry. */
   history?: HistoryPlan;
   /** The run's system text, with its notes passage known apart (what the budget and the estimate measure). */
@@ -290,6 +300,8 @@ export interface LeftOut {
 
 export interface BuiltContext {
   floorKept: boolean;
+  /** The recordings whose bytes the call carries, by attachment id (`ContextPlan.clips`). Absent: none. */
+  clips?: readonly string[];
   /** Never empty when `loadContext` found an owner's message (`hasOwnerTurn`). */
   messages: ModelCall["messages"];
   /**
@@ -415,7 +427,8 @@ export async function readPrefix(
  * wherever what it covers moves forward — so a question folded in while the reply waited is not answered from before its
  * sender's joining, and an older member's does not move the line). Where an asker cannot be told — the run's askers are not
  * known (a run recorded before they were, a chain whose first person cannot be told), or one is not in the group now
- * (left since, or never in it) — the latest joining among the group's people now counts as well (the safe side). 0 when
+ * (left since, or never in it) — the latest joining among the group's people now counts as well (the safe side); and an asker's own
+ * latest joining always counts, present or not, so a departure never moves the line back to an earlier member's. 0 when
  * nothing bounds it (no such run; no person in the group now). The Agent's own joining needs no line here: the
  * visibility rule with the Agent as reader (`VISIBLE_JOIN`) bounds everything it is shown already, so a reply is shown
  * nothing before the later of the two. Everything that shows a reply's model what was said in its group — this context
@@ -426,18 +439,45 @@ export async function readPrefix(
 export async function askerLine(q: Queryable, runId: string): Promise<number> {
   const { rows } = await q.query<{ line: string }>(
     `select greatest(
-              coalesce(max(j.joined), 0),
+              coalesce(max(j.last), 0),
               case when bool_or(j.joined is null) is not false
                    then (select coalesce(max(ms.joined_seq), 0) from memberships ms join principals p on p.id = ms.principal_id
                           where ms.conversation_id = r.conversation_id and ms.left_seq is null and p.kind = 'human')
                    else 0 end)::text as line
        from agent_runs r
        left join lateral (select (select ms.joined_seq from memberships ms
-                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id and ms.left_seq is null) as joined
+                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id and ms.left_seq is null) as joined,
+                                 (select max(ms.joined_seq) from memberships ms
+                                   where ms.conversation_id = r.conversation_id and ms.principal_id = a.id) as last
                             from unnest(r.asker_ids) as a (id)) j on true
       where r.id = $1
       group by r.id, r.conversation_id`,
     [runId],
+  );
+  return Number(rows[0]?.line ?? 0);
+}
+
+/**
+ * The asker's line of a turn in an Agent group that people's lines caused (`agent_runs.group_cause`: such a turn records its causes, never
+ * its askers — friends/groups.ts `askedOf`, the lines of `seqs`), by `askerLine`'s rule with their writers as the askers — the owner's
+ * ruling 4 of 2026-12-13 (docs/design/2026-12-12-one-kind-of-group.md): for a person's request an Agent reads what THAT person can see in
+ * the group; for several, the strictest. Each writer's latest joining (`joined_seq`, a watching owner's seat kept as it changes), present or
+ * not; with one of them not in the group now, the latest joining among its people now as well (the safe side). 0 when nothing bounds it.
+ * Written apart from `askerLine`, which reads a run's recorded askers; the two read the same memberships the same way.
+ */
+export async function causeLine(q: Queryable, conversationId: string, seqs: number | readonly number[]): Promise<number> {
+  const asked = typeof seqs === "number" ? [seqs] : [...seqs];
+  if (asked.length === 0) return 0;
+  const { rows } = await q.query<{ line: string }>(
+    `with w as (select distinct m.sender_id as id from messages m where m.conversation_id = $1 and m.seq = any($2::bigint[]))
+     select greatest(
+              coalesce((select max(ms.joined_seq) from w join memberships ms on ms.conversation_id = $1 and ms.principal_id = w.id), 0),
+              case when exists (select 1 from w where not exists (
+                                  select 1 from memberships ms where ms.conversation_id = $1 and ms.principal_id = w.id and ms.left_seq is null))
+                   then (select coalesce(max(hs.joined_seq), 0) from memberships hs join principals hp on hp.id = hs.principal_id
+                          where hs.conversation_id = $1 and hs.left_seq is null and hp.kind = 'human')
+                   else 0 end)::text as line`,
+    [conversationId, asked],
   );
   return Number(rows[0]?.line ?? 0);
 }
@@ -569,6 +609,8 @@ interface MessageRow {
   placed: boolean;
   /** Posted by a new Agent's greeting (`agent_runs.greets`): it answers the creation (covers 0), not a message. */
   greeting: boolean;
+  /** Posted by a timer's reply (`agent_runs.timed`, agents/timers): the fact it was made from; null for any other. */
+  timed: unknown;
   /** The persona proposal the Agent's reply made, if any (`persona_proposals` by `message_id`). */
   proposal_persona: string | null;
   proposal_intro: string | null;
@@ -594,10 +636,14 @@ interface MessageRow {
   unread: Array<{ seq: number; attachments: AttachmentRef[] }> | null;
 }
 
-/** Where the Agent last spoke in answered order, and what its posted answers were given of the owner's files. */
+/**
+ * Where the Agent last spoke in answered order, and what its posted answers were given of the files: by their records (the calls they
+ * answered), and `heard`, the recordings it was given with a posted answer (`agent_heard`), read for the current turn's only.
+ */
 interface EarlierFiles {
   through: number;
   coverage: Map<string, "sent" | "omitted">;
+  heard: Set<string>;
 }
 
 /** A label's number, when there is one (none past the largest a token holds: refs.ts `MAX_NUMBER`). */
@@ -817,7 +863,7 @@ async function loadPage(
             case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
               (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
               then ${ownFilesSql("m")} end as own_files,
-            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
+            m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting, r.timed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
@@ -913,7 +959,8 @@ async function loadPage(
     const record = attachmentCoverageSchema.safeParse(r.attachment_coverage);
     if (!record.success) continue;
     for (const entry of record.data) {
-      if (entry.senderId !== run.ownerId || !r.calls.includes(String(entry.seq))) continue;
+      // In a group anyone's call can carry one; in the owner's chat only the owner's.
+      if ((!group && entry.senderId !== run.ownerId) || !r.calls.includes(String(entry.seq))) continue;
       for (const item of entry.items) {
         if (item.state !== "truncated") earlierFiles.coverage.set(fileKey(entry.seq, item.id), item.state === "shown" ? "sent" : "omitted");
       }
@@ -981,7 +1028,11 @@ async function loadPage(
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
         attachments: files.map((a) => {
           const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined);
-          if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = earlierFiles.coverage.get(fileKey(seq, a.id)) ?? "unknown";
+          // A posted answer's record is a fact whatever this run answers: a follow-up answers the same calls after that answer.
+          // Without one, only a recording the Agent has answered past and is not answering now is said to be absent.
+          const went = !file.audio || !earlierFiles ? undefined : earlierFiles.heard.has(a.id) ? "sent" : earlierFiles.coverage.get(fileKey(seq, a.id));
+          if (went !== undefined) file.audioHistory = went;
+          else if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = "unknown";
           return file;
         }),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
@@ -1026,6 +1077,16 @@ async function loadPage(
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user") loadedOne.personSaid = r.text ?? "";
+    // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
+    // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
+    // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both). The owner's
+    // sentence in it is history at its own place: a reply whose reader came after it (its line, `group.after`) is not shown it.
+    const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
+    if (timed !== null) {
+      const shownSaid = saidShown(timed, run.group?.after ?? 0, run.group === null);
+      const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC", shownSaid), attachments: [], created: true };
+      return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
+    }
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
@@ -1278,8 +1339,13 @@ export async function loadContext(
   // Pages come newest first. A posted answer can be on the page before its recording, so
   // keep its facts across the read. The first fit and the numbered pass must weigh the same
   // words, including for a whole exchange restored from above the summary.
-  const audioSeqs = run.ownerTurn && run.group === null && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : undefined;
-  const earlierFiles: EarlierFiles | undefined = audioSeqs ? { through: 0, coverage: new Map() } : undefined;
+  // In the owner's chat only the owner's own turn, and of it only what was addressed to the Agent. Where other people are, a
+  // recording goes as a picture does: whatever the reply's current turn holds that this Agent may see. Either way it goes once,
+  // with the first reply that has it in its turn; on later turns it is its name and what went with the answer then.
+  const audioSeqs: LoadedContext["audioSeqs"] = !run.hears ? undefined
+    : run.group !== null ? "turn"
+    : run.ownerTurn && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : [];
+  const earlierFiles: EarlierFiles | undefined = run.hears ? { through: 0, coverage: new Map(), heard: new Set() } : undefined;
   // Read by seq, but shown in answered order: everything that belongs at or after the oldest seq read is known, and
   // only that is used while more is left unread (a reply may belong before messages not read yet).
   let oldest = Number.POSITIVE_INFINITY;
@@ -1306,7 +1372,7 @@ export async function loadContext(
   const kept = more ? loaded.filter((l) => l.answers >= oldest) : [...loaded];
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
-  if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread)).loaded);
+  if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread, false, earlierFiles)).loaded);
   const ordinary = new Set(kept);
   const reserve = run.search !== undefined && run.answersNoCall !== true && run.group?.place !== "social";
   // A quote points to a message, a mention only to a person. A page boundary and a summary boundary are neither of
@@ -1338,13 +1404,13 @@ export async function loadContext(
       for (const r of rows) for (const seq of [r.seq, ...r.calls]) if (Number(seq) > lower) needed.add(Number(seq));
     }
     const extra = [...needed].filter((seq) => !kept.some((l) => l.seq === seq));
-    if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra)).loaded);
+    if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra, false, earlierFiles)).loaded);
     const questions = new Set<number>();
     for (const l of kept) {
       if (!l.reply || !calls.some((c) => c.quote === l.seq)) continue;
       for (const seq of l.calls) if (seq > lower && !kept.some((e) => e.seq === seq)) questions.add(seq);
     }
-    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions])).loaded);
+    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions], false, earlierFiles)).loaded);
   }
   albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
@@ -1378,6 +1444,24 @@ export async function loadContext(
   // The attachments of every message the plan could keep (those it keeps with no attachment contents at all).
   let could = new ContextPlan(entries, budget, ratio, floor);
   could.keepOlder();
+  // A recording goes to an Agent's model once. Whatever brings it back into a turn (a quote from far above, 重新生成, a retry), the
+  // Agent was given it with a posted answer: then it is its label. Asked only when the turn holds a recording not placed yet.
+  if (earlierFiles) {
+    // Every recording the turn could send, whatever its record says: a mention 重新生成 asks again brings back the recording sent
+    // beside it, which no record of a call names.
+    const fresh = could.attachments(false).flatMap(([, a]) => (a.audio && a.audioHistory !== "sent" && isUuid(a.id) ? [a.id] : []));
+    const given = fresh.length === 0 ? [] : (await q.query<{ id: string }>(
+      "select attachment_id::text as id from agent_heard where agent_id = $1 and attachment_id = any($2::uuid[])",
+      [run.agentId, fresh],
+    )).rows;
+    if (given.length > 0) {
+      for (const r of given) earlierFiles.heard.add(r.id);
+      for (const l of ordered) if (filesOf(l.entry).some((a) => earlierFiles.heard.has(a.id))) l.entry = l.build(null, l);
+      entries = ordered.map((l) => shown(l, mark));
+      could = new ContextPlan(entries, budget, ratio, floor);
+      could.keepOlder();
+    }
+  }
   if (run.refs) {
     // A reply offered tools: what it is shown that anyone wrote — the system text, and of every message read its text, its
     // quote, its proposal, its file's name and who said it — is read for numbers they typed (refs.ts `RunRefs.plant`), so
@@ -1748,13 +1832,16 @@ export async function buildContext(
       if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
       else omit("read_failed");
     } else if (found.mime.startsWith("audio/")) {
+      // Given with a posted answer already: its label says so, and the record counts it as heard (`ContextPlan.coverage`).
+      if (attachment.audioHistory === "sent") return;
       // We may be building the ordinary, names-only turn after no recording fitted on the
       // listening interface. Its limits still decide. Never try the bytes on a second one.
       if (audioOmissions) return omit(audioOmissions.get(attachment.id) ?? "no_audio");
       // The newest stretch of user messages can include an unaddressed message. Conversely a file
       // can be visible on a later reading without belonging to this turn. Require both the plan's
-      // current turn and the owner's assignment, before even opening the blob.
-      if (older || seq === null || !loaded.audioSeqs?.includes(seq) || !resolved.audioIn || !resolved.call?.protocol) return omit("no_audio");
+      // current turn and, in the owner's chat, the owner's assignment, before even opening the blob.
+      const heard = loaded.audioSeqs === "turn" || (seq !== null && loaded.audioSeqs?.includes(seq) === true);
+      if (older || seq === null || !heard || !resolved.audioIn || !resolved.call?.protocol) return omit("no_audio");
       const rule = AUDIO[resolved.call.protocol];
       if (!rule) return omit("no_audio");
       const mime = found.mime === "audio/x-m4a" ? "audio/mp4" : found.mime === "audio/ogg; codecs=opus" ? "audio/ogg" : found.mime;
@@ -1842,5 +1929,6 @@ export async function buildContext(
   const albums = plan.showsAlbum();
   const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
   const shownChars = plan.shownChars();
-  return { floorKept: plan.floorKept(), messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system, stamps };
+  const clips = plan.clips();
+  return { floorKept: plan.floorKept(), messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), ...(clips.length > 0 ? { clips } : {}), albums, system, stamps };
 }

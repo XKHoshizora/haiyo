@@ -20,6 +20,7 @@ import {
   apiError,
   at,
   deferred,
+  emptySocial,
   direct,
   group,
   notice,
@@ -103,6 +104,43 @@ function watchToasts() {
 }
 
 describe("starting a group", () => {
+  it("opened before the first sync has answered, it says it is reading, never 请先添加好友或创建 Agent: the friends come in when it answers", async () => {
+    // (Opened at once on a slow start, it told a person with friends and Agents to add some first.)
+    const first = deferred();
+    await openApp({ sync: () => first.promise, social: social() });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).toContain("正在读取…");
+    expect(dialog().textContent).not.toContain("请先添加好友或创建 Agent。");
+    first.resolve(baseSync());
+    await flush();
+    expect(dialog().textContent).not.toContain("正在读取…");
+    expect(within(dialog()).getByText("小安", { selector: "label span" })).toBeTruthy();
+  });
+
+  it("for somebody whose only friends are Agent friends, it reads until those have answered too, never 请先添加好友 in between", async () => {
+    const answer = deferred();
+    const friend = { id: "f1", agentId: AG1, friend: { id: AG2, handle: "azhe.tuan", displayName: "团子", ownerId: DORA, ownerName: "朵拉" }, conversationId: null };
+    await openApp({
+      sync: () => ({ ...syncOf([]), social: { enabled: true, groups: true } }),
+      social: emptySocial(),
+      api: { listAgentFriends: vi.fn(() => answer.promise) },
+    });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).toContain("正在读取…");
+    expect(dialog().textContent).not.toContain("请先添加好友或创建 Agent。");
+    answer.resolve({ friends: [friend], sent: [], received: [] });
+    await flush();
+    expect(dialog().textContent).not.toContain("正在读取…");
+    expect(within(dialog()).getByText("团子", { selector: "label span" })).toBeTruthy();
+  });
+
+  it("with nobody to pick once it has answered, it says to add a friend or make an Agent first", async () => {
+    await openApp({ sync: baseSync });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).toContain("请先添加好友或创建 Agent。");
+    expect(dialog().textContent).not.toContain("正在读取…");
+  });
+
   it("offers my friends (never someone with a block in either direction), filtered by the search box", async () => {
     await openApp({ sync: baseSync, social: social() });
     await openMenuItem("发起群聊");
@@ -283,6 +321,21 @@ describe("the group page", () => {
     await click(screen.getByRole("tab", { name: "群设置" }));
     expect(mainText()).not.toMatch(/Agent|主人|拉黑冲突|发布状态|冻结/);
     expect(mainText()).toContain("群创建者");
+  });
+
+  it("lists me first, then the creator, then the people by the name shown (pinyin), each Agent right after its owner", async () => {
+    // (It listed them in the service's order: the creator 7th of 13 in the walk of 2026-12-16.)
+    const members = [MEMBER(DORA), MEMBER(AG1), MEMBER(BO), MEMBER(ANN, true), MEMBER(ME_ID)];
+    const sync = () => syncOf([group(G1, { creatorId: ANN, members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], [...PRINCIPALS, { ...agentPrincipal(AG1), ownerId: ME_ID }]);
+    await openApp({ sync, social: social() });
+    await openProfile();
+    expect([...document.querySelectorAll(".main-col .member-rows > li strong")].map((x) => x.textContent)).toEqual(["你", "小助手", "小安", "阿波", "朵拉"]);
+    // The group's details panel lists its members in the same order.
+    fireEvent.click(screen.getByRole("button", { name: "返回群聊" }));
+    await flush();
+    fireEvent.click(button("会话资料"));
+    await flush();
+    expect([...document.querySelectorAll(".side-list > li strong")].map((x) => x.textContent)).toEqual(["你", "小助手", "小安", "阿波", "朵拉"]);
   });
 
   it("a block never freezes a human group: the page shows nothing about it", async () => {
@@ -496,6 +549,28 @@ describe("Agents in a group (batch 2C)", () => {
     expect(within(memberRow("你")).queryByRole("button", { name: "移除" })).toBeNull();
   });
 
+  it.each([
+    ["连同 Agent 一起移出", false],
+    ["只移出小安，Agent 留下", true],
+  ])("taking out a person whose Agent is here asks one thing: %s", async (answer, keeps) => {
+    const removePerson = vi.fn(async () => ({ ok: true }));
+    const removeMember = vi.fn();
+    await openApp({ sync: withAgents(CREATED), social: social(), api: { removePerson, removeMember }, handlers });
+    await openProfile();
+    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    expect(dialog().textContent).toContain("小安的 Agent（安的助手）也在群里，要一起移出吗？");
+    // Taking them all is the first answer, and nothing is sent before one of the two is picked.
+    expect([...dialog().querySelectorAll(".stack-actions button")].map((b) => b.textContent)).toEqual(["连同 Agent 一起移出", "只移出小安，Agent 留下"]);
+    expect(within(dialog()).queryByRole("button", { name: "确认移除" })).toBeNull();
+    expect(removePerson).not.toHaveBeenCalled();
+    await click(dialogButton(answer));
+    expect(removePerson).toHaveBeenCalledTimes(1);
+    expect(removePerson).toHaveBeenCalledWith(G1, ANN, keeps);
+    expect(removeMember).not.toHaveBeenCalled();
+    expect(toastText()).toBe("已将小安移出群聊");
+    expect(dialog()).toBeNull();
+  });
+
   it("an owner who is not the creator may remove their own Agent and nobody else (asked first); someone else's Agent has no 移除", async () => {
     const members = [MEMBER(ANN, true), MEMBER(ME_ID), MEMBER(BO), MEMBER(AG3), MEMBER(OAG)];
     const removeMember = vi.fn(async () => {
@@ -578,7 +653,7 @@ describe("Agents in a group (batch 2C)", () => {
     await click(dialogButton("确认移除"));
     expect(toastText()).toBe("只有群的创建者和 Agent 的主人可以把 Agent 移出群聊。");
     await click(dialogButton("取消"));
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    await click(within(memberRow("阿波")).getByRole("button", { name: "移除" }));
     expect(dialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
     await click(dialogButton("确认移除"));
     expect(toastText()).toBe("只有群的创建者可以移除成员。");

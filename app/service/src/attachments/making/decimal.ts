@@ -55,22 +55,6 @@ export function shortestDecimal(n: number): Rat {
   return exponent >= 0 ? rat(p * ten(exponent), 1n) : rat(p, ten(-exponent));
 }
 
-/**
- * The largest a JSON number may be (in size) to be taken as written: below it, every number written with up to 15 significant digits
- * and up to 6 decimals comes back exactly as written, and one whose digits went beyond what a double holds would have needed more than
- * 16 significant digits to lose them unseen. A larger number is written as a string of digits, which is read exactly.
- */
-export const JSON_NUMBER_MAX = 1e9;
-
-/**
- * A JSON number exactly as the model wrote it, or null: JavaScript writes a number in its shortest exact form, so one of at most 15
- * significant digits comes back as written — within `JSON_NUMBER_MAX`, where a lost digit cannot hide.
- */
-export function numberDecimal(n: number): Rat | null {
-  if (!Number.isFinite(n) || Math.abs(n) >= JSON_NUMBER_MAX) return null;
-  return shortestDecimal(n);
-}
-
 export const add = (a: Rat, b: Rat): Rat => rat(a.p * b.q + b.p * a.q, a.q * b.q);
 export const sub = (a: Rat, b: Rat): Rat => rat(a.p * b.q - b.p * a.q, a.q * b.q);
 export const mul = (a: Rat, b: Rat): Rat => rat(a.p * b.p, a.q * b.q);

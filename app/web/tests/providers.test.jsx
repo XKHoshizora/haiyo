@@ -873,6 +873,21 @@ describe("the models of a provider", () => {
     expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [{ ...model, contextTokens: 16000 }] });
   });
 
+  it("clearing a saved window previews the size saving will take (the model's own), not the general default", async () => {
+    const model = { name: "plain", vision: false, pdf: false, reasoning: false };
+    const app = await openProviders({ providers: [providerOf(P1, { models: [{ ...model, contextTokens: 16000, effectiveContextTokens: 16000, automaticContextTokens: 200000 }] })] });
+    await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
+    const row = within(modelRow("plain"));
+    await click(row.getByRole("button", { name: /高级/ }));
+    const field = row.getByLabelText("上下文容量");
+    expect(field.value).toBe("16000");
+    fireEvent.change(field, { target: { value: "" } });
+    expect(modelRow("plain").textContent).toContain("上下文 200,000（自动）");
+    expect(modelRow("plain").textContent).toContain("当前为 200,000");
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [model] });
+  });
+
   it("a model's 高级 button says whether its panel is open: 高级 closed, 收起 open, with aria-expanded and its panel", async () => {
     await openProviders();
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
@@ -1262,6 +1277,33 @@ describe("the models of a provider", () => {
       expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高");
       await click(inMain().getByRole("button", { name: "保存" }));
       expect(sent(app)).toEqual({ name: "house-think", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["none", "low", "medium", "high"] });
+    });
+
+    it("a choice of an interface that is no longer ticked does not decide the levels shown: they are those of the interface it goes through", async () => {
+      await openForm(unknown({ interface: "openai_responses", interfaceBy: "owner", via: "openai_chat", basis: "family" }));
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高。");
+      expect(modelRow("house-think").textContent).toContain("思考档位：不思考、低、中、高、很高（自动）");
+    });
+
+    it("taking back a choice of interface shows the levels of the interface 自动 would use, as the service says", async () => {
+      // Pinned to Chat by its owner; without the pin the service would call it through Responses, which it declares.
+      const provider = unknown({ interface: "openai_chat", interfaceBy: "owner", via: "openai_chat", basis: "owner", automaticVia: "openai_responses" });
+      await openForm({ ...provider, endpoints: [{ protocol: "openai_chat", baseUrl: "https://api.example.com/v1", override: false }, { protocol: "openai_responses", baseUrl: "https://api.example.com/v1", override: false }] });
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高。");
+      const choice = within(modelRow("house-think")).getByLabelText("接口");
+      fireEvent.change(choice, { target: { value: "" } });
+      await flush();
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
+    });
+
+    it("taking back a choice that was not in effect (its interface off) keeps showing where the model goes now", async () => {
+      // Chosen for Gemini, which this provider does not have: it goes through Responses, as it declares, and the service says so.
+      const provider = unknown({ interface: "gemini", interfaceBy: "owner", via: "openai_responses", basis: "declared" });
+      await openForm({ ...provider, endpoints: [{ protocol: "openai_chat", baseUrl: "https://api.example.com/v1", override: false }, { protocol: "openai_responses", baseUrl: "https://api.example.com/v1", override: false }] });
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
+      fireEvent.change(within(modelRow("house-think")).getByLabelText("接口"), { target: { value: "" } });
+      await flush();
+      expect(group().textContent).toContain("自动选择，当前为不思考、低、中、高、很高、最高。");
     });
 
     it("ticking all five thinking levels saves a list of five even on a model with no reported levels", async () => {

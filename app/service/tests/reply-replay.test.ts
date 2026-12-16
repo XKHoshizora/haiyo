@@ -175,7 +175,8 @@ describe("in the Agent's own conversation, a reply that searched returns in the 
     };
     const { signal: _signal, ...recorded } = later;
     for (const protocol of PROTOCOLS) {
-      const at = { ...recorded, protocol, baseUrl: stub.baseUrl, apiKey: "sk-stub", model: STUB_MODEL };
+      // (The recorded call is a site model's, whose key goes only to that model's origin (gateway `keyBound`): sent to the stub, the key is the stub's.)
+      const at = { ...recorded, protocol, baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin], apiKey: "sk-stub", model: STUB_MODEL };
       const native = await send(at);
       const flat = JSON.stringify(native.body);
       // The call (its input as the protocol writes it: an object, or its JSON text) and the excerpt in a tool result.
@@ -407,7 +408,7 @@ describe("the money: a replay is weighed once, as the plan weighs it (partText),
     const real = createModelGateway({ calls: createSlots(8), allowInsecureLocal: true });
     for (const protocol of PROTOCOLS) {
       stub.reset();
-      for await (const _ of real.stream({ ...prepared.call, tools: [...prepared.tools], protocol, baseUrl: stub.baseUrl, apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) })) void _;
+      for await (const _ of real.stream({ ...prepared.call, tools: [...prepared.tools], protocol, baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin], apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) })) void _;
       const carried = contentBytes(stub.requests[0]!.body);
       expect([protocol, heldTokens >= carried]).toEqual([protocol, true]);
     }

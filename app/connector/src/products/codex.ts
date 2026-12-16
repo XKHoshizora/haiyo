@@ -20,6 +20,7 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type LaunchBilling } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
+import { SHIM_ARGS } from "../self.ts";
 import { composeMessage, PROBE_MS, REPLY_MS } from "./claude.ts";
 import { ANSWER_MAX_CHARS, onceMoreIfEmpty, withReminder, type FailCode, type LoginEnd, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
@@ -91,8 +92,6 @@ export interface CodexOptions {
   replyMs?: number;
   /** The tree kill (default proc.ts `killTree`; tests stand in for its verdict). */
   killTree?: (c: ChildProcess) => Promise<boolean>;
-  /** The shim's script (default ../mcp-shim.ts, run by this very node). */
-  shim?: string;
   /** The owner's OpenAI API key this window holds: only the key launch's environment ever gets it. Absent: none. */
   apiKey?: string | null;
 }
@@ -144,8 +143,6 @@ export function homeUsable(root: string, home: string, parent: Readonly<Record<s
     return false;
   }
 }
-
-const SHIM_SCRIPT = join(import.meta.dirname, "..", "mcp-shim.ts");
 
 /**
  * How much of a helper's print is read (the bundled catalog, the self-check's print). A memory bound, not a product rule: the self-check's
@@ -339,7 +336,7 @@ export class CodexProduct implements Product {
         // An answer: the run's — unless it is empty, then the one more launch (awaited here: the slot, folder and relay are still the run's).
         if (end !== "no_login") return await onceMoreIfEmpty(end, () => this.again(launch, r, apiKey, ctl));
         // (Key billing D3) No login in the product's home — found before anything was sent: an owner's run goes to the key, once.
-        if (billing !== "owner" || apiKey === null) return unsent("product_error");
+        if (billing !== "owner" || apiKey === null) return unsent("not_logged_in");
         launch = "key";
       }
     } catch {
@@ -368,7 +365,7 @@ export class CodexProduct implements Product {
     if (launch === "key" || !ctl.gone) return null;
     if (ctl.stopped !== null) return Promise.resolve(stoppedEnd(ctl));
     // (No login now, where the first launch found one: nothing of this launch was sent.)
-    return this.launchOnce(launch, { ...r, message: withReminder(r.message) }, apiKey, ctl).then((end) => (end === "no_login" ? unsent("product_error") : end));
+    return this.launchOnce(launch, { ...r, message: withReminder(r.message) }, apiKey, ctl).then((end) => (end === "no_login" ? unsent("not_logged_in") : end));
   }
 
   /** One launch of `launch`'s kind: the home looked at, the read-back, the catalog, the self-check, then exec. */
@@ -401,7 +398,7 @@ export class CodexProduct implements Product {
       effort: this.o.effort ?? null,
       catalog,
       instructions: r.instructions,
-      shim: { command: process.execPath, args: [this.o.shim ?? SHIM_SCRIPT, r.relay] },
+      shim: { command: process.execPath, args: [...SHIM_ARGS, r.relay] },
       tools: r.tools,
       sqliteHome,
       logDir,

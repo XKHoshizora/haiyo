@@ -49,7 +49,7 @@ const PARENT: Record<string, string> = {
  * them — OS basics, none a secret.
  */
 const LIBUV_ADDS = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"];
-const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HTTPS_PROXY|HAIYO_)/.test(k)));
+const scrubbed = Object.fromEntries(Object.entries(PARENT).filter(([k]) => !/^(ANTHROPIC_|CLAUDE|GIT_|NODE_OPTIONS|HAIYO_)/.test(k)));
 const libuv = win
   ? Object.fromEntries(
       LIBUV_ADDS.filter((v) => !Object.keys(scrubbed).some((k) => k.toUpperCase() === v)).flatMap((v) => {
@@ -128,8 +128,8 @@ describe("the launch block, every launch", () => {
       const shim = config.mcpServers.haiyo!;
       assert.equal(shim.type, "stdio");
       assert.equal(shim.command, process.execPath);
-      assert.equal(basename(shim.args[0]!), "mcp-shim.ts");
-      assert.equal(shim.args.length, 2);
+      assert.deepEqual([basename(shim.args[0]!), shim.args[1]], ["haiyo-connect.mjs", "--mcp-shim"]);
+      assert.equal(shim.args.length, 3);
       assert.equal(shim.env, undefined);
       assert.ok(!rec.mcpConfig!.includes(TOKEN));
       // cwd: a fresh, empty directory of its own under the root, named by nothing but random hex.
@@ -206,12 +206,15 @@ describe("the launch block, every launch", () => {
     h.kill("cancel");
     assert.deepEqual(await h.done, { ok: false, code: "cancelled" });
     assert.equal(hanging.fake.records().length, 1);
-    // The site's cancel arrives as the first launch ends with nothing (stood in for: at its tree's kill): no second launch.
+    // The site's cancel arrives as the first launch ends with nothing (stood in for: at its tree's kill): no second launch. (The combination
+    // proven first, by a window with no such race: the kill stood in for is the launch's, not its probe's.)
     let ending: RunHandle | null = null;
-    const racing = setup({ init: GOOD_INIT, texts: ["", "x"], cost: 0.25 }, { killTree: async (c) => (ending?.kill("cancel"), killTree(c)) });
-    ending = racing.product.start(run(1));
+    const racing = setup({ init: GOOD_INIT, texts: ["proven", "", "x"], cost: 0.25 });
+    assert.equal((await racing.product.start(run(1)).done).ok, true);
+    const racer = new ClaudeProduct({ binary: racing.fake.command, root: racing.root, site: SITE, model: "sonnet", env: PARENT, killTree: async (c) => (ending?.kill("cancel"), killTree(c)) });
+    ending = racer.start(run(2));
     assert.deepEqual(await ending.done, { ok: false, code: "cancelled", costUsd: 0.25 });
-    assert.equal(racing.fake.records().length, 1);
+    assert.equal(racing.fake.records().length, 2);
   });
 
   it("a missing binary is a failure of its own", async () => {
@@ -242,6 +245,8 @@ function keySetup(scenario: Parameters<typeof fakeClaude>[0], o: { apiKey?: stri
   return { fake, root, product };
 }
 const keyRun = (n: number, billing: "key" | "subscription" | "owner", budgetUsd: number | null = null) => ({ ...run(n), billing, budgetUsd });
+/** The launches a fake recorded, its login questions (`claude auth status`, no model call) left out. */
+const launches = (fake: ReturnType<typeof fakeClaude>) => fake.records().filter((r) => r.argv[0] !== "auth");
 const nowhere = (recs: ReturnType<ReturnType<typeof fakeClaude>["records"]>) => {
   for (const rec of recs) {
     for (const v of [KEY, KEY.slice(-20)]) {
@@ -277,10 +282,11 @@ describe("the key launch and who pays (key billing)", () => {
 
   it("the init must name the payer: a key launch not on the env key, or a login launch on it, is killed before anything is used; a Console login passes", async () => {
     const wrongKey = keySetup({ init: GOOD_INIT, bare: { init: { ...GOOD_INIT, apiKeySource: "none" } }, text: "x" });
-    // (No cost said: the message was handed over at once — EXT-INITWAIT — so what the launch spent before its init was read is not known.)
-    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed" });
+    // (Found by the probe — review BLOCK 1 — before anything of the run was given: it cost nothing.)
+    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+    assert.deepEqual(wrongKey.fake.records(), []);
     const keyOnLogin = keySetup({ init: KEY_INIT, text: "x" });
-    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed" });
+    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
     const console = keySetup({ init: { ...GOOD_INIT, apiKeySource: "/login managed key" }, text: "OK" });
     assert.deepEqual(await console.product.start(keyRun(1, "subscription")).done, { ok: true, text: "OK", truncated: false, seen: "subscription" });
   });
@@ -305,10 +311,13 @@ describe("the key launch and who pays (key billing)", () => {
     }
   });
 
-  it("only authentication_failed on the login launch means the login is missing (F2): a rate or usage limit fails the run and changes nothing — the next owner's run is on the login again", async () => {
-    for (const kind of ["rate_limit", "billing_error"]) {
+  it("only authentication_failed on the login launch means the login is missing (F2): a rate or usage limit fails the run — said as what it is — and changes nothing — the next owner's run is on the login again", async () => {
+    for (const [kind, code] of [
+      ["rate_limit", "limit_reached"],
+      ["billing_error", "product_error"],
+    ] as const) {
       const limited = keySetup({ init: GOOD_INIT, refused: true, errorKind: kind, bare: { init: KEY_INIT, text: "ON-KEY" } });
-      assert.deepEqual(await limited.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
+      assert.deepEqual(await limited.product.start(keyRun(1, "owner")).done, { ok: false, code, costUsd: 0 });
       assert.equal(limited.fake.records().length, 1, "not tried on the key");
       limited.fake.scenario({ init: GOOD_INIT, text: "ON-LOGIN", bare: { init: KEY_INIT, text: "ON-KEY" } });
       assert.deepEqual(await limited.product.start(keyRun(2, "owner")).done, { ok: true, text: "ON-LOGIN", truncated: false, seen: "subscription" });
@@ -329,23 +338,49 @@ describe("the key launch and who pays (key billing)", () => {
     const login = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT }, text: "OWN" });
     assert.deepEqual(await login.product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "subscription" });
     assert.ok(!login.fake.records()[0]!.argv.includes("--bare"));
-    const noLogin = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT }, text: "OWN" }, { loggedIn: false });
+    const noLogin = keySetup({ init: GOOD_INIT, loggedIn: false, bare: { init: KEY_INIT }, text: "OWN" }, { loggedIn: false });
     assert.deepEqual(await noLogin.product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
-    assert.ok(noLogin.fake.records()[0]!.argv.includes("--bare"));
-    // The login refused (logged out since the window started): the key once — and the window knows from then.
-    const gone = keySetup({ init: GOOD_INIT, refused: true, bare: { init: KEY_INIT, refused: false, text: "ON-KEY" } });
+    assert.ok(launches(noLogin.fake)[0]!.argv.includes("--bare"));
+    // The login refused (logged out since the window started): the key once — and the window knows from then: the next owner's run asks
+    // the product (no model call) and, still no login, goes to the key at once.
+    const gone = keySetup({ init: GOOD_INIT, refused: true, loggedIn: false, bare: { init: KEY_INIT, refused: false, text: "ON-KEY" } });
     assert.deepEqual(await gone.product.start(keyRun(1, "owner")).done, { ok: true, text: "ON-KEY", truncated: false, seen: "key" });
     assert.deepEqual(gone.fake.records().map((r) => r.argv.includes("--bare")), [false, true]);
     assert.deepEqual(await gone.product.start(keyRun(2, "owner")).done, { ok: true, text: "ON-KEY", truncated: false, seen: "key" });
-    assert.equal(gone.fake.records().length, 3, "the second owner's run went to the key at once");
+    assert.deepEqual(
+      gone.fake.records().slice(2).map((r) => (r.argv[0] === "auth" ? "asked" : r.argv.includes("--bare") ? "key" : "login")),
+      ["asked", "key"],
+      "the second owner's run went to the key at once",
+    );
     // The key refused too: said so, and never tried on the login again.
     const both = keySetup({ init: GOOD_INIT, refused: true, bare: { init: KEY_INIT, refused: true } });
     assert.deepEqual(await both.product.start(keyRun(1, "owner")).done, { ok: false, code: "key_refused", costUsd: 0 });
     assert.equal(both.fake.records().length, 2);
-    // No key in the window: the login's refusal is a product error, nothing launched on a key.
+    // No key in the window: nobody is logged in here, and it is said so (the owner's next step is to log in); nothing launched on a key.
     const none = keySetup({ init: GOOD_INIT, refused: true }, { apiKey: null });
-    assert.deepEqual(await none.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
-    assert.equal(none.fake.records().length, 1);
+    assert.deepEqual(await none.product.start(keyRun(1, "owner")).done, { ok: false, code: "not_logged_in", costUsd: 0 });
+    assert.deepEqual(await none.product.start(keyRun(2, "subscription")).done, { ok: false, code: "not_logged_in", costUsd: 0 });
+    assert.equal(none.fake.records().length, 2);
+    // Logged in since: the same window answers, nothing to start again.
+    none.fake.scenario({ init: GOOD_INIT, text: "BACK" });
+    assert.deepEqual(await none.product.start(keyRun(3, "subscription")).done, { ok: true, text: "BACK", truncated: false, seen: "subscription" });
+  });
+
+  it("logged in again while the window runs (review BLOCK 6): the owner's next run is on the login, nothing started again — and never on the key", async () => {
+    const { fake, product } = keySetup({ init: GOOD_INIT, refused: true, loggedIn: false, bare: { init: KEY_INIT, refused: false, text: "ON-KEY" } });
+    assert.deepEqual(await product.start(keyRun(1, "owner")).done, { ok: true, text: "ON-KEY", truncated: false, seen: "key" });
+    // The owner runs the product's own login in another terminal; this window is left as it is.
+    fake.scenario({ init: GOOD_INIT, text: "ON-LOGIN", loggedIn: true, bare: { init: KEY_INIT, text: "ON-KEY" } });
+    assert.deepEqual(await product.start(keyRun(2, "owner")).done, { ok: true, text: "ON-LOGIN", truncated: false, seen: "subscription" });
+    const second = fake.records().slice(2);
+    assert.deepEqual(
+      second.map((r) => (r.argv[0] === "auth" ? "asked" : r.argv.includes("--bare") ? "key" : "login")),
+      ["asked", "login"],
+    );
+    assert.equal(second[0]!.env.ANTHROPIC_API_KEY, undefined, "the question carries no key");
+    // From then on the window knows: the next owner's run is on the login at once, nothing asked.
+    assert.deepEqual(await product.start(keyRun(3, "owner")).done, { ok: true, text: "ON-LOGIN", truncated: false, seen: "subscription" });
+    assert.deepEqual(fake.records().slice(4).map((r) => r.argv[0] === "auth"), [false]);
   });
 
   it("an empty answer on the key: once more on the key, given what is left of the offer's budget, its cost added; never when the first's cost was not said or nothing is left; an owner's run (no budget) once more with none", async () => {
@@ -362,10 +397,10 @@ describe("the key launch and who pays (key billing)", () => {
     const spent = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, cost: 0.5, texts: ["", "x"] } });
     assert.deepEqual(await spent.product.start(keyRun(1, "key", 0.5)).done, { ok: false, code: "empty_answer", costUsd: 0.5 });
     assert.equal(spent.fake.records().length, 1, "nothing left of the budget: not launched again");
-    const owner = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, texts: ["", "OWN"] } }, { loggedIn: false });
+    const owner = keySetup({ init: GOOD_INIT, loggedIn: false, bare: { init: KEY_INIT, texts: ["", "OWN"] } }, { loggedIn: false });
     assert.deepEqual(await owner.product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
     assert.deepEqual(
-      owner.fake.records().map((r) => [r.argv.includes("--bare"), budgetOf(r.argv)]),
+      launches(owner.fake).map((r) => [r.argv.includes("--bare"), budgetOf(r.argv)]),
       [
         [true, null],
         [true, null],

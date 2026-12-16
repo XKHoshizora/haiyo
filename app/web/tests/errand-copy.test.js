@@ -68,11 +68,16 @@ describe("errandCopy", () => {
     for (const code of codes) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(lines[code])]);
     for (const code of notYet) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(ahead[code])]);
     expect(copy.lineText("unreachable", NAMES)).toBe("联系不上 小米，这次已结束。");
+    // What X may use of A's points is used up — the allowance and the balance, or the balance alone for a model that is paid for: never
+    // "today's points" while some of A's free amount is left.
+    expect(copy.lineText("points_self", NAMES)).toBe("小林 能用的点数用完了，这次先停在这里。");
     expect(copy.lineText("declined_by_person", NAMES)).toBe("小米 没有回答。");
     expect(copy.lineText("no_reply", NAMES)).toBe("小米 还没回复，这次已结束。");
     expect(copy.lineText("surprise", NAMES)).toBe("托办有了新进展");
     // (One life §4: the line a close writes when it removed X's unsent supplement — the service's sentence, read above as well.)
     expect(copy.lineText("supplement_unsent", NAMES)).toBe("小林 还没发出的补充没有发给 小米。");
+    // (A thread stopped with things open whose summary will not be written: nothing is said of a summary, to A or to B.)
+    expect([copy.lineText("unsettled", NAMES), copy.lineText("unsettled_b", NAMES)]).toEqual(["先谈到这里，还有没定的。", "先谈到这里，还有没定的。"]);
   });
 
   test("one life §6: a closed card to a friend says how it closed, from the wire's `close` alone", () => {

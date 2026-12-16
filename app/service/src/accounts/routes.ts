@@ -6,7 +6,8 @@ import { perPrincipalLimit } from "../limits.ts";
 import { recentPictures } from "../images/records.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { requirePrincipal } from "../session.ts";
-import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDayStart } from "./store.ts";
+import { siteNumber } from "../site-numbers.ts";
+import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDay, siteDayStart } from "./store.ts";
 
 /** How many site-days `recent` covers, today included. */
 const RECENT_DAYS = 7;
@@ -20,6 +21,9 @@ const RECENT_DAYS = 7;
  * allowance.
  */
 const WEB_CHARGED = "least(web_micro, free_micro + balance_micro)";
+
+/** A reply a person counts: one that finished. One that failed or was stopped is none, though what it was charged is in the points. */
+const FINISHED = "(purpose = 'reply' and outcome = 'done')";
 
 const usageResponse = z.object({
   tier: z.string(),
@@ -97,11 +101,13 @@ export function registerAccountRoutes(app: FastifyInstance): void {
           // its web searches were charged (`WEB_CHARGED`): those are a line of their own (`recentWeb`).
           `select agent_id, purpose, model, source, sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED})::text as points,
                   sum(free_micro + balance_micro - ${WEB_CHARGED})::text as charged,
-                  (count(*) filter (where purpose = 'reply'))::int as replies
+                  (count(*) filter (where ${FINISHED}))::int as replies
              from usage_records
             -- A run settled without reaching a model has no model to list (and cost nothing).
             where owner_id = $1 and created_at >= $2 and source is not null
             group by agent_id, purpose, model, source
+            -- A model that only ever failed, for nothing, is no usage of it.
+            having sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) > 0 or count(*) filter (where purpose <> 'reply' or ${FINISHED}) > 0
             order by sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) desc, model, source, agent_id, purpose`,
           [me.id, since],
         );
@@ -126,6 +132,9 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       // An account with no row yet is a free-tier account with nothing in it; reading never creates one.
       const tier = account.rows[0]?.tier ?? "free";
       const balanceMicro = BigInt(account.rows[0]?.balance_micro ?? "0");
+      // Today's two allowances as the back office may have changed them (每日额度: a change reaches them at the next reset).
+      const today = siteDay(now, config.siteTimezone);
+      const allowance = siteNumber(config, "freeDaily", today);
       return {
         tier,
         // Creation's own rule (a tier the configuration no longer names gets the free limit).
@@ -133,18 +142,18 @@ export function registerAccountRoutes(app: FastifyInstance): void {
         agentCount,
         balance: formatPoints(balanceMicro),
         free: {
-          allowance: formatPoints(config.freeDailyMicro),
+          allowance: formatPoints(allowance),
           used: formatPoints(used),
           resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
         },
         memory: {
-          allowance: formatPoints(BigInt(config.memory.freeDailyPoints) * 1_000_000n),
+          allowance: formatPoints(siteNumber(config, "memoryDaily", today)),
           used: formatPoints(memoryUsed),
           resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
         },
         // Admission's own class rule (src/metering/admit.ts `classSql`): a reply is refused only when nothing is left of
         // either pot; what running calls hold makes it wait, not fail. Read without the lock.
-        canStartFreeReply: (await classOfCall(db, { freeTier: true, freeLeft: config.freeDailyMicro - used, balance: balanceMicro })) !== null,
+        canStartFreeReply: (await classOfCall(db, { freeTier: true, freeLeft: allowance - used, balance: balanceMicro })) !== null,
         recent: recent.rows.map((r) => ({
           agentId: r.agent_id,
           purpose: r.purpose,

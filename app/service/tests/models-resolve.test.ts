@@ -97,6 +97,8 @@ describe("resolveModel", () => {
         protocol: "anthropic",
         baseUrl: "https://api.example.test/v1",
         apiKey: SITE_ENV.UPSTREAM_TEST_KEY,
+        // (Held to its own address's origin, as people's keys are: docs/design/2026-12-16-admin-models-and-services.md, After review.)
+        keyOrigins: ["https://api.example.test"],
         model: "think-1",
         maxOutputTokens: 8192 + 6000,
         thinkingSwitch: false,
@@ -158,7 +160,6 @@ describe("resolveModel", () => {
         thinkingSwitch: true,
         thinks: true,
         // Design §8: the interface it is called through is part of who the upstream is.
-        provider: { ownerId: owner.id, providerId: provider.id },
         upstreamId: `provider:${provider.id}:gemini@https://api.example.com/v1`,
       },
       // Its one interface, by the default rule (a provider made with one protocol pins nothing).
@@ -353,7 +354,7 @@ describe("resolveModel", () => {
     for (const wanted of REASONING_LEVELS) expect(callLevel([], wanted)).toBe("none");
   });
 
-  it("a site model that refuses off starts its next reply at low even after the deployment is loaded again", async () => {
+  it("a site model that refuses off is taught nothing that lasts: this process leaves the value out for the hour, the level and the list stay", async () => {
     const owner = await signUp(app, "site_effort");
     const original = config().siteModels;
     const site = { ...original.find((m) => m.id === "thinker")!, protocol: "openai_responses" as const, baseUrl: stub.baseUrl };
@@ -373,13 +374,13 @@ describe("resolveModel", () => {
       };
       await reply();
       expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", undefined]);
-      expect((await resolveModel(db, config(), agent))?.reasoning).toBe("low");
-      config().siteModels = (await loadSiteModels(db, [site])).models;
-      await reply();
-      expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", undefined, "low"]);
-      expect((await api(app, owner, "GET", "/api/models")).json.siteModels[0].reasoning).toEqual(["low", "medium"]);
-      config().siteModels = (await loadSiteModels(db, [{ ...site, model: site.model + "-other" }])).models;
+      // Nothing was written: the Agent still runs at its own level, the deployment loaded again lists off as before.
       expect((await resolveModel(db, config(), agent))?.reasoning).toBe("none");
+      config().siteModels = (await loadSiteModels(db, [site])).models;
+      expect((await api(app, owner, "GET", "/api/models")).json.siteModels[0].reasoning[0]).toBe("none");
+      // In this process the route leaves it out, for the hour (models/gateway.ts `ROUTE_MEMORY_MS`).
+      await reply();
+      expect(stub.requests.map((r) => r.body.reasoning?.effort)).toEqual(["none", undefined, undefined]);
     } finally {
       config().siteModels = original;
       stub.reset();
@@ -460,7 +461,7 @@ describe("resolveModel through a provider's interfaces", () => {
     expect((await of(owner, created.json.id, STUB_MODEL, "none"))?.reasoning).toBe("none");
   });
 
-  it.each(["openai_chat", "openai_responses"] as const)("off refused through %s is learned by this model alone and sizes the next reply, draft and test alike", async (protocol) => {
+  it.each(["openai_chat", "openai_responses"] as const)("off refused through %s is kept by this process alone, for the hour: nothing about the model is written", async (protocol) => {
     const owner = await signUp(app, "levels_" + protocol);
     const name = "gpt-6.3-astra";
     const models = [{ name }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low"] }];
@@ -477,34 +478,29 @@ describe("resolveModel through a provider's interfaces", () => {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Unsupported reasoning effort none" } }));
     });
-    // Let each of the calls outside the worker be first to learn this. The test also records a
-    // working interface, so a write that replaces all the other facts on it loses the refusal.
+    // Either call outside the worker meets the refusal first; the test also records a working interface (a write of its own).
     if (protocol === "openai_chat") await test();
     else await draft();
     expect(attempts()).toEqual([protocol === "openai_chat" ? "disabled" : "none", undefined]);
-    const read = async () => (await api(app, owner, "GET", "/api/providers")).json.providers[0].models;
-    expect((await read()).map((m: any) => m.offRefused)).toEqual([true, undefined]);
-    expect((await of(owner, id, STUB_MODEL, "none"))?.reasoning).toBe("none");
+    // Nothing about the model changes: its levels still start at off, the Agent runs at off, and the stored model holds nothing of it.
     const next = await resolveModel(db, config(), agent);
-    expect(next?.reasoningAllowed).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(next?.reasoning).toBe("low");
-    expect(next?.call.maxOutputTokens).toBe(config().providerDefaultMaxOutputTokens + config().reasoningAllowanceTokens.low);
-    const created = await mustCreateAgent(app, owner, { model });
-    expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["low", "low", "low"]);
+    expect([next?.reasoningAllowed?.[0], next?.reasoning]).toEqual(["none", "none"]);
+    const stored = (await db.query("select models from providers where id = $1", [id])).rows[0].models;
+    expect(JSON.stringify(stored)).not.toContain("efforts");
+    expect((await mustCreateAgent(app, owner, { model })).reasoning).toBe("none");
+    // This process leaves it out for the hour, the draft and the test alike.
+    if (protocol === "openai_chat") await draft();
+    else await test();
+    expect(attempts().slice(2)).toEqual([undefined]);
+    // Another process knows nothing of it: it sends the value, is refused, and asks once more without it.
     const fresh = createModelGateway({ calls: createSlots(4), allowInsecureLocal: true });
     const request = { ...next!.call, system: "", messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "a" }] }], reasoning: next!.reasoning, signal: new AbortController().signal };
     for await (const event of fresh.stream(request)) expect(event.type).toBeDefined();
-    await draft();
-    await test();
-    expect(attempts().slice(2)).toEqual(["low", "low", "low"]);
-    expect((await read())[0].offRefused).toBe(true);
-    expect((await readOwnedAgent(db, owner.id, agent.id))?.reasoning).toBe("none");
-    expect((await api(app, owner, "PATCH", `/api/providers/${id}`, { baseUrl: stub.baseUrl + "/other", confirm: true })).status).toBe(200);
-    expect((await of(owner, id, name, "none"))?.reasoning).toBe("none");
+    expect(attempts().slice(3)).toEqual([protocol === "openai_chat" ? "disabled" : "none", undefined]);
     stub.reset();
   });
 
-  it.each(["openai_chat", "openai_responses"] as const)("two Agents saved at off through %s keep separate levels on their first and second replies", async (protocol) => {
+  it.each(["openai_chat", "openai_responses"] as const)("two Agents saved at off through %s: what one model's refusal teaches this process stays that model's, and lasts no longer than the hour", async (protocol) => {
     const owner = await signUp(app, "reply_" + protocol);
     const name = "gpt-6.3-astra";
     const models = [{ name }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low", "high"] }];
@@ -528,13 +524,13 @@ describe("resolveModel through a provider's interfaces", () => {
         expect(await app.agentWorker.runOnce()).toBe(true);
       }
       const off = protocol === "openai_chat" ? "disabled" : "none";
-      expect(stub.requests.map(({ body }) => body.reasoning?.effort ?? body.reasoning_effort ?? body.thinking?.type)).toEqual([off, undefined, off, "low", off]);
+      expect(stub.requests.map(({ body }) => body.reasoning?.effort ?? body.reasoning_effort ?? body.thinking?.type)).toEqual([off, undefined, off, undefined, off]);
     } finally {
       stub.reset();
     }
   });
 
-  it("a refused positive effort is omitted after a restart without changing any other value", async () => {
+  it("a refused positive effort is left out by this process alone, and no other value with it", async () => {
     const owner = await signUp(app, "levels_restart");
     const models = [{ name: STUB_MODEL, reasoning: true }];
     const made = await api(app, owner, "POST", "/api/providers", providerBody({ baseUrl: stub.baseUrl, models }));
@@ -550,10 +546,12 @@ describe("resolveModel through a provider's interfaces", () => {
       for await (const event of gateway.stream(request)) expect(event.type).toBeDefined();
     };
     await send(app.deps.models, "low");
+    await send(app.deps.models, "low");
+    await send(app.deps.models, "medium");
+    // Another process knows nothing of it.
     const fresh = createModelGateway({ calls: createSlots(4), allowInsecureLocal: true });
     await send(fresh, "low");
-    await send(fresh, "medium");
-    expect(stub.requests.map(({ body }) => body.reasoning_effort)).toEqual(["low", undefined, undefined, "medium"]);
+    expect(stub.requests.map(({ body }) => body.reasoning_effort)).toEqual(["low", undefined, undefined, "medium", "low", undefined]);
     stub.reset();
   });
 
@@ -720,13 +718,14 @@ describe("resolveModel through a provider's interfaces", () => {
     expect(await of(owner, made.id, "chat")).toMatchObject({ via: "openai_chat", call: { baseUrl: `${MAIN}/v1` } });
   });
 
-  it("the call carries the origins its key was entered for, so the gateway checks every request's final url against them (A1); a site model's call carries none", async () => {
+  it("the call carries the origins its key was entered for, so the gateway checks every request's final url against them (A1); a site model's call carries its own address's", async () => {
     const owner = await signUp(app, "ifk");
     const made = await make(owner, ["openai_chat", "anthropic"], [entry("pinned", { interface: "anthropic" })], [{ protocol: "anthropic", baseUrl: "https://claude.example.net/v1" }]);
     const resolved = await of(owner, made.id, "pinned");
     expect(resolved!.call.keyOrigins).toEqual([MAIN, "https://claude.example.net"]);
     const site = await resolveModel(db, config(), { model: { source: "site", id: "fast" }, ownerId: owner.id });
-    expect(site!.call).not.toHaveProperty("keyOrigins");
+    // (A site model's call carries its own address's origin: docs/design/2026-12-16-admin-models-and-services.md, After review.)
+    expect(site!.call.keyOrigins).toEqual([new URL(site!.call.baseUrl).origin]);
   });
 
   it("a provider with one interface (as every migrated one) is called exactly as before: its protocol, its URL", async () => {

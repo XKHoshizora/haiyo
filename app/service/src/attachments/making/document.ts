@@ -39,7 +39,7 @@ export interface Doc {
 }
 
 /**
- * What is stored beside a made document (`attachments.made`, migration 154): the Markdown as it was checked, its pictures' file numbers
+ * What is stored beside a made document (`attachments.made`, migration 160): the Markdown as it was checked, its pictures' file numbers
  * written `picture:N`, and the pictures' attachments by N. A later reply is shown it with each picture's number in ITS run.
  */
 export interface MadeDocument {

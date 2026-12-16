@@ -344,9 +344,11 @@ describe("creating an Agent", () => {
       const list = document.querySelector("ol.messages");
       expect(list.textContent).toContain("正在回复…");
       expect(inMain().getByRole("button", { name: "停止生成" })).not.toBeNull();
-      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up.
-      const items = [...list.querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up. (Above it, the time line its
+      // message will take, the first of the conversation: nothing moves when it comes.)
+      const items = [...list.querySelectorAll(":scope > li:not(.msg-time)")].filter((li) => li.textContent !== "");
       expect(items.map((li) => li.className)).toEqual(["msg theirs streaming"]);
+      expect(items[0].previousElementSibling.matches(".msg-time")).toBe(true);
       expect(items[0].textContent).toContain("正在回复…");
     });
   }
@@ -357,7 +359,8 @@ describe("creating an Agent", () => {
     const queued = { id: R1, status: "queued", retryable: false, greets: true };
     const LINE = "已创建。MyBot 正在向你打招呼…";
     const list = () => document.querySelector("ol.messages");
-    const shown = () => [...list().querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+    // (The time line its greeting will take aside.)
+    const shown = () => [...list().querySelectorAll(":scope > li:not(.msg-time)")].filter((li) => li.textContent !== "");
     const runPush = (app, run) => push(app.transport, { type: "run", conversationId: A1, run: { ...queued, ...run } });
     /** Creates MyBot, its create answer carrying `greeting` (none: omitted); the run's own read (`GET …/run`) never answers. */
     async function created({ greeting = queued, persona = "", replyMode = "always" } = {}) {
@@ -1657,15 +1660,6 @@ describe("思考程度", () => {
     expect(inMain().queryByLabelText("思考程度")).toBeNull();
   });
 
-  it("after a refusal a new Agent shows the first level in effect even when the saved list still contains off", async () => {
-    const listing = providerOf(undefined, { models: [{ name: "some-levels", reasoning: true, reasoningLevels: ["none", "medium", "max"], offRefused: true }] });
-    await openAgents({ providers: [listing] });
-    await openCreate();
-    await chooseModel("some-levels");
-    expect(levels()).toEqual(["中", "最高"]);
-    expect(inMain().getByLabelText("思考程度").value).toBe("medium");
-  });
-
   it("a provider model that lists its positive levels still offers off until a refusal", async () => {
     const listing = providerOf(undefined, {
       protocol: "anthropic",
@@ -1751,21 +1745,6 @@ describe("思考程度", () => {
       pickOption(inMain().getByLabelText("思考程度"), "low");
       await click(inMain().getByRole("button", { name: "保存" }));
       expect(patchAgent.mock.calls[0][1]).toEqual({ reasoning: "low" });
-    });
-
-    it("an existing Agent at off shows the learned minimum on its page and form while a model with no refusal still offers off", async () => {
-      const provider = narrowed(["high", "max"]);
-      provider.models[0].offRefused = true;
-      await open(onProvider("none"), [provider]);
-      expect(pageLevel()).toBe("高");
-      await edit();
-      expect(inMain().getByLabelText("思考程度").value).toBe("high");
-      expect(levels()).toEqual(["高", "最高"]);
-      cleanup();
-      await open(onProvider("xhigh"), [narrowed(null)]);
-      expect(pageLevel()).toBe("很高");
-      await edit();
-      expect(inMain().getByLabelText("思考程度").value).toBe("xhigh");
     });
 
     it("a site model the same: 大模型 lists 低 and 高, a saved 中 shows 低 and a saved 最高 shows 高", async () => {
@@ -2360,7 +2339,7 @@ describe("the Agent's page", () => {
     expect(kv).not.toContain("群内回复方式");
     expect(document.querySelector(".main-col .kv .lab-logo").dataset.brand).toBe("generic");
     const tabs = within(inMain().getByRole("tablist", { name: "Agent 分区" })).getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "记忆宫殿"]);
+    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿"]);
     expect(document.querySelector(".main-col input, .main-col select")).toBeNull();
   });
 

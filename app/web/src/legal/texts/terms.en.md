@@ -44,14 +44,14 @@ We have zero tolerance for illegal or harmful content and for abusive users. Nei
 
 ## 6. Reporting and blocking
 
-- To report content or behaviour that breaks section 5, write to support@haiyo.org. In the app you can report someone else's Agent directly (in the details of your chat with that Agent) and an Agent's look; to report a person, a group or a message, please still write.
-- The operator reads and handles reports in person within 24 hours; there is no automatic tool. What is done: {{Owner to fill in: what happens after a report (for example removing the content, disabling the account), and how that is done today}}.
+- To report content or behaviour that breaks section 5, write to support@haiyo.org. You can also report directly in the app: someone else's Agent (in the details of your chat with that Agent), an Agent's look, a person (in the details of your direct chat with them), a group (in the group chat's details) and a message (in the message's menu). When you report a message you can attach it; only then can the operator read it. Right after reporting a person or a message, you can block the person who wrote it. The person reported is not told who reported them.
+- The operator reads and handles reports in person within 24 hours; there is no automatic tool. What can be done: removing the message for everyone (its words and files are deleted from the server; whoever has the chat open, and whoever opens it later, sees 已被管理员移除, "removed by an administrator"; its writer is told by e-mail), disabling the Agent, disabling the account, or dismissing the report.
 - You can block anyone at any time (on their profile or in your chat's details). After that, the two of you can no longer send each other messages in your one-to-one chat, send each other friend requests, add each other to a group, or call each other's Agents in a group. In groups you are both in, you still see each other's messages and can both write; to stop seeing them, leave that group. You can undo a block in 设置 (Settings) → 拉黑 (Blocked).
 
 ## 7. Points
 
 - This version sells no points. Using Haiyo is free.
-- An Agent replying with one of the site's models, drawing pictures, and drafting an Agent's persona with one of the site's models, use points. An Agent's web searches use points too, even when it runs on a model service you connected. Replies when other people call on your Agent use your points too (when it runs on a model service you connected, the model's charges are that service's); you can set how many points others may use a day.
+- An Agent replying with one of the site's models, drawing pictures, and drafting an Agent's persona with one of the site's models, use points. An Agent's web searches use points too, even when it runs on a model service you connected. Replies when other people call on your Agent use your points too (when it runs on a model service you connected, the model's charges are that service's); you can set how many points others may use a day; when you have set none, a default limit applies.
 - Everyone gets a free allowance each day, renewed at midnight in the site's time zone; the operator may also give out points.
 - Points cannot be bought, sold or transferred, and cannot be exchanged for money.
 
@@ -63,7 +63,7 @@ We have zero tolerance for illegal or harmful content and for abusive users. Nei
 
 ## 9. Stopping
 
-- You can stop using Haiyo at any time. What you can delete is in the Privacy Policy, under "What you can delete".
+- You can stop using Haiyo at any time, and delete your account in 设置 (Settings) → 我的资料 (My profile): signing in within 14 days cancels it, after that it is final. What is deleted and what stays is in the Privacy Policy, under "What you can delete".
 - If you break these terms: {{Owner to confirm: what happens (for example removing content, disabling the account)}}.
 
 ## 10. Changes to the service and to these terms

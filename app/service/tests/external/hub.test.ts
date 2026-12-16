@@ -29,7 +29,7 @@ const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
-function world(o: { db?: Db } = {}): { hub: ExternalHub; port: DbAgentPort; seam: ReturnType<typeof createWaitingSeam> } {
+function world(o: { db?: Db; changed?: (ownerId: string, agentId: string) => void } = {}): { hub: ExternalHub; port: DbAgentPort; seam: ReturnType<typeof createWaitingSeam> } {
   const pool = o.db ?? app.deps.db;
   const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: pool });
   const config = {
@@ -40,7 +40,7 @@ function world(o: { db?: Db } = {}): { hub: ExternalHub; port: DbAgentPort; seam
   } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
   const port = createAgentPort({ db: pool, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
-  return { port, seam, hub: new ExternalHub({ db: pool, config, port, log: quiet }) };
+  return { port, seam, hub: new ExternalHub({ db: pool, config, port, log: quiet, ...(o.changed === undefined ? {} : { changed: o.changed }) }) };
 }
 
 let n = 0;
@@ -986,5 +986,87 @@ describe("the stored deadline holds inside the locked operations (review #26), a
     // The sweep applies the stored outcome.
     await hub.sweep();
     expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_no_answer" });
+  });
+});
+
+describe("why a reply could not be made, for its owner", () => {
+  it("a failure with a next step of its own keeps it; any other word of a connector — one newer than this site — is the plain failure", async () => {
+    for (const [code, error] of [
+      ["not_logged_in", "agent_signed_out"],
+      ["limit_reached", "agent_used_up"],
+      ["product_missing", "agent_config"],
+      ["product_error", "agent_error"],
+      ["a_word_of_tomorrow", "agent_error"],
+    ] as const) {
+      const { hub } = world();
+      const { owner, run, connection, own } = await ownRun();
+      const s = await socketOf(connection);
+      hub.attach(s);
+      await hub.ready(s);
+      const { offerId } = offerIn(s);
+      await hub.accept(s, { offerId });
+      await hub.failed(s, { offerId }, code);
+      expect([code, await rowOf(run.id)]).toEqual([code, expect.objectContaining({ status: "failed", error })]);
+      // Its owner may ask again once it is put right.
+      expect((await api<{ run: unknown }>(app, owner, "GET", `/api/conversations/${own}/run`)).json.run).toMatchObject({ id: run.id, error });
+    }
+  });
+});
+
+describe("who is online, and who is told", () => {
+  it("an Agent paused as its computer connects is not listed to the computer, and is online the moment it is asked about once resumed — no reconnect", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    await db.query("update agents set paused = true where principal_id = $1", [run.agentId]);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    expect(s.frames.find((f) => f.type === "ready")!.agents).toEqual([]);
+    await db.query("update agents set paused = false where principal_id = $1", [run.agentId]);
+    expect(hub.online(run.agentId)).toBe(true);
+    hub.detach(s);
+    expect(hub.online(run.agentId)).toBe(false);
+  });
+
+  it("the owner is told once when the computer comes and once when it goes; a window that takes the connection over is no going", async () => {
+    const told: string[][] = [];
+    const { hub } = world({ changed: (...a) => void told.push(a) });
+    const { owner, run, connection } = await ownRun();
+    const first = await socketOf(connection);
+    hub.attach(first);
+    await hub.ready(first);
+    expect(told).toEqual([[owner.id, run.agentId]]);
+    const second = await socketOf(connection);
+    hub.attach(second);
+    // (The old socket's close arrives after the new one took over: nothing went.)
+    hub.detach(first);
+    expect(told).toHaveLength(1);
+    await hub.ready(second);
+    told.length = 0;
+    hub.detach(second);
+    expect(told).toEqual([[owner.id, run.agentId]]);
+    hub.detach(second);
+    expect(told).toHaveLength(1);
+  });
+
+  it("the owner is told when the product's check begins to fail and when an answer ends that; a listener that throws stops nothing", async () => {
+    let told = 0;
+    const { hub } = world({
+      changed: () => {
+        told += 1;
+        throw new Error("a page that could not be told");
+      },
+    });
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const offer = offerIn(s);
+    await hub.accept(s, { offerId: offer.offerId });
+    told = 0;
+    await hub.failed(s, { offerId: offer.offerId }, "self_check_failed");
+    expect(told).toBe(1);
+    expect((await rowOf(run.id)).status).toBe("failed");
+    expect((await db.query<{ f: string | null }>("select check_failed as f from external_connections where id = $1", [connection])).rows[0]!.f).toBe("self_check_failed");
   });
 });

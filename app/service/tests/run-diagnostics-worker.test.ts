@@ -6,7 +6,7 @@ import { systemTokens } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { DEFAULT_REASONING_ALLOWANCE } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
-import { InputTooLong } from "../src/models/gateway.ts";
+import { InputTooLong, type ModelCall } from "../src/models/gateway.ts";
 import { halfWindow, ReplyWindows, resolveForRun, resolveModel } from "../src/models/resolve.ts";
 import * as hints from "../src/providers/hints.ts";
 import * as providers from "../src/providers/store.ts";
@@ -47,7 +47,7 @@ const nothing = async () => {};
 async function run(models: ScriptedGateway, options: {
   window?: number; rounds?: number; next?: "final" | "stop" | "busy" | "interrupt"; image?: boolean;
   stop?: boolean; ordinary?: boolean; resize?: boolean; shouldStop?: () => boolean;
-  check?: () => void;
+  check?: () => void; cachePrefix?: ModelCall["cachePrefix"]; cached?: boolean;
 } = {}) {
   const model = await resolve(options.window);
   const system = { rest: "界".repeat(1000), passage: "" };
@@ -62,8 +62,11 @@ async function run(models: ScriptedGateway, options: {
     floor_kept: true, summary_backlog: 0, summary_carried: false, tools_removed_for_room: false,
   });
   const prepared: Prepared = {
-    diagnostics: { record: diagnostics, reasoningBasis: model.reasoningBasis, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered" },
-    call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages },
+    diagnostics: {
+      record: diagnostics, reasoningBasis: model.reasoningBasis, entries: context.stamps.length, drawing: options.ordinary ? "unavailable" : "offered",
+      ...(options.cached === true ? { cachesPrompts: true as const } : {}),
+    },
+    call: { ...model.call, reasoning: model.reasoning, system: system.rest, messages: context.messages, ...(options.cachePrefix ? { cachePrefix: options.cachePrefix } : {}) },
     tools: options.ordinary ? [] : [tool],
     inputChars: context.tokens + systemTokens(system),
     toolRun: options.ordinary ? null : {
@@ -76,11 +79,15 @@ async function run(models: ScriptedGateway, options: {
   let stopped = options.stop ?? false;
   const retryWindow = vi.fn(async () => prepared);
   const endings: RunEnd["status"][] = [];
+  const settled: Array<Parameters<AgentPort["finish"]>[2]> = [];
   const port: AgentPort = {
     claimNext: async () => ({ id: "r", agentId: "a", ownerId: "o", conversationId: "c" }),
     begin: async () => options.resize ? { ...prepared, retryWindow } : prepared,
     emit: no, acknowledge: async () => "posted", post: async () => "posted", release: nothing, progressed: nothing,
-    finish: async (_run, end) => { endings.push(end.status); },
+    finish: async (_run, end, usage) => {
+      endings.push(end.status);
+      settled.push(usage);
+    },
     shouldStop: options.shouldStop ?? (() => stopped), activity: no, toolsWorked: nothing, toolsUnusable: nothing,
     tool: async () => ({ activity: "search", output: {} }),
     extend: async () => {
@@ -99,7 +106,7 @@ async function run(models: ScriptedGateway, options: {
   });
   expect(await worker.runOnce()).toBe(true);
   expect(models.calls.some((request) => Object.hasOwn(request, "diagnostics"))).toBe(false);
-  return { diagnostics, extended, retryWindow, endings };
+  return { diagnostics, extended, retryWindow, endings, settled };
 }
 
 describe("a reply at the highest level", () => {
@@ -229,6 +236,36 @@ describe("a reply at the highest level", () => {
       shown_entries: 1, reasoning_basis: "saved", reasoning_sent: "max", tool_rounds: 0, tools_offered: sent === false ? 0 : 1,
       drawing: sent === undefined ? "unknown" : sent ? "offered" : "omitted_by_gateway",
     });
+  });
+
+  it("adds up what each round read from a cache and wrote to one, a charged failure's included, and tells silence from zero", async () => {
+    const usage = { inputTokens: 80, outputTokens: 3, cachedInputTokens: 50, cacheWriteTokens: 20 };
+    const counts = async (models: ScriptedGateway, ordinary = false) => {
+      const { diagnostics: r } = await run(models, { ordinary, cached: true });
+      return [r.cache_read_tokens, r.cache_write_tokens];
+    };
+    expect(await counts(scriptedGateway().callTools([call], { usage }).fail("thinking_exhausted", { usage: { ...usage, cachedInputTokens: 16 } }))).toEqual([66, 40]);
+    expect(await counts(scriptedGateway().callTools([call]).reply("1", { usage }))).toEqual([50, 20]);
+    expect(await counts(scriptedGateway().reply("1", { usage: { inputTokens: 1, outputTokens: 1 } }), true)).toEqual([null, null]);
+    expect(await counts(scriptedGateway().reply("1", { usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 } }), true)).toEqual([0, null]);
+    // Settlement is told both counts over the rounds that reported them, to price what was read (metering/prices.ts `costMicro`).
+    const { settled } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage: { inputTokens: 90, outputTokens: 4, cachedInputTokens: 70 } }));
+    expect(settled).toEqual([{ inputTokens: 170, outputTokens: 7, cachedInputTokens: 120, cacheWriteTokens: 20 }]);
+    // A deployment that caches nothing keeps neither count, whatever the vendor reports: the one version nine says so with null.
+    const { diagnostics: plain } = await run(scriptedGateway().callTools([call], { usage }).reply("1", { usage }));
+    expect([plain.version, plain.cache_read_tokens, plain.cache_write_tokens]).toEqual([9, null, null]);
+  });
+
+  it("a call that can be made again behind the same text keeps its place in the cache, a one-off call asks for none", async () => {
+    const cachePrefix = { system: 3, withoutTools: 2, turns: 1 };
+    const places = async (models: ScriptedGateway, next?: "final") => {
+      await run(models, { next, cachePrefix });
+      return models.calls.map((c) => [c.steps?.length ?? 0, c.cachePrefix]);
+    };
+    expect(await places(scriptedGateway().callTools([call]).reply("1"))).toEqual([[0, cachePrefix], [1, cachePrefix]]);
+    // The forced last round has a line of its own before the history; the fallback has neither the tools nor the rounds.
+    expect(await places(scriptedGateway().callTools([call]).reply("1"), "final")).toEqual([[0, cachePrefix], [1, { ...cachePrefix, turns: 0 }]]);
+    expect(await places(scriptedGateway().callTools([call]).fail("provider_unavailable", { status: 400 }).reply("1"))).toEqual([[0, cachePrefix], [1, cachePrefix], [0, undefined]]);
   });
 
   it.each([undefined, 1_050_000])("the same messages and tool round at a window of %s", async (window) => {

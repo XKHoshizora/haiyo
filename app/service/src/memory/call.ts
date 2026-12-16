@@ -19,23 +19,30 @@ import { getMemoryModel, type MemoryModelChoice } from "./store.ts";
  *
  * Whose model: the owner's own choice (`accounts.memory_model`, a model they could give an Agent: a free-tier site model or a
  * model of their own provider) when they made one, else the site's memory model. A choice that cannot be used is never
- * replaced by the site's model — that would spend what the owner chose not to spend: the call is not made. The one exception
- * is a paid site model stored before such a choice was refused (`memoryChoice`): the site pays either way, so it is read as no
- * choice. A site model is charged to the memory allowance, a model of their own provider costs the site nothing (`admitRun`).
+ * replaced by the site's model — that would spend what the owner chose not to spend: the call is not made. The two exceptions
+ * are site models (`memoryChoice`), which the site pays for either way, so each is read as no choice: a paid one stored before
+ * such a choice was refused, and one the site no longer has. A site model is charged to the memory allowance, a model of their
+ * own provider costs the site nothing (`admitRun`).
  */
 
 /**
- * The site model memory calls use: `MEMORY.model` when it names a site model, else the free-tier site model that costs
- * least per token (input plus output price; the lowest id among equals), else null.
+ * The site model memory calls use: the one the back office pinned for this job (`siteJobs.memory`, src/site-config.ts: pinned at its
+ * first publication to what was used then, and changed only there; null: none), else `MEMORY.model` — the deployment's starting value —
+ * when it names a site model, else the free-tier site model that costs least per token (input plus output price; the lowest id among
+ * equals), else null. Only ever a model offered to everybody: one the back office offers to the operator alone (`onlyFor`) carries
+ * nobody else's notes.
  */
-export function memoryModel(config: Pick<Config, "siteModels" | "memory">): SiteModel | null {
-  const named = config.memory.model;
+export function memoryModel(config: Pick<Config, "siteModels" | "memory" | "siteJobs">): SiteModel | null {
+  const pinned = config.siteJobs?.memory;
+  if (pinned === null) return null;
+  const open = config.siteModels.filter((m) => m.onlyFor === undefined);
+  const named = pinned ?? config.memory.model;
   if (named !== null) {
-    const site = config.siteModels.find((m) => m.id === named);
+    const site = open.find((m) => m.id === named);
     if (site) return site;
   }
   let cheapest: SiteModel | null = null;
-  for (const m of config.siteModels) {
+  for (const m of open) {
     if (m.tier !== "free") continue;
     if (cheapest === null) {
       cheapest = m;
@@ -56,8 +63,12 @@ export function memoryModel(config: Pick<Config, "siteModels" | "memory">): Site
 export const paidSiteChoice = (config: Pick<Config, "siteModels">, choice: MemoryModelChoice | null): boolean =>
   choice?.source === "site" && config.siteModels.find((m) => m.id === choice.id)?.tier === "paid";
 
-/** The owner's choice as memory calls follow it: `own`, or null (the site's memory model) when it is a paid site model (`paidSiteChoice`). */
-export const memoryChoice = (config: Pick<Config, "siteModels">, own: MemoryModelChoice | null): MemoryModelChoice | null => (paidSiteChoice(config, own) ? null : own);
+/**
+ * The owner's choice as memory calls follow it: `own`, or null (the site's memory model) when it is a paid site model (`paidSiteChoice`)
+ * or a site model the site no longer has (taken out of the list, a version restored without it): a choice is never stranded.
+ */
+export const memoryChoice = (config: Pick<Config, "siteModels">, own: MemoryModelChoice | null): MemoryModelChoice | null =>
+  paidSiteChoice(config, own) || (own?.source === "site" && !config.siteModels.some((m) => m.id === own.id)) ? null : own;
 
 /**
  * The model a call for `ownerId` is made on, ready to call: their choice `own` (`memoryChoice`), else the site's memory model; null

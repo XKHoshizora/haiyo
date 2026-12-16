@@ -111,12 +111,12 @@ export function noticeRequest(statement: string, options: readonly Option[]): Ju
 
 /** A partial choice cannot tell us the best option. Both questions require the same complete distribution;
  * only the ordinary pick offers nobody. Ties between Agents go to the lowest id (the order of optionsFor). */
-export function topOption(options: readonly Option[], answer: Answer | undefined, nobody: boolean): { option: Option; p: number } | null {
+export function topOption<T extends Pick<Option, "key">>(options: readonly T[], answer: Answer | undefined, nobody: boolean): { option: T; p: number } | null {
   if (answer?.type !== "choice") return null;
   const probabilities = answer.probabilities;
   let sum = nobody ? probabilities.get(NOBODY) : 0;
   if (sum === undefined) return null;
-  let best: { option: Option; p: number } | null = null;
+  let best: { option: T; p: number } | null = null;
   for (const option of options) {
     const p = probabilities.get(option.key);
     if (p === undefined) return null;

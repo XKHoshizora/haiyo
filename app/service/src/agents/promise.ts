@@ -1,5 +1,7 @@
+import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
-import { askFriendJudge, reserveOptional, type FriendJudgeDeps } from "./friends/judge.ts";
+import { askFriendJudge, type FriendJudgeDeps } from "./friends/judge.ts";
+import { releaseJudgement, reserveOptional } from "../judge/day.ts";
 
 /**
  * The question measured on the three languages (docs/design/2026-12-15-said-it-would.md, unkept_b).
@@ -7,7 +9,9 @@ import { askFriendJudge, reserveOptional, type FriendJudgeDeps } from "./friends
  * model's whole conversation in place of the last message, would no longer be what was measured.
  */
 const TOOL: Readonly<Record<string, string>> = { generate_image: "画图", search_web: "联网搜索", search_messages: "查聊天记录", send_file: "写文件并发送", read_file: "读文件", current_time: "看时间",
-  ask_agent: "请其他 Agent 帮忙", consult_owner: "请示主人", my_activity: "查看自己的动态", search_own_words: "查自己说过的话" };
+  ask_agent: "请其他 Agent 帮忙", consult_owner: "请示主人", my_activity: "查看自己的动态", search_own_words: "查自己说过的话",
+  // (Timers, agents/timers: an Agent that says it will remind or report at a time and sets nothing is the promise this question finds.)
+  timer: "定时做事" };
 const abilities = (tools: readonly string[]) => tools.flatMap((tool) => TOOL[tool] ?? []);
 const stateOf = (s: { tools: string[]; owner: string; reply: string; used: readonly string[] }) => ({
   agent_can: abilities(s.tools), person_said: s.owner, agent_reply: s.reply, tools_used_in_this_reply: abilities(s.used),
@@ -34,13 +38,12 @@ const unkept = {
 } as const;
 
 /**
- * Like a reply's guard, count the question on the speaker's owner and the site before sending it.
- * A refused count or a stop while waiting for the day lock leaves the judge alone. Once asked, even a
+ * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
+ * waiting for the day's row leaves the judge alone; a stop after the unit was taken, before asking, gives it back. Once asked, even a
  * failed call costs that unit. This check can only give the Agent another turn: no answer can veto a post.
  */
 export async function unkeptPromise(
   deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands"> },
-  ownerId: string,
   state: Parameters<typeof stateOf>[0],
   stop: AbortSignal,
   stopped: () => boolean,
@@ -48,8 +51,11 @@ export async function unkeptPromise(
 ): Promise<boolean> {
   const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
   if (mode === "off" || at === null || stop.aborted || stopped()) return false;
-  if (await reserveOptional(deps, ownerId, stop)) return false;
-  if (stop.aborted || stopped()) return false;
+  if (await reserveOptional(deps, stop)) return false;
+  if (stop.aborted || stopped()) {
+    await releaseJudgement(deps.db, siteDay(new Date(), deps.config.siteTimezone), "optional").catch(() => {});
+    return false;
+  }
   asked();
   const answer = (await askFriendJudge(deps, stateOf(state), [unkept], stop))?.get(unkept.key);
   return !stop.aborted && !stopped() && mode === "on" && answer?.type === "noul" && answer.p >= at;

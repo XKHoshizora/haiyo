@@ -240,6 +240,21 @@ describe("GET /api/usage", () => {
     ]);
   });
 
+  it("recent.replies counts the replies that finished: one that failed or was stopped is no reply, though what it was charged stays in the points", async () => {
+    const a = await signUp(app, "usagefinished");
+    const x = await insertAgent(a.id, "finished_bot");
+    await insertUsage(a.id, x, { cost_micro: 1_000_000 });
+    await insertUsage(a.id, x, { cost_micro: 250_000, outcome: "stopped" });
+    await insertUsage(a.id, x, { cost_micro: 0, outcome: "failed" });
+    // A model whose only reply was stopped was still paid for; one that only ever failed, for nothing, is no usage at all.
+    await insertUsage(a.id, x, { model: "big", cost_micro: 500_000, outcome: "stopped" });
+    await insertUsage(a.id, x, { model: "broken", source: "provider", cost_micro: 0, outcome: "failed" });
+    expect((await api(app, a, "GET", "/api/usage")).json.recent).toEqual([
+      { agentId: x, purpose: "reply", model: "fast", source: "site", points: "1.25", replies: 1 },
+      { agentId: x, purpose: "reply", model: "big", source: "site", points: "0.5", replies: 0 },
+    ]);
+  });
+
   it("recent.points is what you were charged (allowance and balance), not the true cost: what was forgiven is left out", async () => {
     const a = await signUp(app, "usagecharged");
     const x = await insertAgent(a.id, "charged_bot");

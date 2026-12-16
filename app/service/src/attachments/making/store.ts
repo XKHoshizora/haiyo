@@ -6,7 +6,7 @@ import { COLUMN_TYPES, TOTAL_KINDS, type Preview, type Table } from "./table.ts"
 export type Made = Table | MadeDocument;
 
 /**
- * Where a made file's structure and preview are kept (migration 154: `attachments.made`, `attachments.preview`), beside the file's own
+ * Where a made file's structure and preview are kept (migration 160: `attachments.made`, `attachments.preview`), beside the file's own
  * row. Written once, in the transaction that stores the file; read back only through a check of its shape, so a row written by another
  * version of the service is either understood or not shown — never half-read.
  */

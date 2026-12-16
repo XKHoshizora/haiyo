@@ -95,6 +95,7 @@ const SERVICE_KEYS = [
   "ALLOWANCE",
   "WHISPERS",
   "SOCIAL",
+  "FRIENDS",
   "ERRANDS",
   "OTHERS",
   "AGENTS",

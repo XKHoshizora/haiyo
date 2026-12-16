@@ -163,30 +163,28 @@ const inputOf = (s: Spec): unknown => (s.written ? (readWritten(argumentsOf(s)) 
 
 /**
  * What the table should come to, by the reference: each calc value and the total in the model's terms, as exact decimals, and how the
- * column shows them; or that it is refused, and why — `json` a JSON number that reached us as a double too large to be sure of,
+ * column shows them; or that it is refused, and why — `json` a JSON number that reached us as a double without its original digits,
  * `digits` more than 15 significant digits, `zero` a division by zero, `hidden` a nonzero result shown as zero, `excel` a value
  * Excel's own arithmetic would show differently.
  */
 function expected(s: Spec): { refuse: string | null; values: Q[]; total: Q | null; decimals: number } {
   const inFile = (k: Kind, x: Q) => (k === "percent" ? over(x, [100n, 1n]) : x);
   const none = { values: [], total: null, decimals: 0 };
-  // What each typed number is, as we receive it: its source exactly (quoted, or its own text read), or the double's shortest form.
+  // A parsed double cannot establish the original digits, even for an apparently small integer.
   const typed: Q[][] = [];
   for (const row of s.rows) {
     const read: Q[] = [];
     for (const v of row) {
-      if (!v.quoted && !s.written) {
-        const d = Number(v.source);
-        if (Math.abs(d) >= 1e9) return { refuse: "json", ...none };
-        read.push(d === 0 ? [0n, 1n] : ofShortest(String(d)));
-      } else read.push(ofText(v.source));
+      if (!v.quoted && !s.written) return { refuse: "json", ...none };
+      read.push(ofText(v.source));
       if (sigDigits(read.at(-1)!) > 15) return { refuse: "digits", ...none };
     }
     typed.push(read);
   }
   const places = (k: 0 | 1) => Math.max(0, ...typed.map((row) => scaleOf(row[k]!)));
   const divides = s.calc.op === "/";
-  const d = s.calc.decimals ?? (divides ? Math.min(15, Math.max(2, places(0), places(1))) : undefined);
+  const d = s.calc.decimals ?? (divides ? Math.max(2, places(0), places(1)) : undefined);
+  if (divides && d! > 15) return { refuse: "scale", ...none };
   const values: Q[] = [];
   const excel: number[] = [];
   for (const [a, b] of typed) {
@@ -215,7 +213,8 @@ function expected(s: Spec): { refuse: string | null; values: Q[]; total: Q | nul
     const sum = values.reduce(plus, [0n, 1n] as Q);
     excelTotal = excel.reduce((p, n) => p + n, 0);
     if (s.calc.kind === "percent") {
-      const to = d ?? Math.min(15, Math.max(2, ...values.map(scaleOf)));
+      const to = d ?? Math.max(2, ...values.map(scaleOf));
+      if (to > 15) return { refuse: "scale", ...none };
       const exactly = over(sum, [BigInt(values.length), 1n]);
       total = evenAt(exactly, to);
       if (total[0] === 0n && exactly[0] !== 0n) return { refuse: "hidden", ...none };
@@ -236,7 +235,7 @@ function expected(s: Spec): { refuse: string | null; values: Q[]; total: Q | nul
   return { refuse: null, values, total, decimals };
 }
 /** What the refusal says, by its reason (the model is told the reason the reference finds). */
-const SAID: Record<string, RegExp> = { json: /二进制小数/, digits: /有效数字/, zero: /除以 0/, hidden: /看不出来/, excel: /Excel 打开后/ };
+const SAID: Record<string, RegExp> = { json: /重新.*文字/, scale: /小数/, digits: /有效数字/, zero: /除以 0/, hidden: /看不出来/, excel: /Excel 打开后/ };
 
 // --- reading the file back, as Excel would recalculate it ------------------------------------------------------------------------
 
@@ -332,8 +331,13 @@ describe(`numbers (seed ${SEED}, ${CASES} cases)`, () => {
     const r = random(SEED);
     let made = 0;
     const why: Record<string, number> = {};
-    for (let n = 0; n < CASES; n++) {
-      const s = tableSpec(r);
+    // A parsed call with bare numbers has to retry with the original digits as text. Each generated table can succeed only once.
+    const cases = Array.from({ length: CASES }, () => tableSpec(r)).flatMap((spec): Spec[] => {
+      if (spec.written || spec.rows.every(([a, b]) => a.quoted && b.quoted)) return [spec];
+      const rows: Spec["rows"] = spec.rows.map(([a, b]) => [{ ...a, quoted: true }, { ...b, quoted: true }]);
+      return [spec, { ...spec, rows }];
+    });
+    for (const [n, s] of cases.entries()) {
       const want = expected(s);
       why[want.refuse ?? "made"] = (why[want.refuse ?? "made"] ?? 0) + 1;
       const out = checkTable(inputOf(s));
@@ -402,12 +406,12 @@ describe(`numbers (seed ${SEED}, ${CASES} cases)`, () => {
 // --- typed totals: by their words, in any text cell; numbers alone never ---------------------------------------------------------
 
 describe(`typed totals (seed ${SEED}, ${CASES} cases)`, () => {
-  const TOTALS = ["Total", "合计", "合计（元）", "(Total)", "- Total", "Grand Total", "小計", "総計", "計", "SUBTOTAL", "本月合计", "Sum"];
-  const NOT_TOTALS = ["Total includes tax", "Summary", "设计费", "会計", "Summer sale", "茶", "第3项", "备注", ""];
+  const TOTALS = ["Total", "合计", "合计（元）", "(Total)", "- Total", "Grand Total", "Grand Total USD", "Total incl. VAT", "合計金額（税込）", "总计（含税）", "小計", "総計", "計", "SUBTOTAL", "本月合计", "Sum"];
+  const NOT_TOTALS = ["Total includes tax", "Lump Sum", "Dim Sum", "Summary", "设计费", "会計", "Summer sale", "茶", "第3项", "备注", ""];
   it("a total's label in any text cell of any row is refused; anything else — notes that mention a total, 1, 2, 3, zeros — is a row", () => {
     const r = random(SEED + 3);
     for (let n = 0; n < CASES; n++) {
-      const rows = Array.from({ length: r.int(2, 6) }, (_, i) => [r.pick(["", `SKU-${i}`]), r.pick(NOT_TOTALS), r.pick([i + 1, 0, 100 * (i + 1)])]);
+      const rows = Array.from({ length: r.int(2, 6) }, (_, i) => [r.pick(["", `SKU-${i}`]), r.pick(NOT_TOTALS), String(r.pick([i + 1, 0, 100 * (i + 1)]))]);
       const typed = r.next() < 0.5;
       if (typed) rows[r.int(0, rows.length - 1)]![r.int(0, 1)] = r.pick(TOTALS);
       const out = checkTable([{ columns: [{ title: "编号", type: "text" }, { title: "说明", type: "text" }, { title: "金额", type: "money" }], rows }]);
@@ -449,7 +453,7 @@ describe(`dates (seed ${SEED})`, () => {
       const out = checkTable([
         {
           columns: [{ title: "名", type: "text" }, { title: "日", type: "date" }, { title: "天数", type: "number" }, { title: "到", type: "date", calc: "[日]+[天数]" }, { title: "隔", type: "number", calc: "[到]-[日]" }],
-          rows: [["a", iso, step]],
+          rows: [["a", iso, String(step)]],
         },
       ]);
       const target = ms + step * 86_400_000;

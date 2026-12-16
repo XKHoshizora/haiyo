@@ -32,7 +32,8 @@ const routed = (name: string) => {
 };
 const model = (name: string, over: Record<string, unknown> = {}) => {
   const { vision, pdf, reasoning, contextTokens } = modelHints(name);
-  return { name, automaticAbilities: { vision, pdf, reasoning }, effectiveContextTokens: over.contextTokens ?? contextTokens ?? 131000, ...routed(name), ...over };
+  const automatic = over.contextTokens === undefined ? {} : { automaticContextTokens: contextTokens ?? 131000 };
+  return { name, automaticAbilities: { vision, pdf, reasoning }, effectiveContextTokens: over.contextTokens ?? contextTokens ?? 131000, ...automatic, ...routed(name), ...over };
 };
 /** A test's answer without the interface it names (design §10: the test's answers carry `protocol`; the list's do not). */
 const withoutProtocol = ({ protocol: _, ...rest }: Record<string, unknown>) => rest;
@@ -48,8 +49,10 @@ describe("creating and reading providers", () => {
     const edit = (models: unknown[]) => api(app, owner, "PATCH", `/api/providers/${p.id}`, { models });
     expect((await edit([{ name, contextTokens: 16000 }])).status).toBe(200);
     const read = (await api(app, owner, "GET", "/api/providers")).json.providers[0].models[0];
-    expect(read).toMatchObject({ contextTokens: 16000, effectiveContextTokens: 16000 });
+    // What clearing it would give, so the form's hint never previews another size than saving would take.
+    expect(read).toMatchObject({ contextTokens: 16000, effectiveContextTokens: 16000, automaticContextTokens: 1_050_000 });
     expect((await edit([{ name }])).json.models).toEqual(p.models);
+    expect(p.models[0]).not.toHaveProperty("automaticContextTokens");
   });
 
   it("answers the Provider: the baseUrl normalised, the key's last four, models with conservative defaults", async () => {
@@ -78,7 +81,7 @@ describe("creating and reading providers", () => {
       apiKey: "sk-live-abcdef-WXYZ1234",
       // The view adds how each is called and the size a call would get today. Only a size the
       // owner chose belongs in storage: keep contextTokens in this comparison for the second model.
-      models: res.json.models.map(({ via: _via, basis: _basis, effectiveContextTokens: _effective, automaticAbilities: _automatic, ...stored }: Record<string, unknown>) => stored),
+      models: res.json.models.map(({ via: _via, basis: _basis, effectiveContextTokens: _effective, automaticContextTokens: _blank, automaticAbilities: _automatic, ...stored }: Record<string, unknown>) => stored),
       // Its one interface, following its main address, and where the key may go (design 2026-12-04 §2).
       interfaces: { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }] },
       keyOrigins: ["https://api.example.com"],

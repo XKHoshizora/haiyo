@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { endMemoryCalls, memoryCall, memoryModel, type MemoryCallDeps } from "../src/memory/call.ts";
+import { endMemoryCalls, memoryCall, memoryChoice, memoryModel, type MemoryCallDeps } from "../src/memory/call.ts";
 import type { SiteModel } from "../src/config.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -221,6 +221,19 @@ describe("memoryModel", () => {
   it("is null when no site model is free-tier and none is named", () => {
     expect(memoryModel({ siteModels: [site("p", "paid", 1, 1)], memory: memory(null) })).toBeNull();
     expect(memoryModel({ siteModels: [], memory: memory(null) })).toBeNull();
+  });
+  it("is never a model only the operator may choose (模型与功能's 先只给我自己试): not as the cheapest, not named, not pinned", () => {
+    const mine = { ...site("a_mine", "free", 0, 0), onlyFor: ["someone"] };
+    expect(memoryModel({ siteModels: [...models, mine], memory: memory(null) })?.id).toBe("c_cheap");
+    expect(memoryModel({ siteModels: [...models, mine], memory: memory("a_mine") })?.id).toBe("c_cheap");
+    expect(memoryModel({ siteModels: [...models, mine], memory: memory(null), siteJobs: { memory: "a_mine" } })?.id).toBe("c_cheap");
+    // (A job pinned to none has none.)
+    expect(memoryModel({ siteModels: models, memory: memory("c_cheap"), siteJobs: { memory: null } })).toBeNull();
+  });
+
+  it("an owner's own choice of a site model the site no longer has gives way to the site's memory model: nothing is stranded", () => {
+    expect(memoryChoice({ siteModels: models }, { source: "site", id: "gone" })).toBeNull();
+    expect(memoryChoice({ siteModels: models }, { source: "site", id: "b_mid" })).toEqual({ source: "site", id: "b_mid" });
   });
 });
 

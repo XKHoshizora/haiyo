@@ -5,7 +5,7 @@ import { useStore } from "../data/store.jsx";
 import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
-import { convTitle, isAgent, myAgents, nameOf, shownNameOf } from "../state/selectors.js";
+import { convTitle, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { blockBetween, directConvWith, eligibleFriends, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -29,7 +29,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const groups = state.social?.groups === true;
-  const [held] = useFriends(null, groups);
+  const [held, , heldKnown] = useFriends(null, groups);
   const [title, setTitle] = useState(null);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(initialAgent ? [initialAgent] : []);
@@ -128,7 +128,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
         {problem && <p className="field-msg" role="alert">{problem}</p>}
         <fieldset className="checks" disabled={busy !== null}>
           <legend>已选 {chosen.length} 位</legend>
-          {options.size === 0 && <p className="muted">请先添加好友或创建 Agent。</p>}
+          {/* (Before the first sync has answered, and my Agents' friends' list too, not everybody is known yet: reading, not an empty address book.) */}
+          {options.size === 0 && (state.loaded && heldKnown ? <p className="muted">请先添加好友或创建 Agent。</p> : <p className="muted" role="status">正在读取…</p>)}
           {options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
           {shown.map((p) => (
             <label key={p.id}>
@@ -143,24 +144,16 @@ export function NewGroupModal({ initialAgent, onClose }) {
   );
 }
 
-/** A friend watching through an Agent already reads here, but has no speaking seat yet.
- * A group started with Agents can take just those invitations here. Bringing in Agents
- * there still belongs to its own picker, with its own friendship and block checks. */
-export function friendsToAdd(state, conv) {
-  const friends = eligibleFriends(state, conv.members);
-  if (conv.social?.kind !== "group") return friends;
-  const watching = new Set(conv.memberRoles.filter((m) => m.role === "observer").map((m) => m.id));
-  return friends.filter((id) => watching.has(id));
-}
-
-/** "添加成员": my friends, then my own Agents that are not deleted and not in it yet. */
+/** "添加成员": my friends, then my own Agents that are not deleted and not in it yet. A friend watching through an Agent
+ * already reads here but has no speaking seat, so is offered as well. In a group started with Agents it offers friends
+ * alone: bringing in Agents there belongs to its own picker, with its own friendship and block checks. */
 export function AddMemberModal({ conv, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const [query, setQuery] = useState("");
   const [added, setAdded] = useState([]);
   const friendsOnly = conv.social?.kind === "group";
-  const offered = friendsToAdd(state, conv);
+  const offered = eligibleFriends(state, conv.members);
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
   const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
@@ -182,9 +175,9 @@ export function AddMemberModal({ conv, onClose }) {
   return (
     <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
-      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的旁观好友。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
+      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或与你有拉黑关系。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
       {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
-      <ul className="member-rows" aria-label="可添加的好友">
+      <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>
             <Avatar id={id} size={40} />
@@ -199,7 +192,7 @@ export function AddMemberModal({ conv, onClose }) {
       {shownAgents.length > 0 && (
         <>
           <h3>我的 Agent</h3>
-          <ul className="member-rows" aria-label="可添加的 Agent">
+          <ul className="member-rows people-rows" aria-label="可添加的 Agent">
             {shownAgents.map((a) => (
               <li key={a.id}>
                 <Avatar id={a.id} size={40} />
@@ -217,19 +210,38 @@ export function AddMemberModal({ conv, onClose }) {
   );
 }
 
-/** The creator removes a member, or an owner their own Agent: confirm first (an Agent in words of its own). */
+/** The creator removes a member, or an owner their own Agent: confirm first (an Agent in words of its own). A person whose
+ * Agents are here too leaves one question, as leaving does (`LeaveModal`). Taking them all comes first: while an Agent
+ * stays its owner goes on reading, which is not what taking somebody out sounds like. */
 export function RemoveMemberModal({ conv, memberId, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const name = nameOf(state, memberId);
   const agent = isAgent(state, memberId);
-  const confirm = async () => {
-    const res = await run("remove", () => actions.removeMember(conv.id, memberId), (e) => groupErrorText(agent ? "removeAgent" : "remove", e));
+  const theirs = agent ? [] : conv.members.filter((id) => isAgent(state, id) && ownerOf(state, id) === memberId);
+  const started = conv.social?.kind === "group";
+  const remove = async (keepAgents) => {
+    const send = () => (!agent && (started || theirs.length) ? actions.removePerson(conv.id, memberId, keepAgents) : actions.removeMember(conv.id, memberId));
+    const res = await run("remove", send, (e) => groupErrorText(agent ? "removeAgent" : "remove", e));
     if (res.ok) {
       dispatch({ type: "toast", text: `已将${name}移出群聊` });
       onClose();
     }
   };
+  const confirm = () => remove(false);
+  if (theirs.length) {
+    const names = theirs.slice(0, 3).map((id) => nameOf(state, id)).join("、") + (theirs.length > 3 ? `等 ${theirs.length} 位` : "");
+    return (
+      <Modal title={`移除${name}`} onClose={onClose} locked={busy !== null} footer={<Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>}>
+        <p>{name}的 Agent（{names}）也在群里，要一起移出吗？</p>
+        <p className="muted">一起移出后，{name}就看不到这个群了。Agent 留下的话，{name}还能旁观和发言，有人邀请才能重新加入。</p>
+        <div className="stack-actions">
+          <Btn variant="danger" disabled={busy !== null} onClick={confirm}>连同 Agent 一起移出</Btn>
+          <Btn disabled={busy !== null} onClick={() => remove(true)}>只移出{name}，Agent 留下</Btn>
+        </div>
+      </Modal>
+    );
+  }
   return (
     <Modal
       title={`移除${name}`}

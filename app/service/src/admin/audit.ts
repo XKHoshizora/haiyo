@@ -3,6 +3,7 @@ import type { Db, Queryable } from "../db.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { sendMail, type MailPolicy } from "../auth/mailer.ts";
 import { CHANGE_KEEP_DAYS } from "../memory/sweep.ts";
+import { activeOwnerEmails } from "./owners.ts";
 import type { Role } from "./permissions.ts";
 
 /**
@@ -320,9 +321,7 @@ export async function checkpointClosedDays(db: Db, policy: MailPolicy, log: Audi
     await t.query(`select pg_advisory_xact_lock(hashtextextended('${CHECKPOINT_LOCK}', 0))`);
     // Today, on the clock that stamps the rows (the database's), read once the lock is held; `now` is for tests.
     const today = now ? utcDay(now) : (await t.query<{ day: string }>("select (clock_timestamp() at time zone 'UTC')::date::text as day")).rows[0]!.day;
-    const { rows: owners } = await t.query<{ email: string }>(
-      `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by o.id`,
-    );
+    const owners = await activeOwnerEmails(t);
     const { rows: start } = await t.query<{ day: string | null }>(
       `select coalesce((select (max(day) + 1)::text from admin_checkpoints),
                        (select (min(at at time zone 'UTC'))::date::text from admin_audit),
@@ -346,7 +345,7 @@ export async function checkpointClosedDays(db: Db, policy: MailPolicy, log: Audi
     for (const d of days) await t.query("insert into admin_checkpoints (day, row_count, hash) values ($1, $2, $3)", [d.day, d.count, d.hash]);
     const found = await reconcile(t);
     const mail = checkpointMail(days, found);
-    for (const o of owners) await sendMail(t, "admin_checkpoint", o.email, mail.subject, mail.body, policy);
+    for (const email of owners) await sendMail(t, "admin_checkpoint", email, mail.subject, mail.body, policy);
     for (const d of days) log.info({ metric: "admin_checkpoint", day: d.day, count: d.count, hash: d.hash }, "audit checkpoint mailed");
     log.info({ metric: "admin_reconciliation", findings: findingsOf(found) }, "admin reconciliation");
     return days;

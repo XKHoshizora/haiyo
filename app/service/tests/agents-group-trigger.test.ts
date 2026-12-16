@@ -106,6 +106,14 @@ const runsOf = async (agentId: string, conv: string): Promise<RunView[]> =>
     )
   ).rows;
 
+/**
+ * The Agent's run that answers message `seq` in `conv`. Found by what it covers, never as the last by time: `created_at` is the
+ * database clock's at each transaction's start, and a clock stepped back between two of a test's transactions (as a virtual machine's
+ * time sync does) puts a later run first.
+ */
+const runFor = async (agentId: string, conv: string, seq: number): Promise<RunView | undefined> =>
+  (await runsOf(agentId, conv)).find((r) => r.covers === seq);
+
 const allRuns = async () => Number((await db.query("select count(*) n from agent_runs")).rows[0].n);
 
 /** Ends every active run, so that the next trigger queues a new one instead of folding. */
@@ -532,7 +540,7 @@ describe("an Agent's message in a group", () => {
     expect((await noticesOf(w.g, "agent_chain_paused")).length).toBe(2);
     // A person's mention is never refused by it.
     const asked = await say(w.member, w.g, "@beta 你说");
-    expect((await runsOf(b.id, w.g)).at(-1)).toMatchObject({ status: "queued", covers: asked, by: "human" });
+    expect(await runFor(b.id, w.g, asked)).toMatchObject({ status: "queued", covers: asked, by: "human" });
   });
 
   it("the chain budget: once an Agent's owner has paid its budget for its replies since a person's latest message, Agents' messages do not call it", async () => {
@@ -577,7 +585,7 @@ describe("an Agent's message in a group", () => {
 
     // A person's mention is never refused, and starts a new chain: Agents may call it again, and a new notice may come.
     const asked = await say(w.third, w.g, "@beta 你说说");
-    expect((await runsOf(b.id, w.g)).at(-1)).toMatchObject({ status: "queued", covers: asked, by: "human" });
+    expect(await runFor(b.id, w.g, asked)).toMatchObject({ status: "queued", covers: asked, by: "human" });
     await settleAll();
     expect((await agentSays(a.id, w.g, "@beta 四")).runs).toHaveLength(1);
     await settleAll();

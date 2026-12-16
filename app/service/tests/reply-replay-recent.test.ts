@@ -127,7 +127,8 @@ describe("the recent replies show what their searches found; the older ones the 
     const { signal: _signal, ...recorded } = later;
     for (const protocol of PROTOCOLS) {
       stub.reset();
-      for await (const _ of gateway.stream({ ...recorded, protocol, baseUrl: stub.baseUrl, apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) })) void _;
+      // (The recorded call is a site model's, whose key goes only to that model's origin (gateway `keyBound`): sent to the stub, the key is the stub's.)
+      for await (const _ of gateway.stream({ ...recorded, protocol, baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin], apiKey: "sk-stub", model: STUB_MODEL, signal: AbortSignal.timeout(10_000) })) void _;
       const body = stub.requests[0]!.body;
       const turns: unknown[] = body.messages ?? body.input ?? body.contents;
       const holding = turns.map((t) => JSON.stringify(t)).filter((t) => t.includes("的摘要1"));

@@ -5,6 +5,7 @@ import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
 import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
+import { countedJudge } from "../../judge/day.ts";
 import { argumentText, type ToolCall, type ToolSpec } from "../../models/gateway.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
@@ -24,6 +25,7 @@ import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
 import { SEND_FILE, sendFileSpec, sendFileOfficeSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -109,7 +111,7 @@ export interface ToolDeps {
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
   /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
-  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone">;
+  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -269,7 +271,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       // (With the arguments' own text where the provider streamed it: a table's numbers are read from it as written.)
       return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal, argumentText(call));
     case GENERATE_IMAGE:
-      return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: deps.judge }, scope, input as { prompt?: unknown; images?: unknown }, signal);
+      return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: countedJudge(deps, deps.judge) }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
@@ -360,12 +362,18 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // call past it writes nothing) and no activity kind (nothing is looked up, nothing shown while it runs).
       const sending = where.errand === undefined;
       const activity = where.activity && where.place === "own" && sending;
-      // A reply whose model may make Office files (`where.office`, send-file.ts `officeAllowed`) is offered the tool with `sheets` and
+      // Timers (agents/timers, design 2026-12-16 step 2): `timer`, after those, in the Agent's own conversation and in a group — never in a
+      // social conversation, an errand's turn or a timer's own reply (`where.timed`) — and only where the site has a decision model, which
+      // the tool asks before it saves one (with none, nothing a reply is offered or told differs from before timers). Its count is the
+      // reply's round cap alone, and nothing is shown while it runs. It acts only for its owner's own words: the tool decides that
+      // (timers/tool.ts), not its offer.
+      const timer = sending && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
+      // A reply whose model may make Office files (`where.office`) is offered the tool with `sheets` and
       // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
       // (`officeStatus`); every other reply exactly as before.
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
         sending
-          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : [])], ...(where.office === true ? { statusOf: officeStatus } : {}) }
+          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : [])], ...(where.office === true ? { statusOf: officeStatus } : {}) }
           : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);

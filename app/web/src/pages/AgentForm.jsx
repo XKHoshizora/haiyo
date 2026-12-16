@@ -2,7 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
-import { NAME_PART_PATTERN, agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
+import { agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { PROACTIVE_LEVELS, isProactiveLevel } from "../data/viewmodel.js";
 import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
 import { Btn, Field, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
@@ -18,6 +18,7 @@ import { useDecision } from "./AgentChatBits.jsx";
 import { LEVELS, ModelPicker, PROVIDERS_PAGE, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { CONNECT_COPY, ConnectAgent } from "./ConnectAgent.jsx";
+import { randomPart, suggestHandle } from "./agentHandle.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
@@ -112,18 +113,6 @@ export function openAgentChat(state, dispatch, actions, conversationId, { replac
   // (`replace` waits with it: the chat takes the entry of the page that asked, as it would have at once.)
   dispatch({ type: "nav", patch: { opening: { convId: conversationId, replace } } });
   actions.syncNow();
-}
-
-const BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz";
-export const randomPart = () => Array.from({ length: 6 }, () => BASE36[Math.floor(Math.random() * 36)]).join("");
-
-/**
- * The name part suggested for `name` (the account name is `<my handle>.<name part>`): the name itself when it makes one
- * (spaces as "_"), else agent_ + `random`.
- */
-export function suggestHandle(name, random) {
-  const ascii = name.trim().toLowerCase().replace(/[\s-]+/g, "_");
-  return NAME_PART_PATTERN.test(ascii) ? ascii : `agent_${random}`;
 }
 
 /** The name part's box, after my handle and the dot shown as a fixed prefix (`id` and `aria-*` come from `Field`). */
@@ -476,6 +465,8 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
 
   const options = choiceList(sources, agent?.model ?? null, agent?.reasoning ?? "none");
   const choice = sources.status === "ready" ? options.find((o) => o.key === f.model) ?? null : null;
+  // The model the Agent has (saved): its look's 画一张 draws with it, whatever the form now holds unsaved.
+  const savedChoice = agent && sources.status === "ready" ? options.find((o) => o.key === modelKey(agent.model ?? null)) ?? null : null;
   const levels = choice?.levels ?? ["none"];
   // The level shown is the one it runs at (`effectiveLevel`); the saved one (`f.reasoning`) is kept until I pick another.
   const reasoning = effectiveLevel(levels, f.reasoning);
@@ -922,7 +913,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
               ) : (
                 <div className="field">
                   <span className="field-label">形象</span>
-                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} canDraw={choice?.canDraw !== false} />
+                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} canDraw={savedChoice?.canDraw !== false} />
                   {/* (The picture taken away elsewhere while its description was typed: the box went with it, so its line is said here.) */}
                   {look.gone && (
                     <p className="field-msg" role="status">

@@ -6,6 +6,7 @@ import type { AttachmentRef } from "../messages/model.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import type { BlobStore } from "./blob.ts";
 import { discardBlob, holdBlob, releaseBlob, type BlobOutcome } from "./pending.ts";
+import { detailsLine } from "../log-errors.ts";
 
 /**
  * Class of the per-uploader quota lock. Two-key advisory locks live in a key space of their own, so this
@@ -265,7 +266,7 @@ async function retire(
 export async function sweepOrphans(
   deps: { db: Db; blobs: BlobStore },
   olderThanMinutes: number,
-  log: SweepLog = { error: (details, msg) => console.error(msg, details) },
+  log: SweepLog = { error: (details, msg) => console.error(msg, detailsLine(details)) },
   o: { keepStoredPictures?: boolean } = {},
 ): Promise<number> {
   const { rows } = await deps.db.query<{ id: string; conversation_id: string; uploader_id: string }>(

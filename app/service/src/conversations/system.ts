@@ -60,6 +60,8 @@ const VENDORS: Readonly<Partial<Record<Product, string>>> = {
   dots: "OpenAI",
   grok: "xAI",
   muse: "Meta",
+  claude_app: "Anthropic",
+  chatgpt: "OpenAI",
 };
 
 /**
@@ -266,7 +268,7 @@ async function renderNoticeDetail(
       if (e.watching) return { text: `${n(e.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观` };
       return { text: `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的创建者` : ""}` };
     case "member_removed":
-      return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊` };
+      return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊${e.watching ? `，${n(e.principalId)}的 Agent 还在群里，仍可旁观` : ""}` };
     case "agent_pulled":
       return { text: `${n(e.actorId)}把${n(e.agentId)}拉进了群` };
     case "agent_group_fused":
@@ -381,7 +383,9 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   fuse_hours: "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
   done_b: "已谈完",
   ended_b: "{A} 结束了这次对话。",
-  points_self: "你今天的点数用完了，这次先停在这里。",
+  // What X may use of A's points is used up: the allowance and the balance, or the balance alone for a model that is paid for (never
+  // "today's points" while some of A's free amount is left).
+  points_self: "{X} 能用的点数用完了，这次先停在这里。",
   share_self: "你今天能用 {Y} 的额度用完了，这次先停在这里。",
   privacy_spent: "今天的隐私核对次数用完了，{X} 先不发新内容，这次先停在这里。",
   peer_stopped: "对方今天没法继续，这次先停在这里。",
@@ -401,6 +405,9 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   supplement_unsent: "{X} 还没发出的补充没有发给 {Y}。",
   // The back office (migration 118): an operator ended it (a person's account disabled; later `errand.end`) — to both owners alike.
   ended_operator: "这次托办已被管理员结束。",
+  // `provisional` / `provisional_b` once that side's summary will not be written (its final refused): nothing said of a summary.
+  unsettled: "先谈到这里，还有没定的。",
+  unsettled_b: "先谈到这里，还有没定的。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
 export const ERRAND_LINE_OTHER = "托办有了新进展";

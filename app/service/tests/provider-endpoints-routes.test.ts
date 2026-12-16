@@ -111,7 +111,8 @@ describe("creating with interfaces, and with the shorthand (§10)", () => {
         { protocol: "openai_chat", baseUrl: `${root()}/v1`, override: false },
         { protocol: "anthropic", baseUrl: `${root()}/claude/v1`, override: true },
       ],
-      models: [plain("m", { interface: "anthropic", interfaceBy: "owner", via: "anthropic", basis: "owner" }), plain("n", { via: "openai_chat", basis: "default" })],
+      // (`automaticVia`: where 自动 would call the pinned model instead, as an unpinned one of the same kind is.)
+      models: [plain("m", { interface: "anthropic", interfaceBy: "owner", via: "anthropic", basis: "owner", automaticVia: "openai_chat" }), plain("n", { via: "openai_chat", basis: "default" })],
     });
     expect(await endpointRows(res.json.id)).toEqual([
       { protocol: "anthropic", base_url: `${root()}/claude/v1` },
@@ -295,7 +296,7 @@ describe("PATCH: interfaces, overrides, the model's interface, and their errors 
     expect(ticked.json.endpoints[2]).toEqual({ protocol: "gemini", baseUrl: `${root()}/g/v1beta`, override: true });
 
     const pinned = await patch(owner, id, { models: [{ name: "gpt-6-sol", interface: "anthropic" }] });
-    expect(pinned.json.models[0]).toEqual(gpt({ interface: "anthropic", interfaceBy: "owner", via: "anthropic", basis: "owner" }));
+    expect(pinned.json.models[0]).toEqual(gpt({ interface: "anthropic", interfaceBy: "owner", via: "anthropic", basis: "owner", automaticVia: "openai_chat" }));
     // A model sent without `interface` keeps the stored choice; null is 自动 again.
     expect((await patch(owner, id, { models: [{ name: "gpt-6-sol", vision: true }] })).json.models[0]).toMatchObject({ interface: "anthropic", interfaceBy: "owner", vision: true });
     expect((await patch(owner, id, { models: [{ name: "gpt-6-sol", interface: null }] })).json.models[0]).toEqual(gpt({ via: "openai_chat", basis: "family" }));

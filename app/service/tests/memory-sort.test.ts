@@ -53,6 +53,38 @@ const ownerUsed = async (id = ownerId) =>
 const used = async () => (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from judge_usage")).rows[0]!.calls;
 const optionKeys = (q: unknown): string[] => Object.keys((q as { options: object }).options);
 const today = () => siteDay(new Date(), app.deps.config.siteTimezone);
+/** Memory's own judgements of today, another owner's (`rival`): what its share of the site's day is held to. */
+const memoryUsed = async (calls: number) =>
+  db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3) on conflict (owner_id, day) do update set calls = excluded.calls", [rival, today(), calls]);
+
+/**
+ * `db` whose statements — its own and those of the transactions it opens (a judgement's unit is taken in one) — are shown to `on` first,
+ * which may refuse one by throwing.
+ */
+function intercepted(on: (sql: string) => void): Db {
+  const wrap = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(t, prop, receiver) {
+        if (prop === "query")
+          return (sql: string, ...rest: unknown[]) => {
+            try {
+              on(sql);
+            } catch (err) {
+              return Promise.reject(err);
+            }
+            return (t as unknown as { query: (...a: unknown[]) => unknown }).query(sql, ...rest);
+          };
+        if (prop === "tx") return (fn: (c: object) => unknown) => (t as unknown as { tx: (f: (c: object) => unknown) => unknown }).tx((c) => fn(wrap(c)));
+        return Reflect.get(t, prop, receiver);
+      },
+    });
+  return wrap(db);
+}
+/** A db whose statements matching `when` reject. */
+const failing = (when: RegExp): Db =>
+  intercepted((sql) => {
+    if (when.test(sql)) throw new Error("db hiccup");
+  });
 
 beforeEach(async () => {
   judge.calls.splice(0);
@@ -116,15 +148,6 @@ describe("sortNote", () => {
 });
 
 describe("failures of the database around the call", () => {
-  /** A db whose statements matching `when` reject. */
-  const failing = (when: RegExp): Db =>
-    new Proxy(db, {
-      get(target, prop, receiver) {
-        if (prop !== "query") return Reflect.get(target, prop, receiver);
-        return (sql: string, ...rest: unknown[]) =>
-          when.test(sql) ? Promise.reject(new Error("db hiccup")) : (target.query as (...a: unknown[]) => unknown)(sql, ...rest);
-      },
-    });
   const notes = [{ id: "n1", text: "note 1" }];
 
   it("a failing limit check: vault / null, nothing thrown, no call made", async () => {
@@ -134,10 +157,11 @@ describe("failures of the database around the call", () => {
     expect(judge.calls).toHaveLength(0);
   });
 
-  it("a failing count does not change the judge's answer", async () => {
+  it("a unit that cannot be taken before asking: vault / null, nothing thrown, no call made", async () => {
     judge.answer(() => ({ sort: 0.9, d0: 0.9 }));
-    expect(await sortNote(deps({ db: failing(/insert into judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    expect(await duplicateOf(deps({ db: failing(/insert into judge_usage/) }), "新", notes)).toBe("n1");
+    expect(await sortNote(deps({ db: failing(/insert into judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await duplicateOf(deps({ db: failing(/insert into judge_usage/) }), "新", notes)).toBeNull();
+    expect(judge.calls).toHaveLength(0);
   });
 
   it("a failed or hung judge call is still counted", async () => {
@@ -297,23 +321,34 @@ describe("the owner's allowance", () => {
     expect(await ownerUsed()).toBe(1);
   });
 
-  it("memory's checks stop at judgeShare of the site's daily limit (by default a quarter of it, since I3's flip): past it each caller's no-answer behaviour, no call", async () => {
-    expect(app.deps.config.memory.judgeShare).toBe(0.25);
+  it("memory's checks stop at judgeShare of the site's daily limit (by default a fifth of it, since pictures have a share of their own): past it each caller's no-answer behaviour, no call", async () => {
+    expect(app.deps.config.memory.judgeShare).toBe(0.2);
     judge.answer(() => ({ sort: 0.9, "faithful*": 0.9, d0: 0.9 }));
     const site = { judge: { ...JUDGE, dailyLimit: 20 } };
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 4) on conflict (day) do update set calls = 4", [today()]);
+    await memoryUsed(3);
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    // 5 of 20: a quarter of the site's day is used, memory asks no more.
+    // 4 of 20, all memory's own: a fifth of the site's day, memory asks no more.
     const before = judge.calls.length;
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(await resortNote(deps({}, site), "x", "owner")).toBeNull();
     expect(await duplicateOf(deps({}, site), "新", [{ id: "a", text: "a" }])).toBeNull();
     expect(await addsNothing(deps({}, site), { kind: "rewrite", sources: ["a"], result: "b" }, 0.6)).toBe(false);
     expect(judge.calls).toHaveLength(before);
-    expect(await used()).toBe(5);
+    expect(await used()).toBe(1);
     // A larger share lets them on.
     expect(await sortNote(deps({}, { ...site, ...withMemory({ judgeShare: 0.8 }) }), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    expect(await used()).toBe(6);
+    expect(await used()).toBe(2);
+  });
+
+  it("what everyone else asked of the site's day is none of memory's: unasked replies, portraits, errands, friend chats — memory goes on at any of it, until the day itself is used up", async () => {
+    judge.answer(() => ({ sort: 0.9 }));
+    const site = { judge: { ...JUDGE, dailyLimit: 20 } };
+    await db.query("insert into judge_usage (day, calls, unasked_calls, optional_calls) values ($1::date, 18, 10, 5)", [today()]);
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
+    expect([await used(), await ownerUsed()]).toEqual([20, 2]);
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect([await used(), await ownerUsed()]).toEqual([20, 2]);
   });
 
   it("a failed or hung call is still counted for the owner", async () => {
@@ -324,20 +359,13 @@ describe("the owner's allowance", () => {
     expect(await ownerUsed()).toBe(2);
   });
 
-  it("a failing allowance check means no answer; a failing count changes no answer", async () => {
-    const failing = (when: RegExp): Db =>
-      new Proxy(db, {
-        get(target, prop, receiver) {
-          if (prop !== "query") return Reflect.get(target, prop, receiver);
-          return (sql: string, ...rest: unknown[]) => (when.test(sql) ? Promise.reject(new Error("db hiccup")) : (target.query as (...a: unknown[]) => unknown)(sql, ...rest));
-        },
-      });
+  it("a failing allowance check, or a unit that cannot be taken before asking, means no answer: nothing is asked", async () => {
     judge.answer(() => ({ sort: 0.9, d0: 0.9 }));
     expect(await sortNote(deps({ db: failing(/select calls from memory_judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(await duplicateOf(deps({ db: failing(/select calls from memory_judge_usage/) }), "新", [{ id: "a", text: "a" }])).toBeNull();
+    expect(await sortNote(deps({ db: failing(/insert into memory_judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await duplicateOf(deps({ db: failing(/insert into memory_judge_usage/) }), "新", [{ id: "a", text: "a" }])).toBeNull();
     expect(judge.calls).toHaveLength(0);
-    expect(await sortNote(deps({ db: failing(/insert into memory_judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    expect(await duplicateOf(deps({ db: failing(/insert into memory_judge_usage/) }), "新", [{ id: "a", text: "a" }])).toBe("a");
   });
 });
 
@@ -547,7 +575,7 @@ describe("ownerAsked", () => {
     expect(await ownerAsked(deps({ judge: null }), ["x"])).toBe(false);
     const before = judge.calls.length;
     expect(await ownerAsked(deps({}, withMemory({ judgePerOwnerDay: 1 })), ["x"])).toBe(false);
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 5) on conflict (day) do update set calls = 5", [today()]);
+    await memoryUsed(5);
     expect(await ownerAsked(deps({ ownerId: rival }, { judge: { ...JUDGE, dailyLimit: 10 } }), ["x"])).toBe(false);
     expect(judge.calls).toHaveLength(before);
   });
@@ -585,13 +613,6 @@ describe("ownerAsked", () => {
 describe("askAllOutcome: the answers, or why there are none", () => {
   const Q1 = [{ key: "k", type: "noul" as const, instructions: "i" }];
   const ask = (d: SortDeps, closing?: AbortSignal, opts: Omit<AskOptions, "closing"> = {}) => askAllOutcome(d, "s", Q1, "sort", { ...opts, closing });
-  const failing = (when: RegExp): Db =>
-    new Proxy(db, {
-      get(target, prop, receiver) {
-        if (prop !== "query") return Reflect.get(target, prop, receiver);
-        return (sql: string, ...rest: unknown[]) => (when.test(sql) ? Promise.reject(new Error("db hiccup")) : (target.query as (...a: unknown[]) => unknown)(sql, ...rest));
-      },
-    });
 
   it("an answer is answered and started; askAll returns the same map", async () => {
     judge.answer(() => ({ k: 0.7 }));
@@ -600,52 +621,45 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     expect(await used()).toBe(2);
   });
 
-  it("refused before anything is sent: no judge, the owner's day, memory's share, a limit that cannot be read, the service closing for a caller that is not charged for what it does not send — none started, none counted", async () => {
+  it("refused before anything is sent: no judge, the owner's day, memory's share, a limit that cannot be read, the service closing — none started, none counted", async () => {
     judge.answer(() => ({ k: 0.7 }));
     const none = (why: string) => ({ answers: null, why, started: false });
     expect(await ask(deps({ judge: null }))).toEqual(none("no_judge"));
     expect(await ask(deps({}, { judge: null }))).toEqual(none("no_judge"));
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 2)", [ownerId, today()]);
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 2 })))).toEqual(none("owner_limit"));
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 5) on conflict (day) do update set calls = 5", [today()]);
+    await memoryUsed(3);
     expect(await ask(deps({}, { judge: { ...JUDGE, dailyLimit: 10 } }))).toEqual(none("site_share"));
     expect(await ask(deps({ db: failing(/^\s*select calls from memory_judge_usage/) }))).toEqual(none("limit_unread"));
     expect(await ask(deps({ db: failing(/^\s*select calls from judge_usage/) }))).toEqual(none("limit_unread"));
     const closed = new AbortController();
     closed.abort();
-    expect(await ask(deps(), closed.signal, { chargeUnsent: false })).toEqual(none("closing"));
+    expect(await ask(deps(), closed.signal)).toEqual(none("closing"));
     expect(judge.calls).toHaveLength(0);
-    expect(await used()).toBe(5);
+    expect(await used()).toBe(0);
     expect(await ownerUsed()).toBe(2);
   });
 
-  it("every other caller, the service already closing: counted for the site and the owner, as before this lane (096f217); nothing sent (fix 2, G1)", async () => {
+  it("the service already closing: nothing sent and nothing counted, whoever asks (its unit is taken only for a question that is asked)", async () => {
     judge.answer(() => ({ k: 0.7 }));
     const closed = new AbortController();
     closed.abort();
     expect(await ask(deps(), closed.signal)).toEqual({ answers: null, why: "closing", started: false });
     expect(await askAll(deps(), "s", Q1, "sort", closed.signal)).toBeNull();
     expect(judge.calls).toHaveLength(0);
-    expect([await used(), await ownerUsed()]).toEqual([2, 2]);
+    expect([await used(), await ownerUsed()]).toEqual([0, 0]);
   });
 
-  it("no place among the client's calls in flight is busy: nothing was sent (not started), counted as every call is", async () => {
+  it("a request that sent nothing gives its unit back, for the site and the owner (no place among the client's calls in flight: busy; a key unset); one that went out keeps it, answered or not", async () => {
     judge.answer(() => new JudgeError("busy"));
     expect(await ask(deps())).toEqual({ answers: null, why: "busy", started: false });
-    expect(await used()).toBe(1);
-    expect(await ownerUsed()).toBe(1);
-  });
-
-  it("chargeUnsent false (the persona aid): a request that sent nothing is not counted for the site or the owner; one that went out is", async () => {
-    judge.answer(() => new JudgeError("busy"));
-    expect(await ask(deps(), undefined, { chargeUnsent: false })).toEqual({ answers: null, why: "busy", started: false });
     judge.answer(() => new JudgeError("key_unset"));
-    expect(await ask(deps(), undefined, { chargeUnsent: false })).toEqual({ answers: null, why: "failed", started: false });
+    expect(await ask(deps())).toEqual({ answers: null, why: "failed", started: false });
     expect([await used(), await ownerUsed()]).toEqual([0, 0]);
     judge.answer(() => new JudgeError("status"));
-    expect(await ask(deps(), undefined, { chargeUnsent: false })).toEqual({ answers: null, why: "failed", started: true });
+    expect(await ask(deps())).toEqual({ answers: null, why: "failed", started: true });
     judge.answer(() => ({ k: 0.5 }));
-    await ask(deps(), undefined, { chargeUnsent: false });
+    await ask(deps());
     expect([await used(), await ownerUsed()]).toEqual([2, 2]);
   });
 
@@ -665,9 +679,9 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     await db.query("update memory_judge_usage set calls = 2 where owner_id = $1", [ownerId]);
     expect((await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).answers).not.toBeNull();
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
-    // The site: memory's share (0.25 since I3's flip) of 20 is 5, half of it 2.5.
+    // The site: memory's share (0.2 since pictures have one of their own) of 20 is 4, half of it 2.
     await db.query("delete from memory_judge_usage");
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 3) on conflict (day) do update set calls = 3", [today()]);
+    await memoryUsed(3);
     const site = { judge: { ...JUDGE, dailyLimit: 20 } };
     expect(await ask(deps({}, site), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "site_share", started: false });
     expect((await ask(deps({}, site))).answers).not.toBeNull();
@@ -675,38 +689,32 @@ describe("askAllOutcome: the answers, or why there are none", () => {
 
   /** `db`, aborting `closing` as the site's judgements of the day are read (after the owner's). */
   const stopsOnRead = (closing: AbortController): Db =>
-    new Proxy(db, {
-      get(target, prop, receiver) {
-        if (prop !== "query") return Reflect.get(target, prop, receiver);
-        return (sql: string, ...rest: unknown[]) => {
-          if (/^\s*select calls from judge_usage/.test(sql)) closing.abort();
-          return (target.query as (...a: unknown[]) => unknown)(sql, ...rest);
-        };
-      },
-    }) as Db;
+    intercepted((sql) => {
+      if (/^\s*select calls from judge_usage/.test(sql)) closing.abort();
+    });
 
-  it("the service stopping while the limits are read, for a caller not charged for what it does not send (the persona aid): closing, nothing sent, nothing counted", async () => {
+  it("the service stopping while the limits are read: closing, nothing sent, the unit given back", async () => {
     judge.answer(() => ({ k: 0.5 }));
     const closing = new AbortController();
-    expect(await ask(deps({ db: stopsOnRead(closing) }), closing.signal, { chargeUnsent: false })).toEqual({ answers: null, why: "closing", started: false });
+    expect(await ask(deps({ db: stopsOnRead(closing) }), closing.signal)).toEqual({ answers: null, why: "closing", started: false });
     expect(judge.calls).toHaveLength(0);
     expect([await used(), await ownerUsed()]).toEqual([0, 0]);
   });
 
-  it("the service stopping while the limits are read, for every other caller (a dream's faithful check): counted for the site and the owner, as before this lane (096f217) (fix 2, G1)", async () => {
+  it("the service stopping while the limits are read, for a dream's faithful check too: nothing sent, nothing counted", async () => {
     judge.answer(() => ({ "faithful*": 0.9 }));
     const closing = new AbortController();
     expect(await addsNothing(deps({ db: stopsOnRead(closing) }), { kind: "rewrite", sources: ["a"], result: "b" }, 0.6, closing.signal)).toBe(false);
     expect(judge.calls).toHaveLength(0);
-    expect([await used(), await ownerUsed()]).toEqual([1, 1]);
+    expect([await used(), await ownerUsed()]).toEqual([0, 0]);
   });
 
   it("no request went out and a channel found no place: busy, whatever the last channel's reason (fix 2, G2)", async () => {
     judge.answer(() => new JudgeError("key_unset", false, true));
-    expect(await ask(deps(), undefined, { chargeUnsent: false })).toEqual({ answers: null, why: "busy", started: false });
+    expect(await ask(deps())).toEqual({ answers: null, why: "busy", started: false });
     // One went out: failed.
     judge.answer(() => new JudgeError("key_unset", true, true));
-    expect(await ask(deps(), undefined, { chargeUnsent: false })).toEqual({ answers: null, why: "failed", started: true });
+    expect(await ask(deps())).toEqual({ answers: null, why: "failed", started: true });
   });
 
   it("a request made that gave no answer is failed and started: any JudgeError that went out, a timeout; a missing key is no failure but an answer without it (every key unset: below)", async () => {

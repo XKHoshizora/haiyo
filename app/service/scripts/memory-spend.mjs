@@ -6,7 +6,8 @@
 //   DATABASE_URL=postgres://... node scripts/memory-spend.mjs [--days N] [--points P]      (default 30 days, 20 points)
 //
 // Reads only DATABASE_URL from the environment; every statement runs in a READ ONLY transaction. `--points` is the site's
-// MEMORY.freeDailyPoints (20 unless the site set another). The numbers are the service's own `readSpend` (src/memory/spend.ts).
+// MEMORY.freeDailyPoints (20 unless the site set another, or the back office's 每日额度 changed it: give the number in effect).
+// The numbers are the service's own `readSpend` (src/memory/spend.ts).
 import pg from 'pg'
 import { formatSpend, readSpend } from '../src/memory/spend.ts'
 

@@ -2,6 +2,7 @@
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROBE_SYSTEM } from "../src/products/claude.ts";
 import type { Envelope, RunMcp } from "../src/protocol/frames.ts";
 
 export const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.mjs");
@@ -26,6 +27,8 @@ export interface FakeScenario {
   bare?: Partial<Omit<FakeScenario, "bare" | "loggedIn">>;
   /** What `claude auth status --json` answers. */
   loggedIn?: boolean;
+  /** A probe rewrites the fake's own file before its init (the product updating itself while it is tried). */
+  changeOnProbe?: boolean;
 }
 export interface FakeRecord {
   argv: string[];
@@ -37,22 +40,38 @@ export interface FakeRecord {
   stdinBeforeInit: boolean;
   stdin: string | null;
   childPid: number | null;
+  /** The script's path as the launch named it. */
+  given?: string;
+  /** A probe (products/claude.ts: our own neutral system text and line, before a combination's first launch is given anything). */
+  probe?: boolean;
 }
 
-/** A fresh folder holding a copy of the fake and its scenario; `records()` reads what each launch recorded, in launch order. */
-export function fakeClaude(scenario: FakeScenario): { dir: string; command: { command: string; args: string[] }; records(): FakeRecord[]; scenario(s: FakeScenario): void } {
+/**
+ * A fresh folder holding a copy of the fake and its scenario; `records()` reads what each launch recorded, in launch order — its login
+ * questions included, its probes (`probes()`: the launches products/claude.ts makes with our own neutral text before a combination is
+ * proven) not. The fake tells a probe by its system text (`PROBE_SYSTEM`, handed to it with the scenario).
+ */
+export function fakeClaude(scenario: FakeScenario): {
+  dir: string;
+  command: { command: string; args: string[] };
+  records(): FakeRecord[];
+  probes(): FakeRecord[];
+  scenario(s: FakeScenario): void;
+} {
   const dir = mkdtempSync(join(tmpdir(), "hy-fake-"));
   copyFileSync(FAKE_CLAUDE, join(dir, "fake-claude.mjs"));
-  const write = (s: FakeScenario) => writeFileSync(join(dir, "scenario.json"), JSON.stringify(s));
+  const write = (s: FakeScenario) => writeFileSync(join(dir, "scenario.json"), JSON.stringify({ ...s, probeSystem: PROBE_SYSTEM }));
   write(scenario);
+  const all = (): FakeRecord[] =>
+    readdirSync(dir)
+      .filter((f) => /^record-\d+\.json$/.test(f))
+      .sort((a, b) => Number(a.slice(7, -5)) - Number(b.slice(7, -5)))
+      .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as FakeRecord);
   return {
     dir,
     command: { command: process.execPath, args: [join(dir, "fake-claude.mjs")] },
-    records: () =>
-      readdirSync(dir)
-        .filter((f) => /^record-\d+\.json$/.test(f))
-        .sort((a, b) => Number(a.slice(7, -5)) - Number(b.slice(7, -5)))
-        .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as FakeRecord),
+    records: () => all().filter((r) => r.probe !== true),
+    probes: () => all().filter((r) => r.probe === true),
     scenario: write,
   };
 }

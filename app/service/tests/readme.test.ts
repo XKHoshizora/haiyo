@@ -5,7 +5,7 @@ import { BUILT } from "../src/errands/basis.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { WHEN_GROUPS } from "./helpers/agent-group-routes.ts";
-import { WHEN_ADMIN_WIRED, WHEN_WIRED, WITH_OR_WITHOUT_EXTERNAL } from "./helpers/external-routes.ts";
+import { WHEN_ADMIN_WIRED, WHEN_CLOUD, WHEN_WIRED, WITH_OR_WITHOUT_EXTERNAL } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -54,8 +54,9 @@ describe("README route reference", () => {
     // The admin host has a table of its own (admin-host.test.ts compares the entire table with that app).
     for (const r of WHEN_ADMIN_WIRED) expect([r, README.includes(`| \`${r}\` |`), served.includes(r)]).toEqual([r, true, false]);
     expect(WHEN_WIRED.filter((r) => r.includes("/desk"))).toHaveLength(4);
-    for (const r of [...WHEN_WIRED, ...WHEN_GROUPS]) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
-    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !WHEN_GROUPS.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r)) }).toEqual({
+    // And those of an assistant in a vendor's cloud only with a gate of their own open besides (tests/external/cloud-gate.test.ts).
+    for (const r of [...WHEN_WIRED, ...WHEN_CLOUD, ...WHEN_GROUPS]) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
+    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !WHEN_GROUPS.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r) && !(WHEN_CLOUD as readonly string[]).includes(r)) }).toEqual({
       undocumented: [],
       notServed: [],
     });
@@ -87,6 +88,14 @@ describe("README memory settings", () => {
     for (const counter of ["gate_candidates", "gate_would_drop", "gate_kept_asked", "gate_unjudged", "gate_replace_would_drop", "judge_memory_call_gate", "judge_memory_call_gate_observe"]) {
       expect(README.includes(`\`${counter}\``)).toBe(true);
     }
+  });
+});
+
+describe("README, 怎么跟你说话", () => {
+  it("lists the setting with the defaults the service starts with, and every counter it adds", () => {
+    const row = README.split("\n").find((line) => line.startsWith("| `learn` |"));
+    expect(JSON.parse(row!.split("|")[2]!.trim().slice(1, -1))).toEqual(app.deps.config.memory.learn);
+    for (const counter of ["line", "stood", "unjudged", "noticed", "not_form", "against_persona", "learned", "again", "taken_back", "yes", "no", "undone"]) expect([counter, README.includes(`\`manner_${counter}\``)]).toEqual([counter, true]);
   });
 });
 

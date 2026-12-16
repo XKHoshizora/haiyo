@@ -3,6 +3,7 @@ import { mentionsAtSend } from "../src/agents/mentions.ts";
 import { createAgentPort, staleAfterMs, type DbAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
 import { triggerFromAgent } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
+import { recordSearch } from "../src/agents/tools/web/hold.ts";
 import { SEARCH_WEB, WEB_LANE_BUDGET, WEB_REPLY_CAP } from "../src/agents/tools/web/words.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
@@ -104,7 +105,10 @@ function webBox(): Toolbox {
     offer: () => ({ tools: [WEB_SEARCH], perTool: { [SEARCH_WEB]: 3 }, kinds: { [SEARCH_WEB]: "web" }, web: "offered" }),
     run: async (scope) => {
       const pre = await scope.holdSearch!();
-      return { output: typeof pre === "string" ? { refused: pre } : { held: true } };
+      if (typeof pre === "string") return { output: { refused: pre } };
+      // (The engine answered, saying nothing of its cost.)
+      await recordSearch(db, pre, { answered: true }, 1_000_000_000n);
+      return { output: { held: true } };
     },
   };
 }
@@ -233,11 +237,10 @@ describe("the money of a reply that offers tools", () => {
   }
 
   // The same amount at a web search's pre-hold (tools/web/hold.ts): what settlement can charge of the model, the last call's room
-  // included, beside the search's price. Before, the search counted the hold less that room and passed.
-  for (const [limit, truth] of [
-    ["the reply's own number", ""],
-    ["the owner's number for others", ": spent so far reaching it, refused; a token below, made, though its price carries the day past it"],
-  ] as const) {
+  // included, beside the search's price. Before, the search counted the hold less that room and passed. (The reply's own bound no longer
+  // meets a search in points: a reply's searches are a number of them, whatever the model spent — site-numbers.ts `searchRoom`, the
+  // controller's ruling of 2026-12-16 — see the test after this one.)
+  for (const [limit, truth] of [["the owner's number for others", ": spent so far reaching it, refused; a token below, made, though its price carries the day past it"]] as const) {
     it(`a web search counts what settlement can take from the last call's room against ${limit}${truth}`, async () => {
       const others = limit === "the owner's number for others";
       const { owner, agent, conv } = await owned(others ? "srch_others" : "srch_own");
@@ -279,6 +282,22 @@ describe("the money of a reply that offers tools", () => {
       expect((await search(below)).output).toEqual({ held: true });
     });
   }
+
+  it("a reply's own bound never refuses its search for what its model spent: it may make TOOLS.maxPoints over the deployment's price of one, at least one", async () => {
+    const { owner, conv } = await owned("srch_count");
+    await grant(db, owner.id, 100n * POINT);
+    await say(owner, conv, "？");
+    // 2 points a search beside a bound of 3: one search a reply.
+    const config = withTools({ maxPoints: 3, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(2n * POINT) } });
+    const { port } = toolWorker(scriptedGateway(), webBox(), config);
+    const ticket = (await port.claimNext())!;
+    expect(isRunEnd(await port.begin(ticket))).toBe(false);
+    const none = { inputChars: 0, outputChars: 0 };
+    const search = (id: string) => port.tool(ticket, { id, name: SEARCH_WEB, input: { query: "北京 天气" } }, new AbortController().signal, undefined, { usage: U(1_000_000, 0), estimated: none });
+    // Its model has spent far past the bound: its one search is still made; a second is past its number.
+    expect((await search("s1")).output).toEqual({ held: true });
+    expect((await search("s2")).output).toEqual({ refused: WEB_REPLY_CAP });
+  });
 
   it("the chain budget counts what settlement can take from the last call's room: a relay's next call is its last once that reaches it", async () => {
     const { owner, agent } = await owned("chain_room");

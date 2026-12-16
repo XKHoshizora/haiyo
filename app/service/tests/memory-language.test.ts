@@ -487,7 +487,9 @@ describe("a conversion changes the language and nothing else, and says what it c
     const agent = await mustCreateAgent(app, owner, { model: FAST, persona: PERSONA });
     await seeded(owner, agent.id, "喜欢喝茶", false);
     expect((await setLanguage(owner, "en")).status).toBe(200);
-    await db.query(`update accounts set memory_model = '{"source":"site","id":"no-such-model"}'::jsonb where principal_id = $1`, [owner.id]);
+    // Their own provider's model, the provider since deleted. (A site model the site no longer has gives way to the site's memory
+    // model instead — memory/call.ts `memoryChoice`, tests/memory-call.test.ts — so it is not a choice that is gone.)
+    await db.query(`update accounts set memory_model = jsonb_build_object('source', 'provider', 'providerId', gen_random_uuid(), 'model', 'own-model') where principal_id = $1`, [owner.id]);
     const res = await convert(owner);
     expect([res.status, res.json]).toEqual([503, { error: "unavailable" }]);
     expect((await conversion(owner)).json).toEqual({ state: "idle" });

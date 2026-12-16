@@ -2,7 +2,7 @@ import http from "node:http";
 import type net from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import type { Protocol } from "../../src/config.ts";
-import { ModelError, TOOL_INPUT_HEAD, withArgumentText, type ModelCall, type ModelErrorCode, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../src/models/gateway.ts";
+import { ModelError, TOOL_INPUT_HEAD, withArgumentText, type ModelCall, type ModelErrorCode, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../src/models/gateway.ts";
 
 // --- a scripted gateway: what rule tests inject as `Deps.models` -----------------------------------------------------
 
@@ -10,13 +10,15 @@ export interface ReplyOptions {
   /** Streamed as `reasoning` deltas before the text. */
   reasoning?: string;
   /** The `finish` usage; default null (the upstream reported none). */
-  usage?: { inputTokens: number; outputTokens: number } | null;
+  usage?: ModelUsage | null;
   /** A pause before every delta (the signal still ends it at once). */
   delayMsPerChunk?: number;
   /** The `finish` says the model stopped for length. */
   truncated?: boolean;
   /** Deltas of at most this many code points (default 8). */
   chunkSize?: number;
+  /** The upstream refused the call's level and it was made without it: the call is told (`onEffortLeftOut`) as it starts. */
+  effortLeftOut?: true;
 }
 
 /** A call held by `hang()`. */
@@ -36,7 +38,7 @@ export interface CallToolsOptions {
   /** Streamed as `reasoning` deltas before the text. */
   reasoning?: string;
   /** The `finish` usage; default null (the upstream reported none). */
-  usage?: { inputTokens: number; outputTokens: number } | null;
+  usage?: ModelUsage | null;
   /** The `finish` says the round was cut at its output limit. */
   truncated?: boolean;
 }
@@ -44,7 +46,7 @@ export interface CallToolsOptions {
 type Step =
   | Answer
   | { kind: "tools"; calls: Array<{ name: string; input: unknown; id?: string; text?: string }>; options: CallToolsOptions }
-  | { kind: "fail"; code: ModelErrorCode; afterText: string; afterReasoning: string; status?: number; usage?: { inputTokens: number; outputTokens: number } }
+  | { kind: "fail"; code: ModelErrorCode; afterText: string; afterReasoning: string; status?: number; usage?: ModelUsage }
   | { kind: "cut"; text: string; reasoning: string }
   | { kind: "hang"; before: string; thought: string; gate: Promise<Answer>; reached: (call: ModelCall) => void };
 
@@ -76,7 +78,7 @@ export interface ScriptedGateway extends ModelGateway {
    * The next call throws `ModelError(code)` (with `usage`, as `thinking_exhausted` has it, and the upstream's HTTP `status`
    * when given), after streaming `afterText` if given.
    */
-  fail(code: ModelErrorCode, options?: { afterText?: string; afterReasoning?: string; status?: number; usage?: { inputTokens: number; outputTokens: number } }): ScriptedGateway;
+  fail(code: ModelErrorCode, options?: { afterText?: string; afterReasoning?: string; status?: number; usage?: ModelUsage }): ScriptedGateway;
   /** The next call streams `text`, then simply ends: no `finish`, no error (an upstream that cut the stream short). */
   cut(text: string, reasoning?: string): ScriptedGateway;
   /** The next call hangs until released (or until its signal aborts). */
@@ -127,7 +129,7 @@ function scriptedTurn(text: string, toolCalls: ToolCall[]): unknown {
 
 /** The finish of a scripted round. */
 function finished(
-  usage: { inputTokens: number; outputTokens: number } | null,
+  usage: ModelUsage | null,
   truncated: boolean,
   text: string,
   toolCalls: ToolCall[] = [],
@@ -284,6 +286,7 @@ export function scriptedGateway(): ScriptedGateway {
       yield finish;
       return;
     }
+    if (step.options.effortLeftOut) call.onEffortLeftOut?.();
     yield* emit("reasoning", step.options.reasoning ?? "");
     yield* emit("text", step.text);
     signal.throwIfAborted();

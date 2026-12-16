@@ -46,7 +46,11 @@ export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "pr
   // One life (migration 097, person-close.ts `closePerson`): a supplement of A's not yet posted when the card closed — removed, A told once.
   | "supplement_unsent"
   // The back office (migration 118): an operator ended it (cause `operator`) — both owners read 「这次托办已被管理员结束。」.
-  | "ended_operator";
+  | "ended_operator"
+  // A thread settled provisionally whose side's summary will not be written (that side's final refused): `provisional` / `provisional_b`
+  // without the summary they name — 「先谈到这里，还有没定的。」 to A / to B. A sentence never promises what is not there.
+  | "unsettled"
+  | "unsettled_b";
 
 /** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */
 export type Fuse = "turns" | "hours";

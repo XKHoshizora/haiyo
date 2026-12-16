@@ -88,7 +88,7 @@ async function serve(o: { enabled?: boolean; agents?: boolean; runsPerMinute?: n
     ...app.deps,
     config: {
       ...app.deps.config,
-      externalSwitch: { enabled: o.enabled ?? true },
+      externalSwitch: { enabled: o.enabled ?? true, download: false },
       ...(o.runsPerMinute === undefined ? {} : { agentRunsPerMinute: o.runsPerMinute }),
       ...(o.rateLimitScale === undefined ? {} : { rateLimitScale: o.rateLimitScale }),
     },

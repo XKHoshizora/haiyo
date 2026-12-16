@@ -44,6 +44,8 @@ export const PRODUCT_NAMES: Readonly<Record<Product, string>> = {
   dots: "dots",
   grok: "Grok Bot",
   muse: "Muse",
+  claude_app: "Claude",
+  chatgpt: "ChatGPT",
 };
 
 /** §3.5: the mark 「外接 · {产品}」 — the one place it is spelt. */
@@ -153,6 +155,11 @@ export interface SyncPrincipal extends Partial<AgentProfile> {
   kind: "human" | "agent";
   /** The reader's own 备注名 for it (principals/remarks.ts), only when they gave one; `displayName` stays its own name. */
   remark?: string;
+  /**
+   * An erased account's tombstone, or one of its Agents' (accounts/erase.ts): shown as its name, 已注销用户, with no avatar and nothing to
+   * open. Present only then.
+   */
+  erased?: true;
 }
 
 /** `remark` in a response schema: present only when the reader gave one (principals/remarks.ts). */
@@ -166,6 +173,7 @@ export const syncPrincipalSchema = z.object({
   kind: z.enum(["human", "agent"]),
   ...agentProfileShape,
   ...remarkShape,
+  erased: z.literal(true).optional(),
 });
 
 /** `principals` of a message read: every principal its messages name, by id. */
@@ -195,9 +203,10 @@ export function mentionedIn(m: WireMessage): string[] {
  */
 export async function readPrincipals(q: Queryable, ids: Iterable<string>, reader: { id: string; config: Partial<Pick<Config, "social">> }): Promise<SyncPrincipal[]> {
   const remarks = await remarksThere(q);
-  const { rows } = await q.query<{ id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null } & AgentProfileRow>(
-    `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind, ${agentProfileColumnsFor({ id: "$2::uuid", config: reader.config })}${remarkColumn(remarks, "p", "$2::uuid")}
-       from principals p ${AGENT_PROFILE_JOIN}
+  const { rows } = await q.query<{ id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null; erased: boolean } & AgentProfileRow>(
+    `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind,
+            (to_jsonb(coalesce(o, p)) ->> 'erased_at') is not null as erased, ${agentProfileColumnsFor({ id: "$2::uuid", config: reader.config })}${remarkColumn(remarks, "p", "$2::uuid")}
+       from principals p left join principals o on o.id = p.owner_id ${AGENT_PROFILE_JOIN}
       where p.id = any($1::uuid[]) order by handle`,
     [[...ids], reader.id],
   );
@@ -209,6 +218,7 @@ export async function readPrincipals(q: Queryable, ids: Iterable<string>, reader
     kind: p.kind,
     ...agentProfile(p),
     ...remarkOf(p),
+    ...(p.erased ? { erased: true as const } : {}),
   }));
 }
 

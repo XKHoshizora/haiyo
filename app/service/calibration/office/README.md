@@ -53,5 +53,4 @@ Every source is invented. Nothing a model writes is printed or kept: the runner 
 
 `tests/calibrate-office.test.ts` breaks each gate on purpose — a failed follow-up, a follow-up in words only, no table at all, an
 invented cell, a changed cell, wrong numbers, the right numbers under swapped titles — and each must fail its own gate and the run. On the held-out half, run once with the
-wording fixed. Until it is met, the site's models do not make Office files (`SITE_MODEL_OFFICE` stays `off`); a
-person's own models always may.
+wording fixed. Until it is met, leave `SITE_MODEL_OFFICE` at its default `off`. This deployment switch applies to site and personal models alike.

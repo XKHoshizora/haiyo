@@ -63,6 +63,7 @@ const GROUPS = {
     own_agent_required: "只选 Agent 时，请至少选一位自己的 Agent。",
     group_full: "群里最多 500 位成员，请少选几位。",
     forbidden: "这些成员暂时不能一起建群，请换人或换一位 Agent 再试。",
+    private_only: "选中的 Agent 里有一位是用网址连接的，只在和你的私聊里回复，不能进群。请换一位 Agent。",
     not_found: "有成员暂时无法加入，请重新选择。",
   },
   rename: {
@@ -94,6 +95,7 @@ const GROUPS = {
   addAgent: {
     not_found: "你已不在这个群聊中。",
     already_member: "这个 Agent 已经在群里了。",
+    private_only: "这个 Agent 是用网址连接的，只在和你的私聊里回复，不能进群。",
     forbidden: "没能添加：这个 Agent 可能已删除，或本群已满 500 人。",
   },
   removeAgent: {
@@ -183,6 +185,9 @@ const PROFILE = {
   avatar: {
     invalid_request: "头像需要是 PNG、JPEG 或 WebP 格式的图片。",
     too_large: "头像不能超过 2 MB。",
+  },
+  delete: {
+    wrong_password: "密码不对，请再试一次。",
   },
 };
 /** action: name | handle | avatar */

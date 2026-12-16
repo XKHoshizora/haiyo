@@ -24,13 +24,13 @@ import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
  */
 
 /** What is to be made: the model's own input for a table or a document, and what it replaces. */
-export type MakeWork = { kind: "xlsx"; sheets: unknown; earlier: Table | null } | { kind: DocumentKind; content: unknown; earlier: string | null };
+export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null } | { kind: DocumentKind; content: unknown; earlier: string | null };
 /**
  * The job a worker is given: the work; the file's name (cleaned); the largest the file may be; the run's mark outside the Agent's own
  * conversation (taken out of text where it stands as itself); the place's vault notes (none in the Agent's own conversation); the
  * arguments' own text, where the provider streamed it (gateway.ts `argumentText`).
  */
-export type MakeJob = MakeWork & { name: string; maxBytes: number; mark: string | null; notes: GuardedText[]; written?: string };
+export type MakeJob = MakeWork & { name: string; maxBytes: number; mark: string | null; notes: GuardedText[] };
 
 /** What the worker asks the service, once, before the file is made. */
 export type MakeQuestion = { kind: "table"; cited: string[] } | { kind: "document"; pictures: string[] };

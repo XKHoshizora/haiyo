@@ -4,6 +4,7 @@ import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
+import { UNASKED_COLUMNS, unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
@@ -231,9 +232,11 @@ interface ViaRow {
   via_source: "site" | "provider" | "external" | null;
   via_model: string | null;
   via_reasoning: ReasoningLevel | null;
+  /** The upstream refused that level and the reply was made without it (migration 159). */
+  via_left_out?: boolean | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
   via_points: string | null;
-  /** Whether the run was a proactive one (nobody called its Agent) as stored on the run row: a run a mention took over is not. */
+  /** Whether the run spoke unasked (agents/origin.ts `unaskedSql`: by its cause, as 最近做了什么 counts it; never by its lane alone). */
   via_proactive: boolean | null;
   /** The web searches its points include (usage record `web_searches`, migration 064). */
   via_web: number | null;
@@ -265,6 +268,8 @@ function toWireVia(r: ViaRow, config: ReadConfig): WireVia | null {
   return {
     model,
     reasoning: r.via_reasoning,
+    // A key of its own, beside the level asked for: a page that does not know it still shows the line and its cost.
+    ...(r.via_left_out === true ? { levelLeftOut: true as const } : {}),
     points: formatPoints(BigInt(r.via_points)),
     ...(r.via_proactive === true ? { proactive: true as const } : {}),
     ...(r.via_web !== null && r.via_web > 0 ? { webSearches: r.via_web } : {}),
@@ -429,6 +434,8 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
+  // Removed by an operator (`message.hide`): nothing of what it said is left to show — no quote, no file, no lookup.
+  if ((msg.body as { removed?: unknown }).removed === true) return { ...wire, text: "", removed: true };
   const { album, one } = filesOf(msg);
   if (album) {
     // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
@@ -441,7 +448,8 @@ function toWire(
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
-    const q = visibleQuote;
+    // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
+    const q = visibleQuote && (visibleQuote.body as { removed?: unknown }).removed !== true ? visibleQuote : null;
     if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
       const quote: Extract<NonNullable<WireMessage["replyTo"]>, { visible: true }> = {
         seq: replyToSeq,
@@ -496,6 +504,13 @@ function toWire(
     const wrote = replyFilesOf(msg.body);
     if (wrote.length > 0) wire.files = wrote.map(wireFile);
     if (msg.body.stopped === true) wire.stopped = true;
+    // A reply a timer made, and the timers a reply set or changed (agents/timers): to every reader of the reply.
+    const timed = msg.body.timed as { id?: unknown; at?: unknown; stop?: unknown } | undefined;
+    if (timed && typeof timed.id === "string" && typeof timed.at === "string") wire.timed = { id: timed.id, at: timed.at, ...(timed.stop === true ? { stop: true as const } : {}) };
+    if (Array.isArray(msg.body.timers)) {
+      const ids = (msg.body.timers as unknown[]).filter((id): id is string => typeof id === "string");
+      if (ids.length > 0) wire.timers = ids;
+    }
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;
     if (proposal) wire.proposal = toWireProposal(proposal);
@@ -507,8 +522,9 @@ function toWire(
     if (looked.cites.length > 0) wire.cites = looked.cites;
     // The web pages its run was handed (agents/tools/web) and where its text cites them: public pages, to every reader.
     // That it was handed any is said apart (`plainLinks`: its links show as plain text), from the stored list as it is,
-    // whatever of it the checks below keep.
-    if (handedWebPages(msg.body.webSources)) wire.plainLinks = true;
+    // whatever of it the checks below keep — or, when every page it was handed was left out for someone else's eyes, from
+    // the mark stored in their place (errands/guard.ts `shownFields`).
+    if (handedWebPages(msg.body.webSources) || msg.body.plainLinks === true) wire.plainLinks = true;
     const sources = webSourcesOf(msg.body.webSources);
     if (sources.length > 0) {
       wire.webSources = sources;
@@ -559,11 +575,14 @@ export async function toWireForReaders(
 
   const extOn = externalWire() !== null;
   const threads = config.errands?.enabled === true && toPersonBuilt(built);
+  // The posting run's later columns (`late`: 159's `reasoning_left_out`, and what `unaskedSql` reads, UNASKED_COLUMNS) are read by name
+  // from the row, so this code still serves on a schema rolled back before them (none: null, read as not). (Said here, not in the SQL:
+  // the statement's text is pinned, tests/errands-b-quiet.test.ts.)
   const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; remembered: boolean | null; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
     `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
-            posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
+            posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.left_out as via_left_out, posting.points as via_points,
             posting.remembered, posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
@@ -572,12 +591,13 @@ export async function toWireForReaders(
        left join lateral (
          -- The run that posted this reply, looked up once and only for the owner of the Agent that sent it: what \`via\` says (no
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
-         select run.source, run.model, run.reasoning, run.lane = 'proactive' as proactive,
+         select run.source, run.model, run.reasoning, late.reasoning_left_out as left_out, ${unaskedSql("late")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
                 case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}
            from agent_runs run
            left join usage_records u on u.run_id = run.id
+          cross join lateral jsonb_to_record(to_jsonb(run)) as late (reasoning_left_out boolean, ${UNASKED_COLUMNS})
           where sender.owner_id = r.reader_id and m.kind = 'text' and ${postingRun("m", "run")} and m.client_txn = run.id::text
        ) posting on true
        left join lateral (
@@ -907,10 +927,10 @@ export interface MessagePage {
 
 /**
  * SQL (S8, `listMessages` when `externalWire() !== null` and `before === undefined`): detects whether this membership is a later human
- * joiner in a group that still has an undisclosed external Agent who joined earlier (`xm.joined_seq < me.joined_seq`). Null for every
+ * joiner in a group (started with people or with Agents) that still has an undisclosed external Agent who joined earlier (`xm.joined_seq < me.joined_seq`). Null for every
  * in-site group, founding member, non-group, or already-disclosed membership — so zero extra queries run for them.
  */
-export const LATER_JOINER_DISCLOSE_COLUMN = `, case when exists (select 1 from conversations c where c.id = me.conversation_id and c.type = 'group') and exists (select 1 from principals p where p.id = me.principal_id and p.kind = 'human') and not exists (select 1 from external_member_disclosures d where d.membership_id = me.id) and exists (select 1 from memberships xm join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external' where xm.conversation_id = me.conversation_id and xm.left_seq is null and xm.joined_seq < me.joined_seq) then jsonb_build_object('id', me.id, 'joinedSeq', me.joined_seq) end as disclose`;
+export const LATER_JOINER_DISCLOSE_COLUMN = `, case when exists (select 1 from conversations c where c.id = me.conversation_id and (c.type = 'group' or exists (select 1 from agent_groups g where g.conversation_id = c.id))) and exists (select 1 from principals p where p.id = me.principal_id and p.kind = 'human') and not exists (select 1 from external_member_disclosures d where d.membership_id = me.id) and exists (select 1 from memberships xm join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external' where xm.conversation_id = me.conversation_id and xm.left_seq is null and xm.joined_seq < me.joined_seq) then jsonb_build_object('id', me.id, 'joinedSeq', me.joined_seq) end as disclose`;
 
 /**
  * Claims and builds the one-time first-open `external_processor` disclosure wire messages for a later-joining membership in

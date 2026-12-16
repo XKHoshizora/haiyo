@@ -2,6 +2,7 @@
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
 import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
+import { PRODUCT_NAME } from "../brand.js";
 import { isPast } from "./deadline.js";
 import { dateTimeText, resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
@@ -45,6 +46,22 @@ export function formatMessageAt(ms, now) {
   if (ms >= yesterday) return `昨天 ${clock(d)}`;
   const day = `${d.getMonth() + 1}月${d.getDate()}日 ${clock(d)}`;
   return d.getFullYear() === n.getFullYear() ? day : `${d.getFullYear()}年${day}`;
+}
+
+/**
+ * A conversation's time line (shown between messages after a pause, as WeChat): today "23:05", yesterday "昨天 23:05", the five days before
+ * "星期三 23:05", earlier this year "11月15日 23:05", an earlier year "2025年11月15日 23:05". Local, 24-hour.
+ */
+export function formatTimeLine(ms, now) {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const n = new Date(now);
+  const day = (k) => new Date(n.getFullYear(), n.getMonth(), n.getDate() - k).getTime();
+  if (ms >= day(0)) return clock(d);
+  if (ms >= day(1)) return `昨天 ${clock(d)}`;
+  if (ms >= day(6)) return `星期${WEEKDAYS[d.getDay()]} ${clock(d)}`;
+  const date = `${d.getMonth() + 1}月${d.getDate()}日 ${clock(d)}`;
+  return d.getFullYear() === n.getFullYear() ? date : `${d.getFullYear()}年${date}`;
 }
 
 /** A message bubble's tooltip, the full form: "2026年11月17日 星期二 23:05". */
@@ -345,7 +362,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
         : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
     case "member_removed":
-      text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊`;
+      text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊${system.watching ? `，${n(system.principalId)}的 Agent 还在群里，仍可旁观` : ""}`;
       break;
     case "group_renamed":
       if (!title) return fallback;
@@ -549,6 +566,8 @@ function viaView(via) {
   return {
     model,
     reasoning: via.reasoning,
+    // The upstream refused that level and the reply was made without it, at the model's own default.
+    ...(via.levelLeftOut === true ? { levelLeftOut: true } : {}),
     points: via.points,
     ...(via.proactive === true ? { proactive: true } : {}),
     ...(isCountAbove0(via.webSearches) ? { webSearches: via.webSearches } : {}),
@@ -794,7 +813,7 @@ const COVERAGE_PHRASES = {
   no_vision: "图片当前模型看不了",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "PDF 当前模型读不了",
-  no_audio: "这次对话不支持听语音",
+  no_audio: "音频当前模型听不了",
   audio_format: "音频格式不支持",
   audio_size: "音频超过本次附件大小上限",
   audio_length: "音频时长无法确认或超过限制",
@@ -859,6 +878,9 @@ function errandThreads(model) {
   return ids;
 }
 
+/** What a message an operator removed reads as, to everybody (the service's `removed`). */
+export const REMOVED_TEXT = "已被管理员移除";
+
 function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
@@ -869,6 +891,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
+  // An operator removed it for everybody (message.hide): nothing of it is left but the fact.
+  else if (m.removed === true) text = REMOVED_TEXT;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
     const said = noticeText(system, text, nameOf, { agentId, social, groups, group: social_?.kind === "group" });
@@ -884,6 +908,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     caption: attachment ? m.text ?? "" : null,
     at: formatMessageAt(timeOf(m.createdAt), now),
     atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    atLine: formatTimeLine(timeOf(m.createdAt), now),
     createdAt: m.createdAt,
     // Read by the other side: the peer of a direct chat, or the Agent of its conversation.
     status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
@@ -897,6 +922,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     via: m.via !== undefined && keepsOwners(m.senderId) ? viaView(m.via) : null,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
+    ...(m.removed === true ? { removed: true } : {}),
     proposal: m.proposal ?? null,
     // What its tools looked up (an Agent's reply): the counts, the messages found that I can see (the service sends no
     // more), and the words searched for — only in my Agent's own conversation, whatever a message carries elsewhere.
@@ -979,6 +1005,13 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // An Agent's acknowledgement: shown as any message, including in the chat list (rowMessage).
   if (m.ack === true) view.ack = true;
+  // A reply a timer made (`timed`: it came by itself at its time; `stop`: its answers went unread and it stopped there), and the timers a
+  // reply set or changed (`timers`): its small mark and the line under it (pages/Timers.jsx). No key on any other message.
+  if (m.kind === "text" && m.timed && typeof m.timed.id === "string") view.timed = { id: m.timed.id, at: m.timed.at, ...(m.timed.stop === true ? { stop: true } : {}) };
+  if (m.kind === "text" && Array.isArray(m.timers)) {
+    const ids = m.timers.filter((id) => typeof id === "string");
+    if (ids.length > 0) view.timers = ids;
+  }
   // Said at the desk (`desk`: mine or my Agent's, recorded from my DeepSeek Harness session with it): its small mark by the time
   // (pages/Messages.jsx). No key on any other message, so an old view is unchanged.
   if (m.kind === "text" && m.desk === true) {
@@ -1024,6 +1057,7 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
     caption,
     at: formatMessageAt(timeOf(m.createdAt), now),
     atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    atLine: formatTimeLine(timeOf(m.createdAt), now),
     createdAt: m.createdAt,
     status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
     replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
@@ -1072,7 +1106,7 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
+function groupRunRow(conversationId, agentId, slot, offersAt, agent = null, lastSeq = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity, ...(slot.progress !== undefined ? { progress: slot.progress } : {}) } : {};
   if ("run" in slot) {
@@ -1082,8 +1116,9 @@ function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
     // My external Agent's owner line (§2.5, §8.3): on its row while running (`line`), or alone while queued and my computer is offline
     // (`external`); an in-site row gets no key.
     const line = external && !slot.posted && !slot.unknown ? externalRunLine(agent, { ...run, posted: false }) : null;
-    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
-    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began; known only from
+    // an answer (after a reload: no place of its own), from the group's newest message, as its own chat's row does (AgentChatBits).
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : lastSeq } } : {};
     if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply, ...(line ? { line } : {}) };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     if (line) return { agentId, mine: true, kind: "external", run, line };
@@ -1135,7 +1170,7 @@ function groupRunRows(conv, slots, offersAt, agentOf) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId)))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId), typeof conv.lastSeq === "number" ? conv.lastSeq : null))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
@@ -1206,6 +1241,7 @@ function pendingBaseView(p, { held, alias, now }) {
     caption: attachment ? p.text : null,
     at: formatMessageAt(p.at, now),
     atTitle: formatMessageTitle(p.at),
+    atLine: formatTimeLine(p.at, now),
     createdAt: Number.isFinite(p.at) ? new Date(p.at).toISOString() : null,
     status: p.status,
     clientTxn: p.clientTxn,
@@ -1268,6 +1304,8 @@ function holdOf(conv, social, people) {
   if (reason === "agent_deleted") {
     return { kind: "agentDeleted", reason, text: "这个 Agent 已删除，会话只能查看，不能再发送消息。", pending: [], canRestore: false };
   }
+  // The other person deleted their account (accounts/deletion.ts): nobody can write to them; the history stays.
+  if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
   if (reason === "blocked") {
     const name = people[conv.peerId]?.name ?? "对方";
     const lines = [];
@@ -1299,6 +1337,8 @@ function personView(p, version) {
     displayName: p.displayName,
     ...(remark ? { remark } : {}),
     avatar: avatarUrl(p.id, version),
+    // An erased account (accounts/erase.ts): its name, 已注销用户, and no face, nothing to open.
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
   };
 }
 
@@ -1319,6 +1359,8 @@ export const EXTERNAL_PRODUCTS = Object.freeze({
   dots: "dots",
   grok: "Grok Bot",
   muse: "Muse",
+  claude_app: "Claude",
+  chatgpt: "ChatGPT",
 });
 
 /** A product's name (`EXTERNAL_PRODUCTS`); one this client does not know yet by its id; null for anything that is no id. */
@@ -1338,6 +1380,14 @@ export const EXTERNAL_COPY = Object.freeze({
   handedOver: (product) => `已交给 ${product}，可能要几分钟`,
   /** The owner, their own message while the computer is offline (§8.3). */
   offline: (agent) => `你的电脑现在不在线，${agent} 上线后会接着回复。`,
+  /**
+   * An assistant connected by URL (the service's agents/external/cloud/): it looks when its owner asks it to, so a message waits for that
+   * and not for a computer. Said under the message, while it is connected and while it is not.
+   */
+  untilItLooks: (product) => `等 ${product} 来看。在 ${product} 里说一句「看看 ${PRODUCT_NAME} 有没有消息」。`,
+  notConnected: (agent, product) => `${agent} 没有连接 ${product}，看不到你现在写的话。到 ${agent} 的资料页重新连接。`,
+  /** Why it answers its owner alone, on its page and beside each 留言. */
+  byUrlOnly: (agent, product) => `${agent} 只回复你，只在和你的私聊里。别人写的话只留在 ${PRODUCT_NAME}，不会交给 ${product}。`,
   /** The 连接 card of a local Agent not online (§4.7). */
   asleep: (agent) => `电脑睡眠或关机时，${agent} 不在线。`,
   /** The self-check read a subscription where a key was declared (§8.2). */
@@ -1362,6 +1412,10 @@ export const EXTERNAL_COPY = Object.freeze({
     agent_lost: (agent, product) => `和 ${product} 的连接断了，不知道 ${agent} 回完没有，这次没有回复。`,
     agent_error: (_agent, product) => `${product} 出错了，这次没有回复。`,
     agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
+    // The two commonest reasons a product that works has no answer (the connector names them): each says its own next step. The window on
+    // the computer shows the line that logs in — for some products it is not the everyday one — so the owner is sent there.
+    agent_signed_out: (agent, product) => `电脑上的 ${product} 还没有登录，或者登录过期了，${agent} 这次没有回复。照电脑上那个窗口里写的登录一次，再重试。`,
+    agent_used_up: (agent, product) => `你的 ${product} 到了用量上限，${agent} 这次没有回复。额度恢复以后就能照常回复。`,
     // What the site could not hand over at all (the hub's refusals of an envelope, wiring §2 "Hub adapters"): said with what to do next.
     too_large: (agent, product) => `这次要交给 ${product} 的内容太大了，${agent} 没有回复。少发几个文件，或者分几次发。`,
     asked_unseen: (agent) => `${agent} 没能读到你刚才那条消息，这次没有回复。`,
@@ -1375,6 +1429,8 @@ export const EXTERNAL_COPY = Object.freeze({
   retry: "可以重试。",
   /** The failures after which `retry` is said (a setting to fix is said instead for `agent_config`). */
   retrySaid: Object.freeze(new Set(["agent_offline", "agent_no_answer", "agent_lost", "agent_error", "asked_unseen"])),
+  /** The failures whose words already say the next step: the connect card's test adds nothing of its own after them. */
+  ownNext: Object.freeze(new Set(["agent_config", "agent_signed_out", "agent_used_up"])),
 });
 
 const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);
@@ -1420,6 +1476,11 @@ export function externalView(raw) {
   keep("doorbellRotatedAt", (v) => typeof v === "string" && v !== "");
   return out;
 }
+
+/** Whether an external Agent (its `external`) is an assistant its owner connected by URL: it looks in by itself, and answers its owner alone. */
+export const connectedByUrl = (x) => x?.route === "mcp" && x.billing === "subscription";
+/** Why a reduced form answers its owner alone, in the words true of this Agent (EXTERNAL_COPY `ownerOnly`, `byUrlOnly`). */
+export const ownerOnlyLine = (agent, x) => (connectedByUrl(x) ? EXTERNAL_COPY.byUrlOnly(agent, x.productLabel) : EXTERNAL_COPY.ownerOnly(agent));
 
 /** `{external}` for a view when `raw` is an external Agent's, else nothing (an in-site Agent's view is as it was). */
 const externalKey = (raw) => {
@@ -1470,13 +1531,18 @@ export function externalFailureLine(code, agent, product, retryOffered) {
 /**
  * The line the owner reads in their external Agent's own conversation about the reply under way (§2.5, §8.3), or null: once its run is
  * running (accepted or claimed), 「已交给 {产品}，可能要几分钟」; while it is queued and the owner's computer is offline (a local Agent), 「你的电脑
- * 现在不在线，{Agent} 上线后会接着回复。」. Never for an in-site Agent, someone else's, or a run that posted or ended.
+ * 现在不在线，{Agent} 上线后会接着回复。」. An assistant connected by URL looks in when its owner asks it to: while a message waits, where to
+ * ask; while it is not connected, that nothing written here reaches it (no run says so then). Never for an in-site Agent, someone else's, or
+ * a run that posted or ended.
  */
 export function externalRunLine(agent, run) {
   const x = agent?.external;
-  if (!x || agent.mine !== true || !run || run.posted) return null;
+  if (!x || agent.mine !== true) return null;
+  if (connectedByUrl(x) && x.bound === false) return EXTERNAL_COPY.notConnected(agent.name, x.productLabel);
+  if (!run || run.posted) return null;
   if (run.status === "running") return EXTERNAL_COPY.handedOver(x.productLabel);
   if (run.status === "queued" && x.family === "local" && x.online === false) return EXTERNAL_COPY.offline(agent.name);
+  if (run.status === "queued" && connectedByUrl(x)) return EXTERNAL_COPY.untilItLooks(x.productLabel);
   return null;
 }
 
@@ -1653,6 +1719,7 @@ function othersAgentView(p, version, ownerId) {
     ownerId,
     mine: false,
     avatar: avatarUrl(p.id, version),
+    ...(p.erased === true ? { erased: true, avatar: null } : {}),
     loaded: false,
     /** An external Agent's mark, from its public profile (`external {product}`); absent for an in-site one. */
     ...externalKey(p.external),
@@ -1847,6 +1914,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       creatorId: direct ? null : alias(conv.creatorId),
       peerId: conv.peerId,
       myRole: conv.myRole,
+      ...(conv.removed ? { removed: true } : {}),
       closed: conv.closed,
       canSend: conv.canSend,
       hold: holdOf(conv, social, people),
@@ -1902,6 +1970,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
+    /** Whether `/api/social` (friends, requests, blocks) has answered: it comes after the sync, so a list of friends waits for it too. */
+    socialLoaded: Boolean(social),
     providers: model.providers ?? {},
     usage: usageView(model.usage),
     siteModels: model.siteModels ?? [],
@@ -1935,6 +2005,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
     waitingNews: model.waiting ?? {},
+    /** Conversation id (and `*`, all) → how many `timers` pushes came (model.js `applyTimers`): the lines and the Agent's page read again. */
+    timersNews: model.timers ?? {},
   };
 }
 

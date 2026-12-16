@@ -184,6 +184,16 @@ export function applyWaiting(state, agentId) {
   return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
+/**
+ * The timers of a conversation changed (the service's `timers` push: set, moved on, stopped): counted per conversation and in all
+ * (`*`), so the line under an answer (pages/Timers.jsx) and an Agent's page read them again. Nothing of a timer comes with it.
+ */
+export function applyTimers(state, conversationId) {
+  if (typeof conversationId !== "string" || conversationId === "") return state;
+  const timers = state.timers ?? {};
+  return { ...state, timers: { ...timers, [conversationId]: (timers[conversationId] ?? 0) + 1, "*": (timers["*"] ?? 0) + 1 } };
+}
+
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
 export const stayOf = (state, conversationId) => state.stays[conversationId] ?? 0;
 
@@ -433,6 +443,8 @@ function metadata(entry) {
     // A group's avatar: its change counter, or null for a group without one (the service sends it only when there is one).
     avatarVersion: isGroup && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
+    // Watching because the creator took me out and left my Agents in: the way back is an invitation.
+    removed: entry.removed === true,
     muted: entry.muted === true,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
@@ -1853,7 +1865,9 @@ function chargedCopy(state, conv, wire) {
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
   // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
+  // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
+  const again =
+    kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
@@ -1872,6 +1886,38 @@ export function applyMessageUpdate(state, wire) {
   let next = state;
   if (list !== held) next = { ...next, messages: { ...next.messages, [id]: list } };
   if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [id]: { ...win, messages: shown } } };
+  return next;
+}
+
+/**
+ * A message an operator removed (the service's `removed` push, after `message.hide`): the copy held — and a detached window's — keeps its
+ * place and its sender but nothing of what it said (`removed`, read as 已被管理员移除), and a quote of it in another message held reads as
+ * one I cannot see. Whatever was delivered before: the words leave this client too.
+ */
+export function applyRemoved(state, conversationId, seq) {
+  if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
+  const strip = (list) => {
+    let changed = false;
+    const next = list.map((m) => {
+      if (m.seq === seq && !m.removed) {
+        changed = true;
+        return { conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text", text: "", createdAt: m.createdAt, removed: true };
+      }
+      if (m.replyTo?.seq === seq && m.replyTo.visible) {
+        changed = true;
+        return { ...m, replyTo: { seq, visible: false } };
+      }
+      return m;
+    });
+    return changed ? next : list;
+  };
+  const held = state.messages[conversationId] ?? [];
+  const list = strip(held);
+  const win = state.windows?.[conversationId];
+  const shown = win ? strip(win.messages) : null;
+  let next = state;
+  if (list !== held) next = { ...next, messages: { ...next.messages, [conversationId]: list } };
+  if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [conversationId]: { ...win, messages: shown } } };
   return next;
 }
 
@@ -2466,10 +2512,11 @@ export function publicProvider(answer) {
         ...(m.automaticAbilities ? { automaticAbilities: providerAbilities(m.automaticAbilities) } : {}),
         ...(Number.isInteger(m.contextTokens) ? { contextTokens: m.contextTokens } : {}),
         ...(Number.isInteger(m.effectiveContextTokens) ? { effectiveContextTokens: m.effectiveContextTokens } : {}),
+        // With a saved size: what clearing it would give (the service, read only).
+        ...(Number.isInteger(m.automaticContextTokens) ? { automaticContextTokens: m.automaticContextTokens } : {}),
         ...(levels ? { reasoningLevels: levels } : {}),
         // What the catalogue lists for it (the service, read only): what returning to automatic would use.
         ...(reported ? { reportedLevels: reported } : {}),
-        ...(m.offRefused === true ? { offRefused: true } : {}),
         // Whether its replies may be offered tools, only when its entry says it (absent: not known yet, so they are).
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
         // What the catalogue reports of it (read only, each only as true; never sent back): for the marks (ui/ModelMarks.jsx).
@@ -2478,6 +2525,8 @@ export function publicProvider(answer) {
         // interface it `declared`); the interface stored for it and whose choice that is (`interface`, `interfaceBy`: the page's 高级).
         ...(isInterface(m.via) ? { via: m.via } : {}),
         ...(ROUTE_BASES.includes(m.basis) ? { basis: m.basis } : {}),
+        // With its owner's choice: where 自动 would call it instead (the service's rule; read only).
+        ...(isInterface(m.automaticVia) ? { automaticVia: m.automaticVia } : {}),
         ...(m.unavailable === "interface_off" || m.unavailable === "address_changed" ? { unavailable: m.unavailable } : {}),
         ...(declared.length > 0 ? { declared } : {}),
         ...(isInterface(m.interface) ? { interface: m.interface } : {}),

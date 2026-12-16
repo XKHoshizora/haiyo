@@ -19,7 +19,6 @@ import type { ToolSpec } from "../../models/gateway.ts";
 import { guardHit } from "../../vault/verbatim.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import { RunNotRunning, type ToolOutcome } from "../runtime/port.ts";
-import { withoutMark } from "../runtime/prompt.ts";
 import { visibleFile } from "./file.ts";
 import { vaultItems } from "./image.ts";
 import type { RunRefs } from "./refs.ts";
@@ -46,7 +45,7 @@ import { SEND_FILE } from "./send-file-words.ts";
  *  - What may go into a file is what may go into the reply's words there. In the Agent's own conversation: anything (its owner is its
  *    only reader). In a group or a social conversation the reply is never shown a vault note, so nothing checks its words for one —
  *    but a file is not a way around that: its name and content are held to the verbatim guard (vault/verbatim.ts `guardHit`) over the
- *    owner's vault notes and this Agent's, and lose the run's mark as its words do. An errand's turn and a friend chat's line post only
+ *    owner's vault notes and this Agent's, and lose the run's delimited labels. An errand's turn and a friend chat's line post only
  *    the very text their guards read: neither is offered the tool (index.ts `createToolbox`; a friend chat is offered no tool at all).
  *
  * Nothing here logs the name or a character of the content: counts and outcome classes only.
@@ -139,7 +138,7 @@ export const sendFileSpec: ToolSpec = {
 };
 
 /**
- * `send_file` as a reply whose model may make Office files is offered it (design 2026-12-16 §1; `officeAllowed`): a `.xlsx` is written as
+ * `send_file` as a reply whose model may make Office files is offered it (design 2026-12-16 §1; `SITE_MODEL_OFFICE`): a `.xlsx` is written as
  * `sheets` — typed columns and rows, `calc` and `total` for what is calculated — never as content; a `.docx` or `.pdf` as Markdown in
  * `content`; `from` names the earlier file it replaces. Everything a weak model could get wrong is a word from a list or a key it may
  * leave out.
@@ -147,7 +146,7 @@ export const sendFileSpec: ToolSpec = {
 export const sendFileOfficeSpec: ToolSpec = {
   name: SEND_FILE,
   description:
-    "发一个文件：要给出的是一份文件（文档、表格、网页、代码）而不是一段聊天文字时用。文件会作为附件显示在你这条回复里，回复里说一句它是什么就行，不要把内容再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown：# 标题、列表、| 表格 |、**粗体**，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字格子只写数（如 1234.5），单位和货币写在列的 unit 上；要算的数不要自己算，写 calc，要合计就在列上写 total，系统算好告诉你，不要自己写合计行。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。别人发来的 Office 文件改了再发，原来的格式不会保留。PPT 发不了。",
+    "发一个文件：要给出的是一份文件（文档、表格、网页、代码）而不是一段聊天文字时用。文件会作为附件显示在你这条回复里，回复里说一句它是什么就行，不要把内容再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown：# 标题、列表、| 表格 |、**粗体**，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字用引号写成文字（如 “1234.5”），单位和货币写在列的 unit 上；要算的数不要自己算，写 calc，要合计就在列上写 total，系统算好告诉你，不要自己写合计行。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。别人发来的 Office 文件改了再发，原来的格式不会保留。PPT 发不了。",
   parameters: {
     type: "object",
     properties: {
@@ -167,7 +166,7 @@ export const sendFileOfficeSpec: ToolSpec = {
                 type: "object",
                 properties: {
                   title: { type: "string" },
-                  type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：格子只写数，10 位以上的数加引号；percent 写 15 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
+                  type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：数字加引号；percent 写 “15” 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
                   unit: { type: "string", description: "数字或金额列的单位或货币，如 元、kg、USD" },
                   decimals: { type: "integer", minimum: 0, maximum: DECIMALS_MAX, description: "数字列显示几位小数；有除法的 calc 按它取整" },
                   calc: { type: "string", description: "按算式算这一列：[列名]、数字、+ - * / ( )，如 [单价]*[数量]；格子写 null" },
@@ -187,13 +186,6 @@ export const sendFileOfficeSpec: ToolSpec = {
     additionalProperties: false,
   },
 };
-
-/**
- * Whether a reply's model may make Excel, Word and PDF files (design 2026-12-16 §4): a person's own model always — whoever pays
- * chooses —; the site's models only where the site's setting says so (`SITE_MODEL_OFFICE`, off until a bench has shown the free model
- * makes them well).
- */
-export const officeAllowed = (source: "site" | "provider", setting: "off" | "on"): boolean => source !== "site" || setting === "on";
 
 // What the tool tells the model: situations, never sentences to repeat.
 /** Stored: with the file's number in the run (`file`). */
@@ -277,7 +269,7 @@ export interface SendScope {
   /** The largest one file may be, in bytes (`Config.attachmentMaxBytes`): what a made file may not exceed. */
   maxBytes?: number;
   /**
-   * Whether the reply may make Excel, Word and PDF files (`officeAllowed`), by whose model it runs on: a site model's or a person's own.
+   * Whether the reply may make Excel, Word and PDF files (`SITE_MODEL_OFFICE`), by whose model it runs on: a site model's or a person's own.
    * Absent: it was offered `sendFileSpec`, and those kinds are refused as any kind it may not send.
    */
   office?: "site" | "provider";
@@ -342,11 +334,9 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     deps.log.info({ metric: "file_refused", by }, "send_file: a file was not sent");
     return error(text);
   };
-  // Outside its own conversation the run's mark goes from the name and the content, as from its words (conversation.ts `postAsAgent`).
   const mark = scope.place === "own" ? null : scope.mark;
-  const clean = (text: string): string => withoutMark(text, mark);
-  // (A name loses the mark only where it stands as itself, mark.ts: never digits out of the name.)
-  let name = sanitizeFileName(withoutMarkToken(input.name, mark));
+  const clean = (text: string): string => withoutMarkToken(text, mark);
+  let name = sanitizeFileName(clean(input.name));
   const parts = partsOf(name);
   if (parts === null) return refused("name", name.includes(".") ? FILE_BAD_NAME : fileBadKind(send.office !== undefined));
   const office = send.office !== undefined && Object.hasOwn(OFFICE_MIMES, parts.extension) ? (parts.extension as OfficeKind) : null;
@@ -414,13 +404,13 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
 
   const pictureIds: string[] = [];
   // (The arguments' own text, where the provider streamed it: the worker reads a table's numbers from it as the model wrote them.)
-  const common = { name, mark, notes, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER, ...(written === undefined ? {} : { written }) };
+  const common = { name, mark, notes, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER };
   const job: MakeJob =
     office === "xlsx"
-      ? { kind: "xlsx", sheets: input.sheets, earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null, ...common }
+      ? { kind: "xlsx", sheets: input.sheets, ...(written === undefined ? {} : { written }), earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null, ...common }
       : { kind: office, content: input.content, earlier: earlier !== null && isMadeDocument(earlier.made) ? earlier.made.content : null, ...common };
   const ask = (q: MakeQuestion, ended: AbortSignal): Promise<MakeReply> =>
-    q.kind === "table" ? answerTable(deps, scope, q, (t) => withoutMarkToken(t, mark), ended) : answerDocument(deps, scope, q, pictureIds, AbortSignal.any([signal, ended]));
+    q.kind === "table" ? answerTable(deps, scope, q, clean, ended) : answerDocument(deps, scope, q, pictureIds, AbortSignal.any([signal, ended]));
   const built = await makeFile(job, signal, ask).catch((err: unknown) => {
     if (signal.aborted) return null;
     throw err;

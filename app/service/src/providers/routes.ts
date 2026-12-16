@@ -5,15 +5,16 @@ import { PROTOCOLS, type Config, type Protocol } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
-import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream, refusedEffortsOf } from "../models/resolve.ts";
+import { callLevel, providerAbilities, providerAudio, providerContext, providerUpstream } from "../models/resolve.ts";
 import { ModelError } from "../models/gateway.ts";
 import { uuidParam, userText } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { providerBaseUrl, rootUrl, type RootAddress } from "./base-url.ts";
 import { KeyUnreadableError } from "./crypto.ts";
 import { abilitiesOf, abilitiesView, modelHints } from "./hints.ts";
-import { declarationsOf, effectiveBaseUrl, ENDPOINT_ORDER, keyMaySend, modelRoute, shownMainAddress, type ProviderInterfaces, type RoutableModel } from "./interfaces.ts";
-import { readAll, readGroups, snapshotOf, sourceOf, type ReadOutcome } from "./listing-reads.ts";
+import { detectWith, effectiveEndpoints, firstFailure, readEveryList } from "./discovery.ts";
+import { declarationsOf, keyMaySend, modelRoute, shownMainAddress, type ProviderInterfaces, type RoutableModel } from "./interfaces.ts";
+import { sourceOf } from "./listing-reads.ts";
 import { ProviderCallError, toProviderCallError, type DetectTarget, type Detected } from "./probe.ts";
 import {
   applyListing,
@@ -38,17 +39,8 @@ import {
   type ProviderRow,
 } from "./store.ts";
 
-/** How many entries of a provider's model list a refresh or a listing looks at (a refresh's `listed` holds at most these). */
-export const MAX_LISTED_NAMES = 1_000;
 /** How many models `POST /api/providers/:id/models/list` answers at most. */
 export const MAX_LISTED_MODELS = 500;
-
-/** Each interface's effective address on a provider, in `ENDPOINT_ORDER`. */
-const effectiveEndpoints = (p: ProviderInterfaces): Array<{ protocol: Protocol; baseUrl: string }> =>
-  ENDPOINT_ORDER.flatMap((protocol) => {
-    const row = p.endpoints.find((e) => e.protocol === protocol);
-    return row === undefined ? [] : [{ protocol, baseUrl: effectiveBaseUrl(p.baseUrl, p.baseAsTyped, protocol, row.baseUrl) }];
-  });
 
 /**
  * How a model is called on the provider, as the view and a listed row show it (design §3, §10): `via` and `basis` with the usable
@@ -60,7 +52,12 @@ function routeView(m: RoutableModel & Pick<ProviderModel, "learned">, interfaces
   if (route.via === undefined) return { unavailable: route.unavailable, declared: route.declared };
   const usable = declarationsOf(m, interfaces).usable;
   const learned = m.learned?.[route.via]?.tools;
-  return { via: route.via, basis: route.basis, ...(usable.length > 0 ? { declared: usable } : {}), ...(learned === undefined ? {} : { learnedTools: learned }) };
+  // Where 自动 would send it instead of its owner's choice: what the form previews when that choice is taken back.
+  const automatic = route.basis === "owner" ? modelRoute({ ...m, interface: undefined, interfaceBy: undefined }, interfaces).via : undefined;
+  return {
+    via: route.via, basis: route.basis, ...(usable.length > 0 ? { declared: usable } : {}), ...(learned === undefined ? {} : { learnedTools: learned }),
+    ...(automatic === undefined ? {} : { automaticVia: automatic }),
+  };
 }
 
 // --- the routes ---------------------------------------------------------------------------------------------------
@@ -105,6 +102,8 @@ const modelView = z.object({
   automaticAbilities: z.object({ vision: z.boolean(), pdf: z.boolean(), reasoning: z.boolean() }),
   contextTokens: z.number().optional(),
   effectiveContextTokens: z.number(),
+  /** With `contextTokens`: the size it would have without it (the catalogue's, else the default), for the form's hint. */
+  automaticContextTokens: z.number().optional(),
   reasoningLevels: levelsView.optional(),
   /** Only the model's own levels, never a prefix's. Also shown when the owner has turned reasoning off. */
   reportedLevels: levelsView.optional(),
@@ -117,12 +116,13 @@ const modelView = z.object({
   /** How it is called now (`modelRoute`): `via` and why, or why it cannot be. */
   via: protocolEnum.optional(),
   basis: z.enum(["owner", "kept", "declared", "family", "default"]).optional(),
+  /** With its owner's choice (`basis: "owner"`): where it would be called were that choice taken back (自动), when it could be. */
+  automaticVia: protocolEnum.optional(),
   unavailable: z.enum(["interface_off", "address_changed"]).optional(),
   /** Available: the declarations it is routed by (usable ones); unavailable: every interface it declares. */
   declared: z.array(protocolEnum).optional(),
   /** What a reply through `via` found of tools (read-only; the owner's `tools` wins). */
   learnedTools: z.boolean().optional(),
-  offRefused: z.literal(true).optional(),
   replied: z.array(protocolEnum).optional(),
   refused: z.literal(true).optional(),
 });
@@ -249,6 +249,7 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         automaticAbilities: { vision, pdf, reasoning },
         contextTokens: m.contextTokens,
         effectiveContextTokens: providerContext(config, m),
+        ...(m.contextTokens === undefined ? {} : { automaticContextTokens: providerContext(config, { name: m.name }) }),
         reasoningLevels: m.reasoningLevels,
         reportedLevels: hints.reasoningLevels,
         tools: m.tools,
@@ -257,7 +258,6 @@ const providerOf = (config: Config, p: ProviderRow): z.infer<typeof providerView
         interface: m.interface,
         interfaceBy: m.interfaceBy,
         ...route,
-        ...("via" in route && refusedEffortsOf(m, route.via)?.includes("none") ? { offRefused: true as const } : {}),
         ...(replied.length > 0 ? { replied } : {}),
         ...("via" in route && m.learned?.[route.via]?.refused ? { refused: true as const } : {}),
       };
@@ -341,21 +341,11 @@ export function registerProviderRoutes(
   };
 
   /** Detection through the probe (design §4); a probe without it (a test's stub) detects nothing and sends nothing. */
-  const detect = async (t: DetectTarget): Promise<Detected[]> =>
-    providerProbe.detect ? providerProbe.detect(t) : ENDPOINT_ORDER.map((protocol) => ({ protocol, result: "not_detected" as const }));
+  const detect = (t: DetectTarget): Promise<Detected[]> => detectWith(providerProbe, t);
 
   /** Every address's list of a provider about to be called (`listing-reads.ts`), each failure logged. */
-  const readLists = async (log: FastifyBaseLogger, providerId: string, target: { apiKey: string; keyOrigins: string[]; interfaces: ProviderInterfaces }, discover: boolean, noListIsEmpty = false) => {
-    const outcomes = await readAll(providerProbe, { apiKey: target.apiKey, keyOrigins: target.keyOrigins }, readGroups(effectiveEndpoints(target.interfaces)), {
-      discover,
-      limit: MAX_LISTED_NAMES,
-      noListIsEmpty,
-    });
-    for (const o of outcomes) if (o.failure !== undefined) logFailure(log, providerId, o.failedAs!, o.failure);
-    return { outcomes, snapshot: snapshotOf(outcomes, MAX_LISTED_NAMES) };
-  };
-  /** The failure to answer when no address gave anything: the first address's (in `ENDPOINT_ORDER`). */
-  const firstFailure = (outcomes: readonly ReadOutcome[]): ProviderCallError => outcomes.find((o) => o.failure !== undefined)?.failure ?? new ProviderCallError("provider_unavailable");
+  const readLists = (log: FastifyBaseLogger, providerId: string, target: { apiKey: string; keyOrigins: string[]; interfaces: ProviderInterfaces }, discover: boolean, noListIsEmpty = false) =>
+    readEveryList(providerProbe, target, { discover, noListIsEmpty, onFailure: (protocol, failure) => logFailure(log, providerId, protocol, failure) });
 
   /**
    * The owner's provider to call, its key opened (404 when it is not theirs). A saved key that cannot be opened —
@@ -615,8 +605,8 @@ export function registerProviderRoutes(
         return failed(failure, protocol);
       }
       // The test may name another interface. Use exactly what a reply there would ask for,
-      // including anything learned on that interface, while keeping the test's own short limit.
-      const { reasoning, allowed, refusedEfforts } = providerAbilities(saved ?? { name: model }, protocol);
+      // while keeping the test's own short limit.
+      const { reasoning, allowed } = providerAbilities(saved ?? { name: model }, protocol);
       const signal = AbortSignal.timeout(CHAT_TEST.timeoutMs);
       // Unlike detection and the list-only test, this sends a real chat request for the selected model through
       // the same streaming gateway as a reply. Require actual output AND finish, never just a 200 or a token limit.
@@ -638,8 +628,6 @@ export function registerProviderRoutes(
           system: "",
           messages: [{ role: "user", parts: [{ type: "text", text: CHAT_TEST.text }] }],
           reasoning: callLevel(allowed, "none"),
-          refusedEfforts,
-          ...(saved ? { provider: { ownerId: me.id, providerId: req.params.id } } : {}),
           maxOutputTokens: CHAT_TEST.maxOutputTokens,
           thinkingSwitch: reasoning,
           // As a reply's call says it (`ModelCall.thinks`); the test's own 15 s (`signal`) bound it whatever it allows.

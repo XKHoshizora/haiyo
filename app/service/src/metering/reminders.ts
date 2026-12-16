@@ -2,6 +2,7 @@ import { midnightAfter, siteDay } from "../accounts/store.ts";
 import { dateWords, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { siteNumber } from "../site-numbers.ts";
 import { createWhisper, type Whisper, type WhisperBody } from "../whispers/store.ts";
 import type { Settled } from "./settle.ts";
 
@@ -15,7 +16,8 @@ import type { Settled } from "./settle.ts";
  *   (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) in the owner's own zone (task TZ), never `明天`: a whisper stays open
  *   for days; the instant itself is kept as `detail.resetsAt`, which the web words in its viewer's clock (`reminderBody`). Nothing about
  *   topping up — points are only granted by the operator;
- * - `balance`: the settlement took the balance from above zero to zero or below: `余额用完了。` — once per crossing, again
+ * - `balance`: the reply (its calls, its searches and the picture it carried) took the balance from above zero to zero or below:
+ *   `余额用完了。` — once per crossing, again
  *   after a grant has brought it above zero and a call takes it down again.
  * `warn` and `empty` are each said at most once per owner and site day, whatever paid it; an `empty` said marks `warn` said
  * too, and on the settlement that says `empty` no `balance` is said beside it. A state, not an edge: what someone else's
@@ -69,16 +71,18 @@ async function once(t: Tx, ownerId: string, day: string, threshold: "warn" | "em
   return rows[0]?.id ?? null;
 }
 
-/** The reminder `settled` calls for, by the state after it (no rows written). */
-function due(config: Pick<Config, "freeDailyMicro" | "allowance">, settled: Settled): { empty: boolean; balance: boolean; warn: boolean } | null {
-  // Only a settlement that could charge the allowance or the balance reads them (a provider model's run that searched too).
+/** The reminder `settled` calls for, by the state after it on the site day `day` (no rows written). */
+function due(config: Pick<Config, "freeDailyMicro" | "allowance"> & Partial<Pick<Config, "siteNumbers">>, settled: Settled, day: string): { empty: boolean; balance: boolean; warn: boolean } | null {
+  // Only a settlement of a run that could charge the allowance or the balance reads them (a provider model's that searched or drew too).
   if (settled.after === null) return null;
-  const allowance = config.freeDailyMicro;
+  const allowance = siteNumber(config, "freeDaily", day);
   const { freeUsedMicro: used, balanceMicro: balance } = settled.after;
   const warnAt = BigInt(Math.round(config.allowance.warnAt * 1_000_000));
+  // What the reply took from the balance: its calls now, and the picture it carried as it was posted.
+  const took = settled.balanceMicro + settled.drawnMicro;
   return {
     empty: allowance > 0n && used >= allowance && balance <= 0n,
-    balance: settled.balanceMicro > 0n && balance <= 0n && balance + settled.balanceMicro > 0n,
+    balance: took > 0n && balance <= 0n && balance + took > 0n,
     warn: allowance > 0n && used * 1_000_000n >= warnAt * allowance,
   };
 }
@@ -120,17 +124,17 @@ export const NO_AGENT_METRIC = "reminder_no_agent";
  */
 export async function remindInSettlement(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "allowance">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "allowance"> & Partial<Pick<Config, "siteNumbers">>,
   ownerId: string,
   settled: Settled,
   now: Date,
   agentId: string | null,
 ): Promise<string | null> {
-  const state = due(config, settled);
+  const day = siteDay(now, config.siteTimezone);
+  const state = due(config, settled, day);
   if (!state || !(state.empty || state.balance || state.warn)) return null;
   const to = agentId ?? (await byLastUse(t, ownerId))[0]?.agentId;
   if (to === undefined) return null;
-  const day = siteDay(now, config.siteTimezone);
   await t.query("delete from allowance_reminders where owner_id = $1 and day < $2::date", [ownerId, day]);
   if (state.empty) {
     const id = await once(t, ownerId, day, "empty", to);

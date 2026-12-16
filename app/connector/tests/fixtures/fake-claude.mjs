@@ -15,9 +15,11 @@
 //   capped: a cap ended the launch — the result's subtype (error_max_turns / error_max_budget_usd), is_error, the cost, no text
 //   bare: what replaces the fields above when the launch carries --bare (the key launch), e.g. {init: {..., apiKeySource: "ANTHROPIC_API_KEY"}}
 //   loggedIn: what `claude auth status --json` answers (default true), with an account's details beside it as the real one does
+//   probeSystem: (written by tests/helpers.ts) the connector's probe's system text: a launch given it is recorded `probe: true`
+//   changeOnProbe: a probe rewrites this very file before it shows its init (a product that updates itself while it is tried)
 // As the CLI does, print mode's stream-json output without --verbose is refused (exit 1, nothing on stdout).
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const here = import.meta.dirname;
@@ -38,10 +40,11 @@ const at = (flag) => {
   const i = argv.indexOf(flag);
   return i >= 0 ? argv[i + 1] : undefined;
 };
-/** How many launches came before this one (auth questions not counted): which of `texts` it answers. */
+/** How many launches came before this one (auth questions and probes not counted): which of `texts` it answers. */
 const before = readdirSync(here)
   .filter((f) => /^record-\d+\.json$/.test(f))
-  .filter((f) => JSON.parse(readFileSync(join(here, f), "utf8")).argv[0] !== "auth").length;
+  .map((f) => JSON.parse(readFileSync(join(here, f), "utf8")))
+  .filter((r) => r.argv[0] !== "auth" && r.probe !== true).length;
 const text = Array.isArray(scenario.texts) ? scenario.texts[Math.min(before, scenario.texts.length - 1)] : (scenario.text ?? "");
 const read = (p) => {
   try {
@@ -52,6 +55,8 @@ const read = (p) => {
 };
 const rec = {
   argv,
+  // The script's path as the launch named it (a link, or the file it leads to).
+  given: process.argv[1],
   env: { ...process.env },
   cwd: process.cwd(),
   pid: process.pid,
@@ -61,6 +66,9 @@ const rec = {
   stdin: null,
   childPid: null,
 };
+// A probe (the connector's own neutral system text, handed in with the scenario as `probeSystem`): recorded as such, counted apart.
+rec.probe = typeof all.probeSystem === "string" && rec.systemPrompt === all.probeSystem;
+if (rec.probe && scenario.changeOnProbe) appendFileSync(import.meta.filename, "\n// updated while it was tried\n");
 // Written whole, then moved into place: a test reading records never sees half a file.
 const save = () => {
   writeFileSync(join(here, `record-${n}.tmp`), JSON.stringify(rec, null, 1));

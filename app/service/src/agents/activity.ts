@@ -4,7 +4,7 @@ import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
-import { originOnlySql } from "./origin.ts";
+import { unaskedSql } from "./origin.ts";
 import { NO_GROUP_TITLE } from "./runtime/prompt.ts";
 import type { AgentRow } from "./store.ts";
 
@@ -32,6 +32,8 @@ const visible = {
  * sought its owner and whether the notice got there. Date the entry by the latest of those facts, so a consultation on
  * an old thread and a report delivered after a reply each come back into view. The initiator has no asks_you
  * delivery: use the time of the question itself (144), only on that side. Settlement dates the end for both.
+ * Who is waiting is read as each side's card reads it: the initiator by `consulting`; the target also while its question is open after
+ * the other side consulted later and took `consulting` (errands/deliver.ts `receivedCardM2`: B's card still asks).
  */
 const errands = `
   select greatest(e.opened_at, e.ended_at, asked.at, report.at, case when e.initiator_id = s.agent then e.initiator_asked_at end) as at,
@@ -42,9 +44,10 @@ const errands = `
            'otherKind', p.kind, 'threadId', e.conversation_id, 'errandId', e.id,
            'state', case when e.state in ('done', 'ended') then 'over'
                          when e.consulting = case when e.initiator_id = s.agent then 'initiator' else 'target' end then 'waiting'
+                         when e.target_id = s.agent and e.target_consults > 0 then 'waiting'
                          else 'open' end,
            'reported', report.at is not null, 'askOwner', asked.delivery,
-           'askedAt', case when e.initiator_id = s.agent then e.initiator_asked_at else asked.created_at end)) as fact
+           'askedAt', case when e.initiator_id = s.agent then e.initiator_asked_at else asked.created_at end)) as fact, e.conversation_id as place
     from scope s join errands e on (e.initiator_id = s.agent and e.owner_id = s.owner)
                                 or (e.target_id = s.agent and e.target_owner_id = s.owner)
     join principals p on p.id = case when e.initiator_id = s.agent then e.target_id else e.initiator_id end
@@ -65,18 +68,15 @@ const errands = `
    where e.opened_at is not null and e.conversation_id is not null`;
 
 // A friend chat shares its storage type with visits. A group can also hold people. Identify both by the run
-// that actually posted, and count inside the requested interval. The lane alone cannot say who spoke unasked:
-// even an answer to a direct mention in an Agent group travels in the proactive lane. An old unknown cause
-// there is evidence of a post but never evidence that nobody asked. An ordinary group's volunteer has no
-// revision: the proactive lane records the choice, and its origin survives even a retry on the owner's lane.
-const volunteered = `(c.type = 'group' and r.agent_group_revision is null and (r.lane = 'proactive' or ${originOnlySql("r")}))`;
+// that actually posted, and count inside the requested interval. Whether a line was said unasked is the very
+// reading its owner sees on it as 「主动回复」 (origin.ts `unaskedSql`: by the cause, never by the lane alone).
+// An ordinary group's line is listed only when it was said unasked; an answer to a call there is no talk of its own.
+const volunteered = `(c.type = 'group' and r.agent_group_revision is null and ${unaskedSql("r")})`;
 const talks = `
   select max(m.created_at) as at, 't.' || c.id as key,
          jsonb_build_object('kind', 'talk', 'room', case when f.id is null then 'group' else 'friend' end,
            'where', case when f.id is null then ${visible.room} else ${visible.name()} end, 'count', count(*),
-           'unasked', count(*) filter (where case when f.id is not null then r.opener in ('hello', 'start')
-                                                  when ${volunteered} then true
-                                                  else r.group_cause ->> 'why' in ('adds', 'opening') end)) as fact
+           'unasked', count(*) filter (where ${unaskedSql("r")})) as fact, c.id as place
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join conversations c on c.id = m.conversation_id
@@ -92,7 +92,7 @@ const groups = `
   select m.created_at as at, 'g.' || m.id as key,
          jsonb_build_object('kind', 'group', 'where', ${visible.room}, 'by', ${visible.name()},
            'action', case m.body ->> 'event' when 'member_joined' then 'joined' when 'agent_pulled' then 'pulled'
-                         when 'member_left' then 'left' when 'member_removed' then 'removed' end) as fact
+                         when 'member_left' then 'left' when 'member_removed' then 'removed' end) as fact, c.id as place
     from scope s join memberships ms on ms.principal_id = s.agent and ms.role = 'speaker'
     join conversations c on c.id = ms.conversation_id and (c.type = 'group' or exists (select 1 from agent_groups g where g.conversation_id = c.id))
     join messages m on m.conversation_id = c.id and m.seq in (ms.joined_seq + 1, ms.left_seq)
@@ -106,14 +106,14 @@ const groups = `
 const made = `
   select i.closed_at as at, 'p.' || i.id as key,
          jsonb_build_object('kind', 'made', 'action', 'picture', 'room', case when c.id = s.own then 'own' else c.type end,
-                            'where', ${visible.room}, 'for', ${visible.name()}) as fact
+                            'where', ${visible.room}, 'for', ${visible.name()}) as fact, c.id as place
     from scope s join image_generations i on i.agent_id = s.agent and i.owner_id = s.owner
     join conversations c on c.id = i.conversation_id join principals p on p.id = i.requester_id
    where i.state = 'captured' and i.closed_at > s.since and i.closed_at < s.until
   union all
   select m.created_at as at, 'f.' || m.id || '.' || a.n as key,
          jsonb_build_object('kind', 'made', 'action', 'file', 'room', case when c.id = s.own then 'own' else c.type end,
-                            'where', ${visible.room}, 'for', ${visible.name()}, 'file', a.file ->> 'name') as fact
+                            'where', ${visible.room}, 'for', ${visible.name()}, 'file', a.file ->> 'name') as fact, c.id as place
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join conversations c on c.id = m.conversation_id
@@ -128,14 +128,29 @@ const made = `
 const memory = `
   select coalesce(h.resolved_at, h.created_at) as at, 'm.' || h.id || '.' || x.n as key,
          jsonb_strip_nulls(jsonb_build_object('kind', 'memory', 'operation', op ->> 'op', 'book', op ->> 'kind',
-           'room', case when c.id = s.own then 'own' else c.type end, 'where', ${visible.room})) as fact
+           'room', case when c.id = s.own then 'own' else c.type end, 'where', ${visible.room})) as fact, h.conversation_id as place
     from scope s join memory_changes h on h.agent_id = s.agent and h.owner_id = s.owner
     left join conversations c on c.id = h.conversation_id
     cross join lateral jsonb_array_elements(h.ops) with ordinality as x(op, n)
    where h.status = 'applied' and coalesce(h.resolved_at, h.created_at) > s.since and coalesce(h.resolved_at, h.created_at) < s.until
      and op ->> 'kind' in ('owner', 'self') and op ->> 'op' in ('add', 'replace', 'remove', 'lock', 'unlock', 'merge', 'split')`;
 
-const queries = { errand: errands, talk: talks, group: groups, made, memory };
+// What a timer made (agents/timers): its answers, counted per timer and room within the interval, by the run that posted each. The
+// Agent's note of the timer (`what`) names it; never the owner's sentence.
+const timed = `
+  select max(m.created_at) as at, 'd.' || tm.id || '.' || c.id as key,
+         jsonb_build_object('kind', 'timed', 'what', tm.what, 'room', case when c.id = s.own then 'own' else c.type end,
+                            'where', ${visible.room}, 'count', count(*)) as fact, c.id as place
+    from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
+    join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
+    join agent_timers tm on tm.id = (r.timed ->> 'id')::uuid and tm.agent_id = s.agent
+    join conversations c on c.id = m.conversation_id
+   where m.kind = 'text' and r.triggered_by = 'timed'
+   group by tm.id, c.id, s.own, s.owner`;
+
+// Every projection also names the conversation it happened in (`place`): the whole list is the owner's, one room's part is that room's
+// (`activityHere`). It is a column beside the fact, never a field of one.
+const queries = { errand: errands, talk: talks, group: groups, made, memory, timed };
 export type ActivityKind = keyof typeof queries;
 export interface ActivityRow {
   at: string;
@@ -207,6 +222,21 @@ export function recentLines(rows: Record<string, unknown>[] | null, budget: numb
     count++;
   }
   return count ? tail : "";
+}
+
+/**
+ * What this Agent did in ONE room, for that room: it spoke, it came, it made something, all of it before everybody there. Nothing that
+ * happened elsewhere, no errand and no note is told to a room (docs/design/2026-12-15-agent-knows-what-it-did.md, point 3 as revised).
+ */
+export async function activityHere(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, conversationId: string, limit = 5): Promise<Record<string, unknown>[]> {
+  const { rows } = await q.query<ActivityRow>(
+    `with scope as (select $1::uuid as agent, $2::uuid as owner, ac.conversation_id as own, '-infinity'::timestamptz as since,
+                          'infinity'::timestamptz as until from agent_conversations ac where ac.agent_id = $1),
+          events as (${[talks, groups, made].join("\n union all\n")})
+     select ${time} as at, key, fact from events where place = $3 order by events.at desc, key desc limit $4`,
+    [agent.id, agent.ownerId, conversationId, limit],
+  );
+  return rows.map(({ at, fact }) => ({ at, ...fact }));
 }
 
 export async function readActivity(

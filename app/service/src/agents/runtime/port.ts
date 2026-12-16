@@ -25,7 +25,9 @@ export interface Prepared {
    * Count entries before neighbouring ones merge into a turn. Keep that count and the plan's offer beside
    * the record until the worker opens the first stream. Neither the record nor those facts go on the request.
    */
-  readonly diagnostics?: { record: RunDiagnostics; audio?: () => RunDiagnostics["audio"]; reasoningBasis: NonNullable<RunDiagnostics["reasoning_basis"]>; entries: number; drawing: "unavailable" | "removed_for_room" | "offered" };
+  readonly diagnostics?: { record: RunDiagnostics; audio?: () => RunDiagnostics["audio"]; reasoningBasis: NonNullable<RunDiagnostics["reasoning_basis"]>; entries: number; drawing: "unavailable" | "removed_for_room" | "offered";
+    /** The deployment caches prompts (`REPLY.promptCache`): the record keeps what the vendor says was read from and written to one. */
+    cachesPrompts?: true };
   /** A first length refusal can teach a guessed route a smaller window. Plan again on the same
    * admission, before any output, and give that one retry precedence over lowering replay. */
   readonly retryWindow?: (deadline: number) => Promise<Prepared | RunEnd>;
@@ -376,9 +378,12 @@ export interface Reply extends LookupFields {
   replayed?: boolean;
 }
 
+/** What a reply's calls used. The two cache counts are parts of the input, never added to it (models/gateway.ts `ModelUsage`). */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 /** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */
@@ -460,9 +465,10 @@ export interface AgentPort {
    * also when nothing is left: the hold may then pass what is left, even below zero; a reply that has started is never
    * refused for money); "stop": no further call, only for a run no longer running (ended elsewhere), the hold as it was —
    * the worker posts what the reply wrote. A provider's model holds nothing: "ok", or "final" once a budget of its lane
-   * is reached.
+   * is reached. `draft`: "redraft", a draft thrown away and written again (no round of tools has completed); "optional", a call the reply
+   * can do without: "stop" too when what it has spent leaves nothing of its owner's points.
    */
-  extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft"): Promise<"ok" | "final" | "stop">;
+  extend(run: RunTicket, spent: Usage | null, estimated: Estimated, nextInputTokens: number, draft?: "redraft" | "optional"): Promise<"ok" | "final" | "stop">;
   /**
    * What the reply's tools are doing, for its status line: as a tool starts, its kind (`ToolRun.kinds`; told again only
    * when it changes); null as soon as the model is called again, a tool with no kind starts, or the reply ends while one

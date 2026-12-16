@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { UNUSABLE } from "../src/agents/runtime/loop.ts";
 import { READ_FILE, MADE_NOTE } from "../src/agents/tools/file.ts";
 import { fileNotHere } from "../src/agents/tools/send-file.ts";
 import {
@@ -22,6 +23,7 @@ import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { checkWorkbook } from "./helpers/ooxml.ts";
+import { providerBody } from "./helpers/providers.ts";
 import { connect } from "./helpers/ws.ts";
 
 /**
@@ -100,7 +102,7 @@ const QUOTES = {
     },
   ],
 };
-const make = (input: Record<string, unknown>) => ({ name: SEND_FILE, input });
+const make = (input: Record<string, unknown>) => ({ name: SEND_FILE, input, text: JSON.stringify(input) });
 
 describe("the tool as a reply that may make tables is offered it", () => {
   it("with sheets and from where the site lets its models make tables; exactly as before where it does not, and .xlsx then refused as any other kind", async () => {
@@ -122,6 +124,48 @@ describe("the tool as a reply that may make tables is offered it", () => {
     } finally {
       config.siteModelOffice = "on";
     }
+  });
+
+  it("the same deployment switch controls both the offer and execution on an owner's model", async () => {
+    const owner = await signUp(app, "st_provider");
+    const provider = await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "mine" }] }));
+    expect(provider.status).toBe(201);
+    const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: provider.json.id, model: "mine" } });
+    const conv = agent.conversationId as string;
+    const config = app.deps.config as { siteModelOffice: "off" | "on" };
+    config.siteModelOffice = "off";
+    try {
+      await say(owner, conv, "做个表");
+      gateway.callTools([make(QUOTES), make({ name: "a.pdf", content: "a" }), make({ name: "b.docx", content: "b" })]).reply("做不了。");
+      await app.agentWorker.runOnce();
+      expect(gateway.calls[0]!.tools!.find((t) => t.name === SEND_FILE)).toEqual(sendFileSpec);
+      // The old schema rejects sheets before dispatch. The two content calls reach the old extension check.
+      expect(resultsOf(gateway.calls[1]!)).toEqual([{ error: UNUSABLE }, { error: fileBadKind() }, { error: fileBadKind() }]);
+      expect(await filesOf(agent.id, conv)).toEqual([]);
+    } finally {
+      config.siteModelOffice = "on";
+    }
+    await say(owner, conv, "再试一次");
+    gateway.callTools([make(QUOTES)]).reply("好了。");
+    await app.agentWorker.runOnce();
+    expect(gateway.calls[2]!.tools).toEqual(gateway.calls[0]!.tools!.map((tool) => tool.name === SEND_FILE ? sendFileOfficeSpec : tool));
+    expect((await filesOf(agent.id, conv))[0]?.linked).toBe(true);
+  });
+
+  it("an already parsed amount and ID need their original digits again as text", async () => {
+    const w = await owned("st_parsed");
+    await say(w.owner, w.conv, "做个表");
+    const table = (cells: unknown[]) => ({ name: "t.xlsx", sheets: [{ columns: [{ title: "编号", type: "text" }, { title: "金额", type: "money" }], rows: [cells] }] });
+    gateway.callTools([{ name: SEND_FILE, input: table(JSON.parse("[1234567890123456789,999999999.00000001]")) }])
+      .callTools([{ name: SEND_FILE, input: table(["1234567890123456789", "12.34"]) }]).reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const [refused] = resultsOf(gateway.calls[1]!);
+    expect(refused!.error).toBe(TABLE_NOT_MADE);
+    expect(refused!.problems).toEqual([expect.stringMatching(/重新.*文字/), expect.stringMatching(/重新.*文字/)]);
+    expect(JSON.stringify(refused)).not.toMatch(/123456789|999999999/);
+    const files = await filesOf(w.agent.id, w.conv);
+    expect(files).toHaveLength(1);
+    expect(files[0]!.made.sheets[0].rows).toEqual([["1234567890123456789", 12.34]]);
   });
 
   it("what its description and schema cost in every reply that is offered it", () => {

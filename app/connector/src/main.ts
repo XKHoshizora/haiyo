@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { KEY_VARS_SCRUBBED, PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
 import { PRODUCT_BEFORE_PRODUCTS } from "./products/ids.ts";
@@ -9,8 +8,10 @@ import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type Store
 import { claimPairing, codeOf, osOf, waitForConfirmation } from "./protocol/pairing.ts";
 import type { OpenSocket } from "./protocol/ws.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
+import { SELF } from "./self.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
+import { proxyHosts } from "./proxy.ts";
 
 /**
  * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
@@ -29,7 +30,7 @@ import { readHidden, takeApiKey, takeApiKeys, windowKey, type Hidden } from "./s
  * (§4), each built with its own vendor's key alone (§5). A product not on this computer: its connections' runs end `product_missing`, the
  * others keep working.
  */
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 /** contracts.ts `pairClaim.machine`: 1–60 characters (the site's own limit). */
 const MACHINE_MAX = 60;
 
@@ -123,7 +124,7 @@ const SAY = {
       ? `这台电脑上没有找到 ${names[0]}。请先安装 ${names[0]} 并登录，再运行这一行。`
       : `这台电脑上没有找到 ${names.join("、")} 中的任何一个。请先安装其中一个并登录，再运行这一行。`,
   /** (§2) A pairing kept here names a product this version does not know: that connection is not made, nothing of it read or run. */
-  unknownProduct: "这台电脑上有一个 Agent 的连接用的 AI 产品，这个版本的 haiyo-connect 不认识，所以没有连接它。请换成新版本的 haiyo-connect 再运行这一行。",
+  unknownProduct: "这台电脑上有一个 Agent 的连接用的 AI 产品，这个版本的 haiyo-connect 不认识，所以没有连接它。请在 Haiyo 上重新下载 haiyo-connect，换掉原来的文件，再运行这一行。",
   /** (§2) The site bound the connection to a product this computer did not say it has: nothing kept. */
   pairedOther: "Haiyo 上选的 AI 产品不是这台电脑上找到的，为了安全这次没有连接。请在 Haiyo 上重新点「连接 Agent」，选这台电脑上装好的产品。",
   notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --pair）。",
@@ -257,14 +258,12 @@ async function loginOf(io: MainIo, products: readonly ProductRecord[], args: Arg
   return io.print(done.end === "logged_in" ? SAY.loggedIn(record.name) : SAY.notLoggedIn(record.name)), done.end === "logged_in" ? 0 : 1;
 }
 
-/** This connector's own bin, as the window's lines name it. */
-const BIN = join(import.meta.dirname, "..", "bin", "haiyo-connect.mjs");
 /**
  * A line that runs this connector with `args` (review BLOCK 7: a product's login is one of these, never a shell line of its own): `node`
  * and the bin's absolute path, as the page's own lines start it — the path quoted only when it holds a character a shell would read
  * (single quotes: PowerShell's on Windows, the window's own shell; a POSIX shell's elsewhere).
  */
-export function connectorLine(args: readonly string[], platform: NodeJS.Platform = process.platform, bin: string = BIN): string {
+export function connectorLine(args: readonly string[], platform: NodeJS.Platform = process.platform, bin: string = SELF): string {
   const path = /^[A-Za-z0-9_.\\/:-]+$/.test(bin) ? bin : platform === "win32" ? `'${bin.replaceAll("'", "''")}'` : `'${bin.replaceAll("'", "'\\''")}'`;
   return ["node", path, ...args].join(" ");
 }
@@ -357,16 +356,22 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
 export const ON_LINE = {
   ready: "已连接。这个窗口开着时，你的 Agent 在线；关掉窗口，Agent 就不在线了。",
   lost: "和 Haiyo 的连接断了，正在重新连接…",
+  /** The window started and the site did not answer (no network, or the site away): said once, tried again until it does. */
+  unreached: "还没有连上 Haiyo，会一直再试。请检查这台电脑的网络；连上以后这里会说。",
   back: "已重新连接。",
   replaced: "另一个 haiyo-connect 窗口接管了这台电脑的连接，这个窗口停止。",
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
-  tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
+  /** The site refused this build as too old (4426): said plainly, with where the way to update is (the 连接 card knows how it is had). */
+  tooOld: "这个连接程序太旧了，Haiyo 不再接受它。请更新连接程序：在 Haiyo 上打开你的 Agent，「连接」里写着怎么获取最新的，然后再运行这一行。",
   /**
-   * (Review B7) The message is written at once (EXT-INITWAIT), before the check reads the product's `init`: when the check then fails, the
-   * message HAD been handed over — what it produced is not used, and the product is stopped at once.
+   * (Review B7, BLOCK 1) What is true of the message when the check fails: found before anything of the run was given (`given` false: the
+   * probe a product makes first — the run said to have cost nothing), the product never had it; found at a launch of a proven combination
+   * (`given`), the message HAD been handed over — what it produced is not used, and the product is stopped at once.
    */
-  selfCheck: (product: string) =>
-    `${product} 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 ${product}；${product} 输出的内容一概没有采用，进程已经停止。请确认 ${product} 是正常安装的版本。`,
+  selfCheck: (product: string, given: boolean) =>
+    given
+      ? `${product} 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 ${product}；${product} 输出的内容一概没有采用，进程已经停止。请确认 ${product} 是正常安装的版本。`
+      : `${product} 的启动检查没有通过，这次没有回复。这条消息没有交给 ${product}。请确认 ${product} 是正常安装的版本。`,
   /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key; review B6: only when it really was). */
   keyRefused: (v: Vendor) =>
     `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。`,
@@ -383,6 +388,19 @@ export const ON_LINE = {
   keyRefusedKept: (v: Vendor) =>
     `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。`,
   stopped: "已停止，你的 Agent 现在不在线。",
+  /**
+   * (2026-12-16, the ruling on keeping the proxy) The products go out through the proxy this window names: said once, at the start, by its
+   * host and port alone (proxy.ts `proxyHosts`) — never a user name or password its address may carry.
+   */
+  proxy: (products: string, hosts: readonly string[]) =>
+    `${products} 会通过这个窗口设置的代理${hosts.length > 0 ? ` ${hosts.join("、")} ` : ""}连接自己的服务。`,
+  /** A run found the product not logged in (or its login expired): `line` — this connector's own login line — for one with a login of its own. */
+  notLoggedIn: (product: string, process: string, line: string | null) =>
+    line === null
+      ? `${product} 还没有登录，或者登录过期了，所以这次没有回复。请另开一个终端窗口，运行 ${process}，登录一次；登录好以后这个窗口不用重开。`
+      : `${product} 在 haiyo-connect 给它准备的文件夹里还没有登录，或者登录过期了，所以这次没有回复。请另开一个终端窗口，运行下面这一行，登录一次；登录好以后这个窗口不用重开：\n${line}`,
+  /** The owner's own plan is used up for now: nothing to fix here. */
+  limitReached: (product: string) => `你的 ${product} 到了用量上限，所以这次没有回复。额度恢复以后会照常回复，这个窗口不用重开。`,
   /**
    * (Review BLOCK 4) A product that runs one run at a time keeps that slot after this: its Agents reply again only once the window is
    * started again — so the next step says so, for every product alike.
@@ -529,6 +547,10 @@ export function connectForReal(
         const product = s.binary === null ? missingProduct() : bounded(s.record, s.record.build({ binary: s.binary, root, site, model: s.model, apiKey: key }));
         instances.set(s.record.id, { record: s.record, product, key });
       }
+      // (The ruling on keeping the proxy) Every launch goes out through the window's proxy, if it names one: said once, by host alone.
+      const found = served.filter((s) => s.binary !== null).map((s) => s.record.name);
+      const proxies = proxyHosts(process.env);
+      if (found.length > 0 && proxies.length > 0) print(ON_LINE.proxy([...new Set(found)].join("、"), proxies.filter((h): h is string => h !== null)));
       // (K7, §5) What becomes of each vendor's key as its own products' runs end.
       const keepers = new Map(
         vendorsOf(served.map((s) => s.record)).map((v) => [v.id, keyKeeper({ site, apiKeys, vendor: v, key: held[v.id]?.key ?? null, from: held[v.id]?.from ?? null, print })] as const),
@@ -539,6 +561,14 @@ export function connectForReal(
       };
       let everReady = false;
       let rootSaid = false;
+      let unreachedSaid = false;
+      /** What was said of each product since its last answer (`notLoggedIn`, `limitReached`): once, not at every message it could not answer. */
+      const said = new Set<string>();
+      const sayOnce = (product: string, code: string, line: string): void => {
+        if (said.has(`${product} ${code}`)) return;
+        said.add(`${product} ${code}`);
+        print(line);
+      };
       let live = keys.length;
       const clients = keys.flatMap((key) => {
         const own = instances.get(key.product ?? PRODUCT_BEFORE_PRODUCTS);
@@ -572,7 +602,16 @@ export function connectForReal(
                 away = true;
                 if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
               } else if (e.type === "run_failed" && e.code === "self_check_failed") {
-                print(ON_LINE.selfCheck(own.record.name));
+                print(ON_LINE.selfCheck(own.record.name, e.unsent !== true));
+              } else if (e.type === "answered") {
+                for (const s of [...said]) if (s.startsWith(`${own.record.id} `)) said.delete(s);
+              } else if (e.type === "run_failed" && e.code === "not_logged_in") {
+                sayOnce(own.record.id, "login", ON_LINE.notLoggedIn(own.record.name, own.record.process, own.record.login === undefined ? null : connectorLine(["--login", own.record.id])));
+              } else if (e.type === "run_failed" && e.code === "limit_reached") {
+                sayOnce(own.record.id, "limit", ON_LINE.limitReached(own.record.name));
+              } else if (e.type === "connect_failed" && !everReady && !unreachedSaid) {
+                unreachedSaid = true;
+                print(ON_LINE.unreached);
               } else if (e.type === "run_failed" && e.code === "run_root" && !rootSaid) {
                 rootSaid = true;
                 print(ON_LINE.rootLost(root));

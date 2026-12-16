@@ -9,11 +9,13 @@ const SCREENS = { "/signin": "signin", "/register": "register", "/verify": "veri
 /** The public pages (src/legal/): open to anyone, signed in or not, whatever the session is doing. */
 const LEGAL = { "/terms": "terms", "/privacy": "privacy", "/contact": "contact" };
 const RESET_PATH = "/reset-password";
+/** An assistant in a vendor's cloud asks to connect (ConnectPage.jsx): its sign-in leaves a handle after the `#`. */
+const CONNECT_PATH = "/connect";
 
 const cleanPath = (pathname) => pathname.replace(/\/+$/, "") || "/";
 
 /**
- * @returns {{name: "signin"|"register"|"verify"|"forgot"|"reset"|"legal"|"app", error?: string|null, doc?: "terms"|"privacy"|"contact"}}
+ * @returns {{name: "signin"|"register"|"verify"|"forgot"|"reset"|"legal"|"connect"|"app", error?: string|null, doc?: "terms"|"privacy"|"contact"}}
  * The service's verification link redirects to `<origin>/` on success and `<origin>/?error=CODE` on failure
  * (the callbackURL given when the mail was made), so `/` with a known code is the failure landing; the sign-in
  * resend asks for `/verify` itself.
@@ -23,6 +25,7 @@ export function parseRoute({ pathname, search = "" }) {
   const error = new URLSearchParams(search).get("error");
   if (path === "/" && VERIFY_ERRORS.includes(error)) return { name: "verify", error };
   if (LEGAL[path]) return { name: "legal", doc: LEGAL[path] };
+  if (path === CONNECT_PATH) return { name: "connect" };
   const name = SCREENS[path];
   if (name === "verify") return { name, error };
   return { name: name ?? "app" };
@@ -38,7 +41,7 @@ export function decide(route, status) {
   if (route.name === "legal") return { view: "legal" };
   if (status === "loading") return { view: "loading" };
   const signedIn = status === "in" || status === "terms";
-  if (status === "terms" && route.name === "app") return { view: "accept" };
+  if (status === "terms" && (route.name === "app" || route.name === "connect")) return { view: "accept" };
   switch (route.name) {
     case "signin":
     case "register":
@@ -49,6 +52,8 @@ export function decide(route, status) {
       return signedIn && !route.error ? { redirect: "/" } : { view: "verify" };
     case "reset":
       return { view: "reset" };
+    case "connect":
+      return signedIn ? { view: "connect" } : { redirect: "/signin" };
     default:
       return signedIn ? { view: "app" } : { redirect: "/signin" };
   }

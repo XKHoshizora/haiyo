@@ -2,7 +2,10 @@ import { config as loadDotenv } from "dotenv";
 import { buildApp } from "./app.ts";
 import { startReading } from "./attachments/reading/gate.ts";
 import { loadConfig } from "./config.ts";
+import { exitOnUncaught } from "./log-errors.ts";
 
+// An error nothing catches is written as the log writes one (log-errors.ts): never a database error's row.
+exitOnUncaught();
 loadDotenv({ quiet: true });
 const config = loadConfig();
 const app = await buildApp({ config });

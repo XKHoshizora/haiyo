@@ -10,17 +10,21 @@ a throwaway Postgres that each job starts for itself.
 | Job | What it does | Expected time |
 | --- | --- | --- |
 | service typecheck | `npm ci`, `npx tsc --noEmit` in `app/service` | about 1.5 min |
-| service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the test files: `npx vitest run --shard=i/6` | 4 to 7 min each |
+| service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the suite's time, three files at a time: `npx vitest run --shard=i/6 --maxWorkers=3` | about 4 to 6 min each (expected; was 9 to 19) |
 | memory calibration check | `node scripts/calibrate-memory.mjs --check` | under 1 min |
 | web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 3 min |
 | browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 4 to 6 min each |
 | browser suite (WebKit) | same suite in WebKit; only when started by hand | not on a push |
 | old root project | the old project at the repository root, unchanged | about 2.5 min |
 
-Why 6 service shards: the service suite is about 3,500 tests that run one file after another against one database, 13 to 36
-minutes on one machine. The first run with 4 shards took 4 to 9 minutes per shard (shards are split by test file, not by
-how long a file takes, so they are uneven); 6 keeps the slowest near 6 minutes. More shards only add about a minute and a
-half of set-up each. To change the number, edit `matrix.shard` and `--shard=${{ matrix.shard }}/6` in the `service` job.
+Why 6 service shards: the service suite is about 9,900 tests in 620 files. Each shard's global setup migrates its
+database once and copies it for each of its three workers (`app/service/tests/helpers/global-setup.ts`), so three files
+run side by side, each on a database of its own. The shards are split by each file's measured time
+(`app/service/tests/durations.json`, `tests/helpers/sequencer.ts`), not by count: split by count, one shard took 19
+minutes while another took 9. More shards only add about a minute of set-up each. To change the number, edit
+`matrix.shard` and `--shard=${{ matrix.shard }}/6` in the `service` job. When the shards drift apart again (files
+added or grown), refresh the measured times from a run's logs: `gh run view <run id> --job <job id> --log > shard-<i>.log`
+for each service shard, then `node scripts/dev/test-durations.mjs shard-*.log`.
 The browser suite is split the same way in 4 parts.
 
 The Postgres of each job is started with `docker run` (not a service container) so it can run without waiting for the
@@ -124,9 +128,10 @@ Details: `app/service/README.md`, "Model providers", The daily catalogue update.
 
 From `app/service`, with your usual `.env`:
 
-    npx vitest run --shard=2/6
+    npx vitest run --shard=2/6 --maxWorkers=3
 
-To run exactly what CI runs for a shard, use the same numbers (`i/6`). A shard run on its own needs a fresh test
-database if a migration changed (see `lane-rules.md`, "Running the service suite in shards"). The whole suite split
-over local databases: `node ../../scripts/dev/shard-tests.mjs -n 4 --tag <letters>`.
+To run exactly what CI runs for a shard, use the same numbers (`i/6`): every machine splits the files the same way, by
+`tests/durations.json`. The global setup migrates the test database and each worker's copy (`<db>_w<n>`) itself, so a new
+migration needs no fresh database; an edited one does (the shard runner always starts from fresh ones). The whole suite split over local databases:
+`node ../../scripts/dev/shard-tests.mjs -n 3 --tag <letters>` (see `lane-rules.md`, "Running the service suite in shards").
 Web: `npm test` and `npm run build` in `app/web`. Browser suite: `npm run e2e` in `app/web`.

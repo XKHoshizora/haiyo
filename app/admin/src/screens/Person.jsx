@@ -33,7 +33,7 @@ export function PersonScreen({ id }) {
   }
   const p = summary.data;
   // Only a grant is refused on a disabled account. The service still allows a correction (take-back or reversal).
-  const canGrant = can("points.grant") && p.grantLeft !== null && !p.ownAccount && !p.disabled;
+  const canGrant = can("points.grant") && p.grantLeft !== null && !p.ownAccount && !p.disabled && !p.deletion;
   const tabs = [
     { key: "ledger", label: "点数流水", children: <LedgerTab id={id} canReverse={can("points.reverse")} onReverse={(entry) => setDialog({ kind: "reverse", entry })} /> },
     { key: "usage", label: "用量", children: <UsageTab id={id} /> },
@@ -48,6 +48,8 @@ export function PersonScreen({ id }) {
         <Typography.Text type="secondary">›</Typography.Text>
         <Typography.Title level={4} style={{ margin: 0 }}>@{p.handle}</Typography.Title>
         {p.disabled ? <Tag color="red">已停用</Tag> : null}
+        {/* The person's own request to delete the account (their 14 days): shown, never changed here. */}
+        {p.deletion ? <Tag color="orange">注销中</Tag> : null}
         {p.ownAccount ? <Tag color="blue">我的个人账号</Tag> : null}
         {canGrant ? <Button type="primary" onClick={() => setDialog({ kind: "grant" })}>发放点数</Button> : null}
         {can("points.takeBack") ? <Button onClick={() => setDialog({ kind: "takeBack" })}>收回点数</Button> : null}
@@ -61,6 +63,11 @@ export function PersonScreen({ id }) {
           {p.email} {p.emailVerified ? <Tag color="green">已验证</Tag> : <Tag>未验证</Tag>}
         </Descriptions.Item>
         {p.disabled ? <Descriptions.Item label="停用通知邮件">{disableMailLabel(p.disableMail)}</Descriptions.Item> : null}
+        {p.deletion ? (
+          <Descriptions.Item label="注销">
+            {formatDay(p.deletion.requestedAt)} 申请，{formatDay(p.deletion.finalAt)} 彻底删除。本人在这之前登录会取消；这里不能更改。
+          </Descriptions.Item>
+        ) : null}
         <Descriptions.Item label="加入">{formatDay(p.joinedAt)}</Descriptions.Item>
         <Descriptions.Item label="邀请码">{p.invite ?? "无"}</Descriptions.Item>
         <Descriptions.Item label="等级">{p.tier}</Descriptions.Item>
@@ -217,6 +224,8 @@ function RecordTable({ record: r }) {
   // first call opened at all, even when there was no history to show and that count is zero.
   const opened = r.shown_entries !== null;
   const promise = promiseLabel(r);
+  // Silence is not a zero: a vendor that reports nothing may still have read from a cache.
+  const cached = (value) => !opened ? "未发出" : value === null ? "供应商没有报告" : number(value);
   const rows = [
     ["上下文总容量", number(r.window_tokens)],
     ["容量依据", WINDOW[r.window_basis]],
@@ -225,7 +234,8 @@ function RecordTable({ record: r }) {
     ["输出上限", number(r.output_cap)],
     ["为思考增加的额度", number(r.thinking_allowance)],
     ["设定的思考强度", LEVEL[r.reasoning_asked]],
-    ["实际思考强度", !opened ? "未发出" : LEVEL[r.reasoning_sent]],
+    // (A record from before version nine has no `reasoning_left_out`: what it says was sent stands.)
+    ["实际思考强度", !opened ? "未发出" : r.reasoning_left_out === true ? "模型默认（不接受设定的强度）" : LEVEL[r.reasoning_sent]],
     ["系统提示预计占用", number(r.system_tokens)],
     ["对话可用空间", number(r.history_budget)],
     ["为工具预留的空间", number(r.tool_reservation)],
@@ -240,6 +250,7 @@ function RecordTable({ record: r }) {
     ...(promise === null ? [] : [["承诺后未调用工具", promise]]),
     ["强制结束工具调用的原因", !opened ? "未发出" : r.forced_final === null ? "没有强制结束" : FINAL[r.forced_final]],
     ["被拒绝后改为不用工具重试", !opened ? "未发出" : yes(r.plain_fallback)],
+    ...(r.version >= 9 ? [["从缓存读取的输入", cached(r.cache_read_tokens)], ["写入缓存的输入", cached(r.cache_write_tokens)]] : []),
   ];
   return (
     <>

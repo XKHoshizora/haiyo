@@ -4,7 +4,7 @@ import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
-import { InputTooLong, mayThink, ModelError, RecordingRefused, type ModelCall, type ModelEvent, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
+import { InputTooLong, MAX_SENDS, mayThink, ModelError, RecordingRefused, type ModelCall, type SendBudget, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
@@ -144,7 +144,7 @@ type Interruption = "stop" | "timeout" | "shutdown";
 
 /** How a model round finished: its usage, whether it was cut at its limit, the tools it called and its assistant turn. */
 interface Finished {
-  usage: Usage | null;
+  usage: ModelUsage | null;
   truncated: boolean;
   toolCalls: ToolCall[];
   assistant: unknown;
@@ -170,6 +170,8 @@ interface Round {
   /** A positive refusal before the gateway emitted anything, including reasoning or a tool call. */
   inputTooLong?: true;
   recordingRefused?: true;
+  /** The sends this call had left over every fallback: a call made again in its place shares them (`ModelCall.sends`). */
+  sends?: SendBudget;
 }
 
 /**
@@ -204,12 +206,18 @@ class Meter {
   usage(): Usage | null {
     let inputTokens = 0;
     let outputTokens = 0;
+    // What the rounds read from a prompt cache and wrote to one, over those that said: absent when none did.
+    let read: number | undefined;
+    let written: number | undefined;
     for (const { usage } of this.rounds) {
       if (usage === null) return null;
       inputTokens += usage.inputTokens;
       outputTokens += usage.outputTokens;
+      if (usage.cachedInputTokens !== undefined) read = (read ?? 0) + usage.cachedInputTokens;
+      if (usage.cacheWriteTokens !== undefined) written = (written ?? 0) + usage.cacheWriteTokens;
     }
-    return this.rounds.length === 0 ? null : { inputTokens, outputTokens };
+    if (this.rounds.length === 0) return null;
+    return { inputTokens, outputTokens, ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }) };
   }
 
   estimated(): Estimated {
@@ -356,7 +364,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     say: (kind: "text" | "reasoning", delta: string) => void,
     shutdown: AbortSignal,
     timeoutMs: number,
-    first?: Prepared["diagnostics"],
+    diagnostics?: Prepared["diagnostics"],
     retry?: Pick<Prepared, "retryWindow" | "retryOnChat">,
     /** A tool call being written (the gateway's `tool_input`): its tool and its input so far, for the status alone. */
     writing?: (tool: string, input: string) => void,
@@ -380,6 +388,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // the gateway to dispatch before the next turn of the event loop.
     if (timeoutMs <= 0) interrupt("timeout");
 
+    // Only the reply's first call says what was shown and offered. Every call says what it read from a cache.
+    const first = diagnostics?.record.shown_entries === null ? diagnostics : undefined;
     let finished: Finished | null = null;
     let failure: RunErrorCode | null = null;
     let status: number | undefined;
@@ -391,13 +401,22 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let started = false;
     let inputTooLong = false;
     let recordingRefused = false;
+    /** The gateway left this call's level out (the upstream refused it): what the record says was sent. */
+    let leftOut = false;
+    // A call that may be made again in another form (`retry`) keeps one count of sends with it (gateway.ts `MAX_SENDS`).
+    const sends = request.sends ?? (retry?.retryOnChat || retry?.retryWindow ? { left: MAX_SENDS } : undefined);
     try {
       if (why === null) {
         opened = true;
         stream = models.stream({
           ...request, signal: controller.signal,
+          onEffortLeftOut: () => {
+            leftOut = true;
+            request.onEffortLeftOut?.();
+          },
           ...(retry?.retryWindow ? { resizeOnRefusal: true } : {}),
           ...(retry?.retryOnChat ? { returnToChat: true } : {}),
+          ...(sends ? { sends } : {}),
         }, first || request.tools ? (tools) => { sent = tools; } : undefined);
         for await (const event of stream) {
           // Lowering replay is a local decision. No answer, reasoning or tool call has
@@ -459,6 +478,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       record.shown_entries = entries;
       record.audio = first.audio?.() ?? null;
       record.reasoning_sent = request.reasoning;
+      record.reasoning_left_out = leftOut;
       record.reasoning_basis = first.reasoningBasis;
       record.tools_offered = sent === false ? 0 : request.tools?.length ?? 0;
       record.drawing = drawing;
@@ -469,10 +489,19 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       record.tool_rounds = 0;
       record.plain_fallback = false;
     }
+    // A round that reported nothing says nothing about the others, and a reply none of whose rounds did stays unknown. Each count is
+    // a part of that round's input already. Only a deployment that caches prompts keeps them: elsewhere they stay null.
+    if (diagnostics?.record.shown_entries != null && diagnostics.cachesPrompts === true) {
+      const { record } = diagnostics;
+      const { cachedInputTokens: read, cacheWriteTokens: written } = finished?.usage ?? {};
+      if (read !== undefined) record.cache_read_tokens = (record.cache_read_tokens ?? 0) + read;
+      if (written !== undefined) record.cache_write_tokens = (record.cache_write_tokens ?? 0) + written;
+    }
     return {
       finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
       ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}), ...(sent === false ? { omitted: true as const } : {}),
       ...(recordingRefused ? { recordingRefused: true as const } : {}),
+      ...(sends ? { sends } : {}),
     };
   }
 
@@ -681,7 +710,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * finished whole (not stopped, cut or failed) and whose text is a proposal's block with nothing of its own beside it
    * (agents/persona.ts `parseProposalBlock`: no visible text) is asked ONCE more, with no tools (`request`), for the sentence the card
    * comes with: the conversation, the reply as it was, and `OWN_WORDS_TURN` in the system's voice — the call held first (`extend`) at
-   * its text's bytes and its images, and what it used added to `meter`. Nothing of it is streamed: it arrives with the stored message.
+   * its text's bytes and its images, and never made when nothing is left of its owner's points: the reply has its card —, and what it used
+   * added to `meter`. Nothing of it is streamed: it arrives with the stored message.
    * What it says, up to any block of its own, goes before the card (`out.text`); a whole proposal of its own WITH words replaces the
    * first; nothing visible (or a failure, a stop, a refused hold): the reply stays as it was — never a fixed sentence in its place
    * (principle P2). Whether the call was made.
@@ -703,7 +733,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const texts = request.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
     let next: "ok" | "final" | "stop";
     try {
-      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, OWN_WORDS_TURN], room.contextTokens, request.maxOutputTokens) + room.fixedTokens);
+      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, OWN_WORDS_TURN], room.contextTokens, request.maxOutputTokens) + room.fixedTokens, "optional");
     } catch (err) {
       log.error({ err, runId: run.id }, "agent run: could not hold what asking for its own words can cost; its proposal is posted as it is");
       return false;
@@ -721,6 +751,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       },
       shutdown,
       opts.runTimeoutMs,
+      prepared.diagnostics,
     );
     const input = prepared.inputChars + estimateTokens(text + OWN_WORDS_TURN);
     // A failed call counts only what its upstream reported; an answer, or what a stop left, what it said.
@@ -792,19 +823,19 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       return true;
     }
     if (isRunEnd(next)) await finish(run, next, null, NOTHING);
-    else await answer(run, next, shutdown, start + (next.tidyMs ?? 0), true);
+    else await answer(run, next, shutdown, start + (next.tidyMs ?? 0), true, round.sends);
     return true;
   }
 
-  async function answer(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number, retried = false): Promise<void> {
-    if (prepared.tools.length > 0 && prepared.toolRun !== null) return toolReply(run, prepared, prepared.toolRun, shutdown, start, retried);
+  async function answer(run: RunTicket, prepared: Prepared, shutdown: AbortSignal, start: number, retried = false, sends?: SendBudget): Promise<void> {
+    if (prepared.tools.length > 0 && prepared.toolRun !== null) return toolReply(run, prepared, prepared.toolRun, shutdown, start, retried, sends);
 
     // A reply that offers no tools: one call, as before tools existed.
     const out = new ReplyStream((delta) => port.emit(run, delta));
     // Its one call: within a reply's time, or, to a model that may think, only within the far ceiling.
     const limit = mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs;
     const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
-    const round = await call(run, prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, retried ? undefined : prepared);
+    const round = await call(run, sends ? { ...prepared.call, sends } : prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, retried ? undefined : prepared);
     if (!retried && (round.inputTooLong || round.recordingRefused) && (await retryPlan(run, prepared, round, shutdown, start, start + limit))) return;
     if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
     const usage = round.finished?.usage ?? null;
@@ -862,7 +893,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * at the model's ratio — no tools for a round whose upstream refused them; what it wrote, its calls included); a round
    * that failed counts only the usage its upstream reported. Only counts and outcome classes are logged.
    */
-  async function toolReply(run: RunTicket, prepared: Prepared, bounds: ToolRun, shutdown: AbortSignal, start: number, retried: boolean): Promise<void> {
+  async function toolReply(run: RunTicket, prepared: Prepared, bounds: ToolRun, shutdown: AbortSignal, start: number, retried: boolean, sends?: SendBudget): Promise<void> {
     const limits = opts.tools ?? DEFAULT_TOOLS;
     /**
      * The reply's time. A model that cannot be thinking: `runTimeoutMs` in all, each call also within a call's time. A
@@ -876,7 +907,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const tools = [...prepared.tools];
     // The ordinary call, made once after a later round its upstream refused: no tools, so the text for going without
     // them (`ModelCall.systemWithoutTools`) when the call has one.
-    const { systemWithoutTools, ...withTools } = prepared.call;
+    // It asks for no cache: without the tools in front nothing of it was written by the calls before it, and none comes after it.
+    const { systemWithoutTools, cachePrefix, ...withTools } = prepared.call;
     const ordinary: Omit<ModelCall, "signal"> = systemWithoutTools === undefined ? withTools : { ...withTools, system: systemWithoutTools };
     const offered = new Map(tools.map((t) => [t.name, t]));
     const toolsText = JSON.stringify(tools);
@@ -1009,8 +1041,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             ...prepared.call,
             ...(redraft ? { system: redraft.system } : {}),
             ...(forced !== null ? { system: withFinalLine(prepared.call.system, FINAL_LINES[forced]), toolChoice: "none" as const } : {}),
+            // The line is in this request alone and stands before the history: no other request sends those turns behind it again.
+            ...(cachePrefix && (redraft || forced !== null) ? { cachePrefix: { ...cachePrefix, turns: 0 } } : {}),
             tools,
             ...(steps.length > 0 ? { steps: [...steps] } : {}),
+            // The first round of a call made again in place of a refused one goes on with its sends; every later round has its own.
+            ...(sends && steps.length === 0 && redraft === null && forced === null ? { sends } : {}),
           };
       // How many steps this request carries: the plain call none.
       const carried = plain ? 0 : steps.length;
@@ -1028,7 +1064,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         },
         shutdown,
         Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())),
-        diagnostics?.shown_entries === null ? prepared.diagnostics : undefined,
+        prepared.diagnostics,
         !retried && correction === null && !plain && steps.length === 0 ? prepared : undefined,
         plain ? undefined : (tool, input) => show(bounds.statusOf?.(tool, input)),
       );

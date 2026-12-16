@@ -25,6 +25,7 @@ export const ALL_PERMISSIONS = [
   "operators.manage",
   "site.secrets",
   "site.models",
+  "site.numbers",
 ];
 
 export const signedInRoutes = (permissions = ALL_PERMISSIONS) => ({

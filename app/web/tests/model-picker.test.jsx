@@ -691,10 +691,10 @@ describe("one provider, several interfaces", () => {
   };
   const levelOptions = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
 
-  it("the same catalogue list offers off until that model refuses it on the chosen interface", () => {
+  it("the same catalogue list always offers off: nothing an upstream's error said takes it away", () => {
     const model = (name, fields) => reasoning(name, { via: "openai_responses", reasoningLevels: undefined, reportedLevels: ["low", "high"], ...fields });
     const provider = relay([model("a", { offRefused: true }), model("b")]);
-    expect(levelsOf(provider, "a")).toEqual(["low", "high"]);
+    expect(levelsOf(provider, "a")).toEqual(["none", "low", "high"]);
     expect(levelsOf(provider, "b")).toEqual(["none", "low", "high"]);
   });
   const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";

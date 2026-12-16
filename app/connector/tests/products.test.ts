@@ -41,6 +41,8 @@ class FakeProduct implements BuiltProduct {
   starts: RunInput[] = [];
   readonly id: string;
   readonly opts: BuildOptions;
+  /** How its runs end (absent: an answer). */
+  end: RunEnd | null = null;
   constructor(id: string, opts: BuildOptions) {
     this.id = id;
     this.opts = opts;
@@ -50,7 +52,7 @@ class FakeProduct implements BuiltProduct {
   }
   start(run: RunInput) {
     this.starts.push(run);
-    const end: RunEnd = { ok: true, text: `answer of ${this.id}`, truncated: false, seen: run.billing === "key" ? "key" : "subscription" };
+    const end: RunEnd = this.end ?? { ok: true, text: `answer of ${this.id}`, truncated: false, seen: run.billing === "key" ? "key" : "subscription" };
     return { done: Promise.resolve(end), kill: () => {} };
   }
 }
@@ -617,6 +619,26 @@ describe("the window (connectForReal): one instance per product, keys to their o
     assert.equal(await w.close(), 1);
   });
 
+  it("a window that names a proxy says so once at its start — by its host alone, never the name or password in its address; one that names none says nothing of it", async () => {
+    const one = fakeRecord("fake_one", V1);
+    const plan = { site: SITE, keys: [stored(1, "fake_one")], served: [{ record: one.record, binary: { command: "one", args: [] }, model: "one-1" }], held: {} };
+    const before = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://someone:s3cret-pass@proxy.corp.example:3128";
+    let w: Awaited<ReturnType<typeof window>>;
+    try {
+      w = await window(plan);
+    } finally {
+      if (before === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = before;
+    }
+    assert.deepEqual(w.printed.filter((l) => l.includes("代理")), [ON_LINE.proxy("假产品-fake_one", ["proxy.corp.example:3128"])]);
+    assert.ok(w.printed.every((l) => !l.includes("s3cret") && !l.includes("someone")));
+    await w.close();
+    const quiet = await window(plan);
+    assert.deepEqual(quiet.printed.filter((l) => l.includes("代理")), []);
+    await quiet.close();
+  });
+
   it("a key reaches only its vendor's product: the typed key of one vendor is remembered by that vendor's answer alone", async () => {
     const one = fakeRecord("fake_one", V1);
     const two = fakeRecord("fake_two", V2);
@@ -1106,5 +1128,88 @@ describe("Codex, the second product: registered, bound at pairing, served by the
     none.value.root = root;
     assert.equal(await main(["--login", "codex"], none.value), 1);
     assert.equal(none.printed.at(-1), "这台电脑上没有找到 Codex。请先安装 Codex 并登录，再运行这一行。");
+  });
+});
+
+// ───────── the window says why nobody answered, and what to do
+
+describe("what the window says when a reply could not be made", () => {
+  const planOf = (record: ProductRecord): WindowPlan => ({ site: SITE, keys: [stored(1, record.id)], served: [{ record, binary: record.find(), model: null }], held: {} });
+  const readyOn = async (l: Link, product: string) => {
+    l.deliver({ type: "ready", socketSeq: 1, product, agents: [] });
+    await settle();
+  };
+
+  it("not logged in: said once, with the program to open — and again only after an answer came in between", async () => {
+    const { record, built } = fakeRecord("fake_one", null);
+    const w = await window(planOf(record));
+    await readyOn(w.of(conn(1)), "fake_one");
+    const before = w.printed.length;
+    built[0]!.end = { ok: false, code: "not_logged_in", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.length, before + 1);
+    assert.match(w.printed.at(-1)!, /假产品-fake_one 还没有登录/);
+    assert.match(w.printed.at(-1)!, /运行 fake_one/);
+    assert.match(w.printed.at(-1)!, /这个窗口不用重开/);
+    built[0]!.end = null;
+    await run(w.of(conn(1)), offerFrame());
+    built[0]!.end = { ok: false, code: "not_logged_in", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.length, before + 2);
+    await w.close();
+  });
+
+  it("a product with a login of its own: the connector's own line that makes it, never the product's everyday one", async () => {
+    const { record, built } = fakeRecord("fake_two", null);
+    const own: ProductRecord = { ...record, login: async () => ({ end: "logged_in", folder: "x" }) };
+    const w = await window(planOf(own));
+    await readyOn(w.of(conn(1)), "fake_two");
+    built[0]!.end = { ok: false, code: "not_logged_in", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.match(w.printed.at(-1)!, /--login fake_two/);
+    await w.close();
+  });
+
+  it("the start-up check failed: before anything of the run was given (said as costing nothing), the message never reached the product; at a launch, it had (review BLOCK 1)", async () => {
+    const { record, built } = fakeRecord("fake_one", null);
+    const w = await window(planOf(record));
+    await readyOn(w.of(conn(1)), "fake_one");
+    built[0]!.end = { ok: false, code: "self_check_failed", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", false));
+    built[0]!.end = { ok: false, code: "self_check_failed" };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", true));
+    // (Its probe reported a cost: counted, and the message still never given — re-review BLOCK 4.)
+    built[0]!.end = { ok: false, code: "self_check_failed", costUsd: 0.002, unsent: true };
+    await run(w.of(conn(1)), offerFrame());
+    assert.equal(w.printed.at(-1), ON_LINE.selfCheck("假产品-fake_one", false));
+    await w.close();
+  });
+
+  it("the plan's limit reached: said as that, with nothing to fix", async () => {
+    const { record, built } = fakeRecord("fake_one", null);
+    const w = await window(planOf(record));
+    await readyOn(w.of(conn(1)), "fake_one");
+    built[0]!.end = { ok: false, code: "limit_reached", costUsd: 0 };
+    await run(w.of(conn(1)), offerFrame());
+    assert.match(w.printed.at(-1)!, /假产品-fake_one 到了用量上限/);
+    await w.close();
+  });
+
+  it("the site not reached when the window starts: said once, and it goes on trying", async () => {
+    const { record } = fakeRecord("fake_one", null);
+    const printed: string[] = [];
+    let tries = 0;
+    const open: OpenSocket = async () => {
+      tries += 1;
+      throw new Error("no network");
+    };
+    void connectForReal((l) => printed.push(l), undefined, runRoot(), new VendorKeys(), open)(planOf(record));
+    await settle();
+    assert.equal(tries, 1);
+    assert.deepEqual(printed.filter((l) => /还没有连上 Haiyo/.test(l)).length, 1);
+    process.emit("SIGINT");
   });
 });

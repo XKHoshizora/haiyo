@@ -212,13 +212,13 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     },
   );
 
-  // The choice belongs to the caller alone. Keep it off the old DELETE: a service that did not
-  // recognise a query option there could silently take the Agents away too. Both exits use the
-  // same change budget and deliver the same committed result to the other devices.
-  const remove = async (req: FastifyRequest, id: string, target: string | { keepAgents: boolean }) => {
+  // Whether the Agents stay is the choice of whoever leaves, or of the creator taking somebody out. Keep it
+  // off the old DELETE: a service that did not recognise a query option there could silently take the Agents
+  // away too. Every exit uses the same change budget and delivers the same committed result to the other devices.
+  const remove = async (req: FastifyRequest, id: string, target: string | { personId?: string; keepAgents: boolean }) => {
     const me = await requirePrincipal(req);
     await changeLimit(req, me.id);
-    const who = typeof target === "string" ? target : { keepAgents: target.keepAgents, agentGroups: groupsOn(app.deps.config) };
+    const who = typeof target === "string" ? target : { ...target, agentGroups: groupsOn(app.deps.config) };
     const { change, ended, whispers, personLeft, droppedAvatar } = await db.tx((t) => removeMember(t, id, me.id, who));
     // The replies of the Agents that left end (as a pause ends them) before the answer.
     await announceEnded(app.agentPort, ended);
@@ -235,6 +235,19 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     "/api/conversations/:id/leave",
     { schema: { params: idParams, querystring: empty, body: z.object({ keepAgents: z.boolean() }), response: { 200: ok } } },
     (req) => remove(req, req.params.id, req.body),
+  );
+
+  api.post(
+    "/api/conversations/:id/members/:principalId/remove",
+    {
+      schema: {
+        params: z.object({ id: uuidParam, principalId: uuidParam }),
+        querystring: empty,
+        body: z.object({ keepAgents: z.boolean() }),
+        response: { 200: ok },
+      },
+    },
+    (req) => remove(req, req.params.id, { personId: req.params.principalId, keepAgents: req.body.keepAgents }),
   );
 
   api.delete(

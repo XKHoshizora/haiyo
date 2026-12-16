@@ -378,6 +378,7 @@ describe("a caption's mentions in a pending reply's quote and in search hits", (
   });
 });
 
+// (Intended change, migration 150: someone else's message's menu ends with 举报.)
 describe("回复 and 下载 on files (W3)", () => {
   const LIST = () => [
     wire(G1, 1, ANN, "@阿波 说明", { kind: "file", attachment: pdf(1, "单个.pdf"), mentions: [{ id: BO, start: 0, length: 3 }] }),
@@ -406,7 +407,7 @@ describe("回复 and 下载 on files (W3)", () => {
       saved.push([this.getAttribute("href"), this.getAttribute("download")]);
     });
     await hold(item(2).querySelector(".album-grid button"));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图2.png", "下载 价目.pdf"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图2.png", "下载 价目.pdf", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载 价目.pdf" }));
     expect(saved).toEqual([[`/api/attachments/${aid(3)}`, "价目.pdf"]]);
   });
@@ -418,7 +419,8 @@ describe("回复 and 下载 on files (W3)", () => {
       saved.push(this.getAttribute("download"));
     });
     await hold(item(1).querySelector(".file-card"));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载"]);
+    // (Someone else's message ends with 举报: migration 150, tests/content-report.test.jsx.)
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
     expect(saved).toEqual(["单个.pdf"]);
   });
@@ -453,7 +455,7 @@ describe("coverageLine", () => {
       no_vision: "图片当前模型看不了",
       pdf_size: "PDF 超过 10 MB",
       no_pdf: "PDF 当前模型读不了",
-      no_audio: "这次对话不支持听语音",
+      no_audio: "音频当前模型听不了",
       audio_format: "音频格式不支持",
       audio_size: "音频超过本次附件大小上限",
       audio_length: "音频时长无法确认或超过限制",

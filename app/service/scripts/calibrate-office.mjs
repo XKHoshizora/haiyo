@@ -3,8 +3,8 @@
 // of invented sources with known answers (calibration/office-tables/ot-NN.json, written independently of this runner and of the tool's
 // wording; their shape is held by scripts/check-samples.mjs), each asked of a real chat model in the production form, its tool calls
 // answered by the service's own code — the table made in the making worker, as a reply makes it —, the last table it makes scored
-// against the set's `expected`. What decides whether the site's models may make Office files (`SITE_MODEL_OFFICE`); a person's own
-// models are never restricted. What each field of a set means for the score: calibration/office/README.md.
+// against the set's `expected`. The deployment switch `SITE_MODEL_OFFICE` covers both site and personal models.
+// What each field of a set means for the score: calibration/office/README.md.
 //
 //   node scripts/calibrate-office.mjs --check
 //        no network. Every set parses and has the fields the runner reads; the count by language, kind and half is printed. (The
@@ -25,7 +25,7 @@
 //   [--root <service folder>] [--bench <folder of sets>]   another checkout's code, another folder of sets (tests)
 //
 // The URL, key and model come from the environment only, never printed. Nothing a model wrote is printed or written: a failed call is
-// named by its HTTP status or its error's class only. This script measures; opening Office files to the site's models is the operator's.
+// named by its HTTP status or its error's class only. This script measures; enabling Office file creation is the operator's.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";

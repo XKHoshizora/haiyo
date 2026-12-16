@@ -3,9 +3,9 @@ import type { Queryable } from "./db.ts";
 import { editOf } from "./images/settings.ts";
 import { openSiteKey, sealSiteKey } from "./providers/crypto.ts";
 import { deploymentPushValue, PUSH_KEY_VARIABLE, PUSH_SLOT } from "./push/credential.ts";
-import { chatModelSlot, judgeSlots } from "./site-key-slots.ts";
+import { chatModelSlot, isConnectionSlot, judgeSlots } from "./site-key-slots.ts";
 
-export { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
+export { chatModelSlot, connectionSlot, isConnectionSlot, isSiteKeySlot, judgeSlots, siteModelSlot, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 
 /**
  * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 to 5): the chat models'
@@ -83,7 +83,9 @@ export function siteKeyUses(config: Partial<KeyConfig>): SiteKeyUse[] {
   const one = (purpose: "image" | "image_edit" | "web_search" | "mail" | "push", variable: string | null | undefined): void => {
     if (variable != null) uses.push({ slot: purpose, purpose, ordinal: 1, variable });
   };
-  for (const [i, variable] of [...new Set((config.siteModels ?? []).map((m) => m.apiKeyEnv))].entries()) {
+  // (A model of a vendor connected on 供应商 has no variable: its key is its connection's, `connection:<id>`, no use of this list.)
+  const variables = (config.siteModels ?? []).flatMap((m) => (m.apiKeyEnv === undefined ? [] : [m.apiKeyEnv]));
+  for (const [i, variable] of [...new Set(variables)].entries()) {
     uses.push({ slot: chatModelSlot(variable), purpose: "chat_models", ordinal: i + 1, variable });
   }
   const channels = config.judge?.channels ?? [];
@@ -266,11 +268,13 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
     }
   };
 
+  /** A connection's slot (src/site-config.ts; a moved-in route's too) is read from the table alone: no variable answers for it. */
+  const tableOnly = (slot: string): boolean => isConnectionSlot(slot);
   const stateOf = (slot: string): SiteKeyState => {
     const use = bySlot.get(slot);
-    if (!use) return { source: "none", last4: null, updatedAt: null };
+    if (!use && !tableOnly(slot)) return { source: "none", last4: null, updatedAt: null };
     const row = held.get(slot);
-    if (!row) return { source: fromVariable(use) === null ? "none" : "variable", last4: null, updatedAt: null };
+    if (!row) return { source: use && fromVariable(use) !== null ? "variable" : "none", last4: null, updatedAt: null };
     const updatedAt = row.updatedAt.toISOString();
     return opened(row) === null ? { source: "unreadable", last4: null, updatedAt } : { source: "table", last4: row.last4, updatedAt };
   };
@@ -278,10 +282,11 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
   return {
     siteKey(slot) {
       const use = bySlot.get(slot);
-      if (!use) return null;
+      // A connection's key: the table's row alone, no variable to fall back to.
+      if (!use && !tableOnly(slot)) return null;
       refreshIfOld();
       const row = held.get(slot);
-      return row ? opened(row) : fromVariable(use);
+      return row ? opened(row) : use ? fromVariable(use) : null;
     },
     siteKeyState: stateOf,
     uses: () => uses,

@@ -9,15 +9,17 @@ import { ownerOnly, ownSid, runCommand, type CommandRunner } from "./protocol/ke
  * WHERE A RUN RUNS (wiring §3; E1 "Recommended launch", residual risk 1): a fresh directory per run under a SHORT root the connector makes,
  * outside any git work tree (Claude Code keys its memory and tells the model its git state by it), its path naming no person (E1: the
  * model can be made to say its cwd) — never under the owner's home:
- *  - Windows: `<system drive>\hy\<8 hex of the account's name, digested>`, owned by this account, its inheritance removed and only this
- *    account granted (icacls), READ BACK before any run (`prepareRoot`, security S4-3), so another account of the machine reads nothing of a run;
+ *  - Windows: `<system drive>\hy-<8 hex of the account's name, digested>`, owned by this account, its inheritance removed and only this
+ *    account granted (icacls), READ BACK before any run (`prepareRoot`, security S4-3), so another account of the machine reads nothing of a run.
+ *    ONE folder, directly under the drive (EXT-ROOT-PARENT): in a `\hy` folder shared by the machine's accounts, whichever made it first owned
+ *    it, and the owner of a folder may rename or replace what is inside whatever the inside's own access says;
  *  - elsewhere: `<tmp>/hy-<uid>` (a number), 0700 and owned by this user, never a link.
  * A run: `<root>/<16 random hex>/w` (the cwd, empty) beside `…/c` (the launch's files); all of it removed when the run ends.
  */
 export function defaultRoot(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
   if (platform === "win32") {
     const account = `${env.USERDOMAIN ?? ""}\\${env.USERNAME ?? ""}`;
-    return join(`${env.SystemDrive ?? "C:"}\\`, "hy", createHash("sha256").update(account).digest("hex").slice(0, 8));
+    return join(`${env.SystemDrive ?? "C:"}\\`, `hy-${createHash("sha256").update(account).digest("hex").slice(0, 8)}`);
   }
   const tmp = tmpdir();
   const base = tmp.startsWith(homedir() + sep) ? "/tmp" : tmp;
@@ -76,16 +78,14 @@ export function prepareRoot(root: string, platform: NodeJS.Platform = process.pl
 }
 
 /**
- * When the window stops: the root is removed if nothing is left in it (a run's folder Windows still held stays for the next start), and on
- * Windows the `hy` folder above it likewise. Never recursive: only empty folders go.
+ * When the window stops: the root is removed if nothing is left in it (a run's folder Windows still held stays for the next start). Never
+ * recursive: only an empty folder goes.
  */
-export function removeRootIfEmpty(root: string, platform: NodeJS.Platform = process.platform): void {
-  for (const dir of platform === "win32" ? [root, dirname(root)] : [root]) {
-    try {
-      rmdirSync(dir);
-    } catch {
-      return;
-    }
+export function removeRootIfEmpty(root: string): void {
+  try {
+    rmdirSync(root);
+  } catch {
+    // something is left in it, or it is gone already
   }
 }
 

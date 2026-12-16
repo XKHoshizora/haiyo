@@ -31,7 +31,7 @@ function random(seed: number) {
 type Random = ReturnType<typeof random>;
 
 const answer = async (q: MakeQuestion): Promise<MakeReply> => (q.kind === "table" ? { kind: "table", names: {}, read: {} } : { kind: "document", pictures: [] });
-const job = (sheets: unknown, notes: Array<{ text: string; vault: boolean }>, name = "表.xlsx"): MakeJob => ({ kind: "xlsx", sheets, earlier: null, name, maxBytes: 50_000_000, mark: null, notes });
+const job = (sheets: unknown, notes: Array<{ text: string; vault: boolean }>, name = "表.xlsx"): MakeJob => ({ kind: "xlsx", sheets, written: JSON.stringify({ sheets }), earlier: null, name, maxBytes: 50_000_000, mark: null, notes });
 
 // --- the guard: random secrets, random workbooks -----------------------------------------------------------------------------------
 

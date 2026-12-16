@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decimalText, numberDecimal, parseDecimal, rat, roundHalfEven, significantDigits } from "../src/attachments/making/decimal.ts";
+import { decimalText, parseDecimal, rat, roundHalfEven, significantDigits } from "../src/attachments/making/decimal.ts";
 import { formulaLike, protectDelimited } from "../src/attachments/making/delimited.ts";
 import {
   CELL_MAX_CHARS,
@@ -12,6 +12,7 @@ import {
   problemLines,
   readDate,
   readNumber,
+  readWritten,
   sheetName,
   sizeSaid,
   sourceMisses,
@@ -47,12 +48,12 @@ const QUOTES = [
 ];
 
 const ok = (input: unknown): Checked => {
-  const out = checkTable(input);
+  const out = checkTable(readWritten(JSON.stringify(input)));
   if (!out.ok) throw new Error(`not ok: ${JSON.stringify(out.problems)}`);
   return out.checked;
 };
 const problems = (input: unknown): string[] => {
-  const out = checkTable(input);
+  const out = checkTable(readWritten(JSON.stringify(input)));
   if (out.ok) throw new Error("it was taken");
   return out.problems.map((p) => p.text);
 };
@@ -63,10 +64,9 @@ describe("exact decimals", () => {
     expect(decimalText(parseDecimal("12.50")!)).toBe("12.5");
     expect(decimalText(parseDecimal("-0.125")!)).toBe("-0.125");
     expect([parseDecimal("1,234"), parseDecimal("¥12"), parseDecimal("１２"), parseDecimal("15%"), parseDecimal(" 1"), parseDecimal("1e3"), parseDecimal(".5")]).toEqual([null, null, null, null, null, null, null]);
-    expect(decimalText(numberDecimal(0.1)!)).toBe("0.1");
-    expect(decimalText(numberDecimal(1e-7)!)).toBe("0.0000001");
-    // A whole number beyond the safe integers has lost digits already: never taken.
-    expect([numberDecimal(1234567890123456789), numberDecimal(10000000000000001), numberDecimal(Number.NaN), numberDecimal(Infinity)]).toEqual([null, null, null, null]);
+    expect(decimalText(readNumber(readWritten("0.1"))!)).toBe("0.1");
+    expect(decimalText(readNumber(readWritten("1e-7"))!)).toBe("0.0000001");
+    expect([readNumber(0.1), readNumber(123), readNumber(Number.NaN), readNumber(Infinity)]).toEqual([null, null, null, null]);
   });
 
   it("significant digits, and rounding half to even only where there is no exact decimal", () => {
@@ -80,7 +80,7 @@ describe("exact decimals", () => {
 
 describe("what the model writes, read as it is: no guessing", () => {
   it("a number cell is a JSON number or plain digits; a date is YYYY-MM-DD", () => {
-    expect([readNumber(12300), readNumber("12300"), readNumber("-3.5")].map((r) => decimalText(r!))).toEqual(["12300", "12300", "-3.5"]);
+    expect([readNumber(readWritten("12300")), readNumber("12300"), readNumber("-3.5")].map((r) => decimalText(r!))).toEqual(["12300", "12300", "-3.5"]);
     expect([readNumber("12,300"), readNumber("¥12300"), readNumber("１２３００"), readNumber("15%"), readNumber("12 300"), readNumber("约一千二"), readNumber(true)]).toEqual([null, null, null, null, null, null, null]);
     expect([readDate("2026-12-16"), readDate("2026/1/5"), readDate("2026年1月5日"), readDate("2026-02-30"), readDate("1899-12-31")]).toEqual(["2026-12-16", null, null, null, null]);
   });
@@ -184,7 +184,7 @@ describe("totals: only by declaration", () => {
     expect(c.totals[0]![1]).toEqual({ v: "0.133", f: "ROUND(AVERAGE(B2:B4),3)" });
   });
 
-  it("a row typed as a total is refused — by its words, brackets and units aside, or unlabelled with a number that is the sum above", () => {
+  it("a row labelled as a total is refused even with brackets and units", () => {
     const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`;
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["合计（元）", 3400]]))).toEqual([said(3)]);
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["Grand Total", 1]]))).toEqual([said(3)]);
@@ -263,6 +263,46 @@ describe("a .csv or .tsv the Agent writes", () => {
 
 /** The reviews of the Excel slice (2026-12-16, two rounds): each story they reproduced, held here. */
 describe("the reviews' stories", () => {
+  it.each(["Grand Total USD", "Total incl. VAT", "Grand Total excl. tax", "合計金額（税込）", "总计（含税）"])("refuses the typed total %s before summing the column", (label) => {
+    const columns = [{ title: "Item", type: "text" }, { title: "Cost", type: "money", total: "sum" }];
+    expect(problems(sheet(columns, [["A", 100], ["B", 200], [label, 300]]))[0]).toMatch(/第 3 行是合计行/);
+  });
+
+  it("total words embedded in item codes stay data", () => {
+    expect(["Sum1", "Total42", "SKU-Subtotal3"].map(totalWord)).toEqual([false, false, false]);
+  });
+
+  it("counts ordinary names and a note about a total as data", () => {
+    const columns = [{ title: "Item", type: "text" }, { title: "Cost", type: "money", total: "sum" }];
+    expect(ok(sheet(columns, [["Lump Sum", 100], ["Dim Sum", 200], ["Total includes tax", 300]])).table.sheets[0]!.totals).toEqual({ Cost: 600 });
+  });
+
+  it.each(["money", "number", "percent", "text", "source"])("asks for the original digits as text in a parsed %s cell without guessing them", (type) => {
+    for (const source of ["999999999.00000001", "1234567890123456789", "1000000000000000.01", "0.10000000000000001", "1e-400"]) {
+      const out = checkTable(sheet([{ title: "a", type }], [[JSON.parse(source)]]));
+      expect(out.ok).toBe(false);
+      if (!out.ok) {
+        expect(out.problems[0]!.text).toMatch(/^「a」第 1 行.*原.*重新.*文字/);
+        expect(out.problems[0]!.text.slice("「a」第 1 行".length)).not.toMatch(/[0-9]/);
+      }
+    }
+  });
+
+  it.each(["money", "number", "percent"])("refuses a nonzero %s input hidden by the format", (type) => {
+    const cols = [{ title: "a", type }];
+    expect(problems(sheet(cols, [[1e-31]]))[0]).toMatch(/看不出来/);
+    expect(problems(sheet(cols, [["-0." + "0".repeat(30) + "1"]]))[0]).toMatch(/看不出来/);
+    expect(problems(sheet(cols, [["0." + "0".repeat(330) + "1"]]))[0]).toMatch(/看不出来/);
+    expect(ok(sheet(cols, [[1e-30], [0]])).table.sheets[0]!.rows).toEqual([[1e-30], [0]]);
+  });
+
+  it("refuses division and averages that would truncate the precision inherited from their inputs", () => {
+    const col = { title: "a", type: "number" };
+    expect(problems(sheet([col, { title: "b", type: "number", calc: "[a]/1" }], [[1.4e-15]]))[0]).toMatch(/小数/);
+    expect(problems(sheet([{ ...col, type: "percent", total: "avg" }], [[1.4e-15], [1.4e-15]]))[0]).toMatch(/小数/);
+    expect(ok(sheet([col, { title: "b", type: "number", calc: "[a]/1" }], [[1e-15]])).table.sheets[0]!.rows[0]![1]).toBe(1e-15);
+  });
+
   it("decimal marks are never guessed: €12,50, -1,50, 0,125%, €1.234, 1.234,56 and ¥1,200 are each refused, naming the cell", () => {
     for (const v of ["€12,50", "-1,50", "0,125", "0,125%", "€1.234", "1.234,56", "¥1,200", "1,200 元", "12.300,00"]) {
       expect(problems(sheet([{ title: "价", type: v.includes("%") ? "percent" : "money" }], [[v]]))[0]).toMatch(/^「价」第 1 行是「/);
@@ -277,8 +317,6 @@ describe("the reviews' stories", () => {
     expect(problems(sheet([{ title: "a", type: "money", total: "sum" }], [["10000000000000"], [0.01]]))).toEqual(["「a」的 total 算出来是 10000000000000.01，有 16 位有效数字，超过 Excel 能存的 15 位；不会四舍五入。"]);
     // An exact ¥/Rp 10^15 total is no trouble: one significant digit.
     expect(ok(sheet([{ title: "a", type: "money", total: "sum" }], [["500000000000000"], ["500000000000000"]])).table.sheets[0]!.totals).toEqual({ a: 1000000000000000 });
-    // A JSON number too large to be sure of its digits (1000000000000000.01 reads as 1000000000000000) is refused: write it in quotes.
-    expect(problems(sheet([{ title: "a", type: "money" }], [[1000000000000000.01]]))).toEqual(['「a」第 1 行的 1000000000000000 不加引号写时，到这里已经变成了二进制小数，10 位以上的数看不出原来写的每一位；加引号写成 "1000000000000000" 这样。']);
   });
 
   it("charges 100 and 200 with a typed 合计（元） 300 are never 600: the row is refused; a total typed only in a calc column is refused too", () => {
@@ -287,7 +325,6 @@ describe("the reviews' stories", () => {
   });
 
   it("an id too long to hold exactly is never stored rounded; as text it stays as given", () => {
-    expect(problems(sheet([{ title: "单号", type: "text" }], [[1234567890123456789]]))).toEqual(["「单号」第 1 行的 1234567890123456800 不加引号写时，到这里已经变成了二进制小数，10 位以上的数看不出原来写的每一位；编号这类加引号写成文字。"]);
     expect(ok(sheet([{ title: "单号", type: "text" }], [["1234567890123456789"]])).table.sheets[0]!.rows).toEqual([["1234567890123456789"]]);
   });
 

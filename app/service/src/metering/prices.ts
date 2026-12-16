@@ -16,11 +16,16 @@ export const IMAGE_TOKENS = 1500;
  * four together. Both OpenAI routes use the design's 600/1200 per minute pending calibration.
  */
 const clips = ["audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg"];
-export const AUDIO: Record<Protocol, { window: number; billable: number; formats: readonly string[]; seconds: number } | null> = {
+/**
+ * `listMicro`: what one billed token of audio costs at the vendor's list price, in micro-points (1 point = $0.001), the dearest listening
+ * model of the interface as the vendors listed them on 2026-12-16: gpt-audio $32 per 1M on Chat, gpt-6.3-astra $8 on Responses,
+ * gemini-4-carbon $4. Only what an owner's own key spends on a clip somebody else sent is counted with it (metering/others.ts).
+ */
+export const AUDIO: Record<Protocol, { window: number; billable: number; formats: readonly string[]; seconds: number; listMicro: number } | null> = {
   anthropic: null,
-  openai_chat: { window: 10, billable: 20, formats: ["audio/wav", "audio/mpeg"], seconds: Infinity },
-  openai_responses: { window: 10, billable: 20, formats: clips, seconds: 20 * 60 },
-  gemini: { window: 32, billable: 32, formats: clips, seconds: Infinity },
+  openai_chat: { window: 10, billable: 20, formats: ["audio/wav", "audio/mpeg"], seconds: Infinity, listMicro: 32_000 },
+  openai_responses: { window: 10, billable: 20, formats: clips, seconds: 20 * 60, listMicro: 8_000 },
+  gemini: { window: 32, billable: 32, formats: clips, seconds: Infinity, listMicro: 4_000 },
 };
 
 /** Tokens counted per kilobyte (1 000 bytes) of a PDF shown to a model. */
@@ -51,17 +56,29 @@ export type Price = NonNullable<Resolved["price"]>;
 /**
  * A reply keeps the price it started with (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3): admission writes the
  * two unit prices it held at on the run (`agent_runs.input_micro_per_token`, `output_micro_per_token`, migration 124; metering/admit.ts
- * `admitRun`), and settlement, a tool round's raise and recovery price the run's tokens with them. `ADMITTED_PRICE_SQL` reads them (as
- * text) from an `agent_runs` row; `admittedPrice` makes them a price — null for a provider's run and a run admitted before them, which is
- * priced as before.
+ * `admitRun`), and the model's price for cached input when it has one (`cached_input_micro_per_token`, migration 148), and settlement, a
+ * tool round's raise and recovery price the run's tokens with them. `ADMITTED_PRICE_SQL` reads them (as text) from an `agent_runs` row;
+ * `admittedPrice` makes them a price — null for a provider's run and a run admitted before them, which is priced as before.
  */
-export const ADMITTED_PRICE_SQL = "input_micro_per_token::text as admitted_in, output_micro_per_token::text as admitted_out";
-export const admittedPrice = (row: { admitted_in: string | null; admitted_out: string | null }): Price | null =>
-  row.admitted_in === null || row.admitted_out === null ? null : { inputMicroPerToken: Number(row.admitted_in), outputMicroPerToken: Number(row.admitted_out) };
+export const ADMITTED_PRICE_SQL =
+  "input_micro_per_token::text as admitted_in, output_micro_per_token::text as admitted_out, cached_input_micro_per_token::text as admitted_cached";
+export const admittedPrice = (row: { admitted_in: string | null; admitted_out: string | null; admitted_cached?: string | null }): Price | null =>
+  row.admitted_in === null || row.admitted_out === null
+    ? null
+    : {
+        inputMicroPerToken: Number(row.admitted_in), outputMicroPerToken: Number(row.admitted_out),
+        ...(row.admitted_cached == null ? {} : { cachedInputMicroPerToken: Number(row.admitted_cached) }),
+      };
 
-/** `input` and `output` tokens at `price`. */
-export function costMicro(price: Price, input: number, output: number): bigint {
-  return BigInt(input) * BigInt(price.inputMicroPerToken) + BigInt(output) * BigInt(price.outputMicroPerToken);
+/**
+ * `input` and `output` tokens at `price`, `cached` of the input (what the vendor read from its prompt cache: models/gateway.ts
+ * `ModelUsage`) at the model's price for it, never above its input price, and at the input price when it has none. What was written to
+ * a cache is input like any other. Holds stay at the input price (`maxCostMicro`): an upper bound.
+ */
+export function costMicro(price: Price, input: number, output: number, cached = 0): bigint {
+  const read = BigInt(Math.min(Math.max(cached, 0), input));
+  const readPrice = BigInt(Math.min(price.cachedInputMicroPerToken ?? price.inputMicroPerToken, price.inputMicroPerToken));
+  return (BigInt(input) - read) * BigInt(price.inputMicroPerToken) + read * readPrice + BigInt(output) * BigInt(price.outputMicroPerToken);
 }
 
 /**
@@ -70,12 +87,17 @@ export function costMicro(price: Price, input: number, output: number): bigint {
  */
 export function costSoFarMicro(
   price: Price,
-  spent: { inputTokens: number; outputTokens: number } | null,
+  spent: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } | null,
   estimated: { inputChars: number; outputChars: number },
 ): bigint {
   const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
-  return costMicro(price, reported ? spent.inputTokens : estimated.inputChars, reported ? spent.outputTokens : estimated.outputChars);
+  if (!reported) return costMicro(price, estimated.inputChars, estimated.outputChars);
+  return costMicro(price, spent.inputTokens, spent.outputTokens, cachedCount(spent));
 }
+
+/** What `usage` says was read from a prompt cache, when that is a count; else none. */
+export const cachedCount = (usage: { cachedInputTokens?: number }): number =>
+  usage.cachedInputTokens !== undefined && isCount(usage.cachedInputTokens) ? usage.cachedInputTokens : 0;
 
 /**
  * THE model spend of a running reply every limit counts (review of L398): what settlement can charge for it now — its cost so far

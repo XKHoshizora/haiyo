@@ -135,6 +135,24 @@ function errandAnswer(state, question) {
 }
 
 /**
+ * Timers (app/service/src/agents/timers/words.ts `TIMER_QUESTION`; agents-timers.spec.mjs): "does the person who wrote `owner_message`
+ * ask, in their own words, for this timer": 0.95 when the owner's words hold one of `TIMER_MARKS`, else 0.05. Null for any other question.
+ */
+export const TIMER_MARKS = ["每周", "每晚", "每天", "提醒", "分钟后"];
+function timerAnswer(state, question) {
+  if (question?.type !== "noul" || !String(question.instructions ?? "").includes("ask, in their own words, for this timer")) return null;
+  // The timer's state is a JSON object, and the judgement client sends such a state as the object itself (judge/client.ts, format
+  // "json"), not as its text.
+  let said = "";
+  try {
+    said = String((typeof state === "object" && state !== null ? state : JSON.parse(String(state ?? ""))).owner_message ?? "");
+  } catch {
+    said = "";
+  }
+  return TIMER_MARKS.some((m) => said.includes(m)) ? SURE : 0.05;
+}
+
+/**
  * The answers to `questions` about `state`, by the latest line of `state`: containing `ON_TOPIC`, every choice picks
  * its first option that is not `nobody` with 0.95 (the others share the rest) and every quiet question is 0.02;
  * containing `HUSH`, every choice picks `nobody` with 0.95 and every quiet question is 0.95; anything else, `nobody` with
@@ -160,7 +178,7 @@ export function judgeAnswers(state, questions) {
       const rest = names.length > 1 ? (1 - SURE) / (names.length - 1) : 0;
       answers[key] = { type: "choice", choice, confidence: SURE, probabilities: Object.fromEntries(names.map((n) => [n, n === choice ? SURE : rest])) };
     } else if (question?.type === "noul") {
-      const memory = memoryAnswer(state, question);
+      const memory = memoryAnswer(state, question) ?? timerAnswer(state, question);
       answers[key] = { noul: memory ?? (hush ? SURE : NOT_QUIET) };
     }
   }

@@ -471,18 +471,21 @@ async function messageTargets(db: Db, messages: StoredMessage[]): Promise<Messag
   return rows.map((r) => ({ ...phoneOf(r), messageId: r.message_id, conversationId: r.conversation_id, pushSeq: Number(r.push_seq), membershipId: r.membership_id, sourceId: r.source_id }));
 }
 
-type GroupTarget = MessageTarget & { removed: boolean; actorId: string };
+/** `watching`: taken out as a person while their Agents stay. The stay goes on, so the chat is there to open. */
+type GroupTarget = MessageTarget & { removed: boolean; watching: boolean; actorId: string };
 
 /**
- * An invitation belongs to the stay beginning at this notice; a removal belongs to the stay ending
- * at it. The people receiving the ordinary conversation refresh include every bystander, and after
+ * An invitation belongs to the stay, or the speaking seat of a watcher seated in place (`attention_after_seq`), beginning at this
+ * notice; a removal belongs to the stay ending at it. The people receiving the ordinary conversation refresh include every bystander, and after
  * a removal the one person we do want is already gone. Match the boundary and the addressee on
- * the committed notice. Only human seats of a regular group qualify, never an Agent's observer.
+ * the committed notice. A removal that left the person's Agents in ends no stay: it is told to the same
+ * person, who watches from there on. A group started with Agents tells an invited person the same.
  */
 async function groupTargets(db: Db, message: StoredMessage): Promise<GroupTarget[]> {
   const { rows } = await db.query<PhoneRow & { membership_id: string }>(
     `select ${PHONE_COLUMNS}, ms.id as membership_id
-       from messages m join conversations c on c.id = m.conversation_id and c.type = 'group'
+       from messages m join conversations c on c.id = m.conversation_id
+            and (c.type = 'group' or exists (select 1 from agent_groups ag where ag.conversation_id = c.id))
        join memberships ms on ms.conversation_id = c.id and ms.principal_id <> m.sender_id
        join push_devices d on d.principal_id = ms.principal_id
        ${LASTING_SESSION}
@@ -490,21 +493,23 @@ async function groupTargets(db: Db, message: StoredMessage): Promise<GroupTarget
         and not ${blockedEitherWay("ms.principal_id", "m.sender_id")}
         and case m.body ->> 'event'
               when 'group_created' then ms.left_seq is null and ms.joined_seq = 0 and (m.body -> 'memberIds') ? ms.principal_id::text
-              when 'member_joined' then ms.left_seq is null and ms.joined_seq = m.seq - 1 and m.body ->> 'principalId' = ms.principal_id::text
-              when 'member_removed' then ms.left_seq = m.seq and m.body ->> 'principalId' = ms.principal_id::text
+              when 'member_joined' then ms.left_seq is null and m.seq - 1 in (ms.joined_seq, ms.attention_after_seq)
+                                    and m.body ->> 'principalId' = ms.principal_id::text
+              when 'member_removed' then m.body ->> 'principalId' = ms.principal_id::text
+                                     and case when m.body ? 'watching' then ms.left_seq is null and ms.joined_seq < m.seq else ms.left_seq = m.seq end
               else false end`,
     [message.conversationId, message.seq],
   );
   return rows.map((r) => ({
     ...phoneOf(r), conversationId: message.conversationId, membershipId: r.membership_id, pushSeq: message.seq,
-    removed: message.body.event === "member_removed", actorId: message.senderId,
+    removed: message.body.event === "member_removed", watching: message.body.watching === true, actorId: message.senderId,
   }));
 }
 
 // There is no chat to open after a removal. Do not offer a dead link or send the old id. Keep
 // the read and mute checks on that particular stay, including when the phone answered no ping.
 function groupPayload(t: GroupTarget, alert: Alert = { title: PRODUCT_NAME, body: PUSH_BODY }, badge?: number): string {
-  return t.removed
+  return t.removed && !t.watching
     ? JSON.stringify({ aps: { alert, sound: "default", ...badged(badge) }, path: "/" })
     : pushPayload(t.conversationId, alert, badge);
 }
@@ -521,7 +526,7 @@ const GROUP_PUSH: PushKind<GroupTarget> = {
     const { rowCount } = await db.query(
       `select 1 from push_devices d join memberships ms on ms.id = $5 and ms.principal_id = d.principal_id
         where ${unchangedPhone(1)} and not ${mutedSql("ms")} and ms.read_seq < $6
-          and ${t.removed ? "ms.left_seq = $6" : "ms.left_seq is null"} and not ${blockedEitherWay("ms.principal_id", "$7::uuid")}`,
+          and ${t.removed && !t.watching ? "ms.left_seq = $6" : "ms.left_seq is null"} and not ${blockedEitherWay("ms.principal_id", "$7::uuid")}`,
       [...phoneParams(t), t.membershipId, t.pushSeq, t.actorId],
     );
     return (rowCount ?? 0) > 0;

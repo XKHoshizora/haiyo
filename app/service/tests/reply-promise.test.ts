@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
-import { lockJudgementsOn } from "../src/agents/proactive/decide.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
@@ -13,10 +12,15 @@ import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { wave } from "./helpers/audio.ts";
+import { pick } from "./helpers/catalog.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
-const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "20", IMAGES: JSON.stringify(IMAGES), JUDGE: JSON.stringify(JUDGE) };
+const [fast] = JSON.parse(SITE_ENV.SITE_MODELS);
+const listens = { ...fast, id: "listens", protocol: "gemini", model: pick("a model that listens", (e) => e.audioIn === true).id };
+const ENV = { ...SITE_ENV, SITE_MODELS: JSON.stringify([...JSON.parse(SITE_ENV.SITE_MODELS), listens]), FREE_DAILY_POINTS: "20", IMAGES: JSON.stringify(IMAGES), JUDGE: JSON.stringify(JUDGE) };
 const engine: ImageEngine = { model: "gpt-image-2.6-sunburst", generate: async () => ({ kind: "made", bytes: await plainPng(64, 48) }) };
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
@@ -60,8 +64,9 @@ async function posted(id: string, before: string, after: string) {
 }
 async function record(run: string, asked: boolean, followed_up = false, acted = false) {
   await vi.waitFor(async () => {
-    const row = (await db.query("select diagnostics->'promise' as events from agent_runs where id = $1", [run])).rows[0];
-    expect(isDeepStrictEqual(row?.events, { asked, followed_up, acted })).toBe(true);
+    // (Every record is version nine now: the follow-up's mark on the announcing run's record names no version.)
+    const row = (await db.query("select diagnostics->'promise' as events, diagnostics->>'version' as version from agent_runs where id = $1", [run])).rows[0];
+    expect(isDeepStrictEqual([row?.version, row?.events], ["9", { asked, followed_up, acted }])).toBe(true);
   });
 }
 
@@ -81,8 +86,8 @@ describe("a reply that says it will act and ends without doing so", () => {
 
   it("the site can observe, turn the question off or change the measured threshold", () => {
     const reply = (value: object) => hermetic({ REPLY: JSON.stringify(value) }).config.reply;
-    expect(hermetic({}).config.reply).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7 });
-    expect(reply({ unkeptPromise: "observe", unkeptPromiseAt: 0.8 })).toEqual({ unkeptPromise: "observe", unkeptPromiseAt: 0.8 });
+    expect(hermetic({}).config.reply).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7, promptCache: "off" });
+    expect(reply({ unkeptPromise: "observe", unkeptPromiseAt: 0.8 })).toMatchObject({ unkeptPromise: "observe", unkeptPromiseAt: 0.8 });
     expect(reply({ unkeptPromise: "off" })?.unkeptPromise).toBe("off");
     expect(() => reply({ unkeptPromise: "yes" })).toThrow();
     expect(() => reply({ unkeptPromiseAt: 1.01 })).toThrow();
@@ -207,6 +212,28 @@ describe("a reply that says it will act and ends without doing so", () => {
     } finally {
       off();
     }
+  });
+
+  it("tells the follow-up that the recording went with the reply it follows, without sending it again", async () => {
+    const owner = await signUp(app, "pr_clip");
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "listens" } });
+    const id = agent.conversationId as string;
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${id}/attachments`,
+      headers: { cookie: owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "a.wav", type: "audio/wav", data: wave(1) }]),
+    });
+    expect((await api(app, owner, "POST", `/api/conversations/${id}/messages`, { attachmentId: upload.json().id, text: asked, clientTxn: crypto.randomUUID() })).status).toBe(201);
+    gateway.reply(first).reply(last);
+    await work();
+    await work();
+    expect(gateway.calls.length).toBe(2);
+    const clips = (n: number) => gateway.calls[n]!.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio")).length;
+    expect([clips(0), clips(1)]).toEqual([1, 0]);
+    // The follow-up answers the same call, but the reply before it already had the recording.
+    const texts = gateway.calls[1]!.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
+    expect(texts.some((s) => s.includes("a.wav") && s.endsWith("（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）"))).toBe(true);
+    expect(texts.some((s) => s.includes("仅收到文件名"))).toBe(false);
   });
 
   it("keeps the fact if the queued turn cannot run", async () => {
@@ -450,9 +477,10 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(run, false);
   });
 
-  it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "one left", "slow"])("leaves the post alone when the answer is %s", async (why) => {
-    const { id, run, owner } = await own();
-    if (why === "spent" || why === "one left") await db.query("insert into friend_judge_usage (owner_id, day, guard_calls) values ($1, (now() at time zone $2)::date, $3)", [owner.id, app.deps.config.siteTimezone, app.deps.config.friends.judgePerOwnerDay - Number(why === "one left")]);
+  it.each(["no", "unanswered", "failed", "observe", "off", "threshold", "spent", "slow"])("leaves the post alone when the answer is %s", async (why) => {
+    const { id, run } = await own();
+    // (Its own twentieth of the site's day used.)
+    if (why === "spent") await db.query("insert into judge_usage (day, calls, optional_calls) values ($1::date, $2, $2)", [siteDay(new Date(), app.deps.config.siteTimezone), app.deps.config.judge!.dailyLimit / 20]);
     const mode = app.deps.config.reply.unkeptPromise;
     if (why === "observe" || why === "off") app.deps.config.reply.unkeptPromise = why;
     judge.answer((): ScriptedAnswers | Error | "hang" => why === "slow" ? "hang" : why === "failed" ? new Error() : why === "unanswered" ? {} : { unkept_b: why === "no" ? 0 : why === "threshold" ? 0.699 : 1 });
@@ -462,7 +490,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     } finally {
       app.deps.config.reply.unkeptPromise = mode;
     }
-    const sent = !["off", "spent", "one left"].includes(why);
+    const sent = !["off", "spent"].includes(why);
     expect(await latestRunId(db, id) === run).toBe(true);
     expect(await marked(run)).toBe(0);
     expect(gateway.calls.length).toBe(1);
@@ -471,18 +499,18 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(run, sent);
   });
 
-  it("does not take a place after its time ran out waiting for the day lock", async () => {
+  it("does not take a place after its time ran out waiting for the day's row", async () => {
     const { run } = await own();
     gateway.reply(first);
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
     await db.tx(async (t) => {
-      await lockJudgementsOn(t, siteDay(new Date(), app.deps.config.siteTimezone));
+      await t.query("insert into judge_usage (day) values ($1::date)", [day]);
       await work();
     });
-    // Take the same lock again. Any reservation the timed-out caller left on the
+    // Take the same row again. Any reservation the timed-out caller left on the
     // connection has now had a chance to run. It must still leave the day alone.
     await db.tx(async (t) => {
-      await lockJudgementsOn(t, siteDay(new Date(), app.deps.config.siteTimezone));
-      expect((await t.query("select 1 from judge_usage")).rowCount).toBe(0);
+      expect((await t.query("select calls, optional_calls from judge_usage where day = $1::date for update", [day])).rows).toEqual([{ calls: 0, optional_calls: 0 }]);
     });
     expect(promise().length).toBe(0);
     await record(run, false);

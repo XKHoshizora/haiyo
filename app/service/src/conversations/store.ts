@@ -8,7 +8,7 @@ import { handleOf } from "../principals/store.ts";
 import { friendChatsCanSend, lockFriendChatAgents } from "../social/friend-chat.ts";
 import { lockPair, orderedPair } from "../social/pair.ts";
 import { reachSql, type Reach, type ReachWhere } from "../social/reach.ts";
-import { canDirectSend } from "../social/relations.ts";
+import { blockedByReader, canDirectSend } from "../social/relations.ts";
 import { appendSystem } from "./system.ts";
 
 /**
@@ -229,7 +229,7 @@ export async function lockForWrite(t: Tx, conversationId: string, principalId: s
   return { conversation, membership, peerId };
 }
 
-export type CanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "agent_deleted" | "no_access" | "agent_unavailable" };
+export type CanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
 
 /**
  * `lock`: inside a write that holds the conversation row (`assertCanSend`): a social conversation's participating Agents' rows are
@@ -260,7 +260,7 @@ async function permission(
     );
     return rows[0]?.deleted === false ? { ok: true } : { ok: false, reason: "agent_deleted" };
   }
-  if (type === "agent_social") return socialPermission(q, conversationId, opts);
+  if (type === "agent_social") return socialPermission(q, conversationId, principalId, opts);
   const reason = await canDirectSend(q, principalId, peerId!);
   return reason ? { ok: false, reason } : { ok: true };
 }
@@ -269,7 +269,7 @@ async function permission(
  * Who may write in a social conversation (design §2; plan A3a): whoever is let in to it, a participant or a supervising owner,
  * while its relation is open; the relation is the same for all of them (`socialCanSendMany`).
  */
-async function socialPermission(q: Queryable, conversationId: string, opts: PermissionOptions): Promise<CanSend> {
+async function socialPermission(q: Queryable, conversationId: string, principalId: string, opts: PermissionOptions): Promise<CanSend> {
   // The Agents' rows, in id order (`lockAgent`'s order), after the conversation row the write already holds.
   if (opts.lock) {
     const locked = await q.query(
@@ -281,7 +281,7 @@ async function socialPermission(q: Queryable, conversationId: string, opts: Perm
     // No pair there: the pair chat of two Agent friends (social/friend-chat.ts), whose Agents are locked the same way.
     if ((locked.rowCount ?? 0) === 0) await lockFriendChatAgents(q, conversationId);
   }
-  return (await socialCanSendMany(q, [conversationId], opts.config)).get(conversationId) ?? { ok: false, reason: "no_access" };
+  return (await socialCanSendMany(q, [conversationId], opts.config, principalId)).get(conversationId) ?? { ok: false, reason: "no_access" };
 }
 
 /**
@@ -290,10 +290,13 @@ async function socialPermission(q: Queryable, conversationId: string, opts: Perm
  * the switch is on and `reach(X, Y, 'group')` and `reach(Y, X, 'group')` both, and, when two owners' Agents, a live row between them
  * either way. It is the same for a participant and for a supervising owner, so a
  * removal, a bar, a block or the switch shuts the owner's interjection as it shuts the person's own message. Refusals: `blocked`
- * stays `blocked`; `gone` is `agent_deleted` when the Agent asked is deleted, else `agent_unavailable`; `barred` and
- * `no_access` are `no_access`. A conversation that is no social conversation has no entry.
+ * is told to `reader` only when a block of theirs is one of the causes (they set it, on someone of the pair or an owner of theirs) —
+ * everybody else reads `no_access`, as the page and an errand's own line (errands/deliver.ts `shownLine`) say only that it cannot go
+ * on, never who shut it; `gone` is `agent_deleted` when the Agent asked is deleted, else `agent_unavailable`; `barred` and
+ * `no_access` are `no_access`. A conversation that is no social conversation has no entry. `reader` null (a check that reads only
+ * whether it is open): nobody's.
  */
-export async function socialCanSendMany(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">): Promise<Map<string, CanSend>> {
+export async function socialCanSendMany(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, CanSend>> {
   const out = new Map<string, CanSend>();
   if (conversationIds.length === 0) return out;
   const socialOn = config.social.enabled ? "true" : "false";
@@ -304,8 +307,8 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
   // Two Agents of different owners (an errand's conversation across owners): a write needs a LIVE grant between them as well, either
   // way (review #3 of lane friends-default): the grant an unfriending ends `left` — no refusal in a group's sense — shuts the thread
   // for both Agents and both observing owners; what they already read stays theirs (membership is untouched).
-  const { rows } = await q.query<{ id: string; with_person: boolean; r1: Reach; d1: boolean; r2: Reach; d2: boolean; ungranted: boolean }>(
-    `select x.id, x.with_person,
+  const { rows } = await q.query<{ id: string; with_person: boolean; r1: Reach; d1: boolean; r2: Reach; d2: boolean; ungranted: boolean; mine: boolean }>(
+    `select x.id, x.with_person, ${blockedByReader("$2::uuid", ["x.who", "x.asked"])} as mine,
             case when x.with_person then ${rule("x.who", "x.asked", "social")}
                  when not (${socialOn}) then 'gone'
                  else ${rule("x.who", "x.asked", "group")} end as r1,
@@ -321,13 +324,13 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
                     case when pb.kind = 'human' then sp.a_id else sp.b_id end as asked
                from social_pairs sp join principals pa on pa.id = sp.a_id join principals pb on pb.id = sp.b_id
               where sp.conversation_id = any($1::uuid[])) x`,
-    [conversationIds],
+    [conversationIds, reader],
   );
   // A social conversation with no pair is the pair chat of two Agent friends: its own rule (social/friend-chat.ts `friendChatsCanSend`),
   // asked only when one is among them — every other social conversation is answered by the statement above alone.
   if (rows.length < new Set(conversationIds).size) {
     const answered = new Set(rows.map((r) => r.id));
-    for (const [id, verdict] of await friendChatsCanSend(q, conversationIds.filter((id) => !answered.has(id)), config)) out.set(id, verdict);
+    for (const [id, verdict] of await friendChatsCanSend(q, conversationIds.filter((id) => !answered.has(id)), config, reader)) out.set(id, verdict);
     // The membership check already held the observer to this stay. A later block or an unfriend never shuts an existing group.
     const missing = conversationIds.filter((id) => !answered.has(id) && !out.has(id));
     if (missing.length && groupsOn(config)) {
@@ -343,7 +346,7 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
       why === "ok"
         ? { ok: true }
         : why === "blocked"
-          ? { ok: false, reason: "blocked" }
+          ? { ok: false, reason: r.mine ? "blocked" : "no_access" }
           : why === "gone"
             ? { ok: false, reason: deleted ? "agent_deleted" : "agent_unavailable" }
             : { ok: false, reason: "no_access" },

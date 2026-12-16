@@ -50,6 +50,7 @@ const table = [
   ["listMembers", () => routes.listMembers(ID), "GET", `/api/conversations/${ID}/members`, undefined],
   ["addMember", () => routes.addMember(ID, ID2), "POST", `/api/conversations/${ID}/members`, { principalId: ID2 }],
   ["removeMember", () => routes.removeMember(ID, ID2), "DELETE", `/api/conversations/${ID}/members/${ID2}`, undefined],
+  ["removePerson", () => routes.removePerson(ID, ID2, true), "POST", `/api/conversations/${ID}/members/${ID2}/remove`, { keepAgents: true }],
   ["leaveGroup", () => routes.leaveGroup(ID, true), "POST", `/api/conversations/${ID}/leave`, { keepAgents: true }],
   ["joinGroup", () => routes.joinGroup(ID), "POST", `/api/conversations/${ID}/join`, undefined],
   ["sendMessage", () => routes.sendMessage(ID, { text: "hi", replyToSeq: 3, clientTxn: "tx_1" }), "POST", `/api/conversations/${ID}/messages`, { text: "hi", replyToSeq: 3, clientTxn: "tx_1" }],

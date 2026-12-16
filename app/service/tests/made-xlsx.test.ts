@@ -3,7 +3,7 @@ import { Emitter } from "../src/attachments/reading/scan.ts";
 import { readXlsx } from "../src/attachments/reading/xlsx.ts";
 import { readZip } from "../src/attachments/reading/zip.ts";
 import { makeFile, MAKING_WAITING_MAX } from "../src/attachments/making/run.ts";
-import { checkTable, sheetName, type Checked } from "../src/attachments/making/table.ts";
+import { checkTable, readWritten, sheetName, type Checked } from "../src/attachments/making/table.ts";
 import type { MakeQuestion, MakeReply } from "../src/attachments/making/worker.ts";
 import { displayWidth, escapeUnderscores, expectedText, workbookOf, writeXlsx, xlsxParts, type Workbook } from "../src/attachments/making/xlsx.ts";
 import { checkWorkbook, type XmlNode } from "./helpers/ooxml.ts";
@@ -15,7 +15,7 @@ import { checkWorkbook, type XmlNode } from "./helpers/ooxml.ts";
  */
 
 const checked = (sheets: unknown): Checked => {
-  const out = checkTable(sheets);
+  const out = checkTable(readWritten(JSON.stringify(sheets)));
   if (!out.ok) throw new Error(JSON.stringify(out.problems));
   return out.checked;
 };
@@ -219,7 +219,7 @@ const answer = async (q: MakeQuestion): Promise<MakeReply> => {
   asked.push(q);
   return q.kind === "table" ? { kind: "table", names: {}, read: {} } : { kind: "document", pictures: [] };
 };
-const job = (sheets: unknown = ZH, maxBytes = 10_000_000, notes: Array<{ text: string; vault: boolean }> = [], name = "报价.xlsx") => ({ kind: "xlsx" as const, sheets, earlier: null, name, maxBytes, mark: null, notes });
+const job = (sheets: unknown = ZH, maxBytes = 10_000_000, notes: Array<{ text: string; vault: boolean }> = [], name = "报价.xlsx") => ({ kind: "xlsx" as const, sheets, written: JSON.stringify({ sheets }), earlier: null, name, maxBytes, mark: null, notes });
 
 describe("made in a worker of its own", () => {
   it("the model's input goes to the worker as it came: checked, calculated, laid out, written and read back there", async () => {
@@ -280,8 +280,8 @@ describe("made in a worker of its own", () => {
     expect((await made(one([{ title: "a", type: "text" }], [["x"]]))).ok).toBe(true);
   });
 
-  it("(fourth review) the run's mark goes only where it stands as itself — a server's label, or a token of its own — never as digits inside other text", async () => {
-    const rows = [["x123456", "11234562", "11234562"], ["〔123456 小王｜成员〕说了", "1", "a 123456 b"]];
+  it("only the run mark in its own delimiters is removed, leaving amounts and identifiers intact", async () => {
+    const rows = [["x123456", "11234562", "11234562"], ["〔123456 小王｜成员〕说了", "1", "a 123456 b"], ["¥123456.78", "123456", "123456"], ["〔123456〕x", "2", "〔¥123456.78〕"]];
     const marked = await makeFile(
       { ...job([{ name: "表", columns: [{ title: "名", type: "text" }, { title: "号", type: "number" }, { title: "编号", type: "text" }], rows }]), mark: "123456" },
       new AbortController().signal,
@@ -290,7 +290,9 @@ describe("made in a worker of its own", () => {
     if (!marked.ok) throw new Error(marked.why);
     expect((marked.made as { sheets: Array<{ rows: unknown[][] }> }).sheets[0]!.rows).toEqual([
       ["x123456", 11234562, "11234562"],
-      ["说了", 1, "a  b"],
+      ["说了", 1, "a 123456 b"],
+      ["¥123456.78", 123456, "123456"],
+      ["x", 2, "〔¥123456.78〕"],
     ]);
   });
 

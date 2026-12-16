@@ -163,6 +163,8 @@ async function dropLeftErrands(pg) {
     if (db[0].name !== E2E_DATABASE) throw new Error();
     const { rows } = await client.query("select to_regclass('public.errands') is not null as there");
     if (!rows[0].there || (await client.query("select 1 from errands limit 1")).rowCount === 0) return;
+    // (Migration 091 makes a schema of its own, `operator_auth`: dropped too, or the migrations cannot make it again.)
+    await client.query("drop schema if exists operator_auth cascade");
     await client.query("drop schema public cascade");
     await client.query("create schema public");
   } finally {
@@ -211,13 +213,14 @@ async function freshDatabase() {
 /**
  * What a spec may set for the next start of the service (`restart(extra)`): small brakes (`TOOLS`: a reply's tool bounds, JSON),
  * `LEGAL` (the terms required: legal.spec.mjs runs with them on, every other spec with the default, off), `SOCIAL` (the Agent
- * social switch: social.spec.mjs runs with it on, every other spec with the default, off), `ERRANDS` (errands, on by default with
+ * social switch: social.spec.mjs runs with it on, every other spec with the default, off), `FRIENDS` (groups of Agents: the last part
+ * of agents-group.spec.mjs runs with them on, every other spec with the default, off), `ERRANDS` (errands, on by default with
  * the measured thresholds: a spec sets it only to try a value other than the shipped one), and `ATTACHMENTS_PER_MESSAGE` (albums'
  * step-1 switch: albums.spec.mjs runs with `"10"` and restores `{}` in afterAll, every other spec runs with the shipped default,
  * `1`), and `EXTERNAL` (external Agents: connect.spec.mjs runs with it on and restores `{}`, every other spec with the default, off),
- * nothing else.
+ * and `SITE_MODEL_OFFICE` (agents-table.spec.mjs opts in and restores the default after its tests).
  */
-const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "EXTERNAL"]);
+const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "FRIENDS", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "SITE_MODEL_OFFICE", "EXTERNAL"]);
 
 /**
  * The service process. `start()` spawns it (same environment every time, plus what the last `restart(extra)` set) and

@@ -405,9 +405,10 @@ describe("listening for memory", () => {
     expect(await stats()).toMatchObject({ flag_hearsay: 1, flag_own: 1 });
   });
 
-  it("a judgement skipped because the day's judgements reached listenShare is counted", async () => {
+  it("a judgement skipped because the groups' judgements reached listenShare of their share is counted", async () => {
     const w = await world("sh");
-    await db.query("insert into judge_usage (day, calls) values ($1::date, 6) on conflict (day) do update set calls = 6", [today()]);
+    // The groups' share of 10 a day is 2; listening alone may use 1 of them.
+    await db.query("insert into judge_usage (day, calls, unasked_calls) values ($1::date, 1, 1) on conflict (day) do update set calls = 1, unasked_calls = 1", [today()]);
     const heard = await say(w.mia, w.g, "owner 打算明年换工作");
     judge.answer(() => ({ h1: 0.9 }));
     await decide(w.g, heard, { judge: { ...JUDGE, dailyLimit: 10 } });

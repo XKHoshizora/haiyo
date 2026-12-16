@@ -1,5 +1,6 @@
 import type { Db, Queryable, Tx } from "../db.ts";
 import type { BlobStore } from "./blob.ts";
+import { detailsLine } from "../log-errors.ts";
 
 /**
  * Blobs that may exist with nothing referencing them (`pending_blobs`). Every blob write is bracketed:
@@ -74,7 +75,7 @@ export async function discardBlob(deps: { db: Queryable; blobs: BlobStore }, key
 export async function sweepPendingBlobs(
   deps: { db: Db; blobs: BlobStore },
   olderThanMs: number,
-  log: BlobLog = { error: (details, msg) => console.error(msg, details) },
+  log: BlobLog = { error: (details, msg) => console.error(msg, detailsLine(details)) },
 ): Promise<number> {
   const { rows } = await deps.db.query<{ key: string }>(
     `select key from pending_blobs

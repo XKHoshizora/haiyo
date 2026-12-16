@@ -3,7 +3,7 @@ import { hubControl } from "../../agents/external/contracts.ts";
 import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
-import { principalDisabledSql } from "../../principals/active.ts";
+import { operatorDisabledSql } from "../../principals/active.ts";
 import { personWorkCounts, stopPersonWork } from "../../social/agent-contacts.ts";
 import { accountDisabledMail } from "../mail.ts";
 import { CommandRefused, type Command, type CommandServices } from "../registry.ts";
@@ -36,7 +36,7 @@ const REASONS = ["test", "other"] as const;
  */
 async function lockPerson(t: Tx, personId: string): Promise<{ id: string; disabled: boolean; email: string | null }> {
   const { rows } = await t.query<{ id: string; kind: string; disabled: boolean; email: string | null }>(
-    `select p.id, p.kind, ${principalDisabledSql("p")} as disabled, u.email
+    `select p.id, p.kind, ${operatorDisabledSql("p")} as disabled, u.email
        from principals p left join public."user" u on u.id = p.auth_user_id
       where p.id = $1 for no key update of p`,
     [personId],
@@ -60,7 +60,7 @@ export async function disablePreview(
   return db.tx(async (t) => {
     await t.query("set transaction read only");
     await t.query(`set local statement_timeout = ${Math.max(1, Math.trunc(timeoutMs))}`);
-    const person = await t.query<{ disabled: boolean }>(`select ${principalDisabledSql("p")} as disabled from principals p where p.id = $1 and p.kind = 'human'`, [personId]);
+    const person = await t.query<{ disabled: boolean }>(`select ${operatorDisabledSql("p")} as disabled from principals p where p.id = $1 and p.kind = 'human'`, [personId]);
     if (!person.rows[0]) return null;
     return { personId, disabled: person.rows[0].disabled, ...(await personWorkCounts(t, personId)) };
   });
@@ -94,7 +94,7 @@ export const personDisable: Command<PersonInput> = {
       await sendMail(t, "account_disabled", person.email, mail.subject, mail.body, ctx.mailPolicy);
     }
     const services = ctx.services;
-    if (services) ctx.afterCommit(() => afterDisable(services, person.id, sessions, stopped));
+    if (services) ctx.afterCommit(() => afterPersonStopped(services, person.id, sessions, stopped));
     const { running, queued, errands } = stopped.counts;
     return {
       result: { personId: person.id, alreadyDisabled: person.disabled, ended: { running, queued, errands }, sessions: sessions.length },
@@ -105,11 +105,17 @@ export const personDisable: Command<PersonInput> = {
 };
 
 /**
- * After the disable committed, in this order: each ended session announced (its sockets closed now, not at the heartbeat's next look), then
+ * After the disable — or a person's own request to delete their account (accounts/deletion.ts) — committed, in this order: each ended
+ * session announced (its sockets closed now, not at the heartbeat's next look), then
  * the runs (their calls abandoned, the cancelled ones announced, what waited behind them taken), then each errand through its one door
  * (its lines delivered; a halted one ended now — the sweep does whatever this misses).
  */
-async function afterDisable(s: CommandServices, personId: string, sessions: readonly string[], stopped: Awaited<ReturnType<typeof stopPersonWork>>): Promise<void> {
+export async function afterPersonStopped(
+  s: Pick<CommandServices, "sessions" | "runs" | "errands" | "log">,
+  personId: string,
+  sessions: readonly string[],
+  stopped: Awaited<ReturnType<typeof stopPersonWork>>,
+): Promise<void> {
   for (const id of sessions) s.sessions.emit(personId, id, s.log);
   if (s.runs !== null) await announceEnded(s.runs, stopped);
   // Their external Agents' work, which no in-site worker holds (B34 review B1): each running reply told to stop and ended, their connector

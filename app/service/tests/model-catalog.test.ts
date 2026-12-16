@@ -108,6 +108,21 @@ describe("reduceCatalog (the update script)", () => {
     expect(ABILITIES).toEqual(["vision", "pdf", "reasoning", "tools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"]);
   });
 
+  it("keeps the lab's official price as cost, dollars per million tokens: both halves, each a finite number of 0 or more, or none", () => {
+    const base = { reasoning: false, modalities: { input: ["text"], output: ["text"] } };
+    const got = reduceCatalog({
+      "acme/priced": { ...base, name: "Priced", cost: { input: 0.15, output: 0.6, cache_read: 0.01 } },
+      "acme/free": { ...base, name: "Free", cost: { input: 0, output: 0 } },
+      "acme/half": { ...base, name: "Half", cost: { input: 1 } },
+      "acme/odd": { ...base, name: "Odd", cost: { input: -1, output: "2" } },
+      "acme/none": { ...base, name: "None" },
+    });
+    const by = new Map(got.map((e) => [e.id, e]));
+    expect(by.get("priced")!.cost).toEqual({ input: 0.15, output: 0.6 });
+    expect(by.get("free")!.cost).toEqual({ input: 0, output: 0 });
+    for (const id of ["half", "odd", "none"]) expect([id, by.get(id)]).not.toHaveProperty([1, "cost"]);
+  });
+
   it("a lab or an id that is not one short line is left out: nothing of the catalogue's can add a line to a summary or a commit message", () => {
     const fine = { name: "Fine", reasoning: false, modalities: { input: ["text"], output: ["text"] } };
     const got = reduceCatalog({
@@ -132,6 +147,10 @@ describe("reduceCatalog (the update script)", () => {
       '[\n  {"id":"a","lab":"lab","name":"A","vision":true,"pdf":true,"reasoning":true,"chat":true,"contextTokens":12345,"reasoningLevels":["low","max"],"tools":true,"audioIn":true,"videoOut":true},\n  {"id":"z","lab":"lab","name":"z","vision":false,"pdf":false,"reasoning":false,"chat":false}\n]\n',
     );
     expect(formatCatalog(reduceProviders(api))).toBe('[\n  {"id":"lab","hosts":["api.example.org"],"models":["A","z"]}\n]\n');
+    // A price the catalogue gives is written too (the daily update writes it into the vendored copy), last on its line.
+    expect(formatCatalog(reduceCatalog({ "lab/p": { name: "P", cost: { input: 0.15, output: 0.6 } } }, api))).toBe(
+      '[\n  {"id":"p","lab":"lab","name":"P","vision":false,"pdf":false,"reasoning":false,"chat":false,"cost":{"input":0.15,"output":0.6}}\n]\n',
+    );
   });
 
   it("writes one entry per line, and a README with the source, date, licence and count", () => {
@@ -360,7 +379,9 @@ describe("the committed snapshot", () => {
     expect(catalog.length).toBeGreaterThan(300);
     expect(text).toBe(formatCatalog(catalog));
     for (const [i, e] of catalog.entries()) {
-      expect([i, Object.keys(e).filter((k) => !["id", "lab", "name", "vision", "pdf", "reasoning", "chat", "contextTokens", "reasoningLevels", ...NEW].includes(k))]).toEqual([i, []]);
+      // (`cost`: the official price the daily update writes since 模型与功能 — a snapshot with it must pass this test, or the update is refused.)
+      expect([i, Object.keys(e).filter((k) => !["id", "lab", "name", "vision", "pdf", "reasoning", "chat", "contextTokens", "reasoningLevels", "cost", ...NEW].includes(k))]).toEqual([i, []]);
+      if (e.cost !== undefined) expect([e.id, Object.keys(e.cost), [e.cost.input, e.cost.output].every((n) => Number.isFinite(n) && n >= 0)]).toEqual([e.id, ["input", "output"], true]);
       // A new ability is there only as `true`.
       for (const k of NEW) if (k in e) expect([e.id, k, e[k]]).toEqual([e.id, k, true]);
       expect([e.id, e.id === e.id.toLowerCase() && e.id.length > 0, typeof e.name, typeof e.vision, typeof e.pdf, typeof e.reasoning, typeof e.chat]).toEqual([e.id, true, "string", "boolean", "boolean", "boolean", "boolean"]);

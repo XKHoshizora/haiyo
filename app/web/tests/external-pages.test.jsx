@@ -625,7 +625,12 @@ describe("my external Agent's page", () => {
     // window keeping none — key billing D1. No window runs: it says to run the line in a terminal, never to stop a window — F9.)
     expect(main).toContain(CONNECT_COPY.keyStart("Anthropic"));
     expect(main).not.toContain("Ctrl+C");
-    expect(document.querySelector('[aria-label="连接"] .connect-command').textContent).toBe(CONNECT_KEY_COMMAND());
+    expect(document.querySelector('[aria-label="连接"] .connect-command').textContent).toBe(CONNECT_KEY_COMMAND(undefined, false));
+    // (Review BLOCK 7: a site that hands out no connector — its distribution switch off, the default — gives a tester's line, from Haiyo's
+    // code, and says where it is run; nothing to download.)
+    expect(CONNECT_KEY_COMMAND(undefined, false)).toMatch(/^node app\/connector\/bin\/haiyo-connect\.mjs --site /);
+    expect(main).toContain(CONNECT_COPY.testerWhere);
+    expect(document.querySelector('[aria-label="连接"] a[download]')).toBeNull();
     // (No model of the site: neither its model nor its thinking level is offered.)
     expect(main).not.toContain("未选择");
     expect(main).not.toContain("思考程度");
@@ -654,7 +659,7 @@ describe("my external Agent's page", () => {
     expect([...main.querySelectorAll(".tag")].map((t) => t.textContent)).not.toContain("可回复");
     const card = main.querySelector('[aria-label="连接"]');
     expect(card.textContent).toContain(CONNECT_COPY.selfCheckFailedNow("小助手", "Claude Code"));
-    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
+    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND(undefined, false));
     expect(card.textContent).not.toContain(CONNECT_COPY.keyRefused("小助手", "Anthropic"));
   });
 
@@ -674,19 +679,19 @@ describe("my external Agent's page", () => {
     // sends the owner to the window, which says both and how to change the key.
     expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).not.toContain("已删除");
     expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).toContain("电脑上那个窗口里");
-    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
-    expect(CONNECT_KEY_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --key`);
+    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND(undefined, false));
+    expect(CONNECT_KEY_COMMAND(undefined, false)).toBe(`${CONNECT_RESTART_COMMAND(undefined, false)} --key`);
     expect(card.textContent).not.toContain("它");
     // (K7) Where the key it uses is kept, and the line that deletes it — never the key.
     expect(card.textContent).toContain(CONNECT_COPY.keyKept);
-    expect(card.querySelector(".connect-forget-command").textContent).toBe(CONNECT_FORGET_COMMAND());
-    expect(CONNECT_FORGET_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --forget-key`);
+    expect(card.querySelector(".connect-forget-command").textContent).toBe(CONNECT_FORGET_COMMAND(undefined, false));
+    expect(CONNECT_FORGET_COMMAND(undefined, false)).toBe(`${CONNECT_RESTART_COMMAND(undefined, false)} --forget-key`);
     cleanup();
     await openApp1({ external: { ...LOCAL, billing: "subscription", billingSeen: "subscription", online: false } });
     fireRail();
     await flush();
     await click(inList().getByText("小助手", { selector: ".row-name" }).closest("button"));
-    expect(document.querySelector('.main-col [aria-label="连接"] .connect-command').textContent).toBe(CONNECT_RESTART_COMMAND());
+    expect(document.querySelector('.main-col [aria-label="连接"] .connect-command').textContent).toBe(CONNECT_RESTART_COMMAND(undefined, false));
     // A subscription Agent's computer keeps no key: no line to delete one.
     expect(document.querySelector('.main-col [aria-label="连接"] .connect-forget-command')).toBeNull();
   });
@@ -820,6 +825,23 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(card().textContent).toContain("未连接");
     expect(inCard().getByRole("button", { name: "重新连接" })).toBeTruthy();
     expect(inCard().queryByRole("button", { name: "断开" })).toBeNull();
+  });
+
+  it("an assistant connected by URL: why it answers me alone in words true of it, its 留言 where I read them, no doorbell; 断开, then 重新连接 is the address again", async () => {
+    const sent = fakeFetch({ [`POST ${EXT}/disconnect`]: { status: 204 } });
+    const CLOUD = { product: "grok", family: "hosted", route: "mcp", form: "owner_only", billing: "subscription", billingSeen: "unknown", bound: true, online: false, processor: "xAI" };
+    await openPage(CLOUD);
+    expect(document.querySelector(".main-col header").textContent).toContain("已连接");
+    expect(inMain().getByRole("tab", { name: "留言" })).toBeTruthy();
+    expect(card().textContent).toContain("小助手 只回复你，只在和你的私聊里。别人写的话只留在 Haiyo，不会交给 Grok Bot。");
+    for (const no of ["电脑", "门铃", "不在线"]) expect(card().textContent).not.toContain(no);
+    expect(inCard().queryByRole("button", { name: "重新连接" })).toBeNull();
+    await click(inCard().getByRole("button", { name: "断开" }));
+    expect(sent.some((s) => s.key === `POST ${EXT}/disconnect`)).toBe(true);
+    expect(card().textContent).toContain("已断开。Grok Bot 从现在起看不到你写给 小助手 的话，也不能回复。");
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    expect(card().querySelector("code").textContent).toBe(`${window.location.origin}/api/mcp`);
+    expect(sent.some((s) => s.key.includes("/pairings"))).toBe(false);
   });
 
   it("a refused 断开 says why in a sentence, never the code, and 断开 stays offered", async () => {

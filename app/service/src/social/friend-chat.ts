@@ -2,7 +2,7 @@ import type { Config } from "../config.ts";
 import type { CanSend } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { standingBarsSql } from "./reach.ts";
-import { blockedEitherWay } from "./relations.ts";
+import { blockedByReader, blockedEitherWay } from "./relations.ts";
 
 // The pair chat of two Agent friends, read-only: the leaf of Agent friends (docs/design/2026-12-07-agent-friends-and-agent-groups.md §2.4),
 // in the pattern of `reach.ts`, so that `conversations/store.ts` and the sync can ask it without importing the mutations in
@@ -19,14 +19,15 @@ export type FriendState = "requested" | "live" | "ended";
  * THE write rule of pair chats, for many at once in one statement: the switch on, the friendship `live`, both Agents there and not
  * disabled, no block either way between the two sides (person or Agent) and no standing 停止往来 between the two persons. The same for
  * both owners (an Agent that speaks there is held to it too, and to its own side's pause: `friendSpeaks`). A conversation that is no
- * pair chat has no entry. Refusals as a social conversation's: `blocked`; `agent_deleted` when either Agent is deleted;
- * `agent_unavailable` when one is disabled or the switch is off; everything else `no_access`.
+ * pair chat has no entry. Refusals as a social conversation's: `blocked` to `reader` when a block of theirs is one of the causes, else
+ * `no_access` (conversations/store.ts `socialCanSendMany`: nobody is told the other side shut it); `agent_deleted` when either Agent is
+ * deleted; `agent_unavailable` when one is disabled or the switch is off; everything else `no_access`.
  */
-export async function friendChatsCanSend(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">): Promise<Map<string, CanSend>> {
+export async function friendChatsCanSend(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, CanSend>> {
   const out = new Map<string, CanSend>();
   if (conversationIds.length === 0) return out;
-  const { rows } = await q.query<{ id: string; state: FriendState; deleted: boolean; disabled: boolean; blocked: boolean; barred: boolean }>(
-    `select f.conversation_id as id, f.state,
+  const { rows } = await q.query<{ id: string; state: FriendState; deleted: boolean; disabled: boolean; blocked: boolean; barred: boolean; mine: boolean }>(
+    `select f.conversation_id as id, f.state, ${blockedByReader("$2::uuid", ["pl.id", "ph.id"])} as mine,
             (la.deleted_at is not null or ha.deleted_at is not null) as deleted,
             (la.disabled_at is not null or ha.disabled_at is not null) as disabled,
             (${blockedEitherWay("pl.owner_id", "ph.owner_id, ph.id")} or ${blockedEitherWay("pl.id", "ph.owner_id, ph.id")}) as blocked,
@@ -35,7 +36,7 @@ export async function friendChatsCanSend(q: Queryable, conversationIds: readonly
        join principals pl on pl.id = f.lo_id join agents la on la.principal_id = f.lo_id
        join principals ph on ph.id = f.hi_id join agents ha on ha.principal_id = f.hi_id
       where f.conversation_id = any($1::uuid[])`,
-    [[...conversationIds]],
+    [[...conversationIds], reader],
   );
   for (const r of rows) {
     out.set(
@@ -45,7 +46,7 @@ export async function friendChatsCanSend(q: Queryable, conversationIds: readonly
         : !config.social.enabled || r.disabled
           ? { ok: false, reason: "agent_unavailable" }
           : r.blocked
-            ? { ok: false, reason: "blocked" }
+            ? { ok: false, reason: r.mine ? "blocked" : "no_access" }
             : r.barred || r.state !== "live"
               ? { ok: false, reason: "no_access" }
               : { ok: true },
@@ -170,6 +171,6 @@ export async function friendSpeaks(
   if (chat.revision !== turn.revision) return "revision";
   if (chat.paused) return "paused";
   if (chat.fused) return "fused";
-  const verdict = (await friendChatsCanSend(t, [turn.conversationId], config)).get(turn.conversationId);
+  const verdict = (await friendChatsCanSend(t, [turn.conversationId], config, null)).get(turn.conversationId);
   return verdict?.ok === true ? null : "closed";
 }

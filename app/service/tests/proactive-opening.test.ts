@@ -138,7 +138,8 @@ describe("when a group gains its Agents", () => {
     const stub = await protocolStub();
     const real = createModelGateway({ calls: createSlots(1), allowInsecureLocal: true });
     const stream = vi.spyOn(gateway, "stream").mockImplementationOnce((call, opening) => real.stream({
-      ...call, protocol: "openai_chat", baseUrl: stub.baseUrl, model: STUB_MODEL, apiKey: "stub", reasoning: "none",
+      // (A site model's call, whose key goes only to that model's origin (gateway `keyBound`): sent to the stub, the key is the stub's.)
+      ...call, protocol: "openai_chat", baseUrl: stub.baseUrl, keyOrigins: [new URL(stub.baseUrl).origin], model: STUB_MODEL, apiKey: "stub", reasoning: "none",
     }, opening));
     try {
       expect(await app.agentWorker.runOnce()).toBe(true);

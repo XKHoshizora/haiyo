@@ -4,7 +4,7 @@ import { PRODUCT_NAME } from "../src/brand.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ANN, D1, direct, emptySocial, apiError, deferred, syncOf, wire } from "./fixtures.js";
+import { A1, A2, AG1, AG2, ANN, BO, D1, PRINCIPALS, agentConv, agentPrincipal, direct, emptySocial, apiError, deferred, syncOf, wire } from "./fixtures.js";
 import {
   CY,
   D2,
@@ -73,7 +73,7 @@ describe("contacts list", () => {
   it("an empty address book says how to start; no Agent, owner or identity picker anywhere", async () => {
     await openApp();
     await goContacts();
-    expect(screen.getByText("还没有联系人，点右上角的按钮添加好友")).toBeTruthy();
+    expect(document.querySelector(".list-col .start-here .start-line").textContent).toBe("还没有联系人");
     const social = socialWith({ incoming: [request("r1", PEOPLE[CY])] });
     cleanup();
     await openApp({ sync: baseSync, social });
@@ -84,6 +84,31 @@ describe("contacts list", () => {
       expect((node.textContent + (node.querySelector("input")?.placeholder ?? "")).replace(PRODUCT_NAME, "")).not.toMatch(/Agent|主人|以谁的身份|扩展|恢复/);
     }
     expect(document.querySelector(".main-col select")).toBeNull();
+  });
+
+  it("lists friends and my Agents by the name shown (pinyin), not in the service's order (by account name)", async () => {
+    // (The service sends 朵拉 dora, 小陈 chen, 阿波 bo, 小安 ann: by pinyin 阿波, 朵拉, 小安, 小陈.)
+    const social = socialWith({ friends: [PEOPLE[DORA], PEOPLE[CY], PEOPLE[BO], PEOPLE[ANN]] });
+    const principals = [...PRINCIPALS, agentPrincipal(AG1, "zeta", "小助手"), agentPrincipal(AG2, "alpha", "阿厨")];
+    await openApp({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), agentConv(A1, AG1), agentConv(A2, AG2)], [wire(D1, 1, ANN, "早")], principals), social });
+    await goContacts();
+    expect(rowNames()).toEqual(["阿波", "朵拉", "小安", "小陈", "阿厨", "小助手"]);
+  });
+
+  it("does not jump while it loads: a still skeleton, not my Agents first and my friends pushed in above them, until both have answered", async () => {
+    const friends = deferred();
+    const principals = [...PRINCIPALS, agentPrincipal(AG1)];
+    await openApp({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), agentConv(A1, AG1)], [wire(D1, 1, ANN, "早")], principals), handlers: { social: () => friends.promise } });
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    expect(rowNames()).toEqual([]);
+    expect(list.querySelectorAll(".row-skeleton").length).toBeGreaterThan(3);
+    expect(list.querySelector('[role="status"]').textContent).toBe("正在读取…");
+    expect(list.querySelector(".row-skeleton").getAttribute("aria-hidden")).toBe("true");
+    await act(async () => friends.resolve(socialWith()));
+    await flush();
+    expect(list.querySelector(".row-skeleton")).toBeNull();
+    expect(rowNames()).toEqual(["小安", "小助手"]);
   });
 
   it("request expiry counts down while the page is shown (at least every minute)", async () => {
@@ -105,7 +130,8 @@ describe("contacts list", () => {
     env.social = socialWith({ incoming: [request("r9", PEOPLE[CY])], friends: [PEOPLE[ANN], PEOPLE[DORA]] });
     await push(transport, { type: "social" });
     await flush();
-    expect(rowNames()).toEqual(["小陈", "小安", "朵拉"]);
+    // (The request first, then the friends by name: 朵拉 duo before 小安 xiao.)
+    expect(rowNames()).toEqual(["小陈", "朵拉", "小安"]);
     env.social = socialWith({ friends: [] });
     await push(transport, { type: "social" });
     await flush();
@@ -347,7 +373,103 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
   });
 });
 
+describe("an address book whose only contacts are other people's Agents", () => {
+  const XA = "00000000-0000-4000-8000-0000000000d7";
+  const people = [...PRINCIPALS, { ...agentPrincipal(XA, "dora.tuan", "团子"), ownerId: DORA }];
+  const live = { agentId: XA, state: "live", conversationId: null, since: new Date(NOW - 60_000).toISOString(), until: null, ended: null };
+  const openWith = (agentContacts, api = {}) =>
+    openApp({ sync: () => ({ ...syncOf([], [], people), social: { enabled: true } }), social: emptySocial(), api, handlers: { agentContacts } });
+
+  it("stays a still skeleton until those have answered, never 还没有联系人 meanwhile; then lists them", async () => {
+    const answer = deferred();
+    await openWith(() => answer.promise);
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    expect(list.querySelector(".row-skeleton")).not.toBeNull();
+    expect(list.textContent).not.toContain("还没有联系人");
+    expect(document.querySelector(".main-col .start-here")).toBeNull();
+    await act(async () => answer.resolve({ mine: [live], waiting: [] }));
+    await flush();
+    expect(list.querySelector(".row-skeleton")).toBeNull();
+    expect(list.textContent).toContain("团子");
+    expect(list.textContent).not.toContain("还没有联系人");
+  });
+
+  it("when that read fails, says so with 重试 instead of 还没有联系人, and 重试 reads them again", async () => {
+    let fail = true;
+    await openWith(() => {
+      if (fail) throw apiError(500, "internal");
+      return { mine: [live], waiting: [] };
+    });
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    expect(list.textContent).toContain("没能读取你添加的 Agent。");
+    expect(list.textContent).not.toContain("还没有联系人");
+    expect(document.querySelector(".main-col .start-here")).toBeNull();
+    fail = false;
+    await click(within(list).getByRole("button", { name: "重试" }));
+    await flush();
+    expect(list.textContent).not.toContain("没能读取");
+    expect(list.textContent).toContain("团子");
+  });
+
+  it("a search that matches none of them says 没有找到匹配的联系人, not a blank list", async () => {
+    await openWith(() => ({ mine: [live], waiting: [] }));
+    await goContacts();
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "没有这个" } });
+    expect(document.querySelector(".list-col .rows").textContent).toContain("没有找到匹配的联系人");
+  });
+});
+
 describe("friends: message and unfriend", () => {
+  it("a friend I blocked: the card's main action is 解除拉黑, not a 发消息 that could send nothing", async () => {
+    await openApp({ sync: baseSync, social: socialWith({ blocked: [PEOPLE[ANN]] }) });
+    await goContacts();
+    await openRow("小安");
+    const main = document.querySelector(".main-col .contact-main");
+    expect(within(main).queryByRole("button", { name: /发消息/ })).toBeNull();
+    const lift = within(main).getByRole("button", { name: "解除拉黑" });
+    expect(lift.classList.contains("btn-primary")).toBe(true);
+    expect(main.textContent).toContain("你已拉黑小安");
+    // (Nothing below offers 拉黑 again; 解除好友 stays there, apart.)
+    const quiet = document.querySelector(".main-col .contact-quiet");
+    expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友", "举报"]);
+    await click(lift);
+    expect(dialog().textContent).toContain("只解除你自己的拉黑");
+  });
+
+  it("the block button keeps the person's name for a screen reader (its face says only 拉黑)", async () => {
+    await openApp({ sync: baseSync, social: socialWith() });
+    await goContacts();
+    await openRow("小安");
+    const block = inMain().getByRole("button", { name: "拉黑小安" });
+    expect(block.textContent).toBe("拉黑");
+  });
+
+  it("a friend's card leads with 发消息, the one prominent action; 解除好友 and 拉黑 come last, apart, as plain words", async () => {
+    // (The owner's ruling, 2026-12-16, as WeChat's card: it led with 备注名 and 谁能看, 发消息 a small button beside 解除好友, a red 拉黑 button.)
+    await openApp({ sync: baseSync, social: socialWith() });
+    await goContacts();
+    await openRow("小安");
+    const body = document.querySelector(".main-col .page-body");
+    const go = inMain().getByRole("button", { name: "发消息" });
+    expect(go.classList.contains("btn-primary")).toBe(true);
+    expect(go.classList.contains("contact-go")).toBe(true);
+    // It comes first in the card's body, before the remark and the rest; it is the only primary button there.
+    expect(body.firstElementChild.contains(go)).toBe(true);
+    expect(body.querySelectorAll(".btn-primary")).toHaveLength(1);
+    expect(mainText()).not.toContain("关系已建立");
+    // Last, apart: the plain words, in that order, after everything else (举报 last, account deletion and reports).
+    const quiet = body.lastElementChild;
+    expect(quiet.className).toBe("contact-quiet");
+    expect([...quiet.querySelectorAll("button")].map((b) => [b.textContent, b.className])).toEqual([
+      ["解除好友", "quiet-action"],
+      ["拉黑", "quiet-action quiet-danger"],
+      ["举报", "quiet-action"],
+    ]);
+    expect(body.querySelector(".btn-danger")).toBeNull();
+  });
+
   it("发消息 opens the direct chat", async () => {
     await openApp({ sync: baseSync, social: socialWith() });
     await goContacts();

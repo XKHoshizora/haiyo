@@ -26,12 +26,13 @@ export const conversationEntrySchema = z.object({
   creatorId: z.string().optional(),
   avatarVersion: z.number().optional(),
   myRole: role,
+  removed: z.literal(true).optional(),
   closed: z.boolean(),
   createdAt: z.string(),
   peerId: z.string().optional(),
   agentId: z.string().optional(),
   agent: z.object({ paused: z.boolean(), deleted: z.boolean() }).optional(),
-  canSend: z.object({ ok: z.boolean(), reason: z.enum(["blocked", "not_friends", "closed", "agent_deleted", "no_access", "agent_unavailable"]).optional() }),
+  canSend: z.object({ ok: z.boolean(), reason: z.enum(["blocked", "not_friends", "account_closed", "closed", "agent_deleted", "no_access", "agent_unavailable"]).optional() }),
   // Social conversations only: the two participants and their Agents with their owners (nothing owner-only).
   social: z
     .object({

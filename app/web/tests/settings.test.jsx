@@ -545,7 +545,9 @@ describe("the Agent entry", () => {
 describe("empty states", () => {
   it("a list without any conversation says how to start one", async () => {
     await openApp({ sync: () => syncOf([]) });
-    expect(document.querySelector(".list-col .rows-empty").textContent).toBe("还没有会话，点右上角的“+”添加好友或发起群聊");
+    // (Its two next steps, pages/StartHere.jsx: tests/start-here.test.jsx.)
+    expect(document.querySelector(".list-col .start-here .start-line").textContent).toBe("还没有会话");
+    expect([...document.querySelectorAll(".list-col .start-here button")].map((b) => b.textContent)).toEqual(["创建我的第一个 Agent", "找朋友"]);
   });
 });
 
@@ -606,5 +608,45 @@ describe("the adjust dialog and the page it belongs to", () => {
       window.dispatchEvent(new Event("resize"));
     });
     expect(dialog()).toBeNull();
+  });
+});
+
+describe("删除账号 (the profile page)", () => {
+  const open = async (deleteAccount) => {
+    await openApp({ sync: baseSync, api: { deleteAccount } });
+    await goSettings();
+    fireEvent.click(inMain().getByRole("button", { name: "删除账号" }));
+    await flush();
+  };
+
+  it("says in four plain lines what goes and what stays before it asks for the password; nothing is sent without one", async () => {
+    const deleteAccount = vi.fn();
+    await open(deleteAccount);
+    const box = within(dialog());
+    expect(box.getByText(/都会被删除/)).toBeTruthy();
+    expect(box.getByText(/名字显示为“已注销用户”/)).toBeTruthy();
+    expect(box.getByText(/所有设备立刻退出登录/)).toBeTruthy();
+    expect(box.getByText(/14 天内用原来的邮箱和密码登录，就会取消删除/)).toBeTruthy();
+    expect(dialogButton("删除账号").disabled).toBe(true);
+    fireEvent.click(dialogButton("取消"));
+    await flush();
+    expect(deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it("a wrong password is said under the box; the right one ends with the date a sign-in still brings it back", async () => {
+    const deleteAccount = vi.fn(async (password) => {
+      if (password !== "right-password") throw apiError(403, "wrong_password");
+      return { ok: true, finalAt: "2026-12-30T09:00:00.000Z" };
+    });
+    await open(deleteAccount);
+    fireEvent.change(within(dialog()).getByLabelText("密码"), { target: { value: "wrong" } });
+    fireEvent.click(dialogButton("删除账号"));
+    await flush();
+    expect(within(dialog()).getByText("密码不对，请再试一次。")).toBeTruthy();
+    fireEvent.change(within(dialog()).getByLabelText("密码"), { target: { value: "right-password" } });
+    fireEvent.click(dialogButton("删除账号"));
+    await flush();
+    expect(deleteAccount).toHaveBeenLastCalledWith("right-password");
+    expect(within(dialog()).getByText(/之前用原来的邮箱和密码登录，就会取消删除。所有设备都已退出登录。/)).toBeTruthy();
   });
 });

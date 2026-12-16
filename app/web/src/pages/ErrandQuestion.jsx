@@ -12,6 +12,8 @@ import { serverNow } from "../api/serverClock.js";
 import { isObserved, socialOn } from "../state/social.js";
 import { personErrandOf, questionLeft, questionNames, questionStatusIn } from "../state/question.js";
 import { Btn } from "../ui/primitives.jsx";
+import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
+import { messageActions } from "./messageActions.js";
 import { ErrandHead } from "./ErrandCard.jsx";
 
 /** The longest a timer may wait (setTimeout's limit). */
@@ -32,7 +34,12 @@ export function useExpiryTick(expiresAt, { everyMinute = false } = {}) {
 
 /** The question card at `msg` (X's opening, `msg.question` its errand) in S `conv`. */
 export function ErrandQuestion({ msg, conv }) {
-  const { state, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
+  // Its menu, as a message's (long-press, right-click): 复制 its words, under its time in full (回复 is the card's own button).
+  const menu = useBubbleMenu(
+    () => messageActions({ state, dispatch, actions, msg, conv, onReply: null }).filter((item) => item.id !== "reply"),
+    () => msg.atTitle || null,
+  );
   const errand = personErrandOf(conv);
   useExpiryTick(errand?.id === msg.question ? errand.expiresAt : null, { everyMinute: true });
   const names = questionNames(state, conv, msg);
@@ -88,9 +95,12 @@ export function ErrandQuestion({ msg, conv }) {
   const [lead, sees] = owner ? [head, null] : [questionLead(names), questionSees(names)];
   const foot = open ? (left !== null ? answerWithin(left) : "") : status === "declining" ? DECLINED_HERE : status === "pending" ? "" : QUESTION_ENDED;
   return (
-    <li className="msg-memory errand-row" data-msg={msg.id}>
+    <li className="msg-memory errand-row" data-msg={msg.id} {...menu.bind}>
+      {/* (Who asked and when, for a screen reader, as on every message: the time over it is a line the reader does not hear.) */}
+      <span className="sr-only">{msg.atTitle ? `${names.x}，${msg.atTitle}` : names.x}</span>
       <div
         ref={cardRef}
+        title={msg.atTitle || undefined}
         className="errand-face errand-card errand-question"
         role="group"
         aria-label={head}
@@ -135,6 +145,7 @@ export function ErrandQuestion({ msg, conv }) {
           </p>
         )}
       </div>
+      {menu.element}
     </li>
   );
 }

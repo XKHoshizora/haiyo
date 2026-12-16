@@ -148,6 +148,18 @@ export async function openPictureParts(q: Queryable, ownerId: string, except: st
   return rows.map((r) => ({ run: r.run_id, cls: "AB" as const, promised: BigInt(r.reserved), over: 0n }));
 }
 
+/**
+ * What run `runId`'s pictures still hold, in micro-points: its records that are open (reserved, sent, or stored and not yet charged —
+ * a stored picture is charged with the post that carries it). What the reply has spoken for besides its own hold (port-impl.ts `extend`).
+ */
+export async function openPictureMicroOfRun(q: Queryable, runId: string): Promise<bigint> {
+  const { rows } = await q.query<{ n: string }>(
+    "select coalesce(sum(reserved_micro), 0)::text as n from image_generations where run_id = $1 and state in ('reserved', 'dispatched', 'stored')",
+    [runId],
+  );
+  return BigInt(rows[0]!.n);
+}
+
 /** The record of the picture for one owner message (the key) — its latest attempt — whatever its state; null when the message has none. */
 export async function recordFor(q: Queryable, key: { agentId: string; conversationId: string; triggerSeq: number }): Promise<PictureRecord | null> {
   const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where agent_id = $1 and conversation_id = $2 and trigger_seq = $3 order by n desc limit 1`, [
@@ -337,11 +349,16 @@ export async function capture(
   const record = rows[0] ? toRecord(rows[0]) : null;
   if (record === null || record.state !== "stored" || record.attachmentId === null) throw new PictureNotStored(id);
   if (!(await linkAttachment(t, record.attachmentId, messageId))) throw new Error(`picture ${id}: its attachment is already linked`);
-  if (record.runId !== null) await t.query("select 1 from agent_runs where id = $1 for update", [record.runId]);
+  // (Its run's row, locked; with the free allowance the run was admitted under — what the picture was promised stays covered by it
+  // when it is captured on a later day with a smaller one, migration 147.)
+  const promisedUnder =
+    record.runId === null
+      ? null
+      : ((await t.query<{ under: string | null }>("select free_daily_micro::text as under from agent_runs where id = $1 for update", [record.runId])).rows[0]?.under ?? null);
   // (The account row first, then the clock: `lockPots` locks it again, which a transaction holding it passes at once.)
   if (typeof clock === "function") await lockAccount(t, record.ownerId);
   const now = typeof clock === "function" ? clock() : clock;
-  const { pots } = await lockPots(t, config, record.ownerId, now);
+  const { pots } = await lockPots(t, config, record.ownerId, now, promisedUnder === null ? null : BigInt(promisedUnder));
   const mine: Part = { run: pictureKey(id), cls: "AB", promised: record.reservedMicro, over: 0n };
   // Everything else promised on the pots: every running reply's hold (this record's own run's too) and every other open picture.
   const others = [...(await readParts(t, record.ownerId, null)), ...(await openPictureParts(t, record.ownerId, id))];
