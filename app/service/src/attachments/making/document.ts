@@ -27,7 +27,7 @@ export type Block =
   | { k: "heading"; level: 1 | 2 | 3; runs: Run[] }
   /** A paragraph; a line break inside it is a `\n` in a run's text. */
   | { k: "paragraph"; runs: Run[] }
-  | { k: "list"; ordered: boolean; items: Run[][] }
+  | { k: "list"; ordered: boolean; /** The first item's number, as written (a list a paragraph interrupted goes on counting). */ start: number; items: Run[][] }
   | { k: "table"; header: Run[][]; rows: Run[][][] }
   /** A picture: the file number the model wrote (`ref`, as `f3`), and its caption. */
   | { k: "picture"; ref: string; alt: string };
@@ -91,7 +91,7 @@ export const plainOf = (runs: readonly Run[]): string => runs.map(linkText).join
 const HEADING = /^(#{1,3})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const BULLET = /^\s*[-*+•・]\s+(.*)$/;
 /** A numbered item: a number and `.` or `)` followed by a space (`12.50 USD` is a number, not an item), or Chinese `1、`. */
-const NUMBERED = /^\s*\d{1,3}(?:[.)．]\s+|、\s*)(.*)$/;
+const NUMBERED = /^\s*(\d{1,3})(?:[.)．]\s+|、\s*)(.*)$/;
 const PICTURE = /^!\[([^\]\n]*)\]\(\s*([^)\s]+)\s*\)$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s*(```|~~~)/;
@@ -171,11 +171,12 @@ export function parseMarkdown(markdown: string): Block[] {
     if (bullet || numbered) {
       flush();
       const ordered = numbered !== null;
-      const item = inline((bullet ?? numbered)![1]!);
+      const item = inline(bullet ? bullet[1]! : numbered![2]!);
+      const start = numbered ? Number(numbered[1]) : 1;
       const last = blocks.at(-1);
-      // One level deep: an indented item is an item of the same list.
-      if (last?.k === "list" && last.ordered === ordered && lines[i - 1]?.trim() !== "") last.items.push(item);
-      else blocks.push({ k: "list", ordered, items: [item] });
+      // A blank line between two items does not end a list (Markdown's loose list) — unless the next one counts from 1 again. One level deep: an indented item is an item of the same list.
+      if (last?.k === "list" && last.ordered === ordered && (lines[i - 1]?.trim() !== "" || !ordered || start !== 1)) last.items.push(item);
+      else blocks.push({ k: "list", ordered, start, items: [item] });
       continue;
     }
     // A quotation is shown as its words.
@@ -272,7 +273,7 @@ export function documentPreview(doc: Doc, pages?: number): DocumentPreview {
     if (lines.length >= PREVIEW_LINES) break;
     if (b === titleBlock) continue;
     if (b.k === "heading" || b.k === "paragraph") lines.push(...plainOf(b.runs).split("\n"));
-    else if (b.k === "list") lines.push(...b.items.map((item, i) => `${b.ordered ? `${i + 1}.` : "•"} ${plainOf(item)}`));
+    else if (b.k === "list") lines.push(...b.items.map((item, i) => `${b.ordered ? `${b.start + i}.` : "•"} ${plainOf(item)}`));
     else if (b.k === "table") lines.push(...[b.header, ...b.rows].map((row) => row.map(plainOf).join(" | ")));
   }
   return { title: shorten(doc.title), lines: lines.filter((l) => l.trim() !== "").slice(0, PREVIEW_LINES).map(shorten), ...(pages === undefined ? {} : { pages }) };

@@ -163,7 +163,7 @@ export async function writePdf(doc: Doc, pictures: readonly Picture[]): Promise<
         gap(0.5);
         return;
       case "list":
-        b.items.forEach((item, i) => write(item, BODY, false, { prefix: b.ordered ? `${i + 1}. ` : "• " }));
+        b.items.forEach((item, i) => write(item, BODY, false, { prefix: b.ordered ? `${b.start + i}. ` : "• " }));
         gap(0.5);
         return;
       case "table":
