@@ -278,6 +278,9 @@ describe("what an Agent did", () => {
       { where: agentGroup, lane: "proactive", why: "adds", followUpOf: 5, unasked: false },
       { where: ordinary, lane: "proactive", origin: 1, unasked: true },
       { where: ordinary, lane: "own", origin: 1, unasked: true },
+      // An Agent group's opening recorded before migration 142 kept its notice as its origin, with no cause: still an opening. A turn
+      // with neither (above, the one with no cause) is genuinely unknown and stays asked.
+      { where: agentGroup, lane: "proactive", origin: 1, unasked: true },
     ];
     const ids: string[] = [];
     const runs: string[] = [];
@@ -303,10 +306,10 @@ describe("what an Agent did", () => {
     }
     const stored = (await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.id = any($1::bigint[])`, [ids])).rows.map(toStored);
     const wire = (await toWireForReaders(db, [b.id], stored, app.deps.config)).get(b.id)!;
-    const marked = lines.map((l, i) => {
-      const via = wire.find((m) => m.conversationId === l.where && m.seq === 10 + i)?.via;
-      return via !== undefined && via !== null && "proactive" in via && via.proactive === true;
-    });
+    const vias = lines.map((l, i) => wire.find((m) => m.conversationId === l.where && m.seq === 10 + i)?.via);
+    // Every line carries its owner's `via` at all: a missing one would read as "not unasked" below.
+    expect(vias.every((via) => via !== undefined && via !== null && "model" in via)).toBe(true);
+    const marked = vias.map((via) => via !== undefined && via !== null && "proactive" in via && via.proactive === true);
     expect(marked).toEqual(lines.map((l) => l.unasked));
     const talks = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.kind === "talk");
     const said = (where: string) => lines.filter((l) => l.where === where && l.unasked).length;
