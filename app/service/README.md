@@ -8426,8 +8426,11 @@ Every kind takes its unit BEFORE it asks, in one statement that succeeds only un
 transaction under the day's lock), so two callers racing for a kind's last unit never both have it; a unit whose request never went
 out (nothing sent: no place among the client's calls, a key unset, the service stopping) is given back, and one that went out stays
 whatever came of it (it may be billed). So with every other kind at the whole of its share, the privacy guards and errands still have
-every unit of their own. A picture's question past its share is not asked (its caller's no answer: no portrait offered, the reply's
-first call turned back once, or the group check reads no). At the limit nothing is judged until the next site day: nobody replies
+every unit of their own. A picture's question past its share is not asked, and each reads that as it reads any missing answer (no
+judgement model, a failure, an answer that does not say): what protects someone fails closed — the group check that keeps other
+members' words out of a description reads yes (not sent, written again), agreement to a portrait reads no (nothing drawn or set) —
+and what only offers something fails toward not offering (no portrait offered); which of several pictures is meant turns the reply's
+first call back once, as without a judgement model. At the limit nothing is judged until the next site day: nobody replies
 unasked, and mentions are untouched. Judgements are never charged to anyone, held, or shown in `GET /api/usage`.
 
 **The judgement client** (`src/judge/client.ts`). `POST <url>` with `Authorization: Bearer <key>` and `{"model", "state",

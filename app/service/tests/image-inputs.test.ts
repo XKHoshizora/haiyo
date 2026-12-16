@@ -357,6 +357,27 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     }
   });
 
+  it("in a group, a check that gets no answer — the judgement fails, or answers without saying — is a yes: the description is not sent, nothing is drawn or charged", async () => {
+    for (const [i, answer] of [() => new Error("upstream down"), () => ({})].entries()) {
+      const w = await grouped(`ii_tease_un${i}`, `iiteaseun${i}`);
+      await say(w.member, w.conv, "给他加个猪鼻子");
+      await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
+      const before = edits.calls.length;
+      try {
+        judge.answer(answer);
+        await say(w.owner, w.conv, `@iiteaseun${i} 帮我把这张修好看点`);
+        gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看：肤色自然，光线明亮", images: ["f1"] } }]).reply("我先不画了。");
+        expect(await app.agentWorker.runOnce()).toBe(true);
+        const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
+        expect(outputs.map((o) => o.note)).toEqual([IMAGE_OTHERS_WORDS]);
+        expect(edits.calls.slice(before)).toEqual([]);
+        expect(await records(w.conv)).toEqual([]);
+      } finally {
+        judge.answer(() => ({}));
+      }
+    }
+  });
+
   it("without `images`, or with an empty list, everything is as before: the words go to the engine of words", async () => {
     const w = await owned("ii_none");
     await sendFile(w.owner, w.conv, "seen.png", await plainPng(30, 30));
@@ -648,7 +669,13 @@ describe("psm H1: nothing else gets into the picture — the engine gets the pic
     await say(w.member, w.conv, "给他加个猪鼻子，记号珊瑚十一号");
     const mine = await sendFile(w.owner, w.conv, "mine.png", await plainPng(50, 50, "#557799"));
     const prompt = "把这张照片修得好看一点";
-    await reply(w, "@iiclean 帮我把这张修好看点", { "mine.png": "f1" }, { prompt, images: ["f1"] });
+    // (The group check says the description carries none of the member's words: without an answer it would not be sent.)
+    judge.answer(() => ({ foreign: 0.02 }));
+    try {
+      await reply(w, "@iiclean 帮我把这张修好看点", { "mine.png": "f1" }, { prompt, images: ["f1"] });
+    } finally {
+      judge.answer(() => ({}));
+    }
     expect(contextOf(gateway.calls.at(-2)!)).toContain("珊瑚十一号");
     expect(edits.calls).toEqual([{ prompt, inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
     expect(edits.options).toEqual([["inputs", "onProgress", "safetyId", "signal", "timeoutMs"]]);

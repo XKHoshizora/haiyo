@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
+import { askedForLook, agreesToLook } from "../src/agents/first-look.ts";
 import { askJudgement } from "../src/agents/proactive/decide.ts";
+import { carriesOthers } from "../src/agents/tools/image.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { countedJudge, reserveJudgement, reserveMemoryJudgement, type JudgeKind } from "../src/judge/day.ts";
 import { signUp } from "./helpers/actors.ts";
@@ -89,5 +91,27 @@ describe("each kind takes its unit before it asks", () => {
     await expect(counted.ask("s", REQUEST.questions, signal)).rejects.toThrow();
     expect(judge.calls).toHaveLength(asked);
     expect(await usage()).toMatchObject({ calls: 1, pictures: 1 });
+  });
+
+  it("a picture's questions that are not asked fail as each must: the group check that protects other members reads yes (not sent); agreement to a portrait reads no; the offer of one is not made", async () => {
+    const counted = countedJudge({ db, config: app.deps.config }, judge)!;
+    const signal = new AbortController().signal;
+    judge.answer(() => ({ foreign: 0.01, portrait: 0.99, asks: 0.99 }));
+    // Asked while there is room: the answers as given.
+    expect(await carriesOthers(counted, "画只猫", ["给它加个猪鼻子"], "一只猫", signal)).toBe(false);
+    // The pictures' share (1 of a day of 20) is used: nothing more is asked.
+    const asked = judge.calls.length;
+    expect(await carriesOthers(counted, "画只猫", ["给它加个猪鼻子"], "一只猫", signal)).toBe(true);
+    expect(await agreesToLook(counted, "好，画吧", signal, "要不要画一张我自己做形象？")).toBe(false);
+    expect(await askedForLook(counted, "要不要画一张我自己做形象？", signal)).toBe(false);
+    expect(judge.calls).toHaveLength(asked);
+    // No judgement model at all, and one that fails: the same.
+    expect(await carriesOthers(null, "画只猫", ["给它加个猪鼻子"], "一只猫", signal)).toBe(true);
+    expect(await agreesToLook(null, "好，画吧", signal, "要不要画一张我自己做形象？")).toBe(false);
+    expect(await askedForLook(null, "要不要画一张我自己做形象？", signal)).toBe(false);
+    judge.answer(() => new Error("upstream down"));
+    expect(await carriesOthers(judge, "画只猫", ["给它加个猪鼻子"], "一只猫", signal)).toBe(true);
+    expect(await agreesToLook(judge, "好，画吧", signal, "要不要画一张我自己做形象？")).toBe(false);
+    expect(await askedForLook(judge, "要不要画一张我自己做形象？", signal)).toBe(false);
   });
 });

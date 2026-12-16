@@ -429,14 +429,18 @@ async function othersSaid(db: Pick<Db, "query">, scope: Scope, seq: number): Pro
   return rows.map((r) => r.text).reverse();
 }
 
-/** Whether `prompt` carries what `others` asked for and the owner's words did not; false when the judgement model gave no answer. */
-async function carriesOthers(judge: Judge, ownerText: string, others: readonly string[], prompt: string, signal: AbortSignal): Promise<boolean> {
+/**
+ * Whether `prompt` carries what `others` asked for and the owner's words did not. A check that protects the group's other members, so it
+ * fails closed: without an answer — no judgement model, its share of the day used, a failure, an answer that does not say — it does.
+ */
+export async function carriesOthers(judge: Judge | null | undefined, ownerText: string, others: readonly string[], prompt: string, signal: AbortSignal): Promise<boolean> {
+  if (!judge) return true;
   try {
     const answer = (await judge.ask(othersState(ownerText, others, prompt), [{ key: "foreign", type: "noul", instructions: OTHERS_QUESTION }], signal)).get("foreign");
-    return answer?.type === "noul" && answer.p >= OTHERS_FROM;
+    return answer?.type === "noul" ? answer.p >= OTHERS_FROM : true;
   } catch {
     signal.throwIfAborted();
-    return false;
+    return true;
   }
 }
 
@@ -503,9 +507,9 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     }
   }
   // In a group, what others said just before must not reach the picture unless the owner asked for it: one yes/no to the judgement
-  // model over the owner's words, the others' recent lines and this description (`OTHERS_QUESTION`). It does: not sent, nothing drawn or
-  // charged, written again. No judgement model, no answer, or nobody else spoke: as before.
-  if (scope.place === "group" && deps.judge) {
+  // model over the owner's words, the others' recent lines and this description (`OTHERS_QUESTION`). It does — or it could not be asked
+  // or gave no answer (the check fails closed) —: not sent, nothing drawn or charged, written again. Nobody else spoke: as before.
+  if (scope.place === "group") {
     const others = await othersSaid(deps.db, scope, draw.triggerSeq);
     if (others.length > 0 && (await carriesOthers(deps.judge, draw.ownerText, others, prompt, signal))) {
       p.log.info({ metric: "image_others_words" }, "pictures: a description carrying what others in the group asked for was not sent");
