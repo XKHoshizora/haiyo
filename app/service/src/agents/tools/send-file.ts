@@ -231,7 +231,7 @@ export const FILE_NOT_STORED = "文件没存上，这次没有发。过一会儿
 // A made file (design 2026-12-16 §1): what the model is told — situations and facts, never a sentence to repeat.
 /** Stored: the file's number, what it holds, the totals we calculated, and what changed since the table it replaces. */
 export const TABLE_ATTACHED =
-  "表格已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有前几行的预览。回复里简单说一句它是什么就行，不要把表再贴一遍；要说合计这类数，用这里 totals 的数。";
+  "表格已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有前几行的预览。回复里简单说一句它是什么就行，不要把表再贴一遍；提到表里算出来的数，只用这里 totals 和 calculated 的数，它们就是文件里显示的。";
 /** A Word file or a PDF stored: its number, its pages, what changed. */
 export const DOCUMENT_ATTACHED = "文档已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有开头几行的预览。回复里简单说一句它是什么就行，不要把内容再贴一遍。";
 /** `.xlsx` with `content` and no `sheets`. */

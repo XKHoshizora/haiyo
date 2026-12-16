@@ -16,6 +16,7 @@ import {
   sheetName,
   sizeSaid,
   sourceMisses,
+  calculatedSaid,
   totalsSaid,
   totalWord,
   withFileNames,
@@ -97,6 +98,8 @@ describe("checking and calculating a table", () => {
     expect(c.file[0]!.map((r) => r[3])).toEqual([{ v: "13500", f: "B2+C2" }, { v: "12300", f: "B3+C3" }, { v: "13300", f: "B4+C4" }]);
     expect(c.totals[0]![3]).toEqual({ v: "39100", f: "SUM(D2:D4)" });
     expect(totalsSaid(c.table)).toEqual([{ column: "含运费", total: "sum", value: 39100 }]);
+    // Each row's calculated cell too: what the model says of it is the file's number, never its own arithmetic.
+    expect(calculatedSaid(c.table)).toEqual([{ column: "含运费", rows: c.table.sheets[0]!.rows.map((r) => ({ row: r[0], value: r[3] })) }]);
     expect(sizeSaid(c.table)).toBe("「报价」3 行 · 5 列");
     expect(previewOf(c.table).columns).toEqual(["供应商", "单价（元）", "运费（元）", "含运费（元）", "出处"]);
   });

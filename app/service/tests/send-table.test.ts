@@ -189,6 +189,7 @@ describe("a reply that makes a table", () => {
       name: "三家报价对比.xlsx",
       table: "「报价」3 行 · 4 列",
       totals: [{ column: "含运费（元）", total: "sum", value: 39100 }],
+      calculated: [{ column: "含运费（元）", rows: [13500, 12300, 13300].map((value) => ({ row: expect.any(String), value })) }],
       note: TABLE_ATTACHED,
     });
 

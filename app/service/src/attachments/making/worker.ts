@@ -7,7 +7,7 @@ import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkTex
 import type { Picture } from "./docx.ts";
 import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
 import { withoutMarkToken } from "./mark.ts";
-import { changesSince, checkTable, citedFiles, previewOf, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Preview, type Problem, type Table } from "./table.ts";
+import { calculatedSaid, changesSince, checkTable, citedFiles, previewOf, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
 
 /**
@@ -112,12 +112,13 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
     if (where !== null) return { ok: false, why: "vault", where };
   }
   const totals = totalsSaid(table);
+  const calculated = calculatedSaid(table);
   return {
     ok: true,
     bytes: new Uint8Array(bytes),
     made: table,
     preview: previewOf(table),
-    said: { table: sizeSaid(table), ...(totals.length > 0 ? { totals } : {}) },
+    said: { table: sizeSaid(table), ...(totals.length > 0 ? { totals } : {}), ...(calculated.length > 0 ? { calculated } : {}) },
     changes: job.earlier === null ? null : changesSince(job.earlier, table),
     counts: { sheets: table.sheets.length, rows: table.sheets.reduce((n, sh) => n + sh.rows.length, 0), source_misses: misses },
   };

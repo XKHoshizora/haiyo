@@ -1002,6 +1002,29 @@ export function totalsSaid(table: Table): Array<{ sheet?: string; column: string
   return out;
 }
 
+/** The most rows whose calculated cells the answer repeats: a longer table is spoken of by its totals, or read again (`read_file`). */
+const CALCULATED_ROWS = 30;
+
+/**
+ * What the model is told of the columns we calculated, row by row (the row by its first text cell): the numbers the file shows, so what
+ * it says beside the file is never its own arithmetic (seen live 2026-12-16: the file said 4,760, the reply 4,940).
+ */
+export function calculatedSaid(table: Table): Array<{ sheet?: string; column: string; rows: Array<{ row: string | number; value: Cell }> }> {
+  const out: ReturnType<typeof calculatedSaid> = [];
+  for (const sheet of table.sheets) {
+    const named = sheet.columns.findIndex((c) => c.type === "text");
+    sheet.columns.forEach((col, i) => {
+      if (col.calc === undefined) return;
+      out.push({
+        ...(table.sheets.length > 1 ? { sheet: sheet.name } : {}),
+        column: col.title,
+        rows: sheet.rows.slice(0, CALCULATED_ROWS).map((r, n) => ({ row: (named < 0 ? null : r[named]) ?? n + 1, value: r[i] ?? null })),
+      });
+    });
+  }
+  return out;
+}
+
 /** 「报价」3 行 · 5 列 of each sheet, as the answer says what was made. */
 export const sizeSaid = (table: Table): string => table.sheets.map((s) => `「${s.name}」${s.rows.length} 行 · ${s.columns.length} 列`).join("；");
 
