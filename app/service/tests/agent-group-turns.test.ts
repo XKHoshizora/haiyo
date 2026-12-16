@@ -382,7 +382,7 @@ it("the first guard hit leaves the same Agent first and a clean redraft pays onl
   await answersAlone(id, y.id);
   const cause = (await db.query("select min(seq)::int as seq from messages where conversation_id = $1 and kind = 'text'", [id])).rows[0];
   const turns = await db.query("select group_cause, triggered_by from agent_runs where conversation_id = $1", [id]);
-  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed" }, triggered_by: "human" }));
+  expect(turns.rows).toEqual(Array(3).fill({ group_cause: { seq: cause.seq, writer: "person", why: "addressed", asked: [cause.seq] }, triggered_by: "human" }));
 });
 
 it("a second guard hit tells only that owner and lets the next Agent answer without a redraft", async () => {
@@ -1024,4 +1024,24 @@ it("an Agent asked by an owner who came in later is shown nothing said before th
   expect([late.includes("LATER-QUESTION"), late.includes("EARLIER-LINE")]).toEqual([true, false]);
   const early = await call(a, "EARLY-QUESTION 上面大家聊了什么？");
   expect([early.includes("EARLY-QUESTION"), early.includes("EARLIER-LINE")]).toEqual([true, true]);
+});
+
+// The review of 2026-12-16 (BLOCK 1): a newcomer asks both Agents; the first answers and its line asks the second, whose place now has
+// an Agent's line as its cause. That place still answers the newcomer: it keeps the newcomer's floor.
+it("a turn that still answers a newcomer keeps the newcomer's floor when an Agent's line becomes its cause", async () => {
+  const { a, x, y, id } = await group();
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(a, id, "EARLIER-LINE 只有早来的人看得到");
+  expect(await app.friends.tick()).toBe(0);
+  const c = await signUp(app, `gmc${++n}`);
+  await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'observer', seq from conversations where id = $1", [id, c.id]);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(c, id, "NEWCOMER-QUESTION 你们俩都说说？");
+  expect((await row(id)).waiting).toEqual([x.id, y.id]);
+  await run("我先说。你怎么看？");
+  expect((await row(id)).causes[y.id]).toMatchObject({ writer: "agent" });
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  await run("我同意。");
+  const sent = JSON.stringify(gateway.calls.at(-1)!.messages);
+  expect([sent.includes("NEWCOMER-QUESTION"), sent.includes("EARLIER-LINE")]).toEqual([true, false]);
 });

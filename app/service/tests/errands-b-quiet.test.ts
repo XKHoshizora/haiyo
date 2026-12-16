@@ -496,6 +496,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "the audit of 2026-12-16: the social write rule also returns whether a block of the reader's is among its causes (`blocked` is told to that side alone) — a column more, no statement more, no lock more",
   ],
   [
+    shapeOf(" as joined, (select max(ms.joined_seq) from memberships ms where ms.conversation_id = r.conversation_id and ms.principal_id = a.id) as last"),
+    "as joined",
+    "the review of 2026-12-16: the asker's line also reads each asker's latest joining, present or not (agents/context.ts `askerLine`: a departure never moves it back) — a column more in the same lateral, no statement more, no lock more",
+  ],
+  [shapeOf("coalesce(max(j.last), 0)"), shapeOf("coalesce(max(j.joined), 0)"), "the same: the line is the latest of the askers' latest joinings"],
+  [
     ` ${shapeOf(`and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m
                                  where m.sender_id = agent_hearsay.speaker_id and m.conversation_id = agent_hearsay.conversation_id
                                    and m.created_at >= agent_hearsay.said_at and m.created_at < agent_hearsay.said_at + interval '2 milliseconds') is true)`)}`,
