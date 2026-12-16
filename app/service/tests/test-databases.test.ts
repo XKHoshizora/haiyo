@@ -1,10 +1,13 @@
 import { readdirSync } from "node:fs";
+import pg from "pg";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { TestSpecification } from "vitest/node";
 import { baseTestDatabaseUrl, testDatabaseUrl, workerDatabaseUrl } from "./helpers/env.ts";
+import { workerDatabase } from "./helpers/global-setup.ts";
 import { useApp } from "./helpers/harness.ts";
+import { migrationsFingerprint } from "./helpers/migrations.ts";
 import { DurationSequencer } from "./helpers/sequencer.ts";
 
 const { db } = useApp();
@@ -60,4 +63,52 @@ describe("shards split by measured time", () => {
       expect(Math.max(...loads)).toBeLessThanOrEqual(total / count + longest);
     }
   });
+});
+
+describe("what the test databases are allowed to be", () => {
+  it("TEST_DATABASE_URL naming a database that is not a test database (af_dev) is refused before anything touches it", () => {
+    const before = process.env.TEST_DATABASE_URL;
+    process.env.TEST_DATABASE_URL = "postgres://someone:secret@127.0.0.1:5432/af_dev";
+    try {
+      expect(() => baseTestDatabaseUrl()).toThrow(/not a test database/);
+      expect(() => testDatabaseUrl()).toThrow(/not a test database/);
+    } finally {
+      process.env.TEST_DATABASE_URL = before;
+    }
+    expect(() => workerDatabaseUrl("postgres://h/af_dev", 1)).toThrow(/not a test database/);
+    expect(() => workerDatabaseUrl(`postgres://h/af_test_${"x".repeat(53)}`, 1)).toThrow(/not a test database/);
+  });
+
+  it("a worker's database carries the mark of the migrations it was made from; one migrated from other files is made again, not used", async () => {
+    const base = baseTestDatabaseUrl();
+    const mark = `migrations ${migrationsFingerprint()}`;
+    const { rows } = await db.query<{ mark: string }>("select shobj_description(oid, 'pg_database') as mark from pg_database where datname = current_database()");
+    expect(rows[0]!.mark).toBe(mark);
+    const url = workerDatabaseUrl(base, 99);
+    const name = nameOf(url);
+    const onIt = async <T>(sql: string, target = url): Promise<T[]> => {
+      const c = new pg.Client({ connectionString: target });
+      await c.connect();
+      try {
+        return (await c.query(sql)).rows as T[];
+      } finally {
+        await c.end();
+      }
+    };
+    const server = new URL(url);
+    server.pathname = "/postgres";
+    const admin = server.toString();
+    try {
+      await workerDatabase(base, 99, mark);
+      await onIt("create table made_here (x int)");
+      await workerDatabase(base, 99, mark);
+      expect(await onIt("select to_regclass('public.made_here')::text as t")).toEqual([{ t: "made_here" }]);
+      await onIt(`comment on database "${name}" is 'migrations of other files'`);
+      await workerDatabase(base, 99, mark);
+      expect(await onIt("select to_regclass('public.made_here')::text as t")).toEqual([{ t: null }]);
+      expect(await onIt<{ mark: string }>("select shobj_description(oid, 'pg_database') as mark from pg_database where datname = current_database()")).toEqual([{ mark }]);
+    } finally {
+      await onIt(`drop database if exists "${name}" with (force)`, admin);
+    }
+  }, 120_000);
 });

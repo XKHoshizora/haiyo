@@ -1219,9 +1219,12 @@ headers (cookies) are never logged.
 
 ## Tests
 
-`vitest` global setup runs the migrations once on `TEST_DATABASE_URL`, then gives each vitest worker a database of its own
-(`<that database>_w<n>`, a copy of it made by Postgres, or the one an earlier run left, migrated); every test database is set not
-to wait for the disk at a commit (`synchronous_commit = off`). `useApp()` in
+`TEST_DATABASE_URL` must name a test database (`test` one of the parts of its name between underscores, such as `af_test`;
+anything else is refused), owned by a role that may make databases (CREATEDB). `vitest` global setup runs the migrations once on it,
+then gives each vitest worker a database of its own (`<that database>_w<n>`, a copy of it made by Postgres, or the one an earlier run
+left when it was migrated from the same migration files); every test database is marked with the migrations it was made from (one
+made from other files is made again) and set not to wait for the disk at a commit (`synchronous_commit = off`). Each test file starts
+on the newest schema (`tests/helpers/newest-schema.ts`). `useApp()` in
 `tests/helpers/harness.ts` builds the app once per file (without an answer floor unless the file asks for one,
 `tests/answer-floor.test.ts`) and empties every table except `pgmigrations` before each test — by DELETE, children before the
 tables they reference, and its sequences restarted, in one statement (migration 084 refuses any TRUNCATE that reaches

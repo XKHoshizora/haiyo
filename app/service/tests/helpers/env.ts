@@ -1,11 +1,19 @@
 import { config as loadDotenv } from "dotenv";
 import { fileURLToPath } from "node:url";
+import { assertTestDatabaseName } from "../../../../scripts/dev/test-databases.mjs";
 
-/** Loads app/service/.env and returns TEST_DATABASE_URL as given: the database the global setup migrates and copies. */
+const nameOf = (url: string): string => decodeURIComponent(new URL(url).pathname.replace(/^\/+/, ""));
+
+/**
+ * Loads app/service/.env and returns TEST_DATABASE_URL as given: the database the global setup migrates and copies. One
+ * whose name is not a test database's (scripts/dev/test-databases.mjs: af_dev, a production database) is refused before
+ * anything touches it.
+ */
 export function baseTestDatabaseUrl(): string {
   loadDotenv({ path: fileURLToPath(new URL("../../.env", import.meta.url)), quiet: true });
   const url = process.env.TEST_DATABASE_URL;
   if (!url) throw new Error("TEST_DATABASE_URL is not set (see .env.example)");
+  assertTestDatabaseName(nameOf(url));
   return url;
 }
 
@@ -16,8 +24,10 @@ export function baseTestDatabaseUrl(): string {
  * one database.
  */
 export function workerDatabaseUrl(base: string, worker: number): string {
+  const name = `${nameOf(base)}_w${worker}`;
+  assertTestDatabaseName(name);
   const u = new URL(base);
-  u.pathname = "/" + encodeURIComponent(`${decodeURIComponent(u.pathname.replace(/^\/+/, ""))}_w${worker}`);
+  u.pathname = "/" + encodeURIComponent(name);
   return u.toString();
 }
 
