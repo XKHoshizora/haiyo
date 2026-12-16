@@ -431,6 +431,16 @@ export const createExternalAgent = (body) => request("POST", "/api/external/agen
 export const startExternalTest = (agentId) => request("POST", `/api/external/agents/${seg(agentId)}/test`, {});
 /** → `TestTurn` {state: waiting | answered | failed, code}: status only, never the answer. */
 export const getExternalTest = (agentId, runId) => request("GET", `/api/external/agents/${seg(agentId)}/test/${seg(runId)}`);
+/**
+ * An assistant in a vendor's cloud asks to connect (service agents/external/cloud/oauth.ts): `handle`, what its sign-in left after the `#`
+ * of /connect. What is asked → {product, name, host, processor, agents: [{id, name, connected}]}; 404 `connect_gone` when it is not this
+ * session's to answer any more.
+ */
+export const getConnectRequest = (handle) => request("POST", "/api/external/grants", { request: handle });
+/** 连接, with one Agent: `{agentId}`, or a new one `{name, namePart}` → {redirect}: where this browser goes next. */
+export const approveConnect = (handle, choice) => request("POST", "/api/external/grants/approve", { request: handle, ...choice });
+/** 取消 → {redirect}. */
+export const denyConnect = (handle) => request("POST", "/api/external/grants/deny", { request: handle });
 /** `DISCONNECT_PATH` → 204. */
 export const disconnectExternal = (agentId) => request("POST", `/api/agents/${seg(agentId)}/external/disconnect`, {});
 

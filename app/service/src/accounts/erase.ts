@@ -133,6 +133,8 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "external_desk_turns.agent_id", act: "delete", why: OWN },
   { column: "external_notices_due.agent_id", act: "delete", why: OWN },
   { column: "external_notices_due.owner_id", act: "delete", why: OWN },
+  { column: "external_oauth_requests.agent_id", act: "delete", why: "an assistant's sign-in they were answering: its code opens nothing" },
+  { column: "external_oauth_requests.owner_id", act: "delete", why: "as above" },
   { column: "external_pairings.agent_id", act: "delete", why: OWN },
   { column: "external_pairings.owner_id", act: "delete", why: OWN },
   { column: "external_releases.agent_id", act: "delete", why: OWN },

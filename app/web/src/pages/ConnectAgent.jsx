@@ -1,7 +1,8 @@
 // External Agents (design 2026-12-01 revision 4, §8.1; wiring 2026-12-08 §3 "For the owner", task W1): 创建 Agent → 「连接我自己的 Agent」.
 // The card against the service's routes (agents/external/contracts.ts — `OWNER_PAIRINGS_PATH`, `OwnerPairingView`, `ownerConfirm`,
 // `externalAgentCreate`, `TestTurn`; api/routes.js carries them): (1) the product — what the site offers (`externalOffers`: its `FORMS`, the
-// one gate that opens a product), the hosted assistants are not listed; (2) a code, and the ONE line to run on the computer, with a copy
+// one gate that opens a product), and below them the assistants in a vendor's cloud the site opens (`externalCloud`), which take an address
+// and no code (`CloudStep`; the rest of their way is the assistant's own page and auth/ConnectPage.jsx); (2) a code, and the ONE line to run on the computer, with a copy
 // button — for a product connected through a plugin in its own desktop app (`PRODUCT_META.via`), where in that app the code is typed, and no
 // line; (3) once a connector claimed the code, the machine's name and the same six digits the computer shows —
 // 确认 sends them (`check`) with the product chosen here (`product`: the site binds the connection to it, docs/design/2026-12-10-connector-
@@ -21,7 +22,8 @@ import { Btn, Field, Notice, focusInvalid } from "../ui/primitives.jsx";
 import { ChevronLeft } from "../icons.js";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { copyText } from "./messageActions.js";
-import { NamePartInput, openAgentChat, personaOf, randomPart, suggestHandle } from "./AgentForm.jsx";
+import { NamePartInput, openAgentChat, personaOf } from "./AgentForm.jsx";
+import { randomPart, suggestHandle } from "./agentHandle.js";
 import { profileProblems } from "./agentProfile.js";
 
 /** The connect routes (api/routes.js, the shapes of contracts.ts); injectable so the card is tested against a double. */
@@ -294,6 +296,96 @@ export function RestartLine({ agent, product = PRODUCT_BEFORE_PRODUCTS, withKey 
   );
 }
 
+// ───────── an assistant in a vendor's cloud, connected by URL (the service's agents/external/cloud/)
+
+/**
+ * Where each assistant takes an address, in the order its own help says it (read 2026-12-16: claude.com/docs/connectors/custom/add-unlisted.md;
+ * developers.openai.com/plugins/deploy/connect-chatgpt.md and help.openai.com/en/articles/12584461; docs.grok.com/grok-bot/computer-and-apps.md).
+ * Its buttons are named as it names them. An assistant the site opens that this client does not know is left out.
+ */
+export const CLOUD_STEPS = Object.freeze({
+  claude_app: Object.freeze({
+    page: "https://claude.ai/customize/connectors",
+    steps: Object.freeze(["点 Add，再点 Add custom connector。", "把网址粘进去，点 Continue，再点 Add。", "点 Connect。"]),
+  }),
+  chatgpt: Object.freeze({
+    page: "https://chatgpt.com/plugins",
+    steps: Object.freeze(["点加号，再点 Add custom MCP server。", "把网址粘进去，选 I understand and want to continue，再点 Create as a plugin。", "第一次用到时点连接。"]),
+    note: "目前只有 ChatGPT 的 Business、Enterprise 和 Edu 工作区能这样添加，而且要由管理员来加。",
+  }),
+  grok: Object.freeze({
+    page: null,
+    steps: Object.freeze(["在电脑上打开 Grok Bot，进连接应用的页面，选 Add a custom connector。", "把网址粘进去，保存。", "点 Connect。"]),
+  }),
+});
+export const CLOUD_COPY = Object.freeze({
+  list: "在云端的助手",
+  listHow: "用一个网址连接，电脑上不用装东西。",
+  copy: "复制网址",
+  copied: "已复制。",
+  copyFailed: "没能复制。请选中上面这一行，手动复制。",
+  open: (product) => `打开 ${product}`,
+  /** The last step, after the vendor's own: Haiyo's page (auth/ConnectPage.jsx). */
+  then: `然后会回到 ${PRODUCT_NAME}，在那里选一位 Agent，就连好了。`,
+  /** What this kind is, said once, before anything is connected: it looks in, it spends the owner's own allowance, it reads the owner alone. */
+  what: (product) =>
+    `${product} 不会一直守在这里。想让 ${product} 看消息，就在 ${product} 里说一句「看看 ${PRODUCT_NAME} 有没有消息」，回复会出现在你们的私聊里。用的是你自己的 ${product} 额度，不扣 ${PRODUCT_NAME} 的点数。别人写的话不会交给 ${product}。`,
+});
+
+/** The assistants the card offers, as the SITE opens them (`GET /api/models` `externalCloud`), each one this client has the steps of. */
+export const cloudFrom = (raw) => (Array.isArray(raw?.products) ? raw.products.filter((p) => Object.hasOwn(CLOUD_STEPS, p)) : []);
+
+/** How `product` is connected: the address, where it is pasted, what to expect. Nothing is waited for here: the rest is done in the assistant. */
+export function CloudStep({ product, address = null }) {
+  const [copied, setCopied] = useState(null); // null | true | false
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const label = productLabel(product) ?? product;
+  const how = CLOUD_STEPS[product];
+  const url = address ?? `${window.location.origin}/api/mcp`;
+  const copy = async () => {
+    const done = await copyText(url);
+    if (alive.current) setCopied(done);
+  };
+  return (
+    <section className="connect-cloud" aria-label={`连接 ${label}`}>
+      <p>{CLOUD_COPY.what(label)}</p>
+      {how?.note && <p className="muted">{how.note}</p>}
+      <pre className="connect-command">
+        <code>{url}</code>
+      </pre>
+      <div className="stack-actions row-actions">
+        <Btn variant="primary" onClick={copy}>
+          {CLOUD_COPY.copy}
+        </Btn>
+        {how?.page && (
+          <a className="btn btn-ghost" href={how.page} target="_blank" rel="noreferrer noopener">
+            {CLOUD_COPY.open(label)}
+          </a>
+        )}
+      </div>
+      {copied !== null && (
+        <p className="field-msg" role={copied ? "status" : "alert"}>
+          {copied ? CLOUD_COPY.copied : CLOUD_COPY.copyFailed}
+        </p>
+      )}
+      {how && (
+        <ol>
+          {how.steps.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+          <li>{CLOUD_COPY.then}</li>
+        </ol>
+      )}
+    </section>
+  );
+}
+
 // ───────── (2) and (3): the code, the one line, the six digits — also the 连接 card's 重新连接
 
 /**
@@ -514,9 +606,13 @@ const STEPS = ["product", "pair", "profile", "billing", "form", "notices", "test
  * chosen, the card shows the line that starts the computer's window again asking for the key (`--key`). (No memory switches: creation does
  * not take them; they are the Agent's 编辑, as for any Agent.)
  */
-export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, offers }) {
+export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, offers, cloud }) {
   const { state, dispatch, actions } = useStore();
   const offered = offeredFrom(offers !== undefined ? offers : actions.externalOffers?.());
+  /** The assistants in a vendor's cloud the site opens, and the address to paste into them (`cloud`: a test's own). */
+  const byUrl = cloud !== undefined ? cloud : actions.externalCloud?.();
+  const assistants = cloudFrom(byUrl);
+  const [assistant, setAssistant] = useState(null);
   const formRef = useRef(null);
   const [random] = useState(randomPart);
   const [step, setStep] = useState("product");
@@ -562,6 +658,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   const pairingNow = useRef(0);
   const back = () => {
     setSaid(null);
+    if (assistant !== null) return setAssistant(null);
     pairingNow.current += 1;
     const at = steps.indexOf(step);
     if (at <= 0 || step === "test") return onBack?.();
@@ -676,7 +773,14 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
         </div>
       </header>
       <div className="page-body form">
-        {step === "product" && (
+        {assistant !== null && (
+          <>
+            <h3>{`连接 ${productLabel(assistant)}`}</h3>
+            <CloudStep product={assistant} address={byUrl.address} />
+          </>
+        )}
+        {step === "product" && assistant === null && assistants.length > 0 && <h3>{CONNECT_COPY.local}</h3>}
+        {step === "product" && assistant === null && (
           <ul className="member-rows" aria-label={CONNECT_COPY.local}>
             {offered.map((p) => (
               <li key={p.product}>
@@ -696,6 +800,23 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
               </li>
             ))}
           </ul>
+        )}
+        {step === "product" && assistant === null && assistants.length > 0 && (
+          <>
+            <h3>{CLOUD_COPY.list}</h3>
+            <p className="muted">{CLOUD_COPY.listHow}</p>
+            <ul className="member-rows" aria-label={CLOUD_COPY.list}>
+              {assistants.map((p) => (
+                <li key={p}>
+                  <button type="button" className="member-open" onClick={() => setAssistant(p)}>
+                    <span className="member-body">
+                      <strong>{productLabel(p)}</strong>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
 
         {step === "pair" && (

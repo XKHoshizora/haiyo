@@ -13,6 +13,7 @@ import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { addressKey, failureLock } from "../limits.ts";
 import { withdrawDeletion } from "../accounts/withdraw.ts";
+import { endConnectionsOfAccount } from "../agents/external/cloud/revoke.ts";
 import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
 import { lockAccountEmail } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
@@ -643,6 +644,8 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
         const response = await handle();
         if (response.ok && owner !== null) {
           await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [owner.userId]);
+          // As it ends every sign-in: every assistant connected by URL (a stolen account's connections do not outlive its recovery).
+          await endConnectionsOfAccount(t, owner.userId);
           resetOwners.set(req, owner.email);
         }
         return response;

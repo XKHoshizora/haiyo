@@ -2,6 +2,7 @@ import { createPrivateKey } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
 import { z } from "zod";
+import { CLOUD_PRODUCTS, type CloudProduct } from "./agents/external/cloud/products.ts";
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 import type { SiteNumbers } from "./site-numbers.ts";
@@ -570,8 +571,13 @@ export interface ExternalSwitch {
    * outcomes and its mark and company line stay.
    */
   enabled: boolean;
+  /**
+   * The assistants in a vendor's cloud that may connect by URL (agents/external/cloud/products.ts). None by default: no route of theirs
+   * exists then. Taking a product out shuts its connections out at once, unlike `enabled`: this is also how one is stopped in a hurry.
+   */
+  cloud?: readonly CloudProduct[] | undefined;
 }
-const externalSchema = z.strictObject({ enabled: z.boolean().default(false) });
+const externalSchema = z.strictObject({ enabled: z.boolean().default(false), cloud: z.array(z.enum(CLOUD_PRODUCTS)).default([]) });
 
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),

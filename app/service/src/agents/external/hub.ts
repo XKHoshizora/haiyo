@@ -13,6 +13,7 @@ import { asksOf, incomingErrands, launchBillingOf, othersErrands, type WaitingNo
 import { CHECK_FAILURES, CLOSE_REVOKED, CLOSE_TRY_LATER, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, PRODUCT_BEFORE_PRODUCTS, type Product } from "./kind.ts";
+import { expireCloud } from "./cloud/expire.ts";
 import { expireDesk } from "./desk.ts";
 import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
@@ -873,6 +874,7 @@ export class ExternalHub implements HubControl {
     const pass = (async () => {
       const ended = await sweepExternal(this.deps.db, this.deps.port, this.deps.config.external, { log: this.deps.log, cancel: this.cancel });
       await expireDesk(this.deps.db);
+      await expireCloud(this.deps.db);
       await this.offerEach();
       return ended;
     })();

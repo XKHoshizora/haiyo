@@ -60,6 +60,8 @@ const VENDORS: Readonly<Partial<Record<Product, string>>> = {
   dots: "OpenAI",
   grok: "xAI",
   muse: "Meta",
+  claude_app: "Anthropic",
+  chatgpt: "OpenAI",
 };
 
 /**
