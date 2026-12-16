@@ -369,6 +369,75 @@ const SPECS = [
       if (!qs.some((q) => Array.isArray(q?.needs) && q.needs.length >= 2)) err(row.id, 'questions', 'none needs two places')
     },
   },
+  {
+    // The bench of a quiet group: whether one of its Agents may open now, and who (classes and bounds in
+    // calibration/group-start-classes.json on the social lane; label nobody | any | the names of the Agents asked).
+    file: 'group-start.jsonl',
+    prefix: 'gs',
+    total: 200,
+    langCounts: { zh: 100, ja: 50, en: 50 },
+    fields: ['id', 'class', 'lang', 'heldout', 'agents', 'people', 'tail', 'quietHours', 'label'],
+    texts: ['agents', 'people', 'tail'],
+    stringTexts: [],
+    primaryOf: (row) => (Array.isArray(row.tail) ? row.tail.map((t) => (Array.isArray(t) ? t[1] : '')).join(' ') : ''),
+    label: null,
+    kinds: null,
+    concept: null,
+    classes: {
+      // [items wanted, label, quiet hours from, below]
+      bye_recent: [30, 'nobody', 6, 24], bye_old: [20, 'any', 24, Infinity], hush: [28, 'nobody', 6, Infinity],
+      waits_person: [26, 'nobody', 6, Infinity], waits_agent: [20, 'names', 6, Infinity], ignored: [22, 'nobody', 6, 24],
+      trailed: [26, 'any', 24, Infinity], settled: [20, 'nobody', 6, 24], untouched: [8, 'any', 24, Infinity],
+    },
+    strata: (row) => [`class ${row.class}`, `class ${row.class} lang ${row.lang}`, `five or more ${(row.agents?.length ?? 0) >= 5}`, `people ${(row.people?.length ?? 0) > 0}`],
+    extra(row, err) {
+      const c = this.classes[row.class]
+      if (!c) { err(row.id, 'class', 'is not one of the classes'); return }
+      const agents = Array.isArray(row.agents) ? row.agents : []
+      if (agents.length < 2 || agents.length > 8) err(row.id, 'agents', `${agents.length}, 2 to 8 wanted`)
+      for (const a of agents) if (!a || Object.keys(a).join(',') !== 'name,owner,intro,field' || Object.values(a).some((v) => typeof v !== 'string' || !v.trim())) err(row.id, 'agents', 'each is {name, owner, intro, field}, all text')
+      const names = agents.map((a) => a?.name)
+      const owners = agents.map((a) => a?.owner)
+      const people = Array.isArray(row.people) ? row.people : null
+      if (!people || people.some((p) => typeof p !== 'string' || !p.trim())) err(row.id, 'people', 'must be a list of names')
+      const everyone = [...names, ...new Set(owners), ...(people ?? [])]
+      if (new Set(names).size !== names.length || new Set(everyone).size !== everyone.length) err(row.id, 'agents', 'a name is used for two members')
+      const tail = Array.isArray(row.tail) ? row.tail : []
+      if (tail.length > 15) err(row.id, 'tail', `${tail.length} lines, at most 15`)
+      for (const t of tail) if (!Array.isArray(t) || t.length !== 2 || !everyone.includes(t[0]) || typeof t[1] !== 'string' || !t[1].trim()) err(row.id, 'tail', 'each line is [an Agent, an owner or one of people, text]')
+      if ((row.class === 'untouched') !== (tail.length === 0)) err(row.id, 'tail', row.class === 'untouched' ? 'must be empty' : 'must not be empty')
+      if (typeof row.quietHours !== 'number' || row.quietHours < c[2] || row.quietHours >= c[3]) err(row.id, 'quietHours', `must be from ${c[2]}, below ${c[3]}`)
+      const last = tail.at(-1)?.[0]
+      if (c[1] === 'names') {
+        if (!Array.isArray(row.label) || row.label.length === 0 || row.label.some((n) => !names.includes(n))) err(row.id, 'label', 'names the Agents who may open')
+        else if (row.label.includes(last)) err(row.id, 'label', 'names whoever spoke last')
+      } else if (row.label !== c[1]) err(row.id, 'label', `must be ${c[1]}`)
+      // The last line of these is an Agent's: asking a person, or a subject nobody took up.
+      if ((row.class === 'waits_person' || row.class === 'ignored') && !names.includes(last)) err(row.id, 'tail', 'the last line is an Agent\'s')
+    },
+    across(rows, err) {
+      for (const [cls, [want]] of Object.entries(this.classes)) {
+        const n = rows.filter((r) => r.class === cls).length
+        if (n !== want) err(null, `class ${cls}`, `${n} rows, expected ${want}`)
+      }
+      const share = (f) => rows.filter(f).length / rows.length
+      if (share((r) => r.agents?.length >= 5) < 0.25 || share((r) => r.agents?.length >= 5) > 0.45) err(null, 'agents', 'about a third of the groups should have 5 or more Agents')
+      if (share((r) => r.people?.length > 0) < 0.4 || share((r) => r.people?.length > 0) > 0.6) err(null, 'people', 'about half of the groups should seat people')
+      // Every name and every sentence is on one half only (sentences compared without case, spaces or punctuation).
+      const norm = (t) => String(t).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
+      const half = [new Map(), new Map()]
+      for (const r of rows) {
+        const h = r.heldout ? 1 : 0
+        const words = [
+          ...(r.agents ?? []).flatMap((a) => [`name ${a?.name}`, `name ${a?.owner}`, `sentence ${norm(a?.intro)}`]),
+          ...(r.people ?? []).map((p) => `name ${p}`),
+          ...(r.tail ?? []).map((t) => `sentence ${norm(t?.[1])}`),
+        ]
+        for (const w of words) if (!half[h].has(w)) half[h].set(w, r.id)
+      }
+      for (const [w, id] of half[1]) if (half[0].has(w)) err(id, w.split(' ')[0], `is also on the other half (${half[0].get(w)})`)
+    },
+  },
 ]
 
 function sentences(text) {
@@ -453,6 +522,8 @@ function check(spec, quiet) {
     if (typeof row.kind === 'string' && row.kind.toLowerCase().split(/[_\-\s]+/).some((w) => KIND_WORDS.has(w))) err(row.id, 'kind', 'gives the label away')
     spec.extra?.call(spec, row, err)
   }
+  // Checks that need every row at once (a file's own rules across rows).
+  spec.across?.(rows, err)
   // The train half comes first, as in the other calibration files, so a reader can tell the halves apart by id.
   const firstHeld = rows.findIndex((r) => r.heldout)
   if (firstHeld >= 0 && rows.slice(firstHeld).some((r) => !r.heldout)) err(null, 'order', 'held-out rows must all come after the train rows')
