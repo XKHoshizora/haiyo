@@ -308,21 +308,44 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     expect(lines).toEqual(["peer_stopped", "privacy_spent"]); // (I3 step 4: B is told the thread stopped — never A's reason)
   });
 
-  test("a short step must still leave enough for a full final page on the same model", async () => {
-    const st = await stepReady("page");
-    // Price only the output so that no change in the size of the input or the thread can move this boundary. Without
-    // tools the step needs 100 × 2 and its final page 600 × 2. We are one micro-point short, with room for two steps.
-    const c = config();
-    c.siteModels = c.siteModels.map((m) => ({ ...m, inputMicroPerToken: 0, outputMicroPerToken: 2 }));
-    c.errands = { ...c.errands, stepOutputTokens: 100, reportOutputTokens: 600 };
-    const r = rig(LIFTED, { config: c, freeDailyMicro: 1_399n, tools: false });
+  // (Owner's ruling 2026-12-12: what counts is what is spent; whatever is left admits one more, which may overshoot once. Before it a
+  // step had to fit its own worst case and a final page's beside everything else running, and an errand ended as if A had no points.)
+  test("whatever is left of A's points admits the step, whatever it may cost: the last micro-point does, and the errand goes on", async () => {
+    const st = await stepReady("lastpoint");
+    const r = rig(LIFTED, { freeDailyMicro: 1n });
+    r.gateway.reply("好的，周六见。", { usage: { inputTokens: 900, outputTokens: 20 } });
     expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls.length).toBe(0);
-    expect((await readErrand(db, st.errand.id))!.endCause).toBe("money");
-    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and code = 'points_self'", [st.errand.id])).rowCount).toBe(1);
+    expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，周六见。"]);
+    const e = (await readErrand(db, st.errand.id))!;
+    expect([e.state, e.endCause]).toEqual(["open", null]);
+    // It overshot once, the rest the site's: nothing is left now, and A's balance is as it was.
+    const { rows } = await db.query("select u.free_micro::int as free, u.balance_micro::int as balance from usage_records u where u.run_id = $1", [st.run]);
+    expect(rows).toEqual([{ free: 1, balance: 0 }]);
   });
 
-  test("I3 step 6 (§5): A's pots do not cover the step and a final page → no call; the thread stops, A is told points_self, B peer_stopped", async () => {
+  test("a step that does not fit beside what A's other calls hold waits for them — the errand goes on, nobody is told anything", async () => {
+    const st = await stepReady("waits");
+    const other = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, status, owner_id, caller_id, lane, started_at, money_rule, charge_to, hold_micro, source, model)
+         values ('draft', 'running', $1, $1, 'own', now(), 1, 'free', 900, 'site', 'fast') returning id`,
+        [st.a.id],
+      )
+    ).rows[0]!.id;
+    const r = rig(LIFTED, { freeDailyMicro: 1_000n });
+    await r.worker.runOnce();
+    expect(r.gateway.calls.length).toBe(0);
+    expect((await db.query("select status, held_back_by from agent_runs where id = $1", [st.run])).rows).toEqual([{ status: "queued", held_back_by: [other] }]);
+    expect((await readErrand(db, st.errand.id))!.state).toBe("open");
+    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and kind = 'line'", [st.errand.id])).rowCount).toBe(0);
+    // It ends: the step is made.
+    await db.query("update agent_runs set status = 'done', hold_micro = 0, finished_at = now() where id = $1", [other]);
+    r.gateway.reply("好的，周六见。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，周六见。"]);
+  });
+
+  test("I3 step 6 (§5): nothing is left of A's points → no call; the thread stops, A is told points_self, B peer_stopped", async () => {
     const st = await stepReady("nopts");
     const r = rig(LIFTED, { freeDailyMicro: 0n });
     expect(await r.worker.runOnce()).toBe(true);

@@ -224,12 +224,13 @@ it.each(["missing", "refused"])("only the second place falls away when the third
   const limit = friends.judgePerOwnerDay;
   const before = judge.calls.length;
   try {
-    // Leave three places for the keeper. The optional check gets none.
+    // Leave three places for the keeper. The question whether the line kept its promise is no friends' call and takes none of them.
     if (why === "refused") friends.judgePerOwnerDay = 6;
     judge.answer((_, questions) => why === "missing" && questions[0]!.key === "addressed_1"
       ? new Error("down") : { closing: 0, "addressed_*": 0, "adds_*": 0 });
     await answer(id, ids[0]!);
-    expect(judge.calls.length - before).toBe(why === "refused" ? 3 : 4);
+    const asked = judge.calls.slice(before).filter((c) => c.questions[0]!.key !== "unkept_b");
+    expect([asked.length, judge.calls.length - before]).toEqual([3, 4]);
     expect(await waiting(id)).toEqual([ids[2]]);
   } finally {
     friends.judgePerOwnerDay = limit;

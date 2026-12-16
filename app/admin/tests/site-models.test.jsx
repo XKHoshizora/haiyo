@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { changesOf, formValues, priceAllowed, priceOf, pricesFit, raisesPaid, replyCost } from "../src/screens/SiteModels.jsx";
+import { siteSpendLine } from "../src/kit/copy.js";
 import { ALL_PERMISSIONS, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
 import { click, renderApp, type } from "./render.jsx";
 
@@ -24,8 +25,9 @@ const stepUp = () => ({
   "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
   "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: {} } }),
 });
-function modelsServer(extra = {}, { models = [FAST, DEEP], permissions = ALL_PERMISSIONS } = {}) {
-  return fakeServer({ ...signedInRoutes(permissions), ...stepUp(), "GET /api/admin/site-models": () => ({ json: { models } }), ...extra });
+const SPENT = { today: "1.234567", days: [{ day: "2026-12-16", usd: "1.234567" }, { day: "2026-12-14", usd: "4" }], warnUsdPerDay: null };
+function modelsServer(extra = {}, { models = [FAST, DEEP], permissions = ALL_PERMISSIONS, spent = SPENT } = {}) {
+  return fakeServer({ ...signedInRoutes(permissions), ...stepUp(), "GET /api/admin/site-models": () => ({ json: { models, spent } }), ...extra });
 }
 const prove = () => {
   // (Asked only until a proof told the page the sign-in address.)
@@ -54,6 +56,18 @@ describe("站点模型: the list", () => {
     expect(cells(deep).slice(0, 5)).toEqual(["深度vendor/deep", "付费", "输入 30 点 · 输出 6 点", "下架", "后台改过名称、输入价格、上架/下架"]);
     expect(buttonsOf(deep)).toEqual(["编辑", "恢复"]);
     expect(server.to("GET", "/api/admin/site-models")).toHaveLength(1);
+  });
+
+  it("what the site spent on them: today and the last 7 days in dollars, and the amount a warning is logged at when the deployment set one", async () => {
+    expect(siteSpendLine(SPENT)).toBe("本站今天在这些模型上花了 $1.23，最近 7 天 $5.23（按下面的价格折算，1 点是 $0.001；不含联网搜索和画图）。");
+    expect(siteSpendLine({ today: "0.004", days: [{ day: "2026-12-16", usd: "0.004" }], warnUsdPerDay: null })).toContain("花了 不到 $0.01，最近 7 天 不到 $0.01");
+    expect(siteSpendLine({ today: "0", days: [], warnUsdPerDay: null })).toContain("花了 $0.00，最近 7 天 $0.00（");
+    // A figure with a count the service estimated (the vendor reported none) says so.
+    const guessed = { today: "1.234567", todayEstimated: true, days: [{ day: "2026-12-16", usd: "1.234567", estimated: true }, { day: "2026-12-14", usd: "4", estimated: false }], warnUsdPerDay: null };
+    expect(siteSpendLine(guessed)).toBe("本站今天在这些模型上花了约 $1.23，最近 7 天约 $5.23（按下面的价格折算，1 点是 $0.001；带“约”的有服务商没报用量、按字数估的调用；不含联网搜索和画图）。");
+    expect(siteSpendLine({ ...guessed, todayEstimated: false, days: [{ day: "2026-12-16", usd: "1.234567", estimated: false }, { day: "2026-12-14", usd: "4", estimated: true }] })).toContain("花了 $1.23，最近 7 天约 $5.23（");
+    renderApp(modelsServer({}, { spent: { ...SPENT, warnUsdPerDay: 20 } }), "/site-models");
+    expect(await screen.findByText(/花了 \$1\.23，.*一天花到 \$20 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。/)).toBeTruthy();
   });
 
   it("at a phone's width: each model a card — its lines, then 编辑 (and 恢复 where the back office changed it) at the bottom — and 编辑 opens its dialog", async () => {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import { inSearchBudget } from "../../messages/search.ts";
+import { siteModelSpend } from "../../metering/site-spend.ts";
 import { PUSH_SLOT } from "../../push/credential.ts";
 import type { PushEnv } from "../../push/devices.ts";
 import { positiveIntString } from "../../schemas.ts";
@@ -219,7 +220,9 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
   // the values in effect (name, 免费/付费, the two prices in micro-points per token = points per million tokens, 上架/下架), the
   // deployment's own, and the back office's entry for it (null: none; what a change sends back as `expected`). Never a route (address,
   // upstream name, key). `site.models` (the owner's); the stored entries are read first and the app's list rebuilt from them, so the page
-  // shows what is committed now; no audit row (settings, nothing of a person).
+  // shows what is committed now; no audit row (settings, nothing of a person). With them, what the site spent on these models a day
+  // (metering/site-spend.ts), in US dollars: today and the 6 site days before it that spent anything, newest first, each saying whether
+  // it holds an estimate (a call whose usage its upstream did not report); and the day's amount operators are warned at.
   const fieldsView = z.object({
     label: z.string(),
     tier: z.enum(["free", "paid"]),
@@ -245,6 +248,12 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
                 hold: z.object({ inputTokens: z.number().int(), outputTokens: z.number().int(), calls: z.number().int() }),
               }),
             ),
+            spent: z.object({
+              today: z.string(),
+              todayEstimated: z.boolean(),
+              days: z.array(z.object({ day: z.string(), usd: z.string(), estimated: z.boolean() })),
+              warnUsdPerDay: z.number().nullable(),
+            }),
           }),
         },
       },
@@ -252,6 +261,10 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     async (req, reply) => {
       const s = await allowed(req, "site.models");
       const overrides = await withSlot(slots, s.operatorId, () => publishSiteModels(db, config, app.log));
+      const now = new Date();
+      // (Micro-dollars are written as micro-points are: exact, at most six decimals.)
+      const days = (await read(s, (t) => siteModelSpend(t, config, now, 7))).map((d) => ({ day: d.day, usd: formatPoints(d.microUsd), estimated: d.estimated }));
+      const today = days.find((d) => d.day === siteDay(now, config.siteTimezone));
       void reply.header("cache-control", "no-store");
       const deployed = deployedOf(config.siteModels);
       return {
@@ -262,6 +275,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
           entry: entryOf(overrides, m.id),
           hold: holdShapeOf(deployed[i]!),
         })),
+        spent: { today: today?.usd ?? "0", todayEstimated: today?.estimated ?? false, days, warnUsdPerDay: config.siteModelsWarnUsdPerDay },
       };
     },
   );

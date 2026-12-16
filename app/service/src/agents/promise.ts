@@ -1,5 +1,7 @@
+import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
-import { askFriendJudge, reserveOptional, type FriendJudgeDeps } from "./friends/judge.ts";
+import { askFriendJudge, type FriendJudgeDeps } from "./friends/judge.ts";
+import { releaseJudgement, reserveOptional } from "../judge/day.ts";
 
 /**
  * The question measured on the three languages (docs/design/2026-12-15-said-it-would.md, unkept_b).
@@ -34,13 +36,12 @@ const unkept = {
 } as const;
 
 /**
- * Like a reply's guard, count the question on the speaker's owner and the site before sending it.
- * A refused count or a stop while waiting for the day lock leaves the judge alone. Once asked, even a
+ * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
+ * waiting for the day's row leaves the judge alone; a stop after the unit was taken, before asking, gives it back. Once asked, even a
  * failed call costs that unit. This check can only give the Agent another turn: no answer can veto a post.
  */
 export async function unkeptPromise(
   deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands"> },
-  ownerId: string,
   state: Parameters<typeof stateOf>[0],
   stop: AbortSignal,
   stopped: () => boolean,
@@ -48,8 +49,11 @@ export async function unkeptPromise(
 ): Promise<boolean> {
   const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
   if (mode === "off" || at === null || stop.aborted || stopped()) return false;
-  if (await reserveOptional(deps, ownerId, stop)) return false;
-  if (stop.aborted || stopped()) return false;
+  if (await reserveOptional(deps, stop)) return false;
+  if (stop.aborted || stopped()) {
+    await releaseJudgement(deps.db, siteDay(new Date(), deps.config.siteTimezone), "optional").catch(() => {});
+    return false;
+  }
   asked();
   const answer = (await askFriendJudge(deps, stateOf(state), [unkept], stop))?.get(unkept.key);
   return !stop.aborted && !stopped() && mode === "on" && answer?.type === "noul" && answer.p >= at;

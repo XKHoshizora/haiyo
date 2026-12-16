@@ -5,6 +5,7 @@ import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
 import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
+import { countedJudge } from "../../judge/day.ts";
 import type { ToolCall, ToolSpec } from "../../models/gateway.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
@@ -109,7 +110,7 @@ export interface ToolDeps {
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
   /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
-  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone">;
+  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -255,7 +256,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case SEND_FILE:
       return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input as { name?: unknown; content?: unknown }, signal);
     case GENERATE_IMAGE:
-      return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: deps.judge }, scope, input as { prompt?: unknown; images?: unknown }, signal);
+      return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: countedJudge(deps, deps.judge) }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
