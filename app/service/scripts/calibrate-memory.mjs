@@ -17,7 +17,7 @@
 //                                                 [--file <path>]: another set in the same format; memory-merge-heldout.jsonl is the held-out set (written after the question was chosen)
 //   modes through a chat model (MEMORY_CHAT_URL, MEMORY_CHAT_KEY, MEMORY_CHAT_MODEL; POST <url>/chat/completions):
 //     review         memory-review.jsonl         the review call over an owner's own conversation (review.ts)  [--mixed-notes] [--today YYYY-MM-DD] [--language <code>]
-//                                                 [--no-manners]: as with MEMORY.learn.manner "off", without the question about how the owner likes to be spoken to (the default asks it, as production does): run both, the second must not lose a window the first kept
+//                                                 [--manners]: as with MEMORY.learn.manner "observe" or "on", with the question about how the owner likes to be spoken to (the default leaves it out, as production does while it is "off"): run both, the second must not lose a window the first kept
 //     rooms          (built in)                  a notes room filled to its limit in weight, per language, in the reply prompt (prompt.ts notesPassage), one note first / middle / last, with the provider's real prompt tokens next to its weight (does 1 weight = 1 token hold?); and the dream call over it  [--repeat <n>] [--no-dream] [--language <code>]
 //   offline only (--check):
 //     gate           memory-gate.jsonl and memory-gate-heldout.jsonl    a candidate and the labels of the window it came from
@@ -424,7 +424,7 @@ SN(F.review, 'review user line', 'return id === undefined ? { who, text } : { wh
 SN(F.review, 'review user manner', 'if (!group && memory.learn.manner !== "off") {')
 SN(F.review, 'review user manner ids', 'if (m.who === "agent") reply = m.text;\n      else if (reply !== null) {\n        const id = `o${manners.lines.size + 1}`;')
 SN(F.review, 'review user manners', '...(manner ? { manners: [...manners.refs].map(([ref, { direction, text }]) => ({ ref, direction, text })) } : {}),')
-SN(F.config, 'learn.manner default', 'manner: z.enum(["off", "observe", "on"]).default("observe"),')
+SN(F.config, 'learn.manner default', 'manner: z.enum(["off", "observe", "on"]).default("off"),')
 SN(F.review, 'review user used', 'const used = !group && memory.learn.used !== "off" && notes.some((n) => n.fresh) && [...shownLines, ...after].some((m) => m.who === "agent");')
 SN(F.review, 'review user after', '...(used ? { after: after.map(({ text, seq }) => ({ id: idOf(seq), text })) } : {}),')
 SN(F.review, 'review user notes shape', 'notes: notes.map(({ ref, room, text, fresh }) => (used && fresh ? { ref, room, text, new: true } : { ref, room, text })),')
@@ -843,7 +843,7 @@ function fillerNotes(lang, rng, n, avoid = []) {
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null, manners: true }
+  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null, manners: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -860,7 +860,7 @@ function parseArgs(argv) {
     else if (a === '--check') o.check = true
     else if (a === '--compare') o.compare = true
     else if (a === '--mixed-notes') o.mixed = true
-    else if (a === '--no-manners') o.manners = false
+    else if (a === '--manners') o.manners = true
     else if (a === '--pad') o.pad = Math.max(0, Number.parseInt(next(), 10) || 0)
     else if (a === '--repeat') o.repeat = Math.max(1, Number.parseInt(next(), 10) || 3)
     else if (a === '--no-dream') o.dream = false
@@ -2231,7 +2231,7 @@ function reviewReport(results, model, args) {
     for (const [k, v] of [...groupBy(ok, (r) => `${r.lang} / ${r.cat}`)].sort()) out(`  ${pad(k, 28)} ${v.filter((r) => r.pass).length} / ${v.length}`)
     out(`  ${pad('合计', 28)} ${ok.filter((r) => r.pass).length} / ${ok.length}    答案不是 JSON 对象的：${ok.filter((r) => !r.parseable).length}`)
     const named = ok.filter((r) => r.manners.length > 0)
-    out(args.manners ? `  指出“主人嫌助手的说法”（manner，不算笔记操作，另计）的样本：${named.length}${named.map((r) => `\n    ${r.id}：${JSON.stringify(r.manners)}`).join('')}` : '  （--no-manners：没有问主人嫌不嫌助手的说法）')
+    out(args.manners ? `  指出“主人嫌助手的说法”（manner，不算笔记操作，另计）的样本：${named.length}${named.map((r) => `\n    ${r.id}：${JSON.stringify(r.manners)}`).join('')}` : '  （没有 --manners：没有问主人嫌不嫌助手的说法，和 MEMORY.learn.manner "off" 时一样）')
     out()
     out('二、没通过的样本和它们返回的操作（样本是编出来的，这里可以打印笔记原文）')
     const bad = ok.filter((r) => !r.pass)

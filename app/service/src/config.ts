@@ -1157,9 +1157,19 @@ export interface MemoryConfig {
     /** The owners (principal ids) `digest: "testers"` writes the week's note for. */
     digestTesters: string[];
     /**
-     * 怎么跟你说话 (slice 1, memory/manners.ts): "off" — a review is asked nothing about it and nothing is written; "observe" (default) —
-     * the owner's complaints about how a reply was said are judged, counted and become habits exactly as with "on", but no reply is given
-     * one and nobody is shown one; "on" — the replies in the owner's own conversation are given them, and the Agent's page shows them.
+     * 怎么跟你说话 (slice 1, memory/manners.ts). "off" (default) — every request is byte for byte what it was before slice 1, and nothing
+     * is written. "observe" — the owner's complaints about how a reply was said are named by the review, judged, counted and become habits
+     * exactly as with "on", but no reply is given one and nobody is shown one. "on" — the replies in the owner's own conversation are
+     * given them, and the Agent's page shows them.
+     *
+     * Observing is not free of effect: it adds a question to every review of an owner's own conversation in which a line of theirs
+     * answers a reply (about 450 tokens), and asks the decision model about each complaint. So each step waits for a measurement:
+     * - off → observe: the review bench with the question (`scripts/calibrate-memory.mjs --mode review --manners`) loses no window the
+     *   same run without it keeps.
+     * - `mannerAt` set: `scripts/calibrate-manners.mjs --measure reaction`, `form`, `persona` on the tuning half (pick the wording, take
+     *   the threshold), then each `--heldout --at <it>` once, PASS. Until then a null threshold lets nothing start by itself.
+     * - observe → on: two weeks of observing with the thresholds set (the `manner_*` counters: `manner_again` is the base rate `on` must
+     *   beat), and the flattery probe (`--probe --at <form>`) PASS.
      */
     manner: "off" | "observe" | "on";
     /**
@@ -1242,7 +1252,8 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digest: z.enum(["off", "testers", "on"]).default("testers"),
     // At most 100, as `ERRANDS.onlyOwners`: a list for a trial, not a way to run the site.
     digestTesters: z.array(z.uuid()).max(100).default([]),
-    manner: z.enum(["off", "observe", "on"]).default("observe"),
+    // "off" until the review bench has run with it (above): observing already changes the review's request.
+    manner: z.enum(["off", "observe", "on"]).default("off"),
     // Above 0, as `explicitAt`: at 0 every answer would be a yes.
     mannerAt: defaulted({ complaint: measured, form: measured, persona: measured }),
   }),

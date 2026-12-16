@@ -23,7 +23,6 @@ const learn = () => app.deps.config.memory.learn;
 let first = 0;
 beforeEach(async () => {
   learn().used = "observe"; // the default is "off" until the review bench has run (review B1, 2026-12-09)
-  learn().manner = "off"; // its own question gives the owner's lines ids (tests/memory-manners.test.ts): here the request is `used`'s alone
   clock.reset();
   first = gateway.calls.length;
   judge.calls.splice(0);

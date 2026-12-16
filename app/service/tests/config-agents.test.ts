@@ -698,7 +698,7 @@ describe("the memory configuration", () => {
     summaryMaxWeight: 1000,
     summaryMinIntervalMs: 600_000,
     summaryMinFoldWeight: 500,
-    learn: { used: "off", freshDays: 14, digest: "testers", digestTesters: [], manner: "observe", mannerAt: { complaint: null, form: null, persona: null } },
+    learn: { used: "off", freshDays: 14, digest: "testers", digestTesters: [], manner: "off", mannerAt: { complaint: null, form: null, persona: null } },
   };
 
   test("unset or empty: every default", () => {

@@ -372,7 +372,7 @@ describe("what the owner sees", () => {
     expect((await manners(w)).map((m) => [m.text, m.active])).toEqual([["讲细一点", true]]);
   });
 
-  it("observe (the default): all of it is learned and counted, no reply is given any of it and no page says it exists; off: the review is asked nothing", async () => {
+  it("observe: all of it is learned and counted, no reply is given any of it and no page says it exists; off (the default): nobody is asked anything and nothing is written", async () => {
     learn().manner = "observe";
     const w = await short("mn_observe");
     expect((await stats()).manner_learned).toBe(1);
@@ -380,12 +380,17 @@ describe("what the owner sees", () => {
     expect(Object.keys((await page(w)).json)).toEqual(["items", "week", "keepDays"]);
     await review(ops());
     learn().manner = "off";
-    await exchange(w, "好长");
+    judge.calls.splice(0);
+    await db.query("delete from memory_stats");
+    // (One in force all the same: "off" gives it to no reply either.)
+    expect(await exchange(w, "好长")).not.toContain("how_to_speak");
     const sent = await review(ops(complaint("o1", "shorter", "短一点")));
     expect(sent.system).not.toContain("manner");
     expect(Object.keys(sent.user)).toEqual(["conversation", "notes", "room_left"]);
     expect(JSON.stringify(sent.user)).not.toContain('"id"');
+    expect(judge.calls.some((c) => c.questions.some((q) => q.key === "manner"))).toBe(false);
     expect((await manners(w)).map((m) => m.lines)).toEqual([2]);
+    expect(await stats()).toEqual({});
   });
 
   it("memory off: what was only noticed is gone, what is in force stays unused, and the page is empty; on again, it is used again", async () => {
