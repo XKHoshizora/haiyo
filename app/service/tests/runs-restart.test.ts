@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ERASURE_LIST_KEY } from "../src/accounts/erase.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { isRunEnd } from "../src/agents/runtime/port.ts";
 import { lockAgent } from "../src/agents/store.ts";
@@ -315,7 +316,9 @@ describe("the service starting to close while a reply waits for its admission", 
     let reached!: () => void;
     const reading = new Promise<void>((resolve) => (reached = resolve));
     const gate = new Promise<void>((resolve) => (open = resolve));
-    store.probe.beforeGet = async () => {
+    store.probe.beforeGet = async (key) => {
+      // Every start reads the erasure list from the store before it serves (app.ts, its first onReady): only the attachment waits.
+      if (key === ERASURE_LIST_KEY) return;
       reached();
       await gate;
     };
@@ -440,7 +443,9 @@ describe("a run another instance ended while this one was still starting it", ()
     let reached!: () => void;
     const reading = new Promise<void>((resolve) => (reached = resolve));
     const gate = new Promise<void>((resolve) => (open = resolve));
-    store.probe.beforeGet = async () => {
+    store.probe.beforeGet = async (key) => {
+      // Every start reads the erasure list from the store before it serves (app.ts, its first onReady): only the attachment waits.
+      if (key === ERASURE_LIST_KEY) return;
       reached();
       await gate;
     };
@@ -599,7 +604,9 @@ describe("the service stopping while a reply reads its attachments", () => {
     // A store whose reads never come (the service closes before they would).
     const hanging: BlobStore = {
       ...store.blobs,
-      get: () => {
+      get: (key, range) => {
+        // Every start reads the erasure list from the store before it serves (app.ts, its first onReady): only the attachment hangs.
+        if (key === ERASURE_LIST_KEY) return store.blobs.get(key, range);
         reached();
         return new Promise(() => {});
       },
