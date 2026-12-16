@@ -89,7 +89,7 @@ export async function writeDocx(doc: Doc, pictures: readonly Picture[]): Promise
         return;
       case "list": {
         const instance = ++lists;
-        for (const item of b.items) children.push(new Paragraph({ numbering: { reference: b.ordered ? "numbers" : "bullets", level: 0, instance }, children: runsOf(item) }));
+        for (const item of b.items) children.push(new Paragraph({ numbering: { reference: b.ordered ? `numbers-${b.start}` : "bullets", level: 0, instance }, children: runsOf(item) }));
         return;
       }
       case "table": {
@@ -130,7 +130,7 @@ export async function writeDocx(doc: Doc, pictures: readonly Picture[]): Promise
     numbering: {
       config: [
         { reference: "bullets", levels: [{ level: 0, format: LevelFormat.BULLET, text: "•", alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 420, hanging: 260 } } } }] },
-        { reference: "numbers", levels: [{ level: 0, format: LevelFormat.DECIMAL, text: "%1.", alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 420, hanging: 300 } } } }] },
+        ...[...new Set(doc.blocks.flatMap((b) => (b.k === "list" && b.ordered ? [b.start] : [])))].map((start) => ({ reference: `numbers-${start}`, levels: [{ level: 0, start, format: LevelFormat.DECIMAL, text: "%1.", alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 420, hanging: 300 } } } }] })),
       ],
     },
     sections: [{ children }],

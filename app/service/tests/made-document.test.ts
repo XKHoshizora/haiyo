@@ -70,6 +70,14 @@ const REPORT = [
 ].join("\n");
 
 describe("the Markdown we read, and nothing more", () => {
+  it("a numbered list goes on counting across blank lines and paragraphs; one that starts at 1 again is a new list (seen live 2026-12-16: 1. 1. 1.)", () => {
+    const lists = (md: string) => parseMarkdown(md).flatMap((b) => (b.k === "list" ? [[b.start, b.items.length]] : []));
+    expect(lists("1. 甲\n\n2. 乙\n\n3. 丙")).toEqual([[1, 3]]);
+    expect(lists("1. 甲\n\n说明一下\n\n2. 乙")).toEqual([[1, 1], [2, 1]]);
+    expect(lists("1. 甲\n2. 乙\n\n1. 丙")).toEqual([[1, 2], [1, 1]]);
+    expect(lists("- 甲\n\n- 乙")).toEqual([[1, 2]]);
+  });
+
   it("headings, paragraphs with their line breaks, lists one level deep, a pipe table, a picture on its own line; anything else as written", () => {
     const blocks = parseMarkdown(REPORT);
     expect(blocks.map((b) => b.k)).toEqual(["heading", "paragraph", "heading", "list", "list", "table", "paragraph", "paragraph", "picture", "paragraph"]);
@@ -77,7 +85,7 @@ describe("the Markdown we read, and nothing more", () => {
       k: "paragraph",
       runs: [{ text: "2026年12月の" }, { text: "大阪出張", bold: true }, { text: "の報告です。詳細は " }, { text: "社内サイト", link: "https://example.com/r" }, { text: " を参照。\n二行目はそのまま改行。" }],
     });
-    expect(blocks[3]).toEqual({ k: "list", ordered: false, items: [[{ text: "12月1日：移動、" }, { text: "打合せ", italic: true }], [{ text: "字下げした項目も同じリスト" }]] });
+    expect(blocks[3]).toEqual({ k: "list", ordered: false, start: 1, items: [[{ text: "12月1日：移動、" }, { text: "打合せ", italic: true }], [{ text: "字下げした項目も同じリスト" }]] });
     expect(blocks[5]).toMatchObject({ k: "table", header: [[{ text: "項目" }], [{ text: "金額（円）" }]], rows: [[[{ text: "交通費" }], [{ text: "14,720" }]], [[{ text: "宿泊費 | 朝食付き" }], [{ text: "9,800" }]]] });
     expect(blocks[6]).toEqual({ k: "paragraph", runs: [{ text: "#### 四つ目の見出しは書いたまま\n引用は言葉だけ" }] });
     expect(blocks[7]).toEqual({ k: "paragraph", runs: [{ text: "=1+1 はコードの行" }] });
