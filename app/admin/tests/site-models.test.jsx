@@ -62,6 +62,10 @@ describe("站点模型: the list", () => {
     expect(siteSpendLine(SPENT)).toBe("本站今天在这些模型上花了 $1.23，最近 7 天 $5.23（按下面的价格折算，1 点是 $0.001；不含联网搜索和画图）。");
     expect(siteSpendLine({ today: "0.004", days: [{ day: "2026-12-16", usd: "0.004" }], warnUsdPerDay: null })).toContain("花了 不到 $0.01，最近 7 天 不到 $0.01");
     expect(siteSpendLine({ today: "0", days: [], warnUsdPerDay: null })).toContain("花了 $0.00，最近 7 天 $0.00（");
+    // A figure with a count the service estimated (the vendor reported none) says so.
+    const guessed = { today: "1.234567", todayEstimated: true, days: [{ day: "2026-12-16", usd: "1.234567", estimated: true }, { day: "2026-12-14", usd: "4", estimated: false }], warnUsdPerDay: null };
+    expect(siteSpendLine(guessed)).toBe("本站今天在这些模型上花了约 $1.23，最近 7 天约 $5.23（按下面的价格折算，1 点是 $0.001；带“约”的有服务商没报用量、按字数估的调用；不含联网搜索和画图）。");
+    expect(siteSpendLine({ ...guessed, todayEstimated: false, days: [{ day: "2026-12-16", usd: "1.234567", estimated: false }, { day: "2026-12-14", usd: "4", estimated: true }] })).toContain("花了 $1.23，最近 7 天约 $5.23（");
     renderApp(modelsServer({}, { spent: { ...SPENT, warnUsdPerDay: 20 } }), "/site-models");
     expect(await screen.findByText(/花了 \$1\.23，.*一天花到 \$20 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。/)).toBeTruthy();
   });

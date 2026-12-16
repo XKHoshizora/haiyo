@@ -431,7 +431,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}], spent: {today, days: [{day, usd}], warnUsdPerDay}}`; never a route |
+| `GET /api/admin/site-models` | `site.models`: one row per deployment model (站点模型, below) → `{models: [{id, label, tier, inputMicroPerToken, outputMicroPerToken, shelf, deployed, entry}], spent: {today, todayEstimated, days: [{day, usd, estimated}], warnUsdPerDay}}`; never a route |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -669,7 +669,8 @@ an Agent already on it — its model sent back unchanged — and everything that
 - `GET /api/admin/site-models` (`site.models`): one row per deployment model, in its order — `id`, the values in effect, the
   deployment's own (`deployed`) and the entry (`entry`, null when none). Never a route. The stored entries are read first and
   the running list rebuilt from them. With them `spent` (What the site spends on its models, Metering): `today` and, newest first,
-  each of the last 7 site days that spent anything, in US dollars as decimal strings; `warnUsdPerDay`, the deployment's
+  each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
+  for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the deployment's
   `SITE_MODELS_WARN_USD_PER_DAY` (null: none).
 - `siteModel.set` `{id, expected, fields}` and `siteModel.clear` `{id, expected}` (`site.models`, `money`: a proof for exactly
   it): `expected` is the model's entry as the page opened it (null: none) — another one committed since refuses 409
@@ -1420,7 +1421,8 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
   may run at once (2) already did (Whispers, `found_elsewhere`): how often an owner gets no whisper for that reason alone
   (nothing of what was asked is logged).
 - `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: what the site spent on its models
-  has reached that share of `SITE_MODELS_WARN_USD_PER_DAY` (Metering, What the site spends on its models). Nobody is refused.
+  has reached that share of `SITE_MODELS_WARN_USD_PER_DAY` (Metering, What the site spends on its models); with `"passed": [80, 100]`
+  when it passed both since it was last read (one line). Nobody is refused.
 - The web search's (Agents and runs, Web search; Metering, A web search's price), only while the site offers it, never
   with a query, an address or a result: `{ "metric": "web_search", "engine", "status", "ms", "results" }` once for each
   engine call; `{ "metric": "web_engine_refused", "engine", "http" }` once for each call the engine refused for the site's
@@ -8805,11 +8807,14 @@ is settled exactly as before.
 **What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`). A day's free allowances, the memory
 allowances and what is forgiven are the site's money, and their sum grows with the number of accounts. `siteModelSpend` sums what was
 really spent: each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
-true cost (`cost_micro` less their searches' `web_micro`), whoever paid, at one point to $0.001 of the upstream's list price. Nothing of it is
-an estimate: a call under way is counted once it has settled. Searches, pictures and the judgement model are not in it (each has its own
+true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a call that failed with nothing written (settled at 0,
+paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
+price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
+A day holding a call whose usage its upstream did not report (the record's `estimated`: the service counted characters) is an estimate
+and says so (`estimated`; 站点模型 writes 约). Searches, pictures and the judgement model are not in it (each has its own
 figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 站点模型 (`spent`), and
 with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
-"usdPerDay" }` (WARN), each once a site day (and again after a restart), read once a minute with the stale-run sweep — one indexed read of
+"usdPerDay" }` (WARN), each once a site day (and again after a restart; both passed between two reads: one line, `"passed": [80, 100]`), read once a minute with the stale-run sweep — one indexed read of
 the day's records, none without the number. It is no fuse: nobody is ever refused because of it, since that would stop people who still
 have some of their own free amount (the product owner, 2026-12-16).
 
