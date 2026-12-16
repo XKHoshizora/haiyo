@@ -436,7 +436,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/usage/runs` | `people.read` — the same days' settled site and provider replies, newest first (`before`, `limit` as for the ledger) → `{rows: [{id, at}], next}`, the run id and settlement time |
-| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 9 adds `cache_read_tokens` and `cache_write_tokens`, the input its rounds read from a prompt cache and wrote to one as the vendor reported it (null: not reported), with `REPLY.promptCache` off too. Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
+| `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 9, written only while `REPLY.promptCache` is on (off: version 8, as before), adds `cache_read_tokens` and `cache_write_tokens`, the input its rounds read from a prompt cache and wrote to one as the vendor reported it (null: not reported). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
 | `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
@@ -4021,10 +4021,17 @@ to: the call says where its lasting part ends (`ModelCall.cachePrefix`), the sys
 `cache_control: {type: "ephemeral"}` (the tools, which Anthropic puts before it, are in that part), and the last turn of the finished
 history carries a second one. The newest question, this answer's own rounds and a draft that was never posted are never in it, nor is
 any turn of a room: its labels carry a fresh mark each time.
-A hint never costs a reply. A hinted request that reached the upstream and failed before anything came back is asked once more
-without hints, the same in everything else, whatever the status, but for 429, 503 and 529 (a busy upstream). Only the plain request
-says anything about the model, its tools, a field or the length of the input. When it is answered, that address, interface and model
-go without hints for 6 hours. Once a hinted request was answered, a later failure is not asked again so, unless it names the hint.
+A hint never costs a reply, and never a request more than the upstream gets today when it fails. A hinted request that reached the
+upstream and failed before the vendor began (Anthropic's `message_start`, or any of the answer) is asked once more without hints, the
+same in everything else, in two cases. A refusal (4xx) whose words speak of caching (`cache_control`, prompt caching, caching; never the
+HTTP header `Cache-Control`), or such words in any status from a route that never answered a hinted request, are the hints' refusal:
+that address, interface and model go without hints for 6 hours at once, and the model is never taken for refused by it. A refusal in
+words of its own (4xx, but 401, 403, 408 and 429) from a route that never answered a hinted request may be about the second system
+block: they go off only if the plain request is answered. Nothing else is asked again: a busy or slow upstream (408, 429, 503, 529), a
+5xx in words of its own (the service tries a reply again by itself after one, and each of those tries stays one request), and any
+failure on a route that has answered a hinted request, where the hints stay on. Only the plain request says anything about the model,
+its tools, a field or the length of the input. Once the vendor began nothing is asked again, and with the switch on the failure carries
+the usage the vendor reported in `message_start` (its input, read and written included), which the reply is charged.
 Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
 
 What follows for a person choosing a model and a level:
