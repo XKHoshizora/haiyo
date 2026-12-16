@@ -724,10 +724,8 @@ async function answeringOf(q: Queryable, errandId: string, ownConversationId: st
   const answers = (await readRecord(q, row.rows[0].id))?.answers;
   if (typeof answers !== "string") return null;
   const { rows } = await q.query<{ text: string | null }>(
-    // (Read as the instruction is, `saidOutward`: the opening talks to someone else.)
-    `select ${saidOutward("e", "m.body ->> 'text'")} as text from messages m join errands e on e.id = $3
-      where m.id = $1 and m.conversation_id = $2 and (m.body -> 'report') = 'true'::jsonb`,
-    [answers, ownConversationId, errandId],
+    "select body ->> 'text' as text from messages where id = $1 and conversation_id = $2 and (body -> 'report') = 'true'::jsonb",
+    [answers, ownConversationId],
   );
   const text = rows[0]?.text?.trim() ?? "";
   return text === "" ? null : text;

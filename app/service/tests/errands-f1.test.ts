@@ -174,19 +174,6 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(input.disclosed.names).toMatchObject({ y: "小记", b: aName });
   });
 
-  test("the report the new errand answers is read with B's 备注名 as real names, as its instruction is", async () => {
-    const s = await thread("done");
-    await yReachesX();
-    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '哲哥')", [b.id, a.id]);
-    const real = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [a.id])).rows[0]!.n;
-    await report(s.errand.id, "target", "哲哥托小记来说：让你明天过去一趟");
-    expect((await turn(b, y, "收到，告诉对方，我明天中午吃完饭就去")).got).toEqual({ state: "started" });
-    const made = (await errandsOf(y.id)).rows[0]!;
-    const input = await loadOpening(db, { errandId: made.id, revision: 0, attempt: 1, ownConversationId: y.own, ownerId: b.id, agentId: y.id, maxWeight: 4000 });
-    expect(input.answering).toContain(`${real}托小记来说`);
-    expect(input.answering).not.toContain("哲哥");
-  });
-
   test("the opening's request (the real port): the report as `answering`, the recipient's owner named as its owner", async () => {
     const s = await thread("done");
     await yReachesX();

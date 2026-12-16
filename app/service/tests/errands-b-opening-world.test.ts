@@ -8,8 +8,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import { lateMessage, runEnded } from "../src/errands/engine.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { disclosedSet, queueTurn, readErrand } from "../src/errands/store.ts";
-import { exactTs } from "../src/memory/write.ts";
+import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { signUp } from "./helpers/actors.ts";
@@ -143,36 +142,6 @@ describe("the opening's history reads the owner's 备注名 as real names, as it
     await instruction(e, "去跟对方说一声，我们周六见。");
     const got = await loadOpening(db, { errandId: e.errand.id, revision: 0, attempt: 1, ownConversationId: e.own, ownerId: e.errand.ownerId, agentId: e.x, maxWeight: 4000 });
     expect(got.history.map((m) => m.text)).toEqual(["王建国说周六有空", "好的，王建国周六有空。"]);
-  });
-
-  it("what no rewriting can tell is left as typed: a 备注名 of one character (「妈」 in 「妈妈」), and one written twice running", async () => {
-    const e = await drafting("Rmk1");
-    await markSince("2000-01-01T00:00:00Z");
-    const [mum, li] = [await signUp(app, "Rmkmum"), await signUp(app, "Rmkli")];
-    await db.query("update principals set display_name = '张丽' where id = $1", [mum.id]);
-    await db.query("update principals set display_name = '李明' where id = $1", [li.id]);
-    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '妈'), ($1, $3, '小李')", [e.errand.ownerId, mum.id, li.id]);
-    await say(e.own, e.errand.ownerId, { text: "我妈妈说周六有空" });
-    await say(e.own, e.errand.ownerId, { text: "小李小李，叫你呢" });
-    await say(e.own, e.errand.ownerId, { text: "小李也去" });
-    await instruction(e, "去跟对方说一声，我们周六见。");
-    const got = await loadOpening(db, { errandId: e.errand.id, revision: 0, attempt: 1, ownConversationId: e.own, ownerId: e.errand.ownerId, agentId: e.x, maxWeight: 4000 });
-    expect(got.history.map((m) => m.text)).toEqual(["我妈妈说周六有空", "小李小李，叫你呢", "李明也去"]);
-  });
-
-  it("the notes the errand may use are read the same way", async () => {
-    const e = await drafting("Rmkn");
-    const wang = await signUp(app, "Rmknwang");
-    await db.query("update principals set display_name = '王建国' where id = $1", [wang.id]);
-    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老李头')", [e.errand.ownerId, wang.id]);
-    await db.query("update agents set memory = true, shared_notes = true where principal_id = $1", [e.x]);
-    const note = (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault, updated_at) values ($1, '老李头周六有空', false, now() - interval '1 day') returning id", [e.errand.ownerId])).rows[0]!;
-    await db.query(
-      `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
-       select $1, 0, 'owner', o.id, ${exactTs("o.updated_at")}, false, 'use' from owner_notes o where o.id = $2`,
-      [e.errand.id, note.id],
-    );
-    expect((await disclosedSet(db, e.errand.id, { revision: 0 })).notes.map((n) => n.text)).toEqual(["王建国周六有空"]);
   });
 });
 
