@@ -21,16 +21,14 @@ const timer = (over = {}) => ({
   agentId: AG1,
   conversationId: A1,
   where: { own: true, title: null },
-  words: "每周一 8:00",
-  repeat: "weekly",
-  time: "08:00",
-  date: null,
+  rule: { repeat: "weekly", weekdays: [1], time: "08:00" },
   what: "这周的天气",
   state: "on",
   why: null,
   next: "2026-12-21T00:00:00.000Z",
   last: null,
   missed: null,
+  outcome: null,
   mine: true,
   ...over,
 });
@@ -50,7 +48,7 @@ async function openChat({ timers = [timer()], api = {} } = {}) {
     getAgentTimers: vi.fn(async () => ({ timers: typeof timers === "function" ? timers() : timers })),
     stopTimer: vi.fn(async () => timer({ state: "stopped", why: "owner", next: null })),
     resumeTimer: vi.fn(async () => timer()),
-    changeTimer: vi.fn(async (_id, body) => timer({ words: `每周一 ${body.time.replace(/^0/, "")}`, time: body.time })),
+    changeTimer: vi.fn(async (_id, body) => timer({ rule: { repeat: "weekly", weekdays: [1], time: body.time } })),
     ...api,
   };
   const app = await openApp({
@@ -130,9 +128,26 @@ describe("the line under an answer", () => {
   });
 });
 
+describe("when the room's members change", () => {
+  it("(an Agent taken out ends its timers there) the lines read them again", async () => {
+    let now = [timer()];
+    const { routes, transport } = await openChat({ timers: () => now });
+    now = [timer({ state: "stopped", why: "left", next: null })];
+    await push(transport, { type: "conversation", id: A1 });
+    await flush();
+    expect(routes.getConversationTimers).toHaveBeenCalledTimes(2);
+    expect(lineIn(3)).toBeNull();
+  });
+});
+
 describe("the Agent's page", () => {
   it("到点做的事 lists what is set: where, the next time, why the last one did not run, and what ended", async () => {
-    const list = [timer({ missed: "points" }), timer({ id: "00000000-0000-4000-8000-0000000000d2", where: { own: false, title: "打卡群" }, words: "每天 21:00", what: "提醒大家打卡", state: "stopped", why: "member", next: null })];
+    const list = [
+      timer({ missed: "points" }),
+      timer({ id: "00000000-0000-4000-8000-0000000000d2", where: { own: false, title: "打卡群" }, rule: { repeat: "daily", time: "21:00" }, what: "提醒大家打卡", state: "stopped", why: "member", next: null }),
+      timer({ id: "00000000-0000-4000-8000-0000000000d3", rule: { repeat: "once", time: "15:00", date: "2026-12-17" }, what: "给妈妈打电话", state: "done", next: null, missed: "paused" }),
+      timer({ id: "00000000-0000-4000-8000-0000000000d4", rule: { repeat: "once", time: "09:00", date: "2026-12-18" }, what: "交房租", state: "done", next: null, outcome: "posted" }),
+    ];
     const { routes } = await openChat({ timers: list });
     await click(screen.getByRole("button", { name: /^Agent/ }));
     await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
@@ -141,9 +156,14 @@ describe("the Agent's page", () => {
     const rows = inMain().getAllByRole("listitem");
     expect(rows[0].textContent).toContain("每周一 8:00 · 这周的天气 · 私聊");
     expect(rows[0].textContent).toContain("下次 ");
-    expect(rows[0].textContent).toContain("上次到点时点数不够，没做");
-    expect(rows[1].textContent).toContain("「打卡群」");
+    expect(rows[0].textContent).toContain("上次没做 · 到点时点数不够");
+    expect(rows[1].textContent).toContain("每天 21:00 · 提醒大家打卡 · 「打卡群」");
     expect(rows[1].textContent).toContain("已停掉");
+    // A one-off that was skipped is not done, and says why; 已做完 only when its reply was posted.
+    expect(rows[2].textContent).toContain("12月17日 周四 15:00 · 给妈妈打电话");
+    expect(rows[2].textContent).toContain("没做 · 到点时暂停中");
+    expect(rows[2].textContent).not.toContain("已做完");
+    expect(rows[3].textContent).toContain("已做完");
   });
 
   it("最近做了什么 counts what a timer made", async () => {

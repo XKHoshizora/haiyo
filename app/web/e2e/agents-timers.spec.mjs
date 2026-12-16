@@ -1,6 +1,7 @@
 // An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built) in a real browser against the
 // real service, the model being the local stub (support/model-stub.mjs), which makes the Agent set a timer with `modelStub.callTools`.
-// The moment is brought to now in the suite's own database (support/db.mjs `timersDueNow`); the service's timers' worker looks every
+// The decision model asked before a timer is saved is the judgement stub (support/judge-stub.mjs `timerAnswer`). The moment is brought to
+// now in the suite's own database (support/db.mjs `timersDueNow`); the service's timers' worker looks every
 // second in the local suite (tests/helpers/e2e-server.ts). In the owner's own chat: the line under the reply that set it, the reply that
 // comes by itself with its mark 「定时」 and the fact it was given, 停掉. In a group: the owner sets it, every member sees the line and
 // the reply, a member's own ask is refused to the model, and a member's 停掉 reaches the owner's page by the push.
@@ -36,9 +37,9 @@ test("in the owner's own chat: the line under the reply that set it; at the hour
   await expect(setting).toHaveCount(1);
   await expect(lineUnder(setting)).toContainText("每周一 8:00 · 这周的天气");
   await expect(lineUnder(setting).getByRole("button")).toHaveText(["改", "停掉"]);
-  // What the model was answered: the real next moment, in words.
+  // What the model was answered: the real next moment, as a fact on the owner's clock (ISO, with its offset).
   const calls = await modelStub.calls();
-  expect(sentText(calls.at(-1))).toContain("周一 8:00");
+  expect(sentText(calls.at(-1))).toMatch(/T08:00[+-]\d{2}:\d{2}/);
 
   // At the hour.
   const said = `早。周三有雨，带伞。${tag}`;

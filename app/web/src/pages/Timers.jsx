@@ -14,10 +14,40 @@ import { dateTimeText } from "../data/errorTexts.js";
 import { isEnter, isEscape } from "../ui/keys.js";
 import { Btn, LoadingRow } from "../ui/primitives.jsx";
 
-/** What each way a timer ended says, short. */
-const ENDED = { stopped: "已停掉", done: "已做完" };
-/** Why the last moment did not run, as the page says it. */
-const MISSED = { paused: "上次到点时暂停中，跳过了", no_model: "上次到点时没有可用的模型，没做", points: "上次到点时点数不够，没做" };
+/** Why a moment did not run, or its reply did not come, as the line says it. */
+const WHY_NOT = { paused: "到点时暂停中", no_model: "到点时没有可用的模型", points: "到点时点数不够", failed: "到点时没能发出" };
+
+const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+/** `"08:05"` as a person reads it: `8:05`. */
+const clockText = (time) => String(time ?? "").replace(/^0(\d)/, "$1");
+/**
+ * A timer's rule in this app's words, from the facts the service sends (its owner's clock): 每周一 8:00, 每天 21:00, 每月 1 日 9:00, or the one
+ * moment 12月17日 周四 15:00.
+ */
+export function ruleText(rule) {
+  if (!rule) return "";
+  const time = clockText(rule.time);
+  if (rule.repeat === "once") {
+    const [y, m, d] = String(rule.date ?? "").split("-").map(Number);
+    if (!y || !m || !d) return time;
+    const weekday = WEEKDAYS[(new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7];
+    return `${m}月${d}日 周${weekday} ${time}`;
+  }
+  if (rule.repeat === "weekly" && Array.isArray(rule.weekdays) && rule.weekdays.length < 7) return `每周${rule.weekdays.map((n) => WEEKDAYS[n - 1]).join("、")} ${time}`;
+  if (rule.repeat === "monthly") return `每月 ${rule.day} 日 ${time}`;
+  return `每天 ${time}`;
+}
+
+/**
+ * How a timer that is no longer running ended, said short: stopped; a one-off done only when a reply it made was posted — else not done,
+ * with why when it is known (its owner's alone: a member is never sent an ended timer).
+ */
+function endedText(timer) {
+  if (timer.state === "stopped") return "已停掉";
+  if (timer.outcome === "posted" && !timer.missed) return "已做完";
+  if (timer.outcome === "pending") return "正在做";
+  return timer.missed ? `没做 · ${WHY_NOT[timer.missed]}` : "没做";
+}
 /** The small mark by a reply's time that says it came by itself (pages/Messages.jsx). */
 export const TIMED_MARK = "定时";
 
@@ -78,16 +108,16 @@ const clock = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
 /** 改 in place: the time field (and a once's day), applied on Enter or when left; Esc gives it up. */
 function ChangeTime({ timer, onDone }) {
   const { actions } = useStore();
-  const [time, setTime] = useState(timer.time);
-  const [date, setDate] = useState(timer.date ?? "");
+  const [time, setTime] = useState(timer.rule.time);
+  const [date, setDate] = useState(timer.rule.date ?? "");
   const box = useRef(null);
   const sent = useRef(false);
   const apply = async () => {
     if (sent.current) return;
     sent.current = true;
     const t = clock(time);
-    if (t === null || (t === timer.time && (timer.repeat !== "once" || date === timer.date))) return onDone(null);
-    const r = await actions.changeTimer(timer.id, timer.repeat === "once" ? { time: t, date } : { time: t });
+    if (t === null || (t === timer.rule.time && (timer.rule.repeat !== "once" || date === timer.rule.date))) return onDone(null);
+    const r = await actions.changeTimer(timer.id, timer.rule.repeat === "once" ? { time: t, date } : { time: t });
     onDone(r.ok ? r.value : null, r.ok ? null : r.text);
   };
   const keys = (e) => {
@@ -106,7 +136,7 @@ function ChangeTime({ timer, onDone }) {
   };
   return (
     <span className="timer-change" ref={box}>
-      {timer.repeat === "once" && <input type="date" aria-label="哪天" value={date} onChange={(e) => setDate(e.target.value)} onKeyDown={keys} onBlur={left} />}
+      {timer.rule.repeat === "once" && <input type="date" aria-label="哪天" value={date} onChange={(e) => setDate(e.target.value)} onKeyDown={keys} onBlur={left} />}
       <input type="time" aria-label="几点" value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={keys} onBlur={left} />
     </span>
   );
@@ -139,15 +169,15 @@ export function TimerLine({ timer, page = false, onChanged }) {
   return (
     <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id}>
       <span className="timer-what">
-        <b>{timer.words}</b>
+        <b>{ruleText(timer.rule)}</b>
         {" · "}
         {timer.what}
         {page && <span className="muted">{` · ${where}`}</span>}
       </span>
       {page && on && timer.next && <span className="muted">{`下次 ${dateTimeText(timer.next)}`}</span>}
       {paused && timer.why === "unread" && <span className="muted">前几次都没看，先停了</span>}
-      {!on && !paused && <span className="muted">{ENDED[timer.state] ?? ""}</span>}
-      {page && on && timer.missed && <span className="muted">{MISSED[timer.missed]}</span>}
+      {!on && !paused && <span className="muted">{endedText(timer)}</span>}
+      {page && on && timer.missed && <span className="muted">{`上次没做 · ${WHY_NOT[timer.missed]}`}</span>}
       {changing ? (
         <ChangeTime timer={timer} onDone={done} />
       ) : (

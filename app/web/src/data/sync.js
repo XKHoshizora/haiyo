@@ -694,8 +694,11 @@ export function start(
         return;
       }
       case "conversation":
-        if (model.conversations[event.id]) need.convs.add(event.id);
-        else need.sync = true; // added (again)
+        if (model.conversations[event.id]) {
+          need.convs.add(event.id);
+          // (Its members changed: an Agent taken out ends its timers there at that moment — the lines read them again.)
+          setModel(applyTimers(model, event.id));
+        } else need.sync = true; // added (again)
         return;
       case "gone":
         setModel(applyGone(model, event.id));
