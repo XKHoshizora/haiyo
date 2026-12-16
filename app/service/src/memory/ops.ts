@@ -1,4 +1,5 @@
 import { modelNote } from "./clean.ts";
+import { isDirection, type Direction } from "./manner-questions.ts";
 import type { NoteKind } from "./store.ts";
 
 /**
@@ -24,7 +25,21 @@ export type Op =
    * 用上了 (越用越懂你 T0.3): the Agent's reply `reply` (an id the review was shown: `a2`) used the newly learned note `ref`. A claim only —
    * ids, no text; nothing is written unless the program proves the reply's run carried this note at this version (memory/used.ts).
    */
-  | { op: "used"; ref: string; reply: string };
+  | { op: "used"; ref: string; reply: string }
+  /**
+   * 怎么跟你说话 (越用越懂你, slice 1): in the line `line` (an id the review was shown: `o2`) the owner complains about how the reply before it
+   * was said — of what the Agent had noticed already (`ref`: `h1`), or of something new, its kind and the wish in one short sentence,
+   * `against` one of those it is the opposite of. A claim only: it changes no note, and memory/manners.ts decides what it comes to.
+   */
+  | { op: "manner"; line: string; ref: string }
+  | { op: "manner"; line: string; direction: Direction; text: string; against?: string };
+
+/** What a review may name in a `manner`: the owner's lines that answer a reply, and what the Agent had noticed. None: it was not asked. */
+export interface MannerIds {
+  lines: ReadonlySet<string>;
+  refs: ReadonlySet<string>;
+}
+const NO_MANNERS: MannerIds = { lines: new Set(), refs: new Set() };
 
 /** The most operations of one answer that are looked at (a `seen` is no operation on a note: it is capped apart); the rest are dropped. */
 export const MAX_OPS = 8;
@@ -32,14 +47,18 @@ export const MAX_OPS = 8;
 /** The most `seen` entries of one answer that are looked at. */
 export const MAX_SEEN = 20;
 
-/** The entries of an answer's list that are looked at: the first `MAX_OPS` that are not a `seen`, and the first `MAX_SEEN` that are, in order. */
-export function lookedAt(list: ReadonlyArray<unknown>): unknown[] {
+/**
+ * The entries of an answer's list that are looked at: the first `MAX_OPS` that are not a `seen`, and the first `MAX_SEEN` that are, in order.
+ * `manners`: whether the review was offered `manner` (memory/manners.ts); when it was not, one is an unknown entry, as before it existed.
+ */
+export function lookedAt(list: ReadonlyArray<unknown>, manners = false): unknown[] {
   let ops = 0;
   let seen = 0;
   const kept: unknown[] = [];
   for (const raw of list) {
-    // (A `used` is no operation on a note either: it is capped with the `seen` ones.)
-    const isSeen = typeof raw === "object" && raw !== null && ((raw as { op?: unknown }).op === "seen" || (raw as { op?: unknown }).op === "used");
+    // (A `used`, and a `manner` offered, are no operation on a note either: they are capped with the `seen` ones.)
+    const op = typeof raw === "object" && raw !== null ? (raw as { op?: unknown }).op : undefined;
+    const isSeen = op === "seen" || op === "used" || (manners && op === "manner");
     if (isSeen ? seen >= MAX_SEEN : ops >= MAX_OPS) continue;
     if (isSeen) seen++;
     else ops++;
@@ -73,7 +92,7 @@ const hasExactly = (o: Record<string, unknown>, keys: string[]): boolean => {
   return own.length === keys.length && keys.every((k) => Object.hasOwn(o, k));
 };
 
-function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<string> = new Set()): Op | null {
+function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<string> = new Set(), manners: MannerIds = NO_MANNERS): Op | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const ref = typeof o.ref === "string" && refs.has(o.ref) ? o.ref : null;
@@ -96,6 +115,16 @@ function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<strin
     case "used":
       // Exactly `op`, `ref` and `reply`, each an id the review was shown.
       return hasExactly(o, ["op", "ref", "reply"]) && ref !== null && typeof o.reply === "string" && replies.has(o.reply) ? { op: "used", ref, reply: o.reply } : null;
+    case "manner": {
+      if (typeof o.line !== "string" || !manners.lines.has(o.line)) return null;
+      if (hasExactly(o, ["op", "line", "ref"])) return typeof o.ref === "string" && manners.refs.has(o.ref) ? { op: "manner", line: o.line, ref: o.ref } : null;
+      const against = Object.hasOwn(o, "against");
+      if (!hasExactly(o, ["op", "line", "direction", "text", ...(against ? ["against"] : [])]) || !isDirection(o.direction) || typeof o.text !== "string") return null;
+      if (against && !(typeof o.against === "string" && manners.refs.has(o.against))) return null;
+      // Held to what a note a model wrote is held to: no link, no secret, nothing that gives orders to whoever reads it.
+      const text = modelNote(o.text);
+      return text === null ? null : { op: "manner", line: o.line, direction: o.direction, text, ...(against ? { against: o.against as string } : {}) };
+    }
     case "merge": {
       // Exactly `op` and `refs`: a merge that brings a text (or anything else) is no merge, and is dropped whole.
       if (!hasExactly(o, ["op", "refs"]) || !Array.isArray(o.refs) || !o.refs.every((r) => typeof r === "string" && refs.has(r))) return null;
@@ -112,13 +141,13 @@ function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<strin
  * (`modelNote` refuses it), for its shape (a key too many or too few), or because it falls past the cap (`lookedAt`): since the in-place ops of
  * an answer stand or fall together (the room check of one counts on the space another frees) the caller drops the others too. Pure and total.
  */
-export function refusedInPlace(answer: string, refs: ReadonlySet<string>): boolean {
+export function refusedInPlace(answer: string, refs: ReadonlySet<string>, manners = false): boolean {
   try {
     const parsed = parseAnswer(answer);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
     const list = (parsed as { ops?: unknown }).ops;
     if (!Array.isArray(list)) return false;
-    const looked = new Set(lookedAt(list));
+    const looked = new Set(lookedAt(list, manners));
     return list.some((raw) => {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
       const o = raw as Record<string, unknown>;
@@ -140,7 +169,13 @@ export function refusedInPlace(answer: string, refs: ReadonlySet<string>): boole
  * remove, lock, unlock, seen or another merge of it — also one dropped for its shape or text, or past the cap: what the note becomes
  * would depend on which goes first) is dropped, and the rest of the answer stands. Whether its notes are of one room, and whether a merge may be applied at all, is the caller's (pipeline.ts `allowed`).
  */
-export function parseOps(answer: string, refs: ReadonlySet<string>, existing: ReadonlyArray<string> = [], replies: ReadonlySet<string> = new Set()): Op[] {
+export function parseOps(
+  answer: string,
+  refs: ReadonlySet<string>,
+  existing: ReadonlyArray<string> = [],
+  replies: ReadonlySet<string> = new Set(),
+  manners: MannerIds = NO_MANNERS,
+): Op[] {
   try {
     const parsed = parseAnswer(answer);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
@@ -149,14 +184,21 @@ export function parseOps(answer: string, refs: ReadonlySet<string>, existing: Re
     const seen = new Set(existing.map(sameKey));
     const mentioned = new Set<string>();
     const usedRefs = new Set<string>();
+    const complaints = new Set<string>();
     const ops: Op[] = [];
-    for (const raw of lookedAt(list)) {
-      const op = one(raw, refs, replies);
+    for (const raw of lookedAt(list, manners.lines.size > 0)) {
+      const op = one(raw, refs, replies, manners);
       if (op === null) continue;
       // A note is used once: the first claim of an answer stands.
       if (op.op === "used") {
         if (usedRefs.has(op.ref)) continue;
         usedRefs.add(op.ref);
+      }
+      // One line can complain of two things; the same thing said twice of it is said once.
+      if (op.op === "manner") {
+        const said = JSON.stringify(op);
+        if (complaints.has(said)) continue;
+        complaints.add(said);
       }
       // Once per note per review.
       if (op.op === "seen") {
@@ -185,8 +227,8 @@ function namedIn(list: readonly unknown[], refs: ReadonlySet<string>): Map<strin
   for (const raw of list) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
     const o = raw as Record<string, unknown>;
-    // (A `used` claims nothing about what a note says: it never stands in a merge's way.)
-    if (o.op === "used") continue;
+    // (A `used` claims nothing about what a note says: it never stands in a merge's way. Nor does a `manner`, which names no note.)
+    if (o.op === "used" || o.op === "manner") continue;
     const mine = new Set<string>();
     if (typeof o.ref === "string" && refs.has(o.ref)) mine.add(o.ref);
     if (Array.isArray(o.refs)) for (const r of o.refs) if (typeof r === "string" && refs.has(r)) mine.add(r);

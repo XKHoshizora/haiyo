@@ -6,6 +6,7 @@ import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, entity, isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
+import { groupMembers } from "../state/nameOrder.js";
 import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { AgentGroupBar } from "./AgentFriends.jsx";
@@ -27,11 +28,15 @@ function Members({ conv }) {
   const creator = conv.admin === ME;
   // Agent social: every member but me is a button of its own (a person's profile, an Agent's card), apart from 移除.
   const opens = socialOn(state);
+  // (Me first, then the creator, then the people by the name shown, each Agent after its owner: state/nameOrder.js.)
+  const speakers = conv.memberRoles.filter((m) => m.role !== "observer");
+  const byId = new Map(speakers.map((m) => [m.id, m]));
+  const ordered = groupMembers(state, conv, speakers.map((m) => m.id)).map((id) => byId.get(id));
   return (
     <>
       <h3>群成员</h3>
-      <ul className="member-rows">
-        {conv.memberRoles.filter((m) => m.role !== "observer").map(({ id, isCreator }) => {
+      <ul className="member-rows people-rows">
+        {ordered.map(({ id, isCreator }) => {
           const about = aboutOf(state, id);
           // The creator may remove anyone else; an Agent's owner may take their own Agent out.
           const removable = id !== ME && (creator || isMyAgent(state, id));

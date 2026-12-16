@@ -36,12 +36,12 @@ afterEach(() => {
 /** The models answer of a site that draws pictures of `width` × `height` (`pictureSize`, the site's). */
 const drawing = (width, height) => ({ ...MODELS, picturesAvailable: true, picturePoints: "6", pictureModel: "画图模型", pictureVendor: "OpenAI", pictureSize: { width, height } });
 
-async function openChat(messages = BASE, models = MODELS, { run = null, api = {}, reasoning = "none" } = {}) {
+async function openChat(messages = BASE, models = MODELS, { run = null, activity, api = {}, reasoning = "none" } = {}) {
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
   const record = agentOf(AG1, { model: { source: "site", id: "free-1" }, reasoning });
   const app = await openApp({
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq })], messages, [...PRINCIPALS, agentPrincipal()]),
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run }), models: () => models },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run, ...(activity ? { activity } : {}) }), models: () => models },
     api: { listProviders: vi.fn(async () => ({ providers: [] })), ...api },
   });
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
@@ -433,6 +433,30 @@ describe("while a picture is drawn", () => {
     expect(drawing.calls.filter(([kind]) => kind === "setProgress")).toEqual([["setProgress", 0.25], ["setProgress", 0.5], ["setProgress", 0.75]]);
     // Its options: the pill exists, and shows only once told.
     expect(drawing.options.showPill).toBe(true);
+  });
+
+  it("a page loaded while my Agent draws: the read says so (activity image), the box shows after a second with its stage line, and the picture lands in it", async () => {
+    const { transport } = await openChat(BASE, MODELS, { run: runOf(R1, "running"), activity: "image" });
+    await elapse(1000);
+    expect(box()).not.toBeNull();
+    expect(stage()).toBe("正在画图… 一般十几秒到半分钟");
+    // The connection's first push of the run: the picture is made; the box keeps its place, and the reply lands in it.
+    await elapse(8000);
+    await runPush(transport, { activity: "picture" });
+    expect(box()).not.toBeNull();
+    expect(box().hasAttribute("data-failed")).toBe(false);
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了。", { attachment: still(5) }) });
+    await runPush(transport, { run: runOf(R1, "done") });
+    const figure = stored(3).querySelector("figure.attachment-image");
+    expect(figure.getAttribute("data-arrival")).not.toBeNull();
+    expect(figure.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);
+  });
+
+  it("a page loaded while my Agent replies without drawing: no box, as before", async () => {
+    await openChat(BASE, MODELS, { run: runOf(R1, "running") });
+    await elapse(3000);
+    expect(box()).toBeNull();
+    expect(bubble()).not.toBeNull();
   });
 
   it("a picture already in history is simply there", async () => {

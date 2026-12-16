@@ -17,6 +17,7 @@ import { LinkAccountScreen } from "./screens/LinkAccount.jsx";
 import { ServicesScreen } from "./screens/Services.jsx";
 import { ModelsScreen } from "./screens/Models.jsx";
 import { VendorsScreen } from "./screens/Vendors.jsx";
+import { SiteNumbersScreen } from "./screens/SiteNumbers.jsx";
 
 /** The admin app: its providers around the shell. `fetchImpl` is the browser's fetch, or a test's fake. */
 export function AdminApp({ fetchImpl }) {
@@ -38,6 +39,7 @@ const MENU = [
   { key: "/models", label: "模型与功能", permission: "site.models" },
   { key: "/vendors", label: "供应商", permission: "site.models" },
   { key: "/services", label: "外部服务", permission: "site.secrets" },
+  { key: "/site-numbers", label: "每日额度", permission: "site.numbers" },
 ];
 
 function Shell({ linkToken }) {
@@ -88,6 +90,7 @@ function SignedIn({ path, linkToken }) {
   else if (path === "/vendors" && permissions.includes("site.models")) screen = <VendorsScreen />;
   // (站点模型's old address: its page is 模型与功能 now.)
   else if (path === "/site-models" && permissions.includes("site.models")) screen = <Redirect to="/models" />;
+  else if (path === "/site-numbers" && permissions.includes("site.numbers")) screen = <SiteNumbersScreen />;
   else if (items.length > 0) screen = <Redirect to={items[0].key} />;
   else screen = <Result status="info" title="你的角色暂时没有可以使用的功能" />;
 

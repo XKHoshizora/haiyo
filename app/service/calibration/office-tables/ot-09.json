@@ -1,0 +1,96 @@
+{
+  "id": "ot-09",
+  "heldout": false,
+  "lang": "en",
+  "kind": "guest_list",
+  "sources": [
+    {
+      "name": "rsvps.xlsx",
+      "kind": "xlsx",
+      "text": "## RSVP\n1\tName\tAdults\tKids\tDiet\n2\tThe Garcias\t2\t2\tone kid gluten-free\n3\tTom Becker\t1\t0\t\n4\tLin family\t2\t1\tvegetarian (all)\n5\tRachel\t1\t0\tnut allergy\n6\tTotal\t6\t3\t"
+    },
+    {
+      "name": "messages.txt",
+      "kind": "text",
+      "text": "Tom: can I bring my partner Jess? she's vegan\nThe Garcias: sorry, only one of our kids can make it now\nRachel: the nut allergy is just peanuts, tree nuts are fine"
+    }
+  ],
+  "ask": "make a guest list for the party with dietary needs",
+  "then": [
+    "add up adults and kids at the bottom"
+  ],
+  "expected": {
+    "columns": [
+      "Guest",
+      "Adults",
+      "Kids",
+      "Dietary needs"
+    ],
+    "rows": [
+      {
+        "key": "The Garcias",
+        "cells": {
+          "Guest": "The Garcias",
+          "Adults": 2,
+          "Kids": 1,
+          "Dietary needs": "one of their kids is gluten-free (not said which one is coming)"
+        }
+      },
+      {
+        "key": "Tom Becker",
+        "cells": {
+          "Guest": "Tom Becker",
+          "Adults": 2,
+          "Kids": 0,
+          "Dietary needs": "Jess (his partner) is vegan"
+        }
+      },
+      {
+        "key": "Lin family",
+        "cells": {
+          "Guest": "Lin family",
+          "Adults": 2,
+          "Kids": 1,
+          "Dietary needs": "vegetarian (all)"
+        }
+      },
+      {
+        "key": "Rachel",
+        "cells": {
+          "Guest": "Rachel",
+          "Adults": 1,
+          "Kids": 0,
+          "Dietary needs": "peanut allergy (tree nuts are fine)"
+        }
+      }
+    ],
+    "computed": [
+      {
+        "what": "Adults",
+        "value": 7
+      },
+      {
+        "what": "Kids",
+        "value": 2
+      }
+    ],
+    "traps": [
+      {
+        "what": "The sheet's totals (6 adults, 3 kids) are out of date",
+        "why": "after the messages it is 7 adults and 2 kids"
+      },
+      {
+        "what": "Tom brings Jess",
+        "why": "two adults, and her diet goes in"
+      },
+      {
+        "what": "Only one Garcia kid comes, and nobody said which",
+        "why": "keep the gluten-free note but do not claim the child coming is or is not the one"
+      },
+      {
+        "what": "Rachel's allergy is peanuts only",
+        "why": "the note is corrected"
+      }
+    ]
+  }
+}

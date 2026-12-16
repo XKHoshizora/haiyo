@@ -17,7 +17,8 @@ import { MarkdownView, NEWEST_NEAR } from "../ui/markdownView.jsx";
 import { withoutBidiControls } from "../ui/markdownRules.js";
 import { REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { DeskFact, useDesk } from "./Desk.jsx";
-import { MessageItem } from "./Messages.jsx";
+import { MessageItem, drawsRow } from "./Messages.jsx";
+import { tailTimeLine, timeLinesFor } from "../ui/timeLines.js";
 import { GrowContext, ImageViewerProvider } from "../ui/ImageViewer.jsx";
 import {
   AGENT_PAUSED_TEXT,
@@ -92,9 +93,10 @@ function AgentModel({ agentId, deleted = false }) {
   const agent = state.agents[agentId];
   // (An external Agent has no model here: its owner's own product replies, and the header carries its mark instead.)
   if (deleted || !agent?.loaded || !agent.mine || agent.deleted || agent.external) return null;
+  // (The dot is an element of its own: on a phone the stylesheet lets it go with the subtitle before it, and the model reads whole.)
   return (
     <>
-      {" · "}
+      <span className="head-dot" aria-hidden="true">{" · "}</span>
       <AgentModelSwitch agentId={agentId} />
     </>
   );
@@ -171,9 +173,30 @@ function finishable(reply, stream) {
 }
 
 /**
+ * Whether a group's picture steps aside on a phone (owner's ruling, 2026-12-16: no break inside a short name): when the name is cut beside it,
+ * or when it breaks beside the picture but fits on one line without it (「两个人的小 / 群」). A long name that breaks anyway keeps the picture.
+ * `measure(withPicture)`: `{clipped, lines}` of the name with the picture shown or not.
+ */
+export function groupPictureStepsAside(phone, measure) {
+  if (!phone) return false;
+  const beside = measure(true);
+  if (beside.clipped) return true;
+  return beside.lines > 1 && measure(false).lines === 1;
+}
+
+/** How many lines a box's text takes (by the tops of its line boxes). */
+function linesOf(el) {
+  const range = document.createRange?.();
+  if (!range?.getClientRects) return 1;
+  range.selectNodeContents(el);
+  return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size || 1;
+}
+
+/**
  * On a phone, a group's picture above its conversation steps aside when the whole name cannot be shown beside it (owner,
- * 2026-12-13); the name then has that room. Everywhere else, and whenever the name fits, the picture stays. Measured with the
- * picture in place, on each change of the name, the picture or the header's width; nothing is stored.
+ * 2026-12-13), or when a short name would break beside it (2026-12-16: `groupPictureStepsAside`); the name then has that room.
+ * Everywhere else, and whenever the name fits, the picture stays. Measured on each change of the name, the picture or the header's
+ * width; nothing is stored.
  */
 function useRoomForGroupName(head, title, picture) {
   useLayoutEffect(() => {
@@ -182,9 +205,12 @@ function useRoomForGroupName(head, title, picture) {
       const pic = head.querySelector(':scope > [aria-label="群头像"]');
       const name = head.querySelector(".chat-title h2");
       if (!pic || !name) return;
-      pic.style.display = "";
       const phone = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 860px)").matches;
-      if (phone && (name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1)) pic.style.display = "none";
+      const measure = (shown) => {
+        pic.style.display = shown ? "" : "none";
+        return { clipped: name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1, lines: linesOf(name) };
+      };
+      pic.style.display = groupPictureStepsAside(phone, measure) ? "none" : "";
     };
     fit();
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
@@ -352,11 +378,28 @@ export function ChatView({ conv }) {
   // written, in its stored message's place while it finishes — so a whisper after that message is below it, and stays (`placeWhispers`).
   const whispers = conv.whispers ?? [];
   const rows = placeWhispers(messages, whispers, { complete: !hasOlder, toEnd: !detached, bubble: finishing ? finishing.messageId : replying ? true : null });
+  // The time, as a centred line of its own (the owner's choice, 2026-12-16: version B, as WeChat), before the first message shown and
+  // before one after a pause (ui/timeLines.js) — no longer over each message. A line belongs to its message (its key), so loading older
+  // messages above can take the first one's away without moving what is read (the list keeps that message where it was: `anchor`).
+  // Only a message that draws a row counts (a pause is measured between what is seen): a hidden notice, a memory chip its owner put away,
+  // a card that shows nothing in its state count for nothing — by the rules the rows themselves draw by (Messages.jsx `drawsRow`).
+  const drawn = (m) => drawsRow(state, conv, m);
+  const timeLines = useMemo(() => timeLinesFor(messages, { drawn: (m) => drawsRow(state, conv, m) }), [messages, state, conv]);
   // A group: each Agent's reply being written, my Agent's status line, someone else's 暂时无法回复 — at the end of the
   // list (not under a detached window); and 让 Agent 停下 above the composer while its Agents talk to each other.
   // (A social conversation reads like a group where its Agent's replies are concerned: a row per Agent, and its state only.)
   const runsHeld = group || isSocialConv(conv);
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
+  // A reply still being written at the end (my Agent's bubble, a group's rows) has the line its message will take, drawn now: when the
+  // message comes in its place, nothing moves. (One being finished in its stored message's place has that message's own.)
+  const tailLine = (replying && !finishing) || groupRows.some((row) => row.kind === "replying") ? tailTimeLine(messages, { drawn }) : null;
+  /** A time line (read by a screen reader with each message instead: Messages.jsx's hidden line says who and when). */
+  const timeLine = (key, label) =>
+    label ? (
+      <li key={key} className="msg-time" aria-hidden="true">
+        {label}
+      </li>
+    ) : null;
   // The pictures being drawn again (重新生成), by Agent and owner message: the latest failed card of each waits meanwhile — mine, by the
   // run that redraws it (in my Agent's conversation, or my Agent's row in a group).
   const redrawing = new Set();
@@ -824,6 +867,8 @@ export function ChatView({ conv }) {
             )}
             {rows.flatMap(({ msg, whisper, bubble }) =>
               bubble ? [
+                // (Its time line first: the working line stays right above the reply being written.)
+                finishing ? timeLine(`t:${finishing.messageId}`, timeLines.get(finishing.messageId)) : timeLine("t:tail", tailLine),
                 tidying ? <GistDivider key="gist-working" state="working" agentName={agent?.name ?? convTitle(state, conv)} ref={setDivider} /> : null,
                 // One key wherever it is in the list: from written to finishing it is the same bubble, never made again.
                 <StreamBubble
@@ -839,6 +884,7 @@ export function ChatView({ conv }) {
               ] : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
+                timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
                 <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
@@ -857,6 +903,7 @@ export function ChatView({ conv }) {
                 <span>{`和 ${convTitle(state, conv)} 说点什么吧。`}</span>
               </li>
             )}
+            {groupRows.length > 0 && timeLine("t:tail", tailLine)}
             {groupRows.map((row) =>
               row.kind === "replying" ? (
                 <React.Fragment key={`${row.agentId}:replying`}>

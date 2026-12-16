@@ -85,6 +85,8 @@ export type PushEvent =
   | { type: "read"; conversationId: string; principalId: string; seq: number }
   // A whisper of yours, made or changed (answered, expired): to its owner only.
   | { type: "whisper"; whisper: WireWhisper }
+  // A message an operator removed (`message.hide`): to every current member connected now; the client drops its words and quotes of it.
+  | { type: "removed"; conversationId: string; seq: number }
   | { type: "pong" };
 
 export interface Connection {
@@ -232,6 +234,24 @@ export class Hub {
   /** Tells `principalId`'s sockets that Agent `agentId` changed (config, pause, delete, avatar): refetch it. */
   pushAgentChanged(principalId: string, agentId: string): void {
     this.push(principalId, { type: "agent", id: agentId });
+  }
+
+  /**
+   * After a committed removal of a message (src/admin/commands/reports.ts `message.hide`): every member connected now who could see it is told the
+   * conversation and the seq — a message already delivered is never sent again (`fanOut`), so this is how a copy held anywhere loses its
+   * words, and every quote of it. Never throws: the removal is committed; a client not connected reads it removed when it reads again.
+   */
+  async pushRemoved(conversationId: string, seq: number): Promise<void> {
+    try {
+      // Only those who could see it (the visibility rule: a membership now, begun before it); one who joined after never had it.
+      const { rows } = await this.deps.db.query<{ principal_id: string }>(
+        "select principal_id from memberships where conversation_id = $1 and left_seq is null and joined_seq < $2",
+        [conversationId, seq],
+      );
+      for (const id of this.connectedAmong(rows.map((r) => r.principal_id))) this.push(id, { type: "removed", conversationId, seq });
+    } catch (err) {
+      this.deps.log.error({ code: (err as { code?: string }).code, conversationId }, "a removal could not be pushed");
+    }
   }
 
   /**

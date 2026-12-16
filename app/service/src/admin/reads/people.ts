@@ -1,10 +1,12 @@
-import { formatPoints, freeUsedToday, siteDayStart } from "../../accounts/store.ts";
+import { formatPoints, freeUsedToday, siteDay, siteDayStart } from "../../accounts/store.ts";
 import { storedDiagnostics, type StoredDiagnostics } from "../../agents/diagnostics.ts";
 import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
 import { readParts } from "../../metering/wallet.ts";
-import { principalDisabledSql } from "../../principals/active.ts";
+import { finalAt } from "../../accounts/withdraw.ts";
+import { operatorDisabledSql, principalDisabledSql } from "../../principals/active.ts";
+import { siteNumber } from "../../site-numbers.ts";
 import { ceilingToday } from "../ceilings.ts";
 import { can, type Role } from "../permissions.ts";
 
@@ -16,11 +18,15 @@ import { can, type Role } from "../permissions.ts";
  * conversations, persona, memory or notes is read here.
  */
 
-/** One person a lookup found: an id and a handle (pseudonymous), and whether the account is disabled. */
+/**
+ * One person a lookup found: an id and a handle (pseudonymous), whether an operator disabled the account, and whether its person asked to
+ * delete it (`deleting`: in their 14 days, accounts/deletion.ts — the back office can see it and do nothing about it).
+ */
 export interface FoundPerson {
   id: string;
   handle: string;
   disabled: boolean;
+  deleting: boolean;
 }
 
 export type LookupBy = { email: string } | { handle: string } | { id: string };
@@ -33,12 +39,15 @@ export async function lookupPeople(t: Tx, by: LookupBy): Promise<FoundPerson[]> 
       : "handle" in by
         ? ["p.handle = $1", by.handle.trim().replace(/^@/, "")]
         : ["p.id = $1::uuid", by.id];
-  const { rows } = await t.query<FoundPerson>(`select p.id, p.handle::text as handle, ${principalDisabledSql("p")} as disabled from principals p where ${where} and p.kind = 'human'`, [value]);
+  const { rows } = await t.query<FoundPerson>(`select p.id, p.handle::text as handle, ${operatorDisabledSql("p")} as disabled, (to_jsonb(p) ->> 'deletion_requested_at') is not null as deleting
+       from principals p where ${where} and p.kind = 'human'`, [value]);
   return rows;
 }
 
 /** The person page's summary (§3 B's wireframe): who, since when, how they came in, their tier, Agents, balance and today's allowance. */
 export interface PersonSummary extends FoundPerson {
+  /** The person's own request to delete the account, while it waits (their 14 days): when they asked, when it becomes final; else null. */
+  deletion: { requestedAt: string; finalAt: string } | null;
   /** The notice of the current disable only; null when there is no row for it. */
   disableMail: "outbox" | "queued" | "sent" | "failed" | "expired" | "capped" | null;
   displayName: string;
@@ -63,13 +72,13 @@ export interface PersonSummary extends FoundPerson {
 }
 
 /** The summary of person `id`, or null when no person has that id (an Agent is not a person). */
-export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone">, id: string, viewer: { operatorId: string; role: Role }): Promise<PersonSummary | null> {
+export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "siteNumbers">>, id: string, viewer: { operatorId: string; role: Role }): Promise<PersonSummary | null> {
   // person.disable sets disabled_at and queues the notice on ONE transaction: now() (also the outbox's created_at) is the same
   // instant in both. A previous notice to this address says nothing of this one — the hourly cap may have kept it out altogether,
   // or retention swept it. As in principalDisabledSql, the timestamp reads null on 118's Down. A local outbox never sends its queue.
-  const { rows } = await t.query<{ handle: string; disabled: boolean; mail: PersonSummary["disableMail"]; display_name: string; email: string; verified: boolean; joined: Date; invite: string | null; tier: string | null; balance: string | null; own: boolean }>(
+  const { rows } = await t.query<{ handle: string; disabled: boolean; deleting: string | null; mail: PersonSummary["disableMail"]; display_name: string; email: string; verified: boolean; joined: Date; invite: string | null; tier: string | null; balance: string | null; own: boolean }>(
     `select p.handle::text as handle, p.display_name, u.email, u."emailVerified" as verified, p.created_at as joined,
-            ${principalDisabledSql("p")} as disabled,
+            ${operatorDisabledSql("p")} as disabled, to_jsonb(p) ->> 'deletion_requested_at' as deleting,
             (select case when not m.deliver and m.status = 'queued' then 'outbox' else m.status end from mail_outbox m
               where lower(m.recipient) = lower(u.email) and m.kind = 'account_disabled'
                 and m.created_at = (to_jsonb(p) ->> 'disabled_at')::timestamptz limit 1) as mail,
@@ -88,7 +97,9 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
   );
   const now = new Date();
   const used = await freeUsedToday(t, id, now, config.siteTimezone);
-  const left = config.freeDailyMicro - used;
+  // Today's allowance as the back office may have changed it (每日额度).
+  const allowance = siteNumber(config, "freeDaily", siteDay(now, config.siteTimezone));
+  const left = allowance - used;
   // The pots as the wallet reads them (without its lock: this is a read-only snapshot), and what a debit may take (the take-back's bound).
   const pots = { A: left > 0n ? left : 0n, B: BigInt(r.balance ?? "0") };
   const unreserved = room(pots, await readParts(t, id, null, true), "B");
@@ -98,6 +109,8 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
     id,
     handle: r.handle,
     disabled: r.disabled,
+    deleting: r.deleting !== null,
+    deletion: r.deleting === null ? null : { requestedAt: new Date(r.deleting).toISOString(), finalAt: finalAt(new Date(r.deleting)).toISOString() },
     disableMail: r.mail,
     displayName: r.display_name,
     email: r.email,
@@ -110,7 +123,7 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
     balance: formatPoints(pots.B),
     unreserved: formatPoints(unreserved),
     held: formatPoints(positive - unreserved),
-    free: { used: formatPoints(used), allowance: formatPoints(config.freeDailyMicro) },
+    free: { used: formatPoints(used), allowance: formatPoints(allowance) },
     ownAccount: r.own,
     grantLeft,
   };

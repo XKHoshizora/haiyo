@@ -41,8 +41,9 @@ afterAll(async () => {
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 const there = async () => (await db.query("select 1 from information_schema.tables where table_schema = 'public' and table_name = 'site_settings'")).rowCount === 1;
+/** 124's two prices on a run (migration 148 adds a third, for cached input, which is its own). */
 const priceColumns = async () =>
-  (await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_name = 'agent_runs' and column_name like '%micro_per_token' order by 1")).rows.map((r) => r.c);
+  (await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_name = 'agent_runs' and column_name in ('input_micro_per_token', 'output_micro_per_token') order by 1")).rows.map((r) => r.c);
 const put = (name: string, value: unknown = { [MODEL.id]: { inputMicroPerToken: 9 } }, audit: number | null = 1) =>
   db.query("insert into site_settings (name, value, audit_id) values ($1, $2::jsonb, $3)", [name, JSON.stringify(value), audit]);
 /** A persona draft's run of `owner` (no Agent, no conversation), running, with these two prices. */
@@ -70,7 +71,7 @@ describe("124: the back office's settings, and the prices a run was admitted at"
   });
 
   it("Down drops the table and the two columns and nothing else, and the running app goes on with the deployment's models; Up brings them back empty", async () => {
-    // (What the back office says of a model is read from site_versions since migration 153, which goes first when 124 is undone.)
+    // (What the back office says of a model is read from site_versions since migration 155, which goes first when 124 is undone.)
     await db.query("insert into site_versions (body, audit_id) values ($1::jsonb, 1)", [JSON.stringify({ models: [{ id: MODEL.id, inputMicroPerToken: 9 }], jobs: {} })]);
     await publishSite(db, app.deps.config);
     expect(app.deps.config.siteModels[0]!.inputMicroPerToken).toBe(9);

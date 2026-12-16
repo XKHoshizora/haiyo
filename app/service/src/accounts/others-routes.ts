@@ -114,7 +114,7 @@ export function registerOthersRoutes(app: FastifyInstance): void {
       );
       // One connection, one query at a time. The one measure admission decides by (metering/others.ts `othersUseToday`): `reached`
       // is exactly what refuses the next reply for others.
-      const limit = await othersLimitOf(t, config, me.id);
+      const limit = await othersLimitOf(t, config, me.id, now);
       const used = await othersUseToday(t, config, me.id, now);
       // Of it, what the Agents' proactive replies used (no caller: in the total and in no person's row).
       const proactive = await othersUseToday(t, config, me.id, now, "proactive");

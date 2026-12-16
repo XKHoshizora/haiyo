@@ -756,6 +756,13 @@ describe("an Agent's reply in a group (batch 2C)", () => {
     expect(rows(buffered(false))).toEqual([]);
   });
 
+  it("my Agent's drawing reply known only from an answer after a reload is kept by its run from the group's newest message, as in its own chat", () => {
+    // (Joined from `GET …/runs`, the slot has no place of its own: `since` was null, and the picture never settled into its box there.)
+    const s = M.applyGroupRuns(inGroup(), G1, { runs: [{ agentId: AG1, run: runOf(R1, "running"), activity: "image" }] });
+    expect(rows(s)).toHaveLength(1);
+    expect(rows(s)[0].reply).toEqual({ key: R1, since: 2 });
+  });
+
   it("a buffered push whose reply the snapshot already holds shows no row (its since is the lastSeq before)", () => {
     const s = M.applyGroupRun(inGroup({ messages: [...BASE, wire(G1, 3, OAG, "在的")] }), G1, OAG, memberPush("replying"), { since: 2 });
     expect(rows(s)).toEqual([]);

@@ -46,6 +46,11 @@ export function pricesFit(shape: HoldShape, prices: Pick<SiteModel, "inputMicroP
 }
 
 /** Whether `m` is offered to everybody for a new choice (not 不给新的人选, not 先只给我自己试). */
+/** One `site_settings` row's lock, for the caller's transaction (每日额度's commands write their rows under it). */
+export async function lockSetting(q: Queryable, name: string): Promise<void> {
+  await q.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`site_settings:${name}`]);
+}
+
 export const onShelf = (m: SiteModel): boolean => m.offShelf !== true && m.onlyFor === undefined;
 
 /** Whether `m` is offered to the person `principalId` for a new choice: to everybody, or only to them; never once 不给新的人选. */

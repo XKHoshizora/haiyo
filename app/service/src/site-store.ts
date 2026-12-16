@@ -108,7 +108,7 @@ export function routeOf(m: SiteModel, connection: string, official?: RouteEntry[
 }
 
 /**
- * 搬进后台 (§5 "First start after 153"): the deployment route `route` becomes a connection of the back office — same interface, same
+ * 搬进后台 (§5 "First start after 155"): the deployment route `route` becomes a connection of the back office — same interface, same
  * address, the same key copied by the caller into the connection's own slot (`connection:<id>`: nothing is typed and nothing is called;
  * two routes that read one variable get a copy each, and never share a key afterwards) — and each of its models an entry with its route
  * and the values in effect now (a name, a tier or a price 站点模型 changed included; whom it is offered to kept).

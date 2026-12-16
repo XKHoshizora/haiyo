@@ -57,11 +57,11 @@ select jsonb_build_object(
  where s.name = 'site_model_overrides' and jsonb_typeof(s.value) = 'object';
 
 -- Down Migration
--- Drops both tables: every vendor connected on 供应商 and every change made on 模型与功能 since 153 is lost, and the keys the
+-- Drops both tables: every vendor connected on 供应商 and every change made on 模型与功能 since 155 is lost, and the keys the
 -- connections kept under their own slots (`connection:<id>`) are deleted — nothing would read them. A moved-in route's deployment model
 -- reads its own slot (`chat_models:<variable>`: the table's row, else the variable) as before; a key typed for it after it was moved in
 -- is lost with its connection. The site goes back to the deployment's SITE_MODELS
--- with the 站点模型 changes migration 124 kept (`site_model_overrides`, untouched since 153). No other row changes.
+-- with the 站点模型 changes migration 124 kept (`site_model_overrides`, untouched since 155). No other row changes.
 delete from site_secrets where name like 'connection:%';
 drop table site_versions;
 drop table site_connections;

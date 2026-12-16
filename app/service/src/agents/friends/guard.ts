@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Config } from "../../config.ts";
 import type { Db, Tx } from "../../db.ts";
 import { guardHit, guardItemsOf, type GuardItem } from "../../errands/guard.ts";
-import { REVEALS_PER_CALL, revealsRequest } from "../../errands/judge.ts";
+import { REVEALS_PER_CALL, revealsRequest, type GuardCount } from "../../errands/judge.ts";
 import { ranked } from "../../errands/notes.ts";
 import { lockHearsay, lockRoom } from "../../memory/write.ts";
 import { compared } from "../tools/web/text.ts";
@@ -29,6 +29,18 @@ export async function groupQueryHit(db: Db, speaker: { ownerId: string; agentId:
 /** What the guard said of a line: posted only `clean`; `gone` — its turn no longer stands (nothing more was sent; nothing is redrafted). */
 export type FriendVerdict = "clean" | "hit" | "no_count" | "gone";
 
+/** A friend chat's own allowance (`reserveFriendCalls`, bucket `guard`), the guard's default (`friendGuard`'s `count`). */
+export function friendGuardCount(deps: FriendJudgeDeps): GuardCount {
+  return {
+    log: { metric: "friend_guard", capped: "friend_reveals_capped", line: "a friend chat's line" },
+    reserve: async (ownerId) => {
+      const refusal = await reserveFriendCalls(deps, ownerId, 1, "guard");
+      return refusal === null ? null : refusal === "no_judge" || refusal === "unread" ? "hit" : "no_count";
+    },
+    ask: (_ownerId, state, questions) => askFriendJudge(deps, state, questions),
+  };
+}
+
 /**
  * Agent friends, step A (design §3.2): the guard before a friend chat's turn is posted — the errand's guard, generalised from an errand
  * to an item source, and not weaker than it.
@@ -48,18 +60,22 @@ export type FriendVerdict = "clean" | "hit" | "no_count" | "gone";
  * (`friendBasisNow`, review #2): a note placed in the vault, edited or taken out meanwhile makes the line unchecked, never posted.
  * Cost per line: nothing, or ⌈items / 20⌉ calls (40 items → 2). `clean` only when nothing hit. Counted `friend_guard {verdict}`; nothing
  * of the text or of an item is logged.
+ * `count`: whose daily allowance the calls are reserved and made on — a friend chat's own (the default), or the feature whose line this
+ * guard holds back (an errand's answer carrying its owner's words is the errand's: errands/judge.ts `errandGuardCount`), so that one
+ * feature's day used up never stops the other's.
  */
 export async function friendGuard(
   deps: FriendJudgeDeps & { config: FriendJudgeDeps["config"] & Pick<Config, "errands"> },
   speaker: { ownerId: string; agentId: string },
   text: string,
   stands: () => Promise<boolean> = async () => true,
+  count: GuardCount = friendGuardCount(deps),
 ): Promise<{ verdict: FriendVerdict; basis: string; at?: "verbatim" | "reveals" }> {
   const E = deps.config.errands;
   const items = await guardItemsOf(deps.db, speaker);
   const basis = friendBasis(items);
   const said = (verdict: "hit" | "no_count", at: "verbatim" | "reveals") => {
-    deps.log.info({ metric: "friend_guard", verdict, at }, "a friend chat's line was held back by the guard");
+    deps.log.info({ metric: count.log.metric, verdict, at }, `${count.log.line} was held back by the guard`);
     return { verdict, basis, at };
   };
   if (guardHit(text, items)) return said("hit", "verbatim");
@@ -67,7 +83,7 @@ export async function friendGuard(
   const all = items.filter(eligible);
   if (all.length === 0) return { verdict: "clean", basis };
   const cap = guardItemsLimit(E);
-  if (all.length > cap) deps.log.info({ metric: "friend_reveals_capped" }, "a friend chat's reveals check left items unasked");
+  if (all.length > cap) deps.log.info({ metric: count.log.capped }, `${count.log.line}: its reveals check left items unasked`);
   const asked = ranked(all, text).slice(0, cap);
   const at = E.revealsAt;
   // A null threshold: every item a hit, nothing sent, nothing counted.
@@ -77,19 +93,19 @@ export async function friendGuard(
     const batch = asked.slice(from, from + REVEALS_PER_CALL);
     // The turn still stands, or nothing more is asked.
     if (!(await stands())) {
-      deps.log.info({ metric: "friend_guard", verdict: "gone" }, "a friend chat's line was not checked further: its turn no longer stands");
+      deps.log.info({ metric: count.log.metric, verdict: "gone" }, `${count.log.line} was not checked further: its turn no longer stands`);
       return { verdict: "gone", basis };
     }
     // The count reserved FIRST; a refusal is a hit (fail closed).
-    const refusal = await reserveFriendCalls(deps, speaker.ownerId, 1, "guard");
-    if (refusal !== null) return said(refusal === "no_judge" || refusal === "unread" ? "hit" : "no_count", "reveals");
+    const refusal = await count.reserve(speaker.ownerId);
+    if (refusal !== null) return said(refusal, "reveals");
     // Then the items read again, just before the send: one placed in the vault by hand since is not sent under `exclude`; one gone is
     // not asked; an edited one is asked as it is now (and the post finds the basis moved).
     const now = new Map((await guardItemsOf(deps.db, speaker)).filter(eligible).map((i) => [itemKey(i), i]));
     const send = batch.flatMap((i) => now.get(itemKey(i)) ?? []);
     if (send.length === 0) continue;
     const request = revealsRequest(text, send.map((i) => i.text));
-    const answers = await askFriendJudge(deps, request.state, request.questions);
+    const answers = await count.ask(speaker.ownerId, request.state, request.questions);
     if (answers === null || request.read(answers, at).some((revealed) => revealed)) return said("hit", "reveals");
   }
   return { verdict: "clean", basis };

@@ -8,7 +8,7 @@ import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
 import { titled } from "../src/brand.js";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
 import { signInLockedText } from "../src/auth/errors.js";
-import { LEGAL_VERSIONS } from "../src/legal/versions.js";
+import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";
 import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
 import { SettingsList, SettingsMain } from "../src/pages/Settings.jsx";
@@ -97,6 +97,8 @@ const submit = (name) => fireEvent.click(screen.getByRole("button", { name }));
 // The acceptance (src/legal/; the service records it, app/service/src/legal.ts): the two boxes and what is sent.
 const ADULT_LABEL = "我已年满 18 岁";
 const AGREE_LABEL = "我已阅读并同意《服务条款》和《隐私政策》";
+/** Beside the agreement: that what people say to Agents goes to AI model providers (src/auth/screens.jsx `AI_DISCLOSURE`). */
+const AI_LINE = "你发给 Agent 的内容，以及你在有 Agent 的群里说的话，会交给 AI 模型服务商来生成回复；交给谁、保存多久，见隐私政策。";
 const ADULT_MISSING = "请确认你已年满 18 岁";
 const AGREE_MISSING = "请先阅读并同意服务条款和隐私政策";
 const ACCEPTANCE = { termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, adult: true };
@@ -243,6 +245,8 @@ describe("sign-in", () => {
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
     // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
     ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
+    // An account whose 14 days after asking to delete it are over: the request is final, the account no longer exists.
+    ["account_deleted", 401, "这个账号已经删除，不能再登录了。"],
     ["network_error", 0, "连不上服务，请检查网络后重试。"],
   ])("%s is shown on the form", async (code, status, text) => {
     const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(status, code))) });
@@ -382,6 +386,14 @@ describe("register", () => {
       const link = within(agree).getByRole("link", { name });
       expect([name, link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel"), link.classList.contains("text-link")]).toEqual([name, href, "_blank", "noopener", true]);
     }
+  });
+
+  it("names the third-party AI beside the agreement, before the box is ticked (App Review 5.1.2(i): disclosed, then explicit permission)", async () => {
+    await open();
+    const agree = screen.getByRole("checkbox", { name: AGREE_LABEL });
+    expect(screen.getByText(AI_LINE)).toBeTruthy();
+    // Said as the box's own description, so a screen reader reads it with the box.
+    expect(agree.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(AI_LINE);
   });
 
   it("terms_outdated (the page is older than the documents) asks for a reload", async () => {
@@ -526,6 +538,12 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
     expectLegalLinks();
     // The page asked for stays the address, to open once accepted.
     expect(place()).toBe("/chat/00000000-0000-4000-8000-0000000000c1");
+  });
+
+  it("names the third-party AI beside the agreement there too, and says in one line what the new versions changed", async () => {
+    await gate();
+    expect(screen.getByText(AI_LINE)).toBeTruthy();
+    expect(document.body.textContent).toContain(`服务条款和隐私政策有了新版本：${LEGAL_CHANGES}`);
   });
 
   it("sends nothing until both are ticked; then records them and opens the app", async () => {

@@ -51,12 +51,12 @@ const shownTo = async (errandId: string, ownerId: string) =>
   ).rows.map((r) => r.what);
 
 /** A cross-owner thread closed by `close` (settled, or ended by A's End) — both finals owed, X's queued — whose X's final run is returned. */
-async function closed(close: "settled" | "ended"): Promise<SeededErrand & { s: string; xFinal: string }> {
+async function closed(close: "settled" | "provisional" | "ended"): Promise<SeededErrand & { s: string; xFinal: string }> {
   const e = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
   const s = e.s!;
   await db.tx(async (t) => {
     await lockConversation(t, s);
-    if (close === "settled") expect(await settleErrand(t, e.errand.id, 72, { built: LIFTED })).toBe(true);
+    if (close !== "ended") expect(await settleErrand(t, e.errand.id, 72, { built: LIFTED, provisional: close === "provisional" })).toBe(true);
     else expect(await endErrand(t, e.errand.id, "cancelled", { by: a.id, built: LIFTED })).not.toBeNull();
     await takeFinals(t, e.errand.id, LIFT20);
   });
@@ -65,15 +65,54 @@ async function closed(close: "settled" | "ended"): Promise<SeededErrand & { s: s
   return { ...e, s, xFinal: run.rows[0]!.id };
 }
 
-/** X's final run `run` refused at its admission for A's points, ended as the port ends it (engine.ts `reportEnded`, the money cause). */
-async function refusedForPoints(e: SeededErrand & { s: string; xFinal: string }): Promise<void> {
+/** X's final run `run` (Y's with `side` target) refused at its admission for its owner's points, ended as the port ends it (engine.ts `reportEnded`, the money cause). */
+async function refusedForPoints(e: SeededErrand & { s: string; xFinal: string }, side: "initiator" | "target" = "initiator"): Promise<void> {
+  const run =
+    side === "initiator"
+      ? e.xFinal
+      : (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'final' and status = 'queued'", [e.errand.id, e.y])).rows[0]!.id;
   await db.tx(async (t) => {
     await lockConversation(t, e.s);
-    await t.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [e.xFinal]);
-    const ran = { errandId: e.errand.id, step: "report" as const, report: "final" as const, side: "initiator" as const, turn: null, revision: 0, threadSeq: null, id: e.xFinal };
+    await t.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [run]);
+    const ran = { errandId: e.errand.id, step: "report" as const, report: "final" as const, side, turn: null, revision: 0, threadSeq: null, id: run };
     await reportEnded(t, ran, { status: "failed", error: "no_quota" }, LIFT20);
   });
 }
+
+describe("a thread settled with things open whose summary will not be written: no line says the summary has them (hardening 62, 94)", () => {
+  test("X's final refused for A's points: A reads 先谈到这里，还有没定的 (`unsettled`), then points_self, then no_summary — never `provisional`; one ending counted", async () => {
+    const e = await closed("provisional");
+    await refusedForPoints(e);
+    const metrics: Array<Record<string, unknown>> = [];
+    await deliver({ db, log: counting(metrics), built: LIFTED }, e.errand.id);
+    expect(await shownTo(e.errand.id, a.id)).toEqual(["unsettled", "points_self", "no_summary"]);
+    expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
+    const text = (await db.query<{ t: string }>("select m.body ->> 'text' as t from errand_deliveries d join messages m on m.id = d.message_id where d.errand_id = $1 and d.code = 'unsettled'", [e.errand.id])).rows[0]!.t;
+    expect(text).toBe("先谈到这里，还有没定的。");
+  });
+
+  test("Y's final refused for its owner's points: B reads `unsettled_b`, then no_summary_b — never `provisional_b`", async () => {
+    const e = await closed("provisional");
+    await refusedForPoints(e, "target");
+    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    expect(await shownTo(e.errand.id, b.id)).toEqual(["unsettled_b", "no_summary_b"]);
+  });
+
+  test("both finals refused otherwise (lost, a pause, an access ending): each owner reads the one closing line, without the summary", async () => {
+    const e = await closed("provisional");
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [e.errand.id]);
+    await refuseFinal(db, e.errand.id, ["initiator", "target"]);
+    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    expect([await shownTo(e.errand.id, a.id), await shownTo(e.errand.id, b.id)]).toEqual([["unsettled"], ["unsettled_b"]]);
+  });
+
+  test("a summary written keeps the line that names it", async () => {
+    const e = await closed("provisional");
+    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "（总结）", byObligation: true }));
+    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    expect(await shownTo(e.errand.id, a.id)).toEqual(["report", "provisional"]);
+  });
+});
 
 describe("flip review / I3 step 4: X's final refused for A's points", () => {
   test("a settled thread: A reads done, then points_self, then no_summary — and errand_ended is counted once, `done`", async () => {

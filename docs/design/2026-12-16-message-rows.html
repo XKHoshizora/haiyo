@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天里每条消息怎么排 · 三种样子对比（2026-12-16）</title>
+<style>
+  /* The page itself: plain, so that the three versions are what one looks at. */
+  body { margin: 0; background: #f4f3f8; color: #1d1b2e; font: 15px/1.7 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
+  main { max-width: 1560px; margin: 0 auto; padding: 28px 24px 80px; }
+  h1 { font-size: 26px; margin: 0 0 8px; }
+  .intro { max-width: 860px; color: #4a4763; margin: 0 0 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 16px 0 8px; padding: 14px 18px; background: #fff; border-radius: 12px; border: 1px solid #e3e0f2; }
+  .legend div { max-width: 460px; }
+  .legend b { display: inline-block; min-width: 1.4em; }
+  .pick { display: inline-block; margin-left: 6px; padding: 0 8px; border-radius: 6px; background: #5b4fd6; color: #fff; font-size: 13px; font-weight: 600; }
+  h2 { font-size: 21px; margin: 44px 0 4px; padding-top: 18px; border-top: 2px solid #e3e0f2; }
+  .sub { color: #585571; margin: 0 0 14px; }
+  h3 { font-size: 16px; margin: 22px 0 10px; color: #4a4763; }
+  .grid { display: grid; grid-template-columns: repeat(3, auto); gap: 14px 24px; margin-bottom: 18px; justify-content: start; align-items: start; }
+  .col-head { font-weight: 700; font-size: 15px; }
+  .col-head .pick { vertical-align: 1px; }
+  .pair { display: flex; gap: 10px; }
+  .cap { font-size: 12px; color: #585571; margin-top: 4px; }
+  .desk { display: grid; grid-template-columns: 1fr; gap: 18px; }
+  .desk-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+  .scaled { width: calc(1008px * 0.45); height: calc(var(--h) * 0.45); overflow: hidden; border-radius: 10px; box-shadow: 0 2px 10px rgba(40, 32, 80, 0.12); }
+  .scaled > .frame { transform: scale(0.45); transform-origin: 0 0; }
+
+  /* ───────── the app's look (its own colours and sizes), in each theme */
+  .frame { --ink: #1d1b2e; --ink-2: #4a4763; --ink-3: #585571; --line: rgba(120, 110, 180, 0.18); --bubble: rgba(255, 255, 255, 0.85); --mine: #cdc3fb;
+    --tag-bg: #e6e0ff; --tag-ink: #3d2fb3; --tag-line: rgba(91, 79, 214, 0.25); --bg: #f1effd;
+    --glow: radial-gradient(60% 50% at 8% 0%, rgba(255, 214, 236, 0.75), transparent 70%), radial-gradient(50% 45% at 100% 8%, rgba(206, 214, 255, 0.85), transparent 70%), linear-gradient(135deg, #f4effd, #eef0ff 55%, #f8eefa);
+    position: relative; overflow: hidden; border-radius: 14px; color: var(--ink); background: var(--bg); background-image: var(--glow);
+    font-size: 14px; line-height: 1.5; box-shadow: 0 2px 10px rgba(40, 32, 80, 0.12); }
+  .frame.dark { --ink: #ecebf8; --ink-2: #c4c1dc; --ink-3: #aba8c8; --line: rgba(180, 170, 255, 0.14); --bubble: rgba(43, 39, 71, 0.85); --mine: #3a3275;
+    --tag-bg: #2b2656; --tag-ink: #c5beff; --tag-line: rgba(110, 98, 235, 0.25); --bg: #121020;
+    --glow: radial-gradient(60% 50% at 8% 0%, rgba(120, 64, 150, 0.28), transparent 70%), radial-gradient(50% 45% at 100% 8%, rgba(64, 76, 180, 0.3), transparent 70%), linear-gradient(135deg, #15112a, #110f24 55%, #171026); }
+  .phone { width: 360px; }
+  .wide { width: 1008px; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .bar .face { width: 40px; height: 40px; font-size: 18px; }
+  .bar strong { font-size: 17px; }
+  .bar small { display: block; color: var(--ink-2); font-size: 12px; font-weight: 400; }
+  .list { display: flex; flex-direction: column; gap: 22px; padding: 14px 12px 20px; }
+  .wide .list { padding: 18px 22px 24px; gap: 24px; }
+  .list.tight { gap: 14px; }
+  .face { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 17px; }
+  .msg { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
+  .msg.mine { flex-direction: row-reverse; }
+  .main { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 78%; min-width: 0; }
+  .wide .main { max-width: 640px; }
+  .mine .main { align-items: flex-end; }
+  .meta { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+  .meta strong { color: var(--ink); font-size: 13px; }
+  .tag { display: inline-flex; align-items: center; height: 19px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; background: var(--tag-bg); color: var(--tag-ink); border: 1px solid var(--tag-line); }
+  .bubble { padding: 9px 13px; border-radius: 4px 12px 12px 12px; background: var(--bubble); border: 1px solid var(--line); overflow-wrap: anywhere; font-size: 15px; }
+  .mine .bubble { background: var(--mine); border-color: transparent; border-radius: 12px 4px 12px 12px; }
+  .stack { display: flex; flex-direction: column; gap: 6px; align-items: inherit; }
+  .gap-face { width: 40px; flex: none; }
+  .time-line { align-self: center; font-size: 12px; color: var(--ink-3); padding: 1px 10px; border-radius: 9px; background: rgba(120, 110, 180, 0.08); }
+  .frame.dark .time-line { background: rgba(255, 255, 255, 0.06); }
+</style>
+</head>
+<body>
+<main>
+<h1>聊天里每条消息怎么排</h1>
+<p class="intro">同一段对话，用三种样子排出来，方便直接比较。每种都有手机（360 宽）和电脑（1440 宽的窗口）两种尺寸，浅色和深色各一份。对话内容都是编的。</p>
+<p class="intro">已经先改了一处：和自己的 Agent 聊天时，Agent 的每条回复不再写「主人：你」（这句话对整段聊天都成立，所以不用每条都说）。下面三种都已是这个样子。</p>
+<div class="legend">
+  <div><b>A</b> 现在的样子：每条消息都有头像、名字和时间。</div>
+  <div><b>B</b> 像微信：两个人聊天时不显示名字，群里才显示；时间不跟着每条消息，隔了一段时间才在中间显示一次。<span class="pick">推荐</span></div>
+  <div><b>C</b> 合在一起：同一个人连着说的几条，名字、头像和时间只在第一条显示一次。</div>
+</div>
+<p class="intro"><b>为什么推荐 B：</b>两个人聊天时，谁说的话一看左右就知道，名字和时间每条都写一遍只是重复；群里需要名字，但时间同样不必每条都有。B 和大家每天用的微信一样，读起来最安静。C 在消息很多的群里也省地方，但同一个人连着说的几条没有头像，往上翻时不容易一眼看出是谁说的。</p>
+
+<div id="sheet"></div>
+</main>
+
+<script>
+// ───────── the three conversations (invented) and the three ways to draw them
+const PEOPLE = {
+  me: { name: "林知夏", face: "林", color: "#5b4fd6" },
+  lin: { name: "小林", face: "小", color: "#d97706" },
+  chen: { name: "陈一鸣", face: "陈", color: "#059669" },
+  wang: { name: "王晓雨", face: "王", color: "#0891b2" },
+  ji: { name: "小记", face: "小", color: "#7c3aed", agent: true, owner: "me" },
+  mo: { name: "阿默", face: "阿", color: "#db2777", agent: true, owner: "lin" },
+  group: { name: "周末爬山小分队", face: "周", color: "#4f46e5" },
+};
+const CONVERSATIONS = [
+  {
+    title: "两个人的聊天",
+    sub: "我（林知夏）和小林。",
+    head: ["lin", "小林"],
+    group: false,
+    messages: [
+      ["lin", "05:03", "周末去杭州的事你考虑得怎么样了？"],
+      ["me", "05:03", "周六早上八点北山路集合，先去宝石山看日出。"],
+      ["lin", "05:04", "好呀，就按你说的来"],
+      ["lin", "05:04", "对了"],
+      ["lin", "05:04", "我妈问能不能带她一起去"],
+      ["lin", "09:30", "她想去灵隐寺"],
+      ["me", "09:41", "好啊，那我们走慢一点。"],
+    ],
+  },
+  {
+    title: "和自己的 Agent 聊天",
+    sub: "我和我的 Agent「小记」。",
+    head: ["ji", "小记"],
+    group: false,
+    messages: [
+      ["me", "20:10", "帮我记一下：周六八点北山路集合"],
+      ["ji", "20:10", "记下了：周六早上八点，北山路集合。要我前一天晚上提醒你吗？"],
+      ["me", "20:11", "好"],
+      ["ji", "20:11", "好的，周五晚上九点提醒你。"],
+      ["me", "22:30", "明天天气怎么样？"],
+      ["ji", "22:30", "明天杭州多云，最高 12 度，早上有点凉，记得带件外套。"],
+    ],
+  },
+  {
+    title: "五个成员的群（有 Agent）",
+    sub: "群「周末爬山小分队」：我、小林、陈一鸣，还有我的 Agent「小记」和小林的 Agent「阿默」。",
+    head: ["group", "周末爬山小分队"],
+    group: true,
+    messages: [
+      ["lin", "10:02", "周六去爬山吗？北高峰那条线"],
+      ["chen", "10:02", "去！几点出发？"],
+      ["chen", "10:03", "我可以开车，能坐四个人"],
+      ["me", "10:05", "八点北山路见。@小记 帮大家看看天气"],
+      ["ji", "10:05", "周六杭州多云转晴，最高 14 度，适合爬山。"],
+      ["chen", "10:06", "好，那我早点出门"],
+      ["mo", "11:30", "小林让我提醒大家：山上风大，带件外套。"],
+      ["lin", "11:31", "+1"],
+    ],
+  },
+];
+const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+/** A pause long enough for a time line of its own (as WeChat: some minutes). */
+const PAUSE = 5;
+
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+const face = (who) => {
+  const f = el("span", "face", PEOPLE[who].face);
+  f.style.background = PEOPLE[who].color;
+  return f;
+};
+function meta(who, time, conv, { name = true, showTime = true } = {}) {
+  const p = PEOPLE[who];
+  const m = el("div", "meta");
+  if (who === "me") {
+    if (showTime) m.append(el("span", "", time));
+    if (name) m.append(el("strong", "", "你"));
+    return m;
+  }
+  if (name) m.append(el("strong", "", p.name));
+  if (p.agent) m.append(el("span", "tag", "Agent"));
+  // In a group an Agent's owner is said (as today); in one's own chat with one's own Agent it no longer is.
+  if (p.agent && conv.group) m.append(el("span", "", `主人：${PEOPLE[p.owner].name === "林知夏" ? "你" : PEOPLE[p.owner].name}`));
+  if (showTime) m.append(el("span", "", time));
+  return m;
+}
+function message(who, parts, conv, metaOptions) {
+  const li = el("div", `msg${who === "me" ? " mine" : ""}`);
+  li.append(face(who));
+  const main = el("div", "main");
+  if (metaOptions) main.append(meta(who, parts[0][0], conv, metaOptions));
+  const stack = el("div", "stack");
+  for (const [, text] of parts) stack.append(el("div", "bubble", text));
+  main.append(stack);
+  li.append(main);
+  return li;
+}
+
+/** A: today — every message its face, its name and its time. */
+function drawA(conv, list) {
+  for (const [who, time, text] of conv.messages) list.append(message(who, [[time, text]], conv, { name: true, showTime: true }));
+}
+/** B: as WeChat — no names between two, names (not mine) in a group; no time per message, a centred time line after a pause. */
+function drawB(conv, list) {
+  let last = null;
+  for (const [who, time, text] of conv.messages) {
+    if (last === null || minutes(time) - last >= PAUSE) list.append(el("div", "time-line", time));
+    last = minutes(time);
+    const showName = conv.group && who !== "me";
+    list.append(message(who, [[time, text]], conv, showName ? { name: true, showTime: false } : null));
+  }
+}
+/** C: grouped — a run of one sender's messages (with no pause) under one face, one name and one time. */
+function drawC(conv, list) {
+  let run = null;
+  const flush = () => run && list.append(message(run.who, run.parts, conv, { name: true, showTime: true }));
+  for (const [who, time, text] of conv.messages) {
+    if (run && run.who === who && minutes(time) - run.at < PAUSE) {
+      run.parts.push([time, text]);
+      run.at = minutes(time);
+    } else {
+      flush();
+      run = { who, parts: [[time, text]], at: minutes(time) };
+    }
+  }
+  flush();
+}
+const VERSIONS = [
+  ["A", "现在的样子", drawA, false],
+  ["B", "像微信", drawB, true],
+  ["C", "合在一起", drawC, false],
+];
+
+function frame(conv, draw, theme, size) {
+  const f = el("div", `frame ${size} ${theme}`);
+  const bar = el("div", "bar");
+  bar.append(face(conv.head[0]));
+  const title = el("strong", "", conv.head[1]);
+  if (conv.group) title.append(el("small", "", "5 位成员"));
+  bar.append(title);
+  f.append(bar);
+  const list = el("div", `list${draw === drawB ? " tight" : ""}`);
+  draw(conv, list);
+  f.append(list);
+  return f;
+}
+
+const sheet = document.getElementById("sheet");
+for (const conv of CONVERSATIONS) {
+  sheet.append(el("h2", "", conv.title), el("p", "sub", conv.sub));
+  // Side by side: the three versions in a row, one row light and one row dark; the phone first, then the computer.
+  const rows = (size, label, wrap) => {
+    sheet.append(el("h3", "", label));
+    for (const theme of ["light", "dark"]) {
+      const grid = el("div", "grid");
+      for (const [letter, name, draw, picked] of VERSIONS) {
+        const col = el("div");
+        const head = el("div", "col-head", `${letter} · ${name}${theme === "dark" ? "（深色）" : ""}`);
+        if (picked) head.append(el("span", "pick", "推荐"));
+        col.append(head, wrap(frame(conv, draw, theme, size)));
+        grid.append(col);
+      }
+      sheet.append(grid);
+    }
+  };
+  rows("phone", "手机（360 宽）", (f) => f);
+  rows("wide", "电脑（1440 宽的窗口里的聊天区，缩小到 45% 显示）", (f) => {
+    const box = el("div", "scaled");
+    box.append(f);
+    return box;
+  });
+}
+// Each scaled box takes its frame's own height (scaled with it).
+requestAnimationFrame(() => {
+  for (const box of document.querySelectorAll(".scaled")) box.style.setProperty("--h", `${box.firstElementChild.offsetHeight}px`);
+});
+</script>
+</body>
+</html>

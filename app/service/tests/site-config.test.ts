@@ -18,7 +18,7 @@ import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.
 /**
  * What the back office says of the site's models becomes the list the site uses (src/site-config.ts, docs/design/2026-12-16-admin-models-
  * and-services.md §5): each entry checked alone, a model of a connection built from its route alone, whom a model is offered to, the jobs
- * pinned and what gives way when what they name is gone — and migration 153, which copies 站点模型's changes in as version 1.
+ * pinned and what gives way when what they name is gone — and migration 155, which copies 站点模型's changes in as version 1.
  */
 
 const DEPLOYED: SiteModel[] = [
@@ -201,8 +201,8 @@ describe("the running list", () => {
     expect(app.deps.config.siteModels.map((m) => m.id)).toEqual(["d/free", "d/paid"]);
   });
 
-  it("153: applied last; its Down drops both tables and the connections' keys (the deployment's own slots stay), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {
-    const NAME = "153_site_connections";
+  it("155: applied last; its Down drops both tables and the connections' keys (the deployment's own slots stay), and the app goes on with the deployment's list; Up copies 站点模型's changes as version 1 (下架 as no new people, an entry left with nothing to say not copied)", async () => {
+    const NAME = "155_site_connections";
     expect(lastMigration()).toBe(NAME);
     expect(DOWN_REMOVES[NAME] ?? "").toMatch(/site_versions/);
     await connect();

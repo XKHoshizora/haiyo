@@ -465,7 +465,7 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
       if (rows[0] === undefined) throw new CommandRefused(404, "version_gone");
       const parsed = parseBody(rows[0].body);
       const its = buildSite(deploymentOf(ctx.config), parsed, connections).models;
-      // (A version written before jobs were pinned — 站点模型's, copied by 153 — gets the jobs its own list gives.)
+      // (A version written before jobs were pinned — 站点模型's, copied by 155 — gets the jobs its own list gives.)
       const picked = deploymentJobs(ctx.config, its);
       restored = { models: parsed.models, jobs: { memory: parsed.jobs.memory !== undefined ? parsed.jobs.memory : picked.memory, look: parsed.jobs.look !== undefined ? parsed.jobs.look : picked.look } };
     }

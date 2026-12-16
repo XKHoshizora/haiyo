@@ -49,6 +49,8 @@ describe("the registry: one entry per named command", () => {
     "agent.enable": { agentId: randomUUID() },
     "report.dismiss": { reportId: randomUUID() },
     "report.material": { reportId: randomUUID() },
+    // (A message report's 移除这条消息, migration 150: tests/content-reports.test.ts.)
+    "message.hide": { reportId: randomUUID() },
     "account.grant": { principalId: randomUUID(), points: "5" },
     "account.takeBack": { principalId: randomUUID(), points: "5" },
     "account.reverse": { principalId: randomUUID(), entryId: "12" },
@@ -65,6 +67,9 @@ describe("the registry: one entry per named command", () => {
     "connection.retire": { connection: randomUUID(), expected: null },
     "site.publish": { expected: null, models: [{ id: "vendor/model", audience: "no_new" }] },
     "site.restore": { expected: "2", version: "0" },
+    // (每日额度: the free points a day, others' daily part, memory's daily amount, the search and picture prices, tests/admin-site-numbers.test.ts.)
+    "siteNumber.set": { name: "freeDaily", expected: null, day: "2026-12-16", value: 300_000_000 },
+    "siteNumber.clear": { name: "searchPrice", expected: { value: 7_000_000 }, day: "2026-12-16", action: "restore" },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
     expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
@@ -87,6 +92,9 @@ describe("the registry: one entry per named command", () => {
     expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
     expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });
     expect(COMMANDS["account.reverse"]).toMatchObject({ permission: "points.reverse", danger: "money" });
+    // What people get each day and what a search and a picture cost (每日额度): the owner's, with a fresh proof.
+    expect(COMMANDS["siteNumber.set"]).toMatchObject({ permission: "site.numbers", danger: "money" });
+    expect(COMMANDS["siteNumber.clear"]).toMatchObject({ permission: "site.numbers", danger: "money" });
   });
 
   it("asks for a fresh proof wherever the page's dialog does: every danger but normal, and the ordinary decisions about a person or a report and the opening of a report's material (`proof`)", () => {

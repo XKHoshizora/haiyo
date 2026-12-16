@@ -14,7 +14,7 @@ import { jpegWithGps } from "./helpers/images.ts";
 import { protocolStub, type ProtocolStub } from "./helpers/models.ts";
 
 /**
- * The golden test of docs/design/2026-12-16-admin-models-and-services.md §5 "First start after 153": the same environment with the back
+ * The golden test of docs/design/2026-12-16-admin-models-and-services.md §5 "First start after 155": the same environment with the back
  * office's tables EMPTY gives the deployment's configuration exactly — and after every deployment route is moved in (搬进后台: each a
  * connection of the back office, its models entries with their routes, its key copied into its own slot), a list deep-equal but for
  * where each key is kept, and THE SAME REQUEST BYTES for every job:
@@ -161,7 +161,7 @@ describe("golden: the back office's tables change nothing until it publishes, an
     expect(before.look.raw).toContain("image");
   });
 
-  it("a model 站点模型 had changed (version 1 of migration 153) keeps its values in effect when its route is moved in", async () => {
+  it("a model 站点模型 had changed (version 1 of migration 155) keeps its values in effect when its route is moved in", async () => {
     const config = app.deps.config;
     await db.query("insert into site_versions (body, audit_id) values ($1::jsonb, 1)", [
       JSON.stringify({ models: [{ id: "golden/claude", label: "改过的名字", inputMicroPerToken: 2500, audience: "no_new" }], jobs: {} }),

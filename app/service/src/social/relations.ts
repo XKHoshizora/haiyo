@@ -1,4 +1,5 @@
 import type { Queryable } from "../db.ts";
+import { leavingSql } from "../principals/active.ts";
 import { orderedPair } from "./pair.ts";
 
 // Read-only questions about a pair. A leaf module, so conversations can ask them without importing
@@ -13,6 +14,15 @@ import { orderedPair } from "./pair.ts";
 export const blockedEitherWay = (one: string, others: string): string =>
   `exists (select 1 from blocks blk
             where (blk.blocker_id = ${one} and blk.blocked_id in (${others})) or (blk.blocked_id = ${one} and blk.blocker_id in (${others})))`;
+
+/**
+ * SQL boolean: `reader` (a SQL expression, null for nobody) set a block on one of `parties` (SQL expressions of principal ids) or on an
+ * owner of one of them — whether a social conversation's `blocked` is theirs to be told (`socialCanSendMany`, `friendChatsCanSend`).
+ */
+export const blockedByReader = (reader: string, parties: readonly string[]): string =>
+  `(${reader} is not null and exists (select 1 from blocks rdb where rdb.blocker_id = ${reader} and rdb.blocked_id in (${parties
+    .flatMap((p) => [p, `(select rdo.owner_id from principals rdo where rdo.id = ${p})`])
+    .join(", ")})))`;
 
 /** Any block between the two, either direction. If both block, `a`'s own block is reported. */
 export async function blockBetween(t: Queryable, a: string, b: string): Promise<null | { blocker: string }> {
@@ -31,7 +41,11 @@ export async function areFriends(t: Queryable, a: string, b: string): Promise<bo
   return (rowCount ?? 0) > 0;
 }
 
-export type DirectRefusal = "not_friends" | "blocked";
+/**
+ * Why a direct message is refused: no friendship, a block either way, or the other person has deleted their account (`account_closed`:
+ * their 14 days, or erased since — accounts/deletion.ts; nobody can write to them).
+ */
+export type DirectRefusal = "not_friends" | "blocked" | "account_closed";
 
 /** Why a direct message between the two must be refused, or null. A block wins over missing friendship. */
 export async function canDirectSend(t: Queryable, a: string, b: string): Promise<null | DirectRefusal> {
@@ -45,13 +59,14 @@ export async function canDirectSend(t: Queryable, a: string, b: string): Promise
  */
 export async function canDirectSendMany(t: Queryable, a: string, others: string[]): Promise<Map<string, null | DirectRefusal>> {
   if (others.length === 0) return new Map();
-  const { rows } = await t.query<{ other: string; blocked: boolean; friends: boolean }>(
+  const { rows } = await t.query<{ other: string; blocked: boolean; friends: boolean; leaving: boolean }>(
     `select o.id as other,
+            coalesce((select ${leavingSql("lp")} from principals lp where lp.id = o.id), false) as leaving,
             ${blockedEitherWay("$1::uuid", "o.id")} as blocked,
             exists (select 1 from friendships f
                      where f.a_id = least($1::uuid, o.id) and f.b_id = greatest($1::uuid, o.id)) as friends
        from unnest($2::uuid[]) as o (id)`,
     [a, others],
   );
-  return new Map(rows.map((r) => [r.other, r.blocked ? "blocked" : r.friends ? null : "not_friends"]));
+  return new Map(rows.map((r) => [r.other, r.leaving ? "account_closed" : r.blocked ? "blocked" : r.friends ? null : "not_friends"]));
 }

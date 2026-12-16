@@ -8,10 +8,10 @@ import { keyMaySend } from "./providers/interfaces.ts";
  * What the back office says of the site's models and its own jobs (docs/design/2026-12-16-admin-models-and-services.md §5, slice 1, with
  * "After review"), and the list the running app uses, made from it.
  *
- * Two tables (migration 153): `site_connections` — the vendors the site buys from, connected on 供应商 — and `site_versions`, append-only,
+ * Two tables (migration 155): `site_connections` — the vendors the site buys from, connected on 供应商 — and `site_versions`, append-only,
  * whose LAST row is live: `{models: [entry], jobs: {memory?, look?}}`. An entry names a site model by its id and says
  * - of a model of the deployment's `SITE_MODELS`: its name, 免费/付费, its two prices (only as 站点模型 left them: version 1, copied by
- *   153 — the new pages type no price), and whom it is offered to;
+ *   155 — the new pages type no price), and whom it is offered to;
  * - of a model of a connection (a vendor connected on 供应商, or a deployment route moved in): its ROUTE — the connection and the
  *   vendor's name for it — and everything that was copied when it was saved (window, output limit, abilities, `thinkingSwitch` derived
  *   as for people's own models, the official price and the points it gave), so nothing of it follows the catalogue by itself.
@@ -274,10 +274,10 @@ const toConnection = (r: ConnectionRow): SiteConnection => ({
   createdAt: r.created_at,
 });
 
-/** Whether `err` is PostgreSQL's undefined_table: a schema from before migration 153 (a test of an older migration; a Down). */
+/** Whether `err` is PostgreSQL's undefined_table: a schema from before migration 155 (a test of an older migration; a Down). */
 const noTable = (err: unknown): boolean => (err as { code?: string }).code === "42P01";
 
-/** The connections not taken back, oldest first; none before migration 153. */
+/** The connections not taken back, oldest first; none before migration 155. */
 export async function readConnections(q: Queryable): Promise<SiteConnection[]> {
   try {
     const { rows } = await q.query<ConnectionRow>(
@@ -291,7 +291,7 @@ export async function readConnections(q: Queryable): Promise<SiteConnection[]> {
   }
 }
 
-/** The live version (the last row), parsed; null while there is none, or before migration 153. */
+/** The live version (the last row), parsed; null while there is none, or before migration 155. */
 export async function readLive(q: Queryable, log?: Log): Promise<LiveVersion | null> {
   try {
     // (By the column, a number: `9` before `10`.)
