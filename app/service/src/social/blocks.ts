@@ -1,3 +1,4 @@
+import { endWaitingWhere } from "../agents/external/waiting.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { appendDirectNotice } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
@@ -71,6 +72,18 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built, people);
     // Agent friends (step A §2.3): the blocker's own Agents are no longer that Agent's friends (`barred`), after its row was taken above.
     if (kind === "agent") await endFriendshipsOnBlock(t, blocker, blocked);
+    // The 留言 between the two sides, wherever they wait — a group's too (the review of 2026-12-16; a social conversation's went with its
+    // row above): the blocker's own left for that Agent, or for an Agent of that person's, are withdrawn, and so are that person's left
+    // for the blocker's Agents — on purpose: blocking someone means no longer receiving from them, as in WeChat, so what they left waiting
+    // for the blocker's Agents ends too (the controller's ruling of 2026-12-16). Set aside as an ignored one is
+    // (agents/external/waiting.ts `endWaitingWhere`); nobody else's is touched. A block made before this ran is met at the release.
+    await endWaitingWhere(
+      t,
+      kind === "agent"
+        ? "r.agent_id = $1 and $2 in (r.caller_id, r.receipt_to)"
+        : "(r.owner_id = $1 and $2 in (r.caller_id, r.receipt_to)) or (r.owner_id = $2 and $1 in (r.caller_id, r.receipt_to))",
+      [blocked, blocker],
+    );
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };
 }

@@ -43,19 +43,21 @@ export async function reserveFriendCalls(deps: FriendJudgeDeps, ownerId: string,
   return refusal;
 }
 
-/** The guard ranks at most this many items. Keep its two caps together: whichever binds also
- * decides how many batches an optional question must leave room for. */
+/** The guard ranks at most this many items: whichever of its two caps binds. */
 export function guardItemsLimit(E: Config["errands"]): number {
   return Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
 }
 
-/** The guard reserves one batch at a time. Even a single item in its last batch needs a whole
- * call, and the next speaker's items are unknown here. Leave a full guard at every limit under
- * the same day lock, without charging those calls. A closed threshold sends no batches. */
-export function reserveOptional(deps: FriendJudgeDeps & { config: Pick<Config, "errands"> }, ownerId: string, signal: AbortSignal) {
-  const E = deps.config.errands;
-  const spare = E.revealsAt === null ? 0 : Math.ceil(guardItemsLimit(E) / REVEALS_PER_CALL);
-  return reserve(deps, ownerId, 1, "guard", undefined, undefined, { signal, spare });
+/**
+ * One optional question (agents/promise.ts): asked of ordinary replies, so its number grows with every reply on the site. It is
+ * counted as the chats' own calls are, and refused once anybody's calls have used the first half of an allowance — the owner's, the
+ * chats' share or the site's day. The other half is then left to what an Agent's chat needs; nothing else changes for anybody.
+ * A refusal is counted (`friend_judge_refused {which: "optional"}`), so the day's figures say whether the half ever binds.
+ */
+export async function reserveOptional(deps: FriendJudgeDeps, ownerId: string, signal: AbortSignal) {
+  const refusal = await reserve(deps, ownerId, 1, "guard", undefined, undefined, signal);
+  if (refusal !== null && refusal !== "no_judge") deps.log.info({ metric: "friend_judge_refused", which: "optional", reason: refusal }, "an optional judgement was not asked");
+  return refusal;
 }
 
 /** A group worker can die after reserving and before recording the decision. The mark goes with both counters, never in
@@ -73,7 +75,7 @@ const OPTIONAL_PART = 0.5;
 async function reserve(
   deps: FriendJudgeDeps, ownerId: string, calls: number, which: FriendWhich, alsoOwner?: string,
   group?: { conversationId: string; lease: string },
-  optional?: { signal: AbortSignal; spare: number },
+  optional?: AbortSignal,
 ): Promise<FriendJudgeRefusal | null> {
   const F = deps.config.friends;
   const judgeConfig = deps.config.judge;
@@ -94,19 +96,14 @@ async function reserve(
         n -= current.rows[0].judge_reserved;
         if (n <= 0) return null;
       }
-      // A connection may still be waiting when the optional caller gives up. Bound
-      // that wait too, and never spend a guard's place after the caller left.
-      const spare = optional?.spare ?? 0;
-      // An optional question is asked of ordinary replies, so its number grows with every reply on the site. It may only
-      // ever use the first half of each allowance: what Agents' chats and the guards NEED is never crowded out by it, and
-      // once its half is gone the optional question is simply not asked for the rest of the day (nothing else changes).
-      const over = (used: number, limit: number) => used + n + spare > limit || (optional !== undefined && used + n > limit * OPTIONAL_PART);
+      // An optional caller gives up soon: its wait for a lock is bounded too, and nothing is counted after it left.
+      const over = (used: number, limit: number) => used + n > (optional ? limit * OPTIONAL_PART : limit);
       if (optional) {
-        optional.signal.throwIfAborted();
+        optional.throwIfAborted();
         await t.query("set local lock_timeout = '1s'");
       }
       await lockJudgementsOn(t, day);
-      optional?.signal.throwIfAborted();
+      optional?.throwIfAborted();
       const used = await t.query<{ mine: number; theirs: number; all_calls: number; starts: number }>(
         `select coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $2), 0)::int as mine,
                 coalesce(sum(continue_calls + guard_calls + start_calls) filter (where owner_id = $3::uuid), 0)::int as theirs,
@@ -121,7 +118,7 @@ async function reserve(
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
       // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
       if (over(await judgementsOn(t, day), judgeConfig.dailyLimit)) return "site";
-      optional?.signal.throwIfAborted();
+      optional?.throwIfAborted();
       const column = COLUMN[which];
       await t.query(
         `insert into friend_judge_usage (owner_id, day, ${column}) values ($1, $2::date, $3)
@@ -130,7 +127,7 @@ async function reserve(
       );
       if (group) await t.query("update agent_groups set judge_reserved = $2 where conversation_id = $1", [group.conversationId, calls]);
       await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
-      optional?.signal.throwIfAborted();
+      optional?.throwIfAborted();
       return null;
     });
   } catch {

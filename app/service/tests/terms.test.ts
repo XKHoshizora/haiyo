@@ -224,13 +224,14 @@ describe("the service refuses every signed-in call until the documents in force 
     expect(again.isClosed).toBe(false);
   });
 
-  test("only GET /api/me and POST /api/me/terms are let through without the acceptance (src/session.ts, nowhere else)", () => {
+  // …and deleting one's account (accounts/deletion.ts): leaving never waits for agreeing to new terms.
+  test("only GET /api/me, POST /api/me/terms and POST /api/me/delete are let through without the acceptance", () => {
     const files = (dir: string): string[] =>
       readdirSync(new URL(dir, import.meta.url), { withFileTypes: true }).flatMap((e) =>
         e.isDirectory() ? files(`${dir}${e.name}/`) : e.name.endsWith(".ts") ? [`${dir}${e.name}`] : [],
       );
     const exempt = files("../src/").flatMap((f) => [...readFileSync(new URL(f, import.meta.url), "utf8").matchAll(/requirePrincipal\(req, \{ beforeTerms: true \}\)/g)].map(() => f));
-    expect(exempt).toEqual(["../src/session.ts", "../src/session.ts"]);
+    expect(exempt.sort()).toEqual(["../src/accounts/deletion.ts", "../src/session.ts", "../src/session.ts"]);
   });
 });
 describe("with LEGAL.required off (the default while the texts are drafts): nothing is asked, recorded or refused", () => {

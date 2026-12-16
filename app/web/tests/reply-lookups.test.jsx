@@ -356,7 +356,7 @@ describe("what a reply looked up", () => {
     await openChats({ messages: [...BASE, reply(3, same), reply(4, { ...same, lookups: { time: 2 }, found: [{ conversationId: A1, seq: 2 }], queries: ["几点"] })] });
     const html = (seq) => storedLi(seq).innerHTML.replaceAll(`m${seq}`, "m?").replaceAll(`回答${seq}`, "回答?");
     expect(lookupLine(3)).toBeNull();
-    expect([...storedLi(3).querySelector(".msg-main").children].map((el) => el.className)).toEqual(["msg-meta", "bubble", "msg-foot"]);
+    expect([...storedLi(3).querySelector(".msg-main").children].map((el) => el.className)).toEqual(["bubble", "msg-foot"]);
     expect(html(4)).toBe(html(3));
   });
 

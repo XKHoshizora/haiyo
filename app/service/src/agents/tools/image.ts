@@ -8,8 +8,7 @@ import { GENERATE_IMAGE, PROMPT_MAX } from "./image-words.ts";
 import { refusalWords } from "../../images/engine.ts";
 import type { Judge } from "../../judge/client.ts";
 import { decodes } from "../../images/fit.ts";
-import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { quoteWith } from "../../images/settings.ts";
+import { admittedPictureMicro, drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
 import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
@@ -458,7 +457,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   // extra reference picture for a portrait: what the owner agreed to was the one picture's price.
   if (draw.portrait?.kind === "answer" ? typeof input.as_look !== "boolean" : input.as_look !== undefined) return error(UNUSABLE);
   const portrait = draw.portrait?.kind === "create" || input.as_look === true ? draw.portrait : undefined;
-  if (portrait && (scope.place !== "own" || draw.redraw || list.length > 0 || portrait.points !== lookPrice(p))) return error(UNUSABLE);
+  // (The portrait is held to the price its reply was admitted at — what its picture is charged at —, not to one changed since.)
+  if (portrait && (scope.place !== "own" || draw.redraw || list.length > 0 || portrait.points !== lookPrice(p, await admittedPictureMicro(deps.db, scope.id)))) return error(UNUSABLE);
   // One picture per owner message: a message that has its record is answered from it, whatever is asked now — but for the owner's
   // 重新生成 (`redraw`) after an attempt that may be tried again (another run's: this run's own record answers its own second call).
   const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
@@ -548,8 +548,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       return fromRecord(scope, draw, out.record);
     case "no_points": {
       const now = p.now();
-      // (The quote of THIS drawing: one picture's, plus each picture sent.)
-      const quotePoints = formatPoints(quoteWith(p.quote, p.inputQuote, pictures.inputs.length).pointsMicro);
+      // (The quote of THIS drawing it was refused at: one picture's at its reply's price, plus each picture sent.)
+      const quotePoints = formatPoints(out.quoteMicro);
       draw.note({
         status: "no_points",
         quote: quotePoints,

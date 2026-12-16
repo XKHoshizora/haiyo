@@ -169,6 +169,8 @@ describe("the shell", () => {
     ["secret.test", "site.secrets", "/services", "外部服务", "测试"],
     ["siteModel.set", "site.models", "/site-models", "站点模型", "编辑"],
     ["siteModel.clear", "site.models", "/site-models", "站点模型", "恢复"],
+    ["siteNumber.set", "site.numbers", "/site-numbers", "每日额度", "修改"],
+    ["siteNumber.clear", "site.numbers", "/site-numbers", "每日额度", /撤回|恢复/],
   ]) {
     it(`an operator without ${permission} cannot reach ${command} even by the page's address`, async () => {
       const permissions = ALL_PERMISSIONS.filter((p) => p !== permission);

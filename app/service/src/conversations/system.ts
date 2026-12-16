@@ -401,6 +401,9 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   supplement_unsent: "{X} 还没发出的补充没有发给 {Y}。",
   // The back office (migration 118): an operator ended it (a person's account disabled; later `errand.end`) — to both owners alike.
   ended_operator: "这次托办已被管理员结束。",
+  // `provisional` / `provisional_b` once that side's summary will not be written (its final refused): nothing said of a summary.
+  unsettled: "先谈到这里，还有没定的。",
+  unsettled_b: "先谈到这里，还有没定的。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
 export const ERRAND_LINE_OTHER = "托办有了新进展";

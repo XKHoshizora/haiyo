@@ -1,14 +1,14 @@
 import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
-import { formatPoints, lockAccount, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
+import { formatPoints, lockAccount, midnightAfter, siteDay, siteDayStart } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { currentMembership, lockForWrite, peekConversation, type ConversationType, type WriteLock } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { FAILED_PICTURE, notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
-import { recordFor, REDRAWABLE } from "../images/records.ts";
+import { drawingRuns, recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
@@ -291,6 +291,11 @@ export interface GroupRunEntry {
   state: Exclude<GroupRunState, null>;
   /** Only for the Agent's owner. */
   run?: WireRun;
+  /**
+   * `image` while that reply is drawing (images/records.ts `drawingRuns`), to whoever is told it is replying: what its `activity` push
+   * said when the drawing began, for a page that loaded or connected again since. Absent otherwise.
+   */
+  activity?: "image";
 }
 
 /**
@@ -300,9 +305,16 @@ export interface GroupRunEntry {
  * itself on the reader's own Agents' entries only, `retryable` by the Agent's model as it is now (`retryable`). With the external seam
  * (`config.external`), each Agent's standing is spliced into the same statement (`standingSql`): an external Agent's queued run is shown
  * to nobody as replying (`groupRunState`), and an external Agent of the reader's is offered 重试 exactly when `retryRun` would take it —
- * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls).
+ * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls). `o.pictures`: the
+ * picture ledger is read (the port's `ledger`), so an entry whose running reply is drawing says so (`GroupRunEntry.activity`).
  */
-export async function groupRuns(q: Queryable, readerId: string, conversationId: string, config: Pick<Config, "siteModels" | "whispers"> & WithExternal): Promise<GroupRunEntry[]> {
+export async function groupRuns(
+  q: Queryable,
+  readerId: string,
+  conversationId: string,
+  config: Pick<Config, "siteModels" | "whispers"> & WithExternal,
+  o: { pictures?: boolean } = {},
+): Promise<GroupRunEntry[]> {
   if ((await runSitePlace(q, conversationId)) === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
   const seam = config.external;
   const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; external?: unknown }>(
@@ -338,11 +350,14 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
   }
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
   await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
+  const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
   const entries: GroupRunEntry[] = [];
   for (const row of rows) {
     const owns = row.owner_id === readerId;
     const state = groupRunState({ ...row, external: standings.get(row.agent_id) != null }, owns ? "owner" : "member");
-    if (state !== null) entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!]) } : {}) });
+    if (state === null) continue;
+    const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
+    entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!]) } : {}), ...draws });
   }
   return entries;
 }
@@ -1376,6 +1391,8 @@ export interface ReachedOwner {
   ownerId: string;
   agentId: string;
   pointsMicro: bigint;
+  /** When the call was refused: the notice belongs to that site day, whenever it is delivered. */
+  at: Date;
 }
 
 /**
@@ -1455,11 +1472,15 @@ export async function refuseRunCalls(t: Tx, runId: string, reason: RefusalReason
  * else takes, keeps two at once from both appending; then the Agent's own conversation and its row (`lockAgent`, the lock order).
  */
 export async function othersReachedNotice(t: Tx, config: Pick<Config, "others" | "siteTimezone">, owner: ReachedOwner, now = new Date()): Promise<StoredMessage | null> {
+  // The notice is of the site day the call was refused on: delivered once that day is over (a refusal just before midnight, a notice due
+  // since a restart), it would tell a number and an end that are no longer so — and take the place of the next day's own notice.
+  const day = siteDay(owner.at, config.siteTimezone);
+  if (siteDay(now, config.siteTimezone) !== day) return null;
   await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`others_reached:${owner.ownerId}`]);
   const told = await t.query(
     `select 1 from messages m join agent_conversations ac on ac.conversation_id = m.conversation_id
       where ac.owner_id = $1 and m.kind = 'system' and m.body ->> 'event' = 'others_limit_reached' and m.created_at >= $2 limit 1`,
-    [owner.ownerId, siteDayStart(now, config.siteTimezone, 0)],
+    [owner.ownerId, siteDayStart(owner.at, config.siteTimezone, 0)],
   );
   if (told.rowCount) return null;
   const agent = await lockAgent(t, owner.agentId);
@@ -1469,7 +1490,7 @@ export async function othersReachedNotice(t: Tx, config: Pick<Config, "others" |
     actorId: agent.id,
     agentId: agent.id,
     points: formatPoints(owner.pointsMicro),
-    resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
+    resetsAt: midnightAfter(day, config.siteTimezone).toISOString(),
   });
 }
 
@@ -1739,10 +1760,11 @@ async function refusedByOthersLimit(
   if (!(await looksReached(t, agent.ownerId, lane, config))) return false;
   // Decided under the owner's account lock (taken already where the caller's lock order needs it earlier: a no-op then).
   await lockAccount(t, agent.ownerId);
-  if (!(await othersReached(t, config, agent.ownerId, new Date()))) return false;
+  const now = new Date();
+  if (!(await othersReached(t, config, agent.ownerId, now))) return false;
   told.refused.push(...(await recordRefusal(t, conversationId, seqs, agent.id, "others_limit", behind)));
-  // The owner is told only of a refused call, of the number that refused it.
-  if (seqs.length > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId) });
+  // The owner is told only of a refused call, of the number that refused it, on the day it refused it.
+  if (seqs.length > 0) told.reached.push({ ownerId: agent.ownerId, agentId: agent.id, pointsMicro: await othersLimitOf(t, config, agent.ownerId, now), at: now });
   return true;
 }
 

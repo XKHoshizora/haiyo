@@ -162,7 +162,7 @@ describe("K2 (R3 finding 4): A's closing line is the recorded cause of the endin
     expect(await aLines(th)).toEqual(["fuse_hours"]);
   });
 
-  test("X's final of a provisional thread that cannot be made (its Agent paused) is refused with the cause's line, not `done`", async () => {
+  test("X's final of a provisional thread that cannot be made (its Agent paused) is refused with the closing line, not `done` — told without the summary it would have named (`unsettled`)", async () => {
     const th = await answerQueued("k2refused", { set: { unsure_run: 3 } });
     const r = rig(async () => ({ outcome: "unsure_low", consults: false }));
     r.gateway.reply(ANSWER);
@@ -170,7 +170,7 @@ describe("K2 (R3 finding 4): A's closing line is the recorded cause of the endin
     expect((await errandOf(th.errand.id)).provisional).toBe(true);
     await db.query("update agents set paused = true where principal_id = $1", [th.x]);
     await drain(r.worker);
-    expect(await aLines(th)).toEqual(["provisional"]);
+    expect(await aLines(th)).toEqual(["unsettled"]);
   });
 });
 

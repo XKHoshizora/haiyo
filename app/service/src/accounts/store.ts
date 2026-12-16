@@ -61,7 +61,7 @@ export function siteDay(now: Date, timezone: string): string {
 }
 
 /** `day` (`YYYY-MM-DD`) moved by `n` calendar days. */
-function addDays(day: string, n: number): string {
+export function addDays(day: string, n: number): string {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
@@ -75,13 +75,27 @@ function offsetMs(at: number, timezone: string): number {
   return local - Math.floor(at / 1000) * 1000;
 }
 
-/** The instant at which `day` (`YYYY-MM-DD`) begins in `timezone`. */
+/**
+ * The instant at which `day` (`YYYY-MM-DD`) begins in `timezone`: its first instant whose calendar day is `day`. Where the clock jumps
+ * over midnight (a zone whose summer time starts at 00:00, Asia/Beirut on 2026-03-29), there is no 00:00 that day: the day begins when
+ * the clock jumps, which the offset alone does not find (it settles on the hour before, still the previous day) — the first such instant
+ * is then searched for, to the second, within the hours around it.
+ */
 function startOfDay(day: string, timezone: string): Date {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   const wall = Date.UTC(y, m - 1, d);
   let at = wall;
   for (let i = 0; i < 3; i++) at = wall - offsetMs(at, timezone);
-  return new Date(at);
+  if (siteDay(new Date(at), timezone) === day && siteDay(new Date(at - 1000), timezone) < day) return new Date(at);
+  // The first instant of `day`, between three hours before and three after (no zone moves its clock by more around a midnight).
+  let lo = at - 3 * 3_600_000;
+  let hi = at + 3 * 3_600_000;
+  while (hi - lo > 1000) {
+    const mid = lo + Math.floor((hi - lo) / 2000) * 1000;
+    if (siteDay(new Date(mid), timezone) >= day) hi = mid;
+    else lo = mid;
+  }
+  return new Date(hi);
 }
 
 /** The start of the site day `days` before today's (0: today's own start); used for "the last 7 days". */

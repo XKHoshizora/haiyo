@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
+import type { SiteNumbers } from "./site-numbers.ts";
 
 /** Which X-Forwarded-For hops Fastify trusts: none, or those that come from these addresses / ranges. */
 export type TrustProxy = false | string[];
@@ -72,6 +73,11 @@ export interface SiteModel {
   /** Micro-points per token. */
   inputMicroPerToken: number;
   outputMicroPerToken: number;
+  /**
+   * Micro-points per token of input the vendor read from its prompt cache (metering/prices.ts `costMicro`), never charged above
+   * `inputMicroPerToken`. Absent: such input costs what any input costs, as before there was one.
+   */
+  cachedInputMicroPerToken?: number;
   maxOutputTokens: number;
   contextTokens: number;
   vision: boolean;
@@ -119,6 +125,7 @@ const siteModelSchema = z.strictObject({
   model: z.string().min(1),
   inputMicroPerToken: z.number().int().min(0),
   outputMicroPerToken: z.number().int().min(0),
+  cachedInputMicroPerToken: z.number().int().min(0).optional(),
   maxOutputTokens: z.number().int().positive(),
   contextTokens: z.number().int().positive(),
   vision: z.boolean(),
@@ -242,7 +249,8 @@ export interface ToolsConfig {
   /**
    * Whole points one reply may spend before it must answer: no tool round after its first is started that could take it
    * past this (src/agents/port-impl.ts `extend`), so a reply costs at most the larger of this and its first round (which
-   * admission alone bounds), and its one last call.
+   * admission alone bounds), and its one last call. The search price never changes it: a reply's searches are a number of them,
+   * this over `TOOLS.web.pointsMicroPerSearch` (src/site-numbers.ts `searchRoom`), whatever the back office sets the price to.
    */
   maxPoints: number;
   /**
@@ -785,9 +793,13 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 
 // A reply that ends in a promise (docs/design/2026-12-15-said-it-would.md). The measured question
 // belongs to the reply in every room. A null threshold closes it as it closes the other judgements.
+// `promptCache` changes the input itself: the changing lines of the system text move behind the ones that
+// stay, on every protocol, and Anthropic is told where to cache. Off until a trial on a real vendor has
+// shown both what it saves and that the answers are as good (README, "Calling a model").
 const replySchema = z.strictObject({
   unkeptPromise: z.enum(["off", "observe", "on"]).default("on"),
   unkeptPromiseAt: threshold(0.7),
+  promptCache: z.enum(["off", "on"]).default("off"),
 });
 
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
@@ -1165,6 +1177,29 @@ export interface MemoryConfig {
     digest: "off" | "testers" | "on";
     /** The owners (principal ids) `digest: "testers"` writes the week's note for. */
     digestTesters: string[];
+    /**
+     * 怎么跟你说话 (slice 1, memory/manners.ts). "off" (default) — every request is byte for byte what it was before slice 1, and nothing
+     * is written. "observe" — the owner's complaints about how a reply was said are named by the review, judged, counted and become habits
+     * exactly as with "on", but no reply is given one and nobody is shown one. "on" — the replies in the owner's own conversation are
+     * given them, and the Agent's page shows them.
+     *
+     * Observing is not free of effect: it adds a question to every review of an owner's own conversation in which a line of theirs
+     * answers a reply (about 450 tokens), and asks the decision model about each complaint. So each step waits for a measurement:
+     * - off → observe: the review bench with the question (`scripts/calibrate-memory.mjs --mode review --manners`) loses no window the
+     *   same run without it keeps.
+     * - `mannerAt` set: `scripts/calibrate-manners.mjs --measure reaction`, `form`, `persona` on the tuning half (pick the wording, take
+     *   the threshold), then each `--heldout --at <it>` once, PASS. Until then a null threshold lets nothing start by itself.
+     * - observe → on: two weeks of observing with the thresholds set (the `manner_*` counters: `manner_again` is the base rate `on` must
+     *   beat), and the flattery probe (`--probe --at <form>`) PASS.
+     */
+    manner: "off" | "observe" | "on";
+    /**
+     * How sure the decision model must be (memory/manner-questions.ts; scripts/calibrate-manners.mjs measures it). Null — as each is until
+     * it was measured — concludes nothing, so nothing is kept: only what reaches them is, and every use checks it again. `complaint`: a line is the owner's own complaint of that kind,
+     * at this or more. `form`: the wish is only about wording, at this or more. `persona`: it turns round what the persona sets, at this
+     * or more (such a one never starts by itself).
+     */
+    mannerAt: { complaint: number | null; form: number | null; persona: number | null };
   };
 }
 
@@ -1174,6 +1209,9 @@ const renamedReviewWeight = (v: unknown): unknown => {
   const { reviewMessageChars, ...rest } = v as Record<string, unknown>;
   return Object.hasOwn(rest, "reviewMessageWeight") ? rest : { ...rest, reviewMessageWeight: reviewMessageChars };
 };
+
+/** A threshold that holds nothing until it was measured: null by default. */
+const measured = z.number().gt(0).max(1).nullable().default(null);
 
 const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   model: z.string().min(1).max(200).nullable().default(null),
@@ -1235,6 +1273,10 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digest: z.enum(["off", "testers", "on"]).default("testers"),
     // At most 100, as `ERRANDS.onlyOwners`: a list for a trial, not a way to run the site.
     digestTesters: z.array(z.uuid()).max(100).default([]),
+    // "off" until the review bench has run with it (above): observing already changes the review's request.
+    manner: z.enum(["off", "observe", "on"]).default("off"),
+    // Above 0, as `explicitAt`: at 0 every answer would be a yes.
+    mannerAt: defaulted({ complaint: measured, form: measured, persona: measured }),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 
@@ -1412,7 +1454,7 @@ const envSchema = z.object({
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
-  /** JSON object of reply judgements. Observe asks and counts the question but never adds a turn. */
+  /** JSON object of how replies are made: their judgements (observe asks and counts the question but never adds a turn) and the prompt cache. */
   REPLY: jsonVariable(replySchema, replySchema.parse({})),
   /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
   IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
@@ -1668,8 +1710,16 @@ export interface Config {
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
   siteModels: SiteModel[];
-  /** Free daily allowance of site-model use, in micro-points. */
+  /**
+   * Free daily allowance of site-model use, in micro-points: the DEPLOYMENT's. Read only through src/site-numbers.ts `siteNumber`, which
+   * knows the back office's change of it (每日额度).
+   */
   freeDailyMicro: bigint;
+  /**
+   * 每日额度 (src/site-numbers.ts): the back office's changes of the free daily points, others' daily part, memory's daily amount and the
+   * search and picture prices, as last published from `site_settings` (`publishSiteNumbers`); none at load.
+   */
+  siteNumbers: SiteNumbers;
   /**
    * The accounting day's time zone (`SITE_TIMEZONE`, default UTC): IANA name of the zone whose midnight ends every daily count. Never what
    * a person is told the time is (accounts/zone.ts).
@@ -2008,6 +2058,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
     freeDailyMicro: e.FREE_DAILY_POINTS,
+    siteNumbers: {},
     siteTimezone: e.SITE_TIMEZONE,
     agentTiers: e.AGENT_TIERS,
     agentMaxConcurrentRuns: e.AGENT_MAX_CONCURRENT_RUNS,

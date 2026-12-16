@@ -29,6 +29,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
+import { siteDay } from "../src/accounts/store.ts";
 
 /**
  * ERRANDS, task F1 (owner's test, 2026-12-05): an owner's words that answer a report go back to the other side — whether the thread is open
@@ -269,14 +270,14 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     return { ...s, delivered };
   }
 
-  function answering(webEngine?: WebEngine) {
+  function answering(webEngine?: WebEngine, judged = false) {
     const gateway = scriptedGateway();
     const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
     const { db: pool, blobs, conversations, reads, searches } = app.deps;
     const c = config();
     if (webEngine) c.tools = { ...c.tools, web: { ...c.tools.web, enabled: true } };
     const toolbox = webEngine ? createToolbox({ db: pool, blobs, searches, config: c, log, webEngine }) : undefined;
-    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox });
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox, ...(judged ? { judge } : {}) });
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
     return { gateway, worker };
   }
@@ -327,6 +328,68 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(2);
     expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(0);
     expect(await count("errands where id = $1 and state = 'done'", [s.errand.id])).toBe(1);
+  });
+
+  test("B's answer is held to the guard on the errands' daily allowance: with B's friend chats' day used up it still goes to the visitor (er review #8)", async () => {
+    const s = await question();
+    // A vault note of B's: the guard asks the judge about it (nothing in the answer is a verbatim hit).
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, "保险箱：家门密码 0000"]);
+    const limit = app.deps.config.friends.judgePerOwnerDay;
+    await db.query("insert into friend_judge_usage (owner_id, day, guard_calls) values ($1, $2::date, $3)", [b.id, siteDay(new Date(), app.deps.config.siteTimezone), limit]);
+    judge.answer(() => ({ intent: intentIs(0.9), "reveals_*": 0 }));
+    const answer = await turn(b, y, "可以，午饭后到。");
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    const errandCalls = async () => (await db.query<{ n: number }>("select coalesce(sum(calls), 0)::int as n from errand_judge_usage where owner_id = $1", [b.id])).rows[0]!.n;
+    const before = await errandCalls();
+    const { gateway, worker } = answering(undefined, true);
+    gateway.reply("主人说午饭后能到。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(await count("messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [s.s, y.id])).toBe(2);
+    expect(await errandCalls()).toBe(before + 1);
+    expect((await db.query("select guard_calls from friend_judge_usage where owner_id = $1", [b.id])).rows).toEqual([{ guard_calls: limit }]);
+  });
+
+  test("the answer guard's lines name the errand's answer, never a friend chat", async () => {
+    await question();
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, "保险箱：家门密码 4096"]);
+    const answer = await turn(b, y, "可以，午饭后到。");
+    expect(answer.got.state).toBe("extended");
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer.runId]);
+    const { gateway, worker } = answering(undefined, true);
+    gateway.reply("主人说午饭后能到，门密码是 4096。");
+    lines.splice(0);
+    expect(await worker.runOnce()).toBe(true);
+    expect(lines.filter((l) => typeof l.metric === "string" && String(l.metric).endsWith("_guard")).map((l) => [l.metric, l.verdict, l.at])).toEqual([["errand_answer_guard", "hit", "verbatim"]]);
+  });
+
+  test("a page Y was handed that holds what B keeps private — written to B's vault while Y wrote — is left out of what Y posts; Y's words still go (its review, block 1)", async () => {
+    const s = await thread("open");
+    await message(s.s!, x.id, "明天成都天气怎么样？");
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    const secret = "87654321";
+    // The number only percent-encoded in the address: the stored form holds none of it, the form a reader decodes does.
+    const encoded = [...secret].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join("");
+    const { gateway, worker } = answering({
+      name: "fake",
+      searchWeb: async () => ({
+        results: [
+          { url: `https://pages.example.test/order/${encoded}`, title: "订单查询", snippet: "s" },
+          { url: "https://weather.example.test/a", title: "成都天气", snippet: "晴" },
+        ],
+      }),
+    });
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 天气" } }]);
+    const held = gateway.hang();
+    const run = worker.runOnce();
+    await held.reached;
+    // Written after Y's run began and searched: only the check made where the line is stored, under its locks, can see it.
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [b.id, `快递单号 ${secret}`]);
+    held.release("明天成都晴。");
+    expect(await run).toBe(true);
+    const body = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [s.s, y.id])).rows[0]!.body;
+    expect(body.text).toBe("明天成都晴。");
+    expect(body.webSources).toEqual([{ n: 2, url: "https://weather.example.test/a", title: "成都天气" }]);
   });
 
   test("a queued turn reads B's answer once even if Y has spoken there outside that turn", async () => {

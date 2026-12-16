@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
+import { webSourcesOf } from "../messages/lookups.ts";
 import { askReveals, isCountRefusal, REVEALS_PER_CALL, reserveCalls, type ErrandJudgeDeps } from "./judge.ts";
 import { ranked } from "./notes.ts";
 import type { GuardText } from "./seams.ts";
@@ -185,6 +186,58 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
 
 // The verbatim guard itself (`guardHit`, pure) lives in vault/verbatim.ts, a module with no errand in it; re-exported for its callers here.
 export { guardHit } from "../vault/verbatim.ts";
+
+/**
+ * `field` with each percent-encoded character decoded on its own (`%34` → `4`, `%E7%8E%8B` → 「王」) and every `%` that encodes none
+ * left as it is (`50%`, half of a character). Decoding the whole field at once fails on the first such `%`, and a check that then reads
+ * only the stored form misses what a reader decodes after it (`折扣 50% · %34%30%39%36`, `…/%34%30%39%36?q=50%`).
+ */
+function percentDecoded(field: string): string {
+  return field.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    const bytes = run.match(/%[0-9a-f]{2}/gi)!;
+    let out = "";
+    for (let i = 0; i < bytes.length; ) {
+      // (How many bytes the character takes, read from its first one in UTF-8; a byte that starts none decodes to nothing and stays.)
+      const lead = parseInt(bytes[i]!.slice(1), 16);
+      const length = lead < 0xc0 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      try {
+        out += decodeURIComponent(bytes.slice(i, i + length).join(""));
+        i += length;
+      } catch {
+        out += bytes[i];
+        i += 1;
+      }
+    }
+    return out;
+  });
+}
+
+/** A page's title or address in each form a reader may meet it: as stored, and percent-decoded when that differs (an address's path). */
+function pageForms(field: string): string[] {
+  const decoded = percentDecoded(field);
+  return decoded === field ? [field] : [field, decoded];
+}
+
+/**
+ * What a line someone else reads keeps of the web pages its run was handed (`webSources`, where its text cites them `webCites`): every page
+ * whose title and address — as stored and percent-decoded, each field apart so that no match straddles two — meet none of `items` under
+ * the verbatim guard (`guardHit`: what the speaking side may not tell). A page that does is left out of what is stored and shown, and its
+ * citation in the text draws nothing, as for a page not shown at all. It never ends anything: only an Agent's own words can (a page is
+ * someone else's text, full of years and dates). With every page left out the line still says it was handed pages (`plainLinks`), so its
+ * own links stay plain text. THE rule for every line shown to someone else, applied where the line is stored, under its locks
+ * (agents/conversation.ts `postAsAgent`: a step, Y's answer, a friend chat's line, a visitor's reply; extension.ts `publishExtension`: an
+ * extension, a supplement). Pure.
+ */
+export function shownFields<T extends { webSources?: unknown; webCites?: unknown }>(fields: T, items: readonly GuardItem[]): T & { plainLinks?: true } {
+  const handed = webSourcesOf(fields.webSources);
+  if (handed.length === 0 || items.length === 0) return fields;
+  const kept = handed.filter((s) => ![...pageForms(s.title), ...pageForms(s.url)].some((f) => guardHit(f, items)));
+  if (kept.length === handed.length) return fields;
+  const numbers = new Set(kept.map((s) => s.n));
+  const cites = Array.isArray(fields.webCites) ? (fields.webCites as Array<{ n: number }>).filter((c) => numbers.has(c.n)) : [];
+  const { webSources: _sources, webCites: _cites, ...rest } = fields;
+  return { ...rest, ...(kept.length > 0 ? { webSources: kept } : { plainLinks: true as const }), ...(cites.length > 0 ? { webCites: cites } : {}) } as T & { plainLinks?: true };
+}
 
 /**
  * The guard on `text` for errand `errandId` (its items at `revision`, the run's: `guardItems`): true is a hit. Counted `errand_guard {at}`

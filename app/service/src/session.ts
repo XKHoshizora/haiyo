@@ -10,7 +10,7 @@ import { acceptanceFields, assertCurrentVersions, LEGAL_VERSIONS, recordAcceptan
 import { memoryChoice, memoryModelUsable } from "./memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "./memory/language.ts";
 import { getDream, getMemoryLanguage, getMemoryModel, getNewNotes } from "./memory/store.ts";
-import { principalDisabledSql } from "./principals/active.ts";
+import { leavingSql, operatorDisabledSql, principalDisabledSql } from "./principals/active.ts";
 import { handleChangeAvailableAt } from "./principals/store.ts";
 import { NOTIFICATION_DETAILS, shownNotificationDetail } from "./push/detail.ts";
 import { perPrincipalLimit } from "./limits.ts";
@@ -83,8 +83,8 @@ export async function requirePrincipal(req: FastifyRequest, { beforeTerms = fals
   if (cookies.length > 0) sessionCookies.set(req, cookies);
   if (!session || !session.user.emailVerified) throw new AppError(401, "unauthenticated");
   const { db } = req.server.deps;
-  const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; disabled: boolean; accepted: boolean }>(
-    `select p.id, p.handle, p.display_name, p.avatar_version, ${principalDisabledSql("p")} as disabled, ${TERMS_ACCEPTED_SQL} as accepted
+  const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; disabled: boolean; leaving: boolean; accepted: boolean }>(
+    `select p.id, p.handle, p.display_name, p.avatar_version, ${operatorDisabledSql("p")} as disabled, ${leavingSql("p")} as leaving, ${TERMS_ACCEPTED_SQL} as accepted
        from principals p where p.auth_user_id = $1`,
     [session.user.id, LEGAL_VERSIONS.terms, LEGAL_VERSIONS.privacy],
   );
@@ -96,6 +96,13 @@ export async function requirePrincipal(req: FastifyRequest, { beforeTerms = fals
   if (row.disabled) {
     await db.query(`delete from "session" where id = $1`, [session.session.id]);
     throw new AppError(401, "account_disabled");
+  }
+  // An account its person asked to delete (accounts/deletion.ts): the request ended every session, and a sign-in since brought it back
+  // before its session was made (auth/auth.ts, the session hook). A session that is still here anyway is one that was being made as the
+  // request committed: it ends, as the request meant.
+  if (row.leaving) {
+    await db.query(`delete from "session" where id = $1`, [session.session.id]);
+    throw new AppError(401, "unauthenticated");
   }
   // The account the page names (`X-Account`: the web names the account its data layer runs for): a request for another account than
   // this session's — someone else signed in in this browser since — is answered with nothing of this one's and does nothing as it

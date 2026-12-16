@@ -79,6 +79,17 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "本站的部署配置里没有这个模型";
     case "site_model_price_too_large":
       return PRICE_TOO_LARGE;
+    // 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the second of two tabs, a number the site does not have, a typing error.
+    case "site_number_changed":
+      return "别人刚改过，请重新打开";
+    case "site_number_day_changed":
+      return "页面打开后已经过了每天恢复的时间，请重新打开再改";
+    case "site_number_unknown":
+      return "本站现在没有这一项：画图还没有在部署配置里定价";
+    case "site_number_out_of_range":
+      return v.whole === "true" ? `这个数不对：请填 ${v.min} 到 ${v.max} 之间的整数点数。没有保存。` : `这个数不对：请填 ${v.min} 到 ${v.max} 之间的点数（最多 6 位小数）。没有保存。`;
+    case "site_number_again":
+      return "改动超过三倍，请把新的数字再输一遍。没有保存。";
     // Push's pair (revision 5 §2): which of the two is wrong; nothing was saved.
     case "push_pair_refused":
       return v.wrong === "key_id"
