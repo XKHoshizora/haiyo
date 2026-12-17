@@ -141,6 +141,9 @@ const ADDRESSES = [
 /** An `@` (or its look-alike) and the handle after it: a mention. */
 const MENTION = /[@﹫][A-Za-z0-9._-]*/g;
 
+/** Full-width punctuation of Chinese prose, kept as written: no address is built with it (a `：` before a slash is the one of `https：//`). */
+const CHINESE_PUNCTUATION = /([，；！？（）]|：(?![/／]))/u;
+
 /**
  * `text`, NFKC first (a full-width `ｅｖｉｌ．ｃｏｍ` or `https：//` is the plain one), without anything that looks like an
  * address — a URL of any scheme, an e-mail address, `www.…`, a host with a path, a bare host on a known top-level domain,
@@ -149,7 +152,7 @@ const MENTION = /[@﹫][A-Za-z0-9._-]*/g;
  * real guard: web/src/ui/Markdown.jsx.)
  */
 export function withoutAddresses(text: string): string {
-  let out = text.normalize("NFKC");
+  let out = text.split(CHINESE_PUNCTUATION).map((part, i) => (i % 2 === 0 ? part.normalize("NFKC") : part)).join("");
   for (const pattern of ADDRESSES) out = out.replace(pattern, " ");
   return out.replace(MENTION, " ").replace(SPACES, " ").trim();
 }

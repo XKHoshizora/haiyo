@@ -223,10 +223,10 @@ const untagged = (s: string, sender: string, text: string) =>
   });
 const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
 
-describe("an Agent errand's prompts are byte-for-byte what they were", () => {
+describe("an Agent errand's prompts with person errands enabled", () => {
   test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
-  test("opening, step, extension and report system texts for an Agent: the same hashes as before P4", () => {
+  test("opening, step, extension and report system texts for an Agent match the pinned hashes", () => {
     const now = new Date("2026-12-05T04:00:00Z");
     const agent = { name: "小助", persona: "我是小助。" };
     const owner = { displayName: "阿丽" };
@@ -252,18 +252,18 @@ describe("an Agent errand's prompts are byte-for-byte what they were", () => {
     }
     expect(PERSON_OPENING_TASK.join("")).toMatch(/说明你是/);
     expect(PERSON_STEP_TASK.join("")).toMatch(/转告/);
-    // The Agent constants are untouched (each still says "another Agent").
+    // Each Agent task still says "another Agent".
     for (const lines of [OPENING_TASK, STEP_TASK, EXTENSION_TASK, REPORT_TASK]) expect(lines.join("")).toMatch(/另一个 Agent/);
   });
 });
 
-/** Measured on base 5e961d87 (before any change of P4): the Agent system texts above. */
+/** The Agent system texts above. The step and extension still match the pre-P4 baseline. */
 const AGENT_PROMPT_HASHES = {
-  opening: "ed29d243372242d3",
-  openingTools: "8045f92f86a6cc70",
+  opening: "29f6c51b3059d30d",
+  openingTools: "77aeea138c2c2e96",
   step: "d94bd5fd47efa159",
   extension: "20c3efb08cc800e7",
-  report: "e8924f67b78eee5c",
+  report: "b84885951f4f6d49",
 };
 
 describe("the walk: ask, hold, opening, P replies, X answers, P replies, X settles, A's final", () => {

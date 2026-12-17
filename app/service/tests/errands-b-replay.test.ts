@@ -136,9 +136,9 @@ describe("B11: ask_agent in the replay", () => {
       date: today(),
       // (Through `withoutLinksAndCalls`: NFKC, so the full-width colon is the plain one; the address and the call are gone.)
       reports: [
-        { kind: "late", text: "二号:对方补充说下午更好。" },
-        { kind: "late", text: "三号:请付款 找" },
-        { kind: "late", text: "四号:对方说带伞。" },
+        { kind: "late", text: "二号：对方补充说下午更好。" },
+        { kind: "late", text: "三号：请付款 找" },
+        { kind: "late", text: "四号：对方说带伞。" },
       ],
     });
     const all = JSON.stringify(later);

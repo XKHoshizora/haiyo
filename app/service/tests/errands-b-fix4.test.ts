@@ -62,7 +62,7 @@ function rig(o: { wrap?: (port: DbAgentPort) => AgentPort; config?: Config } = {
 
 const OPENING = "你好，我替主人来问问周末的安排。";
 const ANSWER = "周六可以，下午三点以后。";
-const plain = (s: string) => s.replace("，", ",");
+const plain = (s: string) => s;
 
 /**
  * A one-exchange thread of A's X with B's Y that settled an hour ago: X's opening (also the errand's `opening_text`) and Y's answer in S,
@@ -203,7 +203,7 @@ describe("item 3: a thread is bounded by message sequences, not timestamps", () 
     expect((await takeX(e))?.errand.errandId).toBe(e.errand.id);
     r.gateway.reply("对方后来说周日也行。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事:周日也行。"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事：周日也行。"]);
   });
 });
 
@@ -224,7 +224,7 @@ describe("item 4: coverage is what was actually read", () => {
     expect(await takeX(e)).not.toBe(null);
     r.gateway.reply("对方更正说是周日。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正:是周日,不是周六。"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正：是周日，不是周六。"]);
     // The long text was not given: it is still owed, and the next late report reads it (from its old end, as much as fits).
     r.gateway.reply("主人贴了一段很长的话。");
     expect(await r.worker.runOnce()).toBe(true);
@@ -249,7 +249,7 @@ describe("item 4: coverage is what was actually read", () => {
     expect(await takeX(e)).not.toBe(null);
     r.gateway.reply("对方更正说是周日。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正:是周日。"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正：是周日。"]);
     expect(await r.worker.runOnce()).toBe(false);
     const row = (await readErrand(db, e.errand.id))!;
     expect([row.initiatorLate, row.initiatorOwed]).toEqual([2, null]);

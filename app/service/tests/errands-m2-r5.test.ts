@@ -261,10 +261,10 @@ describe("R5: loadEndReport and endReportSystemText (D12, v2 §3.6)", () => {
     expect(loaded.endpoint).toBe(sNext);
     // Labels reversed from Y's perspective: X -> them, Y -> you, B -> your_owner, A -> their_owner.
     expect(loaded.thread).toEqual([
-      { from: "them", text: "你好,想商量一下周六的事。", seq: t0.seqs[0] },
+      { from: "them", text: "你好，想商量一下周六的事。", seq: t0.seqs[0] },
       { from: "you", text: "我问问主人。", seq: sY },
       { from: "your_owner", text: "周六下午有空。", seq: sB },
-      { from: "their_owner", text: "太好了,看 几点?", seq: sA },
+      { from: "their_owner", text: "太好了，看 几点？", seq: sA },
       { from: "them", text: "行程草案", seq: sCap, caption: true },
     ]);
     const serialized = JSON.stringify(loaded);
@@ -304,7 +304,7 @@ describe("R5: loadEndReport and endReportSystemText (D12, v2 §3.6)", () => {
     const t0 = await thread("loadpage", [heavy, LINES[1]!]);
     const upTo = t0.seqs.at(-1)!;
     const p1 = await loadEndReport(db, { errandId: t0.errand.id, conversationId: t0.s, upTo, maxWeight: 22, after: null });
-    expect(p1.thread.map((m) => [m.from, m.text])).toEqual([["them", "你好,想商量一下周六的事。"]]);
+    expect(p1.thread.map((m) => [m.from, m.text])).toEqual([["them", "你好，想商量一下周六的事。"]]);
     expect([p1.endpoint, p1.last, p1.cut]).toEqual([t0.seqs[0], false, null]);
     const p2 = await loadEndReport(db, { errandId: t0.errand.id, conversationId: t0.s, upTo, maxWeight: 22, after: p1.endpoint, from: p1.cut });
     expect(p2.thread.map((m) => [m.from, m.text])).toEqual([["you", "甲".repeat(22)]]);

@@ -114,6 +114,23 @@ describe("J3b: INTENT sees the other names (reading c)", () => {
     expect(states()).toEqual([{ said: "让阿默去问问明天的安排", who: "阿默", others: [] }]);
   });
 
+  test("the owner's second Agent is asked once even when the asking Agent's name is its prefix", async () => {
+    await agentOf(a, "second", "小助二");
+    const said = "帮我去问一下小助二：周末露营，晴天和阴天各推荐做一件什么事？问完回来告诉我。";
+    const { got } = await turn(said);
+    expect(got.state).toBe("started");
+    expect(states()).toEqual([{ said, who: "小助二", others: [] }]);
+  });
+
+  test("a nested name takes no place among the four judged keys or their lists of other names", async () => {
+    await agentOf(a, "second", "小助二");
+    await agentOf(a, "tz", "团子");
+    await turn(`问小助二、团子、阿默和 @${y.handle}`);
+    const got = states();
+    expect(got.map((s) => s.who)).toEqual(["小助二", "团子", "阿默", `@${y.handle}`]);
+    for (const s of got) expect(s.others).not.toContain("小助");
+  });
+
   test("two matched keys: each sees the other, never itself; an owner's name typed (小林) is no key and not among others", async () => {
     await agentOf(a, "tz", "团子");
     await db.query("update principals set name_changed_at = now() - interval '30 days'");

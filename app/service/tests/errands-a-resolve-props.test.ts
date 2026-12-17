@@ -189,12 +189,18 @@ interface RResult {
   summary: string;
   judged: Array<{ kind: string; key: string; who: string; ids: string[] }>;
   veto: boolean;
-  keys: RKey[];
+  beforeCap: RKey[];
   fold: RFold;
 }
 
 /** `o` and `q` share no folded character (A7.6 as written, integration part 3 item 1: the occurrence-pair rule). */
 const disjoint = (o: ROcc, q: ROcc): boolean => o.at + o.len <= q.at || q.at + q.len <= o.at;
+
+/** A7: the name ends where the message, a space or a punctuation mark ends it. */
+function rClosed(f: RFold, o: ROcc): boolean {
+  const next = f.chars[o.at + o.len];
+  return !next || next.sep || /[\p{Punctuation}\p{White_Space}]/u.test(next.c);
+}
 
 /** A0–A10 with R-a…R-k: the decision, from scratch. */
 function reference(messages: readonly string[], rows: readonly RRow[], verdictOf: (k: { kind: string; key: string }) => RVerdict, clar?: RClar): RResult {
@@ -243,18 +249,27 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
 
   // K (A6, A8 with R-f).
   let K: RKey[];
+  let region = (_o: ROcc) => true;
   if (!clar) K = keys;
   else {
     const reply = keys.filter((k) => k.occ.some((o) => o.at >= clar.replyAt));
+    region = (o) => (o.at >= clar.replyAt) === (reply.length > 0);
     K = reply.length > 0 ? reply : keys.filter((k) => k.occ.some((o) => o.at < clar.replyAt) && k.mapped.some((id) => clar.asked.has(id))).map((k) => ({ ...k, ids: k.mapped }));
   }
+  // Try every pair of occurrences. Every short occurrence needs a clean cover, and some cover must also be closed.
+  K = K.filter((k) => {
+    if (k.kind === "handle") return true;
+    const longer = K.filter((q) => q.kind === "name" && q.ids.every((id) => !k.ids.includes(id))).flatMap((q) => q.occ.filter(region));
+    const covers = k.occ.filter(region).map((o) => longer.filter((q) => !q.tainted && q.len > o.len && q.at <= o.at && o.at + o.len <= q.at + q.len));
+    return covers.some((xs) => xs.length === 0) || !covers.flat().some((q) => rClosed(f, q));
+  });
   const firstAt = (id: string): number => Math.min(...keys.filter((k) => k.ids.includes(id)).map((k) => k.occ[0]!.at), Infinity);
   const ordered = (ids: Iterable<string>): string[] => [...new Set(ids)].sort((p, q) => firstAt(p) - firstAt(q) || (p < q ? -1 : p > q ? 1 : 0));
   const out = (summary: string, judged: RKey[] = []): RResult => ({
     summary,
     judged: judged.map((k) => ({ kind: k.kind, key: k.key, who: k.who, ids: [...k.ids].sort() })),
     veto,
-    keys,
+    beforeCap: K,
     fold: f,
   });
 
@@ -867,16 +882,17 @@ describe("resolver v4: properties (R-j scopes)", () => {
     expect(weak).toBeGreaterThan(20);
   });
 
-  test("the cap: more than 4 occurring keys ask back with no verdict asked", () => {
+  test("the cap: more than 4 keys left after nesting ask back with no verdict asked", () => {
     for (let seed = 1; seed <= SEEDS; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
       const parts = [message(r, w) + message(r, w)];
       let asked = 0;
-      const { reading, decision } = resolveText(parts, w.rows, () => (asked++, "pass"));
-      if (reading.veto || reading.keys.length <= 4) continue;
+      const ref = reference(parts, w.rows, () => "pass");
+      if (ref.veto || ref.beforeCap.length <= 4) continue;
+      const { decision } = resolveText(parts, w.rows, () => (asked++, "pass"));
       expect(asked).toBe(0);
-      expect(decision.outcome).toBe("ambiguous");
+      expect(decision).toMatchObject({ outcome: "ambiguous", reason: "cap" });
     }
   });
 });

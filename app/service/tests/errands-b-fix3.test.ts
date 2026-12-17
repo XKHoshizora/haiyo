@@ -182,7 +182,7 @@ describe("ruling 3: every report knows what it covers", () => {
     const e = await settled(await signUp(app, "Ra"), b);
     r.gateway.reply("对方说周六下午可以。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING.replace("，", ","), ANSWER.replace("，", ",")]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING, ANSWER]);
     await says(b, e.s!, "周日上午也可以。");
     r.gateway.reply("对方后来说周日上午也可以。");
     expect(await r.worker.runOnce()).toBe(true);
@@ -203,10 +203,10 @@ describe("ruling 3: every report knows what it covers", () => {
     await says(b, e.s!, "补一句：带伞。");
     held.release("对方说周六下午可以。");
     expect(await running).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).not.toContain("补一句:带伞。");
+    expect(said(r.gateway.calls.at(-1)!)).not.toContain("补一句：带伞。");
     r.gateway.reply("对方补了一句：带伞。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["补一句:带伞。"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["补一句：带伞。"]);
     expect(await reportsOf(e.errand.id)).toEqual([
       [1, "final"],
       [2, "late"],
@@ -237,7 +237,7 @@ describe("ruling 3: every report knows what it covers", () => {
     });
     r.gateway.reply("对方后来说周日也行。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事:周日也行。"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事：周日也行。"]);
   });
 
   it("a file's caption is something B said: it owes a late report and is shown to it marked as a caption, the file itself not", async () => {
@@ -299,7 +299,7 @@ describe("review finding 4 (fixed in fix round 2): a lost final keeps B's late r
     expect(await linesOf(e.errand.id)).toEqual(["done"]);
     r.gateway.reply("对方说周六下午可以，后来又说周日也行。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING.replace("，", ","), ANSWER.replace("，", ","), "我再说一句:周日也行"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING, ANSWER, "我再说一句：周日也行"]);
     expect(await r.worker.runOnce()).toBe(false);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "late"]]);
   });
@@ -341,11 +341,11 @@ describe("ruling 5: the report run gets the whole disclosed set", () => {
     r.gateway.reply("对方说周六下午可以。");
     expect(await r.worker.runOnce()).toBe(true);
     const data = reportData(r.gateway.calls.at(-1)!);
-    expect(data.opening).toBe(OPENING.replace("，", ","));
+    expect(data.opening).toBe(OPENING);
     expect(data.instructions).toEqual(["顺便问问能不能带狗"]);
     // (The edited note is no longer at its recorded version: not in the set.)
     expect(data.notes).toEqual(["笔记：小林不吃辣"]);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING.replace("，", ","), ANSWER.replace("，", ",")]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING, ANSWER]);
   });
 
   it("a late report, whose range holds only B's new words, still has the opening and the instructions: never dependent on the bounded transcript", async () => {
@@ -360,7 +360,7 @@ describe("ruling 5: the report run gets the whole disclosed set", () => {
     r.gateway.reply("对方说带狗没问题。");
     expect(await r.worker.runOnce()).toBe(true);
     const data = reportData(r.gateway.calls.at(-1)!);
-    expect([data.opening, data.instructions, said(r.gateway.calls.at(-1)!)]).toEqual([OPENING.replace("，", ","), ["顺便问问能不能带狗"], ["带狗没问题。"]]);
+    expect([data.opening, data.instructions, said(r.gateway.calls.at(-1)!)]).toEqual([OPENING, ["顺便问问能不能带狗"], ["带狗没问题。"]]);
   });
 
   it("a thread too long for the transcript's weight keeps the opening as its own item", async () => {
@@ -377,7 +377,7 @@ describe("ruling 5: the report run gets the whole disclosed set", () => {
     const data = reportData(r.gateway.calls.at(-1)!);
     // (Fix round 4, item 4: the transcript is filled from the range's old end; the long text that does not fit is left for a late report.)
     expect(said(r.gateway.calls.at(-1)!).some((t) => t.includes("很长的一段"))).toBe(false);
-    expect(data.opening).toBe(OPENING.replace("，", ","));
+    expect(data.opening).toBe(OPENING);
   });
 });
 

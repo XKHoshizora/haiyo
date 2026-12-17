@@ -13,17 +13,19 @@
  *    fold, after NFC: an ignorable that blocks canonical reordering or composition has done so before it is dropped), vertical space → `\n`,
  *    other white space → U+0020 — and the folds are concatenated. Every folded character keeps its NFC code point; every NFC code point
  *    knows the typed range it came from (a normalisation segment of the typed text). Keys are folded the same way.
- *  - KEYS (A3, R-k): per Agent of the circle its name key (≥ 2 folded code points, R-d), per Agent of W its handle key `@owner.part`, per
- *    owner of an Agent of the circle (A included) its owner keys — the owner's NAME (≥ 2) and the owner's HANDLE `@ownerhandle`, two kinds.
+ *  - KEYS (A3, R-k): per candidate of the circle its nonempty name and remark keys, per candidate of W its handle key, per
+ *    owner of an Agent of the circle (A included) its owner keys — the owner's NAME and the owner's HANDLE `@ownerhandle`, two kinds.
  *    Name, handle, owner-name and owner-handle keys are separate kinds even when their strings coincide; owner keys are never judged and
  *    never counted.
  *  - OCCURRENCE (A4): a key is a plain substring of the fold that begins at the first and ends at the last folded character of NFC code
  *    points, is not glued to a WORD character on a side where the key itself is WORD (or begins with `@`), is not followed by a combining
- *    mark and contains no separator. All occurrences count. TAINT: `@` `/` `\` before, `@` after, `. - + =` before joining a word, `.`
- *    after joining a word.
+ *    mark and contains no separator. Keep every occurrence, even overlapping and nested ones, for the whole-key test in A7.
+ *    TAINT: `@` `/` `\` before, `@` after, `. - + =` before joining a word, `.` after joining a word.
  *  - VETO (A5): a mention `@` that does not start an untainted occurrence of an Agent's handle key or of an owner's HANDLE key (an owner's
  *    display name that begins with `@` never answers a mention).
- *  - DECIDE (A7, R-a, R-b, R-g): veto → cap (more than 4 judged keys) → a verdict per key → the Agents each passing key denotes, narrowed by
+ *  - DECIDE (A7, R-a, R-b, R-g): veto → omit a name only when every occurrence lies strictly inside another candidate's untainted longer
+ *    name and at least one such covering occurrence ends at a message boundary, white space or punctuation (a closing quote is one)
+ *    → cap (more than 4 judged keys) → a verdict per key → the Agents each passing key denotes, narrowed by
  *    `co` when a name is shared (an untainted owner-key occurrence disjoint from some occurrence of the name key; every owner so
  *    typed counts, two or more ask back; an owner key equal to the shared name asks back) → one Agent,
  *    a failed handle, eligibility (by handle: discoverable, listed, a relationship or a confirmed first contact; by name: an untainted
@@ -32,7 +34,8 @@
  *    outside S asks back about it → strength.
  *  - CLARIFICATION (A8, R-f, R-i): the turn after an ask-back is read with the earlier turns. The Agents the ask-back's mapping holds carry
  *    the keys stored when it was shown; in the EARLIER turns a key denotes only by that mapping (never a current name, never a newcomer);
- *    in the reply, by the keys of W (the mapped Agents with their stored keys). The reply's keys first; `who` is a key's first occurrence.
+ *    in the reply, by the keys of W (the mapped Agents with their stored keys). Test nesting in the reply alone when judging its keys,
+ *    in the earlier text alone on fallback. `who` is still a key's first occurrence in the joined text.
  */
 
 /** The most keys judged for one decision (A6; R-k: each judged kind once). More → `ambiguous`, nothing asked. */
@@ -510,12 +513,47 @@ export function unreadableNamed(r: Reading, replyAt: number, named: readonly str
   });
 }
 
+/** A7: a separate use of the short name keeps the whole key. Without a break, the longer reading could just run into the next word. */
+function withoutNestedNames(f: Folded, keys: KeyRead[], from = 0, to = f.chars.length): KeyRead[] {
+  const names = keys.filter((k) => k.kind === "name");
+  if (names.length < 2) return keys;
+  const inTurn = (o: Occurrence): boolean => o.at >= from && o.at < to;
+  const closed = (o: Occurrence): boolean => {
+    const end = o.at + o.len;
+    const next = f.chars[end];
+    return next === undefined || f.sep[end] === true || WHITE.test(next) || /^\p{P}$/u.test(next);
+  };
+  return keys.filter((k) => {
+    if (k.kind !== "name") return true;
+    const inner = k.occ.filter(inTurn);
+    const covered = new Set<Occurrence>();
+    let certain = false;
+    for (const other of names) {
+      // A candidate's own remark and name are two names of the same recipient.
+      if (other.occ[0]!.len <= k.occ[0]!.len || other.ids.some((id) => k.ids.includes(id))) continue;
+      // Both lists are in text order. Repeated names need no new search from the start for each occurrence.
+      let first = 0;
+      for (const outer of other.occ) {
+        if (outer.tainted || !inTurn(outer)) continue;
+        while (first < inner.length && inner[first]!.at < outer.at) first++;
+        for (let i = first; i < inner.length; i++) {
+          const o = inner[i]!;
+          if (o.at + o.len > outer.at + outer.len) break;
+          covered.add(o);
+          certain ||= closed(outer);
+        }
+      }
+    }
+    return !certain || covered.size !== inner.length;
+  });
+}
+
 /**
- * K (A6; A8): the keys to judge — every occurring key; in a clarification the reply's (what they denote in W), else the earlier text's that
+ * K (A6; A8): the keys to judge after A7's nesting test. In a clarification the reply's (what they denote in W), else the earlier text's that
  * denote an Agent of S by the stored mapping (never a newcomer: R-f), each with `who` its first occurrence in the joined text (A8).
  */
 export function judged(r: Reading, c?: Clarify): KeyRead[] {
-  if (c === undefined) return r.keys;
+  if (c === undefined) return withoutNestedNames(r.folded, r.keys);
   // P1 fix round 1, D (i): in the reply, a person's key equal to an owner key (name or handle) of an Agent the ask-back holds names that
   // owner — the answer the ask-back invited ("小林的") — and no person candidate; the key keeps only what else it denotes.
   const ownerKeys = new Set<string>();
@@ -531,10 +569,11 @@ export function judged(r: Reading, c?: Clarify): KeyRead[] {
     .map((k) => (ownerKeys.has(k.key) ? { ...k, ids: k.ids.filter((id) => !isPerson(id)), mapped: k.mapped.filter((id) => !isPerson(id)) } : k))
     .filter((k) => k.ids.length > 0)
     .map((k) => ({ ...k, who: k.first }));
-  if (reply.length > 0) return reply;
-  return r.keys
+  if (reply.length > 0) return withoutNestedNames(r.folded, reply, c.replyAt);
+  const earlier = r.keys
     .filter((k) => k.occ.some((o) => o.at < c.replyAt) && k.mapped.some((id) => c.asked.has(id)))
     .map((k) => ({ ...k, ids: k.mapped, who: k.first }));
+  return withoutNestedNames(r.folded, earlier, 0, c.replyAt);
 }
 
 /**
