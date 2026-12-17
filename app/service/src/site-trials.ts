@@ -4,7 +4,8 @@ import { callLevel, providerAbilities, resolveModel, siteKeyOrigins } from "./mo
 import { ModelError, type ModelCall, type ModelGateway } from "./models/gateway.ts";
 import { rootUrl } from "./providers/base-url.ts";
 import { detectWith, firstFailure, readEveryList } from "./providers/discovery.ts";
-import { modelHints, officialPrice } from "./providers/hints.ts";
+import { catalogue } from "./providers/catalogue.ts";
+import { modelHints } from "./providers/hints.ts";
 import { derivedBaseUrl, ENDPOINT_ORDER, keyMaySend } from "./providers/interfaces.ts";
 import type { ProviderCallError, ProviderProbe } from "./providers/probe.ts";
 import type { SiteConnection } from "./site-config.ts";
@@ -298,11 +299,9 @@ export function trialView(trial: Trial): { id: string; vendor: string; name: str
   return { id: trial.id, vendor: trial.vendor, name: trial.name, host: new URL(trial.baseUrl).host, models: trial.listing, expiresAt: new Date(trial.at + TRIAL_MS).toISOString() };
 }
 
-/** The official price the site's points follow for `model` (US dollars per million tokens), or null when it is not known or is 0. */
-export function priceOf(model: string): { input: number; output: number } | null {
-  const p = officialPrice(model);
-  return p === null || p.input <= 0 || p.output <= 0 ? null : p;
-}
+/** No price in the first snapshot means we cannot yet tell an unlisted model from a priced one. */
+export const pricesKnown = (): boolean => catalogue().models.some((m) => m.cost !== undefined);
+export { officialPrice as priceOf } from "./providers/hints.ts";
 
 /** Whether `vendor` is one the page offers (a tile, or 其他地址). */
 export const knownVendor = (vendor: string): boolean => vendor === OTHER_VENDOR || siteVendors().some((v) => v.id === vendor);

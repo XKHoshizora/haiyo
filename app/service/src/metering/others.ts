@@ -3,7 +3,7 @@ import type { Config, ReasoningLevel, SiteModel } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { callLevel, outputLimit, siteLevels } from "../models/resolve.ts";
 import { searchRoom, siteNumber } from "../site-numbers.ts";
-import { costMicro } from "./prices.ts";
+import { costMicro, costsNothing, costsNothingSql } from "./prices.ts";
 
 /**
  * Others' use of an owner's Agents (README "Agent social", One number): ONE number per owner, N — the most points a site day that
@@ -13,8 +13,8 @@ import { costMicro } from "./prices.ts";
  *
  * One measure, "others' use today" (`othersUseToday`), read by admission, by every refusal at a call and by the owner's page: the
  * wallet charges settled today for replies of those lanes (their model points and their web searches alike), plus a nominal
- * `OWN_KEY_NOMINAL_MICRO` — counted, never charged — for each reply chain of those lanes on the owner's own provider key (or an external
- * Agent's on a key or a hosted vendor) admitted today (a chain: an original call and its automatic retries; failed attempts too), so that
+ * `OWN_KEY_NOMINAL_MICRO` — counted, never charged — for each reply chain of those lanes on a zero-price site model, the owner's own key,
+ * or an external Agent's key or hosted vendor admitted today (a chain: an original call and its automatic retries; failed attempts too), so that
  * an Agent on its owner's own key cannot be used by others without bound (`countsNominalSql`, the one counting rule).
  *
  * Admission is the rule (`othersAdmissible`): under the owner's account lock a reply of those lanes is admitted while the measure is
@@ -35,7 +35,7 @@ export const OWN_KEY_NOMINAL_MICRO = 6n * MICRO_PER_POINT;
 /**
  * THE counting rule (external Agents design 2026-12-01, §2.7 Counting, ruling F; S6, and S1's carried K3/K4) as SQL over the
  * `agent_runs` row `r` (an alias, or a relation's name — "" for an unqualified one): whether that run's chain counts
- * `OWN_KEY_NOMINAL_MICRO`: its `source` is `provider` (the owner's own provider key), or `external` with its billing persisted at
+ * `OWN_KEY_NOMINAL_MICRO`: its `source` is `provider` (the owner's own provider key), a site call at zero, or `external` with its billing persisted at
  * admission `key` or `vendor` (agents/external/admit.ts `admitExternal`); one on the owner's subscription counts nothing. The run's
  * authority never enters (the owner's 重试 of a visitor's key run counts; a released subscription item does not); the lanes are each
  * reader's own filter (an external run is never `proactive`: admission refuses it).
@@ -48,7 +48,7 @@ export const OWN_KEY_NOMINAL_MICRO = 6n * MICRO_PER_POINT;
  */
 export const countsNominalSql = (r: string): string => {
   const c = r === "" ? "" : `${r}.`;
-  return `(${c}source = 'provider' or (${c}source = 'external' and ${c}billing in ('key', 'vendor')))`;
+  return `(${c}source = 'provider' or ${costsNothingSql(r)} or (${c}source = 'external' and ${c}billing in ('key', 'vendor')))`;
 };
 
 /**
@@ -267,7 +267,7 @@ export async function friendUseToday(q: Queryable, config: Pick<Config, "siteTim
                 from usage_records u join agent_runs r on r.id = u.run_id
                where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid))
            + $4::bigint * (select count(*) from agent_runs r
-                            where r.owner_id = $1 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid) and r.source = 'provider'
+                            where r.owner_id = $1 and ${FRIEND_COST_SQL} and ($5::uuid is null or r.friendship_id = $5::uuid) and ${countsNominalSql("r")}
                               and r.admitted_at >= $2 and r.admitted_at < $3))::text as n`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), OWN_KEY_NOMINAL_MICRO.toString(), friendshipId ?? null],
   );
@@ -343,10 +343,10 @@ export async function friendChatsByFriend(q: Queryable, config: Pick<Config, "si
     `with turns as (
        select r.friendship_id, case when r.agent_group_revision is not null then r.conversation_id end as group_id, r.agent_id,
               coalesce(sum(u.free_micro + u.balance_micro), 0) + $4::bigint * count(*) filter (
-                where r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3) as micro
+                where ${countsNominalSql("r")} and r.admitted_at >= $2 and r.admitted_at < $3) as micro
          from agent_runs r left join usage_records u on u.run_id = r.id and u.created_at >= $2 and u.created_at < $3
         where r.owner_id = $1 and ${FRIEND_COST_SQL}
-          and (u.id is not null or (r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3))
+          and (u.id is not null or (${countsNominalSql("r")} and r.admitted_at >= $2 and r.admitted_at < $3))
         group by r.friendship_id, group_id, r.agent_id)
      select me.id as agent_id, me.display_name as agent_name, o.id as friend_id, o.display_name as friend_name,
             oo.display_name as owner_name, t.group_id, c.title, t.micro::text as points
@@ -434,11 +434,14 @@ export function othersReplyCeilingMicro(
   const run = callLevel(siteLevels(site), level);
   const out = outputLimit(site.maxOutputTokens, site.contextTokens, run, config.reasoningAllowanceTokens);
   const call = costMicro(site, Math.max(0, site.contextTokens - out), out);
-  if (!(config.tools.enabled && site.tools)) return call;
+  // The hint describes what counts against the owner's number. Searches are separate even on a zero-price model.
+  const nominal = costsNothing(site) ? OWN_KEY_NOMINAL_MICRO : 0n;
+  if (!(config.tools.enabled && site.tools)) return call + nominal;
   const bound = BigInt(config.tools.maxPoints) * MICRO_PER_POINT;
   // Its searches, while the site searches: as many as a reply may make (site-numbers.ts `searchRoom`, within `TOOLS.web.perReply`), each
   // at the price now — the price is what they cost, never a ceiling.
   const room = Math.min(searchRoom(config), config.tools.web.perReply);
   const searches = config.tools.web.enabled ? BigInt(room) * siteNumber(config, "searchPrice") : 0n;
+  if (nominal > 0n) return nominal + searches;
   return (call > bound ? call : bound) + searches + call;
 }

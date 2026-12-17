@@ -2,7 +2,7 @@ import React, { memo } from "react";
 import { AudioLines, Clapperboard, Eye, FileText, ImagePlus, Lightbulb, Video, Volume2, Wrench } from "../icons.js";
 
 /** Money: text at every width, first, and about money, not an ability. */
-export const PRICE_TEXT = { free: "免费", paid: "需余额" };
+export const PRICE_TEXT = { free: "免费", paid: "需余额", none: "不花点数" };
 /** The longest of them: every price chip (and the hidden copy that keeps its column) is as wide as this, whichever word it holds (`data-sizer`, styles.css). */
 const PRICE_SIZER = Object.values(PRICE_TEXT).reduce((a, b) => (b.length > a.length ? b : a));
 
@@ -78,7 +78,7 @@ export const ModelMarks = memo(
     const overflow = columns && kinds.length > 4;
     const visible = overflow ? [...kinds.slice(0, 2), kinds.includes("audioIn") ? "audioIn" : kinds[2]] : kinds;
     const tracks = columns && cols.length > 4 ? cols.slice(0, 4) : cols;
-    const grid = columns ? { gridTemplateColumns: tracks.map((c) => c === "price" ? "4.2em" : "var(--mark-track, 2em)").join(" ") } : undefined;
+    const grid = columns ? { gridTemplateColumns: tracks.map((c) => c === "price" ? "5.7em" : "var(--mark-track, 2em)").join(" ") } : undefined;
     return (
       <span className={`model-marks${className ? ` ${className}` : ""}`} aria-hidden={decorative || undefined} data-columns={columns ? tracks.length : undefined} style={grid}>
         {visible.map((kind, i) => {

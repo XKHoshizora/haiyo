@@ -53,6 +53,16 @@ export function assertCount(what: string, n: number): void {
 /** A site model's price; a provider model has none and costs the site nothing. */
 export type Price = NonNullable<Resolved["price"]>;
 
+/** A site call is independent of the wallet only when neither side has a price. Missing prices are never zero. */
+export const costsNothing = (price: Partial<Price> | undefined): boolean =>
+  price?.inputMicroPerToken === 0 && price.outputMicroPerToken === 0;
+
+/** The same test on the admission snapshot. Never infer it from a zero hold, a forgiven charge or today's catalogue. */
+export const costsNothingSql = (run: string): string => {
+  const c = run === "" ? "" : `${run}.`;
+  return `(${c}source = 'site' and ${c}input_micro_per_token = 0 and ${c}output_micro_per_token = 0)`;
+};
+
 /**
  * A reply keeps the price it started with (docs/design/2026-12-10-admin-site-models-and-prices.md, revision 2 §3): admission writes the
  * two unit prices it held at on the run (`agent_runs.input_micro_per_token`, `output_micro_per_token`, migration 124; metering/admit.ts

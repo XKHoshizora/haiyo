@@ -170,12 +170,12 @@ export const groupMentionsQuestion = (name) => `群里谁可以叫${name ?? "这
 
 /**
  * The hint under a level select for the model `choice` at `level`, as the service says it: on a site model the most one reply to
- * someone else can cost there (`othersCeiling`, `GET /api/models`); on my own key what each such reply counts (`othersOwnKeyPoints`),
+ * someone else can cost there (`othersCeiling`, `GET /api/models`); on my own key or 不花点数 what each such reply counts (`othersOwnKeyPoints`),
  * whatever the level, with its web searches charged besides; null when the service says nothing.
  */
 function ceilingOf(state, choice, level) {
   if (!choice || (choice.stale && !choice.kept)) return null;
-  if (choice.model.source === "site") {
+  if (choice.model.source === "site" && choice.tier !== "none") {
     const points = choice.othersCeiling?.[level];
     return typeof points === "string" ? levelCeilingText(points) : null;
   }

@@ -29,7 +29,7 @@ const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 const siteModelView = z.object({
   id: z.string(),
   label: z.string(),
-  tier: z.enum(["free", "paid"]),
+  tier: z.enum(["free", "paid", "none"]),
   vision: z.boolean(),
   pdf: z.boolean(),
   reasoning: z.array(z.enum(REASONING_LEVELS)),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PROTOCOLS, REASONING_LEVELS, type Config, type Protocol, type ReasoningLevel, type SiteJobs, type SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
+import { costsNothing } from "./metering/prices.ts";
 import { keyMaySend } from "./providers/interfaces.ts";
 
 /**
@@ -9,8 +10,7 @@ import { keyMaySend } from "./providers/interfaces.ts";
  *
  * Two tables (migration 155): `site_connections` — the vendors the site buys from, connected on 供应商 — and `site_versions`, append-only,
  * whose LAST row is live: `{models: [entry], jobs: {memory?, look?}}`. An entry names a site model by its id and says
- * - of a model of the deployment's `SITE_MODELS`: its name, 免费/付费, its two prices (only as 站点模型 left them: version 1, copied by
- *   155 — the new pages type no price), and whom it is offered to;
+ * - of a model of the deployment's `SITE_MODELS`: its name, tier, its two prices (inherited or copied from the catalogue when crossing zero), and whom it is offered to;
  * - of a model of a connection (a vendor connected on 供应商, or a deployment route moved in): its ROUTE — the connection and the
  *   vendor's name for it — and everything that was copied when it was saved (window, output limit, abilities, `thinkingSwitch` derived
  *   as for people's own models, the official price and the points it gave), so nothing of it follows the catalogue by itself.
@@ -43,7 +43,7 @@ export interface RouteEntry {
   reasoning: ReasoningLevel[];
   thinkingSwitch?: boolean;
   tools: boolean;
-  /** The vendor's official price when it was saved, US dollars per million tokens in and out; absent for a moved-in route (its points are the deployment's). */
+  /** The vendor's official price when it was saved, US dollars per million tokens in and out; absent for a moved-in route or a model the catalogue did not know. */
   official?: { input: number; output: number };
 }
 
@@ -51,7 +51,7 @@ export interface RouteEntry {
 export interface ModelEntry {
   id: string;
   label?: string;
-  tier?: "free" | "paid";
+  tier?: SiteModel["tier"];
   inputMicroPerToken?: number;
   outputMicroPerToken?: number;
   audience?: Audience;
@@ -115,7 +115,7 @@ export const entrySchema = z
   .strictObject({
     id: z.string().min(1).max(64),
     label: z.string().trim().min(1).max(100).optional(),
-    tier: z.enum(["free", "paid"]).optional(),
+    tier: z.enum(["free", "paid", "none"]).optional(),
     inputMicroPerToken: price.optional(),
     outputMicroPerToken: price.optional(),
     audience: z.enum(AUDIENCES).optional(),
@@ -125,6 +125,7 @@ export const entrySchema = z
   // Whose `me` is goes with `me` alone; a route's model stands on its own (nothing of the deployment's to fall back to).
   .refine((e) => (e.audience === "me") === (e.me !== undefined), "me with audience me alone")
   .refine((e) => e.route === undefined || (e.label !== undefined && e.tier !== undefined && e.inputMicroPerToken !== undefined && e.outputMicroPerToken !== undefined), "a route's model has its name, tier and prices")
+  .refine((e) => e.tier !== "none" || costsNothing(e), "a model offered without points must have zero prices")
   .refine((e) => e.route === undefined || e.route.contextTokens > e.route.maxOutputTokens, "a window larger than the output limit");
 
 const jobsSchema = z.strictObject({ memory: z.string().min(1).max(64).nullable().optional(), look: z.string().min(1).max(64).nullable().optional() });

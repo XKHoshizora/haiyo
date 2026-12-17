@@ -35,6 +35,7 @@ const SITE = [
   { id: "e2e-luna", label: "GPT-6 Luna", tier: "free", vision: true, pdf: true, reasoning: ["low", "high"], contextTokens: 128000, tools: true },
   { id: "e2e-haiku", label: "Claude Haiku 5.5", tier: "free", vision: true, pdf: false, reasoning: ["low"], contextTokens: 128000, tools: true },
   { id: "e2e-sol", label: "GPT-6 Sol", tier: "paid", vision: false, pdf: false, reasoning: ["low", "high"], contextTokens: 128000, tools: false },
+  { id: "e2e-local", label: "本地模型", tier: "none", vision: true, pdf: false, reasoning: ["low"], contextTokens: 128000, tools: true },
   { id: "e2e-sonnet", label: "Claude Sonnet 5.5 with a rather long label to be cut", tier: "paid", vision: true, pdf: true, reasoning: ["high"], contextTokens: 128000, tools: true },
 ];
 // My provider's (the owner's kind of list): one that sees, one that thinks and says nothing of tools — under a name the service's model
@@ -178,6 +179,7 @@ for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
     await page.setViewportSize({ width: size.width, height: size.height });
     await openFormPicker(page);
     // The site's tab: the money first, then the abilities.
+    await expectMarks(page, "本地模型", ["不花点数", "看图", "思考", "工具"]);
     await expectMarks(page, "GPT-6 Sol", ["需余额", "思考"]);
     await expectMarks(page, "GPT-6 Luna", ["免费", "看图", "思考", "工具"]);
     await expectMenuRowsFit(page);

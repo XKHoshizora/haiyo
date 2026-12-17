@@ -89,6 +89,25 @@ describe("模型与功能", () => {
     expect(document.querySelectorAll('input[inputmode="numeric"]')).toHaveLength(0);
   });
 
+  it("a newly found price is a notice until the operator picks a paying tier", async () => {
+    const local = model("local", { tier: "none", replyMicro: "0", officialReplyMicro: "700000" });
+    const server = siteServer({
+      "GET /api/admin/site": () => ({ json: { ...PAGE, models: [local] } }),
+      "POST /api/admin/commands/site.publish": ({ body }) => receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] }),
+    });
+    renderApp(server, "/models");
+    const row = (await screen.findByText("官方价格查到了，去设置里选免费或付费")).closest("tr");
+    expect(within(row).getByText("不花点数")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "设置" }));
+    const paid = await screen.findByRole("radio", { name: "付费" });
+    expect(screen.queryByRole("radio", { name: "不花点数" })).toBeNull();
+    expect(screen.getByRole("button", { name: "保存" }).disabled).toBe(true);
+    fireEvent.click(paid);
+    click("保存");
+    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(1));
+    expect(commands(server, "site.publish")[0].body.input.models).toEqual([{ id: "local", tier: "paid" }]);
+  });
+
   it("设置 sends only what changed, at once (the window); when the service asks, password and code once, sent again under the same operation id", async () => {
     let sent = 0;
     const server = siteServer({
@@ -228,18 +247,24 @@ describe("添加模型 / 添加供应商", () => {
     click("连接");
     expect(await screen.findByText("拿到模型列表，3 个")).toBeTruthy();
     expect(server.to("POST", "/api/admin/site/trials")[0].body).toEqual({ vendor: "openai", key: KEY });
-    // The cheapest priced model ticked and tried at once; the one without a known price cannot be ticked, and says why.
+    // The cheapest priced model ticked and tried at once; one without a price needs the operator to choose it.
     expect(screen.getByRole("checkbox", { name: "GPT Small" }).checked).toBe(true);
-    expect(screen.getByRole("checkbox", { name: "gpt-unknown" }).disabled).toBe(true);
-    expect(screen.getByText(/查不到这个模型的官方价格，暂时不能给大家用/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "gpt-unknown" }).disabled).toBe(false);
+    expect(screen.getByText(/查不到这个模型的官方价格，只能选「不花点数」/)).toBeTruthy();
     expect(await screen.findByText("试过了，能用 · 会用工具 · 能看图")).toBeTruthy();
     expect(server.to("POST", `/api/admin/site/trials/${TRIAL.id}/models`)[0].body).toEqual({ model: "gpt-small" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "gpt-unknown" }));
+    const choice = within(document.querySelector('[data-tier="gpt-unknown"]'));
+    expect(choice.getAllByRole("radio")).toHaveLength(1);
+    expect(choice.getByRole("radio", { name: "不花点数" }).checked).toBe(true);
+    expect(choice.getByText("这家不收费、或者是你自己的机器时选。大家用它不扣点数；要是其实收费，钱由本站出。")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "给大家用" }).disabled).toBe(false));
     // Not linked: 先只给我自己试 is not offered yet, and says why.
     expect(screen.getByRole("button", { name: "先只给我自己试" }).disabled).toBe(true);
     expect(screen.getByText("大家用它聊天时，内容会发给 OpenAI。")).toBeTruthy();
     click("给大家用");
     await waitFor(() => expect(commands(server, "connection.save")).toHaveLength(1));
-    expect(commands(server, "connection.save")[0].body.input).toEqual({ trialId: TRIAL.id, expected: "7", models: [{ model: "gpt-small", tier: "free", audience: "all" }] });
+    expect(commands(server, "connection.save")[0].body.input).toEqual({ trialId: TRIAL.id, expected: "7", models: [{ model: "gpt-small", tier: "free", audience: "all" }, { model: "gpt-unknown", tier: "none", audience: "all" }] });
     // The key went once, to the trial; nowhere else, and into no storage of the browser.
     expect(JSON.stringify(commands(server, "connection.save"))).not.toContain(KEY);
     expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain(KEY);

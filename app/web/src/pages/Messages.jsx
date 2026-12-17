@@ -394,6 +394,7 @@ function ReplyVia({ via, agentId = null }) {
   let points = "";
   if (withPoints) {
     if (model.source === "provider" && via.points === "0") points = " · 不扣点";
+    else if (model.source === "site" && via.points === "0") points = " · 不花点数";
     else if (replyPoints(via.points)) points = ` · ${replyPoints(via.points)} 点`;
   }
   // Its web searches (their price is in its points): only when its run made any.

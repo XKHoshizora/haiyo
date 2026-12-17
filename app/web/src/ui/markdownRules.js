@@ -132,7 +132,7 @@ export const APP_CLASSES = new Set(
   model-brand model-select model-select-thumb model-select-manage model-legend ams ams-popup ams-multi ams-side ams-slider ams-sheet
   ams-grid ams-rail ams-tab ams-pane ams-dot ams-pill ams-list ams-row ams-search ams-icon ams-text ams-small ams-summary ams-ends ams-track ams-fill ams-thumb ams-ticks
   model-chevron model-scrim
-  model-check model-reason model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-paid model-price-word model-more tools-unknown level-checks level-boxes side-model
+  model-check model-reason model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-none model-mark-paid model-price-word model-more tools-unknown level-checks level-boxes side-model
   select-trigger select-label select-pop select-list select-option
   handle-input handle-prefix
   image-open file-icon file-icon-document file-icon-code file-icon-image file-icon-pdf file-icon-spreadsheet file-icon-slides file-icon-archive file-icon-audio file-icon-video file-icon-other

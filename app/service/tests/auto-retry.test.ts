@@ -384,6 +384,45 @@ describe("a queued run that ends takes what waited behind it, as a run that ran 
 });
 
 describe("in the Agent's own conversation", () => {
+  it("a zero-price attempt gives its queued retry no credit on a model that now costs points", async () => {
+    const { owner, conv } = await own("ar_nomoney");
+    const priced = app.deps.config.siteModels;
+    const config: Config = {
+      ...app.deps.config,
+      freeDailyMicro: 0n,
+      siteModels: priced.map((m) => ({ ...m, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 })),
+    };
+    const { worker } = instance(config);
+    await say(owner, conv, "test");
+    gateway.fail("provider_unavailable", { status: 503 });
+    await worker.runOnce();
+    expect((await runsOf(conv)).at(-1)?.status).toBe("queued");
+    config.siteModels = priced;
+    advance(20_000);
+    await worker.runOnce();
+    expect((await runsOf(conv)).at(-1)).toMatchObject({ status: "failed", error: "no_quota" });
+  });
+
+  it.each([true, false])("a queued retry takes the new price in either direction (started at zero %s)", async (startsAtZero) => {
+    const { owner, conv } = await own("ar_reprice");
+    const priced = app.deps.config.siteModels;
+    const zero = priced.map((m) => ({ ...m, tier: "none" as const, inputMicroPerToken: 0, outputMicroPerToken: 0 }));
+    const config = { ...app.deps.config, siteModels: startsAtZero ? zero : priced };
+    const { worker } = instance(config);
+    await say(owner, conv, "test");
+    gateway.fail("provider_unavailable", { status: 503 });
+    await worker.runOnce();
+    expect((await runsOf(conv)).map((r) => r.status)).toEqual(["failed", "queued"]);
+    config.siteModels = startsAtZero ? priced : zero;
+    advance(20_000);
+    gateway.reply("ok", { usage: { inputTokens: 10, outputTokens: 5 } });
+    await worker.runOnce();
+    const rows = (await db.query(
+      `select r.input_micro_per_token > 0 as priced, u.free_micro > 0 as charged
+         from agent_runs r join usage_records u on r.id = u.run_id where r.conversation_id = $1 order by r.auto_attempt`, [conv])).rows;
+    expect(rows).toEqual([{ priced: !startsAtZero, charged: false }, { priced: startsAtZero, charged: startsAtZero }]);
+  });
+
   it("a 503: no failure is shown; the retry, queued, is claimed only once its 20 s are up (fake clock), answers, and each attempt is charged", async () => {
     const { owner, agent, conv } = await own("ar_own");
     const s = await connect(app, owner);

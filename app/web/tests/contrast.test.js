@@ -84,6 +84,7 @@ describe.each(THEMES)("the marks of a model row (%s)", (name) => {
   });
   it.each([
     ["免费", ".model-mark-free"],
+    ["不花点数", ".model-mark-none"],
     ["需余额", ".model-mark-paid"],
   ])("%s reaches 4.5:1 on its chip", (_, selector) => {
     expect(at2(ratio(t.colour(plain(selector).color), t.bg(selector)))).toBeGreaterThanOrEqual(4.5);

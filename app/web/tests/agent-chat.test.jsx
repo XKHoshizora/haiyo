@@ -398,6 +398,14 @@ describe("which model and level a reply of mine used (via)", () => {
     ]);
   });
 
+  it("uses the posted cost for a site reply even when another reply from the same model took points", async () => {
+    const zero = { ...SOL, points: "0" };
+    await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "好的", { via: SOL }), wire(A1, 4, AG1, "嗯", { via: zero })] });
+    act(() => setShowReplyPoints(true));
+    expect(viaLine(3).textContent).toContain(" · 6.9 点");
+    expect(viaLine(4).textContent).toContain(" · 不花点数");
+  });
+
   it("points only when the switch is on: · 6.9 点, at most 4 decimals; a provider's reply · 不扣点; turning it off or on changes an open conversation at once", async () => {
     const tiny = { ...SOL, points: "0.123456" };
     await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "好的", { via: SOL }), wire(A1, 4, AG1, "嗯", { via: CLAUDE }), wire(A1, 5, AG1, "零头", { via: tiny })] });
@@ -1393,6 +1401,15 @@ describe("the status line of a failed reply", () => {
       expect(statusLine().textContent, code).not.toMatch(/检查密钥|检查地址/);
       expect(within(statusLine()).queryByRole("button", { name: "重试" }) !== null, code).toBe(retryable);
     }
+  });
+
+  it("no_quota keeps its notice and opens the other models with 不花点数 first", async () => {
+    const local = { ...SITE_MODELS[0], id: "local", label: "本地模型", tier: "none" };
+    const { transport } = await openAgentChat({ handlers: { models: () => ({ ...MODELS, siteModels: [...SITE_MODELS, local] }) } });
+    await runPush(transport, runOf(R1, "failed", { error: "no_quota", retryable: true }));
+    expect(statusLine().textContent).toContain("余额不足：这个模型需要余额才能使用。");
+    await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
+    expect(rowName(pickerRows()[0])).toBe("本地模型");
   });
 
   it("no_quota links to Settings → 用量与余额", async () => {

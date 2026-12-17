@@ -83,7 +83,13 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     case "model_not_tried":
       return "这个模型还没有试过，请先试一次";
     case "price_unknown":
-      return "查不到这个模型的官方价格，暂时不能给大家用";
+      return "查不到这个模型的官方价格，只能选「不花点数」";
+    case "price_known":
+      return "官方价格查到了，去设置里选免费或付费";
+    case "prices_loading":
+      return "正在查官方价格，请稍后刷新页面";
+    case "price_too_high":
+      return "官方价格太高，暂时不能上架";
     case "model_window_small":
       return "这个模型能记住的太短，放不下一条回复";
     case "model_offered_already":
