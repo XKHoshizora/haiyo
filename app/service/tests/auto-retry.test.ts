@@ -169,6 +169,9 @@ describe("a different site model uses the existing retry", () => {
   it("allows the errand's one requeue for a passing model refusal only", () => {
     expect(causeOf({ status: "failed", error: "model_refused" })).toBe("model");
     expect(causeOf({ status: "failed", error: "model_refused", transient: true })).toBeNull();
+    expect(causeOf({ status: "failed", error: "provider_rejected", upstreamProgress: true })).toBe("model");
+    // (A passing failure in the middle of an errand still has its one requeue, as before there were stand-ins.)
+    expect(causeOf({ status: "failed", error: "provider_unavailable", upstreamProgress: true, upstreamStatus: 503 })).toBeNull();
     expect(causeOf(failedEnd("provider_rejected", { kind: "upstream", code: "provider_rejected", progress: true }))).toBe("model");
     expect(causeOf(failedEnd("provider_rejected", { kind: "upstream", code: "provider_rejected", progress: false }))).toBeNull();
   });

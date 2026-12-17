@@ -1,6 +1,7 @@
 import type { Config, SiteModel } from "./config.ts";
 import { costsNothing, type Price } from "./metering/prices.ts";
 import { takesAudio } from "./models/audio.ts";
+import { keyMaySend } from "./providers/interfaces.ts";
 import { modelRecipients } from "./recipient-terms.ts";
 import { holdShapeOf, pricesFit } from "./site-models.ts";
 import { siteKey, siteModelSlot, type WithSiteKeys } from "./site-keys.ts";
@@ -50,10 +51,18 @@ export function processors(models: readonly SiteModel[], choice: SiteModel): Sit
 
 type Routing = Pick<Config, "siteModels"> & WithSiteKeys & { siteRest?: { resting(m: SiteModel): unknown } };
 
+/**
+ * The origins a site model's key may go to (docs/design/2026-12-16-admin-models-and-services.md, After review — site calls carry
+ * `keyOrigins` as people's do): a connection's model, those its key was entered for (stored with it); a deployment's, its address's.
+ * Every request of the call is held to them on its final url, so the operator's key never leaves for another host whatever an SDK or a
+ * wrapper does to the request.
+ */
+export const siteKeyOrigins = (site: Pick<SiteModel, "baseUrl" | "keyOrigins">): string[] => (site.keyOrigins !== undefined ? [...site.keyOrigins] : [new URL(site.baseUrl).origin]);
+
 export function answering(config: Routing, id: string): SiteModel | undefined {
   const choice = config.siteModels.find(m => m.id === id);
   if (!choice) return;
   const [first, backup] = processors(config.siteModels, choice);
   return backup && config.siteRest?.resting(choice) && !config.siteRest.resting(backup) &&
-    siteKey(config, siteModelSlot(backup)) !== null ? backup : first;
+    siteKey(config, siteModelSlot(backup)) !== null && keyMaySend(backup.baseUrl, siteKeyOrigins(backup)) ? backup : first;
 }

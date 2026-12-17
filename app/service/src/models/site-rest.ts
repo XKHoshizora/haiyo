@@ -7,6 +7,9 @@ type Failure = { stamp: string; since: number; until: number; reason: string };
 const stamp = (m: Pick<ModelCall, "model" | "protocol" | "baseUrl">, key: string | null) =>
   createHash("sha256").update(JSON.stringify([m.model, m.protocol, m.baseUrl, key])).digest("hex");
 
+/** The call ran past its time (memory's and the look's deadline): unlike a call we stopped. With nothing come, the vendor did not answer. */
+const outOfTime = (call: ModelCall) => call.signal.aborted && (call.signal.reason as { name?: string } | undefined)?.name === "TimeoutError";
+
 /** One app's last failure per physical model. A single ordinary failure has no rest yet (until = 0). */
 export class SiteRest {
   private readonly failures = new Map<string, Failure>();
@@ -28,7 +31,7 @@ export class SiteRest {
   }
 
   private end(call: ModelCall, error?: ModelError) {
-    if (call.signal.aborted || error instanceof InputTooLong || error instanceof RecordingRefused) return;
+    if ((call.signal.aborted && !outOfTime(call)) || error instanceof InputTooLong || error instanceof RecordingRefused) return;
     const id = call.upstreamId!.slice("site:".length);
     if (!error && !this.failures.has(id)) return;
     const m = this.#config.siteModels.find(entry => entry.id === id);
@@ -46,8 +49,9 @@ export class SiteRest {
       const hint = error.retryAfter;
       const ms = !hint ? 60000 : "seconds" in hint ? hint.seconds * 1000 : hint.until - now;
       duration = Math.min(600000, Math.max(10000, ms));
-    } else if (error.code === "provider_rejected" || error.code === "model_refused") duration = 600000;
-    else if (passingFailure(error.code, error.upstreamStatus)) duration = this.failures.has(id) ? 120000 : 0;
+    // (A 403 can be about one request's words or place, not the key: it takes two, as any passing failure.)
+    } else if ((error.code === "provider_rejected" && error.upstreamStatus !== 403) || error.code === "model_refused") duration = 600000;
+    else if (error.code === "provider_rejected" || passingFailure(error.code, error.upstreamStatus)) duration = this.failures.has(id) ? 120000 : 0;
     else return;
     this.failures.set(id, { stamp: route, since: previous?.since ?? now, until: duration ? now + duration : 0, reason: error.code });
   }
@@ -59,13 +63,16 @@ export class SiteRest {
       listModels: p => gateway.listModels(p),
       async *stream(call, opening) {
         if (!call.upstreamId?.startsWith("site:")) return yield* gateway.stream(call, opening);
+        let began = false;
         try {
           for await (const event of gateway.stream(call, opening)) {
+            began = true;
             if (event.type === "finish") end(call);
             yield event;
           }
         } catch (error) {
           if (error instanceof ModelError) end(call, error);
+          else if (!began && outOfTime(call)) end(call, new ModelError("provider_unavailable"));
           throw error;
         }
       },

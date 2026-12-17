@@ -14,7 +14,7 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { modelRecipients } from "../recipient-terms.ts";
 import { requirePrincipal } from "../session.ts";
-import { answering, processors, termsOf } from "../site-takeovers.ts";
+import { processors, termsOf } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { noticeSchema, siteRecipients } from "../site-recipients.ts";
@@ -155,7 +155,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
       const view = (m: SiteModel) => {
         const routes = processors(config.siteModels, m);
         const main = routes[0]!;
-        const called = answering(config, m.id)!;
+        const called = main;
         const vendors = routes.map(r => modelRecipients(r.baseUrl, r.model));
         // A backup can have a larger window. Show a bound that covers either answer on the saved choice's terms.
         const ceilings = siteLevels(called).map(level => {

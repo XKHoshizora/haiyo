@@ -42,10 +42,11 @@ export function checkNewOffers(config: Config, before: Publication, after: Publi
   const previous = pinnedJobs(before.jobs, config);
   for (const m of after.list) {
     const old = before.list.find(o => o.id === m.id);
-    const prior = old ? processors(before.list, old) : [];
+    // (Its own route was agreed to when it was offered: going back to it after a replacement is no new offer.)
+    const prior = old ? [old, ...processors(before.list, old)] : [];
     for (const route of processors(after.list, m)) {
       const same = prior.some(o => o.id === route.id && o.baseUrl === route.baseUrl && o.model === route.model);
-      const newOffer = (onShelf(m) && (!old || !onShelf(old))) || (!same && !m.onlyFor && (onShelf(m) || route !== m || old?.instead));
+      const newOffer = (onShelf(m) && (!old || !onShelf({ ...old, instead: undefined }))) || (!same && !m.onlyFor && (onShelf(m) || route !== m || old?.instead));
       const newJob = (["memory", "look"] as const).some(job => after.jobs[job] === m.id && (!same || previous[job] !== m.id));
       if (!newOffer && !newJob) continue;
       const result = decision(route.baseUrl, route.model);

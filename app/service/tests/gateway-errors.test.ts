@@ -559,4 +559,19 @@ it("a site's stand-in answers during Retry-After, with dates and seconds measure
   expect(current()).toBe("b");
   key += "2";
   expect(current()).toBe("a");
+  key = KEY;
+  now += 600000;
+  // One 403 can be about this one request; a call that ran out of its time without a word is a failure like a 5xx.
+  stub.answer(respond(403, "{}"));
+  await run(ask("a"));
+  expect(current()).toBe("a");
+  stub.answer(() => {});
+  await run(watched.stream(call("openai_chat", { upstreamId: "site:a", signal: AbortSignal.timeout(50) })));
+  expect(current()).toBe("b");
+  // One that somebody stopped says nothing.
+  now += 120000;
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(new Error("stopped")), 50);
+  await run(watched.stream(call("openai_chat", { upstreamId: "site:a", signal: stop.signal })));
+  expect(siteRest.resting(a)).toBeUndefined();
 });

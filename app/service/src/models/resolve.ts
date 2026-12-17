@@ -7,8 +7,8 @@ import { contextByPrefix, modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
 import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
-import { answering, siteAudio, siteUpstream, termsOf } from "../site-takeovers.ts";
-export { siteAudio } from "../site-takeovers.ts";
+import { answering, siteAudio, siteKeyOrigins, siteUpstream, termsOf } from "../site-takeovers.ts";
+export { siteAudio, siteKeyOrigins } from "../site-takeovers.ts";
 import { takesAudio } from "./audio.ts";
 import type { ModelCall } from "./gateway.ts";
 
@@ -70,14 +70,6 @@ export function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, 
   const apiKey = site ? siteKey(config, siteModelSlot(site)) : null;
   return choice && site && apiKey !== null ? { choice, site, apiKey } : null;
 }
-
-/**
- * The origins a site model's key may go to (docs/design/2026-12-16-admin-models-and-services.md, After review — site calls carry
- * `keyOrigins` as people's do): a connection's model, those its key was entered for (stored with it); a deployment's, its address's.
- * Every request of the call is held to them on its final url, so the operator's key never leaves for another host whatever an SDK or a
- * wrapper does to the request.
- */
-export const siteKeyOrigins = (site: Pick<SiteModel, "baseUrl" | "keyOrigins">): string[] => (site.keyOrigins !== undefined ? [...site.keyOrigins] : [new URL(site.baseUrl).origin]);
 
 /** A plan may outlive a publication or a rest. Recheck both tariffs before using prepared attachments or taking a hold. */
 export function currentSitePlan(config: Pick<Config, "siteModels"> & WithSiteKeys, plan: Resolved): boolean {

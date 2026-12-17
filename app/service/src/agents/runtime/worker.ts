@@ -377,7 +377,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const interrupt = (reason: Interruption): void => {
       if (why !== null) return;
       why = reason;
-      controller.abort(new Error(`agent run interrupted: ${reason}`));
+      // (Named as any deadline's: the site's rest tells a vendor that did not answer in time from a call somebody stopped.)
+      const words = `agent run interrupted: ${reason}`;
+      controller.abort(reason === "timeout" ? new DOMException(words, "TimeoutError") : new Error(words));
     };
     const onShutdown = () => interrupt("shutdown");
     const stopCheck = setInterval(() => port.shouldStop(run) && interrupt("stop"), STOP_CHECK_MS);

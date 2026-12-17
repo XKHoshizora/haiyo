@@ -5,7 +5,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
 import { providerAbilities, providerContext, providerRoute, siteLevels } from "../models/resolve.ts";
-import { answering } from "../site-takeovers.ts";
+import { processors } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
@@ -335,7 +335,8 @@ export async function assertModelChoice(
   if (model.source === "site") {
     const site = config.siteModels.find((m) => m.id === model.id);
     if (!site || (!offeredTo(site, ownerId) && !kept)) throw new AppError(400, "invalid_request");
-    const called = answering(config, model.id)!;
+    // (Not the stand-in of this minute: what may be chosen does not flip with a rest; the call fits the level to who answers.)
+    const called = processors(config.siteModels, site)[0]!;
     listed = called.reasoning;
     offered = siteLevels(called);
   } else {
