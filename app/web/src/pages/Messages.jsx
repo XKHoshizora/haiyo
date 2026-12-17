@@ -13,6 +13,7 @@ import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
+import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
 import { isSvgName } from "../ui/diagramSource.js";
 import { useGrowDuring, useGrowOnSize } from "../ui/useGrowOnSize.js";
@@ -82,11 +83,12 @@ function Caption({ msg, quote }) {
 }
 
 /** Who sent the message and when, for the viewer's bar of a picture made from source in it (ui/DiagramBlock.jsx). */
-function MessageFrom({ msg, children }) {
+function MessageFrom({ msg, fresh, children }) {
+  const [motion] = useState(() => fresh ? new Set() : null);
   const { state } = useStore();
   const who = senderName(state, msg.from);
   const value = useMemo(() => ({ who, at: msg.at, atTitle: msg.atTitle, createdAt: msg.createdAt }), [who, msg.at, msg.atTitle, msg.createdAt]);
-  return <DiagramFrom.Provider value={value}>{children}</DiagramFrom.Provider>;
+  return <DiagramFrom.Provider value={value}><CardMotion.Provider value={motion}>{children}</CardMotion.Provider></DiagramFrom.Provider>;
 }
 
 /** A file that cannot be shown or fetched (no longer visible to me, removed): neutral, no reason given. */
@@ -503,7 +505,7 @@ export function drawsRow(state, conv, msg) {
  */
 export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
 
-export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
+export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   // (Its menu also says when it was sent, in full: the time is no longer over each message.)
@@ -613,7 +615,7 @@ export function MessageItem({ msg, conv, onReply, onJump, remote = null, flash =
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
             picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
         {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture && !msg.files) && (
-          <MessageFrom msg={msg}>
+          <MessageFrom msg={msg} fresh={fresh}>
             <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
           </MessageFrom>
         )}

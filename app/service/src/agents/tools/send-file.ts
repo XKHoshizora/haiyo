@@ -362,7 +362,8 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     if (signal.aborted) return error(UNUSABLE);
     const out = await store(deps, scope, send, { name, bytes: Buffer.from(content, "utf8"), mime }, signal, fullText, refused);
     if ("output" in out) return out;
-    return { output: { ...(out.ref === null ? {} : { file: out.ref }), note: FILE_ATTACHED, ...(protectedCells > 0 ? { cells: delimitedProtected(protectedCells) } : {}) } };
+    const note = parts.extension === "svg" ? "这张图已附在回复里，会在聊天里直接显示，不用在浏览器里打开。不要再贴图的代码。" : FILE_ATTACHED;
+    return { output: { ...(out.ref === null ? {} : { file: out.ref }), note, ...(protectedCells > 0 ? { cells: delimitedProtected(protectedCells) } : {}) } };
   }
 
   // An Excel, Word or PDF file (design 2026-12-16). The model's input goes to a making worker as it came, with the run's mark and the

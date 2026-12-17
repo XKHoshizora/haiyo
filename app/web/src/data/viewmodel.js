@@ -1,6 +1,7 @@
 // Model → the state shape the prototype's pages and selectors read (people, agents, convs, order,
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
+import { displayPreview } from "../../../shared/display-fences.mjs";
 import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { PRODUCT_NAME } from "../brand.js";
 import { isPast } from "./deadline.js";
@@ -2094,7 +2095,7 @@ export function placeWhispers(messages, whispers, { complete, toEnd, bubble = nu
 export function searchHitView(wireMessage, { meId, now }) {
   const { m, files } = readFiles(wireMessage);
   if (files) {
-    const caption = m.caption;
+    const { text: caption, mentions } = displayPreview(m.caption, mentionsIn(m.caption, m.mentions));
     const names = files.map((f) => f.name);
     return {
       key: `${m.conversationId}:${m.seq}`,
@@ -2107,12 +2108,13 @@ export function searchHitView(wireMessage, { meId, now }) {
       caption,
       text: albumHitText(names, caption, names.slice(0, 1)),
       // Its caption's mentions, ranges of `caption` (not of `text`): the list draws the caption first, then puts the names before it.
-      mentions: mentionsIn(caption, m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
+      mentions: mentions.map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
       at: formatAt(timeOf(m.createdAt), now),
     };
   }
   const attachment = m.kind === "file" ? m.attachment : null;
-  const words = m.kind === "tap" ? m.tap?.preview : m.text;
+  // A file name or a choice joined onto the fence line would hide its opening or closing marker.
+  const { text: words, mentions } = displayPreview(m.kind === "tap" ? m.tap?.preview : m.text, mentionsIn(m.text, m.mentions));
   const text = [attachment?.name, words, m.card?.preview ?? m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
   return {
     key: `${m.conversationId}:${m.seq}`,
@@ -2124,7 +2126,7 @@ export function searchHitView(wireMessage, { meId, now }) {
     // An Agent's reply that carries a picture: the list says 「[图片]」 before its words (`text` stays the words: the mentions' ranges).
     ...(pictureOf(m) ? { picture: true } : {}),
     // (Its stored mentions, so that the list can draw the words as the bubble does: a mention is @name, not the handle typed.)
-    mentions: attachment ? [] : mentionsIn(m.text ?? "", m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
+    mentions: attachment ? [] : mentions.map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
     at: formatAt(timeOf(m.createdAt), now),
   };
 }

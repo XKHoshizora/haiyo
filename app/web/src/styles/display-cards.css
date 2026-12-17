@@ -1,0 +1,37 @@
+/* Display fences have the same measure in a person's pre-wrapped text and an Agent's Markdown.
+   Give short labels room for a useful bar, and let the bubble cap that width on a phone. */
+.display-card {
+  width: 520px; max-width: 100%; margin: 0 0 10px; padding: 14px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--display-card); color: var(--ink);
+  white-space: normal; overflow-wrap: anywhere; word-break: normal;
+}
+.display-card:last-child { margin-bottom: 0; }
+.display-card :is(.rating-list, .layer-list) { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; margin: 0; list-style: none; }
+.display-card :is(.rating-list, .layer-list) > li { margin: 0; }
+.display-card small, .display-note { display: block; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.display-note { margin-top: 12px; }
+.display-card b, .display-card strong { font-weight: 600; }
+
+.rating-list { gap: 14px; }
+.rating-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.rating-row b { min-width: 0; }
+.rating-row span { flex: none; font-size: 14px; color: var(--ink-2); }
+.rating-track { height: 7px; margin: 6px 0 4px; border-radius: 4px; overflow: hidden; background: rgba(var(--mist-rgb), 0.14); }
+.rating-track i { display: block; height: 100%; border-radius: inherit; }
+.rating-list small { font-size: 13.5px; }
+
+.layer-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.layer-list > li + li::before { content: ""; display: block; margin: auto; width: 1px; height: 16px; background: var(--line-strong); }
+.layer-box {
+  flex: 1 1 92px; min-width: 0; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--surface-solid); padding: 9px 8px; text-align: center;
+}
+.layer-row[data-main] .layer-box { border-color: var(--purple-text); background: rgba(var(--purple-rgb), 0.08); }
+.layer-box strong { display: block; }
+.layer-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.layer-chips span { flex: 1 1 72px; min-width: 0; font-size: 13px; background: rgba(var(--purple-rgb), 0.13); border-radius: 7px; padding: 4px 6px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rating-list[data-grow] .rating-track i { animation: rating-grow 0.7s ease-out both; transform-origin: left; }
+  @keyframes rating-grow { from { transform: scaleX(0); } }
+}

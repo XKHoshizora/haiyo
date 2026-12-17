@@ -204,6 +204,13 @@ describe("the handle pattern is the mention pattern", () => {
 });
 
 describe("the concrete line in the system text", () => {
+  it("a reply can draw diagrams and compare by judgement with or without tools, keeping real figures in a table", () => {
+    for (const offered of [false, true]) {
+      const { text } = systemText(agent, owner, NOW, "normal", TZ, NO_NOTES, offered);
+      for (const word of ["mermaid", "svg", "```ratings\n", "```layers\n", "很高", "较高", "中等", "较低", "很低", "表格"]) expect(text.includes(word)).toBe(true);
+    }
+  });
+
   it("names the language, in Chinese like the rest, and says the instructions' own language is no hint", () => {
     expect(REPLY_LANGUAGE_FOR.ja).toBe("你要回答的那条消息是日语，这一次请全程用日语回答（包括搜索前后说的话）；这些说明是用中文写的，不代表你要用中文回答。");
     expect(REPLY_LANGUAGE_FOR.en).toBe(

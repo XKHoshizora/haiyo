@@ -1,3 +1,4 @@
+import { diagramTheme } from "../src/ui/mermaidRender.js";
 // The muted text colour is ONE token (--ink-3 in src/styles.css) and it reaches 4.5:1 (WCAG 1.4.3, text under 18.66 px bold) on
 // every background it is used on — computed here from the stylesheet itself: the page's gradient at its strongest stops, the
 // translucent columns and surfaces composited over it, the tints of a selected row, a whisper, a notice, a dialog. A token that
@@ -5,7 +6,7 @@
 // Every check runs in both themes (tests/theme-colours.js: the light tokens of `:root`, the dark ones of `:root[data-theme="dark"]`
 // over them), at the page's worst point for text — the darkest in light, the lightest in dark.
 import { describe, expect, it } from "vitest";
-import { luminance, over, pairs, plain, ratio, theme } from "./theme-colours.js";
+import { hexOf, luminance, over, pairs, plain, ratio, theme } from "./theme-colours.js";
 
 const THEMES = ["light", "dark"];
 const at2 = (x) => Number(x.toFixed(2));
@@ -165,5 +166,50 @@ describe("the two themes", () => {
     const [light, dark] = THEMES.map(theme);
     expect(luminance(light.token("--ink"))).toBeLessThan(luminance(light.token("--page-bg")));
     expect(luminance(dark.token("--ink"))).toBeGreaterThan(luminance(dark.token("--page-bg")));
+  });
+});
+
+describe.each(THEMES)("display cards (%s)", (name) => {
+  const t = theme(name);
+  const card = t.token("--display-card");
+  const box = t.token("--surface-solid");
+  const main = over(t.colour("rgba(var(--purple-rgb), 0.08)"), card);
+  it("keeps all labels, notes, reasons and chips at 4.5:1", () => {
+    for (const ground of [card, box, main]) {
+      for (const token of ["--ink", "--ink-2", "--ink-3"]) expect(ratio(t.token(token), ground), token).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(t.token("--ink"), over(t.colour("rgba(var(--purple-rgb), 0.13)"), ground))).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(ratio(t.token("--purple-text"), main)).toBeGreaterThanOrEqual(3);
+  });
+  it("has five distinct, visible fills for the bars, each with a separate word in the second ink", () => {
+    const track = over(t.colour("rgba(var(--mist-rgb), 0.14)"), card);
+    const fills = [1, 2, 3, 4, 5].map((n) => t.token(`--rating-${n}`));
+    expect(new Set(fills.map(String)).size).toBe(5);
+    for (const fill of fills) expect(ratio(fill, track)).toBeGreaterThanOrEqual(1.5);
+    expect(ratio(t.token("--ink-2"), card)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe.each(THEMES)("Mermaid on the page's tokens (%s)", (name) => {
+  const t = theme(name);
+  const { themeVariables: v, themeCSS } = diagramTheme(name, (token) => token === "--display-card" ? hexOf(t.token(token)) : t.tokens[token]);
+
+  it("has concrete colours and rounded nodes in the standalone picture", () => {
+    expect(JSON.stringify({ v, themeCSS })).not.toContain("var(--");
+    expect(themeCSS).toContain("rx: 10px");
+    expect(v.primaryColor).toBe(hexOf(t.token("--display-card")));
+    expect(v.lineColor).toBe(t.tokens["--ink-3"]);
+    expect(v.primaryTextColor).toBe(t.tokens["--ink"]);
+  });
+
+  it("keeps flowchart, sequence, pie, Gantt and class text at 4.5:1", () => {
+    for (const fill of [v.background, v.primaryColor, v.secondaryColor, v.tertiaryColor, v.noteBkgColor, v.edgeLabelBackground,
+      v.sectionBkgColor, v.altSectionBkgColor, v.taskBkgColor, v.activeTaskBkgColor, v.doneTaskBkgColor, v.critBkgColor,
+      ...Array.from({ length: 12 }, (_, i) => v[`pie${i + 1}`])]) {
+      for (const ink of [v.textColor, v.primaryTextColor, v.signalTextColor, v.noteTextColor, v.taskTextColor, v.taskTextOutsideColor, v.pieSectionTextColor, v.classText]) {
+        expect(ratio(t.colour(ink), t.colour(fill)), fill).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(ratio(t.colour(v.sequenceNumberColor), t.colour(v.signalColor))).toBeGreaterThanOrEqual(4.5);
   });
 });

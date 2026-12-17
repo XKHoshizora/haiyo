@@ -31,6 +31,12 @@
   --surface-solid: #ffffff;
   --violet-mark-filter: none;
   --picker-bg: #fcfaff;
+  --display-card: var(--picker-bg);
+  --rating-1: #b4b0c8;
+  --rating-2: #8d88a8;
+  --rating-3: #c77a1f;
+  --rating-4: #5f9a3a;
+  --rating-5: #2c8a5a;
   --mist-rgb: 120, 110, 180;
   --gray-rgb: 120, 116, 143;
   --banner-rgb: 214, 208, 255;
@@ -130,6 +136,12 @@
   --surface-solid: #2b2747;
   --violet-mark-filter: contrast(0.55) brightness(1.4);
   --picker-bg: #2b2747;
+  --display-card: var(--screen-bar);
+  --rating-1: #716b92;
+  --rating-2: #9a94bb;
+  --rating-3: #dd9440;
+  --rating-4: #86b750;
+  --rating-5: #4bb17d;
   --mist-rgb: 170, 160, 255;
   --gray-rgb: 200, 196, 230;
   --banner-rgb: 60, 52, 135;
@@ -207,6 +219,12 @@
     --surface-solid: #2b2747;
     --violet-mark-filter: contrast(0.55) brightness(1.4);
     --picker-bg: #2b2747;
+    --display-card: var(--screen-bar);
+    --rating-1: #716b92;
+    --rating-2: #9a94bb;
+    --rating-3: #dd9440;
+    --rating-4: #86b750;
+    --rating-5: #4bb17d;
     --mist-rgb: 170, 160, 255;
     --gray-rgb: 200, 196, 230;
     --banner-rgb: 60, 52, 135;

@@ -643,6 +643,18 @@ describe("a quote carries the quoted message's mentions, under the preview's own
   const replyTo = (who: Actor, conv: string, text: string, replyToSeq: number) =>
     api(app, who, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: `ms${++txn}`, replyToSeq });
 
+  it("a quote shortens closed fences before its cut, dropping mentions in them and moving later ones", async () => {
+    const [ann, bo] = [await signUp(app, "quote_cards"), await signUp(app, "quote_reader")];
+    const g = await group(app, ann, "引用群", [bo, await signUp(app, "quote_third")]);
+    const tag = `@${bo.handle}`;
+    const text = ["```layers", tag, "字".repeat(230), "```", "```ratings", "甲|很高", "```", tag].join("\n");
+    const said = await say(ann, g, text, [text.indexOf(tag), text.lastIndexOf(tag)].map((start) => ({ id: bo.id, start, length: tag.length })));
+    const quote = quoteOf((await replyTo(bo, g, "回", said)).json.message);
+    const prefix = "[分层图]\n[评分]\n";
+    expect(quote.text === prefix + tag).toBe(true);
+    expect(quote.mentions).toEqual([{ id: bo.id, start: prefix.length, length: tag.length }]);
+  });
+
   it("the preview has the ranges (ids of accounts) of the quoted message, to every member who may see it; none when it mentions nobody", async () => {
     const [ann, bo, cy] = [await signUp(app, "quote_ann"), await signUp(app, "quote_bo"), await signUp(app, "quote_cy")];
     const g = await group(app, ann, "引用群", [bo, cy]);

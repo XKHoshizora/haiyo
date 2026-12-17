@@ -6,6 +6,9 @@
 // whole text is shown plain. A string holding a bidirectional control is not trusted either: it is cleaned, in place,
 // and a link's text is put through the worker's own rule again (one line, 200 characters). And where a link goes:
 // the host shown after every link's text (`shownHost`).
+import { diagramKind } from "./diagramSource.js";
+import { extraCardElements } from "./displayCards.js";
+import { withoutMarks } from "./mentionMarks.js";
 import {
   ALIGN, APP_CLASSES, CLASS, ELEMENTS, KATEX_CLASS, KATEX_ELEMENTS, KATEX_REACT_PROPS, TREE_DEPTH, TREE_ELEMENTS, hasBidiControls,
   isKatexRootClass, linkTextShown, safeHref, styleAllowed, withoutBidiControls,
@@ -131,6 +134,11 @@ function checkTree(tree, { maxElements = TREE_ELEMENTS, maxDepth = TREE_DEPTH } 
     if (children === undefined) continue;
     if (!Array.isArray(children) || children.length === 0 || nodes + stack.length + children.length > MAX_NODES) return { ok: false };
     cleanTexts(children);
+    if (tag === "code" && !katex && children.length === 1 && typeof children[0] === "string") {
+      if (chars + children[0].length > MAX_CHARS) return { ok: false };
+      const kind = diagramKind(classes);
+      if (kind === "ratings" || kind === "layers") rendered += extraCardElements(kind, withoutMarks(children[0]));
+    }
     for (let i = children.length - 1; i >= 0; i -= 1) stack.push([children[i], depth + 1, katex]);
   }
   return { ok: true, elements, rendered, chars };

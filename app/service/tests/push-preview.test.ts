@@ -28,6 +28,14 @@ const MARKDOWN_CASES = [
 ];
 
 describe("the port agrees with the web's own list line", () => {
+  test.each([false, true])("closed diagrams become labels before the push is cut (Agent %s)", (fromAgent) => {
+    const text = ["前", "```ratings", "长".repeat(1000), "```", "~~~LAYERS", "上", "下", "~~~", "```mermaid", "图", "```", "```svg", "图", "```", "后"].join("\n");
+    const line = messageLine({ kind: "text", text }, { fromAgent, known: () => null });
+    expect(plainLine(line.text)).toBe("前 [评分] [分层图] [图] [图] 后");
+    expect(line.cut).toBe(false);
+    expect(messageLine({ kind: "text", text: "```ratings\n未完" }, { fromAgent, known: () => null }).text).not.toContain("[评分]");
+  });
+
   test("previewOfMarkdown: the same line, case for case (the web's cut at 120)", async () => {
     const w = await web<WebPreview>("../../web/src/ui/markdownPreview.js");
     for (const text of MARKDOWN_CASES) expect([text.slice(0, 30), previewOfMarkdown(text)]).toEqual([text.slice(0, 30), w.previewOfMarkdown(text)]);

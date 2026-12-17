@@ -4,8 +4,8 @@
 // or cleans it. What keeps it harmless is how it is shown: only ever through an <img> of a blob (the browser's rules for a picture:
 // no script, nothing fetched, nothing of the page reached).
 
-/** The languages of a fence that is drawn: a Mermaid diagram, an SVG drawing. */
-export const DIAGRAM_KINDS = Object.freeze(["mermaid", "svg"]);
+import { DIAGRAM_KINDS, displayFences } from "../../../shared/display-fences.mjs";
+export { DIAGRAM_KINDS };
 /** The most an SVG may be (its UTF-8 bytes), as a fence or as a file: a larger one stays code, or a file card. */
 export const SVG_MAX_BYTES = 512 * 1024;
 /** The longest Mermaid source drawn, in characters: Mermaid's work cannot be interrupted once it runs, so it is bounded by size. */
@@ -14,7 +14,7 @@ export const MERMAID_MAX_CHARS = 10000;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 
-/** "mermaid", "svg" or null: what a code block's classes (`language-…`, the Markdown tree's) say it is. */
+/** A display language or null: what a code block's classes (`language-…`, the Markdown tree's) say it is. */
 export function diagramKind(classNames) {
   if (!Array.isArray(classNames)) return null;
   for (const name of classNames) {
@@ -197,9 +197,6 @@ export function diagramBox(size) {
 
 // ───────── a person's text
 
-const OPENING = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const CLOSING = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-
 /**
  * A person's text in parts, when it holds a closed fence whose language is a diagram's: `[{ start, text }` (plain text, from `start` in
  * the text) `| { start, kind, source }]`, the line break on either side of a fence left out (the picture is a block of its own); null
@@ -209,40 +206,17 @@ const CLOSING = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
  * (a diagram's opening inside one is its text). One pass over the lines.
  */
 export function diagramParts(text) {
-  if (typeof text !== "string" || (!text.includes("```") && !text.includes("~~~"))) return null;
-  const fences = [];
-  let open = null;
-  for (let start = 0; start <= text.length; ) {
-    const newline = text.indexOf("\n", start);
-    const stop = newline === -1 ? text.length : newline;
-    const line = text.slice(start, stop).replace(/\r$/, "");
-    if (!open) {
-      const found = OPENING.exec(line);
-      // (A backtick fence's info has no backtick: ```` ```a`b ```` is inline code, not a fence.)
-      if (found && !(found[2][0] === "`" && found[3].includes("`"))) {
-        const language = found[3].trim().split(/\s+/)[0].toLowerCase();
-        const indent = new RegExp(`^ {0,${found[1].length}}`);
-        open = { start, fence: found[2], indent, kind: DIAGRAM_KINDS.includes(language) ? language : null, lines: [] };
-      }
-    } else {
-      const closing = CLOSING.exec(line);
-      if (closing && closing[1][0] === open.fence[0] && closing[1].length >= open.fence.length) {
-        if (open.kind) fences.push({ start: open.start, end: stop, kind: open.kind, source: open.lines.join("\n") });
-        open = null;
-      } else {
-        open.lines.push(line.replace(open.indent, ""));
-      }
-    }
-    start = stop + 1;
-  }
-  if (fences.length === 0) return null;
+  const fences = [...displayFences(text)];
+  if (!fences.length) return null;
   const parts = [];
   let at = 0;
-  for (const fence of fences) {
-    const before = fence.start > at && text[fence.start - 1] === "\n" ? fence.start - 1 : fence.start;
+  for (const { start, end, body, close, indent, kind } of fences) {
+    const before = start - 1;
     if (before > at) parts.push({ start: at, text: text.slice(at, before) });
-    parts.push({ start: fence.start, kind: fence.kind, source: fence.source });
-    at = text[fence.end] === "\n" ? fence.end + 1 : fence.end;
+    const lines = text.slice(body, close).replace(/\r?\n$/, "").replace(/\r\n/g, "\n");
+    const source = indent ? lines.replace(new RegExp(`^ {1,${indent}}`, "gm"), "") : lines;
+    parts.push({ start, kind, source });
+    at = end + (text[end] === "\r" ? 2 : 1);
   }
   if (at < text.length) parts.push({ start: at, text: text.slice(at) });
   return parts;

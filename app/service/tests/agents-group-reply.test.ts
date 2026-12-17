@@ -2,7 +2,7 @@ import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
-import { groupSystemPrompt, systemPrompt, UNASKED_PASSAGE } from "../src/agents/runtime/prompt.ts";
+import { DIAGRAM_LINE, groupSystemPrompt, systemPrompt, UNASKED_PASSAGE } from "../src/agents/runtime/prompt.ts";
 import { estimateTokens } from "../src/metering/prices.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -159,7 +159,7 @@ describe("the system text", () => {
   it("in the Agent's own conversation is exactly what it was, in both modes, unless its owner set what it calls them: then one sentence more, and the 称呼 neither asked nor proposed", () => {
     const agent = { name: "小帮手", persona: "你说话简短。\n第二行。", ownerAppellation: null };
     const head =
-      "你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n";
+      "你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n" + DIAGRAM_LINE + "\n\n";
     const pronoun = "提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。";
     // The proposal's format (user test of 2026-12-04): the 称呼 line while the owner has none; with memory off (here) no 关于你.
     const format = (call: boolean) =>

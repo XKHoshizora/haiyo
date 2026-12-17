@@ -5,7 +5,7 @@
 //   - every link opens a new tab, with rel="noopener noreferrer nofollow", its real address as its tooltip, and its real
 //     host after its text (always: also when the text is that address), both isolated from the text around them;
 //   - a code block has 复制, a table scrolls sideways inside the bubble;
-//   - a closed `mermaid` or `svg` fence is the picture it describes, with 看代码 (ui/DiagramBlock.jsx).
+//   - a closed display fence is a picture or a card (ui/DiagramBlock.jsx).
 import React, { createElement, memo, useContext } from "react";
 import { Cite, CitesContext } from "./cites.jsx";
 import { CodeBlock } from "./CodeBlock.jsx";
@@ -100,7 +100,7 @@ function toElement(node, katex, ids, code = false, cites = null, plainLinks = fa
   const inCode = code || node.tag === "code" || node.tag === "pre";
   const { className, align, ...rest } = node.props ?? {};
   if (!inKatex && node.tag === "a") return createElement(Link, { href: rest.href, text: linkText(node), plain: plainLinks });
-  // A closed `mermaid` or `svg` fence: the picture it describes (ui/DiagramBlock.jsx — an <img> of a blob, never markup in the page).
+  // Only a closed fence has a language. The same block draws a person's and an Agent's message.
   const diagram = !inKatex && node.tag === "pre" ? diagramOf(node) : null;
   if (diagram) return createElement(DiagramBlock, diagram);
   const children = (node.children ?? []).flatMap((child, i) =>

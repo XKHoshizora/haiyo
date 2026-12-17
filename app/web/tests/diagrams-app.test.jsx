@@ -4,10 +4,10 @@
 // picture). Mermaid is a stand-in (jsdom draws nothing; its real API: tests/diagrams-mermaid.test.js).
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { setMermaidImport } from "../src/ui/mermaidRender.js";
-import { ANN, D1, direct, syncOf, wire } from "./fixtures.js";
-import { click, dialog, flush, installBrowser, openApp } from "./harness.jsx";
+import { ANN, D1, ME_ID, direct, syncOf, wire } from "./fixtures.js";
+import { click, dialog, flush, installBrowser, openApp, push } from "./harness.jsx";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FILE_ID = "00000000-0000-4000-8000-00000000f101";
@@ -67,6 +67,30 @@ describe("pictures made from source in a conversation", () => {
     expect(globalThis.fetch).toHaveBeenCalledWith(`/api/attachments/${FILE_ID}`, expect.objectContaining({ credentials: "same-origin" }));
     for (const blob of blobs) expect(blob.type).toBe("image/svg+xml");
     expect(document.querySelector("ol.messages svg:not(.lucide)")).toBeNull();
+  });
+
+  it("my cards are readable in history, only arriving bars grow and the list and quote have labels", async () => {
+    const text = "```ratings\n公园|很高\n```\n```layers\n上\n下\n```";
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 })], [wire(D1, 1, ME_ID, text)]);
+    const { transport } = await openApp({ sync });
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    expect(item(1).classList.contains("mine")).toBe(true);
+    expect(within(item(1)).getByRole("list", { name: "分层图" })).toBeTruthy();
+    expect(item(1).querySelector("[data-grow]")).toBeNull();
+    const replyTo = { visible: true, seq: 1, senderId: ME_ID, kind: "text", text };
+    await push(transport, { type: "message", message: wire(D1, 2, ANN, text, { replyTo }) });
+    await flush();
+    expect(item(2).querySelector("blockquote span").textContent).toBe("[评分]\n[分层图]");
+    expect(document.querySelector(".list-col .row-preview").textContent).toBe("[评分]\n[分层图]");
+    const list = within(item(2)).getByRole("list", { name: "评分" });
+    expect(list.hasAttribute("data-grow")).toBe(true);
+    // React listens for the prefixed event where AnimationEvent is missing (jsdom).
+    fireEvent(list.querySelector("i"), new Event("webkitAnimationEnd", { bubbles: true }));
+    fireEvent.animationEnd(list.querySelector("i"));
+    fireEvent.scroll(document.querySelector("ol.messages"));
+    await push(transport, { type: "message", message: wire(D1, 3, ANN, "好") });
+    await flush();
+    expect(item(2).querySelector("[data-grow]")).toBeNull();
   });
 
   it("a tap opens the picture viewer: the picture on the page's surface, who sent it, and 下载 as an .svg", async () => {

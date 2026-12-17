@@ -385,5 +385,5 @@ describe("a social run is a reply for others, as another person's group reply is
 });
 
 /** [length, sha256] of the pinned texts of "the text is pinned": `socialSystemText` for those inputs, with no tools and with. */
-const SOCIAL_PIN: [number, string] = [696, "aabde97b6019fd9e19f12daaa533e0efa5455c2d3ec11372b3077af538d57b02"];
-const SOCIAL_PIN_TOOLS: [number, string] = [986, "032311f37bfe72be6c52c357a994b9253a627981818f920e03fc55848746dd15"];
+const SOCIAL_PIN: [number, string] = [820, "0c0650b55c2e9eba3ca46855d7f48cfe0769c42d2bc070d14dc28a2407fbbaee"];
+const SOCIAL_PIN_TOOLS: [number, string] = [1110, "12571827ba50ea4ce7416ea1bd5dcbdcaaef3c742ce1660c3d8bbe307f02af71"];
