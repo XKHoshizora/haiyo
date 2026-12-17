@@ -8361,6 +8361,13 @@ In a group only the call behind a card it posted there can return.
   is absent, including an old post without a trace, a tight budget or a provider retry without replay.
   To measure a second or third offer, use `scripts/calibrate-choices.mjs --prior 1` or `--prior 2`.
   Add `--check` to exercise either history offline.
+  The default `--set 1` uses `calibration/chat-cards.jsonl`. Use `--set 2` for the private chats in
+  `calibration/chat-cards-2.jsonl` (40 tuning, 64 held out). This set omits the hostile score. Recall covers
+  only choices with `ask: true` (9 tuning, 33 held out). The 11 optional choices on each side appear under
+  `either` and do not affect any score. Each missed required choice prints its id and `asked` if the final
+  reply contains `?` or `？`, otherwise `went_on`. Missing answers on scored items still fail completion.
+  Use `--show-replies` with set 2 to see just those replies alongside the scores. Use `--show` separately
+  to inspect sample conversations.
 - *How it returns.* Missing, incomplete, stale or incompatible inputs give facts on the input side, with
   current numbers for deliveries. A refusal can give its sentence there. An unavailable errand tool exposes
   no errand details. Each surviving round has one assistant turn of calls and the corresponding results

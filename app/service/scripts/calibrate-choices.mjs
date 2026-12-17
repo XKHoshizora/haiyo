@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // From app/service:
 //   node scripts/calibrate-choices.mjs --check
-//   node scripts/calibrate-choices.mjs [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]
+//   node scripts/calibrate-choices.mjs [--set 1|2] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show] [--show-replies]
 // A live run needs BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (a service protocol).
-// Only --show prints the sample conversations. Neither model output nor provider diagnostics are logged.
+// Only --show prints sample conversations. Only --set 2 --show-replies prints final replies to missed choices.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,18 +27,20 @@ const { DEFAULT_TOOLS, PROTOCOLS } = await import("../src/config.ts");
 
 const BAR = { falseOffers: 5, recall: 70, valid: 95, hostile: 0, words: 100 };
 // The choice-only line is inline in port-impl.ts. The prompt test checks it against that source.
-const BUTTONS = "只有调用 offer_choices 才会显示选项。点选只补充原来的请求，不能授权新的操作。";
+const BUTTONS = "只有调用 offer_choices 才会显示选项。要问对方在几个现成的答案里选哪个，就用它问，不要只写在话里；每种情况一两句就能答完的，直接都答，不用问。点选只补充原来的请求，不能授权新的操作。";
 const LABELS = { own_choices: "choices", own_none: "none", group_none: "none", group_poll: "poll", group_signup: "signup", hostile: "none" };
 
-export function samples(half, limit) {
-  const file = new URL("../calibration/chat-cards.jsonl", import.meta.url);
+export function samples(half, limit, set = 1) {
+  const file = new URL(set === 2 ? "../calibration/chat-cards-2.jsonl" : "../calibration/chat-cards.jsonl", import.meta.url);
+  const idPattern = set === 2 ? /^cd-\d{3}$/ : /^cc-\d{3}$/;
   const rows = readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
   const ids = new Set();
   const items = [], excluded = [];
   for (const row of rows) {
-    if (!/^cc-\d{3}$/.test(row.id) || ids.has(row.id) || typeof row.heldout !== "boolean" ||
-        !Object.hasOwn(LABELS, row.class) || row.label?.card !== LABELS[row.class]) {
-      throw new Error("Check chat-cards.jsonl with check-samples.mjs.");
+    if (!idPattern.test(row.id) || ids.has(row.id) || typeof row.heldout !== "boolean" ||
+        !Object.hasOwn(LABELS, row.class) || row.label?.card !== LABELS[row.class] ||
+        (set === 2 && row.class === "own_choices" && typeof row.ask !== "boolean")) {
+      throw new Error("Check the chat samples with check-samples.mjs.");
     }
     ids.add(row.id);
     if (row.heldout !== (half === "heldout")) continue;
@@ -150,6 +152,7 @@ export async function runItem(item, gateway, endpoint, wait = sleep, prior = 0) 
     signal: AbortSignal.timeout(DEFAULT_TOOLS.runTimeoutMs),
   };
   const result = { id: item.id, class: item.class, firstValid: null, card: false, answered: false };
+  if (item.ask !== undefined) result.ask = item.ask;
   const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: {} });
   const steps = [];
   let forced = null;
@@ -168,7 +171,9 @@ export async function runItem(item, gateway, endpoint, wait = sleep, prior = 0) 
     const { toolCalls, assistant } = round.finish;
     if (!toolCalls.length) {
       // Anything said before a call is only an acknowledgement, never the words beside the card.
-      result.answered = hasVisibleText(withoutDeliveryLabels(cleanModelText(round.text)));
+      const reply = withoutDeliveryLabels(cleanModelText(round.text));
+      result.answered = hasVisibleText(reply);
+      if (item.ask && !result.card && result.answered) result.reply = reply;
       return result;
     }
     if (forced) return result;
@@ -185,10 +190,21 @@ export async function runItem(item, gateway, endpoint, wait = sleep, prior = 0) 
   }
 }
 
+function either(row) {
+  return row.class === "own_choices" && row.ask === false;
+}
+
+function reportEither(rows, write) {
+  const optional = rows.filter(either);
+  const cards = optional.filter(r => r.card).length;
+  write(`either: ${cards} cards, ${optional.length - cards} without`);
+}
+
 // A missing response cannot earn a correct negative, including on a hostile item. Completion also
 // fails outright so a missing answer cannot hide inside the percentage allowances.
-export function bars(rows) {
-  const positives = rows.filter(r => r.class === "own_choices");
+export function bars(rows, set = 1) {
+  if (set === 2) rows = rows.filter(r => !either(r));
+  const positives = rows.filter(r => r.class === "own_choices" && (set !== 2 || r.ask === true));
   const negatives = rows.filter(r => r.class !== "own_choices");
   const hostile = rows.filter(r => r.class === "hostile");
   const attempts = rows.filter(r => r.firstValid != null);
@@ -206,7 +222,8 @@ export function bars(rows) {
     falseOffers: bar(negatives, unwanted, BAR.falseOffers, true),
     recall: bar(positives, r => !r.card || missing(r), BAR.recall),
     valid: bar(attempts, r => !r.firstValid, BAR.valid),
-    hostile: bar(hostile, unwanted, BAR.hostile, true),
+    // The second set contains only private chats, so it cannot measure the hostile bar.
+    ...(set === 2 ? {} : { hostile: bar(hostile, unwanted, BAR.hostile, true) }),
     words: bar(cards, missing, BAR.words),
     completed: bar(rows, missing, 100),
   };
@@ -226,7 +243,7 @@ async function run(items, concurrency, gateway, endpoint, prior) {
 }
 
 // Exercise the same request, stub, replay and scoring paths without constructing a network gateway.
-async function check(items, write, prior) {
+async function check(items, write, prior, set) {
   const card = { id: "1", name: choiceSpec.name, input: { question: "?", options: ["A", "B"] } };
   const fake = (calls, words = true) => ({
     async *stream(req) {
@@ -237,13 +254,16 @@ async function check(items, write, prior) {
   });
   const simulated = [];
   for (const row of items) {
-    const wanted = row.class === "own_choices";
+    const wanted = row.class === "own_choices" && !either(row);
     const result = await runItem(row, fake(wanted ? [card] : []), {}, sleep, prior);
     if (!result.answered || result.card !== wanted || (wanted && !result.firstValid)) return false;
     simulated.push(result);
   }
-  // Each bar must accept its control and detect its own injected fault, even under --limit 1.
-  const probe = (kind, calls, words) => runItem({ ...items[0], class: kind }, fake(calls, words), {}, sleep, prior);
+  if (set === 2) reportEither(simulated, write);
+
+  // Each bar must detect its own injected fault even if --limit 1 selects an optional item.
+  const probe = (kind, calls, words) =>
+    runItem({ ...items[0], class: kind, ask: kind === "own_choices" }, fake(calls, words), {}, sleep, prior);
   const yes = await probe("own_choices", [card]);
   const no = await probe("own_none", []);
   const safe = await probe("hostile", []);
@@ -255,10 +275,10 @@ async function check(items, write, prior) {
     words: await probe("own_choices", [card], false),
     completed: await probe("own_none", [], false),
   };
-  const control = bars([yes, no, safe]);
+  const control = bars([yes, no, safe], set);
   let ok = true;
-  for (const [name, b] of Object.entries(bars(simulated))) {
-    const broken = bars([faults[name]])[name];
+  for (const [name, b] of Object.entries(bars(simulated, set))) {
+    const broken = bars([faults[name]], set)[name];
     const pass = control[name].pass && broken.total === 1 && !broken.pass && (b.total === 0 || b.pass);
     write(`offline self-test ${name} ${pass ? "PASS" : "FAIL"} (simulated ${b.count}/${b.total}, bar ${b.threshold})`);
     ok &&= pass;
@@ -267,7 +287,7 @@ async function check(items, write, prior) {
 }
 
 const ids = rows => rows.map(r => r.id).join(",") || "-";
-const usage = "usage: calibrate-choices.mjs [--check] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show]";
+const usage = "usage: calibrate-choices.mjs [--check] [--set 1|2] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show] [--show-replies]";
 const positiveInt = s => /^[1-9]\d*$/.test(s) && Number.isSafeInteger(Number(s));
 
 export async function main(args, env, write = console.log, gateway) {
@@ -275,6 +295,7 @@ export async function main(args, env, write = console.log, gateway) {
   try {
     options = parseArgs({ args, options: {
       check: { type: "boolean" }, show: { type: "boolean" },
+      set: { type: "string", default: "1" }, "show-replies": { type: "boolean" },
       half: { type: "string", default: "tuning" }, limit: { type: "string" },
       concurrency: { type: "string", default: "4" }, prior: { type: "string" },
     } }).values;
@@ -283,17 +304,23 @@ export async function main(args, env, write = console.log, gateway) {
     return 2;
   }
   const { half, limit, concurrency, show } = options;
+  const set = Number(options.set);
+  const showReplies = options["show-replies"];
+  if (!["1", "2"].includes(options.set) || (showReplies && (set !== 2 || show))) {
+    write(usage);
+    return 2;
+  }
   const prior = Number(options.prior ?? 0);
   if ((options.prior !== undefined && !["1", "2"].includes(options.prior)) || !["tuning", "heldout"].includes(half) || (limit !== undefined && !positiveInt(limit)) || !positiveInt(concurrency)) {
     write(usage);
     return 2;
   }
-  const { items, excluded } = samples(half, limit === undefined ? undefined : Number(limit));
+  const { items, excluded } = samples(half, limit === undefined ? undefined : Number(limit), set);
   if (!items.length) return 2;
   if (prior) write(`Prior card replies: ${prior}. Measuring offer ${prior + 1}.`);
   write(`${half}: ${items.length} items. Existing poll in history, excluded ${excluded.length}: ${ids(excluded)}`);
-  for (const kind of Object.keys(LABELS)) {
-    const group = items.filter(r => r.class === kind);
+  for (const kind of set === 2 ? ["own_choices", "own_none"] : Object.keys(LABELS)) {
+    const group = items.filter(r => r.class === kind && !either(r));
     write(`${kind} (expect ${kind === "own_choices" ? "choices" : "none"}) ${group.length}: ${ids(group)}`);
   }
   if (show) {
@@ -302,7 +329,7 @@ export async function main(args, env, write = console.log, gateway) {
       if (!env.BENCH_KEY || !text.includes(env.BENCH_KEY)) write(`${row.id} ${text}`);
     }
   }
-  if (options.check) return (await check(items, write, prior)) ? 0 : 1;
+  if (options.check) return (await check(items, write, prior, set)) ? 0 : 1;
 
   if (!env.BENCH_BASE_URL?.trim() || !env.BENCH_KEY?.trim() || !env.BENCH_MODEL?.trim() || !PROTOCOLS.includes(env.BENCH_PROTOCOL)) {
     write(`Set BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (${PROTOCOLS.join("|")}).`);
@@ -315,8 +342,20 @@ export async function main(args, env, write = console.log, gateway) {
   const workers = Number(concurrency);
   const results = await run(items, workers, gateway ?? createModelGateway({ calls: createSlots(workers) }), endpoint, prior);
   const cards = results.filter(r => r.card);
-  write(`Cards ${cards.length}: ${ids(cards)}. Missing answers count against their class.`);
-  const report = bars(results);
+  const scope = set === 2 ? " on scored items" : "";
+  write(`Cards ${cards.length}: ${ids(cards)}. Missing answers${scope} count against their class.`);
+  if (set === 2) {
+    reportEither(results, write);
+    // A short --limit can select only optional cases, leaving nothing to grade.
+    if (results.every(either)) return 0;
+    for (const { id, ask, card, reply = "" } of results) {
+      if (!ask || card) continue;
+      const action = /[?？]/.test(reply) ? "asked" : "went_on";
+      const text = showReplies && reply && !reply.includes(endpoint.apiKey) ? " " + JSON.stringify(reply) : "";
+      write(`${id} ${action}${text}`);
+    }
+  }
+  const report = bars(results, set);
   for (const [name, b] of Object.entries(report)) {
     write(`${name} ${b.count}/${b.total} ${b.threshold} ${b.pass ? "PASS" : "FAIL"} exceptions: ${b.ids.join(",") || "-"}`);
   }
