@@ -3128,7 +3128,7 @@ export class DbAgentPort implements AgentPort {
               perTool: offer.perTool,
               kinds: offer.kinds,
               checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
-              ...(mine.ending?.card && config.chatChoicesHollow === "on" ? {
+              ...(mine.ending?.card && (config.chatChoicesHollow === "on" || config.chatChoicesPick === "on") ? {
                 checkCard: (text, shutdown, deadline) => this.beforeCard(mine, text, shutdown, deadline),
               } : {}),
               // (Pictures in chat: `generate_image` answers its own repeats.)
@@ -3391,7 +3391,8 @@ export class DbAgentPort implements AgentPort {
       const acknowledged = standing !== null;
       const room = first.friend?.kind === "group" ? first.friend.revision : undefined;
       const action = config.reply.unkeptPromise !== "off" && config.reply.unkeptPromiseAt !== null;
-      const card = mine.place === "own" && config.chatChoices === "on" && config.chatChoicesHollow !== "off" &&
+      const card = mine.place === "own" && config.chatChoices === "on" &&
+        (config.chatChoicesHollow !== "off" || config.chatChoicesPick !== "off") &&
         tools.some(t => t.name === OFFER_CHOICES);
       if (tools.length && this.deps.judge && config.judge && (action || card) && canCheck(state, room !== undefined)) {
         // Reprice after settlement, when the first run no longer holds any points. admit only

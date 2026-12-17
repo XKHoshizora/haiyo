@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // From app/service:
 //   node scripts/calibrate-choices.mjs --check
-//   node scripts/calibrate-choices.mjs [--set 1|2] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show] [--show-replies]
+//   node scripts/calibrate-choices.mjs [--set 1|2] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show] [--show-replies] [--dump file]
 // A live run needs BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL and BENCH_PROTOCOL (a service protocol).
 // Only --show prints sample conversations. Only --set 2 --show-replies prints final replies to missed choices.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -173,7 +173,7 @@ export async function runItem(item, gateway, endpoint, wait = sleep, prior = 0) 
       // Anything said before a call is only an acknowledgement, never the words beside the card.
       const reply = withoutDeliveryLabels(cleanModelText(round.text));
       result.answered = hasVisibleText(reply);
-      if (item.ask && !result.card && result.answered) result.reply = reply;
+      if (!result.card && result.answered) result.reply = reply;
       return result;
     }
     if (forced) return result;
@@ -287,14 +287,14 @@ async function check(items, write, prior, set) {
 }
 
 const ids = rows => rows.map(r => r.id).join(",") || "-";
-const usage = "usage: calibrate-choices.mjs [--check] [--set 1|2] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show] [--show-replies]";
+const usage = "usage: calibrate-choices.mjs [--check] [--set 1|2] [--prior 1|2] [--half tuning|heldout] [--limit N] [--concurrency 4] [--show] [--show-replies] [--dump file]";
 const positiveInt = s => /^[1-9]\d*$/.test(s) && Number.isSafeInteger(Number(s));
 
 export async function main(args, env, write = console.log, gateway) {
   let options;
   try {
     options = parseArgs({ args, options: {
-      check: { type: "boolean" }, show: { type: "boolean" },
+      check: { type: "boolean" }, show: { type: "boolean" }, dump: { type: "string" },
       set: { type: "string", default: "1" }, "show-replies": { type: "boolean" },
       half: { type: "string", default: "tuning" }, limit: { type: "string" },
       concurrency: { type: "string", default: "4" }, prior: { type: "string" },
@@ -303,10 +303,10 @@ export async function main(args, env, write = console.log, gateway) {
     write(usage);
     return 2;
   }
-  const { half, limit, concurrency, show } = options;
+  const { half, limit, concurrency, show, dump } = options;
   const set = Number(options.set);
   const showReplies = options["show-replies"];
-  if (!["1", "2"].includes(options.set) || (showReplies && (set !== 2 || show))) {
+  if (!["1", "2"].includes(options.set) || (showReplies && (set !== 2 || show)) || (dump !== undefined && (!dump.trim() || options.check))) {
     write(usage);
     return 2;
   }
@@ -341,6 +341,16 @@ export async function main(args, env, write = console.log, gateway) {
   };
   const workers = Number(concurrency);
   const results = await run(items, workers, gateway ?? createModelGateway({ calls: createSlots(workers) }), endpoint, prior);
+  if (dump) {
+    // Include negatives and optional choices so the judge can be measured for false alarms too.
+    const lines = results.flatMap(({ id, class: kind, ask = null, card, answered, reply }, i) => {
+      if (card || !answered) return [];
+      const person_said = items[i].last.text;
+      if (reply.includes(endpoint.apiKey) || person_said.includes(endpoint.apiKey)) throw new Error("Unsafe sample.");
+      return JSON.stringify({ id, class: kind, ask, person_said, reply }) + "\n";
+    });
+    writeFileSync(dump, lines.join(""), { mode: 0o600 });
+  }
   const cards = results.filter(r => r.card);
   const scope = set === 2 ? " on scored items" : "";
   write(`Cards ${cards.length}: ${ids(cards)}. Missing answers${scope} count against their class.`);

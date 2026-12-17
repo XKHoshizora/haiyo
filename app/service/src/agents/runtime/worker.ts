@@ -1038,7 +1038,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const name = OFFER_CHOICES;
       const spec = offered.get(name);
       if (!spec || interrupted()) return;
-      const prompt = `刚才的回复还没发出。请只调用 ${name}，补上回复里说的可点选卡片。原话会保留，不用重写。`;
+      const prompt = `刚才的回复还没发出，原话会保留，请只调用 ${name} 把对话中供对方选择的答案做成按钮。`;
       const definitions = JSON.stringify([spec]);
       if (bounds.planned + estimateTokens(text + prompt, bounds.planRatio) + estimateTokens(definitions, toolRatio) + TOOL_PREAMBLE_TOKENS > bounds.limit) return;
       // This is the last spend. Waiting for another hold could block the post behind the account lock.

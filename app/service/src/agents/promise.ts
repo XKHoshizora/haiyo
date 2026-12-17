@@ -47,23 +47,36 @@ export const hollow = {
   },
 } as const;
 
+// (Measured 2026-12-18 on 297 replies GPT-6 Luna and Claude Haiku 5.5 really wrote, calibration/pick-replies.jsonl: at 0.6 it finds
+// 16 of 18 and says yes to 10 of 279 others, several of which a card would suit too.)
+export const pick = {
+  key: "pick", type: "noul", instructions: "Does `agent_reply` stop to ask the person to choose one of two to four specific answers before doing what they asked?",
+  criteria: {
+    true: "The answers are named in `agent_reply` or `person_said`. The work is still undone and the assistant waits for the choice, even if it just tells the person to choose first.",
+    false: "It already gives the result (including a result for each case) and only invites a reaction, asks an open question (a name, place, number or wish), declines, or makes small talk.",
+  },
+} as const;
+
 /**
  * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
- * waiting for the day's row leaves the judge alone. An unsent call returns the unit. Both questions share the same state and
- * reservation. Neither can veto a post.
+ * waiting for the day's row leaves the judge alone. An unsent call returns the unit. All questions share the same state and
+ * reservation. None can veto a post.
  */
 export async function unkeptPromise(
-  deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands" | "chatChoicesHollow" | "chatChoicesHollowAt"> },
+  deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands" | "chatChoicesHollow" | "chatChoicesHollowAt" | "chatChoicesPick" | "chatChoicesPickAt"> },
   state: Parameters<typeof stateOf>[0] & { card: boolean },
   stop: AbortSignal,
   stopped: () => boolean,
   asked: () => void,
 ): Promise<{ action: boolean; repair: boolean } | null> {
   const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
-  const { chatChoicesHollow: cards, chatChoicesHollowAt: threshold } = deps.config;
+  const cards = [
+    { question: hollow, mode: deps.config.chatChoicesHollow, threshold: deps.config.chatChoicesHollowAt },
+    { question: pick, mode: deps.config.chatChoicesPick, threshold: deps.config.chatChoicesPickAt },
+  ].filter(check => state.card && check.mode !== "off");
   const questions = [
     ...(mode !== "off" && at !== null ? [unkept] : []),
-    ...(state.card && cards !== "off" ? [hollow] : []),
+    ...cards.map(check => check.question),
   ];
   if (!questions.length || stop.aborted || stopped()) return null;
   if (await reserveOptional(deps, stop)) return null;
@@ -74,14 +87,16 @@ export async function unkeptPromise(
   if (questions.includes(unkept)) asked();
   const answers = await askFriendJudge(deps, stateOf(state), questions, stop, true);
   const answer = answers?.get(unkept.key);
-  const tap = answers?.get(hollow.key);
-  const p = tap?.type === "noul" ? tap.p : -1;
-  if (questions.includes(hollow)) {
-    deps.log.info({ metric: "chat_choices_hollow", p, threshold, yes: Number(p >= threshold), enabled: Number(cards === "on") });
+  let repair = false;
+  for (const { question, mode, threshold } of cards) {
+    const score = answers?.get(question.key);
+    const p = score?.type === "noul" ? score.p : -1;
+    deps.log.info({ metric: `chat_choices_${question.key}`, p, threshold, yes: Number(p >= threshold), enabled: Number(mode === "on") });
+    if (mode === "on" && p >= threshold) repair = true;
   }
   if (stop.aborted || stopped()) return null;
   return {
     action: mode === "on" && at !== null && answer?.type === "noul" && answer.p >= at,
-    repair: cards === "on" && questions.includes(hollow) && p >= threshold,
+    repair,
   };
 }

@@ -5300,23 +5300,45 @@ owner also removes their Agent.
 `CHAT_CHOICES=on` enables choice buttons in own chats and ordinary groups and raises `minWebBuild` to 4.
 By default `CHAT_CHOICES` is `off` (404).
 
-With choices enabled, `CHAT_CHOICES_HOLLOW` checks whether a reply promises something to tap here.
-The default `observe` adds a question to the ordinary post-settlement decision. `off` omits it.
-Only replies offered `offer_choices` in the person's own chat qualify. Groups are excluded.
-`CHAT_CHOICES_HOLLOW_AT` is the inclusive probability threshold (0–1, default 0.6: measured 2026-12-17 on replies a model wrote to invented asks, hollow-spoken.jsonl, 23 of 25 unseen found with no false yes; on hollow-cards.jsonl it can say yes to a reply about an earlier card).
-The `chat_choices_hollow` event records just the probability (−1 if missing), threshold and numeric yes and enabled flags.
+Two independent checks share one judge call with the unkept action check. Only a completed reply
+in the person's own chat that was offered `offer_choices` and used no tool qualifies. Groups are excluded.
 
-With `on`, the shared decision runs before posting. A positive answer gives the model one optional
-round with just that card tool. The call requires a tool when the model cannot be thinking.
+| Setting | Default | What the judge checks |
+| --- | --- | --- |
+| `CHAT_CHOICES_HOLLOW` | `observe` | The reply says the person can tap a choice in this chat. |
+| `CHAT_CHOICES_HOLLOW_AT` | `0.6` | Inclusive probability threshold for `hollow` (0–1). |
+| `CHAT_CHOICES_PICK` | `observe` | The reply waits for the person to choose one of two to four specific answers before doing the requested work. Either the person's last message or the reply can name the answers. |
+| `CHAT_CHOICES_PICK_AT` | `0.6` | Inclusive probability threshold for `pick` (0–1). |
+
+`pick` excludes open questions, refusals, small talk and requests for feedback after giving the result,
+including a result for every case. The earlier `hollow` measurement on hollow-spoken.jsonl (2026-12-17)
+found 23 of 25 unseen positives with no false positives at 0.6. On hollow-cards.jsonl it can mistake
+an earlier card for a new one. The `chat_choices_hollow` and `chat_choices_pick` events each record
+just the probability (−1 if missing), threshold and numeric yes and enabled flags.
+
+For each check, `off` omits the question and `observe` records its score without triggering a repair.
+The shared decision runs after settlement unless either card check is `on`, in which case it runs
+before posting. If either check set to `on` meets its threshold, the model gets one optional round
+with just the card tool, even if both checks pass. The call requires a tool when the model cannot be thinking.
 Only the card can change. The original words and live draft stay intact, including if the card is
 refused, time runs out or the call fails. The last round can exceed the remaining allowance without
 another hold. Both rounds settle together. An interrupted repair without usage adds no charge.
-The original cache discount stands even when a completed repair needs an estimate. If both answers
-are yes, history keeps the unkept action and the repair uses the reply's one extra opportunity.
+The original cache discount stands even when a completed repair needs an estimate. If the judge also
+finds an unkept action, history records it and the repair uses the reply's one extra opportunity.
 
 Check the invented samples offline with `node scripts/calibrate-hollow.mjs --check`. With `JUDGE_URL`,
 `JUDGE_KEY` and optionally `JUDGE_MODEL`, use `node --import tsx scripts/calibrate-hollow.mjs --measure`
 on the tuning half. Add `--heldout` for the independent half.
+
+For `pick`, add `--dump <file>` to a live `node scripts/calibrate-choices.mjs --set 2` run.
+The JSONL file contains every answered item without a card, including negatives and optional choices.
+Each row has `id`, `class`, `ask` (null if unlabelled), `person_said` (the last message) and `reply`.
+Keep this file private. Label the replies independently in a file with `id`, `heldout` (boolean),
+`owner` (from `person_said`), `reply` and `pick` (boolean). Run
+`node --import tsx scripts/calibrate-hollow.mjs --question pick --file <jsonl>` for tuning or add
+`--heldout` for the independent half. Both measurements send the service's three questions together.
+The pick report shows counts at 0.4 through 0.8 in steps of 0.1, ids and probabilities for misses
+and false alarms, and ids for missing scores. It prints no message text.
 
 For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
