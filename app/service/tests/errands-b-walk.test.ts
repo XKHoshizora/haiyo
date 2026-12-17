@@ -159,7 +159,7 @@ describe("milestone 1 of the run lane: one exchange, walked", () => {
     gateway.reply("小林说周六可以，下午更好。");
     expect(await worker.runOnce()).toBe(true);
     // (The thread reaches it through `withoutLinksAndCalls`: NFKC, the full-width comma plain.)
-    expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周六可以,下午更好");
+    expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周六可以，下午更好");
     await deliverPending();
     expect((await ownMessages()).slice(before)).toEqual([
       { kind: "text", text: "小林说周六可以，下午更好。", report: "true" },
@@ -186,7 +186,7 @@ describe("milestone 1 of the run lane: one exchange, walked", () => {
     expect(await worker.runOnce()).toBe(true);
     const results = gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-result" && p.name === ASK_AGENT ? [p.output] : [])));
     expect(results).toEqual([
-      expect.objectContaining({ about: TOOL_MATERIAL, status: "done", reports: [{ kind: "final", text: "小林说周六可以,下午更好。" }, { kind: "late", text: "小林的主人后来说周日也行。" }] }),
+      expect.objectContaining({ about: TOOL_MATERIAL, status: "done", reports: [{ kind: "final", text: "小林说周六可以，下午更好。" }, { kind: "late", text: "小林的主人后来说周日也行。" }] }),
     ]);
     expect(JSON.stringify(gateway.calls.at(-1)!.messages)).not.toContain("其实周日也行");
     expect(await worker.runOnce()).toBe(false);

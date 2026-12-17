@@ -85,6 +85,8 @@ describe("a person's keys", () => {
 
 describe("the reading with friends as candidates", () => {
   table([
+    { name: "a friend's name inside a closed Agent name costs no judgement", rows: [P_ZHOU, agent("Z1", "小周二", "zz", ANN)], text: "问小周二：几点？", expected: "selected Z1 by name STRONG", judged: ["name:小周二"] },
+    { name: "a friend's own name can also be the longer one", rows: [P_ZHOU, agent("Z1", "周", "zz", ANN)], text: "问小周：几点？", expected: "person PZ", judged: ["name:小周"] },
     { name: "a friend by name in the recipient's place: judged, a person", rows: [P_ZHOU], text: "帮我问问小周这周末要不要一起旅行", expected: "person PZ", judged: ["name:小周"] },
     // (P1 fix round 1, B: a failed person's key is as if it were not there — `none`, where these two rows and the @handle one said `not_asked`.)
     { name: "the judge says the friend is not the recipient: nobody named", rows: [P_ZHOU], text: "小周说这周末下雨", verdicts: { "name:小周": "fail" }, expected: "none" },

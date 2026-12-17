@@ -143,6 +143,28 @@ describe("R5: the person prompts' passages", () => {
   });
 });
 
+describe("an errand passes on the question and brings back the result", () => {
+  test("the opening leaves the answer to the recipient and distinguishes facts from a requested opinion", () => {
+    const opening = openingSystemText(agent, owner, { to: friend, notes: [] }, now, TZ).text;
+    for (const text of [opening, texts().opening]) {
+      expect(text).toContain("主人提供的事实");
+      expect(text).toContain("把答案留给对方");
+      expect(text).toMatch(/主人明确让你.*才.*自己的看法/);
+    }
+  });
+
+  test("reports name the other party and give progress only for a matter still open", () => {
+    const report = reportSystemText(agent, owner, { kind: "final", to: friend, opening: null, instructions: [], notes: [], thread }, now, TZ).text;
+    const end = prompt.endReportSystemText(agent, owner, { kind: "final", from: { ...friend, owner: "小林" }, thread }, now, TZ).text;
+    for (const text of [report, texts().report, end]) {
+      expect(text).toContain("只在事情还没定时");
+      expect(text).toContain("用对方的名字");
+      expect(text).toContain("全角标点");
+      expect(text).not.toContain("到了哪一步");
+    }
+  });
+});
+
 describe("the Agent errand's prompts keep their pinned hashes (errands-p4-person.test.ts AGENT_PROMPT_HASHES)", () => {
   const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
   test("opening, opening with tools, step, extension, report", () => {
@@ -157,6 +179,6 @@ describe("the Agent errand's prompts keep their pinned hashes (errands-p4-person
       extension: sha(extensionSystemText(a, o, { to, opening: "开场", instructions: [], notes: [], thread: th, instruction: "周日也行" }, now, TZ).text),
       report: sha(reportSystemText(a, o, { kind: "final", to, opening: "开场", instructions: [], notes: [], thread: th }, now, TZ).text),
     };
-    expect(got).toEqual({ opening: "ed29d243372242d3", openingTools: "8045f92f86a6cc70", step: "d94bd5fd47efa159", extension: "20c3efb08cc800e7", report: "e8924f67b78eee5c" });
+    expect(got).toEqual({ opening: "29f6c51b3059d30d", openingTools: "77aeea138c2c2e96", step: "d94bd5fd47efa159", extension: "20c3efb08cc800e7", report: "b84885951f4f6d49" });
   });
 });

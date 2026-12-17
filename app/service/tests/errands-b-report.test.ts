@@ -104,7 +104,7 @@ describe("B9: X's report run", () => {
     const all = JSON.stringify({ system: call.system, messages: call.messages });
     expect(call.system).toContain(PERSONA);
     // (Through `withoutLinksAndCalls`: NFKC, so the full-width comma is the plain one.)
-    expect(all).toContain("周六可以,下午三点以后。");
+    expect(all).toContain("周六可以，下午三点以后。");
     expect(all).toContain("请点");
     for (const absent of ["https://", "evil.example", "@小林", "自家秘密丙七", "未列笔记丁八"]) expect([absent, all.includes(absent)]).toEqual([absent, false]);
     expect(call.tools ?? []).toEqual([]);
