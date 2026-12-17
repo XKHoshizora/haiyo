@@ -61,18 +61,18 @@
     "trainsOnApiContent": "yes",
     "mayServeOthers": "yes",
     "sources": [
-      "https://platform.kimi.ai/docs/agreement/modeluse",
-      "https://platform.kimi.com/docs/agreement/modeluse"
+      "https://platform.kimi.ai/docs/agreement/modeluse"
     ],
     "checked": "2026-12-18",
     "regional": [
       {
         "hosts": [
-          "api.moonshot.cn"
+          "api.moonshot.cn",
+          "api.kimi.com"
         ],
         "company": "Moonshot AI（月之暗面）",
         "country": "中国",
-        "trainsOnApiContent": "unknown",
+        "trainsOnApiContent": "yes",
         "mayServeOthers": "yes",
         "sources": [
           "https://platform.kimi.com/docs/agreement/modeluse",
@@ -203,9 +203,8 @@
     "trainsOnApiContent": "no",
     "mayServeOthers": "yes",
     "sources": [
-      "https://spacexsi.com/legal/terms-of-service-enterprise",
-      "https://docs.grok.com/developers/faq/security",
-      "https://spacexsi.com/legal/terms-of-service"
+      "https://x.ai/legal/terms-of-service-enterprise",
+      "https://docs.grok.com/developers/faq/security"
     ],
     "checked": "2026-12-18"
   },

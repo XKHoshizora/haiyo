@@ -132,7 +132,8 @@ export function registerModelRoutes(app: FastifyInstance): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
   api.get(
     "/api/site/recipients",
-    { schema: { params: z.object({}), querystring: z.object({}), response: { 200: noticeSchema } } },
+    // (Open to anyone and read from two tables: a small budget of its own for each address.)
+    { config: { rateLimit: { max: Math.max(1, Math.round(60 * config.rateLimitScale)), timeWindow: "1 minute" } }, schema: { params: z.object({}), querystring: z.object({}), response: { 200: noticeSchema } } },
     async () => siteRecipients(app.deps),
   );
 

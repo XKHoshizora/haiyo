@@ -7,6 +7,7 @@ import { editOf } from "./images/settings.ts";
 import { memoryModel } from "./memory/call.ts";
 import { siteAudio } from "./models/resolve.ts";
 import { hostTerms, modelRecipients, pictureVendor, vendorTerms, type Terms } from "./recipient-terms.ts";
+import { modelLab } from "./providers/hints.ts";
 import { onShelf } from "./site-models.ts";
 
 const recipient = z.object({
@@ -52,7 +53,7 @@ export async function siteRecipients({ config, db, pictures, webEngine, apns }: 
     );
     for (const { id } of used.rows) chat.add(id);
   }
-  const choices = models.filter((m) => m.tier === "free" && m !== memory).map((m) => m.id);
+  const choices = models.filter((m) => m.tier !== "paid" && m !== memory).map((m) => m.id);
   if (choices.length) {
     const used = await db.query<{ id: string }>(
       "select distinct memory_model ->> 'id' as id from accounts where memory_model ->> 'source' = 'site' and memory_model ->> 'id' = any($1::text[])",
@@ -74,7 +75,8 @@ export async function siteRecipients({ config, db, pictures, webEngine, apns }: 
   if (config.tools.enabled && pictures) {
     const { model } = config.images;
     if (model.baseUrl) use({ baseUrl: model.baseUrl, model: model.model }, "画图");
-    const vendor = pictureVendor(model.vendor);
+    // The setting's word for the maker counts only where neither the address nor the catalogue says who that is.
+    const vendor = model.baseUrl && modelLab(model.model) ? undefined : pictureVendor(model.vendor);
     if (vendor) add(vendor, "画图");
     const edit = editOf(config.images);
     if (pictures.edit && pictures.inputQuote && edit) {

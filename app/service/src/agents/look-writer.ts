@@ -12,6 +12,7 @@ import { hasVisibleText } from "../schemas.ts";
 import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
 import { LOOK_MIME, readLookFile } from "./look-store.ts";
 import { draftText } from "./persona.ts";
+import { mayDoJobs } from "../recipient-terms.ts";
 
 /**
  * The description writer of an Agent's look (design docs/design/2026-12-07-agent-look.md §4, §6, task L2; the controller's corrections of
@@ -40,7 +41,7 @@ const POLL_MS = 60_000;
  * The site model that writes descriptions: the one the back office pinned for this job (`siteJobs.look`, src/site-config.ts: pinned at its
  * first publication to what was used then, and changed only there; null: none), else `LOOK.model` — the deployment's starting value; one
  * that is no site model with `vision: true` writes nothing (app.ts says so once at start; it no longer stops the start) —, else the
- * non-paid site model that sees images and costs least per token (input plus output price; the lowest id among equals), else null. Only
+ * non-paid site model that sees images and costs least per token (one whose vendor may train on what it is sent left out; the lowest id among equals), else null. Only
  * ever a model offered to everybody (never one only the operator may choose, `onlyFor`).
  */
 export function lookWriterModel(config: Pick<Config, "siteModels" | "look" | "siteJobs">): SiteModel | null {
@@ -51,7 +52,7 @@ export function lookWriterModel(config: Pick<Config, "siteModels" | "look" | "si
   if (named !== null) return open.find((m) => m.id === named && m.vision) ?? null;
   let cheapest: SiteModel | null = null;
   for (const m of open) {
-    if (m.tier === "paid" || !m.vision) continue;
+    if (m.tier === "paid" || !m.vision || !mayDoJobs(m)) continue;
     const price = m.inputMicroPerToken + m.outputMicroPerToken;
     const best = cheapest === null ? Infinity : cheapest.inputMicroPerToken + cheapest.outputMicroPerToken;
     if (price < best || (cheapest !== null && price === best && m.id < cheapest.id)) cheapest = m;

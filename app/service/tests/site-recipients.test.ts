@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { lookWriterModel } from "../src/agents/look-writer.ts";
+import type { Config, SiteModel } from "../src/config.ts";
+import { memoryModel } from "../src/memory/call.ts";
 import { hostTerms, modelRecipients, vendorTerms } from "../src/recipient-terms.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -29,8 +32,17 @@ it("names a relay by its site, a vendor that runs the model itself without its m
   expect(hostTerms("https://us.api.openai.com").company).toBe("OpenAI");
   expect(modelRecipients("https://api.siliconflow.cn/v1", "deepseek-v4-pro")).toHaveLength(1);
   expect(modelRecipients("https://openrouter.ai/api/v1", "deepseek-v4-pro").length).toBe(2);
+  for (const host of ["litellm.internal", "llm.my-net.ts.net", "x.svc.cluster.local", "mine.workers.dev"]) expect(hostTerms(`https://${host}`).company).toBe("名称不详的中转服务商");
   expect(hostTerms("https://api.z.ai.relay.co.uk").company).toBe("relay.co.uk");
   for (const input of ["127.0.0.1", "[::1]", "localhost"]) expect(hostTerms(`https://${input}/v1`).company).not.toContain(input);
+});
+
+it("neither job ever falls by itself to a model whose vendor may train on what it is sent", () => {
+  const m = { id: "cheap", label: "x", tier: "free", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-pro", inputMicroPerToken: 1, outputMicroPerToken: 1, vision: true } as never as SiteModel;
+  const dear = { ...m, id: "dear", baseUrl: "https://api.openai.com/v1", model: "gpt-4.1-mini", inputMicroPerToken: 9 };
+  const config = (siteModels: SiteModel[]) => ({ siteModels, memory: { model: null }, look: { model: null } }) as never as Config;
+  expect([memoryModel(config([m, dear]))?.id, lookWriterModel(config([m, dear]))?.id]).toEqual(["dear", "dear"]);
+  expect([memoryModel(config([m])), lookWriterModel(config([m]))]).toEqual([null, null]);
 });
 
 describe("GET /api/site/recipients", () => {
@@ -60,7 +72,8 @@ describe("GET /api/site/recipients", () => {
       ]);
       const person = await signUp(app, "noticeuser");
       await mustCreateAgent(app, person, { model: { source: "site", id: chat.id } });
-      config.siteModels = [{ ...chat, offShelf: true }, { ...job, tier: "free" }];
+      // (A model that costs nothing is as much a person's own choice for memory as a free one.)
+      config.siteModels = [{ ...chat, offShelf: true }, { ...job, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 }];
       config.siteJobs = { memory: null, look: null };
       expect(await notice()).toEqual([expect.objectContaining({ company: "OpenAI", purposes: ["聊天和起草设定"] })]);
       await db.query("update accounts set memory_model = $2::jsonb where principal_id = $1", [person.id, JSON.stringify({ source: "site", id: job.id })]);
@@ -106,7 +119,7 @@ describe("GET /api/site/recipients", () => {
       const route = (id: string, host: string) => ({ ...saved.siteModels[0]!, id, baseUrl: `https://${host}` });
       config.siteModels = [route("one", "api.moonshot.cn"), route("two", "api.moonshot.ai"), route("three", "api.mistral.ai")];
       expect(await notice()).toEqual([
-        expect.objectContaining({ country: "中国", trainsOnApiContent: "unknown" }),
+        expect.objectContaining({ company: "Moonshot AI（月之暗面）", country: "中国", trainsOnApiContent: "yes" }),
         expect.objectContaining({ country: "新加坡", trainsOnApiContent: "yes" }),
         expect.objectContaining({ country: "法国", trainsOnApiContent: "unknown" }),
       ]);
