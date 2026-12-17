@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天里的图文卡片 · 样子</title>
+<style>
+  :root { color-scheme: light; --ink:#1d1b2e; --ink-2:#4a4763; --ink-3:#585571; --line:rgba(120,110,180,.18); --line-2:rgba(120,110,180,.36);
+    --purple:#5b4fd6; --purple-rgb:91,79,214; --page:#f1effd; --bubble:#fff; --mine:#cdc3fb; --card:#faf9ff; --track:rgba(120,110,180,.16);
+    --l5:#2c8a5a; --l4:#5f9a3a; --l3:#c77a1f; --l2:#8d88a8; --l1:#b4b0c8; }
+  :root[data-theme=dark] { color-scheme: dark; --ink:#f0eefb; --ink-2:#c5c1dd; --ink-3:#a9a4c6; --line:rgba(190,180,255,.16); --line-2:rgba(190,180,255,.34);
+    --purple:#a79bff; --purple-rgb:167,155,255; --page:#141022; --bubble:#262140; --mine:#43389a; --card:#1d1932; --track:rgba(190,180,255,.14);
+    --l5:#4bb17d; --l4:#86b750; --l3:#dd9440; --l2:#9a94bb; --l1:#716b92; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--page); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:28px 16px 64px; }
+  h1 { font-size:26px; margin:0 0 4px; } h2 { font-size:19px; margin:40px 0 4px; } p { margin:0 0 14px; max-width:44em; color:var(--ink-2); }
+  .top { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+  button { font:inherit; color:var(--ink); background:var(--bubble); border:1px solid var(--line-2); border-radius:10px; padding:8px 14px; min-height:44px; cursor:pointer; }
+  button:focus-visible { outline:2px solid var(--purple); outline-offset:2px; }
+  .pair { display:flex; flex-wrap:wrap; gap:28px; align-items:flex-start; }
+  .phone { flex:0 1 375px; width:100%; max-width:375px; border:1px solid var(--line-2); border-radius:26px; padding:16px 12px; background:var(--page); }
+  .wide { flex:1 1 520px; min-width:0; }
+  .label { font-size:13px; color:var(--ink-3); margin:0 0 8px; }
+  .mine { margin:0 0 14px auto; width:fit-content; max-width:82%; background:var(--mine); border-radius:16px; padding:9px 14px; }
+  .bubble { background:var(--bubble); border:1px solid var(--line); border-radius:16px; padding:12px 14px; }
+  .bubble > p { color:var(--ink); margin:0 0 10px; } .bubble > p:last-child { margin:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 10px; }
+  .note { font-size:13px; color:var(--ink-3); margin:12px 0 0; }
+  .rate { display:grid; gap:14px; margin:0; padding:0; list-style:none; }
+  .rate .row { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+  .rate b { font-weight:600; min-width:0; overflow-wrap:anywhere; } .rate .lv { flex:none; font-size:14px; color:var(--ink-2); }
+  .bar { height:7px; border-radius:4px; background:var(--track); margin:6px 0 4px; overflow:hidden; }
+  .bar i { display:block; height:100%; border-radius:4px; }
+  .rate small { display:block; font-size:13.5px; color:var(--ink-3); line-height:1.5; }
+  .layers { display:grid; justify-items:stretch; }
+  .tier { display:flex; flex-wrap:wrap; gap:8px; }
+  .box { flex:1 1 92px; border:1px solid var(--line-2); border-radius:10px; background:var(--bubble); padding:9px 8px; text-align:center; overflow-wrap:anywhere; }
+  .box.main { border-color:var(--purple); background:rgba(var(--purple-rgb),.08); }
+  .box strong { display:block; font-weight:600; } .box small { display:block; font-size:13px; color:var(--ink-3); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; } .chips span { flex:1 1 72px; font-size:13px; background:rgba(var(--purple-rgb),.13); border-radius:7px; padding:4px 6px; }
+  .join { width:1px; height:16px; background:var(--line-2); justify-self:center; }
+  pre { margin:0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; overflow:auto; font:13.5px/1.65 ui-monospace,Consolas,monospace; color:var(--ink-2); }
+  svg { display:block; width:100%; height:auto; } svg text { font:13px -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  .two { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
+  @media (prefers-reduced-motion: no-preference) { .bar i { animation:grow .7s ease-out both; transform-origin:left; } @keyframes grow { from { transform:scaleX(0); } } }
+</style>
+<main>
+  <div class="top">
+    <div><h1>聊天里的图文卡片</h1><p>两种新卡片：评分条和分层图。Agent 只写内容，样子由我们来画，所以手机、电脑、深色、浅色都整齐。</p></div>
+    <button type="button" id="theme">换成深色</button>
+  </div>
+
+  <h2>评分条</h2>
+  <p>适合「哪个更值得做」「各项怎么样」。五档，从很高到很低。</p>
+  <div class="pair">
+    <div class="phone" aria-label="手机上的样子">
+      <div class="mine">这几个周末去处，帮我比一比</div>
+      <div class="bubble">
+        <p>按你说的「不想开太久的车、想拍照」来排：</p>
+        <div class="card" data-rate></div>
+        <p>我会选湖边公园，早上去光线好，人也少。</p>
+      </div>
+    </div>
+    <div class="wide">
+      <p class="label">Agent 实际写的内容</p>
+      <pre>```ratings
+湖边公园 | 很高 | 开车 25 分钟，早上有雾，适合拍照
+老城步行街 | 较高 | 好拍，但周末人多
+西山步道 | 中等 | 风景最好，来回要三小时
+室内展览 | 较低 | 不怕下雨，馆内不让拍
+注：按你说的两个条件排的，是我的看法
+```</pre>
+      <p class="note">万一画不出来，就显示这几行字，照样看得懂。</p>
+    </div>
+  </div>
+
+  <h2>分层图</h2>
+  <p>适合讲「由哪几层组成」「谁在谁上面」。手机窄，一行放不下的会自动换行。</p>
+  <div class="pair">
+    <div class="phone" aria-label="手机上的样子">
+      <div class="mine">一家小餐馆是怎么运转的？画给我看</div>
+      <div class="bubble">
+        <div class="card" data-layers></div>
+        <p>最容易出问题的是中间那层：后厨忙起来，单子会乱。</p>
+      </div>
+    </div>
+    <div class="wide">
+      <p class="label">Agent 实际写的内容</p>
+      <pre>```layers
+堂食客人 | 外卖平台
+* 前台：接单、收钱
+* 后厨：按单出菜 [备菜, 炒菜, 装盘]
+菜市场 | 调料商 | 冷库
+注：简化过的示意
+```</pre>
+      <p class="label" style="margin-top:16px">电脑上的样子</p>
+      <div class="bubble"><div class="card" data-layers style="margin:0"></div></div>
+    </div>
+  </div>
+
+  <h2>流程图换个样子</h2>
+  <p>流程图、时序图继续用 Mermaid，只把默认的灰黑方块换成和聊天一致的颜色和圆角。</p>
+  <div class="two">
+    <div><p class="label">现在（深色下）</p><div class="bubble" style="background:#262140">
+      <svg viewBox="0 0 320 110" role="img" aria-label="现在的流程图"><g fill="#1f2020" stroke="#ccc"><path d="M5 35h80v36H5z"/><path d="M160 5l48 48-48 48-48-48z"/><path d="M235 35h80v36h-80z"/></g><g stroke="#d3d3d3" fill="none"><path d="M85 53h27M208 53h27"/></g><g fill="#ccc" text-anchor="middle"><text x="45" y="58">提交</text><text x="160" y="58">通过吗</text><text x="275" y="58">打款</text></g></svg></div></div>
+    <div><p class="label">以后（跟着深浅变）</p><div class="bubble">
+      <svg viewBox="0 0 320 110" role="img" aria-label="以后的流程图"><g style="fill:var(--card);stroke:var(--line-2)"><rect x="5" y="35" width="80" height="36" rx="10"/><rect x="235" y="35" width="80" height="36" rx="10"/></g><path d="M160 8l45 45-45 45-45-45z" style="fill:rgba(var(--purple-rgb),.1);stroke:var(--purple)" stroke-linejoin="round"/><g style="stroke:var(--ink-3)" fill="none"><path d="M85 53h28m-6-4l6 4-6 4M205 53h28m-6-4l6 4-6 4"/></g><g style="fill:var(--ink)" text-anchor="middle"><text x="45" y="58">提交</text><text x="160" y="58">通过吗</text><text x="275" y="58">打款</text></g></svg></div></div>
+  </div>
+
+  <h2>几条规矩</h2>
+  <p>等级只能是五个词，不写分数，免得看法像数据。带真实数字的图表不在这里，以后从 Agent 做好的表格里取。卡片不能点开网址，也不能输入，所以做不出假的登录框。</p>
+</main>
+<script>
+  const LV = { 很高:[100,"--l5"], 较高:[80,"--l4"], 中等:[60,"--l3"], 较低:[40,"--l2"], 很低:[20,"--l1"] };
+  const rows = [["湖边公园","很高","开车 25 分钟，早上有雾，适合拍照"],["老城步行街","较高","好拍，但周末人多"],["西山步道","中等","风景最好，来回要三小时"],["室内展览","较低","不怕下雨，馆内不让拍"]];
+  for (const el of document.querySelectorAll("[data-rate]")) el.innerHTML = `<ul class="rate">${rows.map(([n,l,t]) => `<li><div class="row"><b>${n}</b><span class="lv">${l}</span></div><div class="bar" aria-hidden="true"><i style="width:${LV[l][0]}%;background:var(${LV[l][1]})"></i></div><small>${t}</small></li>`).join("")}</ul><p class="note">按你说的两个条件排的，是我的看法</p>`;
+  for (const el of document.querySelectorAll("[data-layers]")) el.innerHTML = `<div class="layers"><div class="tier"><div class="box"><strong>堂食客人</strong></div><div class="box"><strong>外卖平台</strong></div></div><div class="join"></div><div class="tier"><div class="box main"><strong>前台</strong><small>接单、收钱</small></div></div><div class="join"></div><div class="tier"><div class="box main"><strong>后厨</strong><small>按单出菜</small><div class="chips"><span>备菜</span><span>炒菜</span><span>装盘</span></div></div></div><div class="join"></div><div class="tier"><div class="box"><strong>菜市场</strong></div><div class="box"><strong>调料商</strong></div><div class="box"><strong>冷库</strong></div></div></div><p class="note">简化过的示意</p>`;
+  const b = document.getElementById("theme"), root = document.documentElement;
+  const set = (t) => { root.dataset.theme = t; b.textContent = t === "dark" ? "换成浅色" : "换成深色"; };
+  b.onclick = () => set(root.dataset.theme === "dark" ? "light" : "dark");
+  if (matchMedia("(prefers-color-scheme: dark)").matches) set("dark");
+</script>
+</html>
