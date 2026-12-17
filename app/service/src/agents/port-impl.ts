@@ -126,7 +126,7 @@ import {
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
 import { remarksSaidSql, saidOutward } from "../principals/remarks.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, DIAGRAM_LINE, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -2714,7 +2714,9 @@ export class DbAgentPort implements AgentPort {
                 : "";
           const buttons = offered && offer?.tools.some(t => t.name === OFFER_CHOICES) ? "只有调用 offer_choices 才会显示选项。要问对方在几个现成的答案里选哪个，就用它问，不要只写在话里；每种情况一两句就能答完的，直接都答，不用问。点选只补充原来的请求，不能授权新的操作。" : "";
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作。" : "";
-          const extra = [remarked, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
+          // (Not in a greeting: it is told to write a few words and nothing else.)
+          const diagrams = state.greets || state.confirms ? "" : DIAGRAM_LINE;
+          const extra = [remarked, first, received, answer, diagrams, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =

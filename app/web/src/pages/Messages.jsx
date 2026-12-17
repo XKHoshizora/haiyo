@@ -206,6 +206,12 @@ function AlbumCell({ msg, item, place, of }) {
   );
 }
 
+/** A sent file among several, or one an Agent handed over: an SVG is shown as its picture, anything else is its card. */
+function SentFile({ item }) {
+  const Shown = isSvgName(item.name) ? SvgFile : FileCard;
+  return <Shown name={item.name} size={item.size} mime={item.mime} url={item.url} />;
+}
+
 /**
  * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
  * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
@@ -228,11 +234,7 @@ function AlbumBody({ msg }) {
         <ul className="album-files">
           {files.map((item) => (
             <li key={item.index}>
-              {isSvgName(item.name) ? (
-                <SvgFile name={item.name} size={item.size} mime={item.mime} url={item.url} />
-              ) : (
-                <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
-              )}
+              <SentFile item={item} />
             </li>
           ))}
         </ul>
@@ -330,7 +332,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
       <ul className="album-files">
         {msg.files.map((item) => (
           <li key={item.id}>
-            <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+            <SentFile item={item} />
             {item.preview && (item.preview.title !== undefined ? <DocumentPreview preview={item.preview} /> : <TablePreview preview={item.preview} name={item.name} />)}
           </li>
         ))}

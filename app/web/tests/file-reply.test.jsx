@@ -64,6 +64,25 @@ describe("the reply's bubble", () => {
   });
 });
 
+describe("an .svg it wrote", () => {
+  it("is shown as its picture with 下载 under it, not as a card", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40"/></svg>';
+    URL.createObjectURL = vi.fn(() => "blob:http://localhost/1");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => ({ ok: true, text: async () => svg }));
+    try {
+      await openChat([wire(A1, 1, ME_ID, "发我动画"), wire(A1, 2, AG1, "做好了", { files: [file(1, "太阳系.svg", "application/octet-stream")] })]);
+      await vi.waitFor(() => expect(row(2).querySelector(".diagram-open img")?.getAttribute("alt")).toBe("太阳系.svg"));
+      expect(row(2).querySelector(".file-card")).toBeNull();
+      expect(row(2).querySelector('a[download="太阳系.svg"]')).not.toBeNull();
+    } finally {
+      cleanup();
+      delete URL.createObjectURL;
+      delete URL.revokeObjectURL;
+    }
+  });
+});
+
 describe("the views built from the wire", () => {
   const model = (messages) =>
     M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]);
