@@ -757,7 +757,8 @@ const runsOf = async (db: Db, agentId: string, conv: string) =>
 describe("what is noted: the send route and an Agent's post", () => {
   // Nothing here waits for a debounce to end: whether one is waiting is read from the scheduler (`idleNow`).
   const LONG = 2_345;
-  const { app, db } = useApp({ env: SITE_ENV, judge, models: gateway, agentWorker: false, config: { judge: JUDGE }, proactive: { delayMs: LONG } });
+  // (Without the short look for a continuation first, which proactive-follow.test.ts covers: one wait is one timer here.)
+  const { app, db } = useApp({ env: { ...SITE_ENV, PROACTIVE: '{"followAt":null}' }, judge, models: gateway, agentWorker: false, config: { judge: JUDGE }, proactive: { delayMs: LONG } });
   const scheduler = () => app.deps.proactive!;
 
   afterEach(() => {

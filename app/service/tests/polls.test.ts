@@ -10,6 +10,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
 import { pollDeadline, pollInput } from "../src/messages/polls.ts";
 import { onMessages } from "../src/conversations/events.ts";
 import { messageAlert } from "../src/push/alert.ts";
+import { undoAfter } from "./helpers/migrations.ts";
 import { runMigrations, undoMigration } from "../src/migrate.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { eraseAccount } from "../src/accounts/erase.ts";
@@ -208,6 +209,7 @@ it("a choice tap alone cannot start a poll, and undoing 162 preserves the choice
   await app.realtime.idle();
   const url = testDatabaseUrl();
   try {
+    await undoAfter(url, "162_group_polls");
     await undoMigration(url, "162_group_polls", { quiet: true, confirmed: true });
     const post = await read(owner, room, seq);
     expect(post.text === "大家来选吧").toBe(true);

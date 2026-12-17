@@ -311,6 +311,13 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // column more on statements already made, no statement more, no lock more. (First: the errands entry below expects the foldable's end.)
   [" and r.timed is null) as foldable", ") as foldable", "timers: a call never folds into a timer's reply"],
   ["r.greets is true as greeting, r.timed, ", "r.greets is true as greeting, ", "timers: the page read returns a timer's answer's fact (`agent_runs.timed`)"],
+  // Migration 163 and stand-ins: the called model's price on the run, its own cost on the record. Columns of the same statements.
+  [", cached_input_micro_per_token = $15, site_price = $16::jsonb where id = $1", ", cached_input_micro_per_token = $15 where id = $1", "admission keeps the called model's price when another answers"],
+  [" as promised_under, site_price, input_micro_per_token", " as promised_under, input_micro_per_token", "settlement reads it"],
+  [", cache_write_tokens, site_cost_micro_points) values", ", cache_write_tokens) values", "settlement records what the call cost the site when that differs"],
+  ["$18, $19, $20, $21, $22) returning id::text", "$18, $19, $20, $21) returning id::text", "the same"],
+  // Going on without a second @ (agents/proactive/follow.ts): whether a call was recognised rather than written, a column more.
+  [" as answers, p.kind = ? and m.kind in (?,?) and not coalesce(m.mentions @> jsonb_build_array(jsonb_build_object(?, r.agent_id)), false) as follow", " as answers", "a group reply's calls also say which were recognised (runs.ts `dropRefusedCalls`)"],
   // Migrations 147 and 148 together: the admission's update writes 每日额度's three columns and then the price for cached input; this
   // turns it into 每日额度's text alone, which its own entry below turns back again.
   [
