@@ -142,7 +142,7 @@ const ADDRESSES = [
 const MENTION = /[@﹫][A-Za-z0-9._-]*/g;
 
 /** Full-width punctuation of Chinese prose, kept as written: no address is built with it (a `：` before a slash is the one of `https：//`). */
-const CHINESE_PUNCTUATION = /([，；！？（）]|：(?![/／]))/u;
+const CHINESE_PUNCTUATION = /([，；！？（）…]|：(?![/／]))/u;
 
 /**
  * `text`, NFKC first (a full-width `ｅｖｉｌ．ｃｏｍ` or `https：//` is the plain one), without anything that looks like an

@@ -171,6 +171,11 @@ describe("which address a web source may have", () => {
 });
 
 describe("Chinese punctuation", () => {
+  it("a cut title cleaned again stays as it is", () => {
+    const once = cleanTitle("甲".repeat(194) + "https://example.org，AI News");
+    expect(cleanTitle(once)).toBe(once);
+  });
+
   it("a sentence keeps its full-width punctuation, and an address written with it still goes", () => {
     expect(withoutAddresses("他说：晴天徒步，阴天煮火锅；好吗？（都行）！")).toBe("他说：晴天徒步，阴天煮火锅；好吗？（都行）！");
     for (const text of ["看https：//evil.com/a？b=1，好", "看ｅｖｉｌ．ｃｏｍ：8080，好", "找＠ｅｖｉｌ，好", "写信a＠evil．com！"]) {

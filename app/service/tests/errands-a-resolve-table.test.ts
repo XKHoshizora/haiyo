@@ -210,11 +210,9 @@ describe("a name inside another candidate's name (A4, A7, A8)", () => {
   const long = agent("A2", "小周末", "weekend", ANN);
   const rows = [short, long];
 
-  test("one clean, closed occurrence suffices when all the shorter ones are nested", () => {
-    for (const text of ["问小周末", "问小周末 有空吗", "问小周末有空吗，再问小周末：几点？", ["问小周末", "有空吗"]]) {
-      const got = resolveText(text, rows, judge());
-      expect(got.asked.map((k) => k.ids)).toEqual([["A2"]]);
-      expect(summary(got.decision)).toBe("selected A2 by name STRONG");
+  test("a longer name that plainly ends once does not settle another place where it may run on", () => {
+    for (const text of ["问小周末有空吗，再问小周末：去哪？", "问小周末：去哪？小周末有空吗"]) {
+      expect(resolveText(text, rows, judge()).decision.outcome).toBe("ambiguous");
     }
   });
 

@@ -24,7 +24,7 @@
  *  - VETO (A5): a mention `@` that does not start an untainted occurrence of an Agent's handle key or of an owner's HANDLE key (an owner's
  *    display name that begins with `@` never answers a mention).
  *  - DECIDE (A7, R-a, R-b, R-g): veto → omit a name only when every occurrence lies strictly inside another candidate's untainted longer
- *    name and at least one such covering occurrence ends at a message boundary, white space or punctuation (a closing quote is one)
+ *    name that ends at a message boundary, white space or punctuation (a closing quote is one)
  *    → cap (more than 4 judged keys) → a verdict per key → the Agents each passing key denotes, narrowed by
  *    `co` when a name is shared (an untainted owner-key occurrence disjoint from some occurrence of the name key; every owner so
  *    typed counts, two or more ask back; an owner key equal to the shared name asks back) → one Agent,
@@ -527,24 +527,23 @@ function withoutNestedNames(f: Folded, keys: KeyRead[], from = 0, to = f.chars.l
     if (k.kind !== "name") return true;
     const inner = k.occ.filter(inTurn);
     const covered = new Set<Occurrence>();
-    let certain = false;
     for (const other of names) {
       // A candidate's own remark and name are two names of the same recipient.
       if (other.occ[0]!.len <= k.occ[0]!.len || other.ids.some((id) => k.ids.includes(id))) continue;
       // Both lists are in text order. Repeated names need no new search from the start for each occurrence.
       let first = 0;
       for (const outer of other.occ) {
-        if (outer.tainted || !inTurn(outer)) continue;
+        // Each use is read on its own: a name that plainly ends in one place says nothing of 「小白兔子」 in another.
+        if (outer.tainted || !inTurn(outer) || !closed(outer)) continue;
         while (first < inner.length && inner[first]!.at < outer.at) first++;
         for (let i = first; i < inner.length; i++) {
           const o = inner[i]!;
           if (o.at + o.len > outer.at + outer.len) break;
           covered.add(o);
-          certain ||= closed(outer);
         }
       }
     }
-    return !certain || covered.size !== inner.length;
+    return covered.size !== inner.length;
   });
 }
 

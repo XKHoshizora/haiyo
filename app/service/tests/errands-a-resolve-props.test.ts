@@ -256,12 +256,12 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
     region = (o) => (o.at >= clar.replyAt) === (reply.length > 0);
     K = reply.length > 0 ? reply : keys.filter((k) => k.occ.some((o) => o.at < clar.replyAt) && k.mapped.some((id) => clar.asked.has(id))).map((k) => ({ ...k, ids: k.mapped }));
   }
-  // Try every pair of occurrences. Every short occurrence needs a clean cover, and some cover must also be closed.
+  // Try every pair of occurrences. Every short occurrence needs a clean cover that is closed.
   K = K.filter((k) => {
     if (k.kind === "handle") return true;
     const longer = K.filter((q) => q.kind === "name" && q.ids.every((id) => !k.ids.includes(id))).flatMap((q) => q.occ.filter(region));
     const covers = k.occ.filter(region).map((o) => longer.filter((q) => !q.tainted && q.len > o.len && q.at <= o.at && o.at + o.len <= q.at + q.len));
-    return covers.some((xs) => xs.length === 0) || !covers.flat().some((q) => rClosed(f, q));
+    return !covers.every((xs) => xs.some((q) => rClosed(f, q)));
   });
   const firstAt = (id: string): number => Math.min(...keys.filter((k) => k.ids.includes(id)).map((k) => k.occ[0]!.at), Infinity);
   const ordered = (ids: Iterable<string>): string[] => [...new Set(ids)].sort((p, q) => firstAt(p) - firstAt(q) || (p < q ? -1 : p > q ? 1 : 0));
