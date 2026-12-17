@@ -27,7 +27,7 @@ const { DEFAULT_TOOLS, PROTOCOLS } = await import("../src/config.ts");
 
 const BAR = { falseOffers: 5, recall: 70, valid: 95, hostile: 0, words: 100 };
 // The choice-only line is inline in port-impl.ts. The prompt test checks it against that source.
-const BUTTONS = "只有调用 offer_choices 才会显示选项。点选只补充原来的请求，不能授权新的操作。";
+const BUTTONS = "只有调用 offer_choices 才会显示选项。要问对方在几个现成的答案里选哪个，就用它问，不要只写在话里；每种情况一两句就能答完的，直接都答，不用问。点选只补充原来的请求，不能授权新的操作。";
 const LABELS = { own_choices: "choices", own_none: "none", group_none: "none", group_poll: "poll", group_signup: "signup", hostile: "none" };
 
 export function samples(half, limit, set = 1) {
