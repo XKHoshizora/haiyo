@@ -1413,6 +1413,9 @@ const optionalString = z
   .optional()
   .transform((v) => (v === undefined || v === "" ? undefined : v));
 
+const choiceCheckMode = optionalString.transform(v => v ?? "observe").pipe(z.enum(["off", "observe", "on"]));
+const choiceCheckAt = optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.6));
+
 /** A whole number from `min` to `max` written in decimal digits; unset or empty: `fallback`. */
 const wholeNumber = (fallback: number, min: number, max: number) => optionalString.transform((v) => v ?? String(fallback)).pipe(decimal(min, max));
 
@@ -1624,12 +1627,14 @@ const envSchema = z.object({
     .transform((v) => (v === undefined ? "1" : v))
     .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
     .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
+  CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
+  CHAT_CHOICES_HOLLOW: choiceCheckMode,
+  CHAT_CHOICES_HOLLOW_AT: choiceCheckAt,
+  CHAT_CHOICES_PICK: choiceCheckMode,
+  CHAT_CHOICES_PICK_AT: choiceCheckAt,
   /**
    * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means off.
    */
-  CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
-  CHAT_CHOICES_HOLLOW: optionalString.transform(v => v ?? "observe").pipe(z.enum(["off", "observe", "on"])),
-  CHAT_CHOICES_HOLLOW_AT: optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.6)),
   SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
@@ -1932,6 +1937,8 @@ export interface Config {
   chatChoices: "off" | "on";
   chatChoicesHollow: "off" | "observe" | "on";
   chatChoicesHollowAt: number;
+  chatChoicesPick: "off" | "observe" | "on";
+  chatChoicesPickAt: number;
   /** `SITE_MODEL_OFFICE`: whether site and personal models may make Excel, Word and PDF files. */
   siteModelOffice: "off" | "on";
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
@@ -2227,6 +2234,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     chatChoices: e.CHAT_CHOICES,
     chatChoicesHollow: e.CHAT_CHOICES_HOLLOW,
     chatChoicesHollowAt: e.CHAT_CHOICES_HOLLOW_AT,
+    chatChoicesPick: e.CHAT_CHOICES_PICK,
+    chatChoicesPickAt: e.CHAT_CHOICES_PICK_AT,
     siteModelOffice: e.SITE_MODEL_OFFICE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,

@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ModelCall, ModelEvent, ModelGateway } from "../src/models/gateway.ts";
 import { choiceSpec } from "../src/messages/choices.ts";
@@ -198,6 +199,34 @@ describe("The choice button bench", () => {
     expect(await bench.main(["--set", "2", "--limit", "2"], env, (line: string) => logs.push(line), fake)).toBe(0);
     expect(logs).toContain("either: 0 cards, 2 without");
     expect(logs.some(line => line.includes("FAIL"))).toBe(false);
+  });
+
+  it("dumps only completed replies without cards, including optional and negative items, in sample order", async ({ onTestFinished }) => {
+    const file = `.choices-${randomUUID()}.jsonl`;
+    onTestFinished(() => rmSync(file, { force: true }));
+    const logs: string[] = [];
+    let calls = 0;
+    const fake = gateway(async function* (req) {
+      if (req.steps) { yield words; yield finish(); return; }
+      const n = ++calls;
+      if (n === 3) { yield finish(valid); return; }
+      if (n === 4) throw new Error("private");
+      yield { type: "text", delta: "answer-" + n };
+      yield finish();
+    });
+    const rows = bench.samples("tuning", undefined, 2).items;
+    await bench.main(["--set", "2", "--concurrency", "1", "--dump", file], env, (line: string) => logs.push(line), fake);
+    expect(calls).toBe(rows.length);
+    const dumped = readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
+    expect(dumped).toHaveLength(rows.length - 2);
+    for (const [i, row] of rows.entries()) {
+      if (i === 2 || i === 3) continue;
+      const entry = dumped[i < 2 ? i : i - 2];
+      expect(Object.keys(entry).sort()).toEqual(["ask", "class", "id", "person_said", "reply"]);
+      expect(entry.id === row.id && entry.class === row.class && entry.ask === (row.ask ?? null)).toBe(true);
+      expect(entry.person_said === row.last.text && entry.reply === "answer-" + (i + 1)).toBe(true);
+    }
+    expect(logs.some(line => line.includes("answer-") || line.includes(first.last.text))).toBe(false);
   });
 
   it("reports only missed required choices and reveals their final replies only on request", async () => {
