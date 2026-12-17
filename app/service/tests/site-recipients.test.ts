@@ -1,0 +1,153 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { hostTerms, modelRecipients, vendorTerms } from "../src/recipient-terms.ts";
+import { signUp } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { pick } from "./helpers/catalog.ts";
+import { useApp } from "./helpers/harness.ts";
+
+it("every official vendor has one dated terms entry with sources and explicit answers", () => {
+  // The production schema parses the whole file at import, including dates and every HTTPS source.
+  const { vendors }: { vendors: { vendor: string; hosts: string[] }[] } =
+    JSON.parse(readFileSync(new URL("../../shared/official-endpoints.json", import.meta.url), "utf8"));
+  expect(Object.keys(vendorTerms).sort()).toEqual(vendors.map((v) => v.vendor).sort());
+  for (const { vendor, hosts } of vendors) {
+    const seen = new Set<string>();
+    for (const region of vendorTerms[vendor]!.regional ?? []) {
+      for (const host of region.hosts) {
+        expect(hosts).toContain(host);
+        expect(seen.has(host)).toBe(false);
+        seen.add(host);
+      }
+    }
+  }
+});
+
+it("names a relay by its site, a vendor that runs the model itself without its maker, and prints no literal address", () => {
+  expect(hostTerms("https://tenant.relay.co.jp").company).toBe("relay.co.jp");
+  expect(hostTerms("https://tenant.www.ck").company).toBe("www.ck");
+  expect(hostTerms("https://us.api.openai.com").company).toBe("OpenAI");
+  expect(modelRecipients("https://api.siliconflow.cn/v1", "deepseek-v4-pro")).toHaveLength(1);
+  expect(modelRecipients("https://openrouter.ai/api/v1", "deepseek-v4-pro").length).toBe(2);
+  expect(hostTerms("https://api.z.ai.relay.co.uk").company).toBe("relay.co.uk");
+  for (const input of ["127.0.0.1", "[::1]", "localhost"]) expect(hostTerms(`https://${input}/v1`).company).not.toContain(input);
+});
+
+describe("GET /api/site/recipients", () => {
+  const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
+  const notice = async () => {
+    const r = await app.inject({ method: "GET", url: "/api/site/recipients" });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["cache-control"]).toContain("no-store");
+    return r.json().recipients;
+  };
+
+  it("reads the running configuration before sign-in, combines purposes and leaves private trials and unused withdrawn models out", async () => {
+    const config = app.deps.config;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs };
+    const [fast, eye] = config.siteModels;
+    try {
+      config.siteJobs = { memory: null, look: null };
+      config.siteModels = [{ ...fast!, onlyFor: ["operator"] }];
+      expect(await notice()).toEqual([]);
+      const chat = { ...fast!, baseUrl: "https://api.openai.com/v1" };
+      const job = { ...eye!, offShelf: true as const, baseUrl: "https://api.anthropic.com/v1" };
+      config.siteModels = [chat, { ...chat, id: "second" }, job, { ...job, id: "gone", baseUrl: "https://api.deepseek.com" }];
+      config.siteJobs = { memory: job.id, look: job.id };
+      expect(await notice()).toEqual([
+        { company: "OpenAI", country: "美国", purposes: ["聊天和起草设定"], trainsOnApiContent: "no", termsUrl: "https://openai.com/policies/services-agreement/" },
+        expect.objectContaining({ company: "Anthropic", purposes: ["整理记忆和写摘要", "描述外貌"] }),
+      ]);
+      const person = await signUp(app, "noticeuser");
+      await mustCreateAgent(app, person, { model: { source: "site", id: chat.id } });
+      config.siteModels = [{ ...chat, offShelf: true }, { ...job, tier: "free" }];
+      config.siteJobs = { memory: null, look: null };
+      expect(await notice()).toEqual([expect.objectContaining({ company: "OpenAI", purposes: ["聊天和起草设定"] })]);
+      await db.query("update accounts set memory_model = $2::jsonb where principal_id = $1", [person.id, JSON.stringify({ source: "site", id: job.id })]);
+      expect(await notice()).toContainEqual(expect.objectContaining({ company: "Anthropic", purposes: ["整理记忆和写摘要"] }));
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
+
+  it("names only the registrable relay and the catalogue lab, and discloses each judgement channel", async () => {
+    const config = app.deps.config;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs, judge: config.judge };
+    try {
+      const m = { ...config.siteModels[0]!, baseUrl: "https://tenant.api.relay.co.uk:8443/private", model: "via/gpt-4.1-mini" };
+      config.siteModels = [m, { ...m, id: "again", baseUrl: "https://other.relay.co.uk" }];
+      config.siteJobs = { memory: null, look: null };
+      config.judge = { model: "via/gpt-4.1-mini", channels: [
+        { url: "https://api.openai.com/v1", apiKeyEnv: "UPSTREAM_TEST_KEY" },
+        { url: "https://private.route.test/ask", apiKeyEnv: "UPSTREAM_TEST_KEY" },
+      ], timeoutMs: 5000, dailyLimit: 10 };
+      const rows = await notice();
+      expect(rows).toEqual([
+        { company: "relay.co.uk", purposes: ["聊天和起草设定"], country: null, trainsOnApiContent: "unknown", termsUrl: null },
+        expect.objectContaining({ company: "OpenAI", purposes: ["聊天和起草设定", "判断是否开口、核对内容"] }),
+        expect.objectContaining({ company: "route.test", purposes: ["判断是否开口、核对内容"] }),
+      ]);
+      expect(JSON.stringify(rows)).not.toMatch(/private|tenant|8443|UPSTREAM|gpt-4|api\.openai/);
+      config.judge = null;
+      config.siteModels = [{ ...m, baseUrl: "https://127.0.0.1:8443/path" }];
+      expect(JSON.stringify(await notice())).not.toMatch(/127\.0|8443|path/);
+      config.siteModels = [{ ...m, baseUrl: "https://openrouter.ai/api/v1", model: "via/glm-4.7-flash" }];
+      expect((await notice()).map((r: { company: string }) => r.company)).toEqual(["OpenRouter", "Zhipu AI"]);
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
+
+  it("distinguishes regional API conditions and never reports an optional opt-out as selected", async () => {
+    const config = app.deps.config;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs };
+    try {
+      config.siteJobs = { memory: null, look: null };
+      const route = (id: string, host: string) => ({ ...saved.siteModels[0]!, id, baseUrl: `https://${host}` });
+      config.siteModels = [route("one", "api.moonshot.cn"), route("two", "api.moonshot.ai"), route("three", "api.mistral.ai")];
+      expect(await notice()).toEqual([
+        expect.objectContaining({ country: "中国", trainsOnApiContent: "unknown" }),
+        expect.objectContaining({ country: "新加坡", trainsOnApiContent: "yes" }),
+        expect.objectContaining({ country: "法国", trainsOnApiContent: "unknown" }),
+      ]);
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
+
+  it("only includes listening, drawing, search and notifications while the site can send them", async () => {
+    const { config } = app.deps;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs, tools: config.tools, images: config.images };
+    const engines = { apns: app.deps.apns, pictures: app.deps.pictures, webEngine: app.deps.webEngine };
+    try {
+      const hears = pick("takes audio", (e) => e.audioIn === true && e.tools === true);
+      config.siteModels = [{ ...config.siteModels[0]!, model: hears.id }];
+      config.siteJobs = { memory: null, look: null };
+      config.tools = { ...config.tools, enabled: true, web: { ...config.tools.web, enabled: true, engine: "exa_search" } };
+      config.images = { ...config.images, enabled: true,
+        model: { ...config.images.model, baseUrl: "https://api.openai.com/v1" },
+        edit: { ...config.images.edit, engine: "gemini", apiKeyEnv: "UPSTREAM_TEST_KEY" } };
+      Object.assign(app.deps, { pictures: { edit: {}, inputQuote: {} }, webEngine: { name: "exa_search" }, apns: { hasKey: () => true } });
+      expect(await notice()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ company: "example.test", purposes: ["聊天和起草设定", "听录音"] }),
+        expect.objectContaining({ company: "OpenAI", purposes: expect.arrayContaining(["画图"]) }),
+        expect.objectContaining({ company: "Google", purposes: ["照着图片画图"] }),
+        expect.objectContaining({ company: "Exa", purposes: ["联网搜索"], trainsOnApiContent: "yes" }),
+        expect.objectContaining({ company: "苹果", purposes: ["发送含消息内容的手机通知"] }),
+      ]));
+      config.siteModels = [];
+      config.tools = { ...config.tools, web: { ...config.tools.web, engine: "deepseek_messages", baseUrl: "https://tenant.query.example.org/v1" } };
+      Object.assign(app.deps, { pictures: null, apns: null, webEngine: { name: "deepseek_messages" } });
+      expect(await notice()).toEqual([
+        expect.objectContaining({ company: "example.org", purposes: ["联网搜索"] }),
+        expect.objectContaining({ company: "深度求索", purposes: ["联网搜索"] }),
+      ]);
+      config.tools = { ...config.tools, enabled: false };
+      Object.assign(app.deps, { apns: { hasKey: () => false } });
+      expect(await notice()).toEqual([]);
+    } finally {
+      Object.assign(config, saved);
+      Object.assign(app.deps, engines);
+    }
+  });
+});

@@ -121,7 +121,7 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
     try {
       const models = chosen.map((name) => ({ model: name, tier: tierOf(trial.models.find((m) => m.name === name)), audience }));
       const r = await run("connection.save", { trialId: trial.id, expected: page.version, models });
-      message.success(`${audience === "me" ? "只有你自己能选到，试好了再给大家" : "大家现在就能选到"} · ${operationShort(r.receipt.operationId)}`);
+      message.success(`${audience === "me" ? "只有你自己能选到" : "大家现在就能选到"} · ${operationShort(r.receipt.operationId)}`);
       onDone();
     } catch (err) {
       if (err?.code !== "cancelled") setError(err?.line ?? String(err));
@@ -131,6 +131,8 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
   };
 
   const picked = trial.models.filter((m) => chosen.includes(m.name));
+  const notices = picked.map((m) => m.offer).filter(Boolean);
+  const blocked = notices.some((notice) => notice.blocked);
   return (
     <div>
       <Typography.Paragraph strong style={{ marginBottom: 8 }}>给大家用哪个</Typography.Paragraph>
@@ -157,13 +159,16 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
         <Button disabled={!ready || !page.linked} loading={saving === "me"} onClick={() => save("me")} title={page.linked ? undefined : NO_LINK_FOR_ME}>
           先只给我自己试
         </Button>
-        <Button type="primary" disabled={!ready} loading={saving === "all"} onClick={() => save("all")}>
+        <Button type="primary" disabled={!ready || blocked} loading={saving === "all"} onClick={() => save("all")}>
           给大家用
         </Button>
       </Flex>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8, textAlign: "right" }}>
         {recipientLine(trial.name)}
       </Typography.Paragraph>
+      {[...new Set(notices.map((notice) => notice.line))].map((line) => (
+        <Typography.Paragraph key={line} type="secondary" style={{ marginTop: 8, textAlign: "right" }}>{line}</Typography.Paragraph>
+      ))}
       {!page.linked ? (
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, textAlign: "right" }}>
           {NO_LINK_FOR_ME}

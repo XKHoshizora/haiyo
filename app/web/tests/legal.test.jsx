@@ -266,6 +266,47 @@ describe("the texts", () => {
 });
 
 describe("the public pages", () => {
+  it.each(LANGS)("replaces the provider blank in %s before sign-in without disturbing the other blanks", async (lang) => {
+    at(`/privacy?lang=${lang}`);
+    let finish;
+    const getRecipients = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    mount({ ...pending(), getRecipients });
+    expect(await screen.findByText("正在读取名单…")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/站点模型的服务商名称|names of the site models' providers|本サービスのモデルの提供者名/);
+    await act(async () => finish({ recipients: [
+      { company: "OpenAI", country: "美国", purposes: ["聊天", "画图"], trainsOnApiContent: "no", termsUrl: "https://openai.com/policies/services-agreement/" },
+      { company: "relay.co.uk", country: null, purposes: ["聊天"], trainsOnApiContent: "unknown", termsUrl: null },
+      { company: "另一个服务商", country: null, purposes: ["联网搜索"], trainsOnApiContent: "yes", termsUrl: null },
+    ] }));
+    const list = screen.getByRole("list", { name: "目前接收内容的服务商" });
+    expect(list.textContent).toContain("OpenAI（美国）");
+    expect(list.textContent).toContain("聊天、画图");
+    expect(list.textContent).toContain("relay.co.uk");
+    expect(list.textContent).toContain("是否用于训练模型还不清楚");
+    expect(list.textContent).toContain("可能用于训练模型");
+    expect(list.textContent).toContain("默认不用于训练模型");
+    expect(within(list).getByRole("link").href).toBe("https://openai.com/policies/services-agreement/");
+    expect(document.querySelectorAll("mark.legal-todo").length).toBeGreaterThan(0);
+    expect(getRecipients).toHaveBeenCalledTimes(1);
+  });
+
+  it("still shows the policy if the list is unreadable, and distinguishes an empty list", async () => {
+    at("/privacy?lang=zh");
+    mount({ ...pending(), getRecipients: async () => ({ recipients: [null] }) });
+    expect(await screen.findByText("名单暂时读不出来，请稍后再看")).toBeTruthy();
+    cleanup();
+    mount({ ...pending(), getRecipients: async () => ({ recipients: [] }) });
+    expect(await screen.findByText("目前没有接收这些内容的站点服务商。")).toBeTruthy();
+  });
+
+  it("does not substitute a guessed list when the notice cannot be read", async () => {
+    at("/privacy?lang=zh");
+    mount({ ...pending(), getRecipients: async () => { throw new Error("offline"); } });
+    expect(await screen.findByText("名单暂时读不出来，请稍后再看")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "目前接收内容的服务商" })).toBeNull();
+    expect(document.body.textContent).toContain("待主人填：法定姓名");
+  });
+
   it.each(DOCS)("/%s opens without a session and without waiting for one", async (doc) => {
     languages(["zh-CN"]);
     at(`/${doc}`);

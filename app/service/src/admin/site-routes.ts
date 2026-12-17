@@ -17,6 +17,7 @@ import { lookWriterModel } from "../agents/look-writer.ts";
 import { memoryModel } from "../memory/call.ts";
 import { connectionTrial, connectTrial, isRefusal, priceOf, siteModelTrial, trialOf, trialView, tryModel, type TrialDeps } from "../site-trials.ts";
 import { OTHER_VENDOR, siteVendors } from "../site-vendors.ts";
+import { offerNotice } from "./site-offers.ts";
 import { agentsOn, pointsOf, routeToken } from "./commands/site.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { can, type Permission } from "./permissions.ts";
@@ -109,6 +110,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         from: entry?.route !== undefined ? "connection" : entry !== undefined ? "changed" : "deployment",
         connection: connection?.id ?? null,
         vendor: connection?.name ?? new URL(m.baseUrl).hostname,
+        offer: offerNotice(m.baseUrl, m.model),
         audience: m.offShelf === true ? "no_new" : m.onlyFor !== undefined ? "me" : "all",
         vision: m.vision,
         tools: m.tools,
@@ -208,7 +210,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       void reply.header("cache-control", "no-store");
       if (isRefusal(outcome)) return { ok: false as const, ...outcome };
       req.log.info({ metric: "site_trial", kind: outcome.kind, models: outcome.listing.length }, "a trial of the site's models was made");
-      return { ok: true as const, trial: { ...trialView(outcome), models: outcome.listing.slice(0, 300).map(listed) } };
+      return { ok: true as const, trial: { ...trialView(outcome), models: outcome.listing.slice(0, 300).map((name) => ({ ...listed(name), offer: offerNotice(outcome.baseUrl, name) })) } };
     },
   );
 

@@ -82,6 +82,10 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "先只给你自己试，需要先关联你自己的账号（在「找人」里找到它，点「关联」）";
     case "model_not_tried":
       return "这个模型还没有试过，请先试一次";
+    case "vendor_trains":
+      return `${v.company ?? "这家服务商"} 可能用聊天内容训练模型，不能把这个模型开放给大家。`;
+    case "vendor_internal_only":
+      return `${v.company ?? "这家服务商"} 的条款不允许把服务提供给别人，不能给大家用。`;
     case "price_unknown":
       return "查不到这个模型的官方价格，暂时不能给大家用";
     case "model_window_small":

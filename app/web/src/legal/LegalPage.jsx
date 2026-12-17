@@ -50,8 +50,55 @@ function Parts({ parts }) {
   });
 }
 
-function Block({ block }) {
+const training = { yes: "可能用于训练模型", no: "默认不用于训练模型", unknown: "是否用于训练模型还不清楚" };
+
+// A partial response must not take down the policy or silently omit a company.
+const readable = (row) => typeof row?.company === "string" && row.company.length > 0 &&
+  (row.country == null || typeof row.country === "string") &&
+  Array.isArray(row.purposes) && row.purposes.length > 0 && row.purposes.every((p) => typeof p === "string") &&
+  Object.hasOwn(training, row.trainsOnApiContent) && (row.termsUrl == null || typeof row.termsUrl === "string");
+
+function Recipients({ api }) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    async function read() {
+      try {
+        const { recipients } = await api.getRecipients();
+        if (alive) setRows(Array.isArray(recipients) && recipients.every(readable) ? recipients : false);
+      } catch {
+        if (alive) setRows(false);
+      }
+    }
+    void read();
+    return () => { alive = false; };
+  }, [api]);
+
+  if (rows === null) return <p lang="zh-CN" role="status">正在读取名单…</p>;
+  if (!rows) return <p lang="zh-CN" role="status">名单暂时读不出来，请稍后再看</p>;
+  if (!rows.length) return <p lang="zh-CN">目前没有接收这些内容的站点服务商。</p>;
+  return (
+    <section lang="zh-CN">
+      <p>按打开本页时的站点设置，下面这些服务商可能收到你的内容。</p>
+      <ul aria-label="目前接收内容的服务商">
+        {rows.map(({ company, country, purposes, trainsOnApiContent, termsUrl }) => (
+          <li key={company}>
+            <strong>{company}{country ? `（${country}）` : ""}</strong>
+            {" · "}{purposes.join("、")}。{training[trainsOnApiContent]}。
+            {termsUrl?.startsWith("https://") && (
+              <a className="legal-link" href={termsUrl} target="_blank" rel="noopener noreferrer" aria-label={`${company} 的服务条款`}>服务条款</a>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Block({ block, api }) {
   switch (block.type) {
+    case "recipients":
+      return <Recipients api={api} />;
     case "h2":
       return <h2><Parts parts={block.parts} /></h2>;
     case "h3":
@@ -70,7 +117,7 @@ function Block({ block }) {
 }
 
 /** `doc`: "terms" | "privacy" | "contact". */
-export default function LegalPage({ doc }) {
+export default function LegalPage({ doc, api }) {
   const [lang, setLang] = useState(() => pickLanguage(globalThis.location?.search, globalThis.navigator?.languages ?? [globalThis.navigator?.language]));
   const key = `${doc}.${lang}`;
   const [loaded, setLoaded] = useState({ key: null, text: null, failed: false });
@@ -131,7 +178,7 @@ export default function LegalPage({ doc }) {
         <h1 ref={heading}>{title}</h1>
         {doc !== "contact" && <p className="legal-version">{`${chrome.version} ${LEGAL_VERSIONS[doc]}`}</p>}
         {parsed ? (
-          parsed.blocks.map((block, i) => <Block key={i} block={block} />)
+          parsed.blocks.map((block, i) => <Block key={i} block={block} api={api} />)
         ) : loaded.key === key && loaded.failed ? (
           <p role="alert">{chrome.failed}</p>
         ) : (

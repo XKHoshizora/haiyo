@@ -2,6 +2,7 @@
 // person edits, in a small part of Markdown, one paragraph per line:
 //   # Title          (the first one is the page's one title)
 //   ## Part, ### Small part
+//   {{接收内容的服务商}}   the live privacy notice
 //   - an item        (lines in a row make one list)
 //   any other line   (a paragraph; a blank line only separates)
 // Inside a line: **bold**, [text](address) (an https address, a mailto: or a path of this site; any other is shown as its
@@ -45,7 +46,8 @@ export function parseLegal(text) {
     }
     list = null;
     if (!line) continue;
-    if (line.startsWith("# ") && !title) title = line.slice(2).trim();
+    if (line === "{{接收内容的服务商}}") blocks.push({ type: "recipients" });
+    else if (line.startsWith("# ") && !title) title = line.slice(2).trim();
     else if (line.startsWith("### ")) blocks.push({ type: "h3", parts: inlineParts(line.slice(4).trim()) });
     else if (line.startsWith("## ")) blocks.push({ type: "h2", parts: inlineParts(line.slice(3).trim()) });
     else if (line.startsWith("# ")) blocks.push({ type: "h2", parts: inlineParts(line.slice(2).trim()) });

@@ -96,6 +96,14 @@ const SITE = "Haiyo 提供";
 const OWN = "我的 OpenAI";
 
 describe("the model picker", () => {
+  it("names the relay and lab under the site model and finds the model by the relay", async () => {
+    await openForm({ models: { ...MODELS, siteModels: [{ ...SITE_MODELS[0], vendor: "relay.co.uk、OpenAI" }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("由 relay.co.uk、OpenAI 处理");
+    await typeSearch("relay.co.uk");
+    expect(pickerRows().map(nameOf)).toEqual(["小模型"]);
+  });
+
   it("lists Haiyo 提供 (each 免费 or 需余额) and each of my providers (a tab each); a model too small to use cannot be chosen", async () => {
     await openForm();
     expect(modelBox().textContent).toBe("请选择模型");

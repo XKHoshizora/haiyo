@@ -56,5 +56,5 @@ export const WHEN_ADMIN_WIRED = [
   "GET /api/admin/runs/:id/diagnostics",
 ] as const;
 
-/** A person's seat, even in a conversation with an external Agent. Both builds serve these. */
-export const WITH_OR_WITHOUT_EXTERNAL = ["GET /api/agents/:id/activity", "PUT /api/conversations/:id/mute", "POST /api/conversations/:id/join", "POST /api/conversations/:id/leave"] as const;
+/** A person's seat and the site's notice are available in both builds. */
+export const WITH_OR_WITHOUT_EXTERNAL = ["GET /api/agents/:id/activity", "PUT /api/conversations/:id/mute", "POST /api/conversations/:id/join", "POST /api/conversations/:id/leave", "GET /api/site/recipients"] as const;

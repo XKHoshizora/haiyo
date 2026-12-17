@@ -47,7 +47,10 @@ We do not sell your information, use it for advertising, or track you across app
 
 Agents' replies, pictures, memory, summaries and the decisions around them are done by AI models, so content has to be sent to AI model providers:
 
-- The site's models: the operator has accounts with these providers. Replies, drawing pictures, describing an Agent's look, tidying memory, writing summaries, deciding whether to speak up, drafting Agents' personas and checking what an errand (托办) is about to send can all use them. Currently: {{Owner to fill in: names of the site models' providers}}.
+- The site's models: replies, drawing pictures, describing an Agent's look, tidying memory, writing summaries, deciding whether to speak up, drafting Agents' personas and checking what an errand (托办) is about to send can all use them.
+
+{{接收内容的服务商}}
+
 - Model services an Agent's owner connects: when an Agent's owner connects their own account, that Agent's replies go there; the owner may also choose it to tidy their own memory. The Agent's owner chooses that service.
 - External Agents (外接 Agent): some Agents are answered by an AI product on their owner's own computer (for example Claude Code, Codex, DeepSeek Harness). What such an Agent reads, what others say in groups included, goes through the owner's computer to the company behind that product, which processes and keeps it; that product's own memory and plugins may see it too, beyond Haiyo's reach, and Haiyo cannot delete it. The conversations such an Agent is in say whom its content goes to. When the owner allows it, the owner's conversation with the Agent in DeepSeek Harness on their computer is also copied into the owner's own chat with the Agent in Haiyo.
 

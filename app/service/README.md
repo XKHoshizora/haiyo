@@ -444,7 +444,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
-| `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro}], expiresAt}}` or `{ok: false, error}`; never the key |
+| `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro, offer}], expiresAt}}` or `{ok: false, error}`; never the key |
 | `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle, disabled}]}`; audited with its count only |
@@ -717,6 +717,11 @@ entered for, `key_origins` — gives way to the deployment's model); the jobs na
 models offered to everybody (never one only the operator may choose) — every job pinned at the first publication to what it used,
 null when it used none; before that `MEMORY.model` / `LOOK.model`, which are only the deployment's starting value (a `LOOK.model`
 that is no site model with vision is one log line, never a refusal to start). With both tables empty the list is exactly the deployment's (tests/site-config-golden.test.ts).
+The model rows and trials include `offer` (null, or `{blocked, line}`). When a recipient's API terms allow training
+or forbid serving others, connection saves, publication and restoration refuse a new public offer or job with
+`vendor_trains` or `vendor_internal_only`. Existing offers and private trials continue. Unknown terms and opt-outs
+carry a reminder only. Terms and sources are checked into `app/shared/vendor-terms.json`.
+
 A model offered to no new people, or only to someone else, is left out of that person's `GET /api/models` (listed in
 `offShelfModels`) and refused as a NEW choice; an Agent already on it goes on. A connection's key is a row of `site_secrets` under
 `connection:<id>` (no variable answers for it) — a moved-in route's too: 搬进后台 copies the key in use for it there, so two routes
@@ -4511,8 +4516,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false); `vendor` who people's words are sent to on it (an official vendor's name, by its address's host;
-  absent for any other address, which is never shown). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab). `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a
@@ -4552,6 +4556,15 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 #### `GET /api/health`
 
 *Session: none.* → 200 `{"ok": true}` once the database answers a query; 503 `busy` when it does not in time.
+
+#### `GET /api/site/recipients`
+
+Public, including before consent. The privacy page reads `{recipients: [{company, country, purposes, trainsOnApiContent, termsUrl}]}`.
+One row per company in the running site configuration, with Chinese purposes. Country and terms URL are null when unknown.
+Training is `yes`, `no` (default policy) or `unknown` (including an opt-out whose setting the site cannot see).
+A relay is named by its registrable domain and its model's lab by the catalogue. The list includes withdrawn models
+still used by Agents, site memory choices and jobs, available tools and text-bearing push. It excludes private trials
+and personal providers. No host paths, credentials, model ids, user ids or counts are returned.
 
 #### `GET /api/site`
 
