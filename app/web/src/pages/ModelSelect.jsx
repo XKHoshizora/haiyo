@@ -41,7 +41,8 @@ const tabInitial = (name) => [...bareProviderName(name)][0] ?? "";
  * processes what is said to it (`processor`: docs/design/2026-12-16-admin-models-and-services.md — the picker says who processes it);
  * none.
  */
-export const rowDescription = (row) => (row.disabled && row.reason ? row.reason : row.processor ? `由 ${row.processor} 处理` : undefined);
+const processedLine = (row) => (row.processor ? `由 ${row.processor} 处理${row.trains ? "，内容可能用于训练" : ""}` : undefined);
+export const rowDescription = (row) => (row.disabled && row.reason ? row.reason : processedLine(row));
 
 /** Ids from names: each name once, a second of the same name with a zero-width space more. */
 function namer() {
@@ -91,7 +92,7 @@ function catalogueOf(groups, status, levelsOf, levelOf) {
       const offered = levelsOf(row);
       const levels = offered?.length > 1 ? offered : null;
       const description =
-        offered?.length === 1 && offered[0].id !== "none" ? [`思考：${offered[0].label}`, row.processor ? `由 ${row.processor} 处理` : null].filter(Boolean).join(" · ") : rowDescription(row);
+        offered?.length === 1 && offered[0].id !== "none" ? [`思考：${offered[0].label}`, processedLine(row)].filter(Boolean).join(" · ") : rowDescription(row);
       models.push({
         id: mid,
         provider: id,

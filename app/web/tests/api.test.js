@@ -108,6 +108,7 @@ const table = [
   ["detectProviderInterfaces (as saved)", () => routes.detectProviderInterfaces(ID), "POST", `/api/providers/${ID}/detect`, undefined],
   ["listProviderModels", () => routes.listProviderModels(ID), "POST", `/api/providers/${ID}/models/list`, undefined],
   ["getUsage", () => routes.getUsage(), "GET", "/api/usage", undefined],
+  ["getRecipients", () => routes.getRecipients(), "GET", "/api/site/recipients", undefined],
   ["getModels", () => routes.getModels(), "GET", "/api/models", undefined],
   // External Agents (wiring 2026-12-08 §1 EI-8): 重试 of an external Agent's failure in a social conversation names the Agent.
   ["retryRun (an Agent named)", () => routes.retryRun(ID, ID2, ID), "POST", `/api/conversations/${ID}/runs/retry`, { runId: ID2, agentId: ID }],

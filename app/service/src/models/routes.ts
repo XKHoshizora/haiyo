@@ -12,16 +12,11 @@ import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
+import { modelRecipients } from "../recipient-terms.ts";
 import { requirePrincipal } from "../session.ts";
 import { offeredTo } from "../site-models.ts";
 import { siteNumber } from "../site-numbers.ts";
-import { OTHER_VENDOR, vendorName, vendorOfHost } from "../site-vendors.ts";
-
-/** Who processes what is sent to `baseUrl`: an official vendor, by its name; nothing for another address (never the address). */
-const processedBy = (baseUrl: string): { vendor?: string } => {
-  const vendor = vendorOfHost(baseUrl);
-  return vendor === OTHER_VENDOR ? {} : { vendor: vendorName(vendor) };
-};
+import { noticeSchema, siteRecipients } from "../site-recipients.ts";
 import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
@@ -35,12 +30,10 @@ const siteModelView = z.object({
   reasoning: z.array(z.enum(REASONING_LEVELS)),
   contextTokens: z.number(),
   tools: z.boolean(),
-  /**
-   * Who people's words are sent to on this model (docs/design/2026-12-16-admin-models-and-services.md §5: the picker says who processes
-   * it): the vendor's name when its address is an official vendor's (src/site-vendors.ts). Absent for any other address — an address is
-   * never shown here; naming a relay's company comes with the recipients' notice.
-   */
-  vendor: z.string().optional(),
+  /** The same companies named by the public notice, never the address. */
+  vendor: z.string(),
+  /** One of them may train models on what is sent (its terms, app/shared/vendor-terms.json): said where the model is chosen. */
+  trains: z.literal(true).optional(),
   /**
    * For each level it runs at, about the most one reply to somebody other than the Agent's owner can cost
    * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
@@ -137,6 +130,13 @@ const pictureSizeOf = (size: Config["images"]["model"]["size"]): { width: number
 export function registerModelRoutes(app: FastifyInstance): void {
   const { config } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
+  api.get(
+    "/api/site/recipients",
+    // (Open to anyone and read from two tables: a small budget of its own for each address.)
+    { config: { rateLimit: { max: Math.max(1, Math.round(60 * config.rateLimitScale)), timeWindow: "1 minute" } }, schema: { params: z.object({}), querystring: z.object({}), response: { 200: noticeSchema } } },
+    async () => siteRecipients(app.deps),
+  );
+
   // A budget of its own.
   const readLimit = perPrincipalLimit(app, 120);
 
@@ -159,7 +159,8 @@ export function registerModelRoutes(app: FastifyInstance): void {
         reasoning: m.reasoning.length === 0 ? [] : siteLevels(m),
         contextTokens: m.contextTokens,
         tools: m.tools,
-        ...processedBy(m.baseUrl),
+        vendor: modelRecipients(m.baseUrl, m.model).map((v) => v.company).join("、"),
+        ...(modelRecipients(m.baseUrl, m.model).some((v) => v.trainsOnApiContent === "yes") ? { trains: true as const } : {}),
         othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });

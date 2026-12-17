@@ -47,6 +47,11 @@ export function ModelsScreen() {
               {m.vendor}
               {m.vision ? "" : " · 看不了图"}
             </Typography.Text>
+            {m.audience === "all" && m.offer ? (
+              <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                {m.offer.line}{m.offer.blocked ? "已经给大家用的模型可以继续用。" : ""}
+              </Typography.Text>
+            ) : null}
           </div>
         </div>
       ),
@@ -214,7 +219,7 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
       </Typography.Text>
       <Radio.Group value={audience} onChange={(e) => setAudience(e.target.value)} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {AUDIENCES.map((a) => (
-          <Radio key={a.value} value={a.value} disabled={a.value === "me" && ((!page.linked && model.audience !== "me") || job !== undefined)}>
+          <Radio key={a.value} value={a.value} disabled={(a.value === "all" && model.audience !== "all" && model.offer?.blocked) || (a.value === "me" && ((!page.linked && model.audience !== "me") || job !== undefined))}>
             {a.label}
             <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
               {a.value === "me" && job !== undefined ? `「${job.label}」在用它，先在下面给它换一个模型` : a.value === "me" && !page.linked ? NO_LINK_FOR_ME : a.value === "no_new" ? `在用的 ${model.agents} 个 Agent 照常回复` : a.hint}
@@ -222,9 +227,10 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
           </Radio>
         ))}
       </Radio.Group>
-      {model.audience === "me" && audience !== "me" ? (
+      {model.audience !== "all" && (audience === "all" || model.offer?.blocked) ? (
         <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>{recipientLine(model.vendor)}</Typography.Paragraph>
       ) : null}
+      {model.offer ? <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>{model.offer.line}</Typography.Paragraph> : null}
       {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} /> : null}
     </SiteDrawer>
   );
@@ -276,10 +282,11 @@ function JobDrawer({ page, job, run, onClose, onDone }) {
           const blind = job === "look" && !m.vision;
           return (
             <Card key={m.id} size="small" styles={{ body: { padding: "8px 12px" } }}>
-              <Radio value={m.id} disabled={blind || !m.usable}>
+              <Radio value={m.id} disabled={blind || !m.usable || (m.id !== now && m.offer?.job)}>
                 <Typography.Text strong>{m.label}</Typography.Text>
                 <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
                   {m.vendor} · {blind ? "看不了图，做不了这件事" : m.id === now ? "现在用" : replyLine(m.replyMicro)}
+                  {m.id !== now && m.offer ? ` · ${m.offer.line}` : ""}
                 </Typography.Text>
               </Radio>
             </Card>

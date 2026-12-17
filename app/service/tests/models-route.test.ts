@@ -20,10 +20,11 @@ describe("GET /api/models", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       siteModels: [
-        { id: "fast", label: "Fast", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 100000, tools: true, othersCeiling: { none: expect.any(String) } },
+        { id: "fast", label: "Fast", vendor: "example.test", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 100000, tools: true, othersCeiling: { none: expect.any(String) } },
         {
           id: "thinker",
           label: "Thinker",
+          vendor: "example.test",
           tier: "paid",
           vision: true,
           pdf: true,
@@ -83,7 +84,7 @@ describe("GET /api/models", () => {
       const base = { label: "Fast", tier: "free", vision: false, pdf: false, reasoning: [], contextTokens: 100000 };
       // (What one reply for others can cost there is the route's other test's: left out here.)
       const { audioIn: _audio, ...silent } = mediaIn(hears);
-      expect(res.json.siteModels.map(({ othersCeiling: _ceiling, ...m }: Record<string, unknown>) => m)).toEqual([
+      expect(res.json.siteModels.map(({ othersCeiling: _ceiling, vendor: _vendor, ...m }: Record<string, unknown>) => m)).toEqual([
         { ...base, id: "omni", tools: true, ...mediaIn(hears) },
         { ...base, id: hears.id, tools: true, ...silent },
         { ...base, id: "silent", tools: true, ...silent },
@@ -103,14 +104,14 @@ describe("GET /api/models", () => {
     }
   });
 
-  it("says who processes a site model at an official vendor's address (its name), and nothing of any other address", async () => {
+  it("names an official vendor or a relay and the catalogue lab, without revealing the address", async () => {
     const [fast] = app.deps.config.siteModels;
-    const siteModels = [{ ...fast!, id: "glm", baseUrl: "https://api.z.ai/api/paas/v4" }, { ...fast!, id: "relayed" }];
+    const siteModels = [{ ...fast!, id: "glm", baseUrl: "https://api.z.ai/api/paas/v4" }, { ...fast!, id: "relayed", model: "via/gpt-4.1-mini" }];
     const named = await buildApp({ config: { ...app.deps.config, siteModels }, db }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false });
     try {
       const owner = await signUp(named, "processor");
       const res = await api(named, owner, "GET", "/api/models");
-      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Zhipu AI"], ["relayed", null]]);
+      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Z.ai（智谱国际）"], ["relayed", "example.test、OpenAI"]]);
       expect(JSON.stringify(res.json)).not.toContain("api.example.test");
     } finally {
       await named.close();

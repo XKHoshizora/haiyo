@@ -2614,6 +2614,8 @@ export function applyModels(state, answer) {
         id: m.id,
         label: m.label,
         tier: m.tier,
+        ...(typeof m.vendor === "string" && m.vendor ? { vendor: m.vendor } : {}),
+        ...(m.trains === true ? { trains: true } : {}),
         vision: Boolean(m.vision),
         pdf: Boolean(m.pdf),
         reasoning: Array.isArray(m.reasoning) ? m.reasoning : [],

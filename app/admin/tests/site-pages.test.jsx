@@ -154,6 +154,41 @@ describe("模型与功能", () => {
     expect(screen.getByRole("heading", { name: "模型与功能" })).toBeTruthy();
   });
 
+  it("explains a restricted offer in its row and blocks offering it again", async () => {
+    const offer = { blocked: true, line: "这家服务商可能用聊天内容训练模型，不能给大家用。" };
+    const server = siteServer({
+      "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true, models: [model("kept", { offer }), model("private", { audience: "me", offer })] } }),
+    });
+    renderApp(server, "/models");
+    const kept = (await screen.findByText("kept")).closest("tr");
+    expect(kept.textContent).toContain("已经给大家用的模型可以继续用");
+    expect(kept.textContent).toContain("训练模型");
+    fireEvent.click(within(screen.getByText("private").closest("tr")).getByRole("button", { name: "设置" }));
+    expect((await screen.findByRole("radio", { name: /^大家/ })).disabled).toBe(true);
+    expect(screen.getByRole("radio", { name: /只给我/ }).disabled).toBe(false);
+    expect(screen.getByText(offer.line)).toBeTruthy();
+  });
+
+  it.each([true, false])("keeps private trials available and only blocks giving a restricted model to everyone (%s)", async (blocked) => {
+    const line = blocked ? "这家服务商只允许自己使用，不能给大家用。" : "没查到这家会不会用这些内容训练模型，给大家用之前请自己确认。";
+    const trial = { ...TRIAL, models: TRIAL.models.map((m) => ({ ...m, offer: { blocked, line } })) };
+    const server = siteServer({
+      "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true } }),
+      "POST /api/admin/site/trials": () => ({ json: { ok: true, trial } }),
+      [`POST /api/admin/site/trials/${TRIAL.id}/models`]: () => ({ json: { ok: true, tried: { answered: true, tools: true, vision: true, latencyMs: 700 } } }),
+    });
+    renderApp(server, "/vendors");
+    await screen.findByRole("heading", { name: "供应商" });
+    click("添加供应商");
+    fireEvent.click(await screen.findByRole("button", { name: /OpenAI/ }));
+    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: KEY } });
+    click("连接");
+    await screen.findByText("试过了，能用 · 会用工具 · 能看图");
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "先只给我自己试" }).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "给大家用" }).disabled).toBe(blocked);
+  });
+
   it("names the recipient when a private model is made available to everybody", async () => {
     const server = siteServer({
       "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true, models: [...PAGE.models, model("private", { audience: "me" })] } }),

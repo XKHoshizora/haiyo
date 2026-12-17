@@ -37,6 +37,11 @@ function servedRoutes(): string[] {
 }
 
 describe("README route reference", () => {
+  it("documents the public recipients and their training policy", () => {
+    expect(documentedRoutes()).toContain("GET /api/site/recipients");
+    expect(README).toContain("trainsOnApiContent");
+  });
+
   it("documents how a choice is sent without typing a message", () => {
     expect(documentedRoutes()).toContain("POST /api/conversations/:id/messages/:seq/card");
     expect(README).toContain("CHAT_CHOICES=on");

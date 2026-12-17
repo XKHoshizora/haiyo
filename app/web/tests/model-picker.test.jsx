@@ -96,6 +96,20 @@ const SITE = "Haiyo 提供";
 const OWN = "我的 OpenAI";
 
 describe("the model picker", () => {
+  it("names the relay and lab under the site model and finds the model by the relay", async () => {
+    await openForm({ models: { ...MODELS, siteModels: [{ ...SITE_MODELS[0], vendor: "relay.co.uk、OpenAI" }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("由 relay.co.uk、OpenAI 处理");
+    await typeSearch("relay.co.uk");
+    expect(pickerRows().map(nameOf)).toEqual(["小模型"]);
+  });
+
+  it("says beside the company that a model's maker may train on what is said", async () => {
+    await openForm({ models: { ...MODELS, siteModels: [{ ...SITE_MODELS[0], vendor: "DeepSeek（深度求索）", trains: true }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
+  });
+
   it("shows 不花点数 first in the picker and on the Agent form after selection", async () => {
     const local = { ...MODELS.siteModels[0], id: "local", tier: "none", label: "本地模型" };
     await openForm({ models: { ...MODELS, siteModels: [...MODELS.siteModels, local] } });

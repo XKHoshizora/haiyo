@@ -12,6 +12,7 @@ import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "
 import { holdShapeOf, pricesFit } from "../../site-models.ts";
 import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
 import { endTrial, priceOf, pricesKnown, priceUnclear, trialOf, type Trial } from "../../site-trials.ts";
+import { checkNewOffers } from "../site-offers.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
@@ -92,7 +93,7 @@ async function liveAsSeen(t: Tx, ctx: CommandContext, expected: string | null) {
  * recipient whatever its address (After review 4) —, every address of the deployment's models (a moved-in route is still the
  * deployment's: moving it in makes nobody new), and the models of the jobs.
  */
-function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connections: readonly SiteConnection[]): Map<string, string> {
+function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connections: readonly SiteConnection[]) {
   const out = new Map<string, string>();
   const add = (m: SiteModel) => {
     const host = new URL(m.baseUrl).host;
@@ -106,12 +107,13 @@ function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connec
     const m = list.find((x) => x.id === id);
     if (m) add(m);
   }
-  return out;
+  return { names: out, list, jobs };
 }
 
 /** Notify every active owner of new recipients on the same transaction as the change. */
-async function newRecipients(t: Tx, ctx: CommandContext, before: Map<string, string>, after: Map<string, string>): Promise<string[]> {
-  const added = [...after].filter(([k]) => !before.has(k)).map(([, name]) => name).sort();
+async function newRecipients(t: Tx, ctx: CommandContext, before: ReturnType<typeof recipientsOf>, after: ReturnType<typeof recipientsOf>): Promise<string[]> {
+  checkNewOffers(ctx.config, before, after);
+  const added = [...after.names].filter(([k]) => !before.names.has(k)).map(([, name]) => name).sort();
   if (added.length === 0) return added;
   const { rows } = await t.query<{ email: string }>(
     `select u.email from public.operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by u.email`,

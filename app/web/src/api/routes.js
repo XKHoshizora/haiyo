@@ -34,6 +34,7 @@ export const resetPassword = (body) => request("POST", "/api/auth/reset-password
  * outbox), and whether registration asks for the terms (false while they are drafts: `LEGAL` off).
  */
 export const getSite = () => request("GET", "/api/site");
+export const getRecipients = () => request("GET", "/api/site/recipients", undefined, { anyAccount: true });
 
 // ───────── me and principals
 /** `{anyAccount: true}`: the sign-in gate's reading of who is signed in, which names no account (http.js `setAccount`). */

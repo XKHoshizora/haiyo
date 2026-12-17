@@ -215,7 +215,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       return (
         <ChunkBoundary>
           <Suspense fallback={<Loading />}>
-            <LegalPage doc={route.doc} />
+            <LegalPage doc={route.doc} api={api} />
           </Suspense>
         </ChunkBoundary>
       );

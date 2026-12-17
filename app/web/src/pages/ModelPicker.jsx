@@ -154,6 +154,7 @@ export function modelChoices(state) {
       terms: [lower(name), lower(m.id), ...(m.vendor ? [lower(m.vendor)] : [])],
       // Who people's words go to on it (the service's `vendor`): said under its name.
       processor: m.vendor ?? null,
+      trains: m.trains === true,
       paid,
       levels: m.reasoning.length ? m.reasoning : ["none"],
       // The most one reply to someone else can cost at each level it runs (the service's, for the hint under the levels for others).
@@ -219,6 +220,7 @@ const rowOfChoice = (choice) => ({
   reason: choice.reason ?? null,
   // A site model's vendor: said under its name (`rowDescription`).
   processor: choice.processor ?? null,
+  trains: choice.trains === true,
 });
 
 /** What the site's own models are called in the picker: its first tab. */

@@ -1,4 +1,5 @@
 import { costsNothing } from "../metering/prices.ts";
+import { mayDoJobs } from "../recipient-terms.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { Config, SiteModel } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
@@ -29,7 +30,7 @@ import { getMemoryModel, type MemoryModelChoice } from "./store.ts";
 /**
  * The site model memory calls use: the one the back office pinned for this job (`siteJobs.memory`, src/site-config.ts: pinned at its
  * first publication to what was used then, and changed only there; null: none), else `MEMORY.model` — the deployment's starting value —
- * when it names a site model, else the non-paid site model that costs least per token (input plus output price; the lowest id among
+ * when it names a site model, else the non-paid site model that costs least per token (one whose vendor may train on what it is sent left out; the lowest id among
  * equals), else null. Only ever a model offered to everybody: one the back office offers to the operator alone (`onlyFor`) carries
  * nobody else's notes.
  */
@@ -44,7 +45,7 @@ export function memoryModel(config: Pick<Config, "siteModels" | "memory" | "site
   }
   let cheapest: SiteModel | null = null;
   for (const m of open) {
-    if (m.tier === "paid") continue;
+    if (m.tier === "paid" || !mayDoJobs(m)) continue;
     if (cheapest === null) {
       cheapest = m;
       continue;
