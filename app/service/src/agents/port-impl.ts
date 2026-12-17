@@ -2714,8 +2714,8 @@ export class DbAgentPort implements AgentPort {
                 : "";
           const buttons = offered && offer?.tools.some(t => t.name === OFFER_CHOICES) ? "只有调用 offer_choices 才会显示选项。要问对方在几个现成的答案里选哪个，就用它问，不要只写在话里；每种情况一两句就能答完的，直接都答，不用问。点选只补充原来的请求，不能授权新的操作。" : "";
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作。" : "";
-          // (Not in a greeting: it is told to write a few words and nothing else.)
-          const diagrams = state.greets || state.confirms ? "" : DIAGRAM_LINE;
+          // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
+          const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
           const extra = [remarked, first, received, answer, diagrams, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };

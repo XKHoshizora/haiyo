@@ -9,7 +9,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
+import { DIAGRAM_LINE, NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -965,7 +965,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
    * replies in (`REPLY_LANGUAGE`, lane prompt2: a reply offered tools only; lane lang: naming the language of the message answered, Chinese in these tests), so its plan is made with that text.
    */
   const NO_TOOLS_LINE = `\n${NO_TOOLS}`;
-  const PASSAGE_LINES = `\n${REPLY_LANGUAGE_FOR.zh}\n${toolsPassage("own")}`;
+  const PASSAGE_LINES = `\n${REPLY_LANGUAGE_FOR.zh}\n${toolsPassage("own")}\n\n${DIAGRAM_LINE}`;
   /** `system` as a reply offered tools would have it. */
   const offered = (system: string, line = NO_TOOLS_LINE) => {
     expect(system.includes(line)).toBe(true);
@@ -1053,8 +1053,8 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     const full = contextBudget(8192, complete.maxOutputTokens, { rest: complete.system, passage: "" }, 1, definitions);
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
     // The extra tools sentence belongs to the system, before taking the third for results.
-    expect(Math.floor(full / 3)).toBe(1150);
-    expect(results).toBe(1146);
+    expect(Math.floor(full / 3)).toBe(1105);
+    expect(results).toBe(1102);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
@@ -1073,7 +1073,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // Keep this on the same narrow boundary: shorten the fixture by both the language
     // line and the added sentence in the tools passage, including its line break.
     const action = estimateTokens(toolsPassage("own").split("\n")[0]! + "\n");
-    const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - SETUP_GROWTH - action - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`)) });
+    const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - SETUP_GROWTH - action - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`) - estimateTokens(`\n\n${DIAGRAM_LINE}`)) });
     await grant(db, owner.id, 100n * POINT);
     // 32 older messages of 3 000 weight each, then the question: more than either plan holds.
     const older = Array.from({ length: 32 }, (_, i) => `${String(i).padStart(2, "0")}${"字".repeat(2999)}`);
