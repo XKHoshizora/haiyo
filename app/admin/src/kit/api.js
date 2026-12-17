@@ -82,18 +82,5 @@ export function useApi() {
   return api;
 }
 
-/** Canonical JSON (keys sorted at every depth): what a proof is bound to, compared by the dialog as the service hashes it. */
-export function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value)
-      .filter((k) => value[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
 /** A new operation id (§2g: made when a dialog first submits). */
 export const newOperationId = () => globalThis.crypto.randomUUID();

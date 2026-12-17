@@ -19,7 +19,7 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
  *
  * THE VALUE is in the request alone. It is never in the receipt (slot, source, last four characters of a key of 12 or more, time), the
  * audit row (the slot only), a log line or an error (a refusal is a fixed code; nothing here throws with it), and no stored fingerprint
- * covers it (`digest`: the operation's and the proof's hash the slot alone) — so the same operation id with the same slot is the same
+ * covers it (`digest` hashes the slot alone) — so the same operation id with the same slot is the same
  * operation whatever was typed, and its stored receipt is what a retry gets.
  *
  * The slots accepted are exactly those the running configuration has: nothing free-form — an id is the page's to send back as it

@@ -1,15 +1,12 @@
 import { useRef, useState } from "react";
-import { Alert, Form, Input, Modal, Typography } from "antd";
+import { Alert, Form, Input, Modal } from "antd";
 import { ApiError, newOperationId, useApi } from "./api.js";
-import { PROOF_WINDOW, proofBound } from "./copy.js";
-import { proveFor, useSession } from "./session.js";
+import { PROOF_LINE } from "./copy.js";
+import { useConfirmIdentity, useSession } from "./session.js";
 
 /**
- * How 模型与功能 and 供应商 send a command (docs/design/2026-12-16-admin-models-and-services.md §2, After review 4): straight away — the
- * service takes the session's last password and code within 15 minutes — and only when it says it needs one (`proof_required`: the 15
- * minutes are over; `proof_bound_required`: people's words would go to somebody new, which needs a proof for exactly this change) the
- * page asks for password and code once, binds that proof to the request as it will be sent, and sends the SAME request again (one
- * operation id: a retry never runs twice). The proof also opens the next 15 minutes.
+ * 模型与功能 and 供应商 try the command first. Only proof_required opens the dialog. After confirmation,
+ * sending the same operation id and body lets the service replay a receipt without repeating the change.
  *
  * `run(name, input)` resolves with the receipt, or rejects with the service's refusal (an `ApiError`, its `line` the sentence to show).
  * Closing the password dialog rejects with `cancelled`. The page renders `prompt` once (the dialog).
@@ -18,6 +15,7 @@ export function useSiteCommand() {
   const api = useApi();
   const session = useSession();
   const [asking, setAsking] = useState(null);
+  const confirmIdentity = useConfirmIdentity();
   const waiting = useRef(null);
 
   async function run(name, input) {
@@ -25,24 +23,22 @@ export function useSiteCommand() {
     try {
       return await api.command(name, body);
     } catch (err) {
-      if (!(err instanceof ApiError) || (err.code !== "proof_required" && err.code !== "proof_bound_required")) throw err;
+      if (!(err instanceof ApiError) || err.code !== "proof_required") throw err;
       await new Promise((resolve, reject) => {
         waiting.current = { resolve, reject };
-        setAsking({ name, body, to: err.code === "proof_bound_required" ? (err.values?.to ?? "") : null, error: null });
+        setAsking({ error: null });
       });
       return api.command(name, body);
     }
   }
 
   async function prove(values) {
-    const email = session.email ?? String(values.email ?? "").trim();
     try {
-      await proveFor(api, { email, password: values.password ?? "", code: String(values.code ?? "").trim(), proof: { command: asking.name, ...asking.body } });
+      await confirmIdentity(values);
     } catch (err) {
       setAsking((a) => ({ ...a, error: err?.line ?? String(err) }));
       return;
     }
-    session.setEmail?.(email);
     setAsking(null);
     waiting.current?.resolve();
   }
@@ -69,10 +65,7 @@ function ProofDialog({ asking, needsEmail, onProve, onCancel }) {
     }
   };
   return (
-    <Modal open title="确认是你本人" okText="确认" cancelText="取消" onOk={() => form.submit()} onCancel={onCancel} confirmLoading={busy} mask={{ closable: false }} width={420}>
-      <Typography.Paragraph type="secondary" data-proof-line>
-        {asking.to !== null ? proofBound(asking.to) : PROOF_WINDOW}
-      </Typography.Paragraph>
+    <Modal open title={PROOF_LINE} okText="确认" cancelText="取消" onOk={() => form.submit()} onCancel={onCancel} confirmLoading={busy} mask={{ closable: false }} width={420}>
       <Form form={form} layout="vertical" onFinish={submit} requiredMark={false}>
         {needsEmail ? (
           <Form.Item label="登录邮箱" name="email" rules={[{ required: true, message: "请输入登录邮箱" }]}>

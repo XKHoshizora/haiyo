@@ -434,16 +434,16 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | --- | --- |
 | `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
-| `POST /api/admin/auth/two-factor/verify-totp` `{code, proof?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `proof` `{operationId, command, input, reasonCategory, caseRef?}` binds this proof to that one command as it will be sent (below) |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code}` | Finishes enrolment or answers the sign-in challenge. The new session has a six-hour proof and keeps the original login when replacing a session. Older clients' extra `proof` field is ignored. |
 | `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
 | `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
 | `POST /api/admin/auth/sign-out` | Ends the session |
-| `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
+| `GET /api/admin/session` | Any operator session, enrolment-only included. Returns `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt, proofUntil}`. The proof deadline is ISO or null. |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, proofUntil, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
 | `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro}], expiresAt}}` or `{ok: false, error}`; never the key |
 | `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
@@ -470,14 +470,11 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   audit row in that transaction (actor `maintenance`, command `operator.bootstrap` / `operator.recover`, the operator's id)
   and prints the row's witness line; and it is refused, with nothing made or changed, when the setup mail cannot be queued
   for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
-- **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
-  hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
-  `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command (and an
-  ordinary one marked `proof`, below) needs a password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
-  for ONE command as asked: its operation id and the SHA-256 of the command's name, input, reason and case as the
-  request carries them (`proofHash`, canonical JSON; migration 115's `proof_hash`). The same operation id with another
-  amount, person, reason or command finds no proof — also after a refusal rolled the operation's binding back.
-  A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
+- **Three clocks per session** run on database time (`src/admin/sessions.ts`). A session ends 30 days after the original
+  login or after 7 days without deliberate activity. Requests with `x-admin-background` leave activity unchanged.
+  The password and authenticator code at sign-in or dialog confirmation open all commands requiring proof for six hours.
+  Commands never renew this deadline. Confirmation replaces the session and preserves the original login.
+  Enrolment-only and backup-code sessions have no proof.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
   credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
   are mailed. Only for an active owner (an owner resets other operators, later).
@@ -507,8 +504,8 @@ come from the session, never from the request.
   permission taken away since the request came in is refused here: 401 / 403, nothing made, no receipt handed out); the
   operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
   (`admin_operations`); a command that needs a proof (`needsProof`: a `money`, `stops-someone` or `site-key` one, and an
-  ordinary one marked `proof`) spends a factor proof made for that operation id within 5 minutes (`consumeProof`) — without
-  it, 403 `proof_required` and nothing done; `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
+  ordinary one marked `proof`) checks the session proof in that transaction. Expiry returns 403 `proof_required`.
+  The effect, audit row, receipt and security-log row commit together.
 - **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
   code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
   `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
@@ -561,7 +558,7 @@ come from the session, never from the request.
   「会立刻结束：{running} 个正在进行的回复、{queued} 个排队的回复、{errands} 个进行中的托办；恢复账号后它们不会自动继续。」 The
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
-- `person.restore {personId}` (`normal`, with `proof`: refused without a fresh password + code) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
+- `person.restore {personId}` (`normal`, with `proof`: requires a current session proof) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
 
 **The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
@@ -610,8 +607,8 @@ report is closed by `report.dismiss`. `agent.disable` refuses a report that is n
 agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
 **恢复 Agent**: `agent.enable {agentId}` lifts the live Agent's own ban (`{agentId, wasDisabled}`, 404 `not_found` if gone).
 The report's outcome stays. A look row (`reason: "look"`) offers material alone. Every one of these actions and both account
-actions need a fresh password + code made for that very request: the dispatcher refuses each without it (403
-`proof_required`), the ordinary ones too (`proof`), and the page asks for it.
+actions require the session proof, including ordinary commands marked `proof`. If it has expired, the dispatcher
+returns 403 `proof_required` and the dialog asks for a password and code.
 **查看举报材料**: `report.material {reportId}` (an Agent report or a look report; with its proof) writes its audit row `{kind, hasNote,
 hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
 (`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
@@ -619,7 +616,7 @@ a receipt, an audit row or a log line.
 
 **Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
 Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
-taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
+taken before the row is written) and carries no note. Every money command is `money` (requires a current session proof), needs the
 operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
   `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
@@ -687,13 +684,13 @@ at each send and holds one numbered credential at a time (Push notifications).
   Push's row also has `apple`: what Apple last said of the pair in effect, `[{env: "production" | "sandbox", answer:
   "delivered" | "refused" | "none", at}]`, for each environment the site has phones in or Apple has answered on (held in
   memory by the sender: a restart, or a new pair, starts at `none`).
-- `secret.set` `{slot, value}` (`site.secrets`, `site-key`: a proof for exactly it): `value` 8–1000 printable characters,
+- `secret.set` `{slot, value}` (`site.secrets`, `site-key`: requires a current session proof): `value` 8–1000 printable characters,
   the white space around it dropped — for `push`, the JSON `{"keyId", "p8"}` (the two strings; at most 10 000 characters),
   checked as start-up checks `APNS_KEY_ID` and `APNS_KEY_P8` and refused when it fails, 400 `push_pair_refused` with
   `wrong` `key_id` | `p8` | `both` (nothing stored). The receipt's `result`: `{slot, source: "table", last4, updatedAt}`; audit field
   `{slot}`. The value is in the request alone: not in the receipt, the audit row, a log line or an error, and in no stored
-  hash — the operation's fingerprint and the proof's cover the slot, not the value, so the same operation id with the same
-  slot answers its stored receipt whatever was typed (the dialog names `{slot}` alone, or the whole input, at its proof).
+  hash. The operation's fingerprint covers the slot alone, so the same operation id with the same slot answers its stored
+  receipt whatever was typed. The dialog keeps the typed key in memory during a proof prompt.
 - `secret.clear` `{slot}` (`site.secrets`, `site-key`): removes that use's stored key; the deployment variable its
   configuration names, if set, is used again at once. `result`: `{slot, wasSet, source: "variable" | "none", last4: null,
   updatedAt: null}`.
@@ -728,7 +725,7 @@ Every site model's call carries its key's origins as `keyOrigins`. A connection'
 其他地址; 60 characters at most, else the model name's hash; `~2`… when taken), never an address, and never changes once given.
 - `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
   site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
-  no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 2000 tokens in, 500 out), agents, usable,
+  no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 8000 tokens in, 100 out), agents, usable,
   deployed}`; `jobs` `{memory, look}`, each `{id, pinned}`; `connections` `[{id, vendor, name, host, moved, revision, keyNeeded (its
   address is on no origin its key was entered for: the key is asked for again), keyLast4, keySource, models, offered (the upstream names of its models on the list), listing: [{name, label, vision, offered, replyMicro | null}]}]`; `routes`: the deployment's routes not moved
   in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
@@ -738,8 +735,8 @@ Every site model's call carries its key's origins as `keyOrigins`. A connection'
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
   for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
-  and when it is read again: once in the first minute after start, then about hourly); `proofUntil` (until when password and code
-  are not asked again on these pages); `linked` (the operator's own account is linked: 先只给我自己试).
+  and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
+  operator's own account is linked for 先只给我自己试.
 - Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
   model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
   key's known prefix first (`sk-ant-`, `sk-or-`, `AIza`, `xai-`, `gsk_`: another vendor's key is refused, `key_of_other_vendor`,
@@ -752,9 +749,8 @@ Every site model's call carries its key's origins as `keyOrigins`. A connection'
   `model_refused`, `no_key`, `trial_gone`, `key_needed_again` (a connection's stored key is not sent to an address on no origin
   it was entered for: the key is entered again). Sight counts only when the model named the picture's colour.
 - Commands, the owner's, each under one lock and holding the live version as the page saw it (`expected`; another written since:
-  409 `site_changed`), each taking password and code once per 15 minutes (`proofWindow`: the session's last factor proof,
-  `PAGE_PROOF_SECONDS`) unless it makes somebody a NEW recipient of people's words — a host no model offered to people, nor a
-  job, was called at — which needs a proof made for exactly it (403 `proof_bound_required`, `to`: whom) and mails every owner:
+  409 `site_changed`), use the same six-hour proof as the rest of the back office. A new recipient of people's words
+  is named at the choice and triggers a notice to every active owner.
   `connection.save {trialId, expected, models: [{model, tier, audience: all | me}]}` (`site.secrets`; a vendor connected — its
   key stored under `connection:<id>` — or more models of one; each model tried in that trial and with a known official price:
   points = that price × `PRICE_SHARE`, rounded up), `connection.key {connection, trialId, expected}` (a new key, tried, bound to
@@ -1209,6 +1205,10 @@ and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audi
 checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
+
+**Migration 163 (`163_admin_session.sql`).** Removes the two operation-specific proof columns and retains all session
+clocks. Down restores both columns empty, with the old checks. Undo 163 before 162.
+
 
 **Migration 115 (the back office's money: `115_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
 names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is

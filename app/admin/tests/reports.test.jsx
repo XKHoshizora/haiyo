@@ -25,8 +25,6 @@ function reports(extra = {}, permissions = ALL_PERMISSIONS) {
   const server = fakeServer({
     ...signedInRoutes(permissions),
     [`GET ${BASE}`]: () => page([ROW]),
-    "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
-    [`POST ${VERIFY}`]: () => ({ json: { user: {} } }),
     ...extra,
   });
   renderApp(server, "/reports");
@@ -37,22 +35,26 @@ const tab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 async function open(label) {
   fireEvent.click(await screen.findByRole("button", { name: label }));
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText("为了安全，请再确认一次是你：")).toBeTruthy();
   expect(dialog.queryByText("试用补充")).toBeNull();
   expect(dialog.getByText("选填，只能用字母、数字和横线")).toBeTruthy();
   return dialog;
 }
-async function confirm(server, dialog, label, command, index = 0) {
-  if (dialog.queryByLabelText("登录邮箱")) type("登录邮箱", "owner@example.test");
-  type("密码", "test-password");
-  type("验证码", "123456");
+async function confirm(server, dialog, label, command) {
+  if (server.to("POST", VERIFY).length === 0) {
+    expect(dialog.getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
+    if (dialog.queryByLabelText("登录邮箱")) type("登录邮箱", "owner@example.test");
+    type("密码", "test-password");
+    type("验证码", "123456");
+  } else {
+    expect(dialog.queryByTestId("proof")).toBeNull();
+  }
   fireEvent.click(dialog.getByRole("button", { name: label }));
   const path = `/api/admin/commands/${command}`;
   await waitFor(() => expect(server.to("POST", path).length).toBe(1));
   const sent = server.to("POST", path)[0].body;
   expect(sent.input).toEqual(command === "agent.enable" ? { agentId: ROW.agentId } : { reportId: ROW.id });
   expect(sent.reasonCategory).toBe("other");
-  expect(server.to("POST", VERIFY)[index].body.proof).toEqual({ command, ...sent });
+  expect(server.to("POST", VERIFY).map((r) => r.body)).toEqual([{ code: "123456" }]);
   return sent.operationId;
 }
 
@@ -145,7 +147,7 @@ describe("举报", () => {
     expect(back.getByText("只解除这个 Agent 的停用。不会恢复主人的账号，也不会改变举报的处理结果。")).toBeTruthy();
     // A restore is not a stop: its button is not red.
     expect(back.getByRole("button", { name: "确认恢复" }).className).not.toContain("ant-btn-dangerous");
-    await confirm(server, back, "确认恢复", "agent.enable", 1);
+    await confirm(server, back, "确认恢复", "agent.enable");
     expect(await screen.findByText(/已恢复 Agent · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     click("完成");
     // Two facts: what was decided then, and how the Agent is now.
@@ -354,8 +356,7 @@ describe("查看举报材料", () => {
     server.routes["POST /api/admin/commands/report.material"] = record();
     server.routes[`GET ${MATERIAL}`] = () => ({ status: 403, json: { error: "material_not_granted" } });
     const d = await open("查看举报材料");
-    type("密码", "test-password");
-    type("验证码", "123456");
+    expect(d.queryByTestId("proof")).toBeNull();
     fireEvent.click(d.getByRole("button", { name: "确认查看" }));
     expect(await screen.findByText("本次查看已失效，请重新查看举报材料")).toBeTruthy();
   });

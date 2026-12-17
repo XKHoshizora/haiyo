@@ -16,8 +16,8 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, type Answer, type Owner } fro
 
 /**
  * 每日额度, service side (docs/design/2026-12-16-free-allowance.md §4; src/site-numbers.ts): the owner changes the free points a day,
- * others' daily part, memory's daily amount and the search and picture prices with `siteNumber.set` / `siteNumber.clear` (a fresh proof
- * each), read on `GET /api/admin/site-numbers`. A daily amount changes at the next reset and can be taken back before; a price at once, and
+ * others' daily part, memory's daily amount and the search and picture prices with `siteNumber.set` / `siteNumber.clear` under
+ * the session proof, read on `GET /api/admin/site-numbers`. A daily amount changes at the next reset and can be taken back before; a price at once, and
  * a reply keeps the prices it was admitted at; typing errors are refused; every change is in the audit, its receipt and the page's list.
  * The deployment here: 200 points a day, 300 for others, 20 for memory, 13 a search (Exa's default), 25 a picture.
  */
@@ -55,18 +55,14 @@ const tomorrow = () => nextDay(new Date(), cfg().siteTimezone);
 const body = (input: Record<string, unknown>) => ({ operationId: randomUUID(), input, reasonCategory: "other" });
 type Body = ReturnType<typeof body>;
 const post = (o: Owner, command: string, b: Body): Promise<Answer> => o.b.call("POST", `/api/admin/commands/${command}`, b);
-async function send(o: Owner, command: string, b: Body): Promise<Answer> {
-  await o.prove({ command, ...b });
-  return post(o, command, b);
-}
 /** 修改, as the page sends it: the value, the entry and the site day the page showed, the value again past threefold. */
 const set = (o: Owner, name: string, expected: unknown, value: bigint, again?: bigint, day = today()) =>
-  send(o, "siteNumber.set", body({ name, expected, day, value: Number(value), ...(again === undefined ? {} : { again: Number(again) }) }));
+  post(o, "siteNumber.set", body({ name, expected, day, value: Number(value), ...(again === undefined ? {} : { again: Number(again) }) }));
 /** 撤回 a change still waiting, as the page sends it. */
-const withdraw = (o: Owner, name: string, expected: unknown, day = today()) => send(o, "siteNumber.clear", body({ name, expected, day, action: "withdraw" }));
+const withdraw = (o: Owner, name: string, expected: unknown, day = today()) => post(o, "siteNumber.clear", body({ name, expected, day, action: "withdraw" }));
 /** 恢复 the deployment's value, as the page sends it (the value again past threefold). */
 const restore = (o: Owner, name: string, expected: unknown, again?: bigint, day = today()) =>
-  send(o, "siteNumber.clear", body({ name, expected, day, action: "restore", ...(again === undefined ? {} : { again: Number(again) }) }));
+  post(o, "siteNumber.clear", body({ name, expected, day, action: "restore", ...(again === undefined ? {} : { again: Number(again) }) }));
 const yesterday = () => siteDay(new Date(Date.now() - 86_400_000), cfg().siteTimezone);
 interface Row {
   name: string;
@@ -199,7 +195,7 @@ describe("每日额度: a daily amount", () => {
     expect((await withdraw(o, "memoryDaily", { value: 40_000_000 })).json).toMatchObject({ error: "site_number_changed" });
     expect((await restore(o, "memoryDaily", null)).json).toMatchObject({ error: "site_number_changed" });
     expect(await stored()).toEqual([{ memoryDaily: { value: 40_000_000 } }]);
-    expect((await send(o, "siteNumber.clear", body({ name: "freeDaily", expected: entry, day: today() }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await post(o, "siteNumber.clear", body({ name: "freeDaily", expected: entry, day: today() }))).json).toMatchObject({ error: "invalid_input" });
   });
 
   it("lowering it never makes a debt of what was promised under the larger amount: a reply admitted before the reset settles on the allowance it was admitted under", async () => {
@@ -327,8 +323,8 @@ describe("每日额度: refused, changing nothing", () => {
     expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 2000 之间的整数") });
     expect((await set(o, "freeDaily", null, 300_500_000n)).json).toMatchObject({ error: "site_number_out_of_range" });
     expect((await set(o, "searchPrice", null, 101n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("最多 6 位小数") });
-    for (const value of [-1, 1.5, "300"]) expect((await send(o, "siteNumber.set", body({ name: "freeDaily", expected: null, day: today(), value }))).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "siteNumber.set", body({ name: "judgeDaily", expected: null, day: today(), value: 1 }))).json).toMatchObject({ error: "invalid_input" });
+    for (const value of [-1, 1.5, "300"]) expect((await post(o, "siteNumber.set", body({ name: "freeDaily", expected: null, day: today(), value }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await post(o, "siteNumber.set", body({ name: "judgeDaily", expected: null, day: today(), value: 1 }))).json).toMatchObject({ error: "invalid_input" });
     // 200 → 2000 is ten times: typed once it is refused; typed again (the same) it is taken.
     expect((await set(o, "freeDaily", null, 2000n * M)).json).toMatchObject({ error: "site_number_again" });
     expect((await set(o, "freeDaily", null, 2000n * M, 1999n * M)).json).toMatchObject({ error: "site_number_again" });
@@ -338,11 +334,13 @@ describe("每日额度: refused, changing nothing", () => {
     // Another tab opened before that change: told, nothing changed.
     expect((await set(o, "freeDaily", null, 250n * M)).json).toMatchObject({ error: "site_number_changed", message: "别人刚改过，请重新打开" });
     expect((await withdraw(o, "freeDaily", null)).json).toMatchObject({ error: "site_number_changed" });
+    await o.expireProof();
     expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, day: today(), value: 30_000_000 }))).json).toMatchObject({ error: "proof_required" });
     await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
     expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, day: today(), value: 30_000_000 }))).json).toMatchObject({ error: "forbidden" });
     expect((await o.b.call("GET", "/api/admin/site-numbers")).status).toBe(403);
     await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
+    expect((await o.prove()).status).toBe(200);
     // Pictures not priced in the deployment: no row to change.
     const images = cfg().images;
     cfg().images = { ...images, model: { ...images.model, pointsMicro: null } };

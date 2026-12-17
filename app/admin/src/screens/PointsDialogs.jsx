@@ -6,7 +6,7 @@ import { formatPoints, positiveMicro, signed, toMicro } from "../kit/points.js";
 
 /**
  * The person page's three money commands (§2g, §3 B; app/service/src/admin/commands/accounts.ts), each a `money` CommandDialog: a fresh
- * password + code proof for exactly that request. The strings are §3's (the dialog's wireframe, its receipt and its errors); the
+ * password + code proof when the session window has expired. The strings are §3's (the dialog's wireframe, its receipt and its errors); the
  * receipt's sentence is the service's own (`result.message`), word for word the design's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」.
  */
 

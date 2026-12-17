@@ -105,6 +105,7 @@ The adapter, which we own:
   - Original login: absolute 12 hours, kept across rotations. OWASP: "All sessions should implement an absolute timeout" ([cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); twelve hours is one working day.
   - Last deliberate activity: idle 30 minutes. OWASP gives 15–30 minutes as the common range for low-risk applications, and reads here are metadata. Background requests are marked and do not count.
   - Last factor proof: a `money` or `stops-someone` command needs a proof made for that operation id within 5 minutes (OWASP gives 2–5 minutes for high-value applications), and a command never renews it. The proof is a fresh password + code sign-in inside the dialog, the flow Better Auth documents; it rotates the session and voids the old one. Task A checks whether Better Auth's signed-in TOTP check can drop the password.
+    - **Revision 2026-12-17.** This supersedes the operation-specific proof here and in revision 5. Password and authenticator code at sign-in or in a dialog open every command that requires proof for six hours. Activity never moves the deadline. Enrolment-only and backup-code sessions have no proof. The 30-day login and 7-day idle limits remain.
 - **Throttling** keeps today's limiter (10 a minute per address + e-mail, 60 per address) and adds the same 10 a minute per operator account alone, for passwords, codes and commands, so changing address does not help. Every failure becomes a security-log row.
 
 **e. Audit — what is true, and no more.**

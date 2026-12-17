@@ -20,7 +20,7 @@ import { OTHER_VENDOR, siteVendors } from "../site-vendors.ts";
 import { agentsOn, pointsOf, routeToken } from "./commands/site.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { can, type Permission } from "./permissions.ts";
-import { pageProofUntil, requireOperator, type OperatorSession } from "./sessions.ts";
+import { requireOperator, type OperatorSession } from "./sessions.ts";
 
 /**
  * The reads and trials of 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1), admin host only, the
@@ -28,7 +28,7 @@ import { pageProofUntil, requireOperator, type OperatorSession } from "./session
  * - `GET /api/admin/site` (`site.models`): everything both pages show — the models the site uses with where each comes from, whom it
  *   is offered to, what one ordinary reply costs and how many Agents use it; the jobs; the connections with their key's last four and
  *   their vendor's list; the deployment's routes not moved in yet (named by a token, never a variable); the vendor tiles; the live
- *   version (`expected` of a command), whether there is one to take back, and until when password and code are not asked again.
+ *   version (`expected` of a command) and whether there is one to take back.
  *   The committed state is read and the running list rebuilt from it first. Never a key, an address's key or a variable's name.
  * - `POST /api/admin/site/trials` (`site.secrets`): a trial (src/site-trials.ts) — a vendor and a key (`{vendor, key, address?}`), a
  *   connection as it is or with a new key (`{connection, key?}`: one of its models on the list asked a sentence with it), or a site
@@ -39,8 +39,8 @@ import { pageProofUntil, requireOperator, type OperatorSession } from "./session
  * Trials are no commands (§5 "Who": a trial runs outside the dispatcher's transaction) and write nothing; 20 a minute per operator.
  */
 
-/** An ordinary reply (2000 tokens in, 500 out): what the page prices a model by, as 站点模型 did. */
-export const ORDINARY_REPLY = { input: 2000n, output: 500n } as const;
+/** Measured 2026-12-17 on acceptance over 14 days: 545 site replies averaged about 7,800 tokens in and 63 out. */
+const ORDINARY_REPLY = { input: 8000n, output: 100n } as const;
 const replyMicro = (m: Pick<SiteModel, "inputMicroPerToken" | "outputMicroPerToken">): string =>
   (ORDINARY_REPLY.input * BigInt(m.inputMicroPerToken) + ORDINARY_REPLY.output * BigInt(m.outputMicroPerToken)).toString();
 
@@ -93,7 +93,6 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       linked: (await t.query("select 1 from operators where id = $1 and link_confirmed_at is not null", [s.operatorId])).rowCount === 1,
       // What the site spent on its models a day (metering/site-spend.ts): today and the 6 site days before it that spent anything.
       spend: await siteModelSpend(t, config, now, 7),
-      proofUntil: await pageProofUntil(t, s.sessionId),
     }));
     const keys = app.deps.siteKeys;
     const body = bodyOf(live);
@@ -162,7 +161,6 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       // What the site spent on these models, in US dollars, newest first (each saying whether it holds an estimate: a call whose usage
       // its upstream did not report), and the day's amount operators are warned at (`SITE_MODELS_WARN_USD_PER_DAY`, null: none).
       spent: { today: today?.usd ?? "0", todayEstimated: today?.estimated ?? false, days, warnUsdPerDay: config.siteModelsWarnUsdPerDay },
-      proofUntil: read.proofUntil,
       linked: read.linked,
       models,
       jobs: { memory: job(config.siteJobs?.memory, memoryModel(config)), look: job(config.siteJobs?.look, lookWriterModel(config)) },

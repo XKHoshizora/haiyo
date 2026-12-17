@@ -5,9 +5,8 @@ import { click, renderApp } from "./render.jsx";
 
 /**
  * 模型与功能 and 供应商 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): what the owner sees and what each tap sends.
- * Synthetic models, vendors and keys only. The rules above all: a change is sent at once, and password and code are asked only when the
- * service says so — then bound to exactly that request, which is sent again under the SAME operation id; a key is checked for another
- * vendor's prefix before anything is sent; a model is tried before it can be offered; no price is typed anywhere.
+ * A change is sent at once. When the service asks for password and code, the same operation is sent again after confirmation.
+ * A key is checked for another vendor's prefix before anything is sent. A model is tried before it can be offered.
  */
 
 const KEY = "synthetic-vendor-key-0123456789";
@@ -21,9 +20,8 @@ const PAGE = {
   ],
   prices: { known: true, nextAt: new Date(Date.now() + 42 * 60_000).toISOString() },
   spent: { today: "1.25", todayEstimated: false, days: [{ day: "2026-12-16", usd: "1.25", estimated: false }, { day: "2026-12-15", usd: "2", estimated: false }], warnUsdPerDay: null },
-  proofUntil: "2026-12-16T10:00:00.000Z",
   linked: false,
-  models: [model("chat-small", { label: "小快模型", agents: 12 }), model("chat-eye", { label: "看图模型", vision: true, tier: "paid", replyMicro: "3500000", audience: "no_new" })],
+  models: [model("chat-small", { label: "小快模型", agents: 12 }), model("chat-eye", { label: "看图模型", vendor: "second.example.test", vision: true, tier: "paid", replyMicro: "3500000", audience: "no_new" })],
   jobs: { memory: { id: "chat-small", pinned: true }, look: { id: "chat-eye", pinned: true } },
   connections: [
     {
@@ -66,12 +64,8 @@ const TRIAL = {
     { name: "gpt-unknown", label: "gpt-unknown", vision: false, replyMicro: null },
   ],
 };
-const stepUp = () => ({
-  "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
-  "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: {} } }),
-});
 function siteServer(extra = {}) {
-  return fakeServer({ ...signedInRoutes(), ...stepUp(), "GET /api/admin/site": () => ({ json: PAGE }), ...extra });
+  return fakeServer({ ...signedInRoutes(), "GET /api/admin/site": () => ({ json: PAGE }), ...extra });
 }
 const commands = (server, name) => server.to("POST", `/api/admin/commands/${name}`);
 
@@ -95,7 +89,7 @@ describe("模型与功能", () => {
     expect(document.querySelectorAll('input[inputmode="numeric"]')).toHaveLength(0);
   });
 
-  it("设置 sends only what changed, at once (the window); when the service asks, password and code once, bound to that very request, sent again under the same operation id", async () => {
+  it("设置 sends only what changed, at once (the window); when the service asks, password and code once, sent again under the same operation id", async () => {
     let sent = 0;
     const server = siteServer({
       "POST /api/admin/commands/site.publish": ({ body }) => (++sent === 1 ? { status: 403, json: { error: "proof_required", message: "验证码不对或已过期，请重新输入" } } : receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] })),
@@ -105,8 +99,8 @@ describe("模型与功能", () => {
     fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
     fireEvent.click(await screen.findByRole("radio", { name: /不再给新的人选/ }));
     click("保存");
-    // The 15 minutes were over: asked once.
-    expect(await screen.findByText("确认是你本人。接下来 15 分钟，在这两页里不再问。")).toBeTruthy();
+    expect(await screen.findByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
+    expect(screen.queryByText("确认是你本人")).toBeNull();
     fireEvent.change(screen.getByLabelText("登录邮箱"), { target: { value: "owner@example.test" } });
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "owner-password-0001" } });
     fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
@@ -115,20 +109,22 @@ describe("模型与功能", () => {
     const [first, second] = commands(server, "site.publish").map((c) => c.body);
     expect(first.input).toEqual({ expected: "7", models: [{ id: "chat-small", audience: "no_new" }] });
     expect(second).toEqual(first);
-    const proof = server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof;
-    expect(proof).toEqual({ command: "site.publish", ...first });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
+    expect(server.to("GET", "/api/admin/session")).toHaveLength(2);
   });
 
-  it("people's words to somebody new: the dialog says to whom, every time", async () => {
+  it("names the recipient when a private model is made available to everybody", async () => {
     const server = siteServer({
-      "POST /api/admin/commands/site.publish": () => ({ status: 403, json: { error: "proof_bound_required", to: "Zhipu AI（api.z.ai）", message: "x" } }),
+      "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true, models: [...PAGE.models, model("private", { audience: "me" })] } }),
     });
     renderApp(server, "/models");
-    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
-    fireEvent.click(within(screen.getAllByText("看图模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
-    fireEvent.click(await screen.findByRole("radio", { name: /^大家/ }));
-    click("保存");
-    expect(await screen.findByText("大家的话从现在起也会发给 Zhipu AI（api.z.ai）。这一步每次都要确认是你本人。")).toBeTruthy();
+    const row = (await screen.findByText("private")).closest("tr");
+    fireEvent.click(within(row).getByRole("button", { name: "设置" }));
+    const all = await screen.findByRole("radio", { name: /^大家/ });
+    const line = "大家用它聊天时，内容会发给 api.example.test。";
+    expect(screen.queryByText(line)).toBeNull();
+    fireEvent.click(all);
+    expect(screen.getByText(line)).toBeTruthy();
   });
 
   it("换 a job's model: only a model that can do it; tried once (for looks: a picture described), then given the job with that trial", async () => {
@@ -140,7 +136,7 @@ describe("模型与功能", () => {
     renderApp(server, "/models");
     await screen.findByText("记忆、整理长聊天");
     fireEvent.click(within(screen.getByText("记忆、整理长聊天").closest("tr")).getByRole("button", { name: "换" }));
-    fireEvent.click(await screen.findByRole("radio", { name: /看图模型/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /看图模型.*second\.example\.test/ }));
     click("试一次，然后换上");
     await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(1));
     expect(server.to("POST", "/api/admin/site/trials")[0].body).toEqual({ siteModel: "chat-eye" });
@@ -218,6 +214,7 @@ describe("添加模型 / 添加供应商", () => {
     expect(server.to("POST", `/api/admin/site/trials/${TRIAL.id}/models`)[0].body).toEqual({ model: "gpt-small" });
     // Not linked: 先只给我自己试 is not offered yet, and says why.
     expect(screen.getByRole("button", { name: "先只给我自己试" }).disabled).toBe(true);
+    expect(screen.getByText("大家用它聊天时，内容会发给 OpenAI。")).toBeTruthy();
     click("给大家用");
     await waitFor(() => expect(commands(server, "connection.save")).toHaveLength(1));
     expect(commands(server, "connection.save")[0].body.input).toEqual({ trialId: TRIAL.id, expected: "7", models: [{ model: "gpt-small", tier: "free", audience: "all" }] });

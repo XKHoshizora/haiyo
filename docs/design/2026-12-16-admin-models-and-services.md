@@ -59,6 +59,8 @@ Models and jobs share a page because both answer "what is used", choose from the
 
 Plus password and code **once per 15 minutes** for these three pages, not at every save (GitHub's [sudo mode](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/sudo-mode) does this for two hours). Points and people's accounts keep a proof per action, and so does every change that makes somebody a **new recipient of people's words** (a connection's first offer to people, a stand-in at a new company, 其他地址): its proof is bound to exactly that change. Why the rest may be relaxed: no page returns a key, nothing untried can be saved, everything can be taken back, and a new recipient of people's words is mailed to the owner.
 
+**Revision 2026-12-17.** This replaces the 15-minute rule and the new-recipient exception throughout this design. The back office accepts a password and authenticator code for six hours from sign-in or dialog confirmation. The choice names the recipient and every active owner still gets mail. The ordinary reply estimate now uses 8,000 input and 100 output tokens.
+
 ## 3. Mistakes, and what makes each impossible
 
 | Mistake | Means |

@@ -177,6 +177,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "messages.sender_id", act: "keep", why: "a message where others are stays readable for them, from 已注销用户; in their own chats the content goes (step: own chats)" },
   { column: "note_uses.agent_id", act: "delete", why: "their Agents' memory" },
   { column: "operator_link_requests.principal_id", act: "delete", why: "an operator's link to their account" },
+  // Migration 163 removes only operation metadata from operator_sessions. The operator's link remains the sole personal account reference here.
   { column: "operators.linked_principal_id", act: "step", why: "an operator's own account link goes, with its confirmation (step: link); the operator stays" },
   { column: "owner_notes.owner_id", act: "delete", why: "their notes, the vault included" },
   { column: "pending_invites.principal_id", act: "delete", why: OWN },

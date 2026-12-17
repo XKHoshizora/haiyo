@@ -15,14 +15,14 @@ import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { cannedStream, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
-import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, type Browser, type Owner } from "./helpers/operators.ts";
+import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, type Browser } from "./helpers/operators.ts";
 
 /**
  * 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1, with "After review"), end to end through the admin
  * host against a local stand-in vendor (其他地址 at 127.0.0.1, the app built with `allowInsecureLocal`): a vendor connected by its key,
- * its models listed and TRIED, offered — to everybody only with a proof bound to that change, which mails the owners —, or to the
+ * its models listed and TRIED, offered to everybody (which mails the owners) or to the
  * operator alone; whom a model is offered to, 免费/付费, the jobs (tried first), 撤回, a key changed (a moved-in one written to every
- * slot that shared it), 搬进后台 and 撤下 — and the 15-minute window. No key in a receipt, an audit row or a page's read.
+ * slot that shared it), 搬进后台 and 撤下 — and the six-hour window. No key in a receipt, an audit row or a page's read.
  */
 
 const KEY = "stub-vendor-key-0123456789";
@@ -101,14 +101,6 @@ beforeEach(async () => {
 
 const command = (b: Browser, name: string, input: Record<string, unknown>, operationId = randomUUID()) =>
   b.call("POST", `/api/admin/commands/${name}`, { operationId, input, reasonCategory: "other" });
-/** A command sent again with a proof made for exactly it (the dialog's answer to `proof_bound_required`). */
-async function withProof(owner: Owner, name: string, input: Record<string, unknown>) {
-  const operationId = randomUUID();
-  const first = await command(owner.b, name, input, operationId);
-  expect([first.status, first.json.error]).toEqual([403, "proof_bound_required"]);
-  expect((await owner.prove({ operationId, command: name, input, reasonCategory: "other" })).status).toBe(200);
-  return command(owner.b, name, input, operationId);
-}
 const site = async (b: Browser) => (await b.call("GET", "/api/admin/site")).json;
 const trial = (b: Browser, body: Record<string, unknown>) => b.call("POST", "/api/admin/site/trials", body);
 const tryIt = (b: Browser, id: string, model: string) => b.call("POST", `/api/admin/site/trials/${id}/models`, { model });
@@ -119,8 +111,8 @@ async function connected(b: Browser, models: string[] = ["gpt-4.1-mini"]) {
   expect(t.json).toMatchObject({ ok: true, trial: { vendor: "other", host: new URL(stub.baseUrl).host } });
   // Each listed model with what the page shows of it: one ordinary reply's points at the official price (none known: null).
   expect(t.json.trial.models).toEqual([
-    { name: "gpt-4.1-mini", label: "GPT-4.1 mini", vision: true, replyMicro: String(2000 * 400 + 500 * 1600) },
-    { name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: String(2000 * 70 + 500 * 400) },
+    { name: "gpt-4.1-mini", label: "GPT-4.1 mini", vision: true, replyMicro: String(8000 * 400 + 100 * 1600) },
+    { name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: String(8000 * 70 + 100 * 400) },
     { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null },
   ]);
   for (const model of models) expect((await tryIt(b, t.json.trial.id, model)).json).toMatchObject({ ok: true, tried: { answered: true, tools: true } });
@@ -152,11 +144,11 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect((await tryIt(owner.b, randomUUID(), "gpt-4.1-mini")).json).toEqual({ ok: false, error: "trial_gone" });
   });
 
-  it("offered to everybody: the first time people's words would go there, only with a proof made for exactly that, and every owner is mailed; then the model is a choice, called at that address with that key, at the vendor's official price", async () => {
+  it("offered to everybody: the model is a choice, called at that address with that key, at the vendor's official price", async () => {
     const owner = await enrolledOwner(app, db);
     const id = await connected(owner.b);
     const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "paid", audience: "all" }] };
-    const saved = await withProof(owner, "connection.save", input);
+    const saved = await command(owner.b, "connection.save", input);
     expect(saved.status).toBe(200);
     const host = new URL(stub.baseUrl).host;
     // (The deployment's model is at the same host, but a connection's first offer to people is a new recipient all the same.)
@@ -180,26 +172,29 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect(JSON.stringify((await db.query("select * from admin_audit")).rows)).not.toContain(KEY);
   });
 
-  it("the bound proof names whom, and every owner is mailed; a model without a known official price, or untried, is refused", async () => {
+  it("a new recipient within six hours needs no further proof and every owner is mailed once, even on replay", async () => {
     const owner = await enrolledOwner(app, db);
-    {
-      const id = await connected(owner.b, ["gpt-4.1-mini", "mystery-1"]);
-      expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "mystery-1", tier: "free", audience: "all" }] })).json.error).toBe("price_unknown");
-      expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "glm-4.7-flash", tier: "free", audience: "all" }] })).json.error).toBe("model_not_tried");
-      const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] };
-      const first = await command(owner.b, "connection.save", input);
-      expect(first.json).toMatchObject({ error: "proof_bound_required", to: new URL(stub.baseUrl).host });
-      expect(first.json.message).toContain(new URL(stub.baseUrl).host);
-      const saved = await withProof(owner, "connection.save", input);
-      expect(saved.json.receipt.result.recipients).toEqual([new URL(stub.baseUrl).host]);
-      // (The other operator notice is the password set at enrolment's.)
-      const mails = (await db.query<{ kind: string; body: string }>("select kind, body from mail_outbox where kind = 'operator_notice' and body like '%也会发给%'")).rows;
-      expect(mails).toHaveLength(1);
-      expect(mails[0]!.body).toContain(new URL(stub.baseUrl).host);
-    }
+    const id = await connected(owner.b, ["gpt-4.1-mini", "mystery-1"]);
+    expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "mystery-1", tier: "free", audience: "all" }] })).json.error).toBe("price_unknown");
+    expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "glm-4.7-flash", tier: "free", audience: "all" }] })).json.error).toBe("model_not_tried");
+    const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] };
+    await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified") values ('second', 'second', 'second@example.test', true)`);
+    await db.query("insert into operators (login_id, name, role) values ('second', 'second', 'owner')");
+    await db.query("update operator_sessions set factor_at = now() - interval '5 hours' where operator_id = $1", [owner.operatorId]);
+    const operationId = randomUUID();
+    const saved = await command(owner.b, "connection.save", input, operationId);
+    expect(saved.status).toBe(200);
+    expect(saved.json.receipt.result.recipients).toEqual([new URL(stub.baseUrl).host]);
+    expect((await command(owner.b, "connection.save", input, operationId)).json.replayed).toBe(true);
+    const mails = await db.query<{ recipient: string; correct: boolean }>(
+      "select recipient, body like '%6 小时%' and strpos(body, $1) > 0 as correct from mail_outbox where kind = 'operator_notice' and body like '%也会发给%' order by recipient",
+      [new URL(stub.baseUrl).host],
+    );
+    expect(mails.rows.map((m) => m.recipient)).toEqual([OWNER_EMAIL, "second@example.test"]);
+    expect(mails.rows.every((m) => m.correct)).toBe(true);
   });
 
-  it("先只给我自己试: only with the operator's own account linked; then a choice for that person alone, and no proof beyond the window (nobody else's words)", async () => {
+  it("先只给我自己试: only with the operator's own account linked; then a choice for that person alone, without a new recipient notice", async () => {
     const owner = await enrolledOwner(app, db);
     const id = await connected(owner.b);
     const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "me" }] };
@@ -208,6 +203,7 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     await db.query("update operators set linked_principal_id = $2, link_confirmed_at = now() where id = $1", [owner.operatorId, me.id]);
     const saved = await command(owner.b, "connection.save", input);
     expect(saved.status).toBe(200);
+    expect(saved.json.receipt.result.recipients).toEqual([]);
     const other = await signUp(people, "siteother");
     const ids = async (who: typeof me) => (await api(people, who, "GET", "/api/models")).json.siteModels.map((m: { id: string }) => m.id);
     const modelId = saved.json.receipt.result.models[0];
@@ -217,12 +213,12 @@ describe("connecting a vendor: the key, tried, then offered", () => {
 });
 
 describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the window", () => {
-  it("下架 (no new people) hides a model from new choices; a stale page is told 别人刚改过; nothing changed is said; past 15 minutes password and code are asked once, then not again", async () => {
+  it("下架 (no new people) hides a model from new choices; a stale page is told 别人刚改过; nothing changed is said; past six hours password and code are asked once, then not again", async () => {
     const owner = await enrolledOwner(app, db);
     const page = await site(owner.b);
     expect(page).toMatchObject({ version: null, versions: [{ id: "0", at: null, command: null }], linked: false, jobs: { memory: { id: "deploy/chat", pinned: false } } });
-    expect(Date.parse(page.proofUntil)).toBeGreaterThan(Date.now());
-    expect(page.models).toEqual([expect.objectContaining({ id: "deploy/chat", from: "deployment", audience: "all", replyMicro: String(2000 * 100 + 500 * 400), usable: true })]);
+    expect(page).not.toHaveProperty("proofUntil");
+    expect(page.models).toEqual([expect.objectContaining({ id: "deploy/chat", from: "deployment", audience: "all", replyMicro: String(8000 * 100 + 100 * 400), usable: true })]);
     const published = await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "no_new", tier: "paid" }] });
     expect(published.status).toBe(200);
     expect(app.deps.config.siteModels[0]).toMatchObject({ offShelf: true, tier: "paid" });
@@ -233,8 +229,7 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
     expect((await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("site_changed");
     const version = (await site(owner.b)).version;
     expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", tier: "paid" }] })).json.error).toBe("nothing_changed");
-    await db.query("update operator_sessions set factor_at = now() - interval '16 minutes' where operator_id = $1", [owner.operatorId]);
-    expect((await site(owner.b)).proofUntil).toBeNull();
+    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where operator_id = $1", [owner.operatorId]);
     expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("proof_required");
     expect((await owner.prove()).status).toBe(200);
     expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", audience: "all" }] })).status).toBe(200);
@@ -244,7 +239,7 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
   it("a job changes model only once that model answered in a trial (for looks: described a picture); 恢复到这一版 restores models and jobs together, and a model an Agent or a memory choice is on stays, offered to no new people", async () => {
     const owner = await enrolledOwner(app, db);
     const id = await connected(owner.b);
-    const saved = await withProof(owner, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
+    const saved = await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
     const added = saved.json.receipt.result.models[0] as string;
     const first = (await site(owner.b)).version;
     let version = first;
@@ -295,7 +290,7 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
     expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, jobs: { memory: added }, trialId: t.json.trial.id })).json.error).toBe("job_model_refused");
     expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: "deploy/chat", audience: "me" }] })).json.error).toBe("job_model_private");
     // Offered to everybody, somebody's Agent on it: it can no longer be made the operator's alone (only no new people).
-    expect((await withProof(owner, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: added, audience: "all" }] })).status).toBe(200);
+    expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: added, audience: "all" }] })).status).toBe(200);
     const person = await signUp(people, "sitejobother");
     await mustCreateAgent(people, person, { model: { source: "site", id: added } });
     expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: added, audience: "me" }] })).json.error).toBe("model_used_by_others");
@@ -395,7 +390,7 @@ describe("a key changed, a route moved in, a connection taken back", () => {
   it("a connection none of whose models is on the list is taken back: its key deleted, nothing calls it", async () => {
     const owner = await enrolledOwner(app, db);
     const id = await connected(owner.b);
-    const saved = await withProof(owner, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
+    const saved = await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
     const connection = saved.json.receipt.result.connection as string;
     // Back to 部署时的设置: the model leaves the list, as nothing of people's is on it.
     expect((await command(owner.b, "site.restore", { expected: (await site(owner.b)).version, version: "0" })).status).toBe(200);

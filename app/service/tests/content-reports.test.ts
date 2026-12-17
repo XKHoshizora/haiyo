@@ -49,7 +49,6 @@ const say = async (who: Actor, conv: string, text: string) => {
 const body = (input: Record<string, unknown>, operationId: string = randomUUID()) => ({ operationId, input, reasonCategory: "other", caseRef: "R-1216-1" });
 async function proven(owner: Owner, name: string, input: Record<string, unknown>, operationId: string = randomUUID()) {
   const b = body(input, operationId);
-  expect((await owner.prove({ command: name, ...b })).status).toBe(200);
   return owner.b.call("POST", `/api/admin/commands/${name}`, b);
 }
 const mails = async (kind: string) => (await db.query<{ recipient: string; body: string }>("select recipient, body from mail_outbox where kind = $1 order by id", [kind])).rows;

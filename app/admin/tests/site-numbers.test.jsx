@@ -42,14 +42,9 @@ const HISTORY = [
   { at: "2026-12-15T05:00:00.000Z", name: "searchPrice", kind: "set", before: "13", after: "7", from: "2026-12-15", effectiveAt: null, operator: "所有者" },
 ];
 
-const stepUp = () => ({
-  "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
-  "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: {} } }),
-});
 function numbersServer(extra = {}, { numbers = [FREE, OTHERS, MEMORY, SEARCH, PICTURE], history = HISTORY, permissions = ALL_PERMISSIONS } = {}) {
   return fakeServer({
     ...signedInRoutes(permissions),
-    ...stepUp(),
     "GET /api/admin/site-numbers": () => ({ json: { today: TODAY, resetsAt: RESETS_AT, timeZone: "UTC", pictureInputPoints: "1", searchesPerReply: 1, numbers, history } }),
     ...extra,
   });
@@ -178,7 +173,7 @@ describe("修改", () => {
     const [sent] = server.to("POST", "/api/admin/commands/siteNumber.set");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { name: "memoryDaily", expected: null, day: TODAY, value: 100_000_000, again: 100_000_000 }, reasonCategory: "other" });
     const [verify] = server.to("POST", "/api/admin/auth/two-factor/verify-totp");
-    expect(verify.body.proof).toEqual({ command: "siteNumber.set", ...sent.body });
+    expect(verify.body).toEqual({ code: "123456" });
     click("完成");
     await waitFor(() => expect(server.to("GET", "/api/admin/site-numbers").length).toBeGreaterThanOrEqual(2));
   });

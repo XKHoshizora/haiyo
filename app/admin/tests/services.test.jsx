@@ -44,13 +44,8 @@ const AFTER_IMAGE_SET = HIS.map((r) =>
 const ORDER = ["u-chat", "u-judge1", "u-judge2", "u-image", "u-edit", "u-search"];
 const LABELS = ["聊天模型", "判断模型（主）", "判断模型（备用）", "画图", "照图改图", "联网搜索"];
 
-const stepUp = () => ({
-  "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
-  "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: {} } }),
-});
-
 function servicesServer(extra = {}, { secrets = HIS, permissions = ALL_PERMISSIONS } = {}) {
-  return fakeServer({ ...signedInRoutes(permissions), ...stepUp(), "GET /api/admin/secrets": () => ({ json: { secrets } }), ...extra });
+  return fakeServer({ ...signedInRoutes(permissions), "GET /api/admin/secrets": () => ({ json: { secrets } }), ...extra });
 }
 
 const setReceipt = (body) => receipt(body, "secret.set", { slot: body.input.slot, source: "table", last4: "6789", updatedAt: "2026-12-10T01:02:03.000Z" });
@@ -315,18 +310,18 @@ describe("更换 / 填写", () => {
     expect(field.getAttribute("type")).toBe("password");
     expect(field.getAttribute("autocomplete")).toBe("off");
     expect(within(dialog).queryByText("原因")).toBeNull();
-    expect(within(dialog).getByText("为了安全，请再确认一次是你：")).toBeTruthy();
+    expect(within(dialog).getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
 
     type("密钥", `  ${KEY}  `);
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥 ····6789 · 操作号 /)).toBeTruthy();
 
-    // Sent once, trimmed, for that one use, in the command alone; the proof is bound to the request without it.
+    // Sent once, trimmed, for that one use, in the command alone.
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "u-image", value: KEY }, reasonCategory: "other" });
     const [verify] = server.to("POST", "/api/admin/auth/two-factor/verify-totp");
-    expect(verify.body).toEqual({ code: "123456", proof: { command: "secret.set", operationId: sent.body.operationId, input: { slot: "u-image" }, reasonCategory: "other" } });
+    expect(verify.body).toEqual({ code: "123456" });
     expect(server.calls.filter((c) => JSON.stringify(c.body ?? null).includes(KEY))).toHaveLength(1);
     // While the answer was awaited the request was kept for a reload — without the key.
     expect(setItem).toHaveBeenCalledWith(STORED("u-image"), JSON.stringify({ operationId: sent.body.operationId, input: { slot: "u-image" }, reasonCategory: "other" }));
@@ -425,7 +420,7 @@ describe("更换 / 填写", () => {
     expect(sent.body.operationId).toMatch(UUID);
     expect(sent.body.operationId).not.toBe(OLD);
     expect(sent.body.input).toEqual({ slot: "u-edit", value: KEY });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof.operationId).toBe(sent.body.operationId);
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     expect(setItem.mock.calls.flat().join("\n")).not.toContain(KEY);
     expect(storageText()).toBe("");
   });
@@ -520,7 +515,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
 
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "p1", value: JSON.stringify({ keyId: KEY_ID, p8: P8 }) }, reasonCategory: "other" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456", proof: { command: "secret.set", operationId: sent.body.operationId, input: { slot: "p1" }, reasonCategory: "other" } });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     for (const secret of [P8_BODY, KEY_ID]) {
       expect([secret, server.calls.filter((c) => JSON.stringify(c.body ?? null).includes(secret)).length]).toEqual([secret, 1]);
       expect([secret, setItem.mock.calls.flat().join("\n").includes(secret)]).toEqual([secret, false]);
@@ -550,7 +545,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body.input).toEqual({ slot: "p1", value: JSON.stringify({ keyId: KEY_ID, p8: P8 }) });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof.input).toEqual({ slot: "p1" });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     expect(setItem.mock.calls.flat().join("\n")).not.toContain(P8_BODY);
     expect(storageText()).toBe("");
     expect(onPage()).not.toContain(P8_BODY);
@@ -588,6 +583,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect([within(dialog).getByLabelText("密钥编号（Key ID）").value, within(dialog).getByLabelText("密钥文件（.p8）").value]).toEqual(["", ""]);
     expect(onPage().includes(P8_BODY)).toBe(false);
 
+    expect(within(dialog).queryByTestId("proof")).toBeNull();
     type("密钥编号（Key ID）", KEY_ID);
     type("密钥文件（.p8）", P8);
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
@@ -674,13 +670,13 @@ describe("清除", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("清除密钥：画图")).toBeTruthy();
     expect(within(dialog).getByText("清除后，画图 改用部署变量里的密钥（如果有），立即生效。")).toBeTruthy();
-    expect(within(dialog).getByText("为了安全，请再确认一次是你：")).toBeTruthy();
+    expect(within(dialog).getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "清除" }));
     expect(await screen.findByText(/^已清除，现在改用部署变量里的密钥 · 操作号 /)).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/secret.clear");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "u-image" }, reasonCategory: "other" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof).toEqual({ command: "secret.clear", ...sent.body });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     await waitFor(() => expect(server.to("GET", "/api/admin/secrets")).toHaveLength(2));
   });
 

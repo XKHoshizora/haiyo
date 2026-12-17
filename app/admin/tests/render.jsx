@@ -15,10 +15,10 @@ export function renderApp(server, path = "/") {
 }
 
 /** One element inside the providers, as a signed-in operator whose sign-in address is known (or not: `email: null`). */
-export function renderSignedIn(server, element, { email = EMAIL, permissions = ALL_PERMISSIONS } = {}) {
+export function renderSignedIn(server, element, { email = EMAIL, proofUntil = null, permissions = ALL_PERMISSIONS } = {}) {
   const queryClient = makeQueryClient();
   const api = createApi({ fetchImpl: server.fetchImpl });
-  const session = { state: "signedIn", name: "所有者", role: "owner", permissions, email, setEmail: () => {} };
+  const session = { state: "signedIn", name: "所有者", role: "owner", proofUntil, permissions, email, setEmail: () => {} };
   return render(
     <AdminProviders api={api} queryClient={queryClient}>
       <SessionContext.Provider value={session}>{element}</SessionContext.Provider>

@@ -159,19 +159,13 @@ const body = (input: Record<string, unknown>, over: Partial<{ operationId: strin
 });
 type Body = ReturnType<typeof body>;
 
-/** The command alone, with no proof made for it. */
 async function post(o: Owner, command: string, b: Body): Promise<Answer> {
   const answer = await o.b.call("POST", `/api/admin/commands/${command}`, b);
   answers.push(answer);
   return answer;
 }
-/** The dialog's way: a fresh password + code bound to this command, then the command. */
-async function send(o: Owner, command: string, b: Body): Promise<Answer> {
-  answers.push(await o.prove({ command, ...b }));
-  return post(o, command, b);
-}
-const set = (o: Owner, slot: string, value: string) => send(o, "secret.set", body({ slot, value }));
-const clear = (o: Owner, slot: string) => send(o, "secret.clear", body({ slot }));
+const set = (o: Owner, slot: string, value: string) => post(o, "secret.set", body({ slot, value }));
+const clear = (o: Owner, slot: string) => post(o, "secret.clear", body({ slot }));
 const page = async (o: Owner): Promise<Answer> => {
   const answer = await o.b.call("GET", "/api/admin/secrets");
   answers.push(answer);
@@ -465,20 +459,22 @@ describe("the typed value is in the sealed row and nowhere else", () => {
   it("no log line, audit row, operation row, security-log row, receipt or error holds it — set, set again with the same operation id, tested, refused, cleared", async () => {
     const o = await enrolledOwner(app, db);
     const first = body({ slot: C1, value: TYPED });
-    expect((await send(o, "secret.set", first)).status).toBe(200);
+    expect((await post(o, "secret.set", first)).status).toBe(200);
     // The same operation, sent again (a lost answer): its stored receipt.
     expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: true, receipt: { result: { slot: C1, last4: "4T9x" } } });
     expect((await post(o, "secret.test", body({ slot: C1 }))).status).toBe(200);
     // Refusals that carry the value in their input: no proof; a slot the configuration does not have; a variable's name where the slot
     // goes; a value the schema refuses; an unknown field.
+    await o.expireProof();
     expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
+    answers.push(await o.prove());
     expect((await set(o, "image_edit", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
     expect((await set(o, "chat_models:EXTSVC_UNUSED_KEY", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
     expect((await set(o, "AUTH_SECRET", TYPED)).json).toMatchObject({ error: "invalid_input" });
     expect((await set(o, C1, `${TYPED} with spaces`)).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "secret.set", body({ slot: C1, value: TYPED, note: TYPED }))).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "secret.clear", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await post(o, "secret.set", body({ slot: C1, value: TYPED, note: TYPED }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await post(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await post(o, "secret.clear", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
     await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
     expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "forbidden" });
     await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
@@ -495,7 +491,6 @@ describe("the typed value is in the sealed row and nowhere else", () => {
       audit: await everyRow("admin_audit"),
       operations: await everyRow("admin_operations"),
       security: await everyRow("security_log"),
-      // (Where a factor proof's hash is kept: it covers the slot alone too.)
       sessions: await everyRow("operator_sessions"),
     };
     expect(kept.audit).toContain(C1);
@@ -517,20 +512,17 @@ describe("the typed value is in the sealed row and nowhere else", () => {
   it("the operation's fingerprint covers the slot alone: the same operation id with another value is the same operation — its receipt, and nothing stored anew", async () => {
     const o = await enrolledOwner(app, db);
     const first = body({ slot: C1, value: TYPED });
-    expect((await send(o, "secret.set", first)).json).toMatchObject({ replayed: false });
+    expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: false });
     const again = await post(o, "secret.set", { ...first, input: { slot: C1, value: "sk-another-VALUE-0000-Aa99" } });
     expect(again.json).toMatchObject({ replayed: true, receipt: { result: { last4: "4T9x" } } });
     expect(await modelKey()).toBe(TYPED);
     // Another slot under that id is another operation: refused.
-    expect((await send(o, "secret.set", { ...first, input: { slot: J1, value: TYPED } })).json).toMatchObject({ error: "operation_mismatch" });
+    expect((await post(o, "secret.set", { ...first, input: { slot: J1, value: TYPED } })).json).toMatchObject({ error: "operation_mismatch" });
     expect((await stored()).map((r) => r.name)).toEqual([C1]);
   });
 });
 
 describe("what is refused", () => {
-  // Two fresh proofs for every refused slot. One long sequence made all of those password checks and database
-  // round trips share a single test timeout. Give each missing slot a share of the malformed inputs as well,
-  // so every case still checks both refusal codes, their audit rows and the absence of writes or vendor calls.
   // Slots by their shape, but not this configuration's: no engine that takes pictures; a variable no site model names (a service
   // secret's among them — the id's shape says nothing of that; the configuration never has it); a host no channel is on, and a second
   // channel on the main one's host.
@@ -564,16 +556,16 @@ describe("what is refused", () => {
     expect(new Set(rows.map((r) => r.outcome))).toEqual(new Set(["secret_slot_refused", "invalid_input"]));
   });
 
-  it("set and clear need a fresh proof made for that very command; test does not", async () => {
+  it("set and clear share the session's proof while test works after expiry", async () => {
     const o = await enrolledOwner(app, db);
+    await o.expireProof();
     expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
     expect((await post(o, "secret.clear", body({ slot: C1 }))).json).toMatchObject({ error: "proof_required" });
-    // A proof made for one use does not store on another.
-    const asked = body({ slot: J1, value: TYPED });
-    answers.push(await o.prove({ command: "secret.set", ...asked }));
-    expect((await post(o, "secret.set", { ...asked, input: { slot: C1, value: TYPED } })).json).toMatchObject({ error: "proof_required" });
     expect(await stored()).toEqual([]);
     expect((await post(o, "secret.test", body({ slot: C1 }))).status).toBe(200);
+    answers.push(await o.prove());
+    expect((await set(o, C1, TYPED)).status).toBe(200);
+    expect((await clear(o, C1)).status).toBe(200);
   });
 
   it("every role but the owner: 403 forbidden for the three commands and the page, each command's refusal a row; nothing is stored", async () => {

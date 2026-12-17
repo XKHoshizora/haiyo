@@ -1,5 +1,4 @@
 import { createPublicKey, generateKeyPairSync, randomUUID, verify } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import type { PushEnv } from "../src/push/devices.ts";
@@ -66,33 +65,8 @@ async function post(o: Owner, command: string, b: Body): Promise<Answer> {
   answers.push(answer);
   return answer;
 }
-/** A command's input without its secret field (`value`): what the dialog binds a proof to (app/admin/src/kit/CommandDialog.jsx `secretFields`). */
-const withoutValue = (input: Record<string, unknown>) => Object.fromEntries(Object.entries(input).filter(([k]) => k !== "value"));
-/**
- * The dialog's way: a fresh proof bound to this command as production binds it — the request WITHOUT its secret field, never the key —
- * then the command. The proof's request as it went out is checked: exactly the code and that proof (compared as a boolean, so a failure
- * never prints what was sent).
- */
-async function send(o: Owner, command: string, b: Body): Promise<Answer> {
-  const proof = { command, ...b, input: withoutValue(b.input) };
-  const call = o.b.call.bind(o.b);
-  let outbound: unknown = null;
-  o.b.call = async (method, url, sent, headers) => {
-    if (url === "/api/admin/auth/two-factor/verify-totp") outbound = sent;
-    return call(method, url, sent, headers);
-  };
-  try {
-    answers.push(await o.prove(proof));
-  } finally {
-    o.b.call = call;
-  }
-  const { code, proof: sentProof, ...rest } = (outbound ?? {}) as Record<string, unknown>;
-  const exact = typeof code === "string" && Object.keys(rest).length === 0 && isDeepStrictEqual(sentProof, { command, operationId: b.operationId, input: withoutValue(b.input), reasonCategory: b.reasonCategory, caseRef: b.caseRef });
-  expect(exact, `${command}: the proof's request is the code and the request without its value`).toBe(true);
-  return post(o, command, b);
-}
 /** 更换 on push's row: the two inputs combined into the one secret field. */
-const setPair = (o: Owner, pair: { keyId: unknown; p8: unknown } | string) => send(o, "secret.set", body({ slot: "push", value: typeof pair === "string" ? pair : JSON.stringify(pair) }));
+const setPair = (o: Owner, pair: { keyId: unknown; p8: unknown } | string) => post(o, "secret.set", body({ slot: "push", value: typeof pair === "string" ? pair : JSON.stringify(pair) }));
 const test = async (o: Owner): Promise<string> => (await post(o, "secret.test", body({ slot: "push" }))).json.receipt.result.outcome;
 interface PushRow {
   slot: string;
@@ -195,7 +169,7 @@ describe("a first pair entered on the page", () => {
     expect(signed(production.requests[1]!, FIRST.p8)).toEqual({ kid: "FIRSTKEY01", iss: "ABCDE12345", valid: true });
 
     // 清除 with no deployment pair behind it: no key again, nothing sent.
-    expect((await send(o, "secret.clear", body({ slot: "push" }))).json).toMatchObject({ receipt: { result: { slot: "push", wasSet: true, source: "none" } } });
+    expect((await post(o, "secret.clear", body({ slot: "push" }))).json).toMatchObject({ receipt: { result: { slot: "push", wasSet: true, source: "none" } } });
     expect(sender().hasKey!()).toBe(false);
     await say();
     expect(production.requests).toHaveLength(2);
@@ -275,11 +249,13 @@ describe("the .p8 and the token are in the sealed row and nowhere else", () => {
   it("no log line, audit row, operation row, security-log row, receipt or error holds the key or a provider token", async () => {
     const o = await enrolledOwner(app, db);
     const first = body({ slot: "push", value: JSON.stringify(FIRST) });
-    expect((await send(o, "secret.set", first)).status).toBe(200);
+    expect((await post(o, "secret.set", first)).status).toBe(200);
     // The same operation again (a lost answer): its stored receipt.
     expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: true, receipt: { result: { slot: "push", last4: "EY01" } } });
     // Refused with the key in its input: no proof; the id wrong.
+    await o.expireProof();
     expect((await post(o, "secret.set", body({ slot: "push", value: JSON.stringify(SECOND) }))).json).toMatchObject({ error: "proof_required" });
+    answers.push(await o.prove());
     expect((await setPair(o, { keyId: "bad", p8: SECOND.p8 })).json).toMatchObject({ error: "push_pair_refused", wrong: "key_id" });
     // Used: a push delivered, one refused (the sandbox's), a test, the page.
     expect(await sender().send(note())).toEqual({ outcome: "sent" });
@@ -287,7 +263,7 @@ describe("the .p8 and the token are in the sealed row and nowhere else", () => {
     expect(await sender().send(note("sandbox", "cd".repeat(32)))).toEqual({ outcome: "failed", why: "auth" });
     expect(await test(o)).toBe("not_refused");
     await pushRow(o);
-    expect((await send(o, "secret.clear", body({ slot: "push" }))).status).toBe(200);
+    expect((await post(o, "secret.clear", body({ slot: "push" }))).status).toBe(200);
 
     const tokens = [...production.requests, ...sandbox.requests].map((r) => String(r.headers.authorization).replace(/^bearer /, ""));
     expect(tokens.length).toBeGreaterThanOrEqual(4);

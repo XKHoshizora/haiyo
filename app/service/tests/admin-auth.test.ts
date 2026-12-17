@@ -7,10 +7,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { auditHash } from "../src/admin/audit.ts";
 import { OPERATOR_COOKIE_PREFIX, createOperatorAuth } from "../src/admin/auth.ts";
-import { proofHash } from "../src/admin/operations.ts";
 import { OperatorRefused, bootstrapOwner, changeOperator, recoverOwner } from "../src/admin/operators.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
-import { consumeProof } from "../src/admin/sessions.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { totpCode } from "./helpers/totp.ts";
@@ -184,8 +182,9 @@ describe("enrolment-only until a code is proven", () => {
     const b = new Browser();
     expect((await signIn(b)).status).toBe(200);
     const first = b.cookie;
-    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, role: "owner" });
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null, role: "owner" });
     expect(await b.call("GET", "/api/admin/me")).toMatchObject({ status: 403, json: { error: "enrolment_required" } });
+    expect(await b.call("POST", "/api/admin/commands/account.grant", {})).toMatchObject({ status: 403, json: { error: "enrolment_required" } });
     const before = await row(first);
     expect(before).toMatchObject({ enrolment_only: true, factor_at: null });
 
@@ -232,57 +231,22 @@ describe("enrolment-only until a code is proven", () => {
   });
 });
 
-describe("the proof for a dangerous command", () => {
-  it("a fresh password + code sign-in inside the dialog replaces the session (the old one is void), keeps the original login, and is bound to its operation id AND that operation's command and input for 5 minutes, used once", async () => {
+describe("the session's six-hour proof", () => {
+  it("accepts an old client's proof field without validating it, rotates the session and keeps the original login", async () => {
     const { b, uri } = await enrolledOwner();
     const old = b.cookie;
     const before = await row(old);
-    const operationId = "7f3a9c2e-0000-4000-8000-000000000001";
-    const grant = { command: "account.grant", input: { principalId: "11111111-1111-4111-8111-111111111111", points: "500" }, reasonCategory: "trial", caseRef: "R-1205-3" };
-    const hash = proofHash(grant.command, grant.input, "trial", "R-1205-3");
     await new Promise((r) => setTimeout(r, 30));
-    const proof = await signIn(b, { uri, proof: { operationId, ...grant } });
+    const proof = await signIn(b, { uri, proof: { operationId: "ignored" } });
     expect(proof.status).toBe(200);
     const after = await row(b.cookie);
     expect(after.login_at.getTime()).toBe(before.login_at.getTime());
     expect(after.factor_at.getTime()).toBeGreaterThan(before.factor_at.getTime());
-    expect(after.proof_operation_id).toBe(operationId);
-    expect(after.proof_hash).toBe(hash);
+    const session = (await b.call("GET", "/api/admin/session")).json;
+    expect(session.proofUntil).toBe(new Date(after.factor_at.getTime() + 6 * 60 * 60 * 1000).toISOString());
     expect((await new Browser().call("GET", "/api/admin/me", undefined, { cookie: old })).status).toBe(401);
-
-    // Another operation, or this operation with another amount, person, reason, case or command: no proof.
-    expect(await consumeProof(db, after.session_id, "7f3a9c2e-0000-4000-8000-000000000002", hash)).toBe(false);
-    for (const other of [
-      proofHash(grant.command, { ...grant.input, points: "50000" }, "trial", "R-1205-3"),
-      proofHash(grant.command, { ...grant.input, principalId: "22222222-2222-4222-8222-222222222222" }, "trial", "R-1205-3"),
-      proofHash(grant.command, grant.input, "test", "R-1205-3"),
-      proofHash(grant.command, grant.input, "trial", null),
-      proofHash("account.takeBack", grant.input, "trial", "R-1205-3"),
-    ]) expect(await consumeProof(db, after.session_id, operationId, other)).toBe(false);
-    // Key order is not meaning: the same input written in another order is the same proof.
-    expect(proofHash(grant.command, { points: "500", principalId: grant.input.principalId }, "trial", "R-1205-3")).toBe(hash);
-    expect(await consumeProof(db, after.session_id, operationId, hash)).toBe(true);
-    expect(await consumeProof(db, after.session_id, operationId, hash)).toBe(false);
-
-    // A proof made without naming a command proves the factor and authorises nothing.
-    const bare = await signIn(b, { uri });
-    expect(bare.status).toBe(200);
-    expect(await row(b.cookie)).toMatchObject({ proof_operation_id: null, proof_hash: null });
-
-    // Older than 5 minutes: no proof.
-    const again = await signIn(b, { uri, proof: { operationId, ...grant } });
-    expect(again.status).toBe(200);
-    const fresh = await row(b.cookie);
-    await db.query("update operator_sessions set factor_at = now() - interval '5 minutes 1 second' where session_id = $1", [fresh.session_id]);
-    expect(await consumeProof(db, fresh.session_id, operationId, hash)).toBe(false);
-  });
-
-  it("a proof's binding must be a whole command (operation id, command, input, reason; case optional): anything else is refused before Better Auth sees the code", async () => {
-    const { b, uri } = await enrolledOwner();
-    const good = { operationId: "7f3a9c2e-0000-4000-8000-000000000003", command: "account.grant", input: { points: "1" }, reasonCategory: "trial" };
-    for (const bad of [{ ...good, operationId: "not-a-uuid" }, { ...good, command: "" }, { ...good, reasonCategory: "because" }, { ...good, caseRef: "free text here" }, { operationId: good.operationId }]) {
-      expect([JSON.stringify(bad), (await signIn(b, { uri, proof: bad })).status]).toEqual([JSON.stringify(bad), 400]);
-    }
+    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where session_id = $1", [after.session_id]);
+    expect((await b.call("GET", "/api/admin/session")).json.proofUntil).toBeNull();
   });
 });
 
@@ -321,8 +285,10 @@ describe("recovery", () => {
     const b = new Browser();
     expect((await b.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD })).json).toMatchObject({ twoFactorRedirect: true });
     expect((await b.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[0] })).status).toBe(200);
-    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
     expect((await b.call("GET", "/api/admin/me")).status).toBe(403);
+    expect((await row(b.cookie)).factor_at).toBeNull();
+    expect(await b.call("POST", "/api/admin/commands/account.grant", {})).toMatchObject({ status: 403, json: { error: "enrolment_required" } });
     // Every other session of the operator is over (a recovery revokes sessions).
     expect((await old.call("GET", "/api/admin/me")).status).toBe(401);
 
@@ -353,7 +319,7 @@ describe("recovery", () => {
     // A wrong code finishes nothing, and the login still asks everyone for a code.
     expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: "000000" })).status).toBe(401);
     expect((await db.query(`select "twoFactorEnabled" from operator_auth."user"`)).rows).toEqual([{ twoFactorEnabled: true }]);
-    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
 
     // The right one: the session is replaced by a full one, and the new authenticator is the login's.
     const before = b.cookie;
@@ -377,7 +343,7 @@ describe("recovery", () => {
     const c = new Browser();
     await c.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD });
     expect((await c.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[1] })).status).toBe(200);
-    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
+    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
     expect((await b.call("GET", "/api/admin/session")).status).toBe(401);
     expect((await db.query("select count(*)::int as n from operator_auth.session")).rows[0].n).toBe(1);
   });
@@ -395,7 +361,7 @@ describe("recovery", () => {
     const c = new Browser();
     expect((await c.call("POST", "/api/admin/auth/reset-password", { token: await setupToken(), newPassword: "new-owner-password-2" })).status).toBe(200);
     expect((await signIn(c, { password: "new-owner-password-2" })).status).toBe(200);
-    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
+    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
     expect((await db.query("select id from operators")).rows).toEqual([{ id: operatorId }]);
   });
 
@@ -514,7 +480,7 @@ describe("what is never logged, and what operator rows hold", () => {
   it("operators and operator_sessions hold no e-mail and no content of people's conversations: exactly their declared columns", async () => {
     const cols = async (t: string) => (await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_schema = 'public' and table_name = $1 order by ordinal_position", [t])).rows.map((r) => r.c);
     expect(await cols("operators")).toEqual(["id", "login_id", "name", "role", "linked_principal_id", "link_confirmed_at", "disabled_at", "created_at"]);
-    expect(await cols("operator_sessions")).toEqual(["session_id", "operator_id", "login_at", "activity_at", "factor_at", "proof_operation_id", "enrolment_only", "proof_hash"]);
+    expect(await cols("operator_sessions")).toEqual(["session_id", "operator_id", "login_at", "activity_at", "factor_at", "enrolment_only"]);
   });
 });
 

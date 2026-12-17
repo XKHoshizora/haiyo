@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Checkbox, Descriptions, Drawer, Flex, Input, Radio, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
-import { AUDIENCES, KEY_NEEDED, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, priceUnknownLine, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { AUDIENCES, KEY_NEEDED, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, priceUnknownLine, recipientLine, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
 import { useNarrow } from "../kit/narrow.js";
 
 /**
@@ -161,6 +161,9 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
           给大家用
         </Button>
       </Flex>
+      <Typography.Paragraph type="secondary" style={{ marginTop: 8, textAlign: "right" }}>
+        {recipientLine(trial.name)}
+      </Typography.Paragraph>
       {!page.linked ? (
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8, textAlign: "right" }}>
           {NO_LINK_FOR_ME}

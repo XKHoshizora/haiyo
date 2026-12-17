@@ -72,8 +72,6 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     // 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md): what cannot be done, and the one next step.
     case "site_changed":
       return "别人刚改过，请重新打开";
-    case "proof_bound_required":
-      return `大家的话会多发给 ${v.to ?? "一家新的公司"}：这一步每次都要输入密码和验证码`;
     case "trial_gone":
       return "试过的结果已经过期（10 分钟），请再试一次";
     case "key_needed_again":
