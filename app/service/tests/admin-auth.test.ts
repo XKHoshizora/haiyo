@@ -480,7 +480,7 @@ describe("what is never logged, and what operator rows hold", () => {
   it("operators and operator_sessions hold no e-mail and no content of people's conversations: exactly their declared columns", async () => {
     const cols = async (t: string) => (await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_schema = 'public' and table_name = $1 order by ordinal_position", [t])).rows.map((r) => r.c);
     expect(await cols("operators")).toEqual(["id", "login_id", "name", "role", "linked_principal_id", "link_confirmed_at", "disabled_at", "created_at"]);
-    expect(await cols("operator_sessions")).toEqual(["session_id", "operator_id", "login_at", "activity_at", "factor_at", "enrolment_only"]);
+    expect(await cols("operator_sessions")).toEqual(["session_id", "operator_id", "login_at", "activity_at", "factor_at", "proof_operation_id", "enrolment_only", "proof_hash"]);
   });
 });
 
