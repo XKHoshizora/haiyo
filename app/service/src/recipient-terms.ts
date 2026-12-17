@@ -48,6 +48,11 @@ function relayName(host: string): string {
   return parts.slice(-kept).join(".");
 }
 
+/** Relays whose operator has told the site's owner in person (2026-12-18): neither kept nor used for training. */
+const relays: Record<string, Pick<Terms, "trainsOnApiContent" | "mayServeOthers">> = {
+  "canalapi.com": { trainsOnApiContent: "no", mayServeOthers: "yes" },
+};
+
 function vendorAt(host: string) {
   return hosts.get(host) ?? hosts.get(host.replace(/^[^.]+\./, "*."));
 }
@@ -56,7 +61,10 @@ export function hostTerms(baseUrl: string): Terms {
   const host = new URL(baseUrl).hostname.replace(/\.$/, "");
   const vendor = vendorAt(host);
   const entry = vendor && vendorTerms[vendor];
-  if (!entry) return unknown(relayName(host));
+  if (!entry) {
+    const name = relayName(host);
+    return { ...unknown(name), ...(Object.hasOwn(relays, name) ? relays[name] : undefined) };
+  }
   return entry.regional?.find((r) => r.hosts.includes(host)) ?? entry;
 }
 

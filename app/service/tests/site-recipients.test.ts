@@ -29,6 +29,8 @@ it("every official vendor has one dated terms entry with sources and explicit an
 it("names a relay by its site, a vendor that runs the model itself without its maker, and prints no literal address", () => {
   expect(hostTerms("https://tenant.relay.co.jp").company).toBe("relay.co.jp");
   expect(hostTerms("https://tenant.www.ck").company).toBe("www.ck");
+  expect(hostTerms("https://www.canalapi.com/v1")).toMatchObject({ company: "canalapi.com", trainsOnApiContent: "no" });
+  expect(hostTerms("https://canalapi.com.relay.co.jp").trainsOnApiContent).toBe("unknown");
   expect(hostTerms("https://us.api.openai.com").company).toBe("OpenAI");
   expect(modelRecipients("https://api.siliconflow.cn/v1", "deepseek-v4-pro")).toHaveLength(1);
   expect(modelRecipients("https://openrouter.ai/api/v1", "deepseek-v4-pro").length).toBe(2);
