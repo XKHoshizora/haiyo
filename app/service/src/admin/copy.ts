@@ -86,6 +86,8 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "查不到这个模型的官方价格，只能选「不花点数」";
     case "price_known":
       return "官方价格查到了，去设置里选免费或付费";
+    case "price_unclear":
+      return "这个模型的官方价格对不上，暂时不能给大家用";
     case "prices_loading":
       return "正在查官方价格，请稍后刷新页面";
     case "price_too_high":

@@ -6,7 +6,7 @@ import { lockConversation } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import type { StoredMessage } from "../messages/model.ts";
-import { OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
+import { countsNominalSql, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
 import { ownerActive } from "../principals/active.ts";
 import { handleOf } from "../principals/store.ts";
 import type { FriendState } from "./friend-chat.ts";
@@ -524,11 +524,11 @@ export async function friendsOf(q: Queryable, ownerId: string, agentId: string |
             (case when f.lo_id = me.id then f.paused_hi else f.paused_lo end) is not null as paused_theirs,
             o.id as friend_id, ${handleOf("o")} as handle, o.display_name, o.avatar_version, o.owner_id, oo.display_name as owner_name,
             (select max(m.created_at) from messages m where m.conversation_id = f.conversation_id and m.kind <> 'system') as last_at,
-            -- (The one measure of metering/others.ts, of this friend alone: settled charges, and the nominal count of a turn on the owner's own key.)
+            -- (The one measure of metering/others.ts, of this friend alone: settled charges, and the nominal count of a turn that took no points.)
             (coalesce((select sum(u.free_micro + u.balance_micro) from usage_records u join agent_runs r on r.id = u.run_id
                         where r.friendship_id = f.id and r.agent_id = me.id and u.created_at >= $3 and u.created_at < $4), 0)
              + $5::bigint * (select count(*) from agent_runs r
-                              where r.friendship_id = f.id and r.agent_id = me.id and r.source = 'provider' and r.admitted_at >= $3 and r.admitted_at < $4))::text as spent
+                              where r.friendship_id = f.id and r.agent_id = me.id and ${countsNominalSql("r")} and r.admitted_at >= $3 and r.admitted_at < $4))::text as spent
        from agent_friendships f
        join principals me on me.id in (f.lo_id, f.hi_id) and me.owner_id = $1
        join agents ma on ma.principal_id = me.id and ma.deleted_at is null

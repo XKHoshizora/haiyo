@@ -16,7 +16,7 @@ import { lookWriterModel } from "../agents/look-writer.ts";
 import { memoryModel } from "../memory/call.ts";
 import { connectionTrial, connectTrial, isRefusal, priceOf, pricesKnown, siteModelTrial, trialOf, trialView, tryModel, type TrialDeps } from "../site-trials.ts";
 import { OTHER_VENDOR, siteVendors } from "../site-vendors.ts";
-import { agentsOn, pointsOf, routeToken } from "./commands/site.ts";
+import { agentsOn, pointsOf, routeToken, tiersFor } from "./commands/site.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { can, type Permission } from "./permissions.ts";
 import { requireOperator, type OperatorSession } from "./sessions.ts";
@@ -49,13 +49,14 @@ function officialReplyMicro(name: string): string | null {
 }
 
 /** A model a vendor listed, as the page offers it: its name, the catalogue's label, whether it sees, one ordinary reply's points (null: no official price). */
-function listed(name: string): { name: string; label: string; vision: boolean; replyMicro: string | null } {
+function listed(name: string): { name: string; label: string; vision: boolean; replyMicro: string | null; tiers: string[] } {
   const hints = modelHints(name);
   return {
     name,
     label: hints.label ?? name,
     vision: hints.vision,
     replyMicro: officialReplyMicro(name),
+    tiers: tiersFor(name),
   };
 }
 
@@ -120,6 +121,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         replyMicro: replyMicro(m),
         // Today's choice beside the saved price. Merely opening the page never changes what a reply costs.
         officialReplyMicro: officialReplyMicro(m.model),
+        tiers: tiersFor(m.model, m),
         agents: read.agents.get(m.id) ?? 0,
         usable: keys.siteKey(siteModelSlot(m)) !== null,
         deployed: deployed.some((d) => d.id === m.id),

@@ -135,9 +135,8 @@ export function siteSpendLine(spent) {
   return `本站今天在这些模型上花了${about(today)}${usd(Number(spent.today))}，最近 7 天${about(inWeek)}${usd(week)}（按下面的价格折算，1 点是 $0.001；${guessed}不含联网搜索和画图）。${warn}`;
 }
 export const tierLabel = (tier) => ({ free: "免费", paid: "付费", none: "不花点数" })[tier];
-/** A missing price permits an explicit zero offer only after the catalogue's first read. */
-export const tierOptions = (prices, micro) =>
-  (!prices?.known ? [] : micro === null || micro === "0" ? ["none"] : ["free", "paid"]).map((value) => ({ value, label: tierLabel(value) }));
+/** The choices the service says a model has (app/service/src/admin/commands/site.ts `tiersFor`). */
+export const tierOptions = (m) => (m.tiers ?? []).map((value) => ({ value, label: tierLabel(value) }));
 /** 免费 / 付费, as what it means for people. */
 export const tierHint = (tier) => tier === "none"
   ? "这家不收费、或者是你自己的机器时选。大家用它不扣点数；要是其实收费，钱由本站出。"
@@ -189,8 +188,8 @@ export const KEY_PREFIXES = [
  * minute after it starts, then about hourly: `prices.nextAt`) — so the operator knows to come back. Once the catalogue has prices
  * (`prices.known`) and this model has none, waiting would not bring one, and the line says so.
  */
-export function priceUnknownLine(prices, now = Date.now()) {
-  if (prices?.known) return "查不到这个模型的官方价格，只能选「不花点数」";
+export function priceUnknownLine(prices, now = Date.now(), tiers = ["none"]) {
+  if (prices?.known) return tiers.length === 0 ? "这个模型的官方价格对不上，暂时不能给大家用" : "查不到这个模型的官方价格，只能选「不花点数」";
   const at = prices?.nextAt ? new Date(prices.nextAt).getTime() : Number.NaN;
   if (Number.isNaN(at)) return "官方价格还没查到，查到就能给大家用";
   // The page was read before that look-up: what it found is not on the page yet.

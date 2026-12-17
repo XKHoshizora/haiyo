@@ -21,6 +21,8 @@ export interface CatalogEntry {
   audioOut?: true;
   /** The lab's official price, US dollars per million tokens in and out (models.dev's `cost`), when it gives both. */
   cost?: { input: number; output: number };
+  /** The lab states a price of which only one half can be read: it charges, how much is not known. */
+  costPartial?: true;
 }
 export interface CatalogProvider {
   id: string;
@@ -114,6 +116,7 @@ export function reduceCatalog(models: unknown, api: unknown = {}): CatalogEntry[
     const costIn = price(cost?.input);
     const costOut = price(cost?.output);
     if (costIn !== undefined && costOut !== undefined) reduced.cost = { input: costIn, output: costOut };
+    else if (costIn !== undefined || costOut !== undefined) reduced.costPartial = true;
     out.push(reduced);
   }
   return out.sort((a, b) => (a.id === b.id ? (a.lab < b.lab ? -1 : a.lab > b.lab ? 1 : 0) : a.id < b.id ? -1 : 1));

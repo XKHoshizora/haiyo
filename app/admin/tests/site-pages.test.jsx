@@ -10,7 +10,7 @@ import { click, renderApp } from "./render.jsx";
  */
 
 const KEY = "synthetic-vendor-key-0123456789";
-const model = (id, over = {}) => ({ id, label: id, tier: "free", from: "deployment", connection: null, vendor: "api.example.test", audience: "all", vision: false, tools: true, thinks: false, contextTokens: 32000, replyMicro: "400000", agents: 0, usable: true, deployed: true, ...over });
+const model = (id, over = {}) => ({ id, label: id, tier: "free", from: "deployment", connection: null, vendor: "api.example.test", audience: "all", vision: false, tools: true, thinks: false, contextTokens: 32000, replyMicro: "400000", tiers: ["free", "paid"], agents: 0, usable: true, deployed: true, ...over });
 const PAGE = {
   version: "7",
   versions: [
@@ -37,8 +37,8 @@ const PAGE = {
       models: [],
       offered: [],
       listing: [
-        { name: "glm-5.3-flash", label: "GLM-5.3-Flash", vision: true, replyMicro: "500000", offered: false },
-        { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null, offered: false },
+        { name: "glm-5.3-flash", label: "GLM-5.3-Flash", vision: true, replyMicro: "500000", tiers: ["free", "paid"], offered: false },
+        { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null, tiers: ["none"], offered: false },
       ],
     },
   ],
@@ -59,9 +59,9 @@ const TRIAL = {
   host: "api.openai.com",
   expiresAt: "2026-12-16T10:10:00.000Z",
   models: [
-    { name: "gpt-big", label: "GPT Big", vision: true, replyMicro: "9000000" },
-    { name: "gpt-small", label: "GPT Small", vision: true, replyMicro: "300000" },
-    { name: "gpt-unknown", label: "gpt-unknown", vision: false, replyMicro: null },
+    { name: "gpt-big", label: "GPT Big", vision: true, replyMicro: "9000000", tiers: ["free", "paid"] },
+    { name: "gpt-small", label: "GPT Small", vision: true, replyMicro: "300000", tiers: ["free", "paid"] },
+    { name: "gpt-unknown", label: "gpt-unknown", vision: false, replyMicro: null, tiers: ["none"] },
   ],
 };
 function siteServer(extra = {}) {
@@ -170,7 +170,7 @@ describe("模型与功能", () => {
 
   it("换 a job's model: only a model that can do it; tried once (for looks: a picture described), then given the job with that trial", async () => {
     const server = siteServer({
-      "POST /api/admin/site/trials": () => ({ json: { ok: true, trial: { ...TRIAL, id: "t-job", models: [{ name: "small-1", label: "小快模型", vision: false, replyMicro: "400000" }] } } }),
+      "POST /api/admin/site/trials": () => ({ json: { ok: true, trial: { ...TRIAL, id: "t-job", models: [{ name: "small-1", label: "小快模型", vision: false, replyMicro: "400000", tiers: ["free", "paid"] }] } } }),
       "POST /api/admin/site/trials/t-job/models": () => ({ json: { ok: true, tried: { answered: true, tools: true, vision: null, latencyMs: 800 } } }),
       "POST /api/admin/commands/site.publish": ({ body }) => receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] }),
     });
@@ -323,7 +323,7 @@ describe("供应商", () => {
       "POST /api/admin/site/trials": () => ({
         json: {
           ok: true,
-          trial: { ...TRIAL, id: "t-moved", models: [{ name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: "300000" }, { name: "glm-5.3-flash", label: "GLM-5.3-Flash", vision: true, replyMicro: "500000" }] },
+          trial: { ...TRIAL, id: "t-moved", models: [{ name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: "300000", tiers: ["free", "paid"] }, { name: "glm-5.3-flash", label: "GLM-5.3-Flash", vision: true, replyMicro: "500000", tiers: ["free", "paid"] }] },
         },
       }),
     });

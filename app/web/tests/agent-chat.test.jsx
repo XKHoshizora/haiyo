@@ -398,12 +398,12 @@ describe("which model and level a reply of mine used (via)", () => {
     ]);
   });
 
-  it("uses the posted cost for a site reply even when another reply from the same model took points", async () => {
+  it("a site reply that took nothing says 0: what its model was offered at is not known here", async () => {
     const zero = { ...SOL, points: "0" };
     await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "好的", { via: SOL }), wire(A1, 4, AG1, "嗯", { via: zero })] });
     act(() => setShowReplyPoints(true));
     expect(viaLine(3).textContent).toContain(" · 6.9 点");
-    expect(viaLine(4).textContent).toContain(" · 不花点数");
+    expect(viaLine(4).textContent).toContain(" · 0 点");
   });
 
   it("points only when the switch is on: · 6.9 点, at most 4 decimals; a provider's reply · 不扣点; turning it off or on changes an open conversation at once", async () => {

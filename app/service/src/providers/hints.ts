@@ -167,6 +167,13 @@ export function officialPrice(raw: string): { input: number; output: number } | 
   return same ? { input: cost.input, output: cost.output } : null;
 }
 
+/** Null from `officialPrice` although the catalogue does state a price: labs that disagree, or one half of it. Somebody charges. */
+export function priceUnclear(raw: string): boolean {
+  if (officialPrice(raw) !== null) return false;
+  const id = findEntry(lastPart(raw))?.itself?.id;
+  return id !== undefined && catalogue().models.some((m) => m.id === id && (m.costPartial === true || m.cost !== undefined));
+}
+
 /** `hints` with its `family` — the family of the lab of the entry the lookup found, which the caller passes. Not enumerable. */
 function withFamily(hints: ModelHints, family: ModelFamily | undefined): ModelHints {
   return Object.defineProperty(hints, "family", { value: family, enumerable: false, writable: true, configurable: true });

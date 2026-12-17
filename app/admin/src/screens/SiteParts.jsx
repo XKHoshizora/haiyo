@@ -48,7 +48,7 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
     <Flex vertical gap={8} data-testid="model-choices">
       {models.map((m) => {
         const t = tried[m.name];
-        const off = !prices?.known;
+        const off = !m.tiers?.length;
         return (
           <Card key={m.name} size="small" styles={{ body: { padding: "8px 12px" } }}>
             <Checkbox checked={chosen.includes(m.name)} disabled={off} onChange={() => onToggle(m.name)} aria-label={m.label}>
@@ -56,7 +56,7 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
             </Checkbox>
             <div style={{ marginLeft: 24 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {off || m.replyMicro === null ? priceUnknownLine(prices) : priceOf(m.replyMicro)}
+                {off || m.replyMicro === null ? priceUnknownLine(prices, undefined, m.tiers) : priceOf(m.replyMicro)}
                 {m.vision ? " · 能看图" : " · 看不了图"}
               </Typography.Text>
               {t ? (
@@ -85,13 +85,13 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
 function OfferModels({ trial, page, run, onDone, preselect = true }) {
   const api = useApi();
   const { message } = AntApp.useApp();
-  const priced = trial.models.filter((m) => page.prices?.known && m.replyMicro !== null && m.replyMicro !== "0").sort((a, b) => (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
+  const priced = trial.models.filter((m) => m.tiers?.includes("free")).sort((a, b) => (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
   const [chosen, setChosen] = useState(() => (preselect && priced[0] ? [priced[0].name] : []));
   const [tried, setTried] = useState({});
   const [tiers, setTiers] = useState({});
   const [saving, setSaving] = useState(null);
   const [error, setError] = useState(null);
-  const tierOf = (m) => tiers[m.name] ?? (m.replyMicro === null || m.replyMicro === "0" ? "none" : BigInt(m.replyMicro) <= 1_000_000n ? "free" : "paid");
+  const tierOf = (m) => tiers[m.name] ?? (m.tiers[0] === "none" ? "none" : BigInt(m.replyMicro) <= 1_000_000n ? "free" : "paid");
 
   const tryOne = async (name) => {
     setTried((t) => ({ ...t, [name]: { running: true } }));
@@ -143,7 +143,7 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
             size="small"
             value={tierOf(m)}
             onChange={(e) => setTiers((t) => ({ ...t, [m.name]: e.target.value }))}
-            options={tierOptions(page.prices, m.replyMicro)}
+            options={tierOptions(m)}
           />
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -446,7 +446,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
                       {m.offered ? (
                         <Tag color="blue">在列表里</Tag>
                       ) : (
-                        <Button size="small" disabled={!page.prices?.known} loading={busy === `offer:${m.name}`} onClick={() => openOffer(m.name)}>
+                        <Button size="small" disabled={!m.tiers?.length} loading={busy === `offer:${m.name}`} onClick={() => openOffer(m.name)}>
                           加上
                         </Button>
                       )}

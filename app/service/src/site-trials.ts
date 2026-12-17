@@ -301,7 +301,7 @@ export function trialView(trial: Trial): { id: string; vendor: string; name: str
 
 /** No price in the first snapshot means we cannot yet tell an unlisted model from a priced one. */
 export const pricesKnown = (): boolean => catalogue().models.some((m) => m.cost !== undefined);
-export { officialPrice as priceOf } from "./providers/hints.ts";
+export { officialPrice as priceOf, priceUnclear } from "./providers/hints.ts";
 
 /** Whether `vendor` is one the page offers (a tile, or 其他地址). */
 export const knownVendor = (vendor: string): boolean => vendor === OTHER_VENDOR || siteVendors().some((v) => v.id === vendor);

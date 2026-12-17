@@ -11,7 +11,7 @@ import { buildSite, deploymentOf, parseBody, type ModelEntry, type SiteBody, typ
 import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "../../site-keys.ts";
 import { holdShapeOf, pricesFit } from "../../site-models.ts";
 import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
-import { endTrial, priceOf, pricesKnown, trialOf, type Trial } from "../../site-trials.ts";
+import { endTrial, priceOf, pricesKnown, priceUnclear, trialOf, type Trial } from "../../site-trials.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
@@ -50,9 +50,24 @@ const tier = z.enum(["free", "paid", "none"]);
 export const pointsOf = (dollarsPerMillion: number): number =>
   dollarsPerMillion === 0 ? 0 : Math.max(1, Math.ceil(Number((dollarsPerMillion * 1000 * PRICE_SHARE).toFixed(6))));
 
+type Prices = Pick<SiteModel, "inputMicroPerToken" | "outputMicroPerToken">;
+
+/**
+ * The choices a model has, for the page and for the commands alike. One with a price of its own keeps 免费 and 付费 whatever the
+ * catalogue knows today; 不花点数 needs a catalogue that was read and states no price above zero for the name.
+ */
+export function tiersFor(model: string, saved?: Prices): Array<SiteModel["tier"]> {
+  const official = priceOf(model);
+  const free = official !== null && costsNothing({ inputMicroPerToken: pointsOf(official.input), outputMicroPerToken: pointsOf(official.output) });
+  if (saved !== undefined && !costsNothing(saved)) return free ? ["free", "paid", "none"] : ["free", "paid"];
+  if (!pricesKnown() || priceUnclear(model)) return [];
+  return official === null || free ? ["none"] : ["free", "paid"];
+}
+
 /** Resolve the upstream name again at publication, even for a relay or a stale trial. Either side can have a price. */
 function priceForTier(model: string, choice: SiteModel["tier"], shape: Parameters<typeof holdShapeOf>[0]) {
   if (!pricesKnown()) throw new CommandRefused(409, "prices_loading");
+  if (priceUnclear(model)) throw new CommandRefused(400, "price_unclear");
   const official = priceOf(model);
   const price = { inputMicroPerToken: pointsOf(official?.input ?? 0), outputMicroPerToken: pointsOf(official?.output ?? 0) };
   if (costsNothing(price)) {
@@ -397,9 +412,10 @@ export const sitePublish: Command<{
       let entry: ModelEntry = { ...before };
       if (change.audience !== undefined) entry = { ...withoutAudience(entry), ...audienceFields(change.audience, me) };
       if (change.tier !== undefined) {
-        const { official, price } = priceForTier(now.model, change.tier, now);
-        // A change between the two paying pots keeps the saved price. Crossing zero replaces both units together.
-        if (costsNothing(now) || costsNothing(price)) {
+        if (!costsNothing(now) && !tiersFor(now.model, now).includes(change.tier)) throw new CommandRefused(400, "price_known");
+        // A change between the two paying pots keeps the saved price and asks the catalogue nothing. Crossing zero replaces both units together.
+        if (costsNothing(now) || change.tier === "none") {
+          const { official, price } = priceForTier(now.model, change.tier, now);
           Object.assign(entry, price);
           if (entry.route) {
             entry.route = { ...entry.route };

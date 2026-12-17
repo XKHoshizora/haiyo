@@ -157,7 +157,7 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
   const { message } = AntApp.useApp();
   const [label, setLabel] = useState(model.label);
   const official = model.officialReplyMicro === undefined ? model.replyMicro : model.officialReplyMicro;
-  const options = tierOptions(page.prices, official);
+  const options = tierOptions(model);
   // Leave a changed offer unselected. Editing the name alone must never change its price.
   const [selected, setTier] = useState(model.tier);
   const tier = options.some((o) => o.value === selected) ? selected : null;
@@ -206,7 +206,7 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
       </Typography.Text>
       {options.length > 0 && <Radio.Group optionType="button" value={tier} onChange={(e) => setTier(e.target.value)} options={options} />}
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: "6px 0 16px" }}>
-        {!options.length ? priceUnknownLine(page.prices) : options[0].value === "none" ? tierHint("none") :
+        {!options.length ? priceUnknownLine(page.prices, undefined, model.tiers) : tier === "none" || options[0].value === "none" ? tierHint("none") :
           `${tier ? tierHint(tier) + "，" : ""}${replyLine(micro)}。价格跟着供应商的官方价，这里不能改。`}
       </Typography.Paragraph>
       <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
