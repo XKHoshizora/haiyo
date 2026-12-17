@@ -7,7 +7,7 @@ import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
 import { abilityMarks, PRICE_TEXT, reportedOf } from "../ui/ModelMarks.jsx";
 import { brandOf, brandOfProvider } from "../ui/modelBrands.js";
-import { ModelSelect } from "./ModelSelect.jsx";
+import { rowDescription, ModelSelect } from "./ModelSelect.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 
 /** The reasoning levels in the service's order, and how the form says them. */
@@ -62,7 +62,7 @@ export const modelKey = (model) =>
   !model ? "" : JSON.stringify(model.source === "site" ? ["site", model.id] : ["provider", model.providerId, model.model]);
 
 /** A site model by its id: one offered, or one taken off the shelf that an Agent may still use (`offShelfModels`); undefined: neither. */
-const siteModelOf = (state, id) => state.siteModels.find((m) => m.id === id) ?? (state.offShelfModels ?? []).find((m) => m.id === id);
+export const siteModelOf = (state, id) => state.siteModels.find((m) => m.id === id) ?? (state.offShelfModels ?? []).find((m) => m.id === id);
 
 /** What a model is called on screen: a site model's label, a provider model's name (after its provider's, when known). */
 export function modelLabel(state, model) {
@@ -151,9 +151,11 @@ export function modelChoices(state) {
       brand: brandOf(m.id) ?? brandOf(m.label),
       canDraw: m.tools !== false,
       marks,
-      terms: [lower(name), lower(m.id), ...(m.vendor ? [lower(m.vendor)] : [])],
+      terms: [lower(name), lower(m.id), ...[m.vendor, m.standInVendor].filter(Boolean).map(lower)],
       // Who people's words go to on it (the service's `vendor`): said under its name.
       processor: m.vendor ?? null,
+      standInVendor: m.standInVendor,
+      replacedBy: m.replacedBy,
       trains: m.trains === true,
       paid,
       levels: m.reasoning.length ? m.reasoning : ["none"],
@@ -220,6 +222,7 @@ const rowOfChoice = (choice) => ({
   reason: choice.reason ?? null,
   // A site model's vendor: said under its name (`rowDescription`).
   processor: choice.processor ?? null,
+  standInVendor: choice.standInVendor,
   trains: choice.trains === true,
 });
 
@@ -355,7 +358,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
   const { dispatch } = useStore();
   const id = useId();
   const chosen = options.find((o) => o.key === value) ?? null;
-  const showSelect = sources.status === "ready" && !sources.nothing;
+  const showSelect = sources.status === "ready" && (!sources.nothing || chosen?.kept);
   useEffect(() => {
     if (!focus || sources.status !== "ready") return;
     // Once what can be chosen is read: the picker takes the focus — or, with none shown, the asked focus is dropped.
@@ -366,7 +369,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
 
   let control;
   if (sources.status === "loading") control = <p className="muted">正在读取可用的模型…</p>;
-  else if (sources.nothing) {
+  else if (!showSelect) {
     control = (
       <Notice tone="info" action={<Btn small onClick={addProvider}>添加模型供应商</Btn>}>
         还没有可用的模型：本站的模型尚未开放，你也还没有可用的模型供应商。添加一个供应商并填好它的模型后，就可以给 Agent 选择模型了。
@@ -402,6 +405,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
             <Btn small onClick={sources.retry}>重试</Btn>
           </Reason>
         )}
+        {chosen?.kept && chosen.processor && <p className="field-hint">{rowDescription(chosen)}</p>}
         {chosen?.paid && <p id={`${id}-paid`} className="field-hint">{paidText(sources.usage)}</p>}
       </div>
       <Notice tone="info">{PRIVACY_TEXT}</Notice>

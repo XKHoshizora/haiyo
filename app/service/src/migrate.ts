@@ -154,6 +154,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "163_site_cost": "Drops agent_runs.site_price and usage_records.site_cost_micro_points. The site loses its separate upstream estimates. Charges stay unchanged. Undo before 162.",
   "162_group_polls": "Removes group polls, sign-ups, card_answers and retry keys. 162 must be undone before 161.",
   "161_message_cards": "Removes message_cards and their search index. Tap positions remain as removed notices. 161 must be undone before 160.",
   "160_made_files":

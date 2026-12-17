@@ -267,7 +267,7 @@ export async function admitRun(
   config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images" | "tools" | "siteNumbers">>,
   runId: string,
   ownerId: string,
-  resolved: Pick<Resolved, "source" | "name" | "tier" | "price" | "call" | "reasoning">,
+  resolved: Pick<Resolved, "source" | "name" | "tier" | "price" | "sitePrice" | "call" | "reasoning">,
   inputTokensEstimate: number,
   /**
    * The moment of admission, which decides the site day the owner's number and allowances are read for. A function (what `begin`
@@ -318,7 +318,7 @@ export async function admitRun(
   await t.query(
     `update agent_runs set source = $2, model = $3, charge_to = $4, hold_micro = $5, hold_over_micro = $6, money_rule = 1, reasoning = $7,
             held_back_by = null, held_back_on = null, admitted_at = $8, route = $9, input_micro_per_token = $10, output_micro_per_token = $11,
-            search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14, cached_input_micro_per_token = $15
+            search_price_micro = $12, picture_price_micro = $13, free_daily_micro = $14, cached_input_micro_per_token = $15, site_price = $16::jsonb
       where id = $1`,
     [
       runId,
@@ -336,6 +336,7 @@ export async function admitRun(
       picture === null ? null : picture.toString(),
       siteNumber(config, "freeDaily", siteDay(at, config.siteTimezone)).toString(),
       resolved.price?.cachedInputMicroPerToken ?? null,
+      resolved.sitePrice ?? null,
     ],
   );
   return admission;

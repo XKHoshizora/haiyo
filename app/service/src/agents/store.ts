@@ -5,6 +5,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
 import { providerAbilities, providerContext, providerRoute, siteLevels } from "../models/resolve.ts";
+import { processors } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
@@ -334,8 +335,10 @@ export async function assertModelChoice(
   if (model.source === "site") {
     const site = config.siteModels.find((m) => m.id === model.id);
     if (!site || (!offeredTo(site, ownerId) && !kept)) throw new AppError(400, "invalid_request");
-    listed = site.reasoning;
-    offered = siteLevels(site);
+    // (Not the stand-in of this minute: what may be chosen does not flip with a rest; the call fits the level to who answers.)
+    const called = processors(config.siteModels, site)[0]!;
+    listed = called.reasoning;
+    offered = siteLevels(called);
   } else {
     // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened. The lock is
     // taken first, in a statement of its own, and the models and interfaces read after it in a new one (a new snapshot under read
@@ -352,7 +355,7 @@ export async function assertModelChoice(
   }
   for (const asked of typeof levels === "string" ? [{ level: levels } as LevelAsked] : levels) {
     if (asked.level === "none" || offered.includes(asked.level)) continue;
-    if (asked.saved === asked.level && (asked.forOthers === true || listed.includes(asked.level))) continue;
+    if (asked.saved === asked.level && (asked.forOthers === true || (kept && model.source === "site") || listed.includes(asked.level))) continue;
     throw new AppError(400, "invalid_request");
   }
   return offered[0]!;

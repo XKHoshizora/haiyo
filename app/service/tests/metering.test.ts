@@ -54,6 +54,22 @@ function settleAt(
   return db.tx((t) => settle(t, cfg, runId, usage, fallback, outcome, now, { log }));
 }
 
+it("a takeover keeps both admitted tariffs, including cached input on a failed call", async () => {
+  const owner = await signUp(app, "subsidy");
+  const cfg = config();
+  const siteModels = cfg.siteModels.map(m => m.id === FREE.id ? { ...m, instead: PAID.id }
+    : { ...m, inputMicroPerToken: 400, cachedInputMicroPerToken: 50 });
+  const resolved = await resolveModel(db, { ...cfg, siteModels }, { ownerId: owner.id, model: FREE });
+  for (const failed of [false, true]) {
+    const run = await runningRun(db, owner.id);
+    await admitAt(run, owner, resolved!);
+    await settleAt(run, { inputTokens: 1000, cachedInputTokens: 200, outputTokens: failed ? 0 : 10 }, { outcome: failed ? "failed" : "done" });
+    const result = await db.query("select model, free_micro, cost_micro, site_cost_micro_points from usage_records where run_id = $1", [run]);
+    expect(result.rows[0]).toEqual({ model: PAID.id, free_micro: failed ? "0" : "110000", cost_micro: failed ? "0" : "110000", site_cost_micro_points: failed ? "330000" : "340000" });
+  }
+  expect(await siteModelSpend(db, cfg, new Date())).toMatchObject([{ microUsd: 670n }]);
+});
+
 /** The refusal `p` rejects with, as plain data. */
 async function refusal(p: Promise<unknown>) {
   const err = await p.then(

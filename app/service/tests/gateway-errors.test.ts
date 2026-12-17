@@ -1,3 +1,6 @@
+import { SiteRest } from "../src/models/site-rest.ts";
+import { answering } from "../src/site-takeovers.ts";
+import type { SiteModel } from "../src/config.ts";
 import type http from "node:http";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -504,4 +507,71 @@ describe("stopping a call", () => {
     expect(error).toBe(controller.signal.reason);
     expect(stub.requests).toEqual([]);
   });
+});
+it("a site's stand-in answers during Retry-After, with dates and seconds measured on the same clock", async () => {
+  const a: SiteModel = {
+    id: "a", label: "甲", baseUrl: stub.baseUrl, model: STUB_MODEL, apiKeyEnv: "ST_A", protocol: "openai_chat",
+    contextTokens: 10000, maxOutputTokens: 256, tools: false, vision: false, pdf: false, reasoning: [],
+    tier: "free", inputMicroPerToken: 1, outputMicroPerToken: 2, standIn: "b",
+  };
+  const b = { ...a, id: "b", standIn: undefined };
+  let now = Date.UTC(2026, 0, 1);
+  let key = KEY;
+  const base = { siteModels: [a, b], siteKeys: { siteKey: () => key } };
+  const siteRest = new SiteRest(base, () => now);
+  const config = { ...base, siteRest };
+  const watched = siteRest.watch(gateway);
+  const ask = (id: string) => watched.stream(call("openai_chat", { upstreamId: "site:" + id }));
+  const current = () => answering(config, "a")?.id;
+  for (const [header, seconds] of [["45", 45], [new Date(now + 90000).toUTCString(), 45], ["1", 10], ["9999", 600], ["invalid", 60]] as const) {
+    stub.answer((_req, res) => {
+      res.writeHead(429, { "content-type": "application/json", "Retry-After": header });
+      res.end("{}");
+    });
+    expect((await run(ask("a"))).error).toMatchObject({ upstreamStatus: 429 });
+    now += seconds * 1000 - 1;
+    expect(current()).toBe("b");
+    stub.answer(answerCanned);
+    expect((await run(ask(current()!))).error).toBeNull();
+    now++;
+    expect(current()).toBe("a");
+  }
+  stub.answer(respond(503, "{}"));
+  await run(ask("a"));
+  expect(current()).toBe("a");
+  await run(ask("a"));
+  expect(current()).toBe("b");
+  stub.answer(respond(401, "{}"));
+  await run(ask("b"));
+  expect(current()).toBe("a");
+  now += 120000;
+  expect(siteRest.resting(a)).toBeUndefined();
+  expect(siteRest.resting(b)?.reason).toBe("provider_rejected");
+  stub.answer(answerCanned);
+  for await (const event of ask("b")) {
+    if (event.type === "finish") {
+      expect(siteRest.resting(b)).toBeUndefined();
+      break;
+    }
+  }
+  stub.answer(respond(401, "{}"));
+  await run(ask("a"));
+  expect(current()).toBe("b");
+  key += "2";
+  expect(current()).toBe("a");
+  key = KEY;
+  now += 600000;
+  // One 403 can be about this one request; a call that ran out of its time without a word is a failure like a 5xx.
+  stub.answer(respond(403, "{}"));
+  await run(ask("a"));
+  expect(current()).toBe("a");
+  stub.answer(() => {});
+  await run(watched.stream(call("openai_chat", { upstreamId: "site:a", signal: AbortSignal.timeout(50) })));
+  expect(current()).toBe("b");
+  // One that somebody stopped says nothing.
+  now += 120000;
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(new Error("stopped")), 50);
+  await run(watched.stream(call("openai_chat", { upstreamId: "site:a", signal: stop.signal })));
+  expect(siteRest.resting(a)).toBeUndefined();
 });

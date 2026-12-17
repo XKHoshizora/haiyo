@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memo, wave } from "./helpers/audio.ts";
 import { pick } from "./helpers/catalog.ts";
 import { readPrefix } from "../src/agents/context.ts";
@@ -574,6 +574,24 @@ describe("audio where other people are", () => {
 });
 
 describe("attachments", () => {
+  it("a seeing stand-in gets no picture for a text-only choice", async () => {
+    const { owner, conv } = await owned("standin", "blind");
+    const config = app.deps.config;
+    const saved = config.siteModels;
+    const rest = vi.spyOn(config.siteRest!, "resting").mockImplementation(m =>
+      m.id === "blind" ? { since: 1, until: 2, reason: "provider_unavailable" } : undefined);
+    try {
+      config.siteModels = saved.map(m => m.id === "blind" ? { ...m, standIn: "eyes" } : m);
+      await sendFile(owner, conv, "pixel.png", PNG);
+      await answer("好");
+      expect(lastCall().upstreamId).toBe("site:eyes");
+      expect(lastCall().messages.flatMap(m => m.parts.map(p => p.type))).toEqual(["text"]);
+    } finally {
+      rest.mockRestore();
+      config.siteModels = saved;
+    }
+  });
+
   it("a model that can see gets the image's bytes, counted as 1 500 tokens; one that cannot gets its name and the blob is not read", async () => {
     const { owner, conv } = await owned("vis");
     const hold = gateway.hang();
@@ -708,6 +726,32 @@ describe("attachments", () => {
 });
 
 describe("reading attachments", () => {
+  it("withdrawing a takeover during the attachment read replans before any call or charge", async () => {
+    const { owner, conv } = await owned("undoduringread");
+    const config = app.deps.config;
+    const saved = config.siteModels;
+    let reached!: () => void;
+    let open!: () => void;
+    const reading = new Promise<void>(resolve => { reached = resolve; });
+    await sendFile(owner, conv, "pixel.png", PNG);
+    held = { opened: new Promise<void>(resolve => { open = resolve; }), reached };
+    config.siteModels = saved.map(m => m.id === "eyes" ? { ...m, instead: "mid" } : m);
+    try {
+      gateway.reply("好");
+      const running = app.agentWorker.runOnce();
+      await reading;
+      config.siteModels = saved;
+      open();
+      await running;
+      expect(gateway.calls.slice(first).map(c => c.upstreamId)).toEqual(["site:eyes"]);
+      expect((await db.query("select model from usage_records")).rows).toEqual([{ model: "eyes" }]);
+    } finally {
+      held = null;
+      config.siteModels = saved;
+      open();
+    }
+  });
+
   it("happens with no transaction open: the owner's message is accepted and a pause answers while a file is being read; the pause then ends the run without a model call", async () => {
     const { owner, agent, conv } = await owned("hang");
     let open!: () => void;

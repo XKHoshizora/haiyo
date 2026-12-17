@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
-import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount } from "./prices.ts";
+import { type Price, ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount } from "./prices.ts";
 import { ledgerForMoney } from "../images/settings.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { learnRatio } from "./tokens.ts";
@@ -75,6 +75,7 @@ interface SettleRow extends PoolColumns {
   /** What its captured picture took from the balance; null: none, absent: no picture ledger to read. */
   drawn?: string | null;
   admitted_cached: string | null;
+  site_price: Price | null;
   /** The free allowance of the day it was admitted on (migration 147); null for a run admitted before it. */
   promised_under: string | null;
 }
@@ -147,7 +148,7 @@ export async function settle(
   const { rows } = await t.query<SettleRow>(
     `select owner_id, agent_id, purpose, source, model, lane, charge_to, hold_micro::text, input_estimate, ratio_key, web_searches, web_micro::text,
             web_charge_micro::text as web_charge, id, money_rule, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over,
-            free_daily_micro::text as promised_under, ${ADMITTED_PRICE_SQL}${ledgerForMoney(config) ? DRAWN_SQL : ""}
+            free_daily_micro::text as promised_under, site_price, ${ADMITTED_PRICE_SQL}${ledgerForMoney(config) ? DRAWN_SQL : ""}
        from agent_runs where id = $1 for update`,
     [runId],
   );
@@ -174,6 +175,11 @@ export async function settle(
     }
   }
 
+  // Site spending includes the input of a failed call even when the owner owes nothing.
+  const failedInput = outcome === "failed" && output === 0;
+  const upstream = run.site_price ?? (failedInput ? admittedPrice(run) : null);
+  const siteCost = upstream && costMicro(upstream, input, output, cache ? cachedCount(cache) : 0);
+  const ordinary = failedInput ? BigInt(input) * BigInt(run.admitted_in ?? 0) : modelCost;
   const drawn = run.drawn ?? null;
   const taken =
     Number(run.money_rule) === 1 ? await settlePooled(t, config, run, modelCost, now, forgiveAll) : await settleLegacy(t, config, run, modelCost, now, forgiveAll);
@@ -183,8 +189,8 @@ export async function settle(
   const inserted = await t.query<{ id: string }>(
     `insert into usage_records (owner_id, agent_id, run_id, purpose, source, model, input_tokens, output_tokens, estimated,
                                 cost_micro, free_micro, balance_micro, memory_micro, forgiven_micro, outcome, web_searches, web_micro, money_rule, debt_micro,
-                                cache_read_tokens, cache_write_tokens)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+                                cache_read_tokens, cache_write_tokens, site_cost_micro_points)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
      returning id::text`,
     [
       run.owner_id, run.agent_id, runId, run.purpose, run.source, run.model, input, output, !reported || !priced,
@@ -192,6 +198,7 @@ export async function settle(
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
       // What the upstream said of a prompt cache, as it said it (a part of the input): never guessed for an estimate.
       cache ? cacheCount(cache.cachedInputTokens, cache.inputTokens) : null, cache ? cacheCount(cache.cacheWriteTokens, cache.inputTokens) : null,
+      siteCost !== null && siteCost !== ordinary ? siteCost.toString() : null,
     ],
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);

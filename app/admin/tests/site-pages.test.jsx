@@ -70,6 +70,45 @@ function siteServer(extra = {}) {
 const commands = (server, name) => server.to("POST", `/api/admin/commands/${name}`);
 
 describe("模型与功能", () => {
+  it("names the processor and price, warns about the shared connection and previews a replacement before saving", async () => {
+    const [a, b] = PAGE.models;
+    const m = { ...a, candidates: [{ id: b.id, company: "乙公司", sameConnection: true }] };
+    const server = siteServer({
+      "GET /api/admin/site": () => ({ json: { ...PAGE, models: [m, b] } }),
+      "POST /api/admin/commands/site.publish": ({ body }) => receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] }),
+    });
+    renderApp(server, "/models");
+    const row = (await screen.findAllByText(a.label))[0].closest("tr");
+    fireEvent.click(within(row).getByRole("button", { name: "设置" }));
+    for (const label of ["备用模型", "换成另一个模型"]) {
+      const menu = await screen.findByRole("combobox", { name: label });
+      fireEvent.mouseDown(menu.closest(".ant-select"));
+      const items = await screen.findAllByText(/看图模型.*乙公司.*3.5/);
+      fireEvent.click(items.at(-1));
+    }
+    expect(screen.getByText("同一家：那家坏了会一起停")).toBeTruthy();
+    expect(screen.getByText(/用着 小快模型 的 12 个 Agent 会改由 看图模型 回答，单价不会比现在高，差价由站点付。随时能换回来。/)).toBeTruthy();
+    click("保存");
+    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(1));
+    expect(commands(server, "site.publish")[0].body.input).toEqual({ expected: "7", takeovers: [{ id: a.id, standIn: b.id, instead: b.id }] });
+  });
+
+  it("shows a refused key, the current answer and undo without saving anything on open", async () => {
+    const [a, b] = PAGE.models;
+    const m = { ...a, instead: b.id, replacedBy: b.label, rest: { since: "2026-12-18T05:02:00Z", reason: "provider_rejected", answering: b.label } };
+    const server = siteServer({
+      "GET /api/admin/site": () => ({ json: { ...PAGE, models: [m, b] } }),
+      "POST /api/admin/commands/site.publish": ({ body }) => receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] }),
+    });
+    renderApp(server, "/models");
+    expect(await screen.findByText(/小快模型.*密钥.*正由 看图模型 回答/)).toBeTruthy();
+    expect(screen.getByText("已由 看图模型 代替")).toBeTruthy();
+    expect(commands(server, "site.publish")).toHaveLength(0);
+    click("换回来");
+    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(1));
+    expect(commands(server, "site.publish")[0].body.input.takeovers).toEqual([{ id: a.id, instead: null }]);
+  });
+
   it("lists every model with its vendor, 免费/付费, what one ordinary reply costs, its Agents and whom it is offered to; the jobs; 历史版本", async () => {
     const server = siteServer();
     renderApp(server, "/models");

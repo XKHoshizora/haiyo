@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PROTOCOLS, REASONING_LEVELS, type Config, type Protocol, type ReasoningLevel, type SiteJobs, type SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
 import { costsNothing } from "./metering/prices.ts";
+import { mayTakeOver } from "./site-takeovers.ts";
 import { keyMaySend } from "./providers/interfaces.ts";
 
 /**
@@ -9,7 +10,7 @@ import { keyMaySend } from "./providers/interfaces.ts";
  * "After review"), and the list the running app uses, made from it.
  *
  * Two tables (migration 155): `site_connections` — the vendors the site buys from, connected on 供应商 — and `site_versions`, append-only,
- * whose LAST row is live: `{models: [entry], jobs: {memory?, look?}}`. An entry names a site model by its id and says
+ * whose LAST row is live: `{models: [entry], jobs: {memory?, look?}, takeovers?}`. An entry names a site model by its id and says
  * - of a model of the deployment's `SITE_MODELS`: its name, tier, its two prices (inherited or copied from the catalogue when crossing zero), and whom it is offered to;
  * - of a model of a connection (a vendor connected on 供应商, or a deployment route moved in): its ROUTE — the connection and the
  *   vendor's name for it — and everything that was copied when it was saved (window, output limit, abilities, `thinkingSwitch` derived
@@ -64,6 +65,7 @@ export interface ModelEntry {
 export interface SiteBody {
   models: ModelEntry[];
   jobs: SiteJobs;
+  takeovers?: Record<string, Pick<SiteModel, "instead" | "standIn">>;
 }
 
 /** A vendor connected on 供应商 (a row of `site_connections`). Never the key: that is in `site_secrets` under `slot`. */
@@ -128,6 +130,8 @@ export const entrySchema = z
   .refine((e) => e.tier !== "none" || costsNothing(e), "a model offered without points must have zero prices")
   .refine((e) => e.route === undefined || e.route.contextTokens > e.route.maxOutputTokens, "a window larger than the output limit");
 
+const target = z.string().min(1).max(64);
+const takeover = z.strictObject({ instead: target.optional(), standIn: target.optional() }).refine(t => t.instead || t.standIn);
 const jobsSchema = z.strictObject({ memory: z.string().min(1).max(64).nullable().optional(), look: z.string().min(1).max(64).nullable().optional() });
 
 /** `value` without its undefined fields (what a parse leaves for an absent optional one). */
@@ -151,7 +155,18 @@ export function parseBody(value: unknown, log?: Log): SiteBody {
   }
   const jobs = jobsSchema.safeParse(raw.jobs ?? {});
   if (!jobs.success) log?.warn({ metric: "site_jobs_unreadable" }, "模型与功能: the stored jobs are not readable; the deployment's choice is used");
-  return { models, jobs: jobs.success ? (defined(jobs.data) as SiteJobs) : {} };
+  const body: SiteBody = { models, jobs: jobs.success ? (defined(jobs.data) as SiteJobs) : {} };
+  if (raw.takeovers !== undefined) {
+    const warn = () => log?.warn({ metric: "site_takeover_unreadable" }, "模型与功能：有一项接替设置无法读取，已略过");
+    if (!raw.takeovers || typeof raw.takeovers !== "object" || Array.isArray(raw.takeovers)) warn();
+    else body.takeovers = Object.fromEntries(Object.entries(raw.takeovers).flatMap(([id, value]) => {
+      const result = takeover.safeParse(value);
+      if (target.safeParse(id).success && result.success) return [[id, defined(result.data)]];
+      warn();
+      return [];
+    }));
+  }
+  return body;
 }
 
 /** Whether `c`'s key was entered for its own address's origin alone (what a model without `keyOrigins` sends its key to). */
@@ -188,6 +203,7 @@ const audienceOf = (entry: ModelEntry): Pick<SiteModel, "offShelf" | "onlyFor"> 
 /** What the build left out or gave way, for its log lines (ids only). */
 export interface Dropped {
   entries: string[];
+  takeovers?: string[];
   jobs: Array<keyof SiteJobs>;
 }
 
@@ -212,7 +228,9 @@ export function buildSite(deployment: readonly SiteModel[], live: SiteBody | nul
         dropped.entries.push(d.id);
         return d;
       }
-      return { ...routeModel(entry, entry.route, connection), ...audienceOf(entry) };
+      // A moved route keeps its deployment's cache discount without adding fields an older strict entry parser would reject.
+      const cache = connection.variable !== null && d.cachedInputMicroPerToken !== undefined ? { cachedInputMicroPerToken: d.cachedInputMicroPerToken } : {};
+      return { ...routeModel(entry, entry.route, connection), ...cache, ...audienceOf(entry) };
     }
     const changed: Partial<Pick<SiteModel, "label" | "tier" | "inputMicroPerToken" | "outputMicroPerToken">> = defined({
       label: entry.label,
@@ -230,6 +248,18 @@ export function buildSite(deployment: readonly SiteModel[], live: SiteBody | nul
       continue;
     }
     models.push({ ...routeModel(entry, entry.route, connection), ...audienceOf(entry) });
+  }
+  // Copy only the models with a declaration. Rebuilding from the deployment must also undo a previous version.
+  for (const [id, links] of Object.entries(live.takeovers ?? {})) {
+    const index = models.findIndex(m => m.id === id);
+    for (const kind of ["instead", "standIn"] as const) {
+      const to = links[kind];
+      if (to === undefined) continue;
+      const choice = models[index];
+      const candidate = models.find(m => m.id === to);
+      if (choice && candidate && mayTakeOver(choice, candidate)) models[index] = { ...choice, [kind]: to };
+      else (dropped.takeovers ??= []).push(id);
+    }
   }
   // A job's model is one offered to everybody (After review 4 and the ruling on it: never one only the operator may choose — the site's
   // own jobs carry everybody's words); null is a job pinned without a model.
@@ -320,6 +350,7 @@ export async function loadSite(
   const live = await readLive(q, log);
   const connections = live === null ? [] : await readConnections(q);
   const built = buildSite(deployment, live?.body ?? null, connections);
+  for (const id of built.dropped.takeovers ?? []) log?.warn({ metric: "site_takeover_dropped", model: id }, "模型与功能：接替条件已变，已略过");
   for (const id of built.dropped.entries) log?.warn({ metric: "site_entry_without_connection", model: id }, "模型与功能: a model's connection is gone; it is the deployment's, or not offered");
   for (const job of built.dropped.jobs) log?.warn({ metric: "site_job_model_gone", job }, "模型与功能: a job's model is not there; the deployment's choice is used");
   return { models: built.models, jobs: built.jobs, live, connections };

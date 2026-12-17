@@ -70,6 +70,9 @@ export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDE
  * of a connection the back office made (`connection:<id>`); exactly one of the two is there.
  */
 export interface SiteModel {
+  /** Validated declarations of the live version. The route and prices below remain this model's own. */
+  instead?: string;
+  standIn?: string;
   id: string;
   label: string;
   tier: "free" | "paid" | "none";
@@ -1803,6 +1806,7 @@ export interface Config {
    * `publishSite`) — with what the back office says of them and the models it added. Their keys: `SiteModel`.
    */
   siteModels: SiteModel[];
+  siteRest?: import("./models/site-rest.ts").SiteRest;
   /** The models the site's own jobs use, as the back office pinned them (`SiteJobs`); absent until its first publication. */
   siteJobs?: SiteJobs;
   /** `SITE_MODELS_WARN_USD_PER_DAY`: what operators are warned by (metering/site-spend.ts); null: no warning. */

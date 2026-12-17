@@ -4,6 +4,8 @@ import { AUTO_RETRY_WINDOW_MS, queueRun, transientFailure } from "../src/agents/
 import { failedEnd, NOTHING, passingEnding, UNAVAILABLE, type Ending } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
+import { SiteRest } from "../src/models/site-rest.ts";
+import { causeOf } from "../src/errands/engine.ts";
 import type { Config } from "../src/config.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -54,7 +56,7 @@ function instance(config: Config = app.deps.config, tools = false): { port: DbAg
   const { db: pool, conversations, reads, searches } = app.deps;
   const toolbox = tools ? createToolbox({ db: pool, blobs, searches, config, log: app.log }) : null;
   const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, now, toolbox });
-  const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, callCeilingMs: config.modelCallCeilingMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+  const worker = createAgentWorker({ port, models: config.siteRest?.watch(gateway) ?? gateway, runTimeoutMs: config.agentRunTimeoutMs, callCeilingMs: config.modelCallCeilingMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
   return { port, worker };
 }
 const metrics = (name: string, also = "") => lines.filter((l) => l.includes(`"metric":"${name}"`) && l.includes(also)).length;
@@ -130,6 +132,48 @@ describe("THE classifier of passing endings: every ending kind × whether the re
   });
   it("nothing that is not a failure tagged passing is ever transient", () => {
     for (const end of [{ status: "failed" }, { status: "done" }, { status: "stopped" }, { status: "cancelled" }]) expect(transientFailure(end)).toBe(false);
+  });
+});
+
+describe("a different site model uses the existing retry", () => {
+  function withBackup() {
+    const config = { ...app.deps.config, siteModels: app.deps.config.siteModels.map(m => m.id === FAST.id ? { ...m, standIn: "thinker" } : m) };
+    config.siteRest = new SiteRest(config);
+    return config;
+  }
+
+  it.each(["provider_rejected", "model_refused", "provider_unavailable"] as const)("answers %s on the backup without waiting", async code => {
+    const { owner, conv } = await own("standretry");
+    const { worker } = instance(withBackup());
+    await say(owner, conv, "好");
+    gateway.fail(code, { status: code === "provider_unavailable" ? 429 : code === "model_refused" ? 404 : 401 });
+    expect(await worker.runOnce()).toBe(true);
+    expect((await runsOf(conv)).map(r => r.auto_attempt)).toEqual([0, 1]);
+    gateway.reply("好");
+    expect(await worker.runOnce()).toBe(true);
+    expect(gateway.calls.slice(-2).map(c => c.upstreamId)).toEqual(["site:fast", "site:thinker"]);
+    const messages = (await api(app, owner, "GET", `/api/conversations/${conv}/messages`)).json.messages;
+    expect(messages.at(-1).via.model).toEqual({ source: "site", id: "thinker", label: "Thinker" });
+    expect((await runsOf(conv)).at(-1)?.status).toBe("done");
+  });
+
+  it("does not repeat a tool round when the next call refuses the key", async () => {
+    const { owner, conv } = await own("standtool");
+    const { worker } = instance(withBackup(), true);
+    await say(owner, conv, "好");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "好" } }]).fail("provider_rejected", { status: 401 });
+    expect(await worker.runOnce()).toBe(true);
+    expect((await runsOf(conv)).map(r => r.error)).toEqual(["provider_rejected"]);
+  });
+
+  it("allows the errand's one requeue for a passing model refusal only", () => {
+    expect(causeOf({ status: "failed", error: "model_refused" })).toBe("model");
+    expect(causeOf({ status: "failed", error: "model_refused", transient: true })).toBeNull();
+    expect(causeOf({ status: "failed", error: "provider_rejected", upstreamProgress: true })).toBe("model");
+    // (A passing failure in the middle of an errand still has its one requeue, as before there were stand-ins.)
+    expect(causeOf({ status: "failed", error: "provider_unavailable", upstreamProgress: true, upstreamStatus: 503 })).toBeNull();
+    expect(causeOf(failedEnd("provider_rejected", { kind: "upstream", code: "provider_rejected", progress: true }))).toBe("model");
+    expect(causeOf(failedEnd("provider_rejected", { kind: "upstream", code: "provider_rejected", progress: false }))).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Space, Tag, Typography } from "antd";
+import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Select, Space, Tag, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, priceUnknownLine, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, tierOptions, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
@@ -31,6 +31,16 @@ export function ModelsScreen() {
     void reread();
   };
 
+  const undo = async (m) => {
+    try {
+      await run("site.publish", { expected: page.version, takeovers: [{ id: m.id, instead: null }] });
+      message.success("已换回来，从下一条回复开始");
+      done();
+    } catch (err) {
+      if (err?.code !== "cancelled") message.error(err?.line ?? String(err));
+    }
+  };
+  const resting = page.models.filter(m => m.rest);
   const broken = page.models.filter((m) => !m.usable);
   const columns = [
     {
@@ -40,7 +50,7 @@ export function ModelsScreen() {
         <div>
           <Space size={6} wrap>
             <Typography.Text strong>{m.label}</Typography.Text>
-            {m.audience === "me" ? <Tag color="blue">只给我试</Tag> : m.audience === "no_new" ? <Tag>不给新的人选</Tag> : null}
+            {m.replacedBy ? <Tag color="blue">已由 {m.replacedBy} 代替</Tag> : m.audience === "me" ? <Tag color="blue">只给我试</Tag> : m.audience === "no_new" ? <Tag>不给新的人选</Tag> : null}
           </Space>
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -74,15 +84,16 @@ export function ModelsScreen() {
     {
       title: "最近",
       key: "state",
-      render: (_, m) => (m.usable ? <Badge status="success" text="能用" /> : <Badge status="error" text="没有密钥" />),
+      render: (_, m) => (m.rest ? <Badge status="warning" text="暂时连不上" /> : m.usable ? <Badge status="success" text="能用" /> : <Badge status="error" text="没有密钥" />),
     },
     {
       title: "",
       key: "act",
       render: (_, m) => (
-        <Button size="small" onClick={() => setDrawer({ kind: "model", id: m.id })}>
-          设置
-        </Button>
+        <Space wrap>
+          {m.instead && <Button size="small" onClick={() => undo(m)}>换回来</Button>}
+          <Button size="small" onClick={() => setDrawer({ kind: "model", id: m.id })}>设置</Button>
+        </Space>
       ),
     },
   ];
@@ -102,7 +113,7 @@ export function ModelsScreen() {
         </div>
       ),
     },
-    { title: "现在用", key: "model", render: (_, j) => (j.model ? j.model.label : <Typography.Text type="secondary">还没有</Typography.Text>) },
+    { title: "现在用", key: "model", render: (_, j) => (j.model ? j.model.replacedBy ?? j.model.label : <Typography.Text type="secondary">还没有</Typography.Text>) },
     {
       title: "",
       key: "act",
@@ -126,9 +137,17 @@ export function ModelsScreen() {
       </Flex>
       <Typography.Paragraph type="secondary">{MODELS_LINE}</Typography.Paragraph>
       {page.spent ? <Typography.Paragraph>{siteSpendLine(page.spent)}</Typography.Paragraph> : null}
+      {resting.map(m => {
+        const at = new Date(m.rest.since).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+        const key = m.rest.reason === "provider_rejected";
+        const reason = key ? "的密钥被供应商拒绝了" : m.rest.reason === "model_refused" ? " 已不在供应商的服务范围内" : " 现在连不上";
+        const result = m.rest.answering ? `正由 ${m.rest.answering} 回答` : m.standIn ? "备用模型也连不上，大家可能收不到回复" : "没有备用，大家可能收不到回复";
+        return <Alert key={m.id} type="warning" showIcon style={{ marginBottom: 12 }} title={`${m.label}${reason}（${at} 起），${result}`}
+          action={key && <Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />;
+      })}
       {broken.length > 0 ? (
         <Alert type="error" showIcon style={{ marginBottom: 12 }} title={`${broken.map((m) => m.label).join("、")} 现在用不了：还没有密钥。`} action={<Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />
-      ) : (
+      ) : resting.length ? null : (
         <Typography.Paragraph>
           <Badge status="success" text="都正常" />
         </Typography.Paragraph>
@@ -168,6 +187,18 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
   const tier = options.some((o) => o.value === selected) ? selected : null;
   const micro = model.tier === "none" ? official : model.replyMicro;
   const [audience, setAudience] = useState(model.audience);
+  const [standIn, setStandIn] = useState(model.standIn ?? "");
+  const [instead, setInstead] = useState(model.instead ?? "");
+  const find = id => page.models.find(m => m.id === id);
+  const candidates = (model.candidates ?? []).map(c => {
+    const m = find(c.id);
+    return { value: c.id, label: `${m.label} · ${c.company} · ${replyLine(m.replyMicro)}` };
+  });
+  const takeover = {
+    id: model.id,
+    ...(standIn !== (model.standIn ?? "") ? { standIn: standIn || null } : {}),
+    ...(instead !== (model.instead ?? "") ? { instead: instead || null } : {}),
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const change = {
@@ -176,14 +207,18 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
     ...(tier !== null && tier !== model.tier ? { tier } : {}),
     ...(audience !== model.audience ? { audience } : {}),
   };
-  const changed = Object.keys(change).length > 1;
+  const updates = {
+    ...(Object.keys(change).length > 1 ? { models: [change] } : {}),
+    ...(Object.keys(takeover).length > 1 ? { takeovers: [takeover] } : {}),
+  };
+  const changed = !!(updates.models || updates.takeovers);
   // (A model one of Haiyo's own jobs uses carries everybody's words: it is never the operator's alone.)
   const job = JOBS.find((j) => page.jobs[j.key]?.id === model.id);
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      const r = await run("site.publish", { expected: page.version, models: [change] });
+      const r = await run("site.publish", { expected: page.version, ...updates });
       message.success(`已保存，从下一条回复开始 · ${operationShort(r.receipt.operationId)}`);
       onDone();
     } catch (err) {
@@ -219,14 +254,30 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
       </Typography.Text>
       <Radio.Group value={audience} onChange={(e) => setAudience(e.target.value)} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {AUDIENCES.map((a) => (
-          <Radio key={a.value} value={a.value} disabled={(a.value === "all" && model.audience !== "all" && model.offer?.blocked) || (a.value === "me" && ((!page.linked && model.audience !== "me") || job !== undefined))}>
+          <Radio key={a.value} value={a.value} disabled={(a.value === "all" && model.audience !== "all" && model.offer?.blocked) || (a.value === "me" && ((!page.linked && model.audience !== "me") || job !== undefined || model.pointed))}>
             {a.label}
             <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
-              {a.value === "me" && job !== undefined ? `「${job.label}」在用它，先在下面给它换一个模型` : a.value === "me" && !page.linked ? NO_LINK_FOR_ME : a.value === "no_new" ? `在用的 ${model.agents} 个 Agent 照常回复` : a.hint}
+              {a.value === "me" && model.pointed ? "别的模型还要请这个模型接替" : a.value === "me" && job !== undefined ? `「${job.label}」在用它，先在下面给它换一个模型` : a.value === "me" && !page.linked ? NO_LINK_FOR_ME : a.value === "no_new" ? `在用的 ${model.agents} 个 Agent 照常回复` : a.hint}
             </Typography.Text>
           </Radio>
         ))}
       </Radio.Group>
+      {candidates.length || model.instead || model.standIn ? (
+        <Flex vertical gap={8} style={{ marginTop: 16 }}>
+          <Typography.Text strong>备用模型</Typography.Text>
+          <Select aria-label="备用模型" value={standIn} onChange={setStandIn}
+            options={[{ value: "", label: "不设" }, ...candidates]} labelRender={({ value, label }) => label ?? find(value)?.label} />
+          {model.candidates?.some(c => c.id === standIn && c.sameConnection) && <Typography.Text type="warning">同一家：那家坏了会一起停</Typography.Text>}
+          <Typography.Text strong>换成另一个模型</Typography.Text>
+          <Select aria-label="换成另一个模型" value={instead} onChange={setInstead}
+            options={[{ value: "", label: model.instead ? "换回来" : "不换" }, ...candidates]} labelRender={({ value, label }) => label ?? find(value)?.label} />
+          {instead && instead !== model.instead && (
+            <Alert type="info" showIcon title={`用着 ${model.label} 的 ${model.affected ?? model.agents} 个 Agent 会改由 ${find(instead)?.label} 回答，单价不会比现在高，差价由站点付。随时能换回来。`} />
+          )}
+        </Flex>
+      ) : (
+        <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>没有能接替它的模型，需要能做同样的事、同样收点或都不收点，且能给大家用。</Typography.Paragraph>
+      )}
       {model.audience !== "all" && (audience === "all" || model.offer?.blocked) ? (
         <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>{recipientLine(model.vendor)}</Typography.Paragraph>
       ) : null}

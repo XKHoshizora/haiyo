@@ -41,7 +41,7 @@ const tabInitial = (name) => [...bareProviderName(name)][0] ?? "";
  * processes what is said to it (`processor`: docs/design/2026-12-16-admin-models-and-services.md — the picker says who processes it);
  * none.
  */
-const processedLine = (row) => (row.processor ? `由 ${row.processor} 处理${row.trains ? "，内容可能用于训练" : ""}` : undefined);
+const processedLine = (row) => (row.processor ? `由 ${row.processor} 处理${row.standInVendor ? `，出故障时由 ${row.standInVendor} 处理` : ""}${row.trains ? "，内容可能用于训练" : ""}` : undefined);
 export const rowDescription = (row) => (row.disabled && row.reason ? row.reason : processedLine(row));
 
 /** Ids from names: each name once, a second of the same name with a zero-width space more. */

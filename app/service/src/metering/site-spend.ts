@@ -11,8 +11,7 @@ import { MICRO_POINTS_PER_MICRO_USD } from "./others.ts";
  * input price the run was admitted at. Read from the records themselves, so a call still running is in it once it has settled. A day
  * holding a call whose usage its upstream did not report (`estimated`: the service counted the characters instead) is an estimate, and
  * says so (`estimated`). At the models' prices in points, one point being $0.001 of the upstream's list price (metering/others.ts): a
- * price that is not the list price makes it as far off, and so does input a vendor read from its cache, which is priced in full as
- * settlement prices it. Web searches (`web_micro`, taken out here), pictures and the judgement model have figures of their own.
+ * price that is not the list price makes it as far off. Takeovers use the called model's separate total when it differs. Web searches (`web_micro`, taken out here), pictures and the judgement model have figures of their own.
  *
  * Operators read it (the back office's 站点模型) and are warned by it. Nobody is ever refused because of it: a person with some of their
  * own free amount left goes on (the product owner, 2026-12-16).
@@ -26,8 +25,8 @@ export async function siteModelSpend(
   const { rows } = await q.query<{ day: string; micro: string; estimated: boolean }>(
     `select day, sum(micro)::text as micro, bool_or(estimated and micro > 0) as estimated
        from (select (u.created_at at time zone $2)::date::text as day, u.estimated,
-                    u.cost_micro - u.web_micro
-                    + case when u.outcome = 'failed' and u.output_tokens = 0 then u.input_tokens * coalesce(r.input_micro_per_token, 0) else 0 end as micro
+                    coalesce(u.site_cost_micro_points, u.cost_micro - u.web_micro
+                    + case when u.outcome = 'failed' and u.output_tokens = 0 then u.input_tokens * coalesce(r.input_micro_per_token, 0) else 0 end) as micro
                from usage_records u left join agent_runs r on r.id = u.run_id
               where u.source = 'site' and u.created_at >= $1) as calls
       group by day order by day desc`,
@@ -38,6 +37,13 @@ export async function siteModelSpend(
 
 /** The lines an operator is warned at, in percent of `siteModelsWarnUsdPerDay`, highest first. */
 const WARN_AT = [100, 80] as const;
+
+/** Thresholds reached, lowest first, shared by the live log and the closed day's owner mail. */
+export function spendWarnings(spent: bigint, usdPerDay: number | null): number[] {
+  if (usdPerDay === null) return [];
+  const line = BigInt(Math.round(usdPerDay * 1_000_000));
+  return WARN_AT.filter((s) => spent * 100n >= line * BigInt(s)).reverse();
+}
 
 /**
  * The operators' warning, asked once a minute (app.ts, with the stale-run sweep): a WARN line when the day's spending has reached 80 % and
@@ -53,9 +59,7 @@ export function siteSpendWatch(deps: { db: Queryable; config: Pick<Config, "site
     if (said.day !== day) said = { day, share: 0 };
     if (said.share === WARN_AT[0]) return;
     const spent = (await siteModelSpend(deps.db, deps.config, now)).find((d) => d.day === day)?.microUsd ?? 0n;
-    const line = BigInt(Math.round(usdPerDay * 1_000_000));
-    // The lines reached since it was last said, lowest first.
-    const passed = WARN_AT.filter((s) => s > said.share && spent * 100n >= line * BigInt(s)).reverse();
+    const passed = spendWarnings(spent, usdPerDay).filter((s) => s > said.share);
     const share = passed.at(-1);
     if (share === undefined) return;
     said.share = share;

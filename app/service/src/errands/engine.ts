@@ -48,7 +48,9 @@ export type RunEndedResult = Awaited<ReturnType<RunEnded>>;
 export function causeOf(end: RunEnd, step?: ErrandStep): EndCause | null {
   if (end.status === "failed" && end.error === "no_quota") return "money";
   if (end.status === "failed" && end.error === "context_too_small" && (step === "opening" || step === "extension")) return "too_long";
-  if (end.status === "failed" && (end.error === "model_gone" || end.error === "model_refused" || end.error === "context_too_small")) return "model";
+  // A refused key passes only to another model, and only before any progress.
+  if (end.status === "failed" && end.upstreamProgress && end.error === "provider_rejected") return "model";
+  if (end.status === "failed" && (end.error === "model_gone" || (end.error === "model_refused" && !end.transient) || end.error === "context_too_small")) return "model";
   if (end.status === "cancelled" && end.error === "agent_paused") return "paused";
   if (end.status === "cancelled" && end.error === "agent_deleted") return "deleted";
   return null;

@@ -96,6 +96,19 @@ const SITE = "Haiyo 提供";
 const OWN = "我的 OpenAI";
 
 describe("the model picker", () => {
+  it("names both processors including the backup before a failure", async () => {
+    await openForm({ models: { ...MODELS, siteModels: [{ ...SITE_MODELS[0], vendor: "甲公司", standInVendor: "乙公司", trains: true }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("由 甲公司 处理，出故障时由 乙公司 处理，内容可能用于训练");
+  });
+
+  it("shows the replacement in the editor even with no new model on the shelf", async () => {
+    const old = { ...SITE_MODELS[0], label: "原模型", vendor: "乙公司", replacedBy: "新模型" };
+    const agent = agentOf(AG1, { model: { source: "site", id: old.id } });
+    await openForm({ models: { ...MODELS, siteModels: [], offShelfModels: [old] }, agents: [agent], edit: true });
+    expect(inMain().getByText("原来的 原模型 已换成 新模型")).toBeTruthy();
+  });
+
   it("names the relay and lab under the site model and finds the model by the relay", async () => {
     await openForm({ models: { ...MODELS, siteModels: [{ ...SITE_MODELS[0], vendor: "relay.co.uk、OpenAI" }] } });
     await openPicker();

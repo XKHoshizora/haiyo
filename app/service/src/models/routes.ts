@@ -14,6 +14,7 @@ import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/othe
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
 import { modelRecipients } from "../recipient-terms.ts";
 import { requirePrincipal } from "../session.ts";
+import { processors, termsOf } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { noticeSchema, siteRecipients } from "../site-recipients.ts";
@@ -32,6 +33,8 @@ const siteModelView = z.object({
   tools: z.boolean(),
   /** The same companies named by the public notice, never the address. */
   vendor: z.string(),
+  standInVendor: z.string().optional(),
+  replacedBy: z.string().optional(),
   /** One of them may train models on what is sent (its terms, app/shared/vendor-terms.json): said where the model is chosen. */
   trains: z.literal(true).optional(),
   /**
@@ -149,21 +152,28 @@ export function registerModelRoutes(app: FastifyInstance): void {
       const web = siteOffersWebSearch(config, app.deps.webEngine);
       // One search's price, when a reply may search the web: what the form says a search costs.
       const searchMicro = web ? siteNumber(config, "searchPrice") : null;
-      const view = (m: SiteModel) => ({
-        id: m.id,
-        label: m.label,
-        tier: m.tier,
-        vision: m.vision,
-        pdf: m.pdf,
-        // (The levels it can run at: a level its protocol sends as another is listed as that one. models/resolve.ts `sendableLevels`.)
-        reasoning: m.reasoning.length === 0 ? [] : siteLevels(m),
-        contextTokens: m.contextTokens,
-        tools: m.tools,
-        vendor: modelRecipients(m.baseUrl, m.model).map((v) => v.company).join("、"),
-        ...(modelRecipients(m.baseUrl, m.model).some((v) => v.trainsOnApiContent === "yes") ? { trains: true as const } : {}),
-        othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
-        ...siteMedia(m),
-      });
+      const view = (m: SiteModel) => {
+        const routes = processors(config.siteModels, m);
+        const main = routes[0]!;
+        const called = main;
+        const vendors = routes.map(r => modelRecipients(r.baseUrl, r.model));
+        // A backup can have a larger window. Show a bound that covers either answer on the saved choice's terms.
+        const ceilings = siteLevels(called).map(level => {
+          const costs = routes.map(r => othersReplyCeilingMicro(config, { ...r, ...termsOf(m, r), tools: m.tools }, level));
+          return [level, aboutPoints(costs.reduce((a, b) => a > b ? a : b))];
+        });
+        return {
+          id: m.id, label: m.label, tier: m.tier, vision: m.vision, pdf: m.pdf, tools: m.tools,
+          reasoning: called.reasoning.length === 0 ? [] : siteLevels(called),
+          contextTokens: called.contextTokens,
+          vendor: vendors[0]!.map(v => v.company).join("、"),
+          ...(vendors[1] ? { standInVendor: vendors[1].map(v => v.company).join("、") } : {}),
+          ...(main !== m ? { replacedBy: main.label } : {}),
+          ...(vendors.flat().some(v => v.trainsOnApiContent === "yes") ? { trains: true as const } : {}),
+          othersCeiling: Object.fromEntries(ceilings),
+          ...siteMedia(m),
+        };
+      };
       return {
         // (A model the back office offers to no new people, or only to someone else, is no new choice for this person: listed apart.
         // Agents that use it go on: src/site-config.ts.)

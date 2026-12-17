@@ -1,4 +1,5 @@
 import { costsNothing } from "../metering/prices.ts";
+import { processors } from "../site-takeovers.ts";
 import { mayDoJobs } from "../recipient-terms.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { Config, SiteModel } from "../config.ts";
@@ -45,7 +46,7 @@ export function memoryModel(config: Pick<Config, "siteModels" | "memory" | "site
   }
   let cheapest: SiteModel | null = null;
   for (const m of open) {
-    if (m.tier === "paid" || !mayDoJobs(m)) continue;
+    if (m.tier === "paid" || !processors(open, m).every(mayDoJobs)) continue;
     if (cheapest === null) {
       cheapest = m;
       continue;

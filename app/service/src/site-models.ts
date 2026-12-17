@@ -45,16 +45,16 @@ export function pricesFit(shape: HoldShape, prices: Pick<SiteModel, "inputMicroP
   return BigInt(shape.calls) * one <= BIGINT_MAX;
 }
 
-/** Whether `m` is offered to everybody for a new choice (not 不给新的人选, not 先只给我自己试). */
 /** One `site_settings` row's lock, for the caller's transaction (每日额度's commands write their rows under it). */
 export async function lockSetting(q: Queryable, name: string): Promise<void> {
   await q.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`site_settings:${name}`]);
 }
 
-export const onShelf = (m: SiteModel): boolean => m.offShelf !== true && m.onlyFor === undefined;
+/** A replacement withdraws the old choice without changing its audience, so undo restores it. */
+export const onShelf = (m: SiteModel): boolean => !m.instead && m.offShelf !== true && m.onlyFor === undefined;
 
 /** Whether `m` is offered to the person `principalId` for a new choice: to everybody, or only to them; never once 不给新的人选. */
-export const offeredTo = (m: SiteModel, principalId: string): boolean => m.offShelf !== true && (m.onlyFor === undefined || m.onlyFor.includes(principalId));
+export const offeredTo = (m: SiteModel, principalId: string): boolean => !m.instead && m.offShelf !== true && (m.onlyFor === undefined || m.onlyFor.includes(principalId));
 
 /** The list the site uses, from the deployment's `deployed` and what is committed (src/site-config.ts `loadSite`); nothing is assigned. */
 export async function loadSiteModels(q: Queryable, deployed: readonly SiteModel[], log?: { warn(details: Record<string, unknown>, msg: string): void }): Promise<{ models: SiteModel[]; live: LiveVersion | null }> {

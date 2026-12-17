@@ -85,6 +85,16 @@ describe("resolveModel", () => {
     expect(await resolveModel(db, config(), await agentWith(owner, {}))).toBeNull();
   });
 
+  it("a takeover calls the new route while keeping the choice's pot, tools, media and cheaper terms", async () => {
+    const siteModels = config().siteModels.map(m => m.id === "fast" ? { ...m, tools: false, instead: "thinker" } : m);
+    const resolved = await resolveModel(db, { ...config(), siteModels }, { ownerId: "", model: { source: "site", id: "fast" } });
+    expect(resolved?.name).toBe("thinker");
+    expect(resolved?.call.upstreamId).toBe("site:thinker");
+    expect(resolved?.contextTokens).toBe(200000);
+    expect(resolved?.price).toEqual({ inputMicroPerToken: 1, outputMicroPerToken: 2 });
+    expect([resolved?.tier, resolved?.tools, resolved?.vision, resolved?.pdf]).toEqual(["free", false, false, false]);
+  });
+
   it("a site model: its upstream and limits, its price and tier, the key read from its variable when called", async () => {
     const owner = await signUp(app, "sami");
     const agent = await agentWith(owner, { model: { source: "site", id: "thinker" }, reasoning: "medium" });

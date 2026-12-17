@@ -364,6 +364,85 @@ describe("connecting a vendor: the key, tried, then offered", () => {
   });
 });
 
+describe("a stand-in and a replacement", () => {
+  it("publishes, mails a withdrawn processor, guards its audience, restores and undoes without moving an Agent", async () => {
+    const owner = await enrolledOwner(app, db);
+    const me = await signUp(people, "takeop");
+    await db.query("update operators set linked_principal_id = $2, link_confirmed_at = now() where id = $1", [owner.operatorId, me.id]);
+    const id = "deploy/chat";
+    const agent = await mustCreateAgent(people, me, { model: { source: "site", id } });
+    const trialId = await connected(owner.b);
+    const saved = await command(owner.b, "connection.save", { trialId, expected: null, models: [{ model: "gpt-4.1-mini", tier: "paid", audience: "me" }] });
+    const target = saved.json.receipt.result.models[0] as string;
+    const connection = saved.json.receipt.result.connection;
+    const publish = async (change: object) => command(owner.b, "site.publish", { expected: (await site(owner.b)).version, ...change });
+    expect((await publish({ takeovers: [{ id, standIn: target }] })).json.error).toBe("takeover_invalid");
+    expect((await publish({ models: [{ id: target, audience: "no_new" }] })).status).toBe(200);
+    const set = await publish({ takeovers: [{ id, standIn: target }] });
+    expect(set.status).toBe(200);
+    expect(set.json.receipt.result.recipients).toContain(new URL(stub.baseUrl).host);
+    expect((await db.query("select 1 from mail_outbox where kind = 'operator_notice' and body like '%也会发给%'")).rowCount).toBe(1);
+    expect((await publish({ models: [{ id: target, audience: "me" }] })).json.error).toBe("takeover_in_use");
+    expect((await command(owner.b, "connection.retire", { connection, expected: set.json.receipt.result.version })).json.error).toBe("connection_in_use");
+    const replaced = await publish({ takeovers: [{ id, instead: target }] });
+    expect(replaced.status).toBe(200);
+    expect((await readLive(db))?.body.takeovers?.[id]).toEqual({ instead: target, standIn: target });
+    const catalogue = async () => (await api(people, me, "GET", "/api/models")).json;
+    expect((await catalogue()).siteModels).toEqual([]);
+    expect((await catalogue()).offShelfModels[0].replacedBy).toBeTruthy();
+    expect((await publish({ takeovers: [{ id, instead: null }] })).status).toBe(200);
+    expect((await catalogue()).siteModels[0].standInVendor).toBeTruthy();
+    expect((await command(owner.b, "site.restore", { expected: (await site(owner.b)).version, version: replaced.json.receipt.result.version })).status).toBe(200);
+    expect(app.deps.config.siteModels[0]?.instead).toBe(target);
+    expect((await db.query("select site_model_id from agents where principal_id = $1", [agent.id])).rows[0].site_model_id).toBe(id);
+  });
+
+  it("can publish a chain together, undo the last link alone and refuses a cycle", async () => {
+    const { b } = await enrolledOwner(app, db);
+    const config = app.deps.config;
+    const saved = config.siteModels;
+    try {
+      config.siteModels = ["a", "b", "c"].map(id => ({ ...saved[0]!, id }));
+      const publish = async (takeovers: object[]) => command(b, "site.publish", { expected: (await site(b)).version, takeovers });
+      expect((await publish([{ id: "a", instead: "b" }, { id: "b", instead: "c" }])).status).toBe(200);
+      const called = async () => (await resolveModel(db, config, { ownerId: "", model: { source: "site", id: "a" } }))?.name;
+      expect(await called()).toBe("c");
+      expect((await publish([{ id: "c", instead: "a" }])).json.error).toBe("takeover_invalid");
+      expect((await publish([{ id: "b", instead: null }])).status).toBe(200);
+      expect(await called()).toBe("b");
+      expect((await readLive(db))?.body.takeovers).toEqual({ a: { instead: "b" } });
+    } finally {
+      config.siteModels = saved;
+    }
+  });
+
+  it("opening the admin page preserves the real gateway's rest, even after moving the same route in", async () => {
+    const owner = await enrolledOwner(app, db);
+    const id = "deploy/chat";
+    const config = app.deps.config;
+    const model = await resolveModel(db, config, { ownerId: "", model: { source: "site", id } });
+    stub.answer((_req, res) => { res.writeHead(401, { "content-type": "application/json" }); res.end("{}"); });
+    const run = async () => {
+      for await (const event of app.deps.models.stream({ ...model!.call, signal: new AbortController().signal, reasoning: "none", system: "", messages: [{ role: "user", parts: [{ type: "text", text: "好" }] }] })) {
+        if (event.type === "finish") return;
+      }
+    };
+    try {
+      await expect(run()).rejects.toMatchObject({ code: "provider_rejected" });
+      const page = await site(owner.b);
+      expect(page.models[0].rest).toMatchObject({ reason: "provider_rejected" });
+      expect(Date.parse(page.models[0].rest.until) - Date.parse(page.models[0].rest.since)).toBe(600000);
+      expect(page.models[0].rest).not.toHaveProperty("stamp");
+      expect((await site(owner.b)).models[0].rest).toEqual(page.models[0].rest);
+      expect((await command(owner.b, "connection.moveIn", { route: page.routes[0].token, expected: null })).status).toBe(200);
+      expect((await site(owner.b)).models[0].rest).toEqual(page.models[0].rest);
+    } finally {
+      stub.answer(vendor);
+      await run();
+    }
+  });
+});
+
 describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the window", () => {
   it("下架 (no new people) hides a model from new choices; a stale page is told 别人刚改过; nothing changed is said; past six hours password and code are asked once, then not again", async () => {
     const owner = await enrolledOwner(app, db);

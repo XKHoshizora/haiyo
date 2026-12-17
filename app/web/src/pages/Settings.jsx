@@ -22,7 +22,7 @@ import { useSession } from "../auth/AuthRoot.jsx";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
 import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } from "./ModelPicker.jsx";
-import { ModelSelect } from "./ModelSelect.jsx";
+import { ModelSelect, rowDescription } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
 import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
 import { LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
@@ -643,6 +643,8 @@ function MemorySettings() {
           onManage={() => dispatch({ type: "nav", patch: PROVIDERS_PAGE })}
           onChange={changeModel}
         />
+        {gone?.replacedBy && <p className="field-hint">原来的 {gone.name} 已换成 {gone.replacedBy}</p>}
+        {gone?.processor && <p className="field-hint">{rowDescription(gone)}</p>}
         <p id={`${pickId}-hint`} className="field-hint">换成自己的模型后，记得好不好我们没法保证；安全检查不变。</p>
       </div>
       {settings && !settings.memoryModelUsable && <Reason>选的模型现在用不了，记忆暂时不会更新。</Reason>}
