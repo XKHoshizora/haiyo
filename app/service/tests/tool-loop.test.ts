@@ -655,7 +655,7 @@ describe("a reply that offers tools", () => {
     expect(failing.calls).toHaveLength(2);
     // (With the upstream's status: whether the system tries it again by itself reads it — runs.ts `transientFailure`.)
     // (After a tool round: the reply had done something, so not passing — runtime/port.ts `passingEnding`.)
-    expect(finishedAs(failed)).toEqual([{ status: "failed", error: "provider_unavailable", upstreamStatus: 502 }]);
+    expect(finishedAs(failed)).toEqual([{ status: "failed", error: "provider_unavailable", upstreamStatus: 502, upstreamProgress: true }]);
 
     // The ordinary call refused as well: failed.
     const twice = scriptedGateway()
@@ -665,7 +665,7 @@ describe("a reply that offers tools", () => {
     const again = fakePort();
     await runOn(again, twice);
     expect(twice.calls).toHaveLength(3);
-    expect(finishedAs(again)).toEqual([{ status: "failed", error: "provider_unavailable", upstreamStatus: 400 }]);
+    expect(finishedAs(again)).toEqual([{ status: "failed", error: "provider_unavailable", upstreamStatus: 400, upstreamProgress: true }]);
   });
 
   it("the ordinary call after a later round refused is told it has no tools: the prepared text for going without them, when the call has one, and nothing else changes", async () => {
