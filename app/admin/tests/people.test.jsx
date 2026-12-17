@@ -36,8 +36,6 @@ function peopleServer(extra = {}, permissions = ALL_PERMISSIONS) {
     [`GET /api/admin/people/${MIKA}/ledger`]: () => ({ json: { rows: [GRANT_ROW, USAGE_ROW], next: null } }),
     [`GET /api/admin/people/${MIKA}/usage`]: () => ({ json: { since: "2026-11-10T00:00:00.000Z", days: [{ day: "2026-12-04", runs: 5, failed: 1, free: "10", balance: "12", forgiven: "0", memory: "0.5" }] } }),
     [`GET /api/admin/people/${MIKA}/audit`]: () => ({ json: { rows: [{ id: "77", at: "2026-12-05T01:02:00.000Z", command: "account.grant", outcome: "ok", operator: "星空", reasonCategory: "trial", caseRef: "R-1205-3", fields: {} }], next: null } }),
-    "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
-    "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: {} } }),
     ...extra,
   });
 }
@@ -158,7 +156,7 @@ describe("找人", () => {
 });
 
 describe("停用账号 and 恢复账号", () => {
-  it("asks for the numbers before confirming, proves that decision, then uses the committed numbers on the receipt and in 操作记录; restoring needs its own proof", async () => {
+  it("keeps the preview and receipt and refreshes the session so restoring needs no further proof", async () => {
     let disabled = false;
     const rows = [];
     const ended = { running: 1, queued: 4, errands: 0 };
@@ -192,7 +190,7 @@ describe("停用账号 and 恢复账号", () => {
     expect(await screen.findByText(new RegExp(`已停用 @mika 的账号 · ${actual} · 操作号 [0-9a-f]{4}…`))).toBeTruthy();
     const sent = server.to("POST", "/api/admin/commands/person.disable")[0].body;
     expect(sent).toMatchObject({ input: { personId: MIKA }, reasonCategory: "test", caseRef: "R-1" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof).toEqual({ command: "person.disable", ...sent });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     click("完成");
     expect(await screen.findByText("已停用")).toBeTruthy();
     expect(screen.getByText("等待发送")).toBeTruthy();
@@ -203,13 +201,12 @@ describe("停用账号 and 恢复账号", () => {
     click("恢复账号");
     expect(await screen.findByText("恢复 @mika 的账号")).toBeTruthy();
     expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。")).toBeTruthy();
-    type("密码", "test-password");
-    type("验证码", "123456");
+    expect(screen.queryByTestId("proof")).toBeNull();
     click("确认恢复");
     expect(await screen.findByText(/已恢复 @mika 的账号 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     const back = server.to("POST", "/api/admin/commands/person.restore")[0].body;
     expect(back).toMatchObject({ input: { personId: MIKA }, reasonCategory: "other" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[1].body.proof).toEqual({ command: "person.restore", ...back });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")).toHaveLength(1);
     expect(back.operationId).not.toBe(sent.operationId);
     click("完成");
     expect(await screen.findByRole("button", { name: "发放点数" })).toBeTruthy();
@@ -331,7 +328,7 @@ describe("停用账号 and 恢复账号", () => {
 });
 
 describe("the person page's money dialogs", () => {
-  it("发放点数: §3's dialog, the proof bound to it, and §3's receipt; the page refreshes", async () => {
+  it("发放点数: §3's dialog, the confirmation, and §3's receipt; the page refreshes", async () => {
     const GRANTED = "已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…";
     const server = peopleServer({ "POST /api/admin/commands/account.grant": ({ body }) => receipt(body, "account.grant", { message: GRANTED }) });
     await openMika(server);
@@ -341,7 +338,7 @@ describe("the person page's money dialogs", () => {
     expect(screen.getByText("发放后余额：512 → 1012 点 · 今天还能发放 2000 点")).toBeTruthy();
     expect(screen.getByText("点数会立刻到账，@mika 在「用量」页能看到余额变化。之后可以用「撤销这笔」整笔收回（已被用掉的部分不能收回），撤销也会记录。")).toBeTruthy();
     expect(screen.getByText("选填，只能用字母、数字和横线")).toBeTruthy();
-    expect(screen.getByText("为了安全，请再确认一次是你：")).toBeTruthy();
+    expect(screen.getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
     type("工单号", "R-1205-3");
     prove();
     const before = server.to("GET", `/api/admin/people/${MIKA}`).length;
@@ -349,7 +346,7 @@ describe("the person page's money dialogs", () => {
     expect(await screen.findByText(GRANTED)).toBeTruthy();
     const sent = server.to("POST", "/api/admin/commands/account.grant")[0].body;
     expect(sent).toMatchObject({ input: { principalId: MIKA, points: "500" }, reasonCategory: "trial", caseRef: "R-1205-3" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof).toEqual({ command: "account.grant", ...sent });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     await waitFor(() => expect(server.to("GET", `/api/admin/people/${MIKA}`).length).toBeGreaterThan(before));
   });
 

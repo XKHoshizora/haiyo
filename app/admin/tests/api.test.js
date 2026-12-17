@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, canonical, createApi } from "../src/kit/api.js";
+import { ApiError, createApi } from "../src/kit/api.js";
 import { LOST, fakeServer } from "./fake-server.js";
 
 /** The admin host's client (src/kit/api.js): same origin only, cookies by the browser, refusals as plain Chinese lines. */
@@ -62,10 +62,5 @@ describe("the API client", () => {
     expect(onSignedOut).toHaveBeenCalledTimes(1);
     expect(await api.post("/api/admin/auth/two-factor/verify-totp", {}).catch((e) => e.line)).toBe("验证码不对或已过期，请重新输入");
     expect(onSignedOut).toHaveBeenCalledTimes(1);
-  });
-
-  it("canonical JSON: key order is not meaning", () => {
-    expect(canonical({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: "s" } })).toBe(canonical({ a: { c: "s", d: [1, { x: 1, y: 2 }] }, b: 1 }));
-    expect(canonical({ a: 1, b: undefined })).toBe('{"a":1}');
   });
 });

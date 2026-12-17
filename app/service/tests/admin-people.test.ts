@@ -28,10 +28,8 @@ const get = (o: Owner, url: string) => o.b.call("GET", url);
 const auditRows = async () =>
   (await db.query("select command, outcome, target_ids, fields, operation_id from admin_audit where actor <> 'maintenance' order by id")).rows;
 
-/** A money command as the dialog sends it, with its proof. */
 async function send(o: Owner, command: string, input: Record<string, unknown>) {
   const b = { operationId: randomUUID(), input, reasonCategory: "trial", caseRef: "R-1205-3" };
-  await o.prove({ command, ...b });
   const r = await o.b.call("POST", `/api/admin/commands/${command}`, b);
   expect(r.status).toBe(200);
   return r.json.receipt;
@@ -91,7 +89,6 @@ describe("the person page", () => {
     const input = { personId: p.id };
     const change = async (command: string) => {
       const b = { operationId: randomUUID(), input, reasonCategory: "other" };
-      await o.prove({ command, ...b });
       expect((await o.b.call("POST", `/api/admin/commands/${command}`, b)).status).toBe(200);
     };
     await change("person.disable");

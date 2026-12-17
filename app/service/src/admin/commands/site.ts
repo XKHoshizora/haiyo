@@ -30,10 +30,8 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
  *   people's is on stays, offered to no new people).
  * No price is ever typed: a connection's model costs what its vendor officially charges, by the one share rule (`PRICE_SHARE`).
  *
- * Password and code once per 15 minutes on these pages (`proofWindow`); a change that makes somebody a NEW recipient of people's words
- * — a host none of the models offered to people, nor a job, was called at — needs a proof made for exactly it (`proof_bound_required`,
- * naming whom), and each owner is mailed that it happened (After review 4). Each pins the jobs at the first publication (After review
- * 6). After the commit the running list is rebuilt from what is committed. Audit rows name a connection (`connection:<id>`) and count;
+ * Each owner is mailed when a change adds a recipient of people's words. The first publication pins the jobs.
+ * After commit the running list is rebuilt. Audit rows name a connection (`connection:<id>`) and count;
  * receipts hold ids and counts; no key, address or model's words are in either.
  */
 
@@ -82,14 +80,10 @@ function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connec
   return out;
 }
 
-/**
- * Whom `after` sends people's words to that `before` did not: nobody, or the proof made for exactly this change (refused
- * `proof_bound_required`, naming them, otherwise) — and then each owner is mailed it (After review 4).
- */
+/** Notify every active owner of new recipients on the same transaction as the change. */
 async function newRecipients(t: Tx, ctx: CommandContext, before: Map<string, string>, after: Map<string, string>): Promise<string[]> {
   const added = [...after].filter(([k]) => !before.has(k)).map(([, name]) => name).sort();
   if (added.length === 0) return added;
-  if (!ctx.boundProof) throw new CommandRefused(403, "proof_bound_required", { to: added.join("、") });
   const { rows } = await t.query<{ email: string }>(
     `select u.email from public.operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by u.email`,
   );
@@ -97,7 +91,7 @@ async function newRecipients(t: Tx, ctx: CommandContext, before: Map<string, str
   const body = [
     "你好，",
     `从现在起，大家和 Agent 的对话也会发给 ${added.join("、")}。`,
-    `这是刚刚在 ${PRODUCT_NAME} 运营后台的「供应商」或「模型与功能」里做的改动，做之前已经输入密码和验证码确认过。`,
+    `这是刚刚在 ${PRODUCT_NAME} 运营后台的「供应商」或「模型与功能」里做的改动，操作人在改动前 6 小时内用密码和验证码确认过身份。`,
     "如果这不是你们中的某一位做的，请立刻登录后台，在「模型与功能」的「历史版本」里恢复到之前的一版，并联系站点所有者。",
   ].join("\n");
   for (const r of rows) await sendMail(t, "operator_notice", r.email, subject, body, ctx.mailPolicy);
@@ -201,7 +195,6 @@ export const connectionSave: Command<{ trialId: string; expected: string | null;
   name: "connection.save",
   permission: "site.secrets",
   danger: "site-key",
-  proofWindow: true,
   input: z.strictObject({
     trialId: z.uuid(),
     expected: version,
@@ -254,7 +247,6 @@ export const connectionKey: Command<{ connection: string; trialId: string; expec
   name: "connection.key",
   permission: "site.secrets",
   danger: "site-key",
-  proofWindow: true,
   input: z.strictObject({ connection: z.uuid(), trialId: z.uuid(), expected: z.number().int().min(1) }),
   reasons: REASON_CATEGORIES,
   target: (input) => `connection:${input.connection}`,
@@ -298,7 +290,6 @@ export const connectionMoveIn: Command<{ route: string; expected: string | null 
   name: "connection.moveIn",
   permission: "site.secrets",
   danger: "site-key",
-  proofWindow: true,
   input: z.strictObject({ route: z.string().regex(/^[0-9a-f]{16}$/), expected: version }),
   reasons: REASON_CATEGORIES,
   target: () => null,
@@ -319,7 +310,6 @@ export const connectionRetire: Command<{ connection: string; expected: string | 
   name: "connection.retire",
   permission: "site.secrets",
   danger: "site-key",
-  proofWindow: true,
   input: z.strictObject({ connection: z.uuid(), expected: version }),
   reasons: REASON_CATEGORIES,
   target: (input) => `connection:${input.connection}`,
@@ -375,7 +365,6 @@ export const sitePublish: Command<{
   name: "site.publish",
   permission: "site.models",
   danger: "money",
-  proofWindow: true,
   input: z
     .strictObject({
       expected: version,
@@ -449,7 +438,6 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
   name: "site.restore",
   permission: "site.models",
   danger: "money",
-  proofWindow: true,
   input: z.strictObject({ expected: z.string().regex(/^[0-9]{1,19}$/), version: z.string().regex(/^[0-9]{1,19}$/) }),
   reasons: REASON_CATEGORIES,
   target: () => null,

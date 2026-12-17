@@ -74,9 +74,8 @@ const runOf = async (id: string) => (await db.query(`select status, error, inter
 const send = (b: Owner["b"], name: string, body: Record<string, unknown>) => b.call("POST", `/api/admin/commands/${name}`, body);
 const body = (input: Record<string, unknown>, operationId: string = randomUUID()) => ({ operationId, input, reasonCategory: "other", caseRef: "R-1208-2" });
 async function proven(owner: Owner, name: string, input: Record<string, unknown>, operationId: string = randomUUID()) {
-  // The proof for exactly this command as it is sent (the dispatcher's `proofHash`).
   const b = body(input, operationId);
-  expect((await owner.prove({ command: name, ...b })).status).toBe(200);
+  expect((await owner.prove()).status).toBe(200);
   return send(owner.b, name, b);
 }
 const audit = async () => (await db.query("select command, outcome, target_ids, fields from admin_audit where actor <> 'maintenance' order by id")).rows;
@@ -181,8 +180,9 @@ describe("agent.enable {agentId}", () => {
     // A restore is not a stop (its button is not red), but it asks for the proof as the disable does.
     expect(COMMANDS[command]).toMatchObject({ permission: "agents.moderate", danger: "normal", proof: true });
     expect((await send(o.b, command, body({ reportId: id }))).status).toBe(400);
+    await o.expireProof();
     expect((await send(o.b, command, b)).json.error).toBe("proof_required");
-    expect((await o.prove({ command, ...b })).status).toBe(200);
+    expect((await o.prove()).status).toBe(200);
     const done = await send(o.b, command, b);
     expect(done.json.receipt.result).toEqual({ agentId: w.agent.id, wasDisabled: true });
     expect((await audit()).at(-1)).toEqual({ command, outcome: "ok", target_ids: [`principal:${w.agent.id}`], fields: { wasDisabled: true } });
@@ -205,7 +205,7 @@ describe("agent.disable {reportId}", () => {
     const id = await report(w.visitor, w.agent.id, NOTE);
     const others = await makeRun({ conv: w.social, agent: w.agent.id, owner: w.owner.id, status: "queued", lane: "others", caller: w.visitor.id });
     const own = await makeRun({ conv: w.agent.conversationId, agent: w.agent.id, owner: w.owner.id, status: "running", lane: "own", caller: w.owner.id });
-
+    await owner.expireProof();
     expect(await send(owner.b, "agent.disable", body({ reportId: id }))).toMatchObject({ status: 403, json: { error: "proof_required" } });
     expect(await reportRow(id)).toEqual({ handled: false, outcome: null });
 
@@ -248,7 +248,7 @@ describe("report.dismiss", () => {
     const w = await world();
     const id = await report(w.visitor, w.agent.id);
     const others = await makeRun({ conv: w.social, agent: w.agent.id, owner: w.owner.id, status: "queued", lane: "others", caller: w.visitor.id });
-    // A signed-in browser alone (no fresh password + code for this very request) dismisses nothing.
+    await owner.expireProof();
     expect(await send(owner.b, "report.dismiss", body({ reportId: id }))).toMatchObject({ status: 403, json: { error: "proof_required" } });
     expect(await reportRow(id)).toEqual({ handled: false, outcome: null });
     const done = await proven(owner, "report.dismiss", { reportId: id });
@@ -298,7 +298,7 @@ describe("report.material (查看举报材料)", () => {
     const id = await report(w.visitor, w.agent.id, NOTE);
     const none = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${randomUUID()}`);
     expect(none).toMatchObject({ status: 403, json: { error: "material_not_granted" } });
-    // A signed-in browser alone records nothing and so opens nothing: no word of the note under that operation, then or later.
+    await owner.expireProof();
     const unproven = randomUUID();
     expect(await send(owner.b, "report.material", body({ reportId: id }, unproven))).toMatchObject({ status: 403, json: { error: "proof_required" } });
     for (const route of ["material", "picture"]) {

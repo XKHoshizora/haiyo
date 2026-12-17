@@ -73,7 +73,7 @@ export const agentDisable: Command<ReportInput> = {
  * 恢复 Agent: lift the Agent's own ban, never reopen a report or enable the owner. The page names only the stable id, not a
  * handle (which can change). Hold the live Agent, take the handle here for the CLI's enableAgent, and insist it enabled exactly
  * that id or roll the whole transaction back. A restore stops nobody (`normal`), but both sides of this moderation switch require the
- * operation's own proof (`proof`).
+ * session's factor proof (`proof`).
  */
 export const agentEnable: Command<{ agentId: string }> = {
   name: "agent.enable",
@@ -241,7 +241,7 @@ export const messageHide: Command<ReportInput> = {
   },
 };
 
-/** How long after its `report.material` an operator may fetch that report's material: the factor proof's window (§2d), 5 minutes. */
+/** Access to the material lasts five minutes from the recorded opening, independently of the session proof. */
 export const MATERIAL_GRANT_SECONDS = 5 * 60;
 
 /**

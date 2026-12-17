@@ -52,7 +52,7 @@ export function EnrolScreen() {
         <Steps size="small" current={enrolment === null ? 0 : saved ? 2 : 1} items={[{ title: "确认密码" }, { title: "扫码并保存备用码" }, { title: "输入验证码" }]} style={{ marginBottom: 24 }} />
         {enrolment === null ? (
           <Form layout="vertical" onFinish={onPassword} disabled={busy} requiredMark={false}>
-            <Typography.Paragraph>运营后台的每次登录和每个涉及点数的操作，都要用手机上的验证器（例如 Google Authenticator、Microsoft Authenticator）生成的 6 位验证码。请先输入密码。</Typography.Paragraph>
+            <Typography.Paragraph>登录运营后台，以及隔一段时间后再做重要操作时，要用手机上的验证器（例如 Google Authenticator、Microsoft Authenticator）生成的 6 位验证码。请先输入密码。</Typography.Paragraph>
             <Form.Item label="密码" name="password" rules={[{ required: true, message: "请输入密码" }]}>
               <Input.Password autoComplete="current-password" />
             </Form.Item>

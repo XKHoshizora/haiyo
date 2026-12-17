@@ -69,11 +69,9 @@ const makeRun = async (o: { conv: string; agent: string; owner: string; status: 
 const runOf = async (id: string) => (await db.query(`select status, error, interrupted from agent_runs where id = $1`, [id])).rows[0] as { status: string; error: string | null; interrupted: string | null };
 
 const send = (b: Owner["b"], name: string, body: Record<string, unknown>) => b.call("POST", `/api/admin/commands/${name}`, body);
-/** A dangerous command as the dialog sends it: its proof (a fresh password + code) for its own operation id first. */
 async function proven(owner: Owner, name: string, input: Record<string, unknown>, over: Record<string, unknown> = {}) {
-  // The proof for exactly this command as it is sent (the dispatcher's `proofHash`).
   const b = { operationId: randomUUID(), input, reasonCategory: "other", caseRef: "R-1208-1", ...over };
-  expect((await owner.prove({ command: name, ...b })).status).toBe(200);
+  expect((await owner.prove()).status).toBe(200);
   return send(owner.b, name, b);
 }
 const audit = async () =>
@@ -139,7 +137,7 @@ describe("person.disable (release gate 5: disabling stops active work in every l
     expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
     expect(await runOf(r.groupQueued)).toMatchObject({ status: "queued" });
 
-    // Without a proof made for it: refused, nothing done.
+    await owner.expireProof();
     const bare = await send(owner.b, "person.disable", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" });
     expect(bare).toMatchObject({ status: 403, json: { error: "proof_required" } });
     expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
@@ -321,7 +319,7 @@ describe("person.restore", () => {
       [raced, `tok-${raced}`, w.p.id],
     );
 
-    // A signed-in browser alone (no fresh password + code for this very request) lifts nothing.
+    await owner.expireProof();
     expect(await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" })).toMatchObject({ status: 403, json: { error: "proof_required" } });
     expect((await db.query("select disabled_at is not null as d from principals where id = $1", [w.p.id])).rows[0]).toEqual({ d: true });
     expect((await audit()).at(-1)).toMatchObject({ command: "person.restore", outcome: "proof_required", target_ids: [] });

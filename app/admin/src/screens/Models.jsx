@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Space, Tag, Typography } from "antd";
 import { useApi } from "../kit/api.js";
-import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, replyLine, siteSpendLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
@@ -216,6 +216,9 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
           </Radio>
         ))}
       </Radio.Group>
+      {model.audience === "me" && audience !== "me" ? (
+        <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>{recipientLine(model.vendor)}</Typography.Paragraph>
+      ) : null}
       {error ? <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} /> : null}
     </SiteDrawer>
   );

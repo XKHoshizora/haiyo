@@ -19,10 +19,10 @@ import { publishSite } from "../site-config.ts";
 import { republishSiteNumbers } from "../site-numbers.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
-import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
+import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, needsProof, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
-import { consumeProof, factorWithin, PAGE_PROOF_SECONDS, requireOperator, type OperatorSession } from "./sessions.ts";
+import { proofUntil, requireOperator, type OperatorSession } from "./sessions.ts";
 
 export { CommandRefused, REASON_CATEGORIES, needsProof };
 export type { Command, CommandContext, CommandResult, Registry };
@@ -35,10 +35,8 @@ export type { Command, CommandContext, CommandResult, Registry };
  *  1. the envelope (strict), the reason the command takes, the command's ONE permission (`can`), its strict input schema;
  *  2. ONE transaction: the session, its operator and the role read AGAIN (a session ended or a permission taken away since the request
  *     came in refuses here, before any receipt or effect); the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
- *     as it is (the permission was just rechecked), a mismatch refused —; for a command that `needsProof` (a danger, or `proof`) the factor proof made for
- *     this operation id AND this command as asked (`proofHash`) within 5 minutes, spent (`consumeProof`); the command's `run` on that
- *     transaction; its audit row; its receipt;
- *     its security-log row. The effect, the receipt and the audit row commit together, or not at all;
+ *     as it is (the permission was just rechecked), a mismatch refused. Check the session's current proof for commands that need
+ *     one. The effect, audit row, receipt and security-log row commit together.
  *  3. after the commit: the audit row's log line (the witness), then the command's after-commit work.
  * A refusal at any step is an audit row with its code only (no target, no reason, no field) in a small transaction of its own, a
  * security-log row, and its log line. An unknown command name, a missing session and the throttle are security-log rows only (the audit's
@@ -72,15 +70,6 @@ export const COMMANDS: Registry = {
   [siteNumberSet.name]: siteNumberSet,
   [siteNumberClear.name]: siteNumberClear,
 };
-
-/**
- * What of `input` a stored fingerprint of `command` covers (registry.ts `Command.digest`): all of it, unless the command leaves a field
- * out — `secret.set` its `value`. One function for the operation's hash, the proof's as the dispatcher spends it, and the proof's as
- * the sign-in records it (src/admin/routes.ts, by the command's name), so the three always agree.
- */
-export function digested(command: Pick<Command, "digest"> | undefined, input: unknown): unknown {
-  return command?.digest !== undefined && typeof input === "object" && input !== null && !Array.isArray(input) ? command.digest(input as Record<string, unknown>) : input;
-}
 
 /** What every command request carries; nothing else (strict). */
 const ENVELOPE = z.strictObject({
@@ -193,7 +182,6 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       role = live.role;
       if (!can(role, command.permission)) throw new CommandRefused(403, "forbidden");
       let auditId: string | null = null;
-      let boundProof = false;
       const ctx: CommandContext = {
         operatorId: s.operatorId,
         role,
@@ -205,27 +193,17 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         mailPolicy: env.mailPolicy,
         auditId: async () => (auditId ??= await takeAuditId(t)),
         afterCommit: (fn) => void after.push(fn),
-        get boundProof() {
-          return boundProof;
-        },
         ...(env.services ? { services: env.services } : {}),
       };
       // (The fingerprint covers what the command says it may — `digest`: never a key typed into `secret.set`.)
-      const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(digested(command, input), reasonCategory, caseRef) });
+      const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(command.digest ? command.digest(input) : input, reasonCategory, caseRef) });
       if (bound.kind === "mismatch") throw new CommandRefused(409, "operation_mismatch");
       if (bound.kind === "replay") {
         const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "replayed", targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
         await logSecurity(t, { event: "command", code: "replayed", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
         return { row, receipt: bound.receipt, replayed: true };
       }
-      // The proof made for THIS command as asked (name, input, reason, case — as the request carries them, the dialog's own), not for the
-      // operation id alone: under the same id another amount, person or command finds no proof, before or after a refusal.
-      // A command of the pages of the site's models and vendors (`proofWindow`) may run on the session's last proof within 15 minutes
-      // when none was made for it; it then refuses itself what needs one made for it (`ctx.boundProof`).
-      if (needsProof(command)) {
-        boundProof = await consumeProof(t, s.sessionId, opId, proofHash(command.name, digested(command, envelope.data.input), reasonCategory, caseRef));
-        if (!boundProof && !(command.proofWindow === true && (await factorWithin(t, s.sessionId, PAGE_PROOF_SECONDS)))) throw new CommandRefused(403, "proof_required");
-      }
+      if (needsProof(command) && (await proofUntil(t, s.sessionId)) === null) throw new CommandRefused(403, "proof_required");
       const out = await command.run(t, ctx, input);
       checkResult(command, out);
       const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields }, auditId === null ? {} : { id: auditId });

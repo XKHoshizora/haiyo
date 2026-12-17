@@ -651,8 +651,9 @@ async function next(page, ready, what) {
   throw new Error(`${what}: the next screen did not come within 30 s`);
 }
 
-/** The second factor in a dialog (a money or site-key command): the address when asked, the password, a fresh code. */
+/** Confirm only if the session's proof expired before this dialog opened. */
 async function prove(dialog, op) {
+  if (!(await dialog.getByLabel("密码", { exact: true }).isVisible())) return;
   const address = dialog.getByLabel("登录邮箱", { exact: true });
   if (await address.isVisible().catch(() => false)) await address.fill(op.email);
   await dialog.getByLabel("密码", { exact: true }).fill(op.password);
@@ -717,7 +718,7 @@ const typeIn = async (locator, value) => {
   await locator.fill(value);
 };
 
-/** The password dialog of these pages, when the service asks (once per 15 minutes; every time for a new recipient). */
+/** The password dialog of these pages appears only when the service asks. */
 async function proofIfAsked(page, op) {
   const d = page.locator(".ant-modal", { hasText: "确认是你本人" });
   try {
@@ -1291,7 +1292,7 @@ async function main() {
     page.on("pageerror", (err) => problems.push(`page error: ${err.message}`));
     page.on("console", (msg) => {
       // (A 401 is how the app learns it is signed out — the session read before signing in, and after signing out: expected.)
-      // (And a 403 is how 模型与功能 learns password and code are asked: `proof_required`, `proof_bound_required`.)
+      // A 403 proof_required tells 模型与功能 when to ask for password and code.
       if (msg.type() === "error" && !/status of 40[13]/.test(msg.text())) problems.push(`console error: ${msg.text()}`);
     });
     try {

@@ -34,13 +34,7 @@ export const OPERATOR_SCHEMA = "operator_auth";
  */
 const OPERATOR_POOL_MAX = 2;
 
-/**
- * The absolute ceiling of an operator session in Better Auth itself: 12 hours, the "original login" clock (§2d: "absolute 12 hours,
- * kept across rotations"; OWASP: every session needs an absolute timeout, twelve hours is one working day). Better Auth never extends
- * it (`disableSessionRefresh`); the three clocks themselves are ours (src/admin/sessions.ts) and decide first.
- */
-// (Revision 5 of the foundation design, 2026-12-10: 30 days, was 12 hours — the owner asked to stay signed in. What the short clock
-// protected is kept by the proof every money, stops-someone and site-key command needs within five minutes of a fresh password + code.)
+/** The original login limit survives session rotations. Better Auth also disables automatic session refresh. */
 export const OPERATOR_SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 /** The people's password rule (src/auth/auth.ts): the same bounds for operators, who also need a code. */

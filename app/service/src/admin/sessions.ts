@@ -8,25 +8,14 @@ import type { Role } from "./permissions.ts";
 /**
  * The three server-side clocks of an operator session (docs/design/2026-12-07-admin-foundation.md §2d), kept in `operator_sessions`
  * (migration 091), one row per Better Auth session of the operators' instance, and decided on the database's clock:
- * - the original login: 12 hours (`OPERATOR_SESSION_SECONDS`), kept across every replacement of the session;
- * - the last deliberate activity: 30 minutes (`IDLE_SECONDS`); a request marked `BACKGROUND_HEADER` does not count;
- * - the last factor proof: a `money` or `stops-someone` command needs one made for its operation id and exactly that command as asked
- *   (migration 115's `proof_hash`) within 5 minutes (`PROOF_SECONDS`), used once (`consumeProof`); a command never renews it.
+ * - the original login (OPERATOR_SESSION_SECONDS), kept across every replacement of the session;
+ * - the last deliberate activity (IDLE_SECONDS), excluding requests marked BACKGROUND_HEADER;
+ * - the last password and authenticator code, never renewed by a command.
  * A session whose row says `enrolment_only` (a password alone, or a backup code) may only finish enrolment.
  */
 
-/** Idle limit: OWASP gives 15–30 minutes as the common range for low-risk applications, and the back office's reads are metadata (§2d). */
-// (Revision 5, 2026-12-10: 7 days, was 30 minutes — see `OPERATOR_SESSION_SECONDS`.)
 export const IDLE_SECONDS = 7 * 24 * 60 * 60;
-/** A factor proof's life: OWASP gives 2–5 minutes for high-value applications (§2d). */
-export const PROOF_SECONDS = 5 * 60;
-/**
- * The pages of the site's models and vendors (docs/design/2026-12-16-admin-models-and-services.md §2): password and code once per 15
- * minutes there, not at every save (GitHub's sudo mode keeps two hours) — a command that says so (`Command.proofWindow`) takes the
- * session's last factor proof within this long. Points, people's accounts and whatever makes somebody a new recipient of people's words
- * still take a proof made for exactly that operation.
- */
-export const PAGE_PROOF_SECONDS = 15 * 60;
+const PROOF_SECONDS = 6 * 60 * 60;
 /** A request the admin app makes by itself (a refresh, a poll), not the operator: it never moves the activity clock (§2d). */
 export const BACKGROUND_HEADER = "x-admin-background";
 
@@ -38,23 +27,20 @@ export interface OperatorSession {
   enrolmentOnly: boolean;
   loginAt: Date;
   activityAt: Date;
-  factorAt: Date | null;
 }
 
 /**
  * Writes the row of a new operator session. `loginAt` null: the original login is now (a sign-in); else the replaced session's (an
- * enrolment, a proof). `factor`: a code was proven by this sign-in (now is the last factor proof), for the one command `proof` names when
- * the admin app named one (its operation id and `proofHash`); without a factor the session is enrolment-only.
+ * enrolment, a proof). Only a verified authenticator code starts the window. A backup code allows enrolment alone.
  */
 export async function recordSession(
   q: Queryable,
-  s: { sessionId: string; operatorId: string; loginAt: Date | null; factor: boolean; proof: { operationId: string; hash: string } | null },
+  s: { sessionId: string; operatorId: string; loginAt: Date | null; factor: boolean },
 ): Promise<void> {
-  const proof = s.factor ? s.proof : null;
   await q.query(
-    `insert into public.operator_sessions (session_id, operator_id, login_at, activity_at, factor_at, proof_operation_id, proof_hash, enrolment_only)
-     values ($1, $2, coalesce($3::timestamptz, now()), now(), case when $4::boolean then now() end, $5::uuid, $6, not $4::boolean)`,
-    [s.sessionId, s.operatorId, s.loginAt, s.factor, proof?.operationId ?? null, proof?.hash ?? null],
+    `insert into public.operator_sessions (session_id, operator_id, login_at, activity_at, factor_at, enrolment_only)
+     values ($1, $2, coalesce($3::timestamptz, now()), now(), case when $4::boolean then now() end, not $4::boolean)`,
+    [s.sessionId, s.operatorId, s.loginAt, s.factor],
   );
 }
 
@@ -79,12 +65,11 @@ interface Row {
   enrolment_only: boolean;
   login_at: Date;
   activity_at: Date;
-  factor_at: Date | null;
   over: boolean;
 }
 
 /**
- * The operator session a request carries, after all three clocks (§2d): 401 `unauthenticated` without one (or one we never recorded, or
+ * The operator session a request carries, after the login and idle limits (§2d): 401 `unauthenticated` without one (or one we never recorded, or
  * of a disabled operator: ended), 401 `session_expired` when the original login or the idle clock has run out (ended), 403
  * `enrolment_required` for an enrolment-only session unless `allowEnrolment`. A request not marked `BACKGROUND_HEADER` moves the
  * activity clock.
@@ -93,7 +78,7 @@ export async function requireOperator(op: OperatorAuth, db: Queryable, req: Fast
   const found = await betterAuthSession(op, req);
   if (!found) throw new AppError(401, "unauthenticated");
   const { rows } = await db.query<Row>(
-    `select s.session_id, s.operator_id, o.name, o.role, o.disabled_at is not null as disabled, s.enrolment_only, s.login_at, s.activity_at, s.factor_at,
+    `select s.session_id, s.operator_id, o.name, o.role, o.disabled_at is not null as disabled, s.enrolment_only, s.login_at, s.activity_at,
             (now() - s.login_at >= make_interval(secs => $2) or now() - s.activity_at >= make_interval(secs => $3)) as over
        from public.operator_sessions s join public.operators o on o.id = s.operator_id
       where s.session_id = $1`,
@@ -122,36 +107,15 @@ export async function requireOperator(op: OperatorAuth, db: Queryable, req: Fast
     enrolmentOnly: row.enrolment_only,
     loginAt: row.login_at,
     activityAt,
-    factorAt: row.factor_at,
   };
 }
 
-/** Whether the session's last factor proof is within `seconds` (`PAGE_PROOF_SECONDS`): not spent, only read. */
-export async function factorWithin(q: Queryable, sessionId: string, seconds: number): Promise<boolean> {
-  const { rowCount } = await q.query("select 1 from public.operator_sessions where session_id = $1 and factor_at > now() - make_interval(secs => $2)", [sessionId, seconds]);
-  return (rowCount ?? 0) === 1;
-}
-
-/** When the session's last factor proof stops opening the pages of `PAGE_PROOF_SECONDS` (ISO), or null when it does not now. */
-export async function pageProofUntil(q: Queryable, sessionId: string): Promise<string | null> {
-  const { rows } = await q.query<{ until: Date | null }>(
-    "select factor_at + make_interval(secs => $2) as until from public.operator_sessions where session_id = $1 and factor_at > now() - make_interval(secs => $2)",
-    [sessionId, PAGE_PROOF_SECONDS],
+/** The fixed end of a current proof on the database clock. Dispatch reads it again in the transaction that runs the command. */
+export async function proofUntil(q: Queryable, sessionId: string): Promise<string | null> {
+  const { rows } = await q.query<{ until: Date }>(
+    `select factor_at + make_interval(secs => $2) as until from public.operator_sessions
+      where session_id = $1 and not enrolment_only and factor_at > now() - make_interval(secs => $2)`,
+    [sessionId, PROOF_SECONDS],
   );
-  return rows[0]?.until ? rows[0].until.toISOString() : null;
-}
-
-/**
- * Uses the session's factor proof for `operationId` asked as `hash` (src/admin/operations.ts `proofHash`: the command, its input, reason
- * and case): true once, when the proof was made for exactly that within `PROOF_SECONDS`; it is spent then (a command never renews it,
- * §2d). For the dispatcher, inside the command's transaction (a refusal rolls the spend back with everything else: the proof stays good
- * for what it was made for, and only for that).
- */
-export async function consumeProof(q: Queryable, sessionId: string, operationId: string, hash: string): Promise<boolean> {
-  const { rowCount } = await q.query(
-    `update public.operator_sessions set proof_operation_id = null, proof_hash = null
-      where session_id = $1 and proof_operation_id = $2::uuid and proof_hash = $3 and factor_at > now() - make_interval(secs => $4)`,
-    [sessionId, operationId, hash, PROOF_SECONDS],
-  );
-  return (rowCount ?? 0) === 1;
+  return rows[0]?.until.toISOString() ?? null;
 }

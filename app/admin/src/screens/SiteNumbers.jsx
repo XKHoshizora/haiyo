@@ -36,8 +36,8 @@ import { formatPoints, toMicro } from "../kit/points.js";
  * closes. 修改 (`siteNumber.set`) shows today's → the new value and when it takes effect (a daily amount at the next reset, a price from
  * the next reply), refuses what is out of range as the service does, and past threefold asks for the number again. 撤回 and 恢复
  * (`siteNumber.clear`, `action` `withdraw` / `restore`) are two buttons for two intentions: take back a change still waiting, or put the
- * deployment's value back — a daily amount from the next reset, asked twice past threefold as a change is. All are money commands: a fresh
- * password + code. The owner's alone (`site.numbers`). What an ordinary day would cost with the new number is not said: no measured day
+ * deployment's value back — a daily amount from the next reset, asked twice past threefold as a change is. All require the money
+ * commands' session proof. The owner's alone (`site.numbers`). What an ordinary day would cost with the new number is not said: no measured day
  * exists to say it honestly from.
  */
 

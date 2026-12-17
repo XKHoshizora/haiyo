@@ -43,11 +43,10 @@ import { formatAgo, formatTime } from "../kit/format.js";
  * changed or cleared, or the page is left. The columns are fixed, so nothing moves when a button spins or a result appears. The owner's
  * alone (`site.secrets`).
  *
- * A typed key goes to the service once, in `secret.set`'s request: it is in no storage of the browser and not in the proof's binding
- * (kit/CommandDialog.jsx `secretFields`), and the dialog never shows it again.
+ * Only the secret.set request carries the typed key. CommandDialog keeps it out of browser storage, even on a retry.
  *
  * Push (手机推送（iOS 通知）, revision 5): its key is the `.p8` WITH its key id — 更换 asks for both (the `.p8` pasted, or chosen as a
- * file and read here in the browser), sends them as one `value`, and clears both inputs after the answer, a receipt or a refusal. Its row
+ * file and read here in the browser), sends them as one `value`, and clears both inputs after the decision. Its row
  * says, above its test's outcome, what Apple last said per environment (`apple`: the proof a key works is a push delivered with it) —
  * read again every `PUSH_REREAD_MS` while the row is on the page — and the page says in one line how to change the key without a gap.
  */
@@ -248,7 +247,7 @@ export function ServicesScreen() {
   );
 }
 
-/** 更换 / 填写: one hidden field for this use's key, sent once in `secret.set` and never kept (`secretFields`). */
+/** 更换 / 填写: one hidden field for this use's key. Only secret.set carries it, and storage omits it. */
 function SetKeyDialog({ row, onReceipt, onClose }) {
   const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";
   return (
@@ -335,10 +334,8 @@ function pushValueOf(v) {
 }
 
 /**
- * Push's 更换 / 填写 (revision 5 §2): the key's id and its `.p8` in one dialog, combined into the one secret field `value` — so neither is
- * kept in the browser's storage nor bound into the proof (`secretFields`) — and both inputs cleared after the answer (`clearFields`: a
- * receipt or a refusal; kept only while the answer is uncertain). Each must not be empty; the service checks the pair as start-up checks
- * it and names the one that is wrong.
+ * Push's 更换 / 填写 combines the key id and .p8 into one value. CommandDialog keeps both in memory only and clears them together
+ * after a receipt or a refusal other than proof_required. The service checks the pair and names the one that is wrong.
  */
 function SetPushKeyDialog({ row, onReceipt, onClose }) {
   const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";

@@ -8,8 +8,7 @@ import { ApiError, useApi } from "./api.js";
  * - `signedOut`: no session, or its clocks ran out (401);
  * - `enrolment`: a session that may only finish enrolment (a password alone before an authenticator exists, or a backup code);
  * - `signedIn`: a full session, with the role's permissions (what the menu and the buttons offer; the service decides again).
- * The fourth state, "needs step-up", belongs to one command: a `money` command asks for a fresh password + code proof bound to its own
- * operation and input (`proveFor`), inside its dialog (kit/CommandDialog.jsx).
+ * The service supplies proofUntil for every dialog; a confirmation reads it again (`useReadProof`).
  */
 
 export const SESSION_KEY = ["session"];
@@ -29,7 +28,7 @@ export function useOperatorSession() {
       }
       if (s.enrolmentOnly) return { state: "enrolment", name: s.name, role: s.role, permissions: [] };
       const me = await api.get("/api/admin/me");
-      return { state: "signedIn", name: me.name, role: me.role, permissions: me.permissions, operatorId: me.operatorId };
+      return { state: "signedIn", name: me.name, role: me.role, permissions: me.permissions, operatorId: me.operatorId, proofUntil: s.proofUntil ?? null };
     },
     staleTime: Infinity,
     retry: false,
@@ -81,9 +80,9 @@ export async function signInPassword(api, { email, password }) {
   return { twoFactor: r?.twoFactorRedirect === true };
 }
 
-/** The authenticator code of a sign-in (or of an enrolment), with the one command it proves (`proof`) when it is a step-up. */
-export function verifyCode(api, { code, proof }) {
-  return api.post(`${AUTH}/two-factor/verify-totp`, { code, ...(proof ? { proof } : {}) });
+/** An authenticator code finishes sign-in or enrolment. */
+export function verifyCode(api, { code }) {
+  return api.post(`${AUTH}/two-factor/verify-totp`, { code });
 }
 
 export function verifyBackupCode(api, { code }) {
@@ -103,14 +102,35 @@ export async function setPassword(api, { token, newPassword }) {
 }
 
 /**
- * The step-up proof (§2d "Last factor proof"): a fresh password + code sign-in made for exactly one command as it will be sent —
- * its operation id, name, input, reason and case (`proof`, app/service/src/admin/operations.ts PROOF_FOR). It replaces the session; the
- * command must then be sent within 5 minutes, with exactly that body.
+ * Reads until when password and code are not asked again, and changes nothing else of the session the app holds. A failed read changes
+ * nothing at all: it must never take the screens down while a command is on its way (the service's `proof_required` covers a stale value).
  */
-export async function proveFor(api, { email, password, code, proof }) {
-  const first = await signInPassword(api, { email, password });
-  if (!first.twoFactor) throw new ApiError({ status: 403, code: "enrolment_required", line: "这个账号还没有绑定验证器，请先完成绑定" });
-  await verifyCode(api, { code, proof });
+export function useReadProof() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return async () => {
+    try {
+      const { proofUntil = null } = await api.get("/api/admin/session");
+      qc.setQueryData(SESSION_KEY, (s) => (s?.state === "signedIn" ? { ...s, proofUntil } : s));
+    } catch {
+      // the value held stays
+    }
+  };
+}
+
+/** Both kinds of dialog use a fresh sign-in and the new session's deadline. */
+export function useConfirmIdentity() {
+  const api = useApi();
+  const session = useSession();
+  const readProof = useReadProof();
+  return async (values) => {
+    const email = session.email ?? String(values.email ?? "").trim();
+    const first = await signInPassword(api, { email, password: values.password ?? "" });
+    if (!first.twoFactor) throw new ApiError({ status: 403, code: "enrolment_required", line: "这个账号还没有绑定验证器，请先完成绑定" });
+    await verifyCode(api, { code: String(values.code ?? "").trim() });
+    session.setEmail?.(email);
+    await readProof();
+  };
 }
 
 export async function signOut(api, queryClient) {

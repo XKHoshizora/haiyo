@@ -7,14 +7,13 @@ import { AppError } from "../errors.ts";
 import { addressKey, clientIp } from "../limits.ts";
 import { logSecurity } from "./audit.ts";
 import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
-import { COMMANDS, digested, registerCommandRoutes } from "./commands.ts";
+import { registerCommandRoutes } from "./commands.ts";
 import { operatorNoticeMail } from "./mail.ts";
-import { PROOF_FOR, proofHash, type ProofFor } from "./operations.ts";
 import { registerReadRoutes } from "./reads/routes.ts";
 import { registerSiteRoutes } from "./site-routes.ts";
 import { voidFactors } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
-import { IDLE_SECONDS, betterAuthSession, endSession, recordSession, requireOperator } from "./sessions.ts";
+import { IDLE_SECONDS, betterAuthSession, endSession, proofUntil, recordSession, requireOperator } from "./sessions.ts";
 
 /**
  * The back office's routes on the admin host (docs/design/2026-12-07-admin-foundation.md §2a, §2d): the operators' Better Auth mount
@@ -60,9 +59,8 @@ const BODIES: Record<Endpoint, z.ZodType> = {
   "POST /sign-out": z.object({}).nullish(),
   "POST /reset-password": z.object({ token: storable(512), newPassword: password }),
   "POST /two-factor/enable": z.object({ password }),
-  // `proof`: the one command this proof is for, as the dialog will send it (its operation id, name, input, reason, case); kept on the new
-  // session as the operation id and `proofHash`, never sent to Better Auth. Without it the sign-in proves the factor and authorises nothing.
-  "POST /two-factor/verify-totp": z.object({ code: storable(16), proof: PROOF_FOR.optional() }),
+  // Older pages may still include a proof object. Strip unknown fields and forward only the code.
+  "POST /two-factor/verify-totp": z.object({ code: storable(16) }),
   "POST /two-factor/verify-backup-code": z.object({ code: storable(32) }),
 };
 
@@ -323,7 +321,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
           const s = await operatorOfSession(t, token);
           if (!s) return new Refusal(401, "unauthenticated");
           if (valid !== null && valid.operatorId === s.operatorId) await endSession(t, valid.sessionId);
-          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, proof: null });
+          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false });
           return response;
         }
         case "POST /two-factor/verify-totp": {
@@ -334,12 +332,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
           // is still good and the same operator's; the replaced one is void (a proof's, here; an enrolment's, Better Auth did).
           const same = valid !== null && valid.operatorId === s.operatorId && valid.sessionId !== s.sessionId ? valid : null;
           if (same) await endSession(t, same.sessionId);
-          const asked = enrolling ? undefined : (req.body as { proof?: ProofFor }).proof;
-          // (What the proof's hash covers of the input is the command's to say — `digested`: a key typed into `secret.set` is in no stored
-          // hash, whether or not the dialog sent it here.)
-          const named = asked !== undefined && Object.hasOwn(COMMANDS, asked.command) ? COMMANDS[asked.command] : undefined;
-          const proof = asked === undefined ? null : { operationId: asked.operationId.toLowerCase(), hash: proofHash(asked.command, digested(named, asked.input), asked.reasonCategory, asked.caseRef ?? null) };
-          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: same?.loginAt ?? null, factor: true, proof });
+          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: same?.loginAt ?? null, factor: true });
           return response;
         }
         case "POST /two-factor/verify-backup-code": {
@@ -351,7 +344,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
           const s = await operatorOfSession(t, token);
           if (!s) return new Refusal(401, "unauthenticated");
           await t.query(`delete from operator_auth.session where "userId" = $1 and id <> $2`, [s.loginId, s.sessionId]);
-          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, proof: null });
+          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false });
           return response;
         }
         case "POST /reset-password": {
@@ -459,6 +452,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
             enrolmentOnly: z.boolean(),
             loginEndsAt: z.string(),
             idleEndsAt: z.string(),
+            proofUntil: z.string().nullable(),
           }),
         },
       },
@@ -472,6 +466,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
         enrolmentOnly: s.enrolmentOnly,
         loginEndsAt: new Date(s.loginAt.getTime() + OPERATOR_SESSION_SECONDS * 1000).toISOString(),
         idleEndsAt: new Date(s.activityAt.getTime() + IDLE_SECONDS * 1000).toISOString(),
+        proofUntil: await proofUntil(db, s.sessionId),
       };
     },
   );

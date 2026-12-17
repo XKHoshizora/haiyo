@@ -12,7 +12,7 @@ import { settle } from "../src/metering/settle.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
 import { backendPid, waitersBehind } from "./helpers/locks.ts";
-import { ADMIN_ENV, ADMIN_ORIGIN, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolledOwner, makePerson, type Owner, type Person, type ProofFor } from "./helpers/operators.ts";
+import { ADMIN_ENV, ADMIN_ORIGIN, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolledOwner, makePerson, type Owner, type Person } from "./helpers/operators.ts";
 import { totpCode } from "./helpers/totp.ts";
 
 /**
@@ -42,15 +42,14 @@ const body = (input: Record<string, unknown>, over: Partial<{ operationId: strin
 });
 type Body = ReturnType<typeof body>;
 
-/** The proof made inside the dialog for `b` of `command` (a fresh password + code in `browser`), then the command itself. */
-async function proveIn(browser: Browser, uri: string, proof: ProofFor): Promise<void> {
+/** Sign in on a second browser for the concurrent reversal. */
+async function proveIn(browser: Browser, uri: string): Promise<void> {
   const first = await browser.call("POST", "/api/admin/auth/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
   expect(first.json).toMatchObject({ twoFactorRedirect: true });
-  expect((await browser.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri), proof })).status).toBe(200);
+  expect((await browser.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) })).status).toBe(200);
 }
 const post = (browser: Browser, command: string, b: Body) => browser.call("POST", `/api/admin/commands/${command}`, b);
 async function send(o: Owner, command: string, b: Body) {
-  await o.prove({ command, ...b });
   return post(o.b, command, b);
 }
 
@@ -94,6 +93,28 @@ async function runningReply(owner: string, hold: number | bigint, chargeTo: "bal
 }
 
 describe("account.grant (发放点数)", () => {
+  it("grants inside six hours without extending the window, refuses a second later and accepts the same operation after confirmation", async () => {
+    const { o } = await ready();
+    const person = await makePerson(db, "window_test");
+    const grant = (points: string) => body({ principalId: person.id, points });
+    const first = grant("1");
+    const next = grant("2");
+    const until = async () => (await o.b.call("GET", "/api/admin/session")).json.proofUntil;
+    await db.query("update operator_sessions set factor_at = now() - interval '5 hours 59 minutes' where operator_id = $1", [o.operatorId]);
+    const end = await until();
+    expect(typeof end).toBe("string");
+    expect((await post(o.b, "account.grant", first)).status).toBe(200);
+    expect(await until()).toBe(end);
+    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where operator_id = $1", [o.operatorId]);
+    expect(await post(o.b, "account.grant", next)).toMatchObject({ status: 403, json: { error: "proof_required" } });
+    expect(await post(o.b, "account.grant", first)).toMatchObject({ status: 200, json: { replayed: true } });
+    expect(await balance(person.id)).toBe(micro(1));
+    expect((await o.prove()).status).toBe(200);
+    expect((await post(o.b, "account.grant", next)).status).toBe(200);
+    expect(await balance(person.id)).toBe(micro(3));
+    expect(await ledger(person.id)).toHaveLength(2);
+  });
+
   it("refuses with §3's sentences — no link, the operator's own account, an Agent, a bad amount, no ceiling, past the ceiling — and changes nothing", async () => {
     const o = await enrolledOwner(app, db);
     const mika = await makePerson(db, "mika_grant");
@@ -113,8 +134,8 @@ describe("account.grant (发放点数)", () => {
     }
     // The owner role has no number yet: it cannot grant.
     expect(await grant({ principalId: mika.id, points: "1" })).toMatchObject({ status: 409, json: { error: "over_ceiling", left: "0", message: "这个数超过了今天还能发放的 0 点" } });
-    // Without a proof for it: §3's sentence for the code.
-    expect(await post(o.b, "account.grant", body({ principalId: mika.id, points: "1" }))).toMatchObject({ status: 403, json: { error: "proof_required", message: "验证码不对或已过期，请重新输入" } });
+    await db.query("update operator_sessions set factor_at = now() - interval '6 hours' where operator_id = $1", [o.operatorId]);
+    expect(await post(o.b, "account.grant", body({ principalId: mika.id, points: "1" }))).toMatchObject({ status: 403, json: { error: "proof_required", message: "距离上次确认身份已超过 6 小时，请重新输入密码和验证码" } });
 
     expect(await ledger(mika.id)).toEqual([]);
     expect(await ledger(me.id)).toEqual([]);
@@ -211,11 +232,10 @@ describe("account.grant (发放点数)", () => {
 });
 
 describe("release gate 3: a lost response retried pays once", () => {
-  it("the same operation sent again (its one proof spent) answers the same receipt; a concurrent pair with one id pays once; the ceiling is charged once", async () => {
+  it("the same operation sent again answers the same receipt; a concurrent pair with one id pays once; the ceiling is charged once", async () => {
     const { o } = await ready(10_000);
     const mika = await makePerson(db, "mika_gate3");
     const b = body({ principalId: mika.id, points: "500" });
-    await o.prove({ command: "account.grant", ...b });
     const first = await post(o.b, "account.grant", b);
     expect(first.status).toBe(200);
     // The answer was lost; the dialog sends the very same request again (「发出去了没有还不确定，正在核对……」).
@@ -230,7 +250,6 @@ describe("release gate 3: a lost response retried pays once", () => {
 
     // Two copies of one request at once: one effect, one receipt twice.
     const pair = body({ principalId: mika.id, points: "200" });
-    await o.prove({ command: "account.grant", ...pair });
     const [x, y] = await Promise.all([post(o.b, "account.grant", pair), post(o.b, "account.grant", pair)]);
     expect([x.status, y.status]).toEqual([200, 200]);
     expect(x.json.receipt).toEqual(y.json.receipt);
@@ -257,7 +276,6 @@ describe("account.takeBack (收回点数): bounded by the unreserved balance", (
     // taken back. Read before it (100 less 20 and 30 held): 50. Asking for 55 tells the two apart: held settlement's transaction
     // open until the real dispatch waits behind its account lock, the take-back must be the fresh read's 200, never a stale 409.
     const b = body({ principalId: id, points: "55" });
-    await o.prove({ command: "account.takeBack", ...b });
     const { request, waited, paid } = await db.tx(async (t) => {
       const pid = await backendPid(t);
       const paid = await settle(t, app.deps.config, run, null, { inputChars: 10_000, outputChars: 0 }, "done", new Date(), { log: app.log });
@@ -312,7 +330,6 @@ describe("release gate 4: a concurrent grant and spend stays consistent", () => 
     const mika = await makePerson(db, "mika_gate4");
     expect((await send(o, "account.grant", body({ principalId: mika.id, points: "100" }))).status).toBe(200);
     const b = body({ principalId: mika.id, points: "250" });
-    await o.prove({ command: "account.grant", ...b });
     const results = await Promise.all([post(o.b, "account.grant", b), spend(mika.id, 10), spend(mika.id, 20), spend(mika.id, 5), spend(mika.id, 15)]);
     expect((results[0] as { status: number }).status).toBe(200);
     expect(await balance(mika.id)).toBe(micro(300));
@@ -327,7 +344,6 @@ describe("release gate 4: a concurrent grant and spend stays consistent", () => 
       expect((await send(o, "account.grant", body({ principalId: mika.id, points: "100" }))).status).toBe(200);
       const run = await runningReply(mika.id, 30);
       const b = body({ principalId: mika.id, points: "70" });
-      await o.prove({ command: "account.takeBack", ...b });
       const [taken] = await Promise.all([post(o.b, "account.takeBack", b), spend(mika.id, 30, run)]);
       expect(taken.status).toBe(200);
       expect(await balance(mika.id)).toBe("0");
@@ -413,8 +429,7 @@ describe("account.reverse (撤销这笔)", () => {
     const second = new Browser(() => app, ADMIN_ORIGIN);
     const a = body({ principalId: mika.id, entryId });
     const c = body({ principalId: mika.id, entryId });
-    await o.prove({ command: "account.reverse", ...a });
-    await proveIn(second, o.uri, { command: "account.reverse", ...c });
+    await proveIn(second, o.uri);
     const [x, y] = await Promise.all([post(o.b, "account.reverse", a), post(second, "account.reverse", c)]);
     expect([x.status, y.status].sort()).toEqual([200, 409]);
     expect([x.json.error, y.json.error].filter(Boolean)).toEqual(["already_reversed"]);

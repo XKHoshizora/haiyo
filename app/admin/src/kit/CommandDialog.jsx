@@ -1,37 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Form, Input, Modal, Radio, Result, Space, Spin, Typography } from "antd";
-import { canonical, newOperationId, useApi } from "./api.js";
+import { newOperationId, useApi } from "./api.js";
 import { CASE_REF, CASE_REF_HINT, CHECKING, PROOF_LINE, REASONS, RETYPE_SECRET, UNCERTAIN, operationShort } from "./copy.js";
-import { proveFor, useSession } from "./session.js";
+import { useConfirmIdentity, useReadProof, useSession } from "./session.js";
 
 /**
- * One command, end to end (docs/design/2026-12-07-admin-foundation.md §2c, §2d, §2g, §3): the form → for a `money` command the step-up
- * proof (password + code, a fresh sign-in made for exactly this request) → pending → the receipt (「操作号 …」) or the refusal's line.
+ * One command, end to end (docs/design/2026-12-07-admin-foundation.md §2c, §2d, §2g, §3): form, password and code when needed,
+ * pending, then the receipt (「操作号 …」) or the refusal's line.
  *
  * - The operation id is made when the dialog first submits and kept until a receipt is shown: in memory, and in `sessionStorage`
  *   while an answer is awaited, so a reload during the wait still knows what was sent. A refusal keeps it (the service rolled the
  *   binding back with everything else); a new dialog is a new operation.
- * - The proof is bound to the request as it will be sent (operation id, command, input, reason, case: app/service/src/admin/operations.ts
- *   PROOF_FOR); the dialog asks for it again whenever any of those changes, or when the 5 minutes are nearly over, or when the service
- *   answers `proof_required`.
+ * - The session deadline controls the prompt. The service can still ask for proof if the clocks disagree.
  * - A lost answer (the network, a gateway, a 5xx) shows 「发出去了没有还不确定」: the form is locked, and the operator's 「核对」 sends
  *   the SAME request again — the same operation id and body, which the service answers with the stored receipt if the first one
  *   committed and runs once if it never arrived (§2g "A retry after a lost answer never pays twice"). Nothing is ever re-sent by itself,
  *   and never under a new operation id.
  * - A field the operator types that must never be kept (`secretFields`: a key typed into `secret.set`, docs/design/2026-12-09-admin-
- *   external-services.md revision 2 §1) is held in memory alone: the copy in `sessionStorage` is the request WITHOUT it, and so is the
- *   proof's binding (the service's fingerprints leave the same fields out: the command's `digest`, app/service/src/admin/registry.ts —
- *   the two lists must agree, or the proof does not match). A lost answer in this tab is checked as above, with the value still in
- *   memory. After a reload the value is gone, so the request cannot be checked: the dialog asks for it again and sends it under a NEW
+ *   external-services.md revision 2 §1) stays in memory alone. A lost answer can be checked in this tab. After a reload the value
+ *   is gone, so the dialog asks for it again and sends it under a NEW
  *   operation id — the service replays an operation by its id and the kept fields alone, so a value retyped under the old id would get
  *   the first request's receipt while the first value (if it arrived) stays in place; a new id stores what was typed now, whatever
- *   happened to the first. After a definite answer — a receipt or a refusal — the typed value is cleared from the form, and so is every
- *   form field `clearFields` names, when a secret field's value is made of several (push's key id and `.p8`, combined into `value` by
- *   `toInput`); it is kept only while the answer is uncertain.
+ *   happened to the first. A receipt or a refusal clears the secret and its component fields (push's key id and .p8). The only
+ *   exception is proof_required, so the operator can confirm without having to paste the key again.
  */
 
-/** The service's proof lives 5 minutes (app/service/src/admin/sessions.ts PROOF_SECONDS); asked again a little before, not after. */
-export const PROOF_REUSE_MS = 4 * 60 * 1000;
 const STORE_PREFIX = "haiyo-admin.operation.";
 
 const storeKey = (command, target) => `${STORE_PREFIX}${command}.${target ?? "-"}`;
@@ -64,7 +57,7 @@ function clearStored(key) {
  */
 export const forgetKept = (command, target) => clearStored(storeKey(command, target));
 
-/** `body` without the input fields that are never kept nor sent beside the command (`secretFields`). */
+/** Only nonsecret fields may survive a reload. */
 function withoutSecrets(body, secretFields) {
   if (secretFields.length === 0) return body;
   return { ...body, input: Object.fromEntries(Object.entries(body.input).filter(([k]) => !secretFields.includes(k))) };
@@ -119,21 +112,27 @@ export function CommandDialog({
   const [refusal, setRefusal] = useState(null);
   const [answer, setAnswer] = useState(null);
   const operationRef = useRef(retyping ? null : (kept?.operationId ?? null));
-  const provedRef = useRef(null);
-  const [, setTick] = useState(0);
+  const confirmIdentity = useConfirmIdentity();
+  const [proofRequired, setProofRequired] = useState(false);
+  const until = Date.parse(session.proofUntil);
+  const needsProof = proofRequired || (requireProof && !(until > Date.now()));
 
-  // While a proof is held, re-render when it is about to lapse so the proof fields come back by themselves.
+  // The window may have been opened again in another tab since this one read it.
+  const readProof = useReadProof();
+  const [stale] = useState(needsProof);
   useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 15_000);
-    return () => clearInterval(t);
+    if (stale) void readProof();
+    // (Once, as the dialog opens.)
   }, []);
 
-  // What a proof is bound to: the request without its secret fields, as the service hashes it.
-  const proofOf = (body) => ({ command, ...withoutSecrets(body, secretFields) });
-  const proofKey = (body) => canonical(proofOf(body));
-  const current = requestOf(values, operationRef.current ?? "", toInput, fixedReason);
-  const proofHeld = provedRef.current !== null && current !== null && provedRef.current.key === proofKey(current) && Date.now() - provedRef.current.at < PROOF_REUSE_MS;
-  const needsProof = requireProof && !proofHeld;
+  // Show the fields at expiry even if the operator has left the form untouched.
+  useEffect(() => {
+    if (!requireProof || !Number.isFinite(until)) return;
+    const delay = until - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(() => setProofRequired(true), delay);
+    return () => clearTimeout(timer);
+  }, [requireProof, until]);
 
   async function send(body, checking = false) {
     // Kept for a reload: never a secret field (the whole request, secrets included, is in memory alone: `pending`).
@@ -142,8 +141,6 @@ export function CommandDialog({
     setPending(body);
     setRefusal(null);
     setPhase(checking ? "checking" : "pending");
-    // A definite answer, a receipt or a refusal: what was typed of a secret leaves the form (it stays mounted, hidden behind a receipt).
-    // Only while the answer is uncertain is it kept, in memory, for 「核对」 to send the same request again.
     const blankTyped = () => {
       if (clearFields.length === 0) return;
       const blank = Object.fromEntries(clearFields.map((f) => [f, ""]));
@@ -166,9 +163,13 @@ export function CommandDialog({
       // A definite answer: nothing of this request committed (the service rolled it back whole).
       clearStored(key);
       setPending(null);
-      blankTyped();
-      if (err?.code === "proof_required") provedRef.current = null;
-      setRefusal(err?.line ?? String(err));
+      if (err?.code === "proof_required") {
+        // Expiry asks for confirmation. Only a failed sign-in should say the code was wrong.
+        setProofRequired(true);
+      } else {
+        blankTyped();
+        setRefusal(err?.line ?? String(err));
+      }
       setPhase("form");
     }
   }
@@ -179,18 +180,16 @@ export function CommandDialog({
     const body = requestOf(all, operationId, toInput, fixedReason);
     if (body === null) return;
     if (needsProof) {
-      const email = session.email ?? String(all.email ?? "").trim();
       setPhase("proving");
       try {
-        await proveFor(api, { email, password: all.password ?? "", code: String(all.code ?? "").trim(), proof: proofOf(body) });
+        await confirmIdentity(all);
       } catch (err) {
         form.setFieldsValue({ code: "" });
         setRefusal(err?.line ?? String(err));
         setPhase("form");
         return;
       }
-      provedRef.current = { key: proofKey(body), at: Date.now() };
-      session.setEmail?.(email);
+      setProofRequired(false);
       form.setFieldsValue({ password: "", code: "" });
     }
     await send(body);

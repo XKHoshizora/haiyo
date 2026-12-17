@@ -26,7 +26,7 @@ export const CASE_REF_HINT = "选填，只能用字母、数字和横线";
 export const CASE_REF = /^[A-Za-z0-9-]{1,32}$/;
 
 /** §3's step-up line in the dialog. */
-export const PROOF_LINE = "为了安全，请再确认一次是你：";
+export const PROOF_LINE = "确认是你本人。接下来 6 小时内不再问。";
 
 /** §3: a bad amount (the service's own sentence for `invalid_points`). */
 export const INVALID_POINTS = "点数要大于 0，最多 6 位小数";
@@ -145,10 +145,6 @@ export const AUDIENCES = [
 ];
 export const audienceLabel = (a) => AUDIENCES.find((x) => x.value === a)?.label ?? a;
 export const NO_LINK_FOR_ME = "要先只给你自己试，先在「找人」里找到你自己的账号，点「关联」。";
-/**
- * The same example for every model: one ordinary reply (2000 tokens in, 500 out), what the service prices it at (`replyMicro`).
- */
-export const ORDINARY_REPLY = { input: 2000, output: 500 };
 /** One ordinary reply's points, short: 「一条约 0.4 点」 (at least 0.1 shown as such, less as 「不到 0.1」). */
 export function replyLine(replyMicro) {
   if (replyMicro === null || replyMicro === undefined) return "价格不明";
@@ -200,8 +196,7 @@ export function priceUnknownLine(prices, now = Date.now()) {
 /** Where a value in effect comes from (每日额度). */
 export const MODEL_SOURCES = { deployment: "部署配置", backOffice: "后台改过" };
 export const KEY_NEEDED = "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥。";
-export const PROOF_WINDOW = "确认是你本人。接下来 15 分钟，在这两页里不再问。";
-export const proofBound = (to) => `大家的话从现在起也会发给 ${to}。这一步每次都要确认是你本人。`;
+export const recipientLine = (vendor) => `大家用它聊天时，内容会发给 ${vendor}。`;
 
 /**
  * 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the free points a day, others' daily part, memory's daily amount and two prices,

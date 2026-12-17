@@ -82,7 +82,6 @@ describe("the erasure completes whatever the person did", () => {
     await setCeiling(db, "owner", 10_000n * 1_000_000n);
     const p = await person();
     const b = { operationId: randomUUID(), input: { principalId: p.id, points: "5" }, reasonCategory: "trial", caseRef: "R-1216-9" };
-    await o.prove({ command: "account.grant", ...b });
     expect((await o.b.call("POST", "/api/admin/commands/account.grant", b)).status).toBe(200);
     const receipts = async () => (await db.query<{ r: string }>("select receipt::text as r from admin_operations where receipt is not null")).rows.map((r) => r.r).join("\n");
     expect(await receipts()).toContain(p.handle);

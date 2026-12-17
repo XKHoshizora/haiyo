@@ -104,8 +104,8 @@ class AdminSession {
     }
   }
 
-  /** Password, then the authenticator code (a fresh proof, bound to the one command `proof` names, for a dangerous command). */
-  async signIn(ask: Ask, proof: { operationId: string; command: string; input: Record<string, unknown>; reasonCategory: string; caseRef?: string }): Promise<void> {
+  /** Password, then the authenticator code for this CLI session. */
+  async signIn(ask: Ask): Promise<void> {
     const email = await ask("Operator e-mail (not shown): ");
     const password = await ask("Password (not shown): ");
     const first = await this.post("/api/admin/auth/sign-in/email", { email, password });
@@ -115,7 +115,7 @@ class AdminSession {
       throw new RemoteRefused("enrolment_required", 403, "sign-in refused: this operator has no authenticator yet — finish enrolment in the back office first");
     }
     const code = await ask("Authenticator code (not shown): ");
-    const second = await this.post("/api/admin/auth/two-factor/verify-totp", { code, proof });
+    const second = await this.post("/api/admin/auth/two-factor/verify-totp", { code });
     if (second.status !== 200) throw new RemoteRefused(String(second.json?.error ?? "unauthenticated"), second.status, `sign-in refused (${String(second.json?.error ?? second.status)})`);
   }
 
@@ -148,8 +148,7 @@ export async function runRemoteCommand(origin: string, ask: Ask, command: Remote
   const session = new AdminSession(origin);
   try {
     const body = { operationId, input: command.input, reasonCategory: command.reasonCategory, ...(command.caseRef === undefined ? {} : { caseRef: command.caseRef }) };
-    // The proof names this very request: the same operation id, command, input, reason and case (src/admin/operations.ts `proofHash`).
-    await session.signIn(ask, { command: command.name, ...body });
+    await session.signIn(ask);
     const r = await session.post(`/api/admin/commands/${encodeURIComponent(command.name)}`, body, 3);
     if (r.status !== 200) throw new RemoteRefused(String(r.json?.error ?? "invalid_request"), r.status);
     return r.json as unknown as RemoteReceipt;
