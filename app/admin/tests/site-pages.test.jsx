@@ -113,6 +113,28 @@ describe("模型与功能", () => {
     expect(server.to("GET", "/api/admin/session")).toHaveLength(2);
   });
 
+  it("the session cannot be read again after the code: the page stays and the result is shown", async () => {
+    let sent = 0;
+    let reads = 0;
+    const server = siteServer({
+      "GET /api/admin/session": () => (++reads === 1 ? { json: { operatorId: "op-1", name: "站长", role: "owner", enrolmentOnly: false, proofUntil: null } } : { status: 503, json: {} }),
+      "POST /api/admin/commands/site.publish": ({ body }) => (++sent === 1 ? { status: 403, json: { error: "proof_required", message: "x" } } : receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] })),
+    });
+    renderApp(server, "/models");
+    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /不再给新的人选/ }));
+    click("保存");
+    fireEvent.change(await screen.findByLabelText("登录邮箱"), { target: { value: "owner@example.test" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "owner-password-0001" } });
+    fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
+    click("确认");
+    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(2));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.queryByText(/打不开后台/)).toBeNull();
+    expect(screen.getByRole("heading", { name: "模型与功能" })).toBeTruthy();
+  });
+
   it("names the recipient when a private model is made available to everybody", async () => {
     const server = siteServer({
       "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true, models: [...PAGE.models, model("private", { audience: "me" })] } }),

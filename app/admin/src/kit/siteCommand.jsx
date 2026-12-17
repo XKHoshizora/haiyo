@@ -16,7 +16,9 @@ export function useSiteCommand() {
   const session = useSession();
   const [asking, setAsking] = useState(null);
   const confirmIdentity = useConfirmIdentity();
-  const waiting = useRef(null);
+  // Everything refused while the dialog is open goes on, or stops, together.
+  const waiting = useRef([]);
+  const settle = (how, value) => waiting.current.splice(0).forEach((w) => w[how](value));
 
   async function run(name, input) {
     const body = { operationId: newOperationId(), input, reasonCategory: "other" };
@@ -25,8 +27,8 @@ export function useSiteCommand() {
     } catch (err) {
       if (!(err instanceof ApiError) || err.code !== "proof_required") throw err;
       await new Promise((resolve, reject) => {
-        waiting.current = { resolve, reject };
-        setAsking({ error: null });
+        waiting.current.push({ resolve, reject });
+        setAsking((a) => a ?? { error: null });
       });
       return api.command(name, body);
     }
@@ -40,12 +42,12 @@ export function useSiteCommand() {
       return;
     }
     setAsking(null);
-    waiting.current?.resolve();
+    settle("resolve");
   }
 
   const cancel = () => {
     setAsking(null);
-    waiting.current?.reject(new ApiError({ status: 0, code: "cancelled", line: "已取消" }));
+    settle("reject", new ApiError({ status: 0, code: "cancelled", line: "已取消" }));
   };
 
   const prompt = asking ? <ProofDialog asking={asking} needsEmail={!session.email} onProve={prove} onCancel={cancel} /> : null;

@@ -1206,10 +1206,6 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
-**Migration 163 (`163_admin_session.sql`).** Removes the two operation-specific proof columns and retains all session
-clocks. Down restores both columns empty, with the old checks. Undo 163 before 162.
-
-
 **Migration 115 (the back office's money: `115_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
 names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
 forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes

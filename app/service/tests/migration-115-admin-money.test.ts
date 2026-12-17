@@ -26,17 +26,18 @@ const column = async (table: string, name: string) =>
 const constraint = async (name: string) => (await db.query("select 1 from pg_constraint where conname = $1", [name])).rowCount === 1;
 
 describe("115: the back office's money", () => {
-  it("has a declared Down for the proof hash", () => {
+  it("is applied (the last migration or under later ones): a proof's hash is whole with its operation id; its Down is declared", async () => {
+    expect(await last()).toBe(lastMigration());
+    expect(await column("operator_sessions", "proof_hash")).toBe(true);
+    expect(await constraint("operator_sessions_proof_whole")).toBe(true);
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/proof_hash/);
     expect(removes).toMatch(/must be undone before 114/);
   });
 
-  it("at 115 the proof hash is whole with the operation id and Down forgets pending proofs", async () => {
+  it("Down forgets every pending proof (the code before it would spend one by its operation id alone) and drops what Up added; Up again puts it back", async () => {
     try {
       await undoAfter(url, NAME);
-      expect(await column("operator_sessions", "proof_hash")).toBe(true);
-      expect(await constraint("operator_sessions_proof_whole")).toBe(true);
       await clearOperators(db);
       await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified") values ('m115_login', 'm115', 'm115@example.test', true)`);
       await db.query(`insert into operator_auth.session (id, "expiresAt", token, "updatedAt", "userId") values ('m115_session', now() + interval '1 hour', 'm115_token', now(), 'm115_login')`);
@@ -51,8 +52,7 @@ describe("115: the back office's money", () => {
       expect(await constraint("operator_sessions_proof_whole")).toBe(false);
       expect((await db.query("select proof_operation_id, factor_at is not null as factor from operator_sessions where session_id = 'm115_session'")).rows).toEqual([{ proof_operation_id: null, factor: true }]);
       await runMigrations(url, { quiet: true });
-      // At the latest schema migration 163 has retired both columns again.
-      expect(await column("operator_sessions", "proof_hash")).toBe(false);
+      expect(await column("operator_sessions", "proof_hash")).toBe(true);
     } finally {
       await runMigrations(url, { quiet: true });
       await clearOperators(db);

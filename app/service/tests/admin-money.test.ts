@@ -135,7 +135,7 @@ describe("account.grant (发放点数)", () => {
     // The owner role has no number yet: it cannot grant.
     expect(await grant({ principalId: mika.id, points: "1" })).toMatchObject({ status: 409, json: { error: "over_ceiling", left: "0", message: "这个数超过了今天还能发放的 0 点" } });
     await db.query("update operator_sessions set factor_at = now() - interval '6 hours' where operator_id = $1", [o.operatorId]);
-    expect(await post(o.b, "account.grant", body({ principalId: mika.id, points: "1" }))).toMatchObject({ status: 403, json: { error: "proof_required", message: "验证码不对或已过期，请重新输入" } });
+    expect(await post(o.b, "account.grant", body({ principalId: mika.id, points: "1" }))).toMatchObject({ status: 403, json: { error: "proof_required", message: "距离上次确认身份已超过 6 小时，请重新输入密码和验证码" } });
 
     expect(await ledger(mika.id)).toEqual([]);
     expect(await ledger(me.id)).toEqual([]);

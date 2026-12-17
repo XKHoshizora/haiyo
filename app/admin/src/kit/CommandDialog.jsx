@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Form, Input, Modal, Radio, Result, Space, Spin, Typography } from "antd";
 import { newOperationId, useApi } from "./api.js";
 import { CASE_REF, CASE_REF_HINT, CHECKING, PROOF_LINE, REASONS, RETYPE_SECRET, UNCERTAIN, operationShort } from "./copy.js";
-import { useConfirmIdentity, useSession } from "./session.js";
+import { useConfirmIdentity, useReadProof, useSession } from "./session.js";
 
 /**
  * One command, end to end (docs/design/2026-12-07-admin-foundation.md §2c, §2d, §2g, §3): form, password and code when needed,
@@ -116,6 +116,14 @@ export function CommandDialog({
   const [proofRequired, setProofRequired] = useState(false);
   const until = Date.parse(session.proofUntil);
   const needsProof = proofRequired || (requireProof && !(until > Date.now()));
+
+  // The window may have been opened again in another tab since this one read it.
+  const readProof = useReadProof();
+  const [stale] = useState(needsProof);
+  useEffect(() => {
+    if (stale) void readProof();
+    // (Once, as the dialog opens.)
+  }, []);
 
   // Show the fields at expiry even if the operator has left the form untouched.
   useEffect(() => {

@@ -44,7 +44,7 @@ const COMMAND_LABELS = {
 };
 export const commandLabel = (name) => COMMAND_LABELS[name] ?? name;
 
-const OUTCOME_LABELS = { ok: "完成", replayed: "重复提交（未再执行）", forbidden: "无权限", proof_required: "未通过确认" };
+const OUTCOME_LABELS = { ok: "完成", replayed: "重复提交（未再执行）", forbidden: "无权限", proof_required: "先要确认身份（未执行）" };
 export const outcomeLabel = (code) => OUTCOME_LABELS[code] ?? `被拒绝（${code}）`;
 
 /** A ledger entry's kind (app/service/src/admin/reads/people.ts LedgerRow.reason). */
