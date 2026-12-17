@@ -1679,7 +1679,7 @@ export const NOTES_SECRET_CLAUSE = "，以及你没有被给到的任何笔记";
  * for a reply answering a person): a paragraph after the persona, last; empty (the default), the text is as it was. Never another Agent's.
  */
 export function groupSystemText(
-  agent: { name: string; handle: string; persona: string; bare?: string | null },
+  agent: { name: string; handle: string; persona: string; bare?: string | null; follow?: boolean },
   owner: { displayName: string },
   group: GroupScene,
   now: Date,
@@ -1709,7 +1709,8 @@ export function groupSystemText(
     ...(unasked
       ? []
       : [
-          `有人在消息里写了 @${agent.handle}${agent.bare ? `（或 @${agent.bare}）` : " "}叫你，你才回复。回答叫你的人，简短、切题；不要替别人回答。` +
+          (agent.follow ? "有人接着你之前的回答跟你说话。" : `有人在消息里写了 @${agent.handle}${agent.bare ? `（或 @${agent.bare}）` : " "}叫你，你才回复。`) +
+            "回答叫你的人，简短、切题；不要替别人回答。" +
             (calls > 1 ? `这次一共有 ${calls} 条消息叫了你（标签里写着“${CALLED}”的就是，对话里最后一条是其中之一），每条都要回答。` : ""),
         ]),
 

@@ -55,7 +55,8 @@ export async function memoryJudgementsOn(q: Queryable, day: string): Promise<num
 /**
  * The kinds that take their unit from a column of `judge_usage`: what is said in groups — `groups` (a judgement that may pick an Agent,
  * up to the groups' whole share) and `listen` (one that only listens, up to `MEMORY.listenShare` of it, so that listening never uses up
- * what unasked replies need), both on `unasked_calls` —, a picture's questions (`pictures`) and the optional question (`optional`).
+ * what unasked replies need), both on `unasked_calls` —, a picture's questions (`pictures`) and the optional questions (`optional`):
+ * checking a reply and recognising a person's follow-up in a group, including when that one request carries a volunteer pick too.
  */
 export type JudgeKind = "groups" | "listen" | "pictures" | "optional";
 

@@ -381,7 +381,7 @@ it; `app.staleRunSweep.run()` sweeps at once either way (see Agents and runs, Re
 `Deps.apns` is the APNs sender (`src/push/apns.ts`; null unless the four push variables are set); tests inject one
 pointed at a scripted local HTTP/2 server (`fakeApns()` in `tests/helpers/apns.ts`): no test reaches Apple.
 `Deps.proactive` is the proactive scheduler (`src/agents/proactive/scheduler.ts`): after a person's message in a group
-that called no Agent, it waits until nobody has written there for `PROACTIVE.debounceMs`, then has the latest message
+that called no Agent, it waits until nobody has written there for `PROACTIVE.debounceMs` (at most 1.5 seconds for a possible follow-up when enabled), then has the latest message
 judged once and acts on the outcome as on a mention's (notices published, runs announced). A message that called an
 Agent — one the trigger acted on or refused — cancels the wait, and so does an Agent's post there; any other message
 replaces the one waiting, also one whose stored mentions name an Agent the trigger ignored, whose decision then refuses
@@ -8913,13 +8913,14 @@ for a message), `"proactive": true` is 409 `proactive_unavailable`, and `GET /ap
 `proactiveAvailable: false`, so the web client shows no switch. An Agent left proactive when `JUDGE` is removed stays so, inert.
 
 `PROACTIVE`, JSON, every field optional: unset, empty or `{}` gives every default, a nested object given in part keeps the
-rest of its defaults, and an unknown key or a value out of its range stops the start, naming it. The defaults are those
-calibrated on the real judgement model (`docs/acceptance/batch2d/calibration.md`):
+rest of its defaults, and an unknown key or a value out of its range stops the start, naming it. The volunteer defaults
+come from the original calibration (`docs/acceptance/batch2d/calibration.md`). Follow-ups have their own calibration below.
 
 | Field | Default (range) | What it does |
 |---|---|---|
-| `debounceMs` | 3000 (1–60 000) | How long after a person's latest message in a group (one that called no Agent) the group's latest message is judged, when nobody has written since |
-| `transcriptMessages` | 15 (1–100) | Messages of the group the judgement model is shown, at most |
+| `followAt` | `0.5` (0–1, or `null`: closed) | At or above this probability a continuation calls the Agent even when proactive replies are off |
+| `debounceMs` | 3000 (1–60 000) | Wait after the latest message in a group, shortened to 1 500 ms for a possible follow-up if longer |
+| `transcriptMessages` | 15 (1–100) | Recent messages in the judgement, plus the reply being continued if older and visible |
 | `transcriptChars` | 300 (1–5 000) | Characters of each, at most |
 | `base` | `{"less": 0.8, "normal": 0.65, "more": 0.5}` (each 0–1) | The threshold an Agent starts from, by its owner's `proactiveLevel` |
 | `surchargeStep` | 0.1 (0–1) | What each proactive reply adds to the Agent's threshold in that group |
@@ -8972,6 +8973,25 @@ milliseconds.
 | `summaryMaxWeight` | 1000 (1–2000: the database guards a summary's items at 256 KiB) | The most a rolling summary weighs as a reply is shown it (its passage's JSON value, its people table included): an answer over it, with the names of now and every account counted at its longest, loses whole items from the top section downwards when it is stored, so a rename drops nothing later (a reply's passage shortens names first, down to nothing, when one made it heavier); the call is asked for about half of it in text, and for at most 40 items |
 | `listenShare` | 0.5 (0–1) | A group judgement with no proactive Agent to pick, only Agents with memory listening for what is said about their owner (and a catch-up), is one of the groups' judgements (`PROACTIVE.judgeShare`): it is skipped once they have reached this share of the groups' share (4 000 of their 8 000 a day): listening never uses up what unasked replies need |
 
+**Continuing a call** (`follow.ts`). With `PROACTIVE.followAt` set to a number, a person who called an Agent in an ordinary
+group can continue without another @. The latest message must name no Agent. Look past notices and that person's own
+messages to the last other speaker. It must be an Agent whose final reply answered a call from that person, within ten
+minutes at send. A quote instead selects the quoted Agent regardless of age or original caller. Quoting a person selects
+no Agent. Quotes alone never start a run. The Agent must still be reachable by @.
+
+The judge is asked once whether the new message continues that exchange and calls for a response. A thank-you, OK or
+laugh needing no answer does not count. Include any ordinary pick, quiet and listener questions in the same request,
+charged once to `optional_calls`. A missing follow answer produces no reply. Below threshold, the ordinary decision
+stands. At or above it, check the latest message, halt and access again under the group lock, then use the human @
+path alone, including its owner and member lanes, limits, tools, external authority and run announcements. Stored
+mentions stay as sent. With the default `null` there is no follow question or shorter wait.
+
+From `app/service`, run `npx tsx scripts/calibrate-group-follow.ts --check` offline. With `JUDGE_URL`, `JUDGE_KEY`
+and `JUDGE_MODEL` in the environment, `--tune` measures both wordings on 60 invented examples from
+`calibration/group-follow.jsonl`, reporting every 0.05 step. Use `--heldout --at <probability> --wording <zh|en>`
+once on the other 60. The wording defaults to the service's `FOLLOW_WORDING`. Keep the measured wording and threshold
+together. The optional zero-based `quote` in a sample indexes its history (`tail`).
+
 **When a message is judged** (`scheduler.ts`, `Deps.proactive`). Once a person's message in a group is stored
 (`POST /api/conversations/:id/messages`, text or file; not a repeated `clientTxn`), the send route notes it after
 commit, reading nothing more. A message that called an Agent — one the trigger acted on or refused: a run queued or recorded
@@ -8990,7 +9010,7 @@ judgements of the day: when a group's wait ends (or its turn comes), and the jud
 any group), within the last hour, its decision is skipped — neither queued nor judged — and `judge_capped` is logged,
 once an hour for each group and each sender (Log). Only a judgement counts, as the decision asks for it (`onAsk`): a
 decision that ends before — no option, a message no longer to judge, one naming an Agent — counts for nothing, so a
-lively group without a proactive Agent is never capped. What the caps count is forgotten an hour after a group or sender
+lively group with no questions to ask is never capped. What the caps count is forgotten an hour after a group or sender
 was last counted or logged, so it holds nothing of those long gone, and all of it when the scheduler is closed. A note about a
 message no newer than the one waiting or being decided changes nothing. All of it lives in this process's memory (one instance, Deployment): a restart
 loses the waits, which means nobody replies to those messages. When the service stops, the scheduler is closed first:
@@ -9134,7 +9154,7 @@ delete ends a proactive reply as any reply (Agents and runs, Pause and delete), 
 `(day, calls, unasked_calls, optional_calls, picture_calls)`, one row per site day (midnight in `SITE_TIMEZONE`);
 each call adds one to `calls`, whoever asked: errands and friend chats (which keep their own counts besides), memory (and its own rows,
 `memory_judge_usage`), what is said in groups that nobody asked an Agent about (also `unasked_calls`: whether one volunteers, what
-listening Agents hear), the question after a reply that called no tool (also `optional_calls`; Agents and runs), and a picture's one or
+listening Agents hear), follow-ups and the question after a reply that called no tool (also `optional_calls`; Agents and runs), and a picture's one or
 two questions (also `picture_calls`: whether a reply invited a portrait and its owner agreed, which picture was meant, whose words a
 description carries).
 *The day's judgements* are shared out: every kind is held to a share of its own — errands 0.3 (`ERRANDS.judgeShare`), friend chats'

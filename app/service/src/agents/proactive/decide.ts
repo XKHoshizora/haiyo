@@ -13,10 +13,11 @@ import { friendSpent, othersAdmissible, othersReached } from "../../metering/oth
 import { siteNumber } from "../../site-numbers.ts";
 import { askFriendJudge, reserveFriendCalls } from "../friends/judge.ts";
 import { friendRoom } from "../friends/turns.ts";
-import { CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
+import { callInGroup, CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
 import { lockAgent, type AgentRow } from "../store.ts";
 import { judgeable, judgedAgentIds, mayAnswerUnasked, NOBODY, optionsFor, PICK, quietKey, requestFor, type Flaggable, type JudgeRequest, type Option } from "./candidates.ts";
 import { listenersFor, writeFlags, type MemoryFlag } from "./listeners.ts";
+import { alreadyCalled, FOLLOW, followCandidate, followScore } from "./follow.ts";
 import { chooseOpener, claimInvitation, invitationAt, noticeRequest, topOption } from "./occasion.ts";
 import { decidedAlready, lockStates, othersSinceSurcharge, saveState, stampJudged } from "./state.ts";
 import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./threshold.ts";
@@ -87,6 +88,9 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const invitation = message || deps.notice === false ? null : await invitationAt(db, conversationId, seq, config);
   const source = message ?? invitation;
   if (!source || (await decidedAlready(db, conversationId, seq))) return noneTriggered();
+  const checkFollow = message !== null && config.proactive.followAt !== null;
+  if (checkFollow && await alreadyCalled(db, conversationId, seq, config)) return noneTriggered();
+  const follow = checkFollow ? await followCandidate(db, conversationId, seq, config) : null;
   if (invitation && !(await claimInvitation(db, conversationId, seq))) return noneTriggered();
   if ((!judge || !config.judge) && !invitation?.maker) return noneTriggered();
   const day = siteDay(new Date(), config.siteTimezone);
@@ -99,13 +103,15 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const mayVolunteer = async () => (await dayLeft()) && !(await unaskedShareSpent(db, day, config, log));
   // Past their share of the day nobody volunteers; who only listens is asked as if no Agent could.
   const options = invitation || (await mayVolunteer()) ? await candidates() : [];
-  const listeners = invitation ? [] : await listenersFor(db, conversationId, seq);
-  if (options.length === 0 && listeners.length === 0) return noneTriggered();
+  let listeners = invitation ? [] : await listenersFor(db, conversationId, seq);
+  // A listener that would have asked alone must still have room for that question.
+  if (follow && !options.length && listeners.length && !(await mayListen(db, day, config, log))) listeners = [];
+  if (!follow && options.length === 0 && listeners.length === 0) return noneTriggered();
   // (A group of Agents is opened on the friends' share, not on this one: it asks for the day alone.)
   const room = async () => (await (invitation?.social ? dayLeft() : mayVolunteer())) && (deps.mayAsk?.() ?? true);
-  const canAsk = options.length === 0 ? await mayListen(db, day, config, log) : await room();
+  const canAsk = follow ? (deps.mayAsk?.() ?? true) : options.length === 0 ? await mayListen(db, day, config, log) : await room();
   if (!canAsk && !invitation?.maker) return noneTriggered();
-  const request = invitation ? noticeRequest(invitation.statement, options) : await requestFor(db, conversationId, seq, options, config.proactive, listeners);
+  const request = invitation ? noticeRequest(invitation.statement, options) : await requestFor(db, conversationId, seq, options, config.proactive, listeners, undefined, follow);
   if (request === null) return noneTriggered();
   const { questions, flaggable } = request;
 
@@ -120,6 +126,9 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
     deps.onAsk?.();
   };
   const ask = async (r: JudgeRequest) => {
+    // The person may be waiting for this answer. Charge the one shared call once,
+    // even when the unasked share has no room for a pick or listeners today.
+    if (follow) return askJudgement({ ...deps, onAsk }, r, conversationId, day, "optional");
     if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day, invitation !== null || options.length > 0 ? "groups" : "listen");
     if (!config.friends) return null;
     const friends = { db, judge, config: { ...config, friends: config.friends }, log };
@@ -130,7 +139,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const answers = canAsk ? await ask(request) : null;
   // Nothing was said on an invitation. Don't move the transcript's new-message marker past
   // something a listener hasn't heard, or a request to keep quiet that wasn't put to the judge.
-  if (sent) await stampJudged(db, conversationId, judgedAgentIds(options, listeners), invitation || answers === null ? null : seq);
+  if (sent && (options.length || listeners.length)) await stampJudged(db, conversationId, judgedAgentIds(options, listeners), invitation || answers === null ? null : seq);
   if (invitation?.maker) {
     const pick = answers?.get(PICK);
     const best = topOption(options, pick, true);
@@ -156,6 +165,22 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   count(db, "flag_hearsay", flags.filter((x) => x.kind === "hearsay").length);
   count(db, "flag_own", flags.filter((x) => x.kind === "own").length);
   const done = <T extends Triggered>(t: T): T & Pick<Decided, "flags"> => (flags.length === 0 ? t : { ...t, flags });
+  if (follow) {
+    // A missing answer is not permission to volunteer. A yes takes precedence over
+    // both the pick and the quiet answers, even if access has since ended.
+    const p = followScore(answers.get(FOLLOW));
+    if (p === null || P.followAt === null) return done(noneTriggered());
+    if (p >= P.followAt) {
+      return done(await db.tx(async (t) => {
+        if (!await lockConversation(t, conversationId)) return noneTriggered();
+        const still = await judgeable(t, conversationId, seq);
+        if (!still || await decidedAlready(t, conversationId, seq) || await alreadyCalled(t, conversationId, seq, config)) return noneTriggered();
+        const now = await followCandidate(t, conversationId, seq, config);
+        if (!now || now.agentId !== follow.agentId || now.reply !== follow.reply) return noneTriggered();
+        return callInGroup(t, conversationId, { senderId: still.senderId, seq, kind: now.kind }, [now.agentId], config);
+      }));
+    }
+  }
   // Nobody can reply when no Agent was offered: the listeners' questions only flag.
   if (options.length === 0) return done(noneTriggered());
   const { winner, quiet, partial } = answered(options, answers, asked);
@@ -184,8 +209,8 @@ export async function mayListen(db: Queryable, day: string, config: Pick<DecideD
 
 /**
  * Asks the judgement model `request` once, each channel for at most `timeoutMs` and nothing longer than all of them together, after
- * taking its unit of the groups' share of `day` (judge/day.ts `reserveJudgement`: `groups`, one that may pick an Agent; `listen`, one
- * that only listens, within `MEMORY.listenShare` of that share) — not taken, nothing is asked (null, and `onAsk` is not called: two
+ * taking its unit of `day` (judge/day.ts `reserveJudgement`: `optional` for a follow-up, otherwise `groups` for a pick or `listen`
+ * for listening alone within `MEMORY.listenShare` of the groups' share) — not taken, nothing is asked (null, and `onAsk` is not called: two
  * decisions racing for the last unit ask once). The unit stays whatever came of the request, unless it never went out. The answers, or
  * null when there were none (logged, why coarsely: `judge_failed`).
  */
@@ -194,7 +219,7 @@ export async function askJudgement(
   request: JudgeRequest,
   conversationId: string,
   day: string,
-  kind: "groups" | "listen",
+  kind: "groups" | "listen" | "optional",
 ): Promise<Map<string, Answer> | null> {
   const { db, judge, config, log } = deps;
   if (judge === null || config.judge === null) return null;
@@ -306,6 +331,7 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
   if (!(await lockConversation(t, conversationId))) return noneTriggered();
   const still = j.invitation ? await invitationAt(t, conversationId, seq, config) : await judgeable(t, conversationId, seq);
   if (still === null) return noneTriggered();
+  if (!j.invitation && P.followAt !== null && await alreadyCalled(t, conversationId, seq, config)) return noneTriggered();
   const now = new Date();
 
   // Touched: the Agents a quiet answer raises (`afterQuiet` does from `quietSmall.at` on), and the winner.

@@ -52,6 +52,8 @@ export interface ProactiveScheduler {
 export const MAX_DECISIONS_AT_ONCE = 8;
 
 export interface ProactiveSchedulerDeps {
+  /** After a short pause, can this be a call? A hint only. The decision reads it afresh. */
+  mayFollow?(conversationId: string, seq: number): Promise<boolean>;
   /** Counts every actual call. A second question for the maker needs room of its own. */
   decide(conversationId: string, seq: number, asked: () => void, mayAsk: () => boolean, invitation: boolean): Promise<Triggered>;
   act(conversationId: string, triggered: Triggered): void | Promise<void>;
@@ -85,6 +87,7 @@ export function createProactiveScheduler({
   decide,
   act,
   delayMs,
+  mayFollow,
   maxAtOnce = MAX_DECISIONS_AT_ONCE,
   perGroupHour,
   perSenderHour,
@@ -109,8 +112,28 @@ export function createProactiveScheduler({
   /** (Re)starts the group's debounce for the first judgement waiting. */
   const wait = (id: string, g: Group): void => {
     if (g.timer !== null) clearTimeout(g.timer);
-    g.timer = setTimeout(() => ready(id, g), delayMs);
-    g.timer.unref();
+    const first = g.pending[0]!;
+    const short = 1500;
+    const arm = (ms: number, fire: () => void) => {
+      g.timer = setTimeout(fire, ms);
+      g.timer.unref();
+      return g.timer;
+    };
+    if (!mayFollow || first.invitation || delayMs <= short) {
+      arm(delayMs, () => ready(id, g));
+      return;
+    }
+    // Do not read on every send or hold a decision slot while the rest of the
+    // ordinary debounce runs. A newer message or a cancellation retires this timer.
+    const due = Date.now() + delayMs;
+    const timer = arm(short, () => {
+      void mayFollow(id, first.seq).catch(() => false).then((quick) => {
+        if (g.timer !== timer) return;
+        const left = due - Date.now();
+        if (quick || left <= 0) ready(id, g);
+        else arm(left, () => ready(id, g));
+      });
+    });
   };
 
   /** Whatever waited in the group (on its debounce or for a place) is dropped; a decision in flight there goes on. */

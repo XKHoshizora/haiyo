@@ -2490,12 +2490,14 @@ export class DbAgentPort implements AgentPort {
       // stay as they were made. Not asked (no query) in the Agent's own conversation, where every call is its owner's and nobody has a
       // block with themselves — nor for a reply `告诉他们` queued (`told`): it is its owner's own tell and answers nobody's call (what it
       // covers is merely the group's latest message then, anyone's).
+      let follow = false;
       if (group && !state.told && !originOnly(state) && timed === null) {
         const before = open === "queued" ? effectivePlannedSeqs(state) : null;
-        const kept = await dropRefusedCalls(t, run.id);
+        const kept = await dropRefusedCalls(t, run.id, config.proactive.followAt !== null);
         if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE, open) };
         if (before !== null && kept.call_seqs !== undefined) await leaveDroppedAsks(t, run.id, before, kept.call_seqs);
-        const { answers, ...left } = kept;
+        const { answers, follow: recognised, ...left } = kept;
+        follow = recognised === true;
         Object.assign(state, left);
         // Task TZ: a group reply is told the clock of the person behind the latest call it answers (`answers`, read with its calls) — the
         // caller's, as a rule (no read more); not when the owner's 重试 made a member's call the owner's own reply (its lane and caller).
@@ -2732,7 +2734,7 @@ export class DbAgentPort implements AgentPort {
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
-            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length, look, forCache)
+            ? groupSystemText({ ...agent, bare, follow }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length, look, forCache)
 
             : socialScene
               ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined, look, forCache)

@@ -235,6 +235,8 @@ const lookSchema = z.strictObject({
 
 /** What the proactive replies are tuned by (`PROACTIVE`); every number is a site setting with this default. */
 export interface ProactiveConfig {
+  /** A person's continuation of an Agent's reply counts as a call at this probability. Closed until measured. */
+  followAt: number | null;
   debounceMs: number;
   transcriptMessages: number;
   transcriptChars: number;
@@ -261,6 +263,8 @@ export interface ProactiveConfig {
 }
 
 const probability = (fallback: number) => z.number().min(0).max(1).default(fallback);
+/** A threshold: null (closed) or from 0 to 1; `measured` (else null) when absent. */
+const threshold = (measured: number | null = null) => z.number().min(0).max(1).nullable().default(measured);
 const positive = (fallback: number, max: number) => z.number().int().min(1).max(max).default(fallback);
 /** An object whose every field is defaulted: nothing (or `{}`) gives all the defaults, a partial one keeps the rest. */
 const defaulted = <T extends z.ZodRawShape>(shape: T) => z.strictObject(shape).prefault({} as never);
@@ -268,6 +272,8 @@ const defaulted = <T extends z.ZodRawShape>(shape: T) => z.strictObject(shape).p
 // The defaults are those calibrated on the real judgement model (batch 2D): the right Agent's pick probability was at
 // least 0.74 where a reply was expected, the top Agent's at most 0.70 where none was.
 const proactiveSchema = z.strictObject({
+  // Measured 2026-12-18 (calibration/group-follow.jsonl, held-out half: 30 of 30 continuations, 1 of 30 others).
+  followAt: threshold(0.5),
   debounceMs: positive(3000, 60_000),
   transcriptMessages: positive(15, 100),
   transcriptChars: positive(300, 5000),
@@ -846,8 +852,6 @@ export interface ErrandsConfig {
 
 /** A whole number from `min` to `max`, `fallback` when absent. */
 const whole = (fallback: number, min: number, max: number) => z.number().int().min(min).max(max).default(fallback);
-/** A threshold: null (closed) or from 0 to 1; `measured` (else null) when absent. */
-const threshold = (measured: number | null = null) => z.number().min(0).max(1).nullable().default(measured);
 
 // A reply that ends in a promise (docs/design/2026-12-15-said-it-would.md). The measured question
 // belongs to the reply in every room. A null threshold closes it as it closes the other judgements.
