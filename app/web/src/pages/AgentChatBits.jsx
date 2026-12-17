@@ -600,6 +600,11 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 查看用量与余额
               </Btn>
             )}
+            {run.error === "no_quota" && source === "site" && state.siteModels.some((m) => m.tier === "none") && (
+              <Btn small onClick={() => openModelChoice(dispatch, agent)}>
+                换一个模型
+              </Btn>
+            )}
             {run.error === "context_too_small" && (
               <Btn small onClick={() => go({ section: "agents", agentId: agent, agentView: "edit" })}>
                 修改 Agent

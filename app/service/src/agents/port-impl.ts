@@ -16,7 +16,7 @@ import type { ConversationType } from "../conversations/store.ts";
 import { lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, friendRoomFor, FriendShareSpent, OthersLimit, othersLimitOf, othersRoomFor, othersWanted } from "../metering/others.ts";
-import { ADMITTED_PRICE_SQL, admittedPrice, AUDIO, assertCount, chargeableModelMicro, costMicro, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
+import { ADMITTED_PRICE_SQL, admittedPrice, AUDIO, assertCount, chargeableModelMicro, costMicro, costsNothing, costSoFarMicro, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf, lockPots } from "../metering/wallet.ts";
@@ -1893,8 +1893,11 @@ export class DbAgentPort implements AgentPort {
     // start-up (`recoverRuns`).
     const clamp = config.errands.enabled ? clampParams(queueClamp(config.errands.turnsPerSide, this.deps.built)) : null;
     if (clamp !== null) await this.endClampedQueued();
+    // A wallet mark may predate a change to zero. An others-limit wait alone has no wallet class and still applies.
     const waiting = (r: string) =>
       `(${r}.held_back_by is not null
+        and (${r}.held_back_on is null or not exists (
+          select 1 from agents a where a.principal_id = ${r}.agent_id and a.model_source = 'site' and a.site_model_id = any($9::text[])))
         and (select count(*) from agent_runs b where b.id = any(${r}.held_back_by) and b.status = 'running') = cardinality(${r}.held_back_by))`;
     // The class the queued reply q would be admitted on now: admission's own rule (metering/admit.ts `classSql`, the one
     // definition) — `free` (the allowance, then the balance) or `balance` — null on a provider's model, on a model the
@@ -1926,7 +1929,7 @@ export class DbAgentPort implements AgentPort {
               or (select count(*) from agent_runs x where x.owner_id = q.owner_id and x.status = 'running' and x.lane <> 'own' and x.producer = 'site') < $2)
             and not ${waiting("q")}
             and not exists (select 1 from agent_runs o where ${olderMarkSql("o", "q")} and ${sharesWithQ})${clamp !== null ? `
-            and not ${clampForbidsSql("q", "$9::int", "$10::boolean")}` : ""}
+            and not ${clampForbidsSql("q", "$10::int", "$11::boolean")}` : ""}
           order by q.created_at, q.id
           limit 1
           for update of q skip locked
@@ -1937,13 +1940,14 @@ export class DbAgentPort implements AgentPort {
       [
         config.agentMaxConcurrentRuns,
         config.agentMaxConcurrentOthersRuns,
-        config.siteModels.map((m) => m.id),
+        config.siteModels.filter((m) => !costsNothing(m)).map((m) => m.id),
         config.siteModels.filter((m) => m.tier === "free").map((m) => m.id),
         // Today's free allowance (每日额度: the back office's, else the deployment's) for the day the same statement counts in.
         siteNumber(config, "freeDaily", today).toString(),
         today,
         this.now(),
         config.social.enabled,
+        config.siteModels.filter(costsNothing).map((m) => m.id),
         ...(clamp ?? []),
       ],
     );
@@ -3214,7 +3218,9 @@ export class DbAgentPort implements AgentPort {
       // The Agent's choice for this lane, even on an errand step that always runs at none. Only a plan made for
       // this choice can reach admission. The level the call actually runs at is resolved.reasoning.
       const asked = levelOf(agent, state.lane, first.forOthers);
-      if (!sameBasis(first.basis, basisOf(state, agent, asked))) {
+      // Changing a tier leaves the Agent's model id intact. A plan that crossed the zero boundary must be resolved again.
+      const repriced = resolved.source === "site" && costsNothing(resolved.price) !== costsNothing(config.siteModels.find((m) => m.id === resolved.name));
+      if (repriced || !sameBasis(first.basis, basisOf(state, agent, asked))) {
         log.info({ metric: "stale_plan" }, "agent run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
         return { stale: true };
       }
@@ -3326,7 +3332,7 @@ export class DbAgentPort implements AgentPort {
           // one of them has, and the owner's younger replies on the same source behind it. Its assignment is as it was (its mark
           // keeps a call of its identity from being folded into it: runs.ts `pairOf`).
           if (ownerGroup) await t.query("update agent_runs set lane = 'proactive' where id = $1", [run.id]);
-          await t.query("update agent_runs set status = 'queued', started_at = null, held_back_by = $2::uuid[], held_back_on = $3 where id = $1", [run.id, err.behind, err.on]);
+          await t.query("update agent_runs set status = 'queued', started_at = null, held_back_by = $2::uuid[], held_back_on = $3 where id = $1", [run.id, err.behind, costsNothing(resolved.price) ? null : err.on]);
 
           const queued = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
           return { end: HELD_BACK, queued: { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(queued.rows[0]!) } };
@@ -5437,7 +5443,7 @@ export class DbAgentPort implements AgentPort {
         const throughNext = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge) + next;
         let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
-        if (draft === "optional" && row.charge_to !== "memory") {
+        if (draft === "optional" && row.charge_to !== "memory" && !costsNothing(price)) {
           const { pots } = await lockPots(t, config, run.ownerId, new Date());
           // Everything the reply has spent or spoken for, as it will be charged: its searches and a picture it drew that its post will
           // charge (images/records.ts `capture`) on the allowance first, then the model's part on its class's pots. Asked only when

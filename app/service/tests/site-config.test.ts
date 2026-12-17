@@ -70,6 +70,20 @@ describe("the builder: the deployment's list, the live version and the connectio
     expect([offeredTo(built.models[2]!, me), offeredTo(built.models[2]!, randomUUID()), offeredTo(built.models[1]!, me)]).toEqual([true, false, false]);
   });
 
+  it("a missing connection gives way to the deployment at its own price in both directions", () => {
+    const priced = DEPLOYED[1]!;
+    const zero = { tier: "none" as const, inputMicroPerToken: 0, outputMicroPerToken: 0 };
+    const local = { ...priced, ...zero, model: "local" };
+    const offer = { ...ADDED, id: priced.id };
+    const unpriced = { ...offer, ...zero, route: { ...ROUTE, model: "local", official: { input: 0, output: 0 } } };
+    for (const [deployment, entry] of [[priced, unpriced], [local, offer]] as const) {
+      const body = parseBody({ models: [entry], jobs: {} });
+      expect(buildSite([deployment], body, [CONNECTION]).models[0]).toMatchObject({ tier: entry.tier, inputMicroPerToken: entry.inputMicroPerToken });
+      expect(buildSite([deployment], body, []).models).toEqual([deployment]);
+    }
+    expect(parseBody({ models: [{ ...offer, tier: "none" }], jobs: {} }).models).toEqual([]);
+  });
+
   it("what is gone gives way: a model whose connection is not there is the deployment's (or not offered), a job naming no model — or the look one that cannot see — is none", () => {
     const body: SiteBody = { models: [{ ...ADDED, id: "d/free" }, ADDED], jobs: { memory: "gone", look: "zhipu_zai/glm-5.3-flash" } };
     const built = buildSite(DEPLOYED, body, []);

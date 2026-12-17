@@ -245,6 +245,17 @@ describe("a run's end", () => {
     expect((await readErrand(db, due.errand.id))!.targetOwed).toBe(null);
   });
 
+  it("an errand answer posts at zero with neither allowance nor balance", async () => {
+    const { config, worker, gateway } = rig();
+    config.freeDailyMicro = 0n;
+    config.siteModels = config.siteModels.map((m) => m.id === "fast" ? { ...m, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 } : m);
+    const due = await answerDue(await signUp(app, "zeroask"));
+    gateway.reply("ok", { usage: { inputTokens: 100, outputTokens: 20 } });
+    expect(await worker.runOnce()).toBe(true);
+    expect((await runRow(due.run)).status).toBe("done");
+    expect((await db.query("select cost_micro::text as cost from usage_records where run_id = $1", [due.run])).rows).toEqual([{ cost: "0" }]);
+  });
+
   it("no_quota on a turn → unavailable (money) at once, not requeued", async () => {
     const { worker, gateway } = rig();
     const due = await answerDue(await signUp(app, "Mo"));

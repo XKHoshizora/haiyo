@@ -92,7 +92,7 @@ describe("GET /api/site/recipients", () => {
       config.siteModels = [{ ...m, baseUrl: "https://127.0.0.1:8443/path" }];
       expect(JSON.stringify(await notice())).not.toMatch(/127\.0|8443|path/);
       config.siteModels = [{ ...m, baseUrl: "https://openrouter.ai/api/v1", model: "via/glm-4.7-flash" }];
-      expect((await notice()).map((r: { company: string }) => r.company)).toEqual(["OpenRouter", "Zhipu AI"]);
+      expect((await notice()).map((r: { company: string }) => r.company)).toEqual(["OpenRouter", "Z.ai（智谱国际）"]);
     } finally {
       Object.assign(config, saved);
     }
@@ -140,7 +140,7 @@ describe("GET /api/site/recipients", () => {
       Object.assign(app.deps, { pictures: null, apns: null, webEngine: { name: "deepseek_messages" } });
       expect(await notice()).toEqual([
         expect.objectContaining({ company: "example.org", purposes: ["联网搜索"] }),
-        expect.objectContaining({ company: "深度求索", purposes: ["联网搜索"] }),
+        expect.objectContaining({ company: "DeepSeek（深度求索）", purposes: ["联网搜索"] }),
       ]);
       config.tools = { ...config.tools, enabled: false };
       Object.assign(app.deps, { apns: { hasKey: () => false } });

@@ -88,6 +88,13 @@ describe("LOOK: the writer's configuration", () => {
     expect(loadConfig(base).look).toEqual({ model: null, perOwnerDay: 10, siteDay: 300, timeoutMs: 30_000, maxOutputTokens: 1000 });
   });
 
+  it("the writer can use a public zero-price model that sees pictures", () => {
+    const eye = { ...EYE, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 };
+    const config = loadConfig(models([cheapEye, eye]));
+    expect(lookWriterModel(config)?.id).toBe(eye.id);
+    expect(lookWriterModel({ ...config, siteJobs: { look: eye.id } })?.tier).toBe("none");
+  });
+
   it("unset, the cheapest free-tier site model that sees images; named, that one; none that sees images: no writer", () => {
     expect(lookWriterModel(loadConfig(models([blind, paidEye, EYE, cheapEye])))?.id).toBe("cheap-eye");
     expect(lookWriterModel(loadConfig({ ...models([blind, paidEye, EYE]), LOOK: JSON.stringify({ model: "thinker" }) }))?.id).toBe("thinker");

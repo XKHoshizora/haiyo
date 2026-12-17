@@ -83,11 +83,19 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     case "model_not_tried":
       return "这个模型还没有试过，请先试一次";
     case "vendor_trains":
-      return `${v.company ?? "这家服务商"} 可能用聊天内容训练模型，不能把这个模型开放给大家。`;
+      return `${v.company ?? "这家服务商"} 可能用聊天内容训练模型，不能用来整理记忆和描述外貌。`;
     case "vendor_internal_only":
       return `${v.company ?? "这家服务商"} 的条款不允许把服务提供给别人，不能给大家用。`;
     case "price_unknown":
-      return "查不到这个模型的官方价格，暂时不能给大家用";
+      return "查不到这个模型的官方价格，只能选「不花点数」";
+    case "price_known":
+      return "官方价格查到了，去设置里选免费或付费";
+    case "price_unclear":
+      return "这个模型的官方价格对不上，暂时不能给大家用";
+    case "prices_loading":
+      return "正在查官方价格，请稍后刷新页面";
+    case "price_too_high":
+      return "官方价格太高，暂时不能上架";
     case "model_window_small":
       return "这个模型能记住的太短，放不下一条回复";
     case "model_offered_already":

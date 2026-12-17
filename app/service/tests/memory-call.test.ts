@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { endMemoryCalls, memoryCall, memoryChoice, memoryModel, type MemoryCallDeps } from "../src/memory/call.ts";
+import { allowanceRefuses, noCallCanStart, endMemoryCalls, memoryCall, memoryChoice, memoryModel, type MemoryCallDeps } from "../src/memory/call.ts";
 import type { SiteModel } from "../src/config.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -85,6 +85,21 @@ describe("memoryCall", () => {
     expect(BigInt(run.hold)).toBeLessThan(200_000n);
     hold.release("好", { usage: USAGE });
     expect(await pending).toBe("好");
+  });
+
+  it("a zero-price memory call starts with all three pots empty and leaves them untouched", async () => {
+    const owner = await signUp(app, "memzero");
+    const config = { ...app.deps.config, freeDailyMicro: 0n, siteModels: app.deps.config.siteModels.map((m) =>
+      m.id === "meter_free" ? { ...m, tier: "none" as const, inputMicroPerToken: 0, outputMicroPerToken: 0 } : m) };
+    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 20000000)", [owner.id]);
+    expect(await allowanceRefuses(db, config, owner.id, new Date())).toBe(false);
+    expect(await noCallCanStart(db, config, owner.id, new Date())).toBe(false);
+    gateway.reply("ok", { usage: USAGE });
+    expect(await memoryCall(deps({ config }), owner.id, INPUT, never)).toBe("ok");
+    expect(await runs(owner.id)).toMatchObject([{ charge_to: "memory", hold: "0", status: "done" }]);
+    expect(await records(owner.id)).toMatchObject([{ cost_micro: "0", memory_micro: "0", balance_micro: "0", free_micro: "0" }]);
+    expect(await memoryUsed(owner.id)).toEqual([{ used: "20000000" }]);
+    expect(await freeUsed(owner.id)).toEqual([]);
   });
 
   it("without quota (the memory allowance used up): null, nothing recorded, no call", async () => {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Space, Tag, Typography } from "antd";
 import { useApi } from "../kit/api.js";
-import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, priceUnknownLine, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, tierOptions, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
@@ -61,10 +61,10 @@ export function ModelsScreen() {
       key: "tier",
       render: (_, m) => (
         <div>
-          <Tag color={m.tier === "free" ? "green" : "gold"}>{tierLabel(m.tier)}</Tag>
+          <Tag color={m.tier === "paid" ? "gold" : "green"}>{tierLabel(m.tier)}</Tag>
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {replyLine(m.replyMicro)}
+              {m.tier === "none" ? (Number(m.officialReplyMicro) > 0 ? "官方价格查到了，去设置里选免费或付费" : null) : replyLine(m.replyMicro)}
             </Typography.Text>
           </div>
         </div>
@@ -161,14 +161,19 @@ export function ModelsScreen() {
 function ModelDrawer({ page, model, run, onClose, onDone }) {
   const { message } = AntApp.useApp();
   const [label, setLabel] = useState(model.label);
-  const [tier, setTier] = useState(model.tier);
+  const official = model.officialReplyMicro === undefined ? model.replyMicro : model.officialReplyMicro;
+  const options = tierOptions(model);
+  // Leave a changed offer unselected. Editing the name alone must never change its price.
+  const [selected, setTier] = useState(model.tier);
+  const tier = options.some((o) => o.value === selected) ? selected : null;
+  const micro = model.tier === "none" ? official : model.replyMicro;
   const [audience, setAudience] = useState(model.audience);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const change = {
     id: model.id,
     ...(label.trim() !== model.label && label.trim() !== "" ? { label: label.trim() } : {}),
-    ...(tier !== model.tier ? { tier } : {}),
+    ...(tier !== null && tier !== model.tier ? { tier } : {}),
     ...(audience !== model.audience ? { audience } : {}),
   };
   const changed = Object.keys(change).length > 1;
@@ -204,9 +209,10 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
       <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
         给大家
       </Typography.Text>
-      <Radio.Group optionType="button" value={tier} onChange={(e) => setTier(e.target.value)} options={["free", "paid"].map((v) => ({ value: v, label: tierLabel(v) }))} />
+      {options.length > 0 && <Radio.Group optionType="button" value={tier} onChange={(e) => setTier(e.target.value)} options={options} />}
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, margin: "6px 0 16px" }}>
-        {tierHint(tier)}，{replyLine(model.replyMicro)}。价格跟着供应商的官方价，这里不能改。
+        {!options.length ? priceUnknownLine(page.prices, undefined, model.tiers) : tier === "none" || options[0].value === "none" ? tierHint("none") :
+          `${tier ? tierHint(tier) + "，" : ""}${replyLine(micro)}。价格跟着供应商的官方价，这里不能改。`}
       </Typography.Paragraph>
       <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
         给谁选
@@ -276,7 +282,7 @@ function JobDrawer({ page, job, run, onClose, onDone }) {
           const blind = job === "look" && !m.vision;
           return (
             <Card key={m.id} size="small" styles={{ body: { padding: "8px 12px" } }}>
-              <Radio value={m.id} disabled={blind || !m.usable || (m.id !== now && m.offer?.blocked)}>
+              <Radio value={m.id} disabled={blind || !m.usable || (m.id !== now && m.offer?.job)}>
                 <Typography.Text strong>{m.label}</Typography.Text>
                 <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
                   {m.vendor} · {blind ? "看不了图，做不了这件事" : m.id === now ? "现在用" : replyLine(m.replyMicro)}

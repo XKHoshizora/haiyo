@@ -30,7 +30,7 @@ export interface Resolved {
   reasoning: ReasoningLevel;
   /** Site models only. `cachedInputMicroPerToken`: input read from a prompt cache, when the model has a price of its own for it. */
   price?: { inputMicroPerToken: number; outputMicroPerToken: number; cachedInputMicroPerToken?: number };
-  tier?: "free" | "paid";
+  tier?: SiteModel["tier"];
   /** Provider models only (always set for them): the `providers` row the model is on — what its learned ratio is kept under (metering/tokens.ts `ratioKey`). */
   providerId?: string;
   /** The sealed key generation at resolution. Held by the run, never part of the request or of agent_runs.route. */

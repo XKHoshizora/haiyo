@@ -24,7 +24,7 @@ const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 const siteModelView = z.object({
   id: z.string(),
   label: z.string(),
-  tier: z.enum(["free", "paid"]),
+  tier: z.enum(["free", "paid", "none"]),
   vision: z.boolean(),
   pdf: z.boolean(),
   reasoning: z.array(z.enum(REASONING_LEVELS)),
@@ -32,6 +32,8 @@ const siteModelView = z.object({
   tools: z.boolean(),
   /** The same companies named by the public notice, never the address. */
   vendor: z.string(),
+  /** One of them may train models on what is sent (its terms, app/shared/vendor-terms.json): said where the model is chosen. */
+  trains: z.literal(true).optional(),
   /**
    * For each level it runs at, about the most one reply to somebody other than the Agent's owner can cost
    * there, in points (`aboutPoints` of metering/others.ts `othersReplyCeilingMicro`): the hint under the two levels for others.
@@ -157,6 +159,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         contextTokens: m.contextTokens,
         tools: m.tools,
         vendor: modelRecipients(m.baseUrl, m.model).map((v) => v.company).join("、"),
+        ...(modelRecipients(m.baseUrl, m.model).some((v) => v.trainsOnApiContent === "yes") ? { trains: true as const } : {}),
         othersCeiling: Object.fromEntries(siteLevels(m).map((level) => [level, aboutPoints(othersReplyCeilingMicro(config, m, level))])),
         ...siteMedia(m),
       });

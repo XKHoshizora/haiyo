@@ -33,7 +33,7 @@
     "checked": "2026-12-18"
   },
   "deepseek": {
-    "company": "深度求索",
+    "company": "DeepSeek（深度求索）",
     "country": "中国",
     "trainsOnApiContent": "yes",
     "mayServeOthers": "yes",
@@ -70,7 +70,7 @@
         "hosts": [
           "api.moonshot.cn"
         ],
-        "company": "北京月之暗面科技股份有限公司",
+        "company": "Moonshot AI（月之暗面）",
         "country": "中国",
         "trainsOnApiContent": "unknown",
         "mayServeOthers": "yes",
@@ -82,7 +82,7 @@
     ]
   },
   "zhipu_zai": {
-    "company": "Zhipu AI",
+    "company": "Z.ai（智谱国际）",
     "country": "新加坡",
     "trainsOnApiContent": "no",
     "mayServeOthers": "yes",
@@ -198,7 +198,7 @@
     "checked": "2026-12-18"
   },
   "xai": {
-    "company": "SpaceX Super Intelligence（xAI）",
+    "company": "xAI",
     "country": "美国",
     "trainsOnApiContent": "no",
     "mayServeOthers": "yes",

@@ -4,13 +4,14 @@ import { sendMail } from "../../auth/mailer.ts";
 import { PRODUCT_NAME } from "../../brand.ts";
 import type { Config, SiteModel } from "../../config.ts";
 import type { Tx } from "../../db.ts";
+import { costsNothing } from "../../metering/prices.ts";
 import { providerAbilities, providerDefaultContext } from "../../models/resolve.ts";
 import { modelHints } from "../../providers/hints.ts";
 import { buildSite, deploymentOf, parseBody, type ModelEntry, type SiteBody, type SiteConnection } from "../../site-config.ts";
 import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "../../site-keys.ts";
 import { holdShapeOf, pricesFit } from "../../site-models.ts";
 import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
-import { endTrial, priceOf, trialOf, type Trial } from "../../site-trials.ts";
+import { endTrial, priceOf, pricesKnown, priceUnclear, trialOf, type Trial } from "../../site-trials.ts";
 import { checkNewOffers } from "../site-offers.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
@@ -26,10 +27,10 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
  *   key (pictures, judgement channels: After review 5);
  * - `connection.moveIn` — a deployment route taken over (搬进后台): nothing typed, nothing called, the list the same (the golden test);
  * - `connection.retire` — a connection none of whose models is on the list any more: its key deleted;
- * - `site.publish` — whom a model is offered to, 免费/付费, its name; which model memory and looks use (a job's model TRIED first);
+ * - `site.publish` — whom a model is offered to, 免费/付费/不花点数, its name; which model memory and looks use (a job's model TRIED first);
  * - `site.restore` — 恢复到这一版: an earlier version, or version 0 (部署时的设置), written again with its jobs (a model something of
  *   people's is on stays, offered to no new people).
- * No price is ever typed: a connection's model costs what its vendor officially charges, by the one share rule (`PRICE_SHARE`).
+ * A priced model follows its official price. Only the operator can offer one without a known positive price at zero.
  *
  * Each owner is mailed when a change adds a recipient of people's words. The first publication pins the jobs.
  * After commit the running list is rebuilt. Audit rows name a connection (`connection:<id>`) and count;
@@ -44,10 +45,38 @@ export const MAX_WINDOW = 200_000;
 const version = z.string().regex(/^[0-9]{1,19}$/).nullable();
 const modelId = z.string().min(1).max(64);
 const audience = z.enum(["all", "me", "no_new"]);
-const tier = z.enum(["free", "paid"]);
+const tier = z.enum(["free", "paid", "none"]);
 
 /** Points per token (micro-points) for an official price in dollars per million tokens: up, so a vendor that charges is never 0. */
-export const pointsOf = (dollarsPerMillion: number): number => Math.ceil(Number((dollarsPerMillion * 1000 * PRICE_SHARE).toFixed(6)));
+export const pointsOf = (dollarsPerMillion: number): number =>
+  dollarsPerMillion === 0 ? 0 : Math.max(1, Math.ceil(Number((dollarsPerMillion * 1000 * PRICE_SHARE).toFixed(6))));
+
+type Prices = Pick<SiteModel, "inputMicroPerToken" | "outputMicroPerToken">;
+
+/**
+ * The choices a model has, for the page and for the commands alike. One with a price of its own keeps 免费 and 付费 whatever the
+ * catalogue knows today; 不花点数 needs a catalogue that was read and states no price above zero for the name.
+ */
+export function tiersFor(model: string, saved?: Prices): Array<SiteModel["tier"]> {
+  const official = priceOf(model);
+  const free = official !== null && costsNothing({ inputMicroPerToken: pointsOf(official.input), outputMicroPerToken: pointsOf(official.output) });
+  if (saved !== undefined && !costsNothing(saved)) return free ? ["free", "paid", "none"] : ["free", "paid"];
+  if (!pricesKnown() || priceUnclear(model)) return [];
+  return official === null || free ? ["none"] : ["free", "paid"];
+}
+
+/** Resolve the upstream name again at publication, even for a relay or a stale trial. Either side can have a price. */
+function priceForTier(model: string, choice: SiteModel["tier"], shape: Parameters<typeof holdShapeOf>[0]) {
+  if (!pricesKnown()) throw new CommandRefused(409, "prices_loading");
+  if (priceUnclear(model)) throw new CommandRefused(400, "price_unclear");
+  const official = priceOf(model);
+  const price = { inputMicroPerToken: pointsOf(official?.input ?? 0), outputMicroPerToken: pointsOf(official?.output ?? 0) };
+  if (costsNothing(price)) {
+    if (choice !== "none") throw new CommandRefused(400, "price_unknown");
+  } else if (choice === "none") throw new CommandRefused(400, "price_known");
+  if (!pricesFit(holdShapeOf(shape), price)) throw new CommandRefused(400, "price_too_high");
+  return { official, price };
+}
 
 /** Under the lock: the live version as the page saw it, its body, the connections and the list they make — or `site_changed`. */
 async function liveAsSeen(t: Tx, ctx: CommandContext, expected: string | null) {
@@ -149,22 +178,20 @@ function connectionModelId(vendor: string, model: string, taken: ReadonlySet<str
 }
 
 /** The entry of a tried model of a connection (see the head): everything copied now, nothing following the catalogue later. */
-function connectionEntry(config: Pick<Config, "providerDefaultMaxOutputTokens" | "providerDefaultContextTokens">, trial: Trial, connectionId: string, id: string, choice: { model: string; tier: "free" | "paid" }): ModelEntry {
+function connectionEntry(config: Pick<Config, "providerDefaultMaxOutputTokens" | "providerDefaultContextTokens">, trial: Trial, connectionId: string, id: string, choice: { model: string; tier: SiteModel["tier"] }): ModelEntry {
   const tried = trial.tried.get(choice.model);
   if (!trial.listing.includes(choice.model) || tried === undefined || !tried.answered) throw new CommandRefused(400, "model_not_tried");
-  const official = priceOf(choice.model);
-  if (official === null) throw new CommandRefused(400, "price_unknown");
   const hints = modelHints(choice.model);
   const abilities = providerAbilities({ name: choice.model }, trial.protocol);
   const contextTokens = Math.min(hints.contextTokens ?? providerDefaultContext(config), MAX_WINDOW);
   const maxOutputTokens = config.providerDefaultMaxOutputTokens;
   if (contextTokens <= maxOutputTokens) throw new CommandRefused(400, "model_window_small");
-  const entry: ModelEntry = {
+  const { official, price } = priceForTier(choice.model, choice.tier, { contextTokens, maxOutputTokens, tools: tried.tools });
+  return {
     id,
     label: hints.label ?? choice.model,
     tier: choice.tier,
-    inputMicroPerToken: pointsOf(official.input),
-    outputMicroPerToken: pointsOf(official.output),
+    ...price,
     route: {
       connection: connectionId,
       model: choice.model,
@@ -176,13 +203,9 @@ function connectionEntry(config: Pick<Config, "providerDefaultMaxOutputTokens" |
       reasoning: [...abilities.levels],
       thinkingSwitch: abilities.reasoning,
       tools: tried.tools,
-      official,
+      ...(official === null ? {} : { official }),
     },
   };
-  if (!pricesFit(holdShapeOf({ contextTokens, maxOutputTokens, tools: entry.route!.tools }), { inputMicroPerToken: entry.inputMicroPerToken!, outputMicroPerToken: entry.outputMicroPerToken! })) {
-    throw new CommandRefused(400, "price_unknown");
-  }
-  return entry;
 }
 
 /** Whom an entry offers its model to, as its fields (absent: everybody). */
@@ -193,7 +216,7 @@ const withoutAudience = (e: ModelEntry): ModelEntry => {
   return rest;
 };
 
-export const connectionSave: Command<{ trialId: string; expected: string | null; models: Array<{ model: string; tier: "free" | "paid"; audience: "all" | "me" }> }> = {
+export const connectionSave: Command<{ trialId: string; expected: string | null; models: Array<{ model: string; tier: SiteModel["tier"]; audience: "all" | "me" }> }> = {
   name: "connection.save",
   permission: "site.secrets",
   danger: "site-key",
@@ -360,7 +383,7 @@ async function inUse(t: Pick<Tx, "query">): Promise<Set<string>> {
 
 export const sitePublish: Command<{
   expected: string | null;
-  models?: Array<{ id: string; audience?: "all" | "me" | "no_new"; tier?: "free" | "paid"; label?: string }>;
+  models?: Array<{ id: string; audience?: "all" | "me" | "no_new"; tier?: SiteModel["tier"]; label?: string }>;
   jobs?: { memory?: string; look?: string };
   trialId?: string;
 }> = {
@@ -390,7 +413,20 @@ export const sitePublish: Command<{
       const before = at < 0 ? { id: change.id } : models[at]!;
       let entry: ModelEntry = { ...before };
       if (change.audience !== undefined) entry = { ...withoutAudience(entry), ...audienceFields(change.audience, me) };
-      if (change.tier !== undefined) entry.tier = change.tier;
+      if (change.tier !== undefined) {
+        if (!costsNothing(now) && !tiersFor(now.model, now).includes(change.tier)) throw new CommandRefused(400, "price_known");
+        // A change between the two paying pots keeps the saved price and asks the catalogue nothing. Crossing zero replaces both units together.
+        if (costsNothing(now) || change.tier === "none") {
+          const { official, price } = priceForTier(now.model, change.tier, now);
+          Object.assign(entry, price);
+          if (entry.route) {
+            entry.route = { ...entry.route };
+            if (official === null) delete entry.route.official;
+            else entry.route.official = official;
+          }
+        }
+        entry.tier = change.tier;
+      }
       if (change.label !== undefined) entry.label = change.label;
       if (JSON.stringify(entry) === JSON.stringify(before)) continue;
       changed += 1;
@@ -475,6 +511,12 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
     }
     const next: SiteBody = { models: [...models, ...kept], jobs: restored.jobs };
     const after = buildSite(deploymentOf(ctx.config), next, connections).models;
+    // Restoring an old offer must not reintroduce a zero price the operator could no longer choose.
+    for (const m of after) {
+      if (m.tier === "none" && !list.some((old) => old.id === m.id && old.model === m.model && old.tier === "none")) {
+        priceForTier(m.model, m.tier, m);
+      }
+    }
     const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, next.jobs, connections));
     const versionId = await writeVersion(t, next, await ctx.auditId());
     publishAfter(ctx);

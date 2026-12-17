@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import { holdSearch, recordSearch, SearchRefused } from "../src/agents/tools/web/hold.ts";
+import { WEB_NO_MONEY } from "../src/agents/tools/web/words.ts";
 import { WEB_LANE_BUDGET } from "../src/agents/tools/web/tool.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
@@ -149,6 +151,28 @@ function fakeEngine() {
 }
 
 describe("a reply whose search is refused by its owner's number", () => {
+  it.each([false, true])("a zero-price group reply counts once and only its search needs points (funded %s)", async (funded) => {
+    const engine = fakeEngine();
+    const config = webConfig();
+    config.freeDailyMicro = 0n;
+    config.siteModels = config.siteModels.map((m) => ({ ...m, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 }));
+    const { db: pool, blobs, searches } = app.deps;
+    const box = createToolbox({ db: pool, blobs, searches, config, log: app.log, webEngine: engine });
+    const gateway = scriptedGateway().callTools([{ name: SEARCH_WEB, input: { query: "weather" } }]).reply("ok");
+    const k = await othersKitchen(app, db, { box, config, gateway });
+    if (!funded) expect(await grant(db, k.owner.id, -10_000n * POINT)).toBe(0n);
+    await k.ask("@chef weather");
+    expect(await k.worker.runOnce()).toBe(true);
+    expect(engine.queries).toHaveLength(funded ? 1 : 0);
+    if (!funded) expect(gateway.calls[1]?.steps?.some((s) => s.results.some((r) => (r.output as { error?: string }).error === WEB_NO_MONEY))).toBe(true);
+    const run = await k.lastRun();
+    expect(run).toMatchObject({ lane: "others", status: "done", hold: "0" });
+    expect(await k.charged(run.id)).toBe(funded ? PRICE : 0n);
+    await setOwnerLimit(db, k.owner.id, OWN_KEY_NOMINAL_MICRO + (funded ? PRICE : 0n));
+    await k.ask();
+    expect(await k.worker.runOnce()).toBe(false);
+  });
+
   it("goes on without the search and posts: the engine is not called, the model is told, the last call follows", async () => {
     const engine = fakeEngine();
     const config = webConfig();

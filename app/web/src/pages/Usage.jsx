@@ -139,6 +139,12 @@ export function UsagePage({ back }) {
     return row.model;
   };
 
+  const recentCost = (row) => {
+    if (row.tier !== "none" && row.paidBy === "site") return "由站点承担";
+    const cost = row.tier === "none" ? "不花点数" : `${row.pointsText} 点`;
+    return row.agentId && row.replies > 0 ? `${cost} · ${row.replies} 次回复` : cost;
+  };
+
   let body;
   // (Until the first sync has answered my Agents are not known here: a row would name a live Agent 已删除的 Agent. The usage waits for it.)
   if (!usage || !state.loaded) {
@@ -172,6 +178,9 @@ export function UsagePage({ back }) {
           ]}
         />
         <p className="muted">免费模型先用今日免费额度，用完后从余额扣点；需余额的模型只从余额扣点。</p>
+        {(state.siteModels.some((m) => m.tier === "none") || recent.some((r) => r.tier === "none")) && (
+          <p className="muted">标着「不花点数」的模型回复不扣点数，联网搜索和画图另计。</p>
+        )}
 
         <h3>余额</h3>
         <KV rows={[["当前余额", `${usage.balanceText} 点`]]} />
@@ -206,12 +215,12 @@ export function UsagePage({ back }) {
         ) : (
           <ul className="member-rows" aria-label="最近用量">
             {recent.map((r) => (
-              <li key={`${r.agentId}|${r.purpose ?? ""}|${r.source}|${r.model}`}>
+              <li key={`${r.agentId}|${r.purpose ?? ""}|${r.source}|${r.model}|${r.tier ?? ""}`}>
                 <div className="member-body">
                   <strong>{agentName(r.agentId, r.purpose)}</strong>
                   <p>{modelName(r)}</p>
                 </div>
-                <span>{r.paidBy === "site" ? "由站点承担" : `${r.pointsText} 点${r.agentId && r.replies > 0 ? ` · ${r.replies} 次回复` : ""}`}</span>
+                <span>{recentCost(r)}</span>
               </li>
             ))}
             {recentWeb.map((w) => (

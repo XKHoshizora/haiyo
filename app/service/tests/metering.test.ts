@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { freeUsedToday, nextSiteMidnight, siteDay } from "../src/accounts/store.ts";
 import type { Config, ReasoningLevel } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
+import { siteModelSpend } from "../src/metering/site-spend.ts";
+import { othersUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
 import { estimateTokens, IMAGE_TOKENS, maxCostMicro, PDF_TOKENS_PER_KB, pdfTokens } from "../src/metering/prices.ts";
 import { settle, type Outcome, type SettleLog } from "../src/metering/settle.ts";
@@ -162,6 +164,52 @@ describe("a call's hold covers its thinking allowance", () => {
     const { rows } = await db.query<{ id: string; hold_micro: string }>("select id, hold_micro::text from agent_runs where id = any($1)", [[noneRun, highRun]]);
     expect(Object.fromEntries(rows.map((r) => [r.id, BigInt(r.hold_micro)]))).toEqual({ [noneRun]: MAX_COST, [highRun]: held });
   });
+});
+
+it("a site reply at zero starts with both pots empty, keeps zero when repriced and counts once for others", async () => {
+  const owner = await signUp(app, "atzeropoints");
+  const fast = await meteredAgent(app, db, owner, FREE);
+  const zero: Resolved = { ...fast.resolved, tier: "none", price: { inputMicroPerToken: 0, outputMicroPerToken: 0 } };
+  await useFree(owner.id, siteDay(NOON, TZ), config().freeDailyMicro);
+  for (const lane of ["own", "others", "proactive"]) {
+    const run = await runningRun(db, owner.id, fast);
+    await db.query("update agent_runs set lane = $2 where id = $1", [run, lane]);
+    expect(await admitAt(run, owner, zero)).toEqual({ chargeTo: "free", holdMicro: 0n });
+    expect(await runRow(run)).toMatchObject({ source: "site", charge_to: "free", hold: "0" });
+    await settleAt(run, FULL_USAGE);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run]);
+    expect(await record(run)).toMatchObject({ cost_micro: "0", free_micro: "0", balance_micro: "0", forgiven_micro: "0" });
+  }
+  expect(await othersUseToday(db, config(), owner.id, NOON)).toBe(2n * OWN_KEY_NOMINAL_MICRO);
+  expect(await siteModelSpend(db, config(), NOON)).toMatchObject([{ microUsd: 0n, estimated: false }]);
+  expect(await ledger(owner.id)).toHaveLength(0);
+  expect(await freeUsedToday(db, owner.id, NOON, TZ)).toBe(config().freeDailyMicro);
+});
+
+it("usage keeps zero-price replies apart from charges after a tier change and only offers a reachable choice", async () => {
+  const owner = await signUp(app, "usezero");
+  const fast = await meteredAgent(app, db, owner, FREE);
+  const now = new Date();
+  const run = await runningRun(db, owner.id, fast);
+  await admitAt(run, owner, { ...fast.resolved, tier: "none", price: { inputMicroPerToken: 0, outputMicroPerToken: 0 } }, now);
+  await settleAt(run, FULL_USAGE, { now });
+  await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run]);
+  const second = await runningRun(db, owner.id, fast);
+  await admitAt(second, owner, fast.resolved, now);
+  await settleAt(second, FULL_USAGE, { now });
+  await db.query("update free_usage set used_micro = $2 where owner_id = $1", [owner.id, config().freeDailyMicro.toString()]);
+  const usage = async () => (await api(app, owner, "GET", "/api/usage")).json;
+  expect(await usage()).toMatchObject({ canStartFreeReply: false, recent: [{ points: "2", replies: 1 }, { tier: "none", points: "0", replies: 1 }] });
+  const original = config().siteModels;
+  const local = { ...original[0]!, tier: "none" as const, inputMicroPerToken: 0, outputMicroPerToken: 0 };
+  try {
+    config().siteModels = [{ ...local, offShelf: true }];
+    expect((await usage()).canStartFreeReply).toBe(false);
+    config().siteModels = [local];
+    expect((await usage()).canStartFreeReply).toBe(true);
+  } finally {
+    config().siteModels = original;
+  }
 });
 
 describe("free-tier model", () => {

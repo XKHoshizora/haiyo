@@ -104,6 +104,22 @@ describe("the model picker", () => {
     expect(pickerRows().map(nameOf)).toEqual(["小模型"]);
   });
 
+  it("says beside the company that a model's maker may train on what is said", async () => {
+    await openForm({ models: { ...MODELS, siteModels: [{ ...SITE_MODELS[0], vendor: "DeepSeek（深度求索）", trains: true }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
+  });
+
+  it("shows 不花点数 first in the picker and on the Agent form after selection", async () => {
+    const local = { ...MODELS.siteModels[0], id: "local", tier: "none", label: "本地模型" };
+    await openForm({ models: { ...MODELS, siteModels: [...MODELS.siteModels, local] } });
+    await openPicker();
+    expect(groups()[0][1]).toEqual(["本地模型", "小模型", "大模型"]);
+    expect(marksOf("本地模型")[0]).toBe("不花点数");
+    await chooseModel("本地模型");
+    expect(modelBox().textContent).toContain("不花点数");
+  });
+
   it("lists Haiyo 提供 (each 免费 or 需余额) and each of my providers (a tab each); a model too small to use cannot be chosen", async () => {
     await openForm();
     expect(modelBox().textContent).toBe("请选择模型");

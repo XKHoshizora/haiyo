@@ -702,6 +702,28 @@ describe("no picture: what the model is told, what the owner alone is shown, not
     expect(IMAGE_STILL_DRAWING).toContain("如果创作失败，主人会看到提示。");
   });
 
+  it("a zero-price reply continues when drawing needs points and both pots are empty", async () => {
+    const { owner, conv } = await owned("drawzero");
+    const config = app.deps.config;
+    const original = config.siteModels;
+    try {
+      config.siteModels = original.map((m) => m.id === FAST.id ? { ...m, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 } : m);
+      await pointsGone(owner.id);
+      await db.query("update free_usage set used_micro = 20000000 where owner_id = $1", [owner.id]);
+      await say(owner, conv, "画一只猫");
+      draw();
+      gateway.reply("ok");
+      await app.agentWorker.runOnce();
+      expect(resultOf(gateway.calls[1]!)).toEqual({ error: imageNoPoints("6") });
+      expect(vendor.prompts).toHaveLength(0);
+      expect(await records(conv)).toEqual([]);
+      expect(await runOf(conv)).toMatchObject({ status: "done" });
+      expect(await freeUsed(owner.id)).toBe("20000000");
+    } finally {
+      config.siteModels = original;
+    }
+  });
+
   it("no points left: the quote in the owner's own conversation, the numbers on the owner's note; no record, so the message may be tried again", async () => {
     const { owner, agent, conv } = await owned("it_points");
     await pointsGone(owner.id);

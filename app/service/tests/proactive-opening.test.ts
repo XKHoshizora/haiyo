@@ -340,6 +340,24 @@ describe("when a group gains its Agents", () => {
     expect(await runs(id)).toEqual(oneRun(b, 2));
   });
 
+  it("a zero-price Agent can open a group and finish at zero when the maker has no points", async () => {
+    const owner = await person(), a = await agent(owner), b = await agent(owner, false);
+    const config = app.deps.config;
+    const original = config.siteModels;
+    const allowance = config.freeDailyMicro;
+    try {
+      config.freeDailyMicro = 0n;
+      config.siteModels = original.map((m) => m.id === model.id ? { ...m, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 } : m);
+      const id = await group(owner, [a, b]);
+      expect(await runs(id)).toEqual(oneRun(a, 2));
+      await posted(id, a, 0);
+      expect((await db.query("select cost_micro::text as cost from usage_records where agent_id = $1", [a.id])).rows).toEqual([{ cost: "0" }]);
+    } finally {
+      config.siteModels = original;
+      config.freeDailyMicro = allowance;
+    }
+  });
+
   it("the maker cannot offer an Agent that needs paid points when only the daily allowance is left", async () => {
     const owner = await person(), a = await agent(owner);
     const paid = await mustCreateAgent(app, owner, { proactive: true, model: { source: "site", id: "thinker" } });

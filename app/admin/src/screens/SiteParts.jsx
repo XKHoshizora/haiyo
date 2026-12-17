@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Checkbox, Descriptions, Drawer, Flex, Input, Radio, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
-import { AUDIENCES, KEY_NEEDED, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, priceUnknownLine, recipientLine, replyLine, tierHint, tierLabel, trialLine } from "../kit/copy.js";
+import { AUDIENCES, KEY_NEEDED, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, priceUnknownLine, recipientLine, replyLine, tierHint, tierOptions, trialLine } from "../kit/copy.js";
 import { useNarrow } from "../kit/narrow.js";
 
 /**
@@ -48,7 +48,7 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
     <Flex vertical gap={8} data-testid="model-choices">
       {models.map((m) => {
         const t = tried[m.name];
-        const off = m.replyMicro === null;
+        const off = !m.tiers?.length;
         return (
           <Card key={m.name} size="small" styles={{ body: { padding: "8px 12px" } }}>
             <Checkbox checked={chosen.includes(m.name)} disabled={off} onChange={() => onToggle(m.name)} aria-label={m.label}>
@@ -56,7 +56,7 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
             </Checkbox>
             <div style={{ marginLeft: 24 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {off ? priceUnknownLine(prices) : priceOf(m.replyMicro)}
+                {off || m.replyMicro === null ? priceUnknownLine(prices, undefined, m.tiers) : priceOf(m.replyMicro)}
                 {m.vision ? " · 能看图" : " · 看不了图"}
               </Typography.Text>
               {t ? (
@@ -85,13 +85,13 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
 function OfferModels({ trial, page, run, onDone, preselect = true }) {
   const api = useApi();
   const { message } = AntApp.useApp();
-  const priced = trial.models.filter((m) => m.replyMicro !== null).sort((a, b) => (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
+  const priced = trial.models.filter((m) => m.tiers?.includes("free")).sort((a, b) => (BigInt(a.replyMicro) < BigInt(b.replyMicro) ? -1 : 1));
   const [chosen, setChosen] = useState(() => (preselect && priced[0] ? [priced[0].name] : []));
   const [tried, setTried] = useState({});
   const [tiers, setTiers] = useState({});
   const [saving, setSaving] = useState(null);
   const [error, setError] = useState(null);
-  const tierOf = (m) => tiers[m.name] ?? (BigInt(m.replyMicro ?? "0") <= 1_000_000n ? "free" : "paid");
+  const tierOf = (m) => tiers[m.name] ?? (m.tiers[0] === "none" ? "none" : BigInt(m.replyMicro) <= 1_000_000n ? "free" : "paid");
 
   const tryOne = async (name) => {
     setTried((t) => ({ ...t, [name]: { running: true } }));
@@ -113,7 +113,7 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
     setChosen((c) => (c.includes(name) ? c.filter((x) => x !== name) : [...c, name]));
     if (!chosen.includes(name) && !tried[name]) void tryOne(name);
   };
-  const ready = chosen.length > 0 && chosen.every((n) => tried[n] && !tried[n].running && !tried[n].error);
+  const ready = page.prices?.known && chosen.length > 0 && chosen.every((n) => tried[n] && !tried[n].running && !tried[n].error);
 
   const save = async (audience) => {
     setSaving(audience);
@@ -145,11 +145,11 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
             size="small"
             value={tierOf(m)}
             onChange={(e) => setTiers((t) => ({ ...t, [m.name]: e.target.value }))}
-            options={["free", "paid"].map((v) => ({ value: v, label: tierLabel(v) }))}
+            options={tierOptions(m)}
           />
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {tierHint(tierOf(m))}，{priceOf(m.replyMicro)}。
+              {tierHint(tierOf(m))}{tierOf(m) !== "none" && `，${priceOf(m.replyMicro)}。`}
             </Typography.Text>
           </div>
         </div>
@@ -451,7 +451,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
                       {m.offered ? (
                         <Tag color="blue">在列表里</Tag>
                       ) : (
-                        <Button size="small" disabled={m.replyMicro === null} loading={busy === `offer:${m.name}`} onClick={() => openOffer(m.name)}>
+                        <Button size="small" disabled={!m.tiers?.length} loading={busy === `offer:${m.name}`} onClick={() => openOffer(m.name)}>
                           加上
                         </Button>
                       )}

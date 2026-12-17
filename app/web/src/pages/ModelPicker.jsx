@@ -5,7 +5,7 @@ import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
-import { abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
+import { abilityMarks, PRICE_TEXT, reportedOf } from "../ui/ModelMarks.jsx";
 import { brandOf, brandOfProvider } from "../ui/modelBrands.js";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
@@ -129,7 +129,7 @@ const lower = (text) => String(text ?? "").toLowerCase();
  * called through no interface, whose levels are not known); a provider model whose
  * context is not larger than the output limit its calls get cannot be used (the service refuses it), nor can one that no
  * interface the provider has enabled serves (design 2026-12-04 §3: `unavailable`). For the picker's
- * row each also has `name`, `brand`, `marks` (免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
+ * row each also has `name`, `brand`, `marks` (不花点数 / 免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
  * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what was learned of them on the interface it is called through (`learnedTools`), else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
  * when it cannot be used, `reason` (the sentence of §9 for a model that is unavailable).
  * `offShelf`: the site's models taken off the shelf, as choices of their own (`offShelf: true`) — never offered (`choiceList` keeps one
@@ -141,11 +141,12 @@ export function modelChoices(state) {
     const model = { source: "site", id: m.id };
     const paid = m.tier === "paid";
     const name = m.label ?? m.id;
-    const marks = [paid ? "paid" : "free", ...abilityMarks({ ...reportedOf(m), reportedTools: undefined, vision: m.vision, pdf: m.pdf, reasoning: m.reasoning.length > 0, tools: m.tools })];
+    const marks = [m.tier, ...abilityMarks({ ...reportedOf(m), reportedTools: undefined, vision: m.vision, pdf: m.pdf, reasoning: m.reasoning.length > 0, tools: m.tools })];
     return {
       key: modelKey(model),
       model,
-      label: `${m.label} · ${paid ? "需余额" : "免费"}`,
+      label: `${name} · ${PRICE_TEXT[m.tier]}`,
+      tier: m.tier,
       name,
       brand: brandOf(m.id) ?? brandOf(m.label),
       canDraw: m.tools !== false,
@@ -153,6 +154,7 @@ export function modelChoices(state) {
       terms: [lower(name), lower(m.id), ...(m.vendor ? [lower(m.vendor)] : [])],
       // Who people's words go to on it (the service's `vendor`): said under its name.
       processor: m.vendor ?? null,
+      trains: m.trains === true,
       paid,
       levels: m.reasoning.length ? m.reasoning : ["none"],
       // The most one reply to someone else can cost at each level it runs (the service's, for the hint under the levels for others).
@@ -160,7 +162,8 @@ export function modelChoices(state) {
       usable: true,
     };
   };
-  const site = state.siteModels.map(siteChoice);
+  // Keep the site's order within each group. A person out of points can still switch to the first choices.
+  const site = state.siteModels.slice().sort((a, b) => Number(b.tier === "none") - Number(a.tier === "none")).map(siteChoice);
   const offShelf = (state.offShelfModels ?? []).map((m) => ({ ...siteChoice(m), offShelf: true }));
   const providers = Object.values(state.providers).map((p) => ({
     id: p.id,
@@ -217,6 +220,7 @@ const rowOfChoice = (choice) => ({
   reason: choice.reason ?? null,
   // A site model's vendor: said under its name (`rowDescription`).
   processor: choice.processor ?? null,
+  trains: choice.trains === true,
 });
 
 /** What the site's own models are called in the picker: its first tab. */
@@ -378,7 +382,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
         describedBy={chosen?.paid ? `${id}-paid` : undefined}
         required={required}
         value={chosen ? value : null}
-        current={chosen && { name: chosen.stale ? chosen.label : chosen.name }}
+        current={chosen && { name: chosen.stale || chosen.tier === "none" ? chosen.label : chosen.name }}
         placeholder="请选择模型"
         groups={groups}
         onManage={onLeave ?? addProvider}

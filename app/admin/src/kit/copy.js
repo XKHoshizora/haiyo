@@ -134,9 +134,13 @@ export function siteSpendLine(spent) {
   const warn = spent.warnUsdPerDay === null ? "" : `一天花到 $${spent.warnUsdPerDay} 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。`;
   return `本站今天在这些模型上花了${about(today)}${usd(Number(spent.today))}，最近 7 天${about(inWeek)}${usd(week)}（按下面的价格折算，1 点是 $0.001；${guessed}不含联网搜索和画图）。${warn}`;
 }
-export const tierLabel = (tier) => (tier === "free" ? "免费" : "付费");
+export const tierLabel = (tier) => ({ free: "免费", paid: "付费", none: "不花点数" })[tier];
+/** The choices the service says a model has (app/service/src/admin/commands/site.ts `tiersFor`). */
+export const tierOptions = (m) => (m.tiers ?? []).map((value) => ({ value, label: tierLabel(value) }));
 /** 免费 / 付费, as what it means for people. */
-export const tierHint = (tier) => (tier === "free" ? "从每人每天的免费点数里扣" : "从各人的余额里扣");
+export const tierHint = (tier) => tier === "none"
+  ? "这家不收费、或者是你自己的机器时选。大家用它不扣点数；要是其实收费，钱由本站出。"
+  : tier === "free" ? "从每人每天的免费点数里扣" : "从各人的余额里扣";
 /** Whom a model is offered to (app/service/src/site-config.ts AUDIENCES). */
 export const AUDIENCES = [
   { value: "all", label: "大家", hint: "新建 Agent 或换模型时，大家都能选" },
@@ -184,8 +188,8 @@ export const KEY_PREFIXES = [
  * minute after it starts, then about hourly: `prices.nextAt`) — so the operator knows to come back. Once the catalogue has prices
  * (`prices.known`) and this model has none, waiting would not bring one, and the line says so.
  */
-export function priceUnknownLine(prices, now = Date.now()) {
-  if (prices?.known) return "查不到这个模型的官方价格，暂时不能给大家用";
+export function priceUnknownLine(prices, now = Date.now(), tiers = ["none"]) {
+  if (prices?.known) return tiers.length === 0 ? "这个模型的官方价格对不上，暂时不能给大家用" : "查不到这个模型的官方价格，只能选「不花点数」";
   const at = prices?.nextAt ? new Date(prices.nextAt).getTime() : Number.NaN;
   if (Number.isNaN(at)) return "官方价格还没查到，查到就能给大家用";
   // The page was read before that look-up: what it found is not on the page yet.

@@ -111,7 +111,7 @@ describe("GET /api/models", () => {
     try {
       const owner = await signUp(named, "processor");
       const res = await api(named, owner, "GET", "/api/models");
-      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Zhipu AI"], ["relayed", "example.test、OpenAI"]]);
+      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Z.ai（智谱国际）"], ["relayed", "example.test、OpenAI"]]);
       expect(JSON.stringify(res.json)).not.toContain("api.example.test");
     } finally {
       await named.close();

@@ -8,17 +8,16 @@ import { formatPoints, siteDay } from "../accounts/store.ts";
 import { siteModelSpend } from "../metering/site-spend.ts";
 import { catalogSchedule } from "../providers/catalog-refresh.ts";
 import { keyMaySend } from "../providers/interfaces.ts";
-import { catalogue } from "../providers/catalogue.ts";
 import { modelHints } from "../providers/hints.ts";
 import { deploymentOf, publishSite, readConnections, type LiveVersion } from "../site-config.ts";
 import { siteModelSlot } from "../site-keys.ts";
 import { bodyOf, deploymentRoutes } from "../site-store.ts";
 import { lookWriterModel } from "../agents/look-writer.ts";
 import { memoryModel } from "../memory/call.ts";
-import { connectionTrial, connectTrial, isRefusal, priceOf, siteModelTrial, trialOf, trialView, tryModel, type TrialDeps } from "../site-trials.ts";
+import { connectionTrial, connectTrial, isRefusal, priceOf, pricesKnown, siteModelTrial, trialOf, trialView, tryModel, type TrialDeps } from "../site-trials.ts";
 import { OTHER_VENDOR, siteVendors } from "../site-vendors.ts";
 import { offerNotice } from "./site-offers.ts";
-import { agentsOn, pointsOf, routeToken } from "./commands/site.ts";
+import { agentsOn, pointsOf, routeToken, tiersFor } from "./commands/site.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { can, type Permission } from "./permissions.ts";
 import { requireOperator, type OperatorSession } from "./sessions.ts";
@@ -45,15 +44,20 @@ const ORDINARY_REPLY = { input: 8000n, output: 100n } as const;
 const replyMicro = (m: Pick<SiteModel, "inputMicroPerToken" | "outputMicroPerToken">): string =>
   (ORDINARY_REPLY.input * BigInt(m.inputMicroPerToken) + ORDINARY_REPLY.output * BigInt(m.outputMicroPerToken)).toString();
 
-/** A model a vendor listed, as the page offers it: its name, the catalogue's label, whether it sees, one ordinary reply's points (null: no official price). */
-function listed(name: string): { name: string; label: string; vision: boolean; replyMicro: string | null } {
+function officialReplyMicro(name: string): string | null {
   const price = priceOf(name);
+  return price === null ? null : replyMicro({ inputMicroPerToken: pointsOf(price.input), outputMicroPerToken: pointsOf(price.output) });
+}
+
+/** A model a vendor listed, as the page offers it: its name, the catalogue's label, whether it sees, one ordinary reply's points (null: no official price). */
+function listed(name: string): { name: string; label: string; vision: boolean; replyMicro: string | null; tiers: string[] } {
   const hints = modelHints(name);
   return {
     name,
     label: hints.label ?? name,
     vision: hints.vision,
-    replyMicro: price === null ? null : replyMicro({ inputMicroPerToken: pointsOf(price.input), outputMicroPerToken: pointsOf(price.output) }),
+    replyMicro: officialReplyMicro(name),
+    tiers: tiersFor(name),
   };
 }
 
@@ -117,6 +121,9 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         thinks: m.reasoning.some((l) => l !== "none") || m.thinkingSwitch === true,
         contextTokens: m.contextTokens,
         replyMicro: replyMicro(m),
+        // Today's choice beside the saved price. Merely opening the page never changes what a reply costs.
+        officialReplyMicro: officialReplyMicro(m.model),
+        tiers: tiersFor(m.model, m),
         agents: read.agents.get(m.id) ?? 0,
         usable: keys.siteKey(siteModelSlot(m)) !== null,
         deployed: deployed.some((d) => d.id === m.id),
@@ -159,7 +166,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       // Version 0 is 部署时的设置: always there to go back to.
       versions: [...read.versions.map((v) => ({ id: v.id, at: v.at.toISOString(), command: v.command })), { id: "0", at: null, command: null }],
       // Whether the catalogue knows official prices yet, and when it is read again (a price not known now may be known then).
-      prices: { known: catalogue().models.some((m) => m.cost !== undefined), nextAt: schedule.nextAt?.toISOString() ?? null },
+      prices: { known: pricesKnown(), nextAt: schedule.nextAt?.toISOString() ?? null },
       // What the site spent on these models, in US dollars, newest first (each saying whether it holds an estimate: a call whose usage
       // its upstream did not report), and the day's amount operators are warned at (`SITE_MODELS_WARN_USD_PER_DAY`, null: none).
       spent: { today: today?.usd ?? "0", todayEstimated: today?.estimated ?? false, days, warnUsdPerDay: config.siteModelsWarnUsdPerDay },
