@@ -11,6 +11,8 @@
 // never an error box. A file that cannot be shown stays its file card.
 import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CodeBlock, CopyButton } from "./CodeBlock.jsx";
+import { Layers, Ratings } from "./DisplayCards.jsx";
+import { parseLayers, parseRatings } from "./displayCards.js";
 import { FileCard } from "./FileCard.jsx";
 import { SingleImageViewer } from "./ImageViewer.jsx";
 import { MentionText } from "./MentionText.jsx";
@@ -180,8 +182,16 @@ function MermaidDiagram({ source }) {
   return <DiagramPicture picture={shown} source={source} alt={ALT.mermaid} name={SAVED_AS} failed={failed} hostRef={host} />;
 }
 
-/** A closed fence that is a picture (`kind` "mermaid" or "svg"), from its `source`. */
+/** Display cards are React text. Only the two picture languages go through the image path. */
 export function DiagramBlock({ kind, source }) {
+  if (kind === "ratings") {
+    const card = parseRatings(source);
+    return card ? <Ratings card={card} source={source} /> : <DiagramFailed source={source} />;
+  }
+  if (kind === "layers") {
+    const card = parseLayers(source);
+    return card ? <Layers card={card} /> : <DiagramFailed source={source} />;
+  }
   return kind === "mermaid" ? <MermaidDiagram source={source} /> : <SvgDiagram source={source} />;
 }
 
@@ -190,7 +200,7 @@ const mentionsWithin = (mentions, from, to) =>
   (Array.isArray(mentions) ? mentions : []).filter((m) => m?.start >= from && m.start + m.length <= to).map((m) => ({ ...m, start: m.start - from }));
 
 /**
- * A person's text: its closed `mermaid` and `svg` fences drawn (ui/diagramSource.js `diagramParts`), the rest as ever — plain text with
+ * A person's text: its closed display fences drawn (ui/diagramSource.js `diagramParts`), the rest as ever — plain text with
  * its mentions as tags. A mention inside a fence is part of the source (plain text there, as in an Agent's code).
  */
 export function TextWithDiagrams({ text, mentions }) {

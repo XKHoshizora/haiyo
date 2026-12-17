@@ -1,3 +1,5 @@
+import { displayPreview } from "../../../shared/display-fences.mjs";
+
 /**
  * What a push says of a message (`notificationDetail`, the owner's choice, 2026-12-07): the words of the conversation LIST's line for
  * it, as plain text. The list's line is the web's (app/web/src/state/selectors.js `lastPreview`, with ui/drawnText.js `drawnText` and
@@ -198,11 +200,11 @@ export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: s
   if (m.card?.preview) return { text: m.card.preview, cut: false };
   if (m.kind === "tap") return { text: m.tap?.preview ?? "", cut: false };
   if (m.attachments && m.attachments.length > 1) {
-    const caption = m.caption ? drawnText({ text: m.caption, mentions: m.mentions, fromAgent: o.fromAgent, known: o.known }) : "";
+    const caption = m.caption ? displayPreview(drawnText({ text: m.caption, mentions: m.mentions, ...o })).text : "";
     return { text: `${albumLabel(m.attachments)}${caption}`, cut: false };
   }
   if (m.attachment && m.kind !== "text") return { text: m.attachment.inline ? "[图片]" : "[文件]", cut: false };
-  const drawn = drawnText({ text: m.text ?? "", mentions: m.mentions, fromAgent: o.fromAgent, known: o.known });
+  const drawn = displayPreview(drawnText({ text: m.text ?? "", mentions: m.mentions, ...o })).text;
   const body = o.fromAgent ? previewOfMarkdown(drawn, Infinity) : drawn;
   const cut = o.fromAgent && drawn.length > PREVIEW_SOURCE_CHARS;
   // An Agent's reply with a picture (pictures in chat, design 2026-12-07 §10): 「[图片] {words}」, the picture alone 「[图片]」.

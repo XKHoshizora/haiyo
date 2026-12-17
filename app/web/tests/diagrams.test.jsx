@@ -32,7 +32,7 @@ function fakeMermaid({ svg = null, fail = null, parsed = { db: {} }, parseFails 
   let theme = "default";
   return {
     initialize: vi.fn((config) => {
-      theme = config.theme;
+      theme = config.themeVariables.darkMode ? "dark" : "light";
     }),
     render: vi.fn(async () => {
       if (fail) throw fail;
@@ -214,7 +214,7 @@ describe("a mermaid fence", () => {
     const bubble = await showAgent(`流程：\n\n${fence("mermaid", FLOW)}`);
     expect(loads).toHaveBeenCalledTimes(1);
     const config = mermaid.initialize.mock.calls[0][0];
-    expect(config).toMatchObject({ securityLevel: "strict", startOnLoad: false, htmlLabels: false, theme: "default", suppressErrorRendering: true, maxTextSize: MERMAID_MAX_CHARS });
+    expect(config).toMatchObject({ securityLevel: "strict", startOnLoad: false, htmlLabels: false, theme: "base", suppressErrorRendering: true, maxTextSize: MERMAID_MAX_CHARS });
     expect(config.secure).toEqual(expect.arrayContaining(["securityLevel", "htmlLabels", "maxTextSize", "maxEdges"]));
     expect(mermaid.mermaidAPI.getDiagramFromText).toHaveBeenCalledWith(`${FLOW}\n`);
     const [id, source, stage] = mermaid.render.mock.calls[0];
@@ -313,12 +313,12 @@ describe("a mermaid fence", () => {
   it("follows the dark theme: drawn again with Mermaid's dark theme, the light picture shown until then", async () => {
     const { container } = render(<DiagramBlock kind="mermaid" source={FLOW} />);
     await drain();
-    expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "default" }));
+    expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "base", themeVariables: expect.objectContaining({ darkMode: false }) }));
     try {
       act(() => themeState().set("dark"));
       expect(container.querySelector(".diagram-open img")).not.toBeNull();
       await drain();
-      expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "dark" }));
+      expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "base", themeVariables: expect.objectContaining({ darkMode: true }) }));
       expect(mermaid.render).toHaveBeenCalledTimes(2);
       expect(blobs).toHaveLength(2);
     } finally {
@@ -550,9 +550,9 @@ describe("what a source is (ui/diagramSource.js)", () => {
   });
 
   it("Mermaid's settings: strict, not on load, no HTML labels (secured), text in the journey and timeline as SVG text, the theme", () => {
-    for (const [theme, named] of [["light", "default"], ["dark", "dark"]]) {
+    for (const theme of ["light", "dark"]) {
       const config = mermaidConfig(theme);
-      expect(config).toMatchObject({ securityLevel: "strict", startOnLoad: false, htmlLabels: false, theme: named, layout: "dagre" });
+      expect(config).toMatchObject({ securityLevel: "strict", startOnLoad: false, htmlLabels: false, theme: "base", themeVariables: { darkMode: theme === "dark" }, layout: "dagre" });
       expect(config.secure).toContain("htmlLabels");
       expect(config.journey.textPlacement).toBe("tspan");
       expect(config.timeline.textPlacement).toBe("tspan");
@@ -583,5 +583,60 @@ describe("no markup is ever put into the page for a picture", () => {
     const texts = await Promise.all(blobs.map((blob) => blob.text()));
     expect(texts.filter((text) => text.includes("<script>alert(2)</script>"))).toHaveLength(1);
     expectPictureOnly(bubble);
+  });
+});
+
+describe("display cards", () => {
+  it("shows every rating as selectable words with an opinion and a decorative bar", async () => {
+    const bubble = await showAgent(fence("ratings", "湖边|很高|近\n长街｜较高\n西山|中等\n展馆|较低\n山顶|很低"));
+    const list = screen.getByRole("list", { name: "评分" });
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(list.textContent).toContain("湖边很高近");
+    expect([...list.querySelectorAll('[aria-hidden="true"] i')].map((bar) => bar.style.width)).toEqual(["100%", "80%", "60%", "40%", "20%"]);
+    expect(bubble.textContent).toContain("这是 Agent 的看法");
+    expect(bubble.querySelector("img, a, pre, button")).toBeNull();
+  });
+
+  it("a person's layers have named main rows and inert text, and a written note replaces the default", () => {
+    const url = "https://example.test/a";
+    const text = [fence("layers", "上|旁\n* 后厨：出菜 [备菜,炒菜]\n" + url), fence("ratings", "甲|很高\n注：我觉得")].join("\n");
+    const { container } = render(<TextWithDiagrams text={text} />);
+    expect(screen.getByRole("list", { name: "分层图" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "第 2 层，主要层" }).textContent).toBe("后厨出菜备菜炒菜");
+    expect(screen.getByText(url)).toBeTruthy();
+    expect(container.querySelector("a, img, input, pre")).toBeNull();
+    expect(container.textContent).toContain("我觉得");
+    expect(container.textContent).not.toContain("这是 Agent 的看法");
+  });
+
+  it.each([["ratings", "甲|很高\n乙|6"], ["layers", "上\n下|"]])("leaves the whole invalid %s fence as ordinary code", async (kind, body) => {
+    const bubble = await showAgent(fence(kind, body));
+    expect(bubble.querySelector("pre > code").textContent.trim()).toBe(body);
+    expect(bubble.querySelector("ul, ol, img")).toBeNull();
+    expect(loads).not.toHaveBeenCalled();
+  });
+
+  it.each([["ratings", "甲|很高", "评分"], ["layers", "上\n下", "分层图"]])("waits for a closing %s fence and keeps the card through the handover", async (kind, body, name) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const text = fence(kind, body);
+    const { container, rerender } = render(<StreamingAgentText text={text.slice(0, -4)} />);
+    const step = async () => {
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+    };
+    await step();
+    expect(container.querySelector("pre code").textContent.trim()).toBe(body);
+    expect(screen.queryByRole("list", { name })).toBeNull();
+    rerender(<StreamingAgentText text={text} />);
+    await step();
+    const list = () => screen.getByRole("list", { name });
+    if (kind === "ratings") expect(list().hasAttribute("data-grow")).toBe(true);
+    rerender(<AgentText text={text + "\n\n补充"} id="posted" />);
+    // Before a worker or frame can answer, the same card still occupies the bubble.
+    expect(list().textContent).toContain(body[0]);
+    expect(list().hasAttribute("data-grow")).toBe(false);
+    await step();
+    expect(list().hasAttribute("data-grow")).toBe(false);
+    expect(container.textContent).toContain("补充");
   });
 });

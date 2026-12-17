@@ -151,6 +151,14 @@ describe("a reply that writes a file carries it", () => {
     expect(posted.text === "写好了。" && posted.files?.length === 1 && posted.files[0].inline === false).toBe(true);
   });
 
+  it("an SVG is described as visible right in the conversation", async () => {
+    const w = await owned("sf_svg");
+    await say(w.owner, w.conv, "画个圆");
+    gateway.callTools([send("圆.SVG", '<svg><circle r="4"/></svg>')]).reply("画好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ file: expect.any(String), note: expect.stringMatching(/聊天.*显示.*不用.*浏览器/) }]);
+  });
+
   it("one message: its words, and the file — name, type, a download, bytes equal to the content; the tool said it is attached, with its number; nothing of it in a log line", async () => {
     const w = await owned("sf_one");
     await say(w.owner, w.conv, "给我一份周报");

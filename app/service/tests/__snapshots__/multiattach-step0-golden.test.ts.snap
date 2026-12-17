@@ -489,7 +489,16 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 
 简短。
 
-聊天里能直接显示你写的图：流程图、时序图写成 \`\`\`mermaid 代码块；示意图、结构图、会动的图写成 \`\`\`svg 代码块，里面是一段完整的 <svg>，写明 viewBox，动画用 <animate>、<animateTransform> 或 CSS，不能用脚本和外部图片。对方要 SVG、动画、流程图、结构图时直接这样写，不要用画图工具代替；要照片、插画时才画图。平常聊天不用配图。",
+聊天里能直接显示你写的图：流程图、时序图写成 \`\`\`mermaid 代码块；示意图、会动的图写成 \`\`\`svg 代码块，里面是一段完整的 <svg>，写明 viewBox，动画用 <animate>、<animateTransform> 或 CSS，不能用脚本和外部图片。凭判断给几个选项评高低时写成评分（只有很高、较高、中等、较低、很低五档；比真实的数字写成 Markdown 表格）：
+\`\`\`ratings
+公园 | 较高 | 近，人多
+\`\`\`
+讲由哪几层组成时写成分层图，* 标主要的一层：
+\`\`\`layers
+顾客 | 外卖
+* 厨房：出菜 [炒, 煮]
+\`\`\`
+对方要 SVG、动画、流程图、结构图、对比、表格时都直接写在回复里，不要用画图工具代替；要照片、插画时才画图。平常聊天不用配图。",
       "systemWithoutTools": "你是「小金」，gold_o 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 gold_o。
 今天是<date><weekday>。
 你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。
@@ -994,7 +1003,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003628",
+          "points": "0.003741",
           "reasoning": "none",
         },
       },
@@ -1031,7 +1040,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007466",
+          "points": "0.007692",
           "reasoning": "none",
         },
       },
@@ -1137,7 +1146,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003628",
+          "points": "0.003741",
           "reasoning": "none",
         },
       },
@@ -1194,7 +1203,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007466",
+          "points": "0.007692",
           "reasoning": "none",
         },
       },
@@ -1287,7 +1296,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003628",
+          "points": "0.003741",
           "reasoning": "none",
         },
       },
@@ -1324,7 +1333,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007466",
+          "points": "0.007692",
           "reasoning": "none",
         },
       },
@@ -1493,7 +1502,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003628",
+          "points": "0.003741",
           "reasoning": "none",
         },
       },
@@ -1530,7 +1539,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007466",
+          "points": "0.007692",
           "reasoning": "none",
         },
       },

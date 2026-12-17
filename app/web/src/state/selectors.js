@@ -1,3 +1,4 @@
+import { displayFences, displayPreview } from "../../../shared/display-fences.mjs";
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
@@ -116,17 +117,24 @@ const knownByWire = (state) => (id) => entity(state, id === state.account?.id ? 
  * drawn as an Agent's is.
  */
 export const drawnTextOf = (state, msg) =>
-  drawnText({ text: msg.text, mentions: msg.mentions, fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)), known: knownByWire(state) });
+  displayPreview(drawnText({ text: msg.text, mentions: msg.mentions, fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)), known: knownByWire(state) })).text;
 
 /**
- * A message's words as they leave my screen (复制: they may be pasted where others read them): `drawnTextOf`, but a mention by the name
+ * A message's words as they leave my screen (复制: they may be pasted where others read them): `drawnTextOf`, but display fences in full and a mention by the name
  * everyone else reads — their own (`displayName`), never my 备注名 for them.
  */
 export const copiedTextOf = (state, msg) => {
   const known = knownByWire(state);
+  // A mention in a display fence is literal source, just as it is in the bubble.
+  let mentions = msg.mentions;
+  if (Array.isArray(mentions) && mentions.length) {
+    for (const { start, end } of displayFences(msg.text)) {
+      mentions = mentions.filter((m) => m && (m.start + m.length <= start || m.start >= end));
+    }
+  }
   return drawnText({
     text: msg.text,
-    mentions: msg.mentions,
+    mentions,
     fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)),
     known: (id) => {
       const who = known(id);

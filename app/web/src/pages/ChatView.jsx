@@ -259,6 +259,14 @@ export function ChatView({ conv }) {
   const firstId = messages[0]?.id ?? null;
   const last = messages[messages.length - 1] ?? null;
   const newestSeq = newestSeqOf(conv.messages);
+  // Loading history or returning from search must never start a rating animation.
+  const previous = useRef({ id: conv.id, seq: conv.lastSeq });
+  const freshAfter = previous.current.id === conv.id && !detached ? previous.current.seq : Infinity;
+  // A local send was already drawn under its transaction key before the service assigned its sequence.
+  const fresh = (msg) => msg.seq === null || (msg.seq > freshAfter && !(msg.from === ME && previous.current.sending));
+  useLayoutEffect(() => {
+    previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
+  }, [conv.id, conv.lastSeq, last?.seq]);
   const search = useMessageSearch(searching ? query : "", (term, before) => actions.searchConversation(conv.id, { q: term, before }), conv.id);
   const showHits = searching && q !== "";
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
@@ -885,7 +893,7 @@ export function ChatView({ conv }) {
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}

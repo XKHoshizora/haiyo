@@ -1,3 +1,4 @@
+import { displayPreview } from "../../../shared/display-fences.mjs";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { pollPreview } from "./polls.ts";
 import { cardsFor, cardText } from "./choices.ts";
@@ -457,11 +458,12 @@ function toWire(
     // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
     const q = visibleQuote && (visibleQuote.body as { removed?: unknown }).removed !== true ? visibleQuote : null;
     if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
+      const preview = displayPreview(wireText(q), q.kind === "system" ? [] : q.mentions ?? []);
       const quote: Extract<NonNullable<WireMessage["replyTo"]>, { visible: true }> = {
         seq: replyToSeq,
         visible: true,
         senderId: q.kind === "system" ? null : q.senderId,
-        text: truncate(wireText(q), QUOTE_MAX_CHARS),
+        text: truncate(preview.text, QUOTE_MAX_CHARS),
         kind: q.kind === "file" ? "file" : "text",
       };
       // A quoted album: its caption (`text` above), its first file's name and how many files it holds.
@@ -469,7 +471,7 @@ function toWire(
       if (quoted.album) Object.assign(quote, { attachmentName: quoted.album[0].name, attachmentCount: quoted.album.length });
       else if (quoted.one) quote.attachmentName = quoted.one.name;
       // Its mentions as the quoted message stored them, kept where they still lie inside the (cut) preview: to the same reader the preview is for.
-      const inQuote = q.kind === "system" || q.mentions === null ? [] : q.mentions.filter((m) => m.start + m.length <= quote.text.length);
+      const inQuote = preview.mentions.filter((m) => m.start + m.length <= quote.text.length);
       if (inQuote.length > 0) quote.mentions = inQuote.map(({ id, start, length }) => ({ id, start, length }));
       wire.replyTo = quote;
     } else {

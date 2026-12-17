@@ -29,6 +29,13 @@ function deep(depth, tag = "span") {
 }
 
 describe("validateTree", () => {
+  it("charges the elements of display cards to the same budget as the rest of the tree", () => {
+    const { tree } = renderToTree("```ratings\n甲|很高|近\n乙|较低\n```\n\n```layers\n甲|乙\n*厨房:出菜[备菜,炒菜]\n注：示意\n```", { now: () => 0 });
+    const checked = validateTree(tree);
+    const { container } = render(<RichTree tree={tree} />);
+    expect(checked.rendered).toBe(container.querySelectorAll("*").length);
+  });
+
   it("accepts what the pipeline makes, and counts what the page will have", () => {
     const { tree, elements } = renderToTree("# 标题\n\n**粗** [链接](https://a.example/)\n\n```js\nlet a = 1;\n```\n\n| a |\n|---|\n| 1 |\n\n$$x^2$$", { now: () => 0 });
     const checked = validateTree(structuredClone(tree));

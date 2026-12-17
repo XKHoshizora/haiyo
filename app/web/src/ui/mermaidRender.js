@@ -9,7 +9,7 @@
 //     journeys and timelines, which put their text in <foreignObject> by their own setting, are told `textPlacement: "tspan"` too. And
 //     `htmlLabels` is one of the `secure` keys, so a diagram's own `%%{init}%%` cannot turn it back on (nor the level, nor the limits).
 //   - `startOnLoad: false`: Mermaid never looks for diagrams in the page; it draws what it is given, here.
-//   - The theme follows the page's light or dark (`default` / `dark`): a diagram's colours are Mermaid's own, drawn for that ground.
+//   - The base theme receives the page's resolved colour tokens, so the SVG also works outside the document.
 //   - The app's own fonts, which are the system's (no web font: a picture cannot load one, and the text is measured as it is drawn).
 //   - `layout: "dagre"`: Mermaid 12's default is ELK, about 1.5 MB more to download for the first flowchart; dagre is the layout it has
 //     always had (a diagram may still ask for ELK itself).
@@ -40,12 +40,60 @@ const KEPT_CHARS = 4_000_000;
 /** The app's text font (styles.css `:root`): system fonts, the same in the page where Mermaid measures and in the picture. */
 const FONT = '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
 
+/** A blob image has no access to the page's CSS. Resolve the active theme once, when Mermaid is configured. */
+export function diagramTheme(theme, read) {
+  const darkMode = theme === "dark";
+  const ink = read("--ink");
+  // A document without the app stylesheet (for example the parser tests) still has Mermaid's base theme.
+  if (!ink) return { themeVariables: { darkMode } };
+  const card = read("--display-card");
+  const surface = read("--surface-solid");
+  const border = read("--line-strong");
+  const accent = read("--purple-text");
+  const soft = read("--purple-soft");
+  const line = read("--ink-3");
+  const ok = read("--ok-bg");
+  const warn = read("--warn-bg");
+  const note = read("--todo-bg");
+  return {
+    themeVariables: {
+      darkMode, background: surface, fontFamily: FONT, useGradient: false, dropShadow: "none",
+      primaryColor: card, primaryTextColor: ink, primaryBorderColor: border,
+      secondaryColor: soft, secondaryTextColor: ink, secondaryBorderColor: accent,
+      tertiaryColor: surface, tertiaryTextColor: ink, tertiaryBorderColor: border,
+      lineColor: line, arrowheadColor: line, textColor: ink, titleColor: ink, edgeLabelBackground: surface,
+      actorLineColor: line, signalColor: line, signalTextColor: ink, sequenceNumberColor: surface,
+      noteBkgColor: note, noteTextColor: ink, noteBorderColor: border, activationBorderColor: accent,
+      sectionBkgColor: card, sectionBkgColor2: card, altSectionBkgColor: surface, excludeBkgColor: surface,
+      taskBkgColor: soft, taskBorderColor: accent, activeTaskBkgColor: read("--pending-bg"), activeTaskBorderColor: accent,
+      doneTaskBkgColor: ok, doneTaskBorderColor: read("--ok"), critBkgColor: warn, critBorderColor: read("--warn"),
+      taskTextColor: ink, taskTextDarkColor: ink, taskTextLightColor: ink, taskTextOutsideColor: ink, taskTextClickableColor: ink,
+      gridColor: border, todayLineColor: read("--danger"), vertLineColor: accent, classText: ink,
+      pie1: read("--bubble-mine"), pie2: ok, pie3: warn, pie4: note, pie5: read("--doc-label"), pie6: read("--screen-bar"),
+      pie7: read("--pending-bg"), pie8: read("--avatar-bg"), pie9: read("--page-bg"), pie10: card, pie11: surface, pie12: soft,
+      pieOpacity: "1", pieStrokeColor: surface, pieOuterStrokeColor: border,
+      pieSectionTextColor: ink, pieLegendTextColor: ink, pieTitleTextColor: ink,
+    },
+    themeCSS: `
+      .node rect.label-container, rect.actor, rect.note { rx: 10px; ry: 10px; }
+      [data-look].node polygon { fill: ${soft}; stroke: ${accent}; stroke-linejoin: round; }
+      .edgeLabel rect { opacity: 1; }
+      .edgeLabel text { paint-order: stroke; stroke: ${surface}; stroke-width: 5px; stroke-linejoin: round; }
+      .grid .tick line { stroke: ${border}; }
+      .node[id*="-classId-"] .outer-path { clip-path: inset(0 round 8px) fill-box; }
+      .task { rx: 5px; ry: 5px; }
+    `,
+  };
+}
+
 /** Mermaid's settings for the page's theme ("light" or "dark"); see the top of this file. */
 export function mermaidConfig(theme) {
+  const style = typeof document === "undefined" ? null : getComputedStyle(document.documentElement);
   return {
     startOnLoad: false,
     securityLevel: "strict",
-    theme: theme === "dark" ? "dark" : "default",
+    theme: "base",
+    ...diagramTheme(theme, (name) => style?.getPropertyValue(name).trim()),
     htmlLabels: false,
     fontFamily: FONT,
     layout: "dagre",

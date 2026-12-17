@@ -9,6 +9,7 @@
 // shown at an animation frame, a few per frame (markdownView.jsx `inFrame`). Bidirectional controls are taken out of
 // the text before it is shown either way.
 import React, { Suspense, memo, use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CardMotion } from "./DisplayCards.jsx";
 import { ChunkBoundary } from "./ChunkBoundary.jsx";
 import { CitesContext, numberedCites } from "./cites.jsx";
 import { addressRanges, mentionsIn, outsideAddresses } from "../data/mentions.js";
@@ -180,7 +181,16 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   const view = useMarkdownView();
   const host = useRef(null);
   const { near, epoch } = useNear(view, host, id);
-  const [held, setHeld] = useState(() => ({ text: asked, result: plainKnown(client, asked) }));
+  // The stored bubble mounts before the streaming one is removed. Keep the last checked card tree and its
+  // plain tail in place until the stored text (now with mentions and citations) has its own answer.
+  const arrival = useContext(CardMotion);
+  const [held, setHeld] = useState(() => {
+    const live = view.streamingCards;
+    const prior = live && shown.trimStart().startsWith(live.text.trimStart().trimEnd()) ? live : null;
+    return { text: asked, result: plainKnown(client, asked), prior };
+  });
+  const [streamMotion] = useState(() => held.prior?.motion);
+  const prior = held.text === asked && !held.result ? held.prior : null;
   const result = held.text === asked ? held.result : null;
 
   useEffect(() => {
@@ -201,10 +211,13 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
     };
   }, [client, view, asked, near, result]);
 
-  const granted = useBudget(view, host, result, epoch, true);
+  const granted = useBudget(view, host, prior?.result ?? result, epoch, !streamMotion);
   let body = plain;
   let kind = "plain";
-  if (result?.plain) {
+  if (prior && granted) {
+    body = <><Rich tree={prior.result.tree} plain={plain} view={view} />{shown.trimStart().slice(prior.text.trimStart().length)}</>;
+    kind = "rich";
+  } else if (result?.plain) {
     body = plainOf(plain, result);
     kind = withNote(result) ? "note" : "plain";
   } else if (result?.tree && granted) {
@@ -214,7 +227,7 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   useShownKind(view, kind);
   return (
     <div className="md-text" ref={host}>
-      {body}
+      <CardMotion.Provider value={streamMotion ?? arrival}>{body}</CardMotion.Provider>
     </div>
   );
 });
@@ -292,6 +305,7 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
   const host = useRef(null);
   const latest = useRef(shown);
   latest.current = shown;
+  const [motion] = useState(() => new Set());
   const [taken, setTaken] = useState(null);
   const [plainRest, setPlainRest] = useState(false);
   const run = useRef(null);
@@ -392,13 +406,19 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
     kind = "rich";
   }
   useShownKind(view, kind);
+  // This belongs only to the active stream in this view. Leaving it removes the handover immediately.
+  useLayoutEffect(() => {
+    if (!granted || !host.current.querySelector(".display-card")) return undefined;
+    view.streamingCards = { text: current.text, result: current.result, motion };
+    return () => { delete view.streamingCards; };
+  }, [view, current, granted, motion]);
   const waiting = upTo === 0 && placeholder !== null;
   return (
     <div className="md-text" ref={host}>
       {waiting
         ? placeholder
         : [
-            rich,
+            <CardMotion.Provider key="cards" value={motion}>{rich}</CardMotion.Provider>,
             <PlainTail key="tail" source={received} from={from} to={upTo} epoch={epoch} />,
             note ? (
               <span key="note" className="md-note">
