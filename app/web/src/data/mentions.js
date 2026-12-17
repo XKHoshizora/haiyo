@@ -385,6 +385,33 @@ export function caretOutside(tags, at, from = null) {
   return at - tag.start <= end - at ? tag.start : end;
 }
 
+// ───────── a name typed in full
+
+/** Code in a text: a fenced block or a backtick span. An `@…` in it names nobody. */
+const CODE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`/g;
+
+/**
+ * Tags for each `@name` typed in full instead of picked from the list (「@画图测试 …」): as if it had been picked. `people`:
+ * `[{id, name}]` of the conversation, by the name everyone reads. The longest name that fits counts; a name two of them
+ * share, one inside a longer word, in code, in an address or in a tag, names nobody here.
+ */
+export function typedNames(text, tags, people) {
+  const byName = new Map();
+  for (const { id, name } of people) if (name) byName.set(name, byName.has(name) ? null : id);
+  const names = [...byName.keys()].sort((a, b) => b.length - a.length);
+  if (names.length === 0 || !text.includes("@")) return [];
+  const skip = [...rangesOf(tags), ...[...text.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length])];
+  const word = /[A-Za-z0-9_]/;
+  const found = [];
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (skip.some(([a, b]) => at >= a && at < b) || word.test(text[at - 1] ?? "")) continue;
+    const name = names.find((n) => text.startsWith(n, at + 1) && !(word.test(n.at(-1)) && word.test(text[at + 1 + n.length] ?? "")));
+    if (name === undefined || byName.get(name) === null) continue;
+    found.push({ id: byName.get(name), start: at, length: name.length + 1 });
+  }
+  return outsideAddresses(text, found);
+}
+
 // ───────── the text as it is sent
 
 

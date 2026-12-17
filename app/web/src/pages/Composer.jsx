@@ -9,7 +9,7 @@ import { useStageFiles } from "./useSendFiles.js";
 import { QUESTION_ENDED, REPLY_TEXT_ONLY, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
-import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, withoutAddressed, withoutStale } from "../data/mentions.js";
+import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
 import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
@@ -403,7 +403,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // The words, their picked mentions, the quote and the chips: one message (the chips and the quote clear at once, in the data layer).
     // (The card chosen for it, while it is open; else an ordinary message — and a card that has ended lets go of the composer.)
     const errandReplyOf = chipOn ? question.replyTo : null;
-    const sending = actions.sendStaged(conv.id, ready.text, { mentions: ready.tags.filter(t => !t.broken), ...(errandReplyOf ? { errandReplyOf } : {}) });
+    // (A member's name typed in full is that member, as one picked from the list is.)
+    const picked = ready.tags.filter(t => !t.broken);
+    const typed = typedNames(ready.text, picked, people.map(id => ({ id, name: entity(state, id)?.displayName })));
+    const mentions = [...picked, ...typed].sort((a, b) => a.start - b.start);
+    const sending = actions.sendStaged(conv.id, ready.text, { mentions, ...(errandReplyOf ? { errandReplyOf } : {}) });
     if (replyEnded) actions.setReplyTo(conv.id, null);
     const from = conv.id;
     if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });

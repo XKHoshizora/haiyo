@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
-import { ADDRESS_PATTERN, addressRanges, afterEdit, capped, cleanWithMentions, editOf, inAddress, mentionSegments, mentionsIn, retag, settleEdits, withoutAddressed, withoutStale } from "../src/data/mentions.js";
+import { ADDRESS_PATTERN, addressRanges, afterEdit, capped, cleanWithMentions, editOf, inAddress, mentionSegments, mentionsIn, retag, settleEdits, typedNames, withoutAddressed, withoutStale } from "../src/data/mentions.js";
 import { markMentions } from "../src/ui/mentionMarks.js";
 import { messageText } from "../src/auth/validation.js";
 import { MentionText } from "../src/ui/MentionText.jsx";
@@ -79,6 +79,22 @@ const spoken = () => {
   return id ? [...document.getElementById(id).querySelectorAll("li")].map((li) => li.textContent) : [];
 };
 const sentBody = (api) => api.sendMessage.mock.calls.at(-1)?.[1];
+
+describe("typedNames: a member's name typed in full is that member", () => {
+  const people = [{ id: "a", name: "画图" }, { id: "b", name: "画图测试" }, { id: "c", name: "Ann" }, { id: "d", name: "小周" }, { id: "e", name: "小周" }, { id: "f", name: undefined }];
+  const of = (text, tags = []) => typedNames(text, tags, people).map((m) => [m.id, text.slice(m.start, m.start + m.length)]);
+  it("the longest name that fits, with or without a space after it, anywhere in the text", () => {
+    expect(of("@画图测试 使用 SVG")).toEqual([["b", "@画图测试"]]);
+    expect(of("你好@画图测试帮我画，@Ann 也看看")).toEqual([["b", "@画图测试"], ["c", "@Ann"]]);
+    expect(of("@画图，来")).toEqual([["a", "@画图"]]);
+  });
+  it("not a longer word, a name two share, code, an address, a tag, or an e-mail", () => {
+    expect(of("@Annabel 和 x@Ann")).toEqual([]);
+    expect(of("@小周 在吗")).toEqual([]);
+    expect(of("`@Ann` ```\n@Ann\n``` https://x.org/@Ann")).toEqual([]);
+    expect(of("@Ann 好", [{ id: "z", start: 0, length: 4 }])).toEqual([]);
+  });
+});
 
 describe("the composer: a mention picked from the @ list is a tag meaning the one picked", () => {
   it("picking a member inserts a tag of their name; it is sent with their id and its range", async () => {
