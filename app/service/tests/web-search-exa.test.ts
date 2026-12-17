@@ -85,8 +85,8 @@ describe("the Exa engine", () => {
     const got = await harness(() => json(answer(results))).engine.searchWeb(QUERY, never);
     if (!("results" in got)) throw new Error("expected results");
     expect(got.results.map((r) => r.url)).toEqual([2, 4, 5, 8, 9, 10].map((i) => `https://news.example.com/${i}`));
-    // Joined with " … ", then cleaned as every snippet is (NFKC: the ellipsis reads "...").
-    expect(got.results[0]).toEqual({ url: "https://news.example.com/2", title: "标题见", snippet: "要点 2 甲 ... 要点 2 乙", age: "2026-11-20T08:00:00.000Z" });
+    // Joined with " … ", then cleaned as every snippet is (the ellipsis stays as written).
+    expect(got.results[0]).toEqual({ url: "https://news.example.com/2", title: "标题见", snippet: "要点 2 甲 … 要点 2 乙", age: "2026-11-20T08:00:00.000Z" });
     expect(Array.from(got.results[1]!.snippet).length).toBeLessThanOrEqual(300);
     expect(got.results[1]!.snippet.startsWith("字")).toBe(true);
     expect(got.results[2]!.age).toBeUndefined();
