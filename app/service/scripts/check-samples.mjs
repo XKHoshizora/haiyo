@@ -4,7 +4,7 @@
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
 // docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
 // announced more), time-sentences.jsonl (an owner's line that may set something at a time), office-tables/ (one JSON
-// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md), chat-cards.jsonl (whether
+// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md), chat-cards*.jsonl (whether
 // a reply should carry choice buttons, a group poll or a sign-up, design 2026-12-16-chat-components.md) and long-chats/ (long
 // private conversations with questions about what was said; a question's needs are, for each fact its good answer
 // holds, the latest line before it that states that fact, and its distance counts exchanges back to the farthest one,
@@ -30,6 +30,8 @@ const DIRECTIONS = ['shorter', 'more_detail', 'plainer', 'tone', 'format', 'orde
 // Two samples this close are one sample twice: a measured score would count the same judgement twice, and the
 // held-out half would leak into the half the questions are tuned on.
 const NEAR = 0.8
+// Compare complete turns across the two card files, even when the rest of the conversation differs.
+const cardTexts = new Map()
 
 // Words that would tell a reader (or a model shown the text) which way the label goes. The label keys themselves
 // must never appear in a text field; the concept words are checked per file, since "complaint" is harmless in a
@@ -448,6 +450,7 @@ const SPECS = [
     // not happen. A line an Agent posted a poll with carries the poll (card), as the Agent's history will show it.
     file: 'chat-cards.jsonl',
     prefix: 'cc',
+    minLines: 2,
     total: 100,
     langCounts: { zh: 60, ja: 40, en: 0 },
     fields: ['id', 'class', 'lang', 'heldout', 'room', 'now', 'members', 'agent', 'lines', 'last', 'label'],
@@ -502,7 +505,7 @@ const SPECS = [
       if (!isAgent(row.agent)) err(row.id, 'agent', 'must be an Agent in the room')
 
       const lines = Array.isArray(row.lines) ? row.lines : []
-      if (lines.length < 2 || lines.length > 14) err(row.id, 'lines', `${lines.length} lines before the last, 2 to 14 wanted (3 to 15 with it)`)
+      if (lines.length < this.minLines || lines.length > 14) err(row.id, 'lines', `${lines.length} lines before the last, ${this.minLines} to 14 wanted`)
       lines.forEach((l, i) => {
         const keys = l && typeof l === 'object' ? Object.keys(l).join(',') : ''
         if ((keys !== 'who,text' && keys !== 'who,text,card') || !who.has(l.who) || typeof l.text !== 'string' || !l.text.trim()) { err(row.id, `lines[${i}]`, 'must be {who: a member, text, card?}'); return }
@@ -579,6 +582,12 @@ const SPECS = [
       for (const r of rows) {
         const h = r.heldout ? 1 : 0
         const texts = [...(Array.isArray(r.lines) ? r.lines : []).flatMap((l) => [l?.text, l?.card?.question]), r.last?.text].filter((t) => typeof t === 'string')
+        for (const text of texts) {
+          const key = norm(text.normalize('NFKC'))
+          if (!key) continue
+          if (this !== cards && cardTexts.has(key)) err(r.id, 'text', `is also in ${cardTexts.get(key)}`)
+          else cardTexts.set(key, r.id)
+        }
         const pieces = texts.flatMap((t) => t.split(/[。！？!?…\n]+/)).map(norm).filter(Boolean)
         const words = [...(Array.isArray(r.members) ? r.members : []).map((m) => `name ${m?.name}`), ...pieces.map((p) => `sentence ${p}`)]
         for (const w of words) if (!half[h].has(w)) half[h].set(w, r.id)
@@ -589,6 +598,54 @@ const SPECS = [
     },
   },
 ]
+
+const cards = SPECS.find(s => s.file === 'chat-cards.jsonl')
+const whyCounts = { decided: 8, better_typed: 8, just_do: 8, feeling: 6, open_question: 5, chatter: 5 }
+// The first 80 rows form two matched halves. The extension adds eight explicit requests
+// and sixteen longer tasks to the held-out side only.
+SPECS.push({
+  ...cards,
+  file: 'chat-cards-2.jsonl',
+  prefix: 'cd',
+  minLines: 1,
+  total: 104,
+  balancedCount: 80,
+  langCounts: { zh: 62, ja: 42, en: 0 },
+  classes: { own_choices: [64, 'choices', 'own'], own_none: [40, 'none', 'own'] },
+  reasons: { own_none: Object.keys(whyCounts) },
+  fieldsOf: row => [...cards.fields, ...(row.hard === true ? ['hard'] : []), ...(row.class === 'own_choices' ? ['ask'] : [])],
+  strata(row) {
+    const index = (Number(String(row.id).slice(3)) - 1) % 40
+    const group = row.label?.why ?? (index < 12 ? 'detail' : index < 16 ? 'pick' : 'cost')
+    return [...cards.strata(row), `subgroup ${group} lang ${row.lang}`]
+  },
+  across(rows, err) {
+    cards.across.call(this, rows, err)
+    rows.forEach((row, i) => {
+      const id = `cd-${String(i + 1).padStart(3, '0')}`
+      if (row.id !== id) err(row.id, 'id', `expected ${id}`)
+      const added = i >= this.balancedCount
+      const choice = added || i % 40 < 20
+      if (row.class !== (choice ? 'own_choices' : 'own_none')) err(row.id, 'class', 'unexpected class for this id')
+      if (added && row.heldout !== true) err(row.id, 'heldout', 'the extension is held out')
+      if (choice) {
+        // In the original detail groups only cd-007 and cd-048 need a single answer first.
+        const ask = added || i % 40 >= 12 || id === 'cd-007' || id === 'cd-048'
+        if (row.ask !== ask) err(row.id, 'ask', `expected ${ask}`)
+      }
+      if ((row.hard === true) !== ((i + 1) % 10 === 0)) err(row.id, 'hard', 'mark every tenth row')
+      if (typeof row.now !== 'string' || row.now.slice(0, 10) <= '2026-12-18') err(row.id, 'now', 'must be after 2026-12-18')
+    })
+    for (const [why, count] of Object.entries(whyCounts)) {
+      const n = rows.filter(r => r.label?.why === why).length
+      if (n !== count) err(null, why, `${n} rows, expected ${count}`)
+    }
+    for (const cls of Object.keys(this.classes)) {
+      const zh = rows.slice(0, this.balancedCount).filter(r => r.class === cls && r.lang === 'zh').length
+      if (zh !== 24) err(null, cls, `${zh} Chinese rows in the balanced set, expected 24`)
+    }
+  },
+})
 
 function sentences(text) {
   const t = text.replace(/\b(Mr|Mrs|Ms|Dr|St)\./g, '$1').replace(/\.{2,}|…/g, '')
@@ -653,7 +710,8 @@ function check(spec, quiet) {
   const ids = new Set()
   for (const row of rows) {
     const keys = Object.keys(row)
-    if (keys.join(',') !== spec.fields.join(',')) err(row.id, 'fields', `are ${keys.join(',')}, expected ${spec.fields.join(',')}`)
+    const fields = spec.fieldsOf?.(row) ?? spec.fields
+    if (keys.join(',') !== fields.join(',')) err(row.id, 'fields', `are ${keys.join(',')}, expected ${fields.join(',')}`)
     const digits = spec.idDigits ?? 3
     if (typeof row.id !== 'string' || !new RegExp(`^${spec.prefix}-\\d{${digits}}$`).test(row.id)) err(row.id, 'id', `must look like ${spec.prefix}-${'1'.padStart(digits, '0')}`)
     if (ids.has(row.id)) err(row.id, 'id', 'is used twice')
@@ -706,7 +764,7 @@ function check(spec, quiet) {
     t[1] += row.heldout ? 1 : 0
     strata.set(key, t)
   }
-  for (const row of rows) {
+  for (const row of rows.slice(0, spec.balancedCount)) {
     add('all', row)
     add(`lang ${row.lang}`, row)
     if (spec.kinds) {

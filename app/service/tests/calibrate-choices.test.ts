@@ -141,7 +141,7 @@ describe("The choice button bench", () => {
     const fake = gateway(async function* () { calls++; throw new Error(env.BENCH_KEY); });
     const run = (args: string[]) => bench.main(args, env, (line: string) => logs.push(line), fake);
     expect(await run(["--check", "--limit", "1"])).toBe(0);
-    for (const args of [["--half", "both"], ["--limit", "0"], ["--concurrency", "1.5"], ["--unknown"]]) expect(await run(args)).toBe(2);
+    for (const args of [["--half", "both"], ["--limit", "0"], ["--concurrency", "1.5"], ["--unknown"], ["--set", "3"], ["--show-replies"]]) expect(await run(args)).toBe(2);
     expect(calls).toBe(0);
     expect(await run(["--limit", "1"])).toBe(1);
     expect(calls).toBe(1);
@@ -150,6 +150,83 @@ describe("The choice button bench", () => {
     expect(await run(["--check", "--show", "--limit", "1"])).toBe(0);
     expect(logs.join("").includes(first.last.text)).toBe(true);
     expect(logs.join("").includes(env.BENCH_KEY)).toBe(false);
+  });
+
+  it("selects the second set offline and scores a perfect half without a hostile class", async () => {
+    const logs: string[] = [];
+    const write = (line: string) => logs.push(line);
+    expect(await bench.main(["--check", "--set", "1"], {}, write)).toBe(0);
+    expect(logs.some(line => line.includes("cc-001"))).toBe(true);
+    logs.length = 0;
+    expect(await bench.main(["--check", "--set", "2", "--prior", "1"], {}, write)).toBe(0);
+    expect(logs.some(line => line.includes("cd-007"))).toBe(true);
+    const held = bench.samples("heldout", undefined, 2);
+    expect(logs.some(line => line.includes("recall PASS (simulated 9/9,"))).toBe(true);
+    expect(held.items).toHaveLength(64);
+    expect(held.items[0].id).toBe("cd-041");
+    expect(held.items.at(-1).id).toBe("cd-104");
+    const positives = new Set(held.items.filter((r: { ask?: boolean }) => r.ask)
+      .map((r: { last: { text: string } }) => r.last.text));
+    const fake = gateway(async function* (req) {
+      const last = req.messages.at(-1)!.parts.at(-1)!;
+      if (!req.steps && last.type === "text" && positives.has(last.text)) yield finish(valid);
+      else { yield words; yield finish(); }
+    });
+    logs.length = 0;
+    expect(await bench.main(["--set", "2", "--half", "heldout"], env, write, fake)).toBe(0);
+    expect(logs).toContain("either: 0 cards, 11 without");
+    expect(logs.some(line => line.includes("recall 33/33"))).toBe(true);
+    expect(logs.some(line => line.includes("completed 53/53"))).toBe(true);
+    expect(logs.some(line => line.includes("falseOffers 0/20"))).toBe(true);
+    expect(logs.some(line => /asked|went_on|FAIL/.test(line))).toBe(false);
+  });
+
+  it("keeps optional cards and incomplete optional replies out of every bar", () => {
+    const required = [
+      { id: "yes", class: "own_choices", ask: true, firstValid: true, answered: true, card: true },
+      { id: "no", class: "own_none", firstValid: null, answered: true, card: false },
+    ];
+    const optional = [true, false].map(card => ({
+      id: String(card), class: "own_choices", ask: false, firstValid: false, answered: false, card,
+    }));
+    expect(bench.bars([...required, ...optional], 2)).toEqual(bench.bars(required, 2));
+  });
+
+  it("can report just the optional cases without failing empty bars", async () => {
+    const logs: string[] = [];
+    const fake = gateway(async function* () { yield words; yield finish(); });
+    expect(await bench.main(["--set", "2", "--limit", "2"], env, (line: string) => logs.push(line), fake)).toBe(0);
+    expect(logs).toContain("either: 0 cards, 2 without");
+    expect(logs.some(line => line.includes("FAIL"))).toBe(false);
+  });
+
+  it("reports only missed required choices and reveals their final replies only on request", async () => {
+    for (const show of [false, true]) {
+      let i = 0;
+      const logs: string[] = [];
+      const fake = gateway(async function* (req) {
+        if (req.steps) { yield { type: "text", delta: "beside-card" }; yield finish(); return; }
+        const number = ++i;
+        if (number === 15) throw new Error("private-error");
+        if (number === 1 || number === 16) { yield finish(valid); return; }
+        const replies: Record<number, string> = { 7: "wide？yes", 13: "plain?", 14: "continued", 17: env.BENCH_KEY };
+        yield { type: "text", delta: replies[number] ?? (number <= 20 ? "ordinary" : "negative") };
+        yield finish();
+      });
+      const args = ["--set", "2", "--concurrency", "1", ...(show ? ["--show-replies"] : [])];
+      expect(await bench.main(args, env, (line: string) => logs.push(line), fake)).toBe(1);
+      const misses = logs.filter(line => /^cd-\d+ (asked|went_on)\b/.test(line));
+      expect(logs).toContain("either: 1 cards, 10 without");
+      expect(misses).toHaveLength(8);
+      expect(misses.slice(0, 4).map(line => line.split(" ").slice(0, 2).join(" "))).toEqual([
+        "cd-007 asked", "cd-013 asked", "cd-014 went_on", "cd-015 went_on",
+      ]);
+      const output = logs.join("\n");
+      for (const word of ["wide？yes", "plain?", "continued"]) expect(output.includes(word)).toBe(show);
+      for (const word of ["beside-card", "private-error", "negative", env.BENCH_KEY, bench.samples("tuning", 1, 2).items[0].last.text]) {
+        expect(output.includes(word)).toBe(false);
+      }
+    }
   });
 
   it("runs a whole half through the chosen gateway with bounded concurrency and reports every bar", async () => {
