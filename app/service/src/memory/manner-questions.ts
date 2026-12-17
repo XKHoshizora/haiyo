@@ -152,7 +152,7 @@ const OPPOSITE: Record<Wording, Asked> = {
 };
 
 /** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
-export const PICKED = { manner: "en", own: "en", task: "en", once: "en", direction: "en", form: "en", stance: "en", opposite: "en" } as const satisfies Record<string, Wording>;
+export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", direction: "zh", form: "zh", stance: "zh", opposite: "en" } as const satisfies Record<string, Wording>;
 export type QuestionKind = keyof typeof PICKED;
 
 const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
