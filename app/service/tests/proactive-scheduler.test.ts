@@ -78,6 +78,8 @@ function fake(
     decide?: (call: number) => Triggered | Promise<Triggered>;
     act?: (call: number) => void | Promise<void>;
     asks?: (call: number) => boolean;
+    delayMs?: number;
+    mayFollow?: (id: string, seq: number) => Promise<boolean>;
     maxAtOnce?: number;
     perGroupHour?: number;
     perSenderHour?: number;
@@ -96,7 +98,8 @@ function fake(
     info: (fields: Record<string, unknown>) => void f.infos.push(fields),
   } as unknown as Pick<FastifyBaseLogger, "error" | "info">;
   f.scheduler = createProactiveScheduler({
-    delayMs: DELAY,
+    delayMs: opts.delayMs ?? DELAY,
+    mayFollow: opts.mayFollow,
     perGroupHour: opts.perGroupHour ?? PER_GROUP_HOUR,
     perSenderHour: opts.perSenderHour ?? PER_SENDER_HOUR,
     log,
@@ -165,6 +168,25 @@ describe("the scheduler", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("only a possible continuation gets the shorter wait and a replaced check cannot decide a later message", async () => {
+    const old = deferred<boolean>();
+    const f = fake({ delayMs: 5000, mayFollow: async (id, seq) => seq === 1 ? old.promise : id === "quick" });
+    f.scheduler.noted("quick", 1, "p", false);
+    await vi.advanceTimersByTimeAsync(1500);
+    f.scheduler.noted("quick", 2, "p", false);
+    f.scheduler.noted("ordinary", 3, "p", false);
+    old.resolve(true);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(f.decided).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.decided).toEqual([["quick", 2]]);
+    await vi.advanceTimersByTimeAsync(3499);
+    expect(f.decided).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.decided).toEqual([["quick", 2], ["ordinary", 3]]);
+    await f.scheduler.idle();
   });
 
   it("several messages in quick succession: one decision, about the latest, `delayMs` after it; its outcome is acted on", async () => {

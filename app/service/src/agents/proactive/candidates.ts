@@ -10,6 +10,7 @@ import { ownerDisabledSql } from "../../social/reach.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
+import { followQuestion, type Follow } from "./follow.ts";
 import { heardFromOf, type Listener } from "./listeners.ts";
 import { judgedUpTo } from "./state.ts";
 
@@ -82,6 +83,13 @@ export const ownKey = (l: Pick<Listener, "key">): string => `${l.key}o`;
 
 /** The first `chars` characters of `text` once it is on one line (`oneLine`). */
 const cut = (text: string, chars: number): string => Array.from(oneLine(text)).slice(0, chars).join("");
+
+/** Calibration uses the same transcript as a live question. */
+export function groupLine(name: string, agent: boolean, text: string, fresh: boolean, chars: number, quoted = false): string {
+  return `${fresh ? NEW_MARK : ""}${quoted ? "【引用】" : ""}${name}${agent ? "（Agent）" : ""}：${cut(text, chars)}`;
+}
+
+export const groupRecord = (lines: string[]): string => `群聊记录：\n${lines.join("\n")}`;
 
 /**
  * The sender of the message at `seq` when it is one to judge (design rule 3): the conversation is an open group, the
@@ -237,28 +245,38 @@ export async function requestFor(
   P: Pick<ProactiveConfig, "transcriptMessages" | "transcriptChars">,
   listeners: readonly Listener[] = [],
   window?: { after: number; newAfter: number },
+  follow?: Follow | null,
 ): Promise<JudgeRequest | null> {
-  if (options.length === 0 && listeners.length === 0) return null;
-  const after = Math.max(...(options.length > 0 ? options : listeners).map((o) => o.joinedSeq), window?.after ?? 0);
-  const { rows } = await q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
+  if (options.length === 0 && listeners.length === 0 && !follow) return null;
+  const after = Math.max(...(options.length > 0 ? options : listeners).map((o) => o.joinedSeq), window?.after ?? 0, follow?.joinedSeq ?? 0);
+  const transcript = (through: number, limit: number) => q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind,
             m.body ->> 'text' as text, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
       where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
       order by m.seq desc
       limit $4`,
-    [conversationId, after, seq, P.transcriptMessages, window !== undefined],
+    [conversationId, after, through, limit, window !== undefined],
   );
+  const { rows } = await transcript(seq, P.transcriptMessages);
   if (rows.length === 0) return null;
   // Null (never judged with an answer): only the latest message is new, as when each message is judged in turn.
   const judged = window !== undefined ? window.newAfter : Math.min((await judgedUpTo(q, conversationId, judgedAgentIds(options, listeners))) ?? seq - 1, seq - 1);
   rows.reverse();
-  const lines = rows.map((r) => {
+  const line = (r: (typeof rows)[number], fresh: boolean) => {
     // One file as before albums; an album `[文件×N]` and its caption, or its names when it has none (design 2026-12-01 §8 S18).
     const text = r.kind !== "file" ? (r.text ?? "") : r.files.length > 1 ? `[文件×${r.files.length}] ${r.text || r.files.join("、")}` : `[文件] ${r.text || r.files[0] || ""}`;
-    return `${Number(r.seq) > judged ? NEW_MARK : ""}${labelName(r.name, r.handle)}${r.sender_kind === "agent" ? "（Agent）" : ""}：${cut(text, P.transcriptChars)}`;
-  });
+    return groupLine(labelName(r.name, r.handle), r.sender_kind === "agent", text, fresh, P.transcriptChars, follow?.quoted && Number(r.seq) === follow.reply);
+  };
+  const lines = rows.map(r => line(r, Number(r.seq) > judged));
+  // Pin the reply even outside the short window, within the same visibility floor.
+  // It is context, never an extra line for a listener to flag.
+  if (follow && follow.reply > after && follow.reply < Number(rows[0]!.seq)) {
+    const pinned = (await transcript(follow.reply, 1)).rows[0];
+    if (pinned && Number(pinned.seq) === follow.reply) lines.unshift(line(pinned, false));
+  }
   const questions: Question[] = [];
+  if (follow) questions.push(followQuestion(follow.name));
   if (options.length > 0) {
     const spoke = new Set(rows.map((r) => r.sender_id));
     questions.push(pickQuestion(options));
@@ -269,7 +287,7 @@ export async function requestFor(
     questions.push({ key: f.key, type: "noul", instructions: (f.kind === "hearsay" ? hearsayInstructions : ownInstructions)(f.listener.ownerName) });
   }
   if (questions.length === 0) return null;
-  return { state: `群聊记录：\n${lines.join("\n")}`, questions, flaggable };
+  return { state: groupRecord(lines), questions, flaggable };
 }
 
 /**

@@ -1005,17 +1005,22 @@ async function standingSeqs(q: Queryable, runId: string): Promise<number[] | nul
 export async function dropRefusedCalls(
   t: Tx,
   runId: string,
-): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null; answers: string | null } | null> {
-  const { rows } = await t.query<CallRow & { refused: boolean; answers: string | null }>(
+  readFollow = false,
+): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null; answers: string | null; follow?: boolean } | null> {
+  // Only for the prompt. A recognised call is still a call on retry or after a fold,
+  // but the Agent must not be told the person typed an @ that isn't there.
+  const followColumn = readFollow ? `, p.kind = 'human' and m.kind in ('text','file')
+      and not coalesce(m.mentions @> jsonb_build_array(jsonb_build_object('id', r.agent_id)), false) as follow` : "";
+  const { rows } = await t.query<CallRow & { refused: boolean; answers: string | null; follow?: boolean }>(
     callRowsSql(
-      `${CALL_COLUMNS}, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused, bh.caller_id as answers`,
+      `${CALL_COLUMNS}, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused, bh.caller_id as answers${followColumn}`,
       "\n      order by m.seq",
     ),
     [runId],
   );
-  const answers = rows.filter((r) => !r.refused).at(-1)?.answers ?? null;
-  if (!rows.some((r) => r.refused)) return { answers };
   const left = rows.filter((r) => !r.refused);
+  const heard = { answers: left.at(-1)?.answers ?? null, ...(readFollow ? { follow: left.some((r) => r.follow) } : {}) };
+  if (left.length === rows.length) return heard;
   if (left.length === 0) {
     // The run ends in this transaction (each caller ends it), answering none: a refused call is not kept as one of its calls (an empty
     // list is no origin: origin.ts reads `origin_seq` alone; T2 fix 2, R7).
@@ -1032,7 +1037,7 @@ export async function dropRefusedCalls(
       where id = $1 returning covers_seq::text as covers_seq, call_seqs::text[] as call_seqs`,
     [runId, left.map((r) => Number(r.seq)), Number(left.at(-1)!.seq), by],
   );
-  return { ...updated.rows[0]!, answers };
+  return { ...updated.rows[0]!, ...heard };
 }
 
 /**
@@ -1822,6 +1827,14 @@ export async function budgetReachedWith(
  */
 async function triggerInGroup(t: Tx, conversationId: string, message: StoredMessage, config: RunLimits): Promise<Triggered> {
   const called = message.choiceAgent ? [message.choiceAgent] : mentionedIds(message);
+  return callInGroup(t, conversationId, message, called, config);
+}
+
+/** A person's calls, whether named in the send or recognised afterwards. The caller holds the group lock.
+ * The targets are separate from the stored mentions so a continuation needs no fictional @ range. */
+export async function callInGroup(
+  t: Tx, conversationId: string, message: Pick<StoredMessage, "senderId" | "seq" | "kind">, called: readonly string[], config: RunLimits,
+): Promise<Triggered> {
   if (called.length === 0) return noneTriggered();
   const { rows } = await t.query<{ id: string }>(
     `select p.id from memberships m

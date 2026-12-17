@@ -53,6 +53,7 @@ import { createToolbox } from "./agents/tools/index.ts";
 import { deepseekEngine, exaEngine, type WebEngine } from "./agents/tools/web/engine.ts";
 import { fuseMicroUsd, sweepSearchDays } from "./agents/tools/web/hold.ts";
 import { decideProactive } from "./agents/proactive/decide.ts";
+import { followCandidate } from "./agents/proactive/follow.ts";
 import { groupsOn } from "./conversations/store.ts";
 import { createProactiveScheduler, type ProactiveScheduler } from "./agents/proactive/scheduler.ts";
 import { actOnTriggered, afterWaiting } from "./agents/runs.ts";
@@ -1016,6 +1017,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       : proactiveAsked === null
         ? null
         : createProactiveScheduler({
+            mayFollow: config.proactive.followAt === null || !deps.judge || !config.judge ? undefined
+              : async (id, seq) => (await followCandidate(deps.db, id, seq, config)) !== null,
             decide: async (conversationId, seq, asked, mayAsk, notice) => {
               const decided = await decideProactive({ db: deps.db, judge: deps.judge, config, log: app.log, onAsk: asked, mayAsk, notice }, conversationId, seq);
               // The flags the judgement wrote are in the database: the reviewer acts on them once the group has been quiet.

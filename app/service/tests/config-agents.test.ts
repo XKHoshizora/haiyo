@@ -396,6 +396,7 @@ describe("the judgement model's configuration", () => {
 
 describe("the proactive replies' configuration", () => {
   const defaults = {
+    followAt: 0.5,
     debounceMs: 3000,
     transcriptMessages: 15,
     transcriptChars: 300,
@@ -420,6 +421,9 @@ describe("the proactive replies' configuration", () => {
   });
 
   test("one override keeps the rest, nested ones too", () => {
+    for (const followAt of [null, 0, 0.75, 1]) {
+      expect(loadConfig({ ...base, PROACTIVE: JSON.stringify({ followAt }) }).proactive).toEqual({ ...defaults, followAt });
+    }
     expect(loadConfig({ ...base, PROACTIVE: '{"debounceMs":1000}' }).proactive).toEqual({ ...defaults, debounceMs: 1000 });
     expect(loadConfig({ ...base, PROACTIVE: '{"base":{"less":0.7}}' }).proactive).toEqual({ ...defaults, base: { ...defaults.base, less: 0.7 } });
     expect(loadConfig({ ...base, PROACTIVE: '{"perGroupHour":30,"perSenderHour":10}' }).proactive).toEqual({ ...defaults, perGroupHour: 30, perSenderHour: 10 });
@@ -428,6 +432,9 @@ describe("the proactive replies' configuration", () => {
   test("a probability outside [0, 1], a non-whole count, an unknown key (also nested) and bad JSON refuse", () => {
     for (const bad of [
       '{"cap":1.5}',
+      '{"followAt":-0.01}',
+      '{"followAt":1.01}',
+      '{"followAt":"0.7"}',
       '{"judgeShare":1.1}',
       '{"surchargeStep":-0.1}',
       '{"base":{"less":2}}',
