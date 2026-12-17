@@ -185,12 +185,16 @@ export const KEY_PREFIXES = [
 ];
 /**
  * A model whose official price is not known yet: when it will be looked up again (the service reads the catalogue once in the first
- * minute after it starts, then about hourly: `prices.nextAt`) — so the operator knows to come back, not that it can never be offered.
+ * minute after it starts, then about hourly: `prices.nextAt`) — so the operator knows to come back. Once the catalogue has prices
+ * (`prices.known`) and this model has none, waiting would not bring one, and the line says so.
  */
 export function priceUnknownLine(prices, now = Date.now()) {
+  if (prices?.known) return "查不到这个模型的官方价格，暂时不能给大家用";
   const at = prices?.nextAt ? new Date(prices.nextAt).getTime() : Number.NaN;
   if (Number.isNaN(at)) return "官方价格还没查到，查到就能给大家用";
-  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
+  // The page was read before that look-up: what it found is not on the page yet.
+  if (at <= now) return "官方价格刚更新过，刷新页面再看";
+  const minutes = Math.ceil((at - now) / 60_000);
   return `官方价格还没查到，约 ${minutes < 60 ? `${minutes} 分钟` : `${Math.round(minutes / 60)} 小时`}后再查，查到就能给大家用`;
 }
 /** Where a value in effect comes from (每日额度). */

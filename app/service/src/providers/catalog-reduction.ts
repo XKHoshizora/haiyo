@@ -66,8 +66,8 @@ export function levelsOf(entry: unknown): string[] | undefined {
 /**
  * The snapshot: for each canonical model `lab/model-id` of models.json, `{id, lab, name, vision, pdf, reasoning, chat,
  * contextTokens?, reasoningLevels?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?, cost?}`, sorted by id (then
- * lab). `id` is the key's last segment in lower case; two labs may share it (both are kept). `reasoningLevels` comes
- * from the lab's own entry in api.json (`api[lab].models[id]`). The last six are there only as `true`: `tools` for the
+ * lab). `id` is the key's last segment in lower case; two labs may share it (both are kept). `reasoningLevels` and `cost`
+ * come from the lab's own entry in api.json (`api[lab].models[id]`): models.json gives no prices, and another seller's is not the lab's. The last six are there only as `true`: `tools` for the
  * catalogue's `tool_call: true`, `audioIn` / `videoIn` for audio / video among its input modalities, `imageOut` /
  * `videoOut` / `audioOut` for image / video / audio among its output modalities (absent: no, or not said).
  */
@@ -98,7 +98,8 @@ export function reduceCatalog(models: unknown, api: unknown = {}): CatalogEntry[
     if (typeof context === "number" && Number.isInteger(context) && context > 0) reduced.contextTokens = context;
     const source = isObject(api) ? api[lab] : undefined;
     const offered = isObject(source) && isObject(source.models) ? source.models : undefined;
-    const levels = reduced.reasoning ? levelsOf(offered?.[parts.slice(1).join("/")]) : undefined;
+    const own = offered?.[parts.slice(1).join("/")];
+    const levels = reduced.reasoning ? levelsOf(own) : undefined;
     if (levels) reduced.reasoningLevels = levels;
     if (entry.tool_call === true) reduced.tools = true;
     if (input.includes("audio")) reduced.audioIn = true;
@@ -108,7 +109,7 @@ export function reduceCatalog(models: unknown, api: unknown = {}): CatalogEntry[
     if (output.includes("audio")) reduced.audioOut = true;
     // The official price, kept for the site's own models (docs/design/2026-12-16-admin-models-and-services.md: points follow it); both
     // halves or none, each a finite number of dollars per million tokens, 0 or more.
-    const cost = isObject(entry.cost) ? entry.cost : undefined;
+    const cost = isObject(own) && isObject(own.cost) ? own.cost : undefined;
     const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
     const costIn = price(cost?.input);
     const costOut = price(cost?.output);

@@ -210,10 +210,10 @@ describe("添加模型 / 添加供应商", () => {
     click("连接");
     expect(await screen.findByText("拿到模型列表，3 个")).toBeTruthy();
     expect(server.to("POST", "/api/admin/site/trials")[0].body).toEqual({ vendor: "openai", key: KEY });
-    // The cheapest priced model ticked and tried at once; the one without a known price cannot be ticked yet, and says when it is looked up again.
+    // The cheapest priced model ticked and tried at once; the one without a known price cannot be ticked, and says why.
     expect(screen.getByRole("checkbox", { name: "GPT Small" }).checked).toBe(true);
     expect(screen.getByRole("checkbox", { name: "gpt-unknown" }).disabled).toBe(true);
-    expect(screen.getByText(/官方价格还没查到，约 4[12] 分钟后再查/)).toBeTruthy();
+    expect(screen.getByText(/查不到这个模型的官方价格，暂时不能给大家用/)).toBeTruthy();
     expect(await screen.findByText("试过了，能用 · 会用工具 · 能看图")).toBeTruthy();
     expect(server.to("POST", `/api/admin/site/trials/${TRIAL.id}/models`)[0].body).toEqual({ model: "gpt-small" });
     // Not linked: 先只给我自己试 is not offered yet, and says why.

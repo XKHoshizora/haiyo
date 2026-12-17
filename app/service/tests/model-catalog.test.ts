@@ -110,17 +110,24 @@ describe("reduceCatalog (the update script)", () => {
 
   it("keeps the lab's official price as cost, dollars per million tokens: both halves, each a finite number of 0 or more, or none", () => {
     const base = { reasoning: false, modalities: { input: ["text"], output: ["text"] } };
-    const got = reduceCatalog({
-      "acme/priced": { ...base, name: "Priced", cost: { input: 0.15, output: 0.6, cache_read: 0.01 } },
-      "acme/free": { ...base, name: "Free", cost: { input: 0, output: 0 } },
-      "acme/half": { ...base, name: "Half", cost: { input: 1 } },
-      "acme/odd": { ...base, name: "Odd", cost: { input: -1, output: "2" } },
-      "acme/none": { ...base, name: "None" },
+    // As models.dev gives it: models.json holds no price at all; the lab's own entry of api.json does, and a reseller's is its own.
+    const ids = ["priced", "free", "half", "odd", "none", "resold"];
+    const got = reduceCatalog(Object.fromEntries(ids.map((id) => [`acme/${id}`, { ...base, name: id }])), {
+      acme: {
+        models: {
+          priced: { cost: { input: 0.15, output: 0.6, cache_read: 0.01 } },
+          free: { cost: { input: 0, output: 0 } },
+          half: { cost: { input: 1 } },
+          odd: { cost: { input: -1, output: "2" } },
+          none: {},
+        },
+      },
+      relay: { models: { resold: { cost: { input: 9, output: 9 } }, priced: { cost: { input: 9, output: 9 } } } },
     });
     const by = new Map(got.map((e) => [e.id, e]));
     expect(by.get("priced")!.cost).toEqual({ input: 0.15, output: 0.6 });
     expect(by.get("free")!.cost).toEqual({ input: 0, output: 0 });
-    for (const id of ["half", "odd", "none"]) expect([id, by.get(id)]).not.toHaveProperty([1, "cost"]);
+    for (const id of ["half", "odd", "none", "resold"]) expect([id, by.get(id)]).not.toHaveProperty([1, "cost"]);
   });
 
   it("a lab or an id that is not one short line is left out: nothing of the catalogue's can add a line to a summary or a commit message", () => {
@@ -148,7 +155,7 @@ describe("reduceCatalog (the update script)", () => {
     );
     expect(formatCatalog(reduceProviders(api))).toBe('[\n  {"id":"lab","hosts":["api.example.org"],"models":["A","z"]}\n]\n');
     // A price the catalogue gives is written too (the daily update writes it into the vendored copy), last on its line.
-    expect(formatCatalog(reduceCatalog({ "lab/p": { name: "P", cost: { input: 0.15, output: 0.6 } } }, api))).toBe(
+    expect(formatCatalog(reduceCatalog({ "lab/p": { name: "P" } }, { lab: { models: { p: { cost: { input: 0.15, output: 0.6 } } } } }))).toBe(
       '[\n  {"id":"p","lab":"lab","name":"P","vision":false,"pdf":false,"reasoning":false,"chat":false,"cost":{"input":0.15,"output":0.6}}\n]\n',
     );
   });
