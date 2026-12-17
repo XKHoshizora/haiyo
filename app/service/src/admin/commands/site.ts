@@ -9,7 +9,9 @@ import { providerAbilities, providerDefaultContext } from "../../models/resolve.
 import { modelHints } from "../../providers/hints.ts";
 import { buildSite, deploymentOf, parseBody, type ModelEntry, type SiteBody, type SiteConnection } from "../../site-config.ts";
 import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "../../site-keys.ts";
-import { holdShapeOf, pricesFit } from "../../site-models.ts";
+import { destination, processors } from "../../site-takeovers.ts";
+import { modelRecipients } from "../../recipient-terms.ts";
+import { holdShapeOf, pricesFit, onShelf } from "../../site-models.ts";
 import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
 import { endTrial, priceOf, pricesKnown, priceUnclear, trialOf, type Trial } from "../../site-trials.ts";
 import { checkNewOffers } from "../site-offers.ts";
@@ -94,26 +96,35 @@ async function liveAsSeen(t: Tx, ctx: CommandContext, expected: string | null) {
  * deployment's: moving it in makes nobody new), and the models of the jobs.
  */
 function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connections: readonly SiteConnection[]) {
-  const out = new Map<string, string>();
+  const names = new Map<string, string>();
+  const makers = new Map<string, string>();
   const add = (m: SiteModel) => {
     const host = new URL(m.baseUrl).host;
     const connection = m.keySlot === undefined ? undefined : connections.find((c) => c.slot === m.keySlot);
     // (A moved-in route is still the deployment's recipient, by its host: moving it in makes nobody new.)
-    if (connection === undefined || connection.variable !== null) out.set(`host:${host}`, host);
-    else out.set(`connection:${connection.id}`, connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`);
+    const moved = !connection || connection.variable !== null;
+    const key = moved ? `host:${host}` : `connection:${connection.id}`;
+    names.set(key, moved || connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`);
+    for (const maker of modelRecipients(m.baseUrl, m.model).slice(1)) makers.set(maker.company, key);
   };
-  for (const m of list) if (m.onlyFor === undefined) add(m);
-  for (const id of [jobs.memory, jobs.look]) {
-    const m = list.find((x) => x.id === id);
-    if (m) add(m);
-  }
-  return { names: out, list, jobs };
+  return { names, makers, list, jobs, collect(used: Set<string>) {
+    for (const m of list) {
+      if (m.onlyFor || !(onShelf(m) || used.has(m.id) || jobs.memory === m.id || jobs.look === m.id)) continue;
+      for (const route of processors(list, m)) add(route);
+    }
+  } };
 }
 
 /** Notify every active owner of new recipients on the same transaction as the change. */
 async function newRecipients(t: Tx, ctx: CommandContext, before: ReturnType<typeof recipientsOf>, after: ReturnType<typeof recipientsOf>): Promise<string[]> {
   checkNewOffers(ctx.config, before, after);
-  const added = [...after.names].filter(([k]) => !before.names.has(k)).map(([, name]) => name).sort();
+  const used = await inUse(t);
+  before.collect(used);
+  after.collect(used);
+  const added = [...after.names].filter(([k]) => !before.names.has(k)).map(([, name]) => name);
+  // A relay already in use can introduce another maker without changing its own address.
+  for (const [maker, key] of after.makers) if (before.names.has(key) && !before.makers.has(maker)) added.push(maker);
+  added.sort();
   if (added.length === 0) return added;
   const { rows } = await t.query<{ email: string }>(
     `select u.email from public.operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by u.email`,
@@ -247,7 +258,7 @@ export const connectionSave: Command<{ trialId: string; expected: string | null;
       taken.add(entryId);
       entries.push({ ...connectionEntry(ctx.config, trial, id, entryId, choice), ...audienceFields(choice.audience, me) });
     }
-    const next: SiteBody = { models: [...body.models, ...entries], jobs: pinnedJobs(body.jobs, ctx.config) };
+    const next: SiteBody = { ...body, models: [...body.models, ...entries], jobs: pinnedJobs(body.jobs, ctx.config) };
     const connectionsAfter = [...connections];
     const rows: SiteSecretRow[] = [];
     if (connection === null) {
@@ -256,7 +267,7 @@ export const connectionSave: Command<{ trialId: string; expected: string | null;
       rows.push(await storeSiteKey(t, ctx.config.providerKeySecret, { slot: connection.slot, value: trial.key, auditId }));
     }
     const after = buildSite(deploymentOf(ctx.config), next, connectionsAfter).models;
-    const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, next.jobs, connectionsAfter));
+    const recipients = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, next.jobs, connectionsAfter));
     const versionId = await writeVersion(t, next, auditId);
     ctx.afterCommit(() => endTrial(trial.id));
     publishAfter(ctx, rows);
@@ -384,6 +395,7 @@ async function inUse(t: Pick<Tx, "query">): Promise<Set<string>> {
 export const sitePublish: Command<{
   expected: string | null;
   models?: Array<{ id: string; audience?: "all" | "me" | "no_new"; tier?: SiteModel["tier"]; label?: string }>;
+  takeovers?: Array<{ id: string; instead?: string | null; standIn?: string | null }>;
   jobs?: { memory?: string; look?: string };
   trialId?: string;
 }> = {
@@ -394,10 +406,11 @@ export const sitePublish: Command<{
     .strictObject({
       expected: version,
       models: z.array(z.strictObject({ id: modelId, audience: audience.optional(), tier: tier.optional(), label: z.string().trim().min(1).max(100).optional() })).max(50).optional(),
+      takeovers: z.array(z.strictObject({ id: modelId, instead: modelId.nullish(), standIn: modelId.nullish() })).optional(),
       jobs: z.strictObject({ memory: modelId.optional(), look: modelId.optional() }).optional(),
       trialId: z.uuid().optional(),
     })
-    .refine((i) => (i.models?.length ?? 0) > 0 || i.jobs?.memory !== undefined || i.jobs?.look !== undefined, "a change"),
+    .refine((i) => (i.models?.length ?? 0) > 0 || (i.takeovers?.length ?? 0) > 0 || i.jobs?.memory !== undefined || i.jobs?.look !== undefined, "a change"),
   reasons: REASON_CATEGORIES,
   target: () => null,
   audit: { changed: "int" },
@@ -447,16 +460,45 @@ export const sitePublish: Command<{
       jobs[job] = id;
       changed += 1;
     }
+    const links = new Map(Object.entries(body.takeovers ?? {}));
+    for (const change of input.takeovers ?? []) {
+      if (!list.some(m => m.id === change.id)) throw new CommandRefused(404, "model_gone");
+      const pair = { ...links.get(change.id) };
+      for (const kind of ["instead", "standIn"] as const) {
+        const id = change[kind];
+        if (id === undefined || (pair[kind] ?? null) === id) continue;
+        if (id === null) delete pair[kind];
+        else pair[kind] = id;
+        changed++;
+      }
+      if (pair.instead || pair.standIn) links.set(change.id, pair);
+      else links.delete(change.id);
+    }
     if (changed === 0) throw new CommandRefused(400, "nothing_changed");
     // A model a job uses, or one somebody else is on, is not made the operator's alone (it would be used for more than the operator's own).
     for (const change of input.models ?? []) {
       if (change.audience !== "me" || list.find((m) => m.id === change.id)?.onlyFor !== undefined) continue;
+      if ([...links.values()].some(link => link.instead === change.id || link.standIn === change.id)) throw new CommandRefused(409, "takeover_in_use");
       if (jobs.memory === change.id || jobs.look === change.id) throw new CommandRefused(400, "job_model_private");
       if (await othersOn(t, change.id, me)) throw new CommandRefused(409, "model_used_by_others");
     }
-    const next: SiteBody = { models, jobs };
+    const next: SiteBody = { models, jobs, ...(links.size ? { takeovers: Object.fromEntries(links) } : {}) };
     const after = buildSite(deploymentOf(ctx.config), next, connections).models;
-    const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, jobs, connections));
+    // Check the resulting list, so a simultaneous audience or price edit cannot smuggle in an invalid destination.
+    for (const change of input.takeovers ?? []) {
+      const choice = after.find(m => m.id === change.id)!;
+      for (const kind of ["instead", "standIn"] as const) {
+        const id = change[kind];
+        if (!id) continue;
+        // A and B may both change in this publication. A fresh choice cannot name an already replaced B.
+        const prior = list.find(m => m.id === change.id)?.[kind];
+        const replaced = list.find(m => m.id === id)?.instead && after.find(m => m.id === id)?.instead;
+        if (choice[kind] !== id || !destination(after, choice, id) || (id !== prior && replaced)) {
+          throw new CommandRefused(400, "takeover_invalid");
+        }
+      }
+    }
+    const recipients = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, jobs, connections));
     const versionId = await writeVersion(t, next, await ctx.auditId());
     if (input.trialId !== undefined) ctx.afterCommit(() => endTrial(input.trialId!));
     publishAfter(ctx);
@@ -493,7 +535,7 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
       const its = buildSite(deploymentOf(ctx.config), parsed, connections).models;
       // (A version written before jobs were pinned — 站点模型's, copied by 155 — gets the jobs its own list gives.)
       const picked = deploymentJobs(ctx.config, its);
-      restored = { models: parsed.models, jobs: { memory: parsed.jobs.memory !== undefined ? parsed.jobs.memory : picked.memory, look: parsed.jobs.look !== undefined ? parsed.jobs.look : picked.look } };
+      restored = { ...parsed, jobs: { memory: parsed.jobs.memory !== undefined ? parsed.jobs.memory : picked.memory, look: parsed.jobs.look !== undefined ? parsed.jobs.look : picked.look } };
     }
     const used = await inUse(t);
     const restoredIds = new Set(buildSite(deploymentOf(ctx.config), restored, connections).models.map((m) => m.id));
@@ -507,9 +549,10 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
     const me = restored.models.some((e) => e.audience === "me") ? await linkedOrNull(t, ctx) : null;
     const models: ModelEntry[] = [];
     for (const e of restored.models) {
-      models.push(e.audience === "me" && (e.me !== me || (await othersOn(t, e.id, me))) ? { ...withoutAudience(e), audience: "no_new" } : e);
+      const pointed = Object.values(restored.takeovers ?? {}).some(link => link.instead === e.id || link.standIn === e.id);
+      models.push(e.audience === "me" && (pointed || e.me !== me || (await othersOn(t, e.id, me))) ? { ...withoutAudience(e), audience: "no_new" } : e);
     }
-    const next: SiteBody = { models: [...models, ...kept], jobs: restored.jobs };
+    const next: SiteBody = { ...restored, models: [...models, ...kept] };
     const after = buildSite(deploymentOf(ctx.config), next, connections).models;
     // Restoring an old offer must not reintroduce a zero price the operator could no longer choose.
     for (const m of after) {
@@ -517,7 +560,7 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
         priceForTier(m.model, m.tier, m);
       }
     }
-    const recipients = await newRecipients(t, ctx, recipientsOf(list, body.jobs, connections), recipientsOf(after, next.jobs, connections));
+    const recipients = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, next.jobs, connections));
     const versionId = await writeVersion(t, next, await ctx.auditId());
     publishAfter(ctx);
     return { result: { version: versionId, restored: input.version, kept: kept.map((e) => e.id), recipients }, targetIds: [], fields: { kept: kept.length } };

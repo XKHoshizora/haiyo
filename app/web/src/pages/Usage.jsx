@@ -5,6 +5,7 @@ import { formatPoints } from "../data/viewmodel.js";
 import { othersStateText } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { Btn, KV, Reason, Switch, TextLink } from "../ui/primitives.jsx";
+import { siteModelOf } from "./ModelPicker.jsx";
 import { useOthersUse } from "./useOthersUse.js";
 
 /** A reply has ended (its usage is settled): `run` statuses after which nothing more is charged. */
@@ -134,7 +135,7 @@ export function UsagePage({ back }) {
     return agent && !agent.deleted ? agent.name : "已删除的 Agent";
   };
   const modelName = (row) => {
-    if (row.source === "site") return `${state.siteModels.find((m) => m.id === row.model)?.label ?? row.model}（本站）`;
+    if (row.source === "site") return `${siteModelOf(state, row.model)?.label ?? row.model}（本站）`;
     if (row.source === "provider") return `${row.model}（我的供应商）`;
     return row.model;
   };

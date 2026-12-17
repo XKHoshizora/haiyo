@@ -3003,6 +3003,7 @@ export async function scheduleAutoRetry(
   conversationId: string,
   now: Date,
   config: RunLimits & Pick<Config, "agents" | "whispers">,
+  changedModel = false,
 ): Promise<AutoRetry> {
   const delays = config.agents.autoRetryDelaysMs;
   // An external Agent's run is never tried again by the system (external Agents design §4.2: an attempt of unknown outcome is
@@ -3035,7 +3036,7 @@ export async function scheduleAutoRetry(
   if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.confirms || run.owner_retry || run.errand) return null;
   const attempt = run.auto_attempt + 1;
   if (attempt > delays.length) return { gaveUp: "attempts" };
-  const notBefore = new Date(now.getTime() + delays[attempt - 1]!);
+  const notBefore = changedModel ? now : new Date(now.getTime() + delays[attempt - 1]!);
   if (notBefore.getTime() - run.original_at.getTime() > AUTO_RETRY_WINDOW_MS) return { gaveUp: "window" };
   // Something else holds the Agent's one active run there already: nothing is queued beside it.
   const ready = await anotherTurn(t, runId, agent, conversationId, run.lane, config);

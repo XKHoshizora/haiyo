@@ -871,16 +871,19 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   <p className="readonly">{`由你自己的 ${external.productLabel} 回复`}</p>
                 </div>
               ) : (
-                <ModelPicker
-                  sources={sources}
-                  options={options}
-                  value={f.model}
-                  onChange={setModel}
-                  required
-                  focus={state.nav.agentFocus === "model"}
-                  onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
-                  onLeave={() => (edited.current.size > 0 ? setLeaving(true) : toProviders())}
-                />
+                <>
+                  {savedChoice?.replacedBy && <p className="field-hint">原来的 {savedChoice.name} 已换成 {savedChoice.replacedBy}</p>}
+                  <ModelPicker
+                    sources={sources}
+                    options={options}
+                    value={f.model}
+                    onChange={setModel}
+                    required
+                    focus={state.nav.agentFocus === "model"}
+                    onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
+                    onLeave={() => (edited.current.size > 0 ? setLeaving(true) : toProviders())}
+                  />
+                </>
               )}
             </FormCard>
             <FormCard

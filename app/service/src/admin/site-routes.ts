@@ -10,6 +10,8 @@ import { catalogSchedule } from "../providers/catalog-refresh.ts";
 import { keyMaySend } from "../providers/interfaces.ts";
 import { modelHints } from "../providers/hints.ts";
 import { deploymentOf, publishSite, readConnections, type LiveVersion } from "../site-config.ts";
+import { answering, destination, mayTakeOver } from "../site-takeovers.ts";
+import { modelRecipients } from "../recipient-terms.ts";
 import { siteModelSlot } from "../site-keys.ts";
 import { bodyOf, deploymentRoutes } from "../site-store.ts";
 import { lookWriterModel } from "../agents/look-writer.ts";
@@ -107,7 +109,23 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     const models = list.map((m) => {
       const entry = body.models.find((e) => e.id === m.id);
       const connection = connectionAt(m);
+      const rest = config.siteRest?.resting(m);
+      const called = answering(config, m.id);
+      const instead = destination(list, m, m.instead);
+      const candidates = list.filter(b => !b.instead && mayTakeOver(m, b)).map(b => ({
+        id: b.id,
+        company: modelRecipients(b.baseUrl, b.model).map(v => v.company).join("、"),
+        sameConnection: connection ? connection.id === connectionAt(b)?.id :
+          m.baseUrl === b.baseUrl && m.protocol === b.protocol && siteModelSlot(m) === siteModelSlot(b),
+      }));
       return {
+        candidates,
+        instead: m.instead ?? null,
+        replacedBy: instead?.label ?? null,
+        standIn: m.standIn ?? null,
+        pointed: list.some(a => a.instead === m.id || a.standIn === m.id),
+        affected: list.reduce((n, a) => n + (a === m || destination(list, a, a.instead) === m ? read.agents.get(a.id) ?? 0 : 0), 0),
+        rest: rest ? { since: new Date(rest.since).toISOString(), until: new Date(rest.until).toISOString(), reason: rest.reason, answering: called !== m ? called?.label : null } : null,
         id: m.id,
         label: m.label,
         tier: m.tier,

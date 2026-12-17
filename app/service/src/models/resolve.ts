@@ -7,6 +7,8 @@ import { contextByPrefix, modelHints } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
 import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
+import { answering, siteAudio, siteUpstream, termsOf } from "../site-takeovers.ts";
+export { siteAudio } from "../site-takeovers.ts";
 import { takesAudio } from "./audio.ts";
 import type { ModelCall } from "./gateway.ts";
 
@@ -31,6 +33,9 @@ export interface Resolved {
   /** Site models only. `cachedInputMicroPerToken`: input read from a prompt cache, when the model has a price of its own for it. */
   price?: { inputMicroPerToken: number; outputMicroPerToken: number; cachedInputMicroPerToken?: number };
   tier?: SiteModel["tier"];
+  /** Present when a different physical model answered. The saved choice and pot stay with the owner. */
+  choiceId?: string;
+  sitePrice?: Resolved["price"];
   /** Provider models only (always set for them): the `providers` row the model is on — what its learned ratio is kept under (metering/tokens.ts `ratioKey`). */
   providerId?: string;
   /** The sealed key generation at resolution. Held by the run, never part of the request or of agent_runs.route. */
@@ -56,13 +61,14 @@ export interface Resolved {
  * connection's, or that of its `apiKeyEnv`), else the deployment variable of that name (src/site-keys.ts `siteKey`, read now) —, and that
  * key; null when it cannot be. The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
  */
-function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string): { site: SiteModel; apiKey: string } | null {
-  const found = config.siteModels.find((m) => m.id === id);
+export function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string) {
+  const choice = config.siteModels.find(m => m.id === id);
+  const found = answering(config, id);
   // A key is never sent to an address on no origin it was entered for: such a model cannot be called (until its key is entered again).
   const site = found && keyMaySend(found.baseUrl, siteKeyOrigins(found)) ? found : undefined;
   // (Its key's use: the slot of ITS connection or variable — models that name one variable share the slot, and so the key.)
   const apiKey = site ? siteKey(config, siteModelSlot(site)) : null;
-  return site && apiKey !== null ? { site, apiKey } : null;
+  return choice && site && apiKey !== null ? { choice, site, apiKey } : null;
 }
 
 /**
@@ -72,6 +78,20 @@ function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: str
  * wrapper does to the request.
  */
 export const siteKeyOrigins = (site: Pick<SiteModel, "baseUrl" | "keyOrigins">): string[] => (site.keyOrigins !== undefined ? [...site.keyOrigins] : [new URL(site.baseUrl).origin]);
+
+/** A plan may outlive a publication or a rest. Recheck both tariffs before using prepared attachments or taking a hold. */
+export function currentSitePlan(config: Pick<Config, "siteModels"> & WithSiteKeys, plan: Resolved): boolean {
+  const now = siteCallable(config, plan.choiceId ?? plan.name);
+  if (!now) return false;
+  const { choice, site, apiKey } = now;
+  const samePrice = (a: Resolved["price"], b: Resolved["price"]) => a?.inputMicroPerToken === b?.inputMicroPerToken &&
+    a?.outputMicroPerToken === b?.outputMicroPerToken && a?.cachedInputMicroPerToken === b?.cachedInputMicroPerToken;
+  return site.id === plan.name && site.model === plan.call.model && site.baseUrl === plan.call.baseUrl &&
+    site.protocol === plan.call.protocol && apiKey === plan.call.apiKey && site.contextTokens === plan.contextTokens &&
+    choice.tier === plan.tier && choice.vision === plan.vision && choice.pdf === plan.pdf && choice.tools === plan.tools &&
+    (siteAudio(choice) && siteAudio(site)) === !!plan.audioIn &&
+    samePrice(plan.price, termsOf(choice, site)) && samePrice(plan.sitePrice ?? plan.price, termsOf(site, site));
+}
 
 /** The model `name` on a provider's list, or undefined: the one statement of a provider model's being there (as above). */
 const listedOn = <M extends { name: string }>(models: readonly M[], name: string): M | undefined => models.find((m) => m.name === name);
@@ -126,12 +146,9 @@ export async function modelUsable(q: Queryable, config: RouteConfig, agent: Pick
   return (await modelsUsable(q, config, agent.ownerId, [agent.model]))[0]!;
 }
 
-/** The upstream a site model is called at (`ModelCall.upstreamId`). */
-const siteUpstream = (id: string): string => `site:${id}`;
 /** The upstream a provider model is called at: its provider, its interface and that interface's address (design §8). */
 export const providerUpstream = (providerId: string, via: ModelCall["protocol"], baseUrl: string): string => `provider:${providerId}:${via}@${baseUrl}`;
 
-export const siteAudio = (site: SiteModel) => takesAudio({ ...site, upstreamId: siteUpstream(site.id) }, site.tier === "paid");
 
 /** The mark asks the same question as a reply carrying a recording. A relay answered 200 on
  * Chat having silently dropped the recording. Discovery's saved interfaces (provider_endpoints)
@@ -420,7 +437,7 @@ export async function resolveForRun(
   if (choice.source === "site") {
     const callable = siteCallable(config, choice.id);
     if (!callable) return null;
-    const { site, apiKey } = callable;
+    const { site, apiKey, choice: saved } = callable;
     const reasoningAllowed = siteLevels(site);
     const reasoning = callLevel(reasoningAllowed, wanted);
     const output = outputAtLevel(site.maxOutputTokens, site.contextTokens, reasoning, config.reasoningAllowanceTokens);
@@ -443,17 +460,15 @@ export async function resolveForRun(
         upstreamId: siteUpstream(site.id),
       },
       contextTokens: site.contextTokens,
-      vision: site.vision,
-      pdf: site.pdf,
-      ...(siteAudio(site) ? { audioIn: true as const } : {}),
+      vision: saved.vision,
+      pdf: saved.pdf,
+      ...(siteAudio(saved) && siteAudio(site) ? { audioIn: true as const } : {}),
       reasoningAllowed,
       reasoning,
-      price: {
-        inputMicroPerToken: site.inputMicroPerToken, outputMicroPerToken: site.outputMicroPerToken,
-        ...(site.cachedInputMicroPerToken === undefined ? {} : { cachedInputMicroPerToken: site.cachedInputMicroPerToken }),
-      },
-      tier: site.tier,
-      tools: site.tools,
+      price: termsOf(saved, site),
+      ...(saved === site ? {} : { choiceId: saved.id, sitePrice: termsOf(site, site) }),
+      tier: saved.tier,
+      tools: saved.tools,
     };
   }
 

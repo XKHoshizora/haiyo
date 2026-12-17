@@ -16,7 +16,16 @@ export const SITE = ["site"];
 
 export function useSite() {
   const api = useApi();
-  return useQuery({ queryKey: SITE, queryFn: () => api.get("/api/admin/site") });
+  return useQuery({
+    queryKey: SITE,
+    queryFn: () => api.get("/api/admin/site"),
+    // Let a banner disappear at the actual end of the rest, without polling a healthy site.
+    refetchInterval: ({ state }) => {
+      const ends = (state.data?.models ?? []).filter(m => m.rest?.until).map(m => Date.parse(m.rest.until));
+      const wait = Math.min(...ends) - Date.now();
+      return Number.isFinite(wait) && wait > 0 ? wait : false;
+    },
+  });
 }
 
 /** Read the page again (after a change, or a refusal that says someone else changed it). */

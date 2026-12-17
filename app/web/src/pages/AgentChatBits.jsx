@@ -19,7 +19,7 @@ import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, p
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
-import { agentLevel, openModelChoice } from "./ModelPicker.jsx";
+import { agentLevel, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
@@ -35,7 +35,7 @@ const ABOUT_ITEM_MAX = 100;
 /** Whether the Agent's model sees images: true or false, or null when that is not known here (no model, not loaded). */
 export function seesImages(state, model) {
   if (!model) return null;
-  if (model.source === "site") return state.siteModels.find((m) => m.id === model.id)?.vision ?? null;
+  if (model.source === "site") return siteModelOf(state, model.id)?.vision ?? null;
   const listed = state.providers[model.providerId]?.models.find((m) => m.name === model.model);
   return listed ? providerAbilities(listed).vision : null;
 }

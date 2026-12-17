@@ -1,5 +1,6 @@
 import type { Config, SiteJobs, SiteModel } from "../config.ts";
 import { modelRecipients } from "../recipient-terms.ts";
+import { processors } from "../site-takeovers.ts";
 import { onShelf } from "../site-models.ts";
 import { pinnedJobs } from "../site-store.ts";
 import { refusalMessage } from "./copy.ts";
@@ -40,12 +41,16 @@ type Publication = { list: readonly SiteModel[]; jobs: SiteJobs };
 export function checkNewOffers(config: Config, before: Publication, after: Publication): void {
   const previous = pinnedJobs(before.jobs, config);
   for (const m of after.list) {
-    const old = before.list.find((o) => o.id === m.id && o.baseUrl === m.baseUrl && o.model === m.model);
-    const newOffer = onShelf(m) && (!old || !onShelf(old));
-    const newJob = (["memory", "look"] as const).some((job) => after.jobs[job] === m.id && (!old || previous[job] !== m.id));
-    if (!newOffer && !newJob) continue;
-    const result = decision(m.baseUrl, m.model);
-    if (result?.blocked) throw new CommandRefused(400, "vendor_internal_only", { company: result.company });
-    if (result?.job && newJob) throw new CommandRefused(400, "vendor_trains", { company: result.company });
+    const old = before.list.find(o => o.id === m.id);
+    const prior = old ? processors(before.list, old) : [];
+    for (const route of processors(after.list, m)) {
+      const same = prior.some(o => o.id === route.id && o.baseUrl === route.baseUrl && o.model === route.model);
+      const newOffer = (onShelf(m) && (!old || !onShelf(old))) || (!same && !m.onlyFor && (onShelf(m) || route !== m || old?.instead));
+      const newJob = (["memory", "look"] as const).some(job => after.jobs[job] === m.id && (!same || previous[job] !== m.id));
+      if (!newOffer && !newJob) continue;
+      const result = decision(route.baseUrl, route.model);
+      if (result?.blocked) throw new CommandRefused(400, "vendor_internal_only", { company: result.company });
+      if (result?.job && newJob) throw new CommandRefused(400, "vendor_trains", { company: result.company });
+    }
   }
 }

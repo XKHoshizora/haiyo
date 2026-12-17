@@ -6,12 +6,13 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { languageName, type MemoryLanguage } from "../memory/language.ts";
 import { getMemoryLanguage } from "../memory/store.ts";
 import { ModelError, type ModelCall, type ModelGateway } from "../models/gateway.ts";
-import { resolveModel } from "../models/resolve.ts";
+import { siteCallable, resolveModel } from "../models/resolve.ts";
 import { disabledSql } from "../principals/active.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
+import type { WithSiteKeys } from "../site-keys.ts";
 import { LOOK_MIME, readLookFile } from "./look-store.ts";
 import { draftText } from "./persona.ts";
+import { processors } from "../site-takeovers.ts";
 import { mayDoJobs } from "../recipient-terms.ts";
 
 /**
@@ -52,7 +53,7 @@ export function lookWriterModel(config: Pick<Config, "siteModels" | "look" | "si
   if (named !== null) return open.find((m) => m.id === named && m.vision) ?? null;
   let cheapest: SiteModel | null = null;
   for (const m of open) {
-    if (m.tier === "paid" || !m.vision || !mayDoJobs(m)) continue;
+    if (m.tier === "paid" || !m.vision || !processors(open, m).every(mayDoJobs)) continue;
     const price = m.inputMicroPerToken + m.outputMicroPerToken;
     const best = cheapest === null ? Infinity : cheapest.inputMicroPerToken + cheapest.outputMicroPerToken;
     if (price < best || (cheapest !== null && price === best && m.id < cheapest.id)) cheapest = m;
@@ -63,7 +64,7 @@ export function lookWriterModel(config: Pick<Config, "siteModels" | "look" | "si
 /** Whether a description can be written now: a writer model that has a key (src/site-keys.ts `siteKey`, read now, as a call reads it). */
 export function lookWriterReady(config: Pick<Config, "siteModels" | "look" | "siteJobs"> & WithSiteKeys): boolean {
   const m = lookWriterModel(config);
-  return m !== null && siteKey(config, siteModelSlot(m)) !== null;
+  return m !== null && siteCallable(config, m.id) !== null;
 }
 
 /**

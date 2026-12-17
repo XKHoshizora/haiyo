@@ -56,6 +56,19 @@ describe("GET /api/site/recipients", () => {
     return r.json().recipients;
   };
 
+  it("lists a withdrawn stand-in before a failure, with both jobs and chat", async () => {
+    const config = app.deps.config;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs };
+    const choice = { ...config.siteModels[1]!, baseUrl: "https://api.openai.com/v1" };
+    try {
+      config.siteModels = [{ ...choice, standIn: "spare" }, { ...choice, id: "spare", offShelf: true, baseUrl: "https://api.anthropic.com/v1" }];
+      config.siteJobs = { memory: choice.id, look: choice.id };
+      expect(await notice()).toContainEqual(expect.objectContaining({ company: "Anthropic", purposes: ["聊天和起草设定", "整理记忆和写摘要", "描述外貌"] }));
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
+
   it("reads the running configuration before sign-in, combines purposes and leaves private trials and unused withdrawn models out", async () => {
     const config = app.deps.config;
     const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs };

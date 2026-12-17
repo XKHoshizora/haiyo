@@ -73,6 +73,7 @@ import { createAgentWorker, SHUTDOWN_GRACE_MS, within, type AgentWorker } from "
 import { registerPrincipalRoutes } from "./principals/routes.ts";
 import { createJudge, type Judge } from "./judge/client.ts";
 import { createMailSender, RESEND_API_URL, type MailSender } from "./auth/mail-sender.ts";
+import { SiteRest } from "./models/site-rest.ts";
 import { createModelGateway, type ModelGateway } from "./models/gateway.ts";
 import { registerModelRoutes } from "./models/routes.ts";
 import { registerCatalogRefresh } from "./providers/catalog-refresh.ts";
@@ -696,6 +697,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // One count of the calls to providers and site models in flight, for every guard the app builds.
   const providerCalls = createSlots(config.providerMaxConcurrentCalls);
   const providerProbe = overrides.providerProbe ?? createProviderProbe(guardedFetch({ ...PROBE_GUARD, ...insecureLocal, calls: providerCalls }));
+  config.siteRest = new SiteRest(config);
   const deps: Deps = {
     config,
     db,
@@ -707,11 +709,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     uploads: overrides.uploads ?? createUploadSlots(),
     searches: overrides.searches ?? createSlots(MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT),
     providerProbe,
-    models: overrides.models ?? createModelGateway({
+    models: config.siteRest.watch(overrides.models ?? createModelGateway({
       ...insecureLocal,
       calls: providerCalls,
       ceilingMs: gatewayCeilingMs(config),
-    }),
+    })),
     siteKeys,
     testSiteKey:
       overrides.testSiteKey ??

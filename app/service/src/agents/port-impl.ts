@@ -32,7 +32,7 @@ import { markRead, type ReadEvents } from "../messages/read.ts";
 import { refusedAudio } from "../models/audio.ts";
 import { withoutAudio } from "../models/gateway.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
-import { halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
+import { currentSitePlan, siteCallable, halfWindow, KeyOriginError, ReplyWindows, resolveForRun, routeOf, type Resolved, type ResolvedRun } from "../models/resolve.ts";
 import { diagnosticsOf, writeDiagnostics, type RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -316,7 +316,7 @@ export const TOOLS_OFF: WhisperBody = { text: "这个模型不支持查东西，
  * `toolsWorked` mark. `toolsUnknown`: its entry said nothing of tools when the reply began (`Resolved.toolsUnknown`).
  */
 /** A provider model's `protocol`: the interface its reply is called through, as resolved when it began (what `markTools*` learn on). */
-type RunModel = { source: "site"; id: string } | { source: "provider"; providerId: string; name: string; protocol: Protocol; baseUrl: string; keyStamp: string; toolsUnknown: boolean };
+type RunModel = { source: "site"; id: string; choice: string } | { source: "provider"; providerId: string; name: string; protocol: Protocol; baseUrl: string; keyStamp: string; toolsUnknown: boolean };
 
 /** What `extend` prices a reply's later calls by, kept from `begin` in this process (`RunFlags.money`). */
 interface RunMoney {
@@ -3218,9 +3218,7 @@ export class DbAgentPort implements AgentPort {
       // The Agent's choice for this lane, even on an errand step that always runs at none. Only a plan made for
       // this choice can reach admission. The level the call actually runs at is resolved.reasoning.
       const asked = levelOf(agent, state.lane, first.forOthers);
-      // Changing a tier leaves the Agent's model id intact. A plan that crossed the zero boundary must be resolved again.
-      const repriced = resolved.source === "site" && costsNothing(resolved.price) !== costsNothing(config.siteModels.find((m) => m.id === resolved.name));
-      if (repriced || !sameBasis(first.basis, basisOf(state, agent, asked))) {
+      if ((resolved.source === "site" && !currentSitePlan(config, resolved)) || !sameBasis(first.basis, basisOf(state, agent, asked))) {
         log.info({ metric: "stale_plan" }, "agent run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
         return { stale: true };
       }
@@ -3525,7 +3523,7 @@ export class DbAgentPort implements AgentPort {
     if (first.step !== undefined) flags.step = first.step;
     if (first.friend !== undefined) flags.friend = first.friend;
     flags.model = resolved.source === "site"
-      ? { source: "site", id: resolved.name }
+      ? { source: "site", id: resolved.name, choice: resolved.choiceId ?? resolved.name }
       : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol,
           baseUrl: resolved.call.baseUrl, keyStamp: resolved.keyStamp!, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
@@ -6639,9 +6637,18 @@ export class DbAgentPort implements AgentPort {
       // Failed for a passing reason: the system tries it again by itself (runs.ts `scheduleAutoRetry`), the retry keeping its
       // assignment and taking the slot BEFORE anything that waits behind it (never one its owner asked to stop). Otherwise, THE
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
-      const retried = transientFailure(final) && !s.follow_up_of && !keeperTurn(s) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
+      const model = runFlags?.model;
+      const refusal = final.status === "failed" && final.upstreamProgress === false &&
+        (final.error === "provider_rejected" || final.error === "model_refused");
+      const nextModel = (transientFailure(final) || refusal) &&
+        !s.progressed && !s.stop_asked && model?.source === "site" && agent.model?.source === "site" && agent.model.id === model.choice
+        ? siteCallable(config, model.choice)?.site : undefined;
+      const changed = nextModel !== undefined && model?.source === "site" && nextModel.id !== model.id;
+      const retryEnd = changed && final.status === "failed" ? { ...final, transient: true as const } : final;
+      const retried = transientFailure(retryEnd) && !s.follow_up_of && !keeperTurn(s) && !s.stop_asked
+        ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config, changed) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
-      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere, this.deps.built);
+      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, retryEnd, owedHere, this.deps.built);
       const next = (retried !== null && "retry" in retried) || ext?.skipDeferred ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
       return {
         ended,

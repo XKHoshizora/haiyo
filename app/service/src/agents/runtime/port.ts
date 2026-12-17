@@ -250,6 +250,8 @@ export type RunEnd =
        * not. Never on the wire.
        */
       readonly transient?: true;
+      /** An upstream refusal can pass on another route only before a tool or output. Never on the wire. */
+      readonly upstreamProgress?: boolean;
     };
 
 /**
@@ -277,6 +279,7 @@ export type Ending =
   | { kind: "lost"; progress: boolean };
 
 /**
+ * The port also checks whether a refusal without progress now has a different site model to call.
  * THE classifier of a passing (transient) ending (README "Replies", Automatic retry, table 1): only an explicit signal,
  * and only while the reply as a whole has produced nothing yet (`progress` false) — the upstream's 5xx, 408 or 429; a call
  * error with no status or a cut stream; or the service losing the run mid-call. After anything was produced nothing is
@@ -301,7 +304,11 @@ export function passingEnding(e: Ending): boolean {
 
 /** A failed end of `error` for `ending`: tagged `transient` when it is passing (`passingEnding`). */
 export function failedEnd(error: RunErrorCode, ending: Ending, extra: { upstreamStatus?: number; resetsAt?: string } = {}): RunEnd {
-  return { status: "failed", error, ...extra, ...(passingEnding(ending) ? { transient: true as const } : {}) };
+  return {
+    status: "failed", error, ...extra,
+    ...(ending.kind === "upstream" ? { upstreamProgress: ending.progress } : {}),
+    ...(passingEnding(ending) ? { transient: true as const } : {}),
+  };
 }
 /** The service's own trouble: the reply could not be started or stored, or had nothing to answer. Charged nothing. */
 export const BUSY = { status: "failed", error: "busy" } as const satisfies RunEnd;

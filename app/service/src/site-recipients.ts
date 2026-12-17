@@ -8,6 +8,7 @@ import { memoryModel } from "./memory/call.ts";
 import { siteAudio } from "./models/resolve.ts";
 import { hostTerms, modelRecipients, pictureVendor, vendorTerms, type Terms } from "./recipient-terms.ts";
 import { modelLab } from "./providers/hints.ts";
+import { processors } from "./site-takeovers.ts";
 import { onShelf } from "./site-models.ts";
 
 const recipient = z.object({
@@ -45,7 +46,7 @@ export async function siteRecipients({ config, db, pictures, webEngine, apns }: 
 
   const chat = new Set(models.filter(onShelf).map((m) => m.id));
   const tidying = new Set(memory ? [memory.id] : []);
-  const withdrawn = models.filter((m) => m.offShelf).map((m) => m.id);
+  const withdrawn = models.filter((m) => !onShelf(m)).map((m) => m.id);
   if (withdrawn.length) {
     const used = await db.query<{ id: string }>(
       "select distinct site_model_id as id from agents where model_source = 'site' and deleted_at is null and site_model_id = any($1::text[])",
@@ -62,13 +63,15 @@ export async function siteRecipients({ config, db, pictures, webEngine, apns }: 
     for (const { id } of used.rows) tidying.add(id);
   }
   for (const m of models) {
-    if (chat.has(m.id)) {
-      use(m, "聊天和起草设定");
-      if (siteAudio(m)) use(m, "听录音");
+    for (const route of processors(models, m)) {
+      if (chat.has(m.id)) {
+        use(route, "聊天和起草设定");
+        if (siteAudio(m) && siteAudio(route)) use(route, "听录音");
+      }
+      if (tidying.has(m.id)) use(route, "整理记忆和写摘要");
     }
-    if (tidying.has(m.id)) use(m, "整理记忆和写摘要");
   }
-  if (look) use(look, "描述外貌");
+  if (look) for (const route of processors(models, look)) use(route, "描述外貌");
   if (config.judge) {
     for (const channel of config.judge.channels) use({ baseUrl: channel.url, model: config.judge.model }, "判断是否开口、核对内容");
   }

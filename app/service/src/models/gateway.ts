@@ -304,7 +304,7 @@ export interface ModelGateway {
  * The codes a model call fails with: those of a provider call (the address guard's, the provider's refusal, the rest),
  * `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning came or
  * reasoning tokens were reported; and `model_refused`: the provider will not serve this model on the interface it was
- * called through (`interfaceRefusal`) — permanent, never retried, not passing.
+ * called through (`interfaceRefusal`). A reply may retry it only on a different model before any progress.
  */
 export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused";
 
@@ -344,6 +344,7 @@ export class ModelError extends AppError {
     code: ModelErrorCode,
     readonly upstreamStatus?: number,
     readonly usage?: ModelUsage,
+    readonly retryAfter?: { seconds: number } | { until: number },
   ) {
     super(code === "address_not_allowed" ? 400 : 502, code);
     this.name = "ModelError";
@@ -1148,7 +1149,11 @@ function toModelError(err: unknown): ModelError {
     if (e instanceof ProviderCallError) return new ModelError(e.code as ModelErrorCode, e.upstreamStatus);
     if (e instanceof AppError && e.code === "address_not_allowed") return new ModelError("address_not_allowed");
     if (APICallError.isInstance(e) && e.statusCode !== undefined && e.statusCode >= 300) {
-      return new ModelError(keyRefused(e.statusCode) ? "provider_rejected" : "provider_unavailable", e.statusCode);
+      // Retain only a duration or an instant. The gateway never passes upstream headers to its callers.
+      const hint = e.statusCode === 429 ? e.responseHeaders?.["retry-after"]?.trim() : undefined;
+      const retryAfter = !hint ? undefined : /^\d+$/.test(hint) ? { seconds: Number(hint) }
+        : /GMT$/i.test(hint) && Number.isFinite(Date.parse(hint)) ? { until: Date.parse(hint) } : undefined;
+      return new ModelError(keyRefused(e.statusCode) ? "provider_rejected" : "provider_unavailable", e.statusCode, undefined, retryAfter);
     }
   }
   return new ModelError("provider_unavailable");
@@ -1626,7 +1631,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     const failed = toModelError(err);
     // Its own class says what the worker does next (`InputTooLong`, `RecordingRefused`): those come before anything began.
     if (reported === null || failed.usage !== undefined || Object.getPrototypeOf(failed) !== ModelError.prototype) throw failed;
-    throw new ModelError(failed.code, failed.upstreamStatus, reported);
+    throw new ModelError(failed.code, failed.upstreamStatus, reported, failed.retryAfter);
   }
 }
 

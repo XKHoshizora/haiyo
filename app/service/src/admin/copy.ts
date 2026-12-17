@@ -108,6 +108,10 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "这家供应商还有模型在列表里，不能撤下";
     case "model_gone":
       return "列表里已经没有这个模型了，请重新打开页面";
+    case "takeover_invalid":
+      return "这个模型不能接替，请从列表里重新选一个";
+    case "takeover_in_use":
+      return "别的模型正在用这个模型接替，请先取消接替或换一个";
     case "job_model_refused":
       return "这个模型做不了这件事（描述样子要会看图）";
     case "nothing_changed":
