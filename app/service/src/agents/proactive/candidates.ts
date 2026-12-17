@@ -3,6 +3,7 @@ import type { Queryable } from "../../db.ts";
 import { MAX_CHOICE_OPTIONS, type Question } from "../../judge/client.ts";
 import { modelsUsable } from "../../models/resolve.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
+import { costsNothing } from "../../metering/prices.ts";
 import { anySourceSql } from "../../metering/admit.ts";
 import { handleOf } from "../../principals/store.ts";
 import { ownerDisabledSql } from "../../social/reach.ts";
@@ -147,7 +148,7 @@ export async function optionsFor(
 ): Promise<Option[]> {
   // In particular a paid model cannot open on the free allowance, even if the owner still has
   // plenty left of the number for others. Use admission's own rule before offering the options.
-  // As at admission a provider model needs no site balance. Holds and the final check stay with
+  // Neither a provider model nor a site model at zero needs any points. Holds and the final check stay with
   // admission: what the owner can pay may change while the judge answers or an opening waits.
   const source = anySourceSql({
     freeTier: "a.site_model_id = any($4::text[])",
@@ -164,10 +165,11 @@ export async function optionsFor(
        join agents a on a.principal_id = p.id
        left join agent_group_state s on s.agent_id = p.id and s.conversation_id = m.conversation_id
       where m.conversation_id = $1 and ${mayAnswerUnasked("$3", "$2::uuid")}${invitation?.makerOnly ? " and p.owner_id = $2" : ""}
-        ${invitation ? `and (a.model_source = 'provider' or ${source} is not null)` : ""}
+        ${invitation ? `and (a.model_source = 'provider' or a.site_model_id = any($7::text[]) or ${source} is not null)` : ""}
       order by s.judged_at nulls first, p.id`,
     [conversationId, senderId, seq, ...(invitation ? [
       config.siteModels.filter((m) => m.tier === "free").map((m) => m.id), invitation.allowanceMicro.toString(), invitation.day,
+      config.siteModels.filter(costsNothing).map((m) => m.id),
     ] : [])],
   );
   const usable = new Set<string>();

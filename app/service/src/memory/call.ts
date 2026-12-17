@@ -1,3 +1,4 @@
+import { costsNothing } from "../metering/prices.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { Config, SiteModel } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
@@ -28,7 +29,7 @@ import { getMemoryModel, type MemoryModelChoice } from "./store.ts";
 /**
  * The site model memory calls use: the one the back office pinned for this job (`siteJobs.memory`, src/site-config.ts: pinned at its
  * first publication to what was used then, and changed only there; null: none), else `MEMORY.model` — the deployment's starting value —
- * when it names a site model, else the free-tier site model that costs least per token (input plus output price; the lowest id among
+ * when it names a site model, else the non-paid site model that costs least per token (input plus output price; the lowest id among
  * equals), else null. Only ever a model offered to everybody: one the back office offers to the operator alone (`onlyFor`) carries
  * nobody else's notes.
  */
@@ -43,7 +44,7 @@ export function memoryModel(config: Pick<Config, "siteModels" | "memory" | "site
   }
   let cheapest: SiteModel | null = null;
   for (const m of open) {
-    if (m.tier !== "free") continue;
+    if (m.tier === "paid") continue;
     if (cheapest === null) {
       cheapest = m;
       continue;
@@ -56,7 +57,7 @@ export function memoryModel(config: Pick<Config, "siteModels" | "memory" | "site
 }
 
 /**
- * Whether `choice` is a site model of the paid tier: memory the site pays for runs only on free-tier site models, so an owner may not
+ * Whether `choice` is a site model of the paid tier: memory the site pays for runs on free or unpriced site models, so an owner may not
  * choose one (`PATCH /api/me`), and one stored before that rule is no choice (`memoryChoice`). The operator's `MEMORY.model` is no
  * owner's choice and is not limited by this.
  */
@@ -108,7 +109,7 @@ export async function allowanceRefuses(q: Queryable, config: Config, ownerId: st
   // A provider's model is never charged to the allowance: nothing to look at (and its saved key is not opened for it).
   if (own?.source === "provider") return false;
   const resolved = await modelFor(q, config, ownerId, own);
-  if (resolved === null || resolved.source !== "site") return false;
+  if (resolved === null || resolved.source !== "site" || costsNothing(resolved.price)) return false;
   return (await memoryLeft(q, config, ownerId, now)) <= 0n;
 }
 
@@ -126,7 +127,7 @@ export async function noCallCanStart(q: Queryable, config: Config, ownerId: stri
     throw err;
   }
   if (resolved === null) return true;
-  return resolved.source === "site" && (await memoryLeft(q, config, ownerId, now)) <= 0n;
+  return resolved.source === "site" && !costsNothing(resolved.price) && (await memoryLeft(q, config, ownerId, now)) <= 0n;
 }
 
 export interface MemoryCallDeps {

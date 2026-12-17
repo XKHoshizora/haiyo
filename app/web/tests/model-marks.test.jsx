@@ -107,7 +107,7 @@ describe("the price column", () => {
         <ModelMarks marks={[]} columns={["price"]} />
       </>,
     );
-    expect([...container.querySelectorAll('[data-col="price"]')].map((c) => c.dataset.sizer)).toEqual(["需余额", "需余额"]);
+    expect([...container.querySelectorAll('[data-col="price"]')].map((c) => c.dataset.sizer)).toEqual(["不花点数", "不花点数"]);
     const rules = parseCss(read("src/styles.css"));
     const decl = Object.assign({}, ...rulesFor(rules, '.model-mark[data-col="price"]::after', null).map((r) => r.decl));
     expect(decl).toMatchObject({ content: "attr(data-sizer)", visibility: "hidden" });

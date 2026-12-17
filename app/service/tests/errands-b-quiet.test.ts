@@ -282,6 +282,16 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  [
+    " and (q.held_back_on is null or not exists ( select ? from agents a where a.principal_id = q.agent_id and a.model_source = ? and a.site_model_id = any($9::text[])))",
+    "",
+    "A queued reply now priced at zero can pass its old wallet mark in the same claim.",
+  ],
+  [
+    " or (r.source = ? and r.input_micro_per_token = ? and r.output_micro_per_token = ?)",
+    "",
+    "The existing nominal count includes site calls admitted at zero.",
+  ],
   ["select status, interrupted, stop_asked, lane, caller_id, covers_seq::text as covers,",
     "select status, interrupted, lane, caller_id, covers_seq::text as covers,",
     "posting reads the accepted stop in the same statement under the Agent lock"],

@@ -6,11 +6,11 @@ import { memoryModel } from "../src/memory/call.ts";
 import { resolveModel } from "../src/models/resolve.ts";
 import catalogFile from "../src/providers/model-catalog.json" with { type: "json" };
 import providerFile from "../src/providers/provider-catalog.json" with { type: "json" };
-import { replaceCatalogue } from "../src/providers/catalogue.ts";
+import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import type { SiteModel } from "../src/config.ts";
 import { publishSite, readLive } from "../src/site-config.ts";
 import { createSiteKeys } from "../src/site-keys.ts";
-import { clearTrials } from "../src/site-trials.ts";
+import { clearTrials, priceOf } from "../src/site-trials.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -111,9 +111,9 @@ async function connected(b: Browser, models: string[] = ["gpt-4.1-mini"]) {
   expect(t.json).toMatchObject({ ok: true, trial: { vendor: "other", host: new URL(stub.baseUrl).host } });
   // Each listed model with what the page shows of it: one ordinary reply's points at the official price (none known: null).
   expect(t.json.trial.models).toEqual([
-    { name: "gpt-4.1-mini", label: "GPT-4.1 mini", vision: true, replyMicro: String(8000 * 400 + 100 * 1600) },
-    { name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: String(8000 * 70 + 100 * 400) },
-    { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null },
+    { name: "gpt-4.1-mini", label: "GPT-4.1 mini", vision: true, replyMicro: String(8000 * 400 + 100 * 1600), tiers: ["free", "paid"] },
+    { name: "glm-4.7-flash", label: "GLM-4.7-Flash", vision: false, replyMicro: String(8000 * 70 + 100 * 400), tiers: ["free", "paid"] },
+    { name: "mystery-1", label: "mystery-1", vision: false, replyMicro: null, tiers: ["none"] },
   ]);
   for (const model of models) expect((await tryIt(b, t.json.trial.id, model)).json).toMatchObject({ ok: true, tried: { answered: true, tools: true } });
   return t.json.trial.id as string;
@@ -142,6 +142,86 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     // A model the trial did not list is no model to try; a trial is this operator's alone and lives 10 minutes.
     expect((await tryIt(owner.b, id, "elsewhere-1")).status).toBe(400);
     expect((await tryIt(owner.b, randomUUID(), "gpt-4.1-mini")).json).toEqual({ ok: false, error: "trial_gone" });
+  });
+
+  it("only an unpriced model can be offered without points, including through a relay", async () => {
+    const owner = await enrolledOwner(app, db);
+    const trialId = await connected(owner.b, ["gpt-4.1-mini", "mystery-1"]);
+    const save = (model: string) => command(owner.b, "connection.save", { trialId, expected: null, models: [{ model, tier: "none", audience: "all" }] });
+    expect(priceOf("openai/gpt-4.1-mini")).toEqual({ input: 0.4, output: 1.6 });
+    expect((await save("gpt-4.1-mini")).json.error).toBe("price_known");
+    expect((await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", tier: "none" }] })).json.error).toBe("price_known");
+    expect((await save("mystery-1")).status).toBe(200);
+    const model = app.deps.config.siteModels.find((m) => m.model === "mystery-1")!;
+    expect(model).toMatchObject({ tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 });
+    const person = await signUp(people, "zerouser");
+    expect((await api(people, person, "GET", "/api/models")).json.siteModels).toContainEqual(expect.objectContaining({ id: model.id, tier: "none" }));
+    const page = await site(owner.b);
+    expect((await command(owner.b, "site.publish", { expected: page.version, models: [{ id: model.id, tier: "paid" }] })).json.error).toBe("price_unknown");
+  });
+
+  it("the first read offers nothing, a zero can serve both jobs, and a later positive price waits for a choice", async () => {
+    const owner = await enrolledOwner(app, db);
+    const trialId = await connected(owner.b);
+    const original = catalogue().models;
+    const price = (input: number, output: number) => replaceCatalogue(original.map((m) =>
+      m.id === "gpt-4.1-mini" ? { ...m, cost: { input, output } } : m), providerFile);
+    const save = (tier: string) => command(owner.b, "connection.save", { trialId, expected: null, models: [{ model: "gpt-4.1-mini", tier, audience: "all" }] });
+    try {
+      replaceCatalogue(catalogFile, providerFile);
+      expect((await site(owner.b)).prices.known).toBe(false);
+      expect((await save("none")).json.error).toBe("prices_loading");
+      price(0, 0);
+      expect((await save("paid")).json.error).toBe("price_unknown");
+      const saved = await save("none");
+      expect(saved.status).toBe(200);
+      const id = saved.json.receipt.result.models[0];
+      const first = (await site(owner.b)).version;
+      const t = await trial(owner.b, { siteModel: id });
+      await tryIt(owner.b, t.json.trial.id, "gpt-4.1-mini");
+      expect((await command(owner.b, "site.publish", { expected: first, jobs: { look: id, memory: id }, trialId: t.json.trial.id })).status).toBe(200);
+      expect([memoryModel(app.deps.config)?.tier, lookWriterModel(app.deps.config)?.tier]).toEqual(["none", "none"]);
+      price(0, 1.6);
+      const page = await site(owner.b);
+      expect(page.models).toContainEqual(expect.objectContaining({ id, tier: "none", replyMicro: "0", officialReplyMicro: "160000" }));
+      const change = (tier: string) => command(owner.b, "site.publish", { expected: page.version, models: [{ id, tier }] });
+      expect((await change("none")).json.error).toBe("price_known");
+      expect((await change("free")).status).toBe(200);
+      expect(app.deps.config.siteModels.find((m) => m.id === id)).toMatchObject({ tier: "free", inputMicroPerToken: 0, outputMicroPerToken: 1600 });
+      expect((await command(owner.b, "site.restore", { expected: (await site(owner.b)).version, version: first })).json.error).toBe("price_known");
+    } finally {
+      replaceCatalogue(original, providerFile);
+    }
+  });
+
+  it("a price the catalogue states unclearly is never taken for none; a priced model changes pots without the catalogue and never falls to zero by it", async () => {
+    const owner = await enrolledOwner(app, db);
+    const trialId = await connected(owner.b, ["gpt-4.1-mini"]);
+    const original = catalogue().models;
+    const base = original.find((m) => m.id === "gpt-4.1-mini")!;
+    const { cost: _cost, ...bare } = base;
+    const others = original.filter((m) => m.id !== "gpt-4.1-mini");
+    const save = (tier: string) => command(owner.b, "connection.save", { trialId, expected: null, models: [{ model: "gpt-4.1-mini", tier, audience: "all" }] });
+    try {
+      for (const twins of [
+        [{ ...base, cost: { input: 3, output: 15 } }, { ...base, lab: "zz-lab", cost: { input: 2, output: 10 } }],
+        [{ ...base, cost: { input: 3, output: 15 } }, { ...bare, lab: "zz-lab" }],
+        [{ ...bare, costPartial: true }],
+      ]) {
+        replaceCatalogue([...others, ...twins], providerFile);
+        for (const tier of ["none", "free", "paid"]) expect([twins.length, tier, (await save(tier)).json.error]).toEqual([twins.length, tier, "price_unclear"]);
+      }
+      // The deployment's model has a price of its own: 免费 to 付费 with no price in the catalogue at all, and no way to nothing.
+      replaceCatalogue(catalogFile, providerFile);
+      const before = await site(owner.b);
+      expect(before.models.find((m: { id: string }) => m.id === "deploy/chat").tiers).toEqual(["free", "paid"]);
+      const change = (tier: string) => command(owner.b, "site.publish", { expected: before.version, models: [{ id: "deploy/chat", tier }] });
+      expect((await change("none")).json.error).toBe("price_known");
+      expect((await change("paid")).status).toBe(200);
+      expect(app.deps.config.siteModels.find((m) => m.id === "deploy/chat")).toMatchObject({ tier: "paid", inputMicroPerToken: 100, outputMicroPerToken: 400 });
+    } finally {
+      replaceCatalogue(original, providerFile);
+    }
   });
 
   it("offered to everybody: the model is a choice, called at that address with that key, at the vendor's official price", async () => {

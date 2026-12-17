@@ -96,6 +96,16 @@ const SITE = "Haiyo 提供";
 const OWN = "我的 OpenAI";
 
 describe("the model picker", () => {
+  it("shows 不花点数 first in the picker and on the Agent form after selection", async () => {
+    const local = { ...MODELS.siteModels[0], id: "local", tier: "none", label: "本地模型" };
+    await openForm({ models: { ...MODELS, siteModels: [...MODELS.siteModels, local] } });
+    await openPicker();
+    expect(groups()[0][1]).toEqual(["本地模型", "小模型", "大模型"]);
+    expect(marksOf("本地模型")[0]).toBe("不花点数");
+    await chooseModel("本地模型");
+    expect(modelBox().textContent).toContain("不花点数");
+  });
+
   it("lists Haiyo 提供 (each 免费 or 需余额) and each of my providers (a tab each); a model too small to use cannot be chosen", async () => {
     await openForm();
     expect(modelBox().textContent).toBe("请选择模型");

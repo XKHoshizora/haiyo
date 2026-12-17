@@ -166,6 +166,8 @@ describe("agent and metering configuration", () => {
   test("SITE_MODELS: a valid list is parsed, the key variable is only named", () => {
     const config = loadConfig(withModels([model]));
     expect(config.siteModels).toEqual([{ ...model, tools: true }]);
+    const local = { ...model, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 };
+    expect(loadConfig(withModels([local])).siteModels).toEqual([{ ...local, tools: true }]);
     expect(JSON.stringify(config.siteModels)).not.toContain("upstream-key-value");
     expect(loadConfig({ ...base, SITE_MODELS: "" }).siteModels).toEqual([]);
   });
@@ -175,6 +177,8 @@ describe("agent and metering configuration", () => {
       ["not json", "{not json"],
       ["not an array", { id: "x" }],
       ["unknown protocol", [{ ...model, protocol: "carrier_pigeon" }]],
+      ["a zero tier with a positive input price", [{ ...model, tier: "none", outputMicroPerToken: 0 }]],
+      ["a zero tier with a positive output price", [{ ...model, tier: "none", inputMicroPerToken: 0 }]],
       ["negative input price", [{ ...model, inputMicroPerToken: -1 }]],
       ["negative output price", [{ ...model, outputMicroPerToken: -1 }]],
       ["fractional price", [{ ...model, inputMicroPerToken: 0.5 }]],

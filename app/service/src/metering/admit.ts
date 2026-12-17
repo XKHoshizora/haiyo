@@ -8,7 +8,7 @@ import { runPartyDisabledSql } from "../principals/active.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
-import { maxCostMicro } from "./prices.ts";
+import { costsNothing, maxCostMicro } from "./prices.ts";
 import { classOf, lockPots, modelPartOf, poolColumns, readParts, rowOf, shareOf, type PoolColumns } from "./wallet.ts";
 
 /**
@@ -203,6 +203,8 @@ export async function admit(
     if (n !== "ok") throw new HeldBack(n, "any");
   }
   if (resolved.source === "provider") return { chargeTo: null, holdMicro: 0n };
+  // Its admission still counts for others. Only the model bypasses the pots: each paid tool takes its own hold.
+  if (costsNothing(resolved.price)) return { chargeTo: purpose === "memory" ? "memory" : "free", holdMicro: maxCostMicro(resolved, inputTokensEstimate) };
   if (purpose === "memory") {
     // Memory is paid from its own allowance, whatever the model's tier: not the free allowance, not the balance.
     await lockAccount(t, ownerId);

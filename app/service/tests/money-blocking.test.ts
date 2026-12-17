@@ -625,6 +625,44 @@ describe("fix round 1: spend clamped to what was held, a requeued attempt that c
     expect(gateway.pending()).toBe(0);
   });
 
+  it("a held run wakes at zero, passes wallet marks and keeps zero through a change back to paid", async () => {
+    const owner = await signUp(app, "switchhold");
+    const a = await agentOf(owner, FIVE, "A");
+    const b = await agentOf(owner, FIVE, "B");
+    const c = await agentOf(owner, PAID, "C");
+    await grant(db, owner.id, 6n * POINT);
+    const config = { ...app.deps.config };
+    const priced = config.siteModels;
+    const { port } = workerWith(scriptedGateway(), { config });
+    await say(owner, a.conv, "a");
+    const first = (await port.claimNext())!;
+    expect(isRunEnd(await port.begin(first))).toBe(false);
+    await say(owner, b.conv, "b");
+    const held = (await port.claimNext())!;
+    await port.finish(held, (await port.begin(held)) as RunEnd, null, NOTHING);
+    expect(await runIn(b.conv)).toMatchObject({ status: "queued", held_back_by: [first.id] });
+    expect(await port.claimNext()).toBeNull();
+    const zero = (id: string) => priced.map((m) => m.id === id ? { ...m, tier: "none" as const, inputMicroPerToken: 0, outputMicroPerToken: 0 } : m);
+    config.siteModels = zero(PAID.id);
+    await say(owner, c.conv, "c");
+    const next = (await port.claimNext())!;
+    expect(next.agentId).toBe(c.id);
+    expect(isRunEnd(await port.begin(next))).toBe(false);
+    await port.finish(next, { status: "done" }, U(100, 1), NOTHING);
+    config.siteModels = zero(FIVE.id);
+    const again = (await port.claimNext())!;
+    expect(again.id).toBe(held.id);
+    expect(isRunEnd(await port.begin(again))).toBe(false);
+    expect(await runIn(b.conv)).toMatchObject({ charge_to: "free", hold: "0", held_back_by: null });
+    await port.finish(first, { status: "done" }, U(100, 100), NOTHING);
+    expect(BigInt((await recordOf(first.id))[0]!.balance)).toBeGreaterThan(0n);
+    config.siteModels = priced;
+    expect(await port.extend(again, U(50, 1), NOTHING, 100)).toBe("ok");
+    await port.finish(again, { status: "done" }, U(100, 100), NOTHING);
+    expect(await recordOf(again.id)).toEqual([{ cost: "0", free: "0", balance: "0", forgiven: "0" }]);
+    await expectSettledBooks(owner.id);
+  });
+
   it("a requeued attempt's own late end cannot touch the reply's next attempt — claimed meanwhile by another worker, or by the same one", async () => {
     for (const again of ["another", "same"] as const) {
       const owner = await signUp(app, `stale${again}`);

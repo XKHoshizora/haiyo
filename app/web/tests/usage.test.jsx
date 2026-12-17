@@ -41,6 +41,12 @@ async function openUsage({ getUsage = vi.fn(async () => usageOf()), open = true,
 }
 
 describe("usage and balance", () => {
+  it("shows 不花点数 for the replies admitted at zero even after the model changes price", async () => {
+    const recent = [{ agentId: AG1, purpose: "reply", source: "site", model: "free-1", points: "0", replies: 12, tier: "none" }];
+    await openUsage({ getUsage: async () => usageOf({ recent }) });
+    expect(recentRows()[0][2]).toBe("不花点数 · 12 次回复");
+  });
+
   it("shows today's free allowance (used / allowance) and when it resets, in local time", async () => {
     const resetsAt = new Date(2026, 10, 17, 0, 0).toISOString();
     await openUsage({ getUsage: vi.fn(async () => usageOf({ free: { allowance: "10", used: "2.5", resetsAt } })) });

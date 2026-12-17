@@ -560,6 +560,18 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
     expect(await runsOf(none.errand.id)).toEqual([]);
   });
 
+  test("a refused errand summary can be queued on a zero-price model with both pots empty", async () => {
+    const s = await endedWithRefused(["initiator"]);
+    await setBalance(a.id, 0n);
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [s.x]);
+    const c = config();
+    c.freeDailyMicro = 0n;
+    c.siteModels = c.siteModels.map((m) => m.id === "fast" ? { ...m, tier: "none", inputMicroPerToken: 0, outputMicroPerToken: 0 } : m);
+    const version = await versionOf(s.errand.id);
+    expect(await db.tx((t) => summaryPress(t, c, { errandId: s.errand.id, by: a.id, version, now: () => new Date(), built: LIFTED }))).not.toBeNull();
+    expect(await runsOf(s.errand.id)).toMatchObject([{ agent_id: s.x, lane: "own", status: "queued" }]);
+  });
+
   test("A's points cannot pay it now (a paid-tier model, no balance): the app's usual 402 no_quota inline, nothing queued, the refusal and the version as they were", async () => {
     const s = await endedWithRefused(["initiator"]);
     await db.query("update agents set model_source = 'site', site_model_id = 'thinker', provider_id = null, provider_model = null where principal_id = $1", [s.x]);

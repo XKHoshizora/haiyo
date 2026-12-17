@@ -2,6 +2,7 @@ import { createPrivateKey } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
 import { z } from "zod";
+import { costsNothing } from "./metering/prices.ts";
 import { CLOUD_PRODUCTS, type CloudProduct } from "./agents/external/cloud/products.ts";
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
@@ -71,7 +72,7 @@ export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDE
 export interface SiteModel {
   id: string;
   label: string;
-  tier: "free" | "paid";
+  tier: "free" | "paid" | "none";
   protocol: Protocol;
   baseUrl: string;
   apiKeyEnv?: string;
@@ -142,7 +143,7 @@ const keyVariable = z
 const siteModelSchema = z.strictObject({
   id: z.string().min(1).max(64),
   label: z.string().min(1).max(100),
-  tier: z.enum(["free", "paid"]),
+  tier: z.enum(["free", "paid", "none"]),
   protocol: z.enum(PROTOCOLS),
   baseUrl: z.url(),
   apiKeyEnv: keyVariable,
@@ -157,7 +158,7 @@ const siteModelSchema = z.strictObject({
   reasoning: z.array(z.enum(REASONING_LEVELS)),
   thinkingSwitch: z.boolean().optional(),
   tools: z.boolean().default(true),
-});
+}).refine((m) => m.tier !== "none" || costsNothing(m), "a model offered without points must have zero prices");
 
 /**
  * The site's day of judgements (`JUDGE.dailyLimit`) is shared out, each kind held to a share of its own (judge/day.ts): errands

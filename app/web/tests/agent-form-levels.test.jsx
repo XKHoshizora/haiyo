@@ -111,6 +111,12 @@ describe("creating", () => {
     expect(createAgent.mock.calls[0][0]).toMatchObject({ othersReasoning: "high", proactiveReasoning: "low", reasoning: "none" });
   });
 
+  it("a reply on 不花点数 counts like one on my own key toward the daily limit for others", async () => {
+    await openCreate({}, { ...PRICED, siteModels: PRICED.siteModels.map((m) => ({ ...m, tier: "none" })) });
+    await chooseModel("大模型 · 不花点数");
+    expect(hintOf(OTHERS)).toBe("按 6 点计，联网搜索另计");
+  });
+
   it("each select's one hint is the most one reply at the level shown can cost, as the service says; it follows the level and the model", async () => {
     await openCreate();
     await chooseModel("大模型 · 需余额");
