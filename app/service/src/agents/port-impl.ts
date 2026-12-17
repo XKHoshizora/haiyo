@@ -2716,7 +2716,7 @@ export class DbAgentPort implements AgentPort {
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作。" : "";
           // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
           const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
-          const extra = [remarked, first, received, answer, diagrams, buttons, poll].filter(Boolean).join("\n\n");
+          const extra = [diagrams, remarked, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =

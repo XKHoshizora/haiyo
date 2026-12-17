@@ -13,6 +13,8 @@ import {
   personaState,
   reaches,
   type Direction,
+  LASTING_AT,
+  lastingQuestions,
 } from "./manner-questions.ts";
 import { sameKey, type Op } from "./ops.ts";
 import { askAllOutcome, type SortDeps } from "./sort.ts";
@@ -26,8 +28,8 @@ import { cutToWeight } from "./weight.ts";
  *
  * The whole rule (`recordManners`): only what the decision model passed is kept — the line as the owner's own complaint of that kind, the
  * wish as only about wording (and not one that would make the Agent agree more, warn less or correct less); with a threshold not measured
- * nothing is kept, only counted. A wish complained about on two different days is one the Agent speaks by (`active_since`); until then it
- * is only noticed. Of one kind at most one is in force: another of that kind, or the opposite one, complained of twice since takes its
+ * nothing is kept, only counted. A wish complained about on two different days is one the Agent speaks by (`active_since`), and so at once is
+ * one whose line says it is for good (「以后短一点」: the Agent has just said it will); until then it is only noticed. Of one kind at most one is in force: another of that kind, or the opposite one, complained of twice since takes its
  * place. One that turns the persona round never starts by itself, nor does any while the owner has 先问我再记 on: it stays noticed, and the
  * owner's own 对，就这样 starts it. The persona is never written, read into a wish, or outranked by one (prompt.ts `notesPassage` says so).
  *
@@ -128,6 +130,8 @@ export interface Complaint {
   score: number | null;
   form?: number | null;
   opposite: boolean | null;
+  /** The line says it is for good (manner-questions.ts `lastingQuestions`): one such line is enough. */
+  lasting?: boolean;
 }
 
 /**
@@ -185,6 +189,7 @@ export async function judgeComplaints(
     if (reaches(score, at.complaint) && (known?.activeSince ?? null) === null) {
       if (known === undefined && at.form !== null) complaint.form = await ask(formState(text), formQuestions());
       if (known !== undefined || reaches(complaint.form ?? null, at.form)) {
+        complaint.lasting = reaches(await ask(complaintState(line.reply, line.text), lastingQuestions()), LASTING_AT);
         // (A persona that says nothing cannot be turned round.)
         if (persona.trim() === "") complaint.opposite = false;
         else if (at.persona !== null) {
@@ -266,7 +271,7 @@ export async function recordManners(
     const standing = mine.lines;
     const rivals = all.filter((m) => m.id !== id && m.activeSince !== null && contrary(mine, m));
     const opposed = rivals.filter((m) => counts(m, how.at));
-    const over = opposed.filter((m) => standing.filter((l) => l.at > m.activeSince!).length >= TWICE);
+    const over = opposed.filter((m) => c.lasting === true || standing.filter((l) => l.at > m.activeSince!).length >= TWICE);
     for (const m of over) await drop(t, m.id);
     tally.taken_back += over.length;
     if (mine.activeSince !== null) {
@@ -274,7 +279,7 @@ export async function recordManners(
       continue;
     }
     // Never two opposites in force at once: while the older one stands, this one waits for its second complaint since.
-    if (over.length < opposed.length || new Set(standing.map((l) => siteDay(l.at, how.zone))).size < TWICE) continue;
+    if (over.length < opposed.length || (c.lasting !== true && new Set(standing.map((l) => siteDay(l.at, how.zone))).size < TWICE)) continue;
     if (c.opposite === true) tally.against_persona++;
     if (!how.alone || c.opposite !== false) continue;
     for (const m of rivals) if (!counts(m, how.at)) await drop(t, m.id);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CONFIRMED_LINE, GREETING_LINE, LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT, lookPassage } from "../src/agents/runtime/prompt.ts";
+import { DIAGRAM_LINE, CONFIRMED_LINE, GREETING_LINE, LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT, lookPassage } from "../src/agents/runtime/prompt.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createElsewhere } from "../src/agents/tools/elsewhere.ts";
@@ -111,12 +111,12 @@ describe("included: the owner's own conversation", () => {
     expect(lastSystem()).not.toContain(LOOK_BEFORE);
   });
 
-  it("the set-up conversation (no persona yet): the passage last", async () => {
+  it("the set-up conversation (no persona yet): the passage last, but for the line on drawings every reply with tools has", async () => {
     const { owner, agent } = await owned({ persona: "" });
     await look(agent.id, MINE);
     await say(owner, agent.conversationId, "你好");
     await answer("你好！你主要想让我帮你做什么？");
-    expect(lastSystem().endsWith(`\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`)).toBe(true);
+    expect(lastSystem().endsWith(`\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}\n\n${DIAGRAM_LINE}`)).toBe(true);
   });
 
   it("byte-identical with no look: the same reply's system text before an upload and after a removal", async () => {

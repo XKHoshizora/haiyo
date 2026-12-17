@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Question } from "../src/judge/client.ts";
-import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, reaches } from "../src/memory/manner-questions.ts";
+import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches } from "../src/memory/manner-questions.ts";
 import { parseOps } from "../src/memory/ops.ts";
 import { settled } from "../src/memory/stats.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -122,6 +122,19 @@ describe("two complaints on two days", () => {
     expect(system).toContain('"how_to_speak":["回答短一点，先说结论"]');
     expect(system).toContain("该指出的错、该提醒的事照样说");
     expect(await stats()).toEqual({ manner_learned: 1, manner_line: 2, manner_noticed: 1, manner_stood: 2 });
+  });
+
+  it("one line that says it is for good is enough: the next reply already keeps to it", async () => {
+    const w = await owned("mn_lasting");
+    answering({ lasting: 0.9 });
+    await tooLong(w);
+    expect(await manners(w)).toEqual([{ direction: "shorter", text: "回答短一点，先说结论", active: true, lines: 1 }]);
+    expect(await exchange(w, "今天呢")).toContain('"how_to_speak":["回答短一点，先说结论"]');
+    await review(ops());
+    // And one for good the other way takes its place at once.
+    await exchange(w, "以后讲细一点");
+    await review(ops(complaint("o1", "detailed", "讲细一点，说明道理")));
+    expect((await manners(w)).filter((m) => m.active)).toEqual([{ direction: "detailed", text: "讲细一点，说明道理", active: true, lines: 1 }]);
   });
 
   it("two in one evening are one day, also when the site's midnight falls between them: the day is the owner's own", async () => {
@@ -528,8 +541,8 @@ describe("the questions", () => {
 
   it("every question is there in both wordings, says what makes it a yes and a no, and names the part of the state it is about", () => {
     for (const wording of ["en", "zh"] as const) {
-      const all = [...complaintQuestions(DIRECTIONS, wording), ...formQuestions(wording), ...oppositeQuestions(wording)];
-      expect(new Set(all.map((q) => q.key)).size).toBe(4 + 8 + 2 + 1);
+      const all = [...complaintQuestions(DIRECTIONS, wording), ...formQuestions(wording), ...oppositeQuestions(wording), ...lastingQuestions(wording)];
+      expect(new Set(all.map((q) => q.key)).size).toBe(4 + 8 + 2 + 1 + 1);
       for (const q of all) {
         expect(q.type === "noul" && q.criteria !== undefined && q.criteria.true !== "" && q.criteria.false !== "").toBe(true);
         expect(q.instructions).toMatch(/`(previous_reply|owner_line|habit|persona)`/);

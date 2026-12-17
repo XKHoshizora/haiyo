@@ -78,6 +78,20 @@ const ONCE: Record<Wording, Asked> = {
   },
 };
 
+/** Asked of a line that is a complaint: one that says it is for good needs no second one (manners.ts `recordManners`). */
+const LASTING: Record<Wording, Asked> = {
+  en: {
+    instructions: "Does the person in `owner_line` say outright that it should be so from now on?",
+    true: "from now on, next time, always, every time, never again, remember to, stop doing that",
+    false: "they complain of this one reply, or ask for it to be said again another way, and say nothing of later ones",
+  },
+  zh: {
+    instructions: "这个人在 `owner_line` 里，有没有明说以后都要这样？",
+    true: "他说了以后、下次、每次、一直、从现在起、别再、不要总是、记住这类话",
+    false: "他只是嫌这一条，或者要这一条重说，没有提到以后",
+  },
+};
+
 const WANTS: Record<Direction, Record<Wording, Asked>> = {
   shorter: {
     en: { instructions: "Does the person in `owner_line` want replies to be shorter?", true: "`previous_reply` said too much for them", false: "length is not what they mind, or they want more" },
@@ -152,7 +166,7 @@ const OPPOSITE: Record<Wording, Asked> = {
 };
 
 /** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
-export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", direction: "zh", form: "zh", stance: "zh", opposite: "en" } as const satisfies Record<string, Wording>;
+export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en" } as const satisfies Record<string, Wording>;
 export type QuestionKind = keyof typeof PICKED;
 
 const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
@@ -169,6 +183,9 @@ export const complaintQuestions = (directions: readonly Direction[], wording?: W
   noul("once", ONCE[wording ?? PICKED.once]),
   ...directions.map((d) => noul(directionKey(d), WANTS[d][wording ?? PICKED.direction])),
 ];
+/** Did they say it is for good? State: `complaintState`. A yes at `LASTING_AT` or more. */
+export const lastingQuestions = (wording?: Wording): Question[] => [noul("lasting", LASTING[wording ?? PICKED.lasting])];
+export const LASTING_AT = 0.7;
 export const complaintState = (previousReply: string, ownerLine: string) => ({ previous_reply: previousReply, owner_line: ownerLine });
 
 /** Is it only about how to word things? State: `formState`. */
