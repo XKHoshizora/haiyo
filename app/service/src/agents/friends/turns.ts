@@ -7,6 +7,7 @@ import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
+import { loadQuotes } from "../context.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
 import { lockAgent } from "../store.ts";
 
@@ -136,6 +137,7 @@ export interface ChatLine {
   handle: string;
   /** Its text; a message with files adds what was sent, by name alone (a turn is given no file: it has no tool to read one). */
   text: string;
+  quote: string | null;
 }
 
 /**
@@ -158,12 +160,13 @@ export async function chatLines(q: Queryable, conversationId: string, agentId: s
     const original = await q.query<Row>(`${visible} and m.seq = $3`, [agentId, conversationId, cause, after]);
     if (original.rows[0]) rows[limit - 1] = original.rows[0];
   }
+  const { quoteFor } = await loadQuotes(q, { conversationId, agentId }, rows.map(r => r.body.replyToSeq), after);
   return rows.reverse().map((r) => {
     const files = attachmentsOf(r.body).map((a) => a.name);
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
     return { seq: Number(r.seq), senderId: r.sender_id, ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
-      text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+      quote: quoteFor(r.body.replyToSeq), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 

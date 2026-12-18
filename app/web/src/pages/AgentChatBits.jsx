@@ -581,6 +581,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
     if (!res.ok && !quiet(res.error)) setNote(res.text);
   };
   // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet.
+  const offered = retryOffered(conv, state.agents[agent], run) && !NOT_RETRIED.has(run.error);
   const retry = () =>
     act("retry", () => actions.retryRun(conv.id, agentId, run.id), (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
   const dismiss = () => act("dismiss", () => (agentId ? actions.dismissRun(conv.id, agentId) : actions.dismissRun(conv.id)));
@@ -590,7 +591,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         tone="warn"
         action={
           <span className="notice-actions">
-            {retryOffered(conv, state.agents[agent], run) && !NOT_RETRIED.has(run.error) && (
+            {offered && (
               <Btn small variant="primary" disabled={busy !== null} onClick={retry}>
                 <RotateCw size={13} aria-hidden="true" /> 重试
               </Btn>
@@ -627,7 +628,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
           </>
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
-        {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source)}
+        {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source, !agentId || offered)}
         {run.greets && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>

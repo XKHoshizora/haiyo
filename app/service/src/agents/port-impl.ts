@@ -62,7 +62,10 @@ import {
   hasOwnerTurn,
   historySystem,
   loadContext,
+  labelledEntry,
   loadGroupScene,
+  loadGroupTitle,
+  reserveCitations,
   loadSocialScene,
   withRoster,
   type BuiltContext,
@@ -83,7 +86,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../errands/limits.ts";
-import { addRead, ContextPlan, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
+import { addRead, ContextPlan, entryText, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, openPictureMicroOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
@@ -126,7 +129,7 @@ import {
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
 import { remarksSaidSql, saidOutward } from "../principals/remarks.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, LOOK_CLOSED_LINE, lookPassage, newMark, NO_NOTES, noTools, offerLookLine, openingSystemText, OWN_WORDS_RULES, passageBudget, portraitLine, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type RemovedTools, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerRole } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -304,6 +307,11 @@ const removedForRoom = (offer: Offer | null): RemovedTools | undefined => offer 
  */
 const resultReserve = (resultMaxWeight: number, ratio: number, conversation: number): number =>
   Math.min(Math.ceil(2 * resultMaxWeight * ratio * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
+
+const definitionTokens = (offer: Offer | null, ratio: number) =>
+  offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+const toolReserve = (definitions: number, ratio: number, resultMaxWeight: number, budget: number) =>
+  definitions + finalLineTokens(ratio) + resultReserve(resultMaxWeight, ratio, budget);
 
 /**
  * What a provider model's owner is told, once, when a reply finds it cannot use tools (`toolsUnusable`): a whisper in
@@ -609,6 +617,11 @@ function lookHere(
   if (place === "own") return true;
   if (state.look.state !== "shown") return false;
   return place === "group" ? state.triggered_by === "human" : other === "human";
+}
+
+function replyLook(state: RunState, place: Place, told: boolean, other: "human" | "agent" | null) {
+  const look = lookHere(state, place, told, other) ? lookPassage(state.look ?? null) : "";
+  return { look, groupLook: place === "group" && look !== "" ? { groupLook: true as const } : {} };
 }
 
 /**
@@ -2691,7 +2704,7 @@ export class DbAgentPort implements AgentPort {
       const proposes = mayPropose(state, run.conversationId === agent.conversationId);
       // The Agent's look (task L3): its passage after the persona, for a human-facing reply alone (`lookHere`); else nothing — the text
       // byte-identical to what it was.
-      const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look ?? null) : "";
+      const { look, groupLook } = replyLook(state, place, told !== null, socialScene?.other.kind ?? null);
       // 备注名, slice 2: in the Agent's own conversation with its owner — an ordinary reply there, never an errand's run (those returned
       // above) — whom the names its owner gave people mean, for the ones its owner's latest messages hold; last in its system text.
       const remarked = remarksPassage(owner.rows[0]!.remarked ?? []);
@@ -2921,13 +2934,13 @@ export class DbAgentPort implements AgentPort {
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
       };
-      const definitions = offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+      const definitions = definitionTokens(offer, planned);
       let reserved = definitions;
       let { loaded, refs } = await planOf(offer !== null, reserved);
       if (refs !== null && holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
         // And room for what the tools bring back, from what that plan gives the conversation (`resultReserve`), with
         // the last call's line: reserved as the definitions are.
-        reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, loaded.budget);
+        reserved = toolReserve(definitions, planned, config.tools.resultMaxWeight, loaded.budget);
         ({ loaded, refs } = await planOf(true, reserved));
       }
       if (refs !== null && !holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
@@ -2976,7 +2989,6 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(state.tap_only ? { tapOnly: true } : {}) };
-      const groupLook = place === "group" && look !== "" ? { groupLook: true as const } : {};
       return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
@@ -3678,6 +3690,11 @@ export class DbAgentPort implements AgentPort {
     // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
     const answer = cause && !opening && !unprompted ? lines.find((l) => l.seq === cause.seq) : null;
     if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
+    const person = answer && !answer.agent ? answer.senderId : null;
+    if (person && person !== agent.ownerId) zone = await personZone(t, person);
+    const language = answer ? detectLanguage(answer.text) ?? undefined : undefined;
+    const { look, groupLook } = person ? replyLook(state, "group", false, null) : { look: "", groupLook: {} };
+    const title = friend ? null : await loadGroupTitle(t, run.conversationId);
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
     // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
     const ownName = owner.rows[0]!.display_name;
@@ -3685,29 +3702,32 @@ export class DbAgentPort implements AgentPort {
     const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
     const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";
     const fresh = notes && { quiet, notes: notes.map((m) => m.text), here: await activityHere(t, agent, run.conversationId) };
-    const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
     const forCache = config.reply.promptCache === "on";
     // An answer in a group of Agents may be a drawing written into it (a card, a flowchart, an SVG): told how, as in a person's chat.
     // Not the first words of a group or of a quiet one: a hello needs no picture.
     const drawn = (s: SystemText): SystemText =>
       opening || fresh ? s : { ...s, text: `${s.text}\n\n${DIAGRAM_LINE_GROUP}`, rest: `${s.rest}\n\n${DIAGRAM_LINE_GROUP}` };
-    const systemFor = (offer: Offer | null) => friend
+    const systemFor = (offer: Offer | null, mark: string, removed?: RemovedTools) => friend
       ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
+          title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
           people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache));
+    const unmarked = systemFor(null, "").text;
+    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.text.includes(m) || l.quote?.includes(m) || l.name.includes(m)), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
-    const entries: ContextEntry[] = lines.map((l) =>
-      l.senderId === agent.id
-        ? { role: "assistant", text: l.text, attachments: [], ...afterClaim(l.unkept) }
-        : {
-            role: "user",
-            text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend?.id ? "对方" : l.agent ? "Agent" : l.senderId === agent.ownerId ? "你的主人" : owns(l.senderId) ? "对方的主人" : "群成员")}${l.text}`,
-            attachments: [],
-          },
-    );
+    const entries: ContextEntry[] = lines.map((l) => {
+      const text = entryText(l.text, l.quote);
+      if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
+      const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
+      return labelledEntry({ role: "user", text, attachments: [] }, {
+        name: l.name, handle: l.handle, quoted: l.quote !== null,
+        role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
+      }, mark);
+    });
+    const material = entries.map((entry, i) => ({ entry, speaker: lines[i]! }));
     const places = lines.map((l) => l.seq);
     const name = friend ? labelName(friend.name, friend.handle) : "";
     // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
@@ -3763,7 +3783,7 @@ export class DbAgentPort implements AgentPort {
       };
     };
     const plain = {
-      basis: basisOf(state, agent, level), resolved, key, ratio, covers,
+      ...groupLook, basis: basisOf(state, agent, level), resolved, key, ratio, covers,
       told: false, forOthers: true, social: notes && { shown: notes.flatMap((m) => ("ref" in m ? [(m as { ref: ShownNote }).ref] : [])) }, mayAsk: false, friend: turn,
       ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
     };
@@ -3771,7 +3791,6 @@ export class DbAgentPort implements AgentPort {
     // site's engine and the Agent's switch decide about the web just as in the owner's own chat.
     // Take only these two definitions: a new tool in social conversations must never silently give
     // the room a way to read files, earlier messages or anyone's private material.
-    const without = systemFor(null);
     let removed: RemovedTools | undefined;
     if (turn.kind === "group" && this.toolsOn() && this.siteModel.tools(resolved)) {
       const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
@@ -3785,15 +3804,16 @@ export class DbAgentPort implements AgentPort {
         };
         // As in the owner's own chat, reserve the definitions, a final call and room for the results.
         // The same admission and settlement below will hold and release the money, including each search.
-        const system = systemFor(offer);
-        const definitions = estimateTokens(JSON.stringify(tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+        const system = systemFor(offer, mark);
+        const definitions = definitionTokens(offer, planned);
         const first = load(system, definitions);
-        const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+        const reserved = toolReserve(definitions, planned, config.tools.resultMaxWeight, first.budget);
         const loaded = load(system, reserved);
         if (holdsNewest(loaded.entries, loaded.budget, planned)) {
           const refs = new RunRefs({}, web);
+          reserveCitations(refs, system, material);
           return {
-            ...plain, loaded, offer, reserved, withoutTools: without,
+            ...plain, loaded, offer, reserved, withoutTools: systemFor(null, mark),
             // An opener given its own notes may talk about them, never send them out: its searches are guarded against them.
             tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: fresh ? fresh.notes : [], ownerAsked: plain.ownerGroup } : {}) },
           };
@@ -3801,7 +3821,7 @@ export class DbAgentPort implements AgentPort {
         removed = removedForRoom(offer);
       }
     }
-    const loaded = load(without, 0);
+    const loaded = load(systemFor(null, mark, removed), 0);
     if (!holdsNewest(loaded.entries, loaded.budget, planned)) return { end: TOO_SMALL };
     return { ...plain, loaded, removed, offer: null, reserved: 0, withoutTools: null, tools: null };
   }
@@ -6565,7 +6585,7 @@ export class DbAgentPort implements AgentPort {
         const current = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
         if (!current.rows[0]) return null;
         await withTellable(t, current.rows, config.whispers.elsewhereTtlHours);
-        const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(current.rows[0]) };
+        const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(current.rows[0], undefined, { social: state.rows[0]?.social === true, external }) };
         return { ended, next: nextOf(null), interrupted: false, reply: null, reminder: null, retried: null, errand: null, retire: [] };
 
       }
@@ -6642,7 +6662,7 @@ export class DbAgentPort implements AgentPort {
       );
       const owedHere = owes || updated.rows[0]?.owes_here === true;
       await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
-      const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(updated.rows[0]!) };
+      const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(updated.rows[0]!, undefined, { social: s.social, external }) };
       // Failed for a passing reason: the system tries it again by itself (runs.ts `scheduleAutoRetry`), the retry keeping its
       // assignment and taking the slot BEFORE anything that waits behind it (never one its owner asked to stop). Otherwise, THE
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
@@ -7108,7 +7128,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   if (reply === null) return { runs: [], told: noneTold(), charged: null, retried: null, errand: null };
   const { agent, conversationId } = reply;
   await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
-  const ended: Announced = { ownerId: agent.ownerId, conversationId, run: toWireRun(updated.rows[0]!) };
+  const ended: Announced = { ownerId: agent.ownerId, conversationId, run: toWireRun(updated.rows[0]!, undefined, { social: state.social }) };
   // A run the service lost mid-call failed for a passing reason: the system tries it again by itself (runs.ts
   // `scheduleAutoRetry`), the retry keeping its assignment and taking the slot first (never one its owner asked to stop: a stop of
   // a run nobody here works on releases it so). Otherwise THE consumption takes what waited behind it, in this transaction.

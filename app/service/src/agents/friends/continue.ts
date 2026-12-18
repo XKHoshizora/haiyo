@@ -8,6 +8,8 @@ import { attachmentsSql, type StoredMessage } from "../../messages/model.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
+import { loadQuotes } from "../context.ts";
+import { entryText } from "../runtime/context.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
@@ -103,7 +105,11 @@ export const transcriptOf = (lines: readonly TranscriptLine[]): string => `${TRA
 
 /** The latest message's text as the state shows it: on one line; past `LATEST.max` characters, its first `head` … its last `tail`. */
 export function latestText(text: string): string {
-  const chars = Array.from(oneLine(text));
+  return shortenLatest(oneLine(text));
+}
+
+function shortenLatest(text: string): string {
+  const chars = Array.from(text);
   return chars.length > LATEST.max ? `${chars.slice(0, LATEST.head).join("")}…${chars.slice(-LATEST.tail).join("")}` : chars.join("");
 }
 
@@ -200,24 +206,27 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 }
 
 /** The first `chars` characters of `text` once it is on one line. */
-const cut = (text: string, chars: number): string => Array.from(oneLine(text)).slice(0, chars).join("");
+const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
 /** The newest `limit` messages of friend chat `conversationId` up to `upTo`, oldest first, their text whole (a file: its caption or its names). */
-async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
-  const { rows } = await q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
-    `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
+async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
+  const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
+    `select m.seq::text as seq, m.body -> 'replyToSeq' as reply_to, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
             (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
       where m.conversation_id = $1 and m.kind in ('text', 'file') and ($2::bigint is null or m.seq <= $2::bigint)
       order by m.seq desc limit $3`,
     [conversationId, upTo, limit],
   );
+  // Only the decision about answering a line needs its quote. Keep START's transcript unchanged.
+  // Fold the two texts separately so the quote never runs into the words being answered.
+  const quotes = deciding ? await loadQuotes(q, { conversationId, agentId: null }, rows.map(r => r.reply_to)) : null;
   return rows.reverse().map((r) => ({
     seq: Number(r.seq),
     senderId: r.sender_id,
     name: labelName(r.name, r.handle),
     agent: r.sender_kind === "agent",
-    text: r.kind !== "file" ? (r.text ?? "") : `[文件] ${r.text || r.files.join("、")}`,
+    text: entryText(oneLine(r.kind !== "file" ? (r.text ?? "") : `[文件] ${r.text || r.files.join("、")}`), quotes?.quoteFor(r.reply_to) ?? null),
   }));
 }
 
@@ -225,8 +234,8 @@ async function chatLines(q: Queryable, conversationId: string, upTo: number | nu
  * The newest messages of friend chat `conversationId` up to `upTo` (the groups' transcript limits: `PROACTIVE.transcriptMessages`
  * messages, `PROACTIVE.transcriptChars` characters each), oldest first, as transcript lines. A file is its caption or its names.
  */
-export async function chatTranscript(q: Queryable, conversationId: string, upTo: number | null, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
-  return (await chatLines(q, conversationId, upTo, P.transcriptMessages)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
+export async function chatTranscript(q: Queryable, conversationId: string, upTo: number | null, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">, deciding = false): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
+  return (await chatLines(q, conversationId, upTo, P.transcriptMessages, deciding)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
 }
 
 /**
@@ -234,12 +243,12 @@ export async function chatTranscript(q: Queryable, conversationId: string, upTo:
  * (`PROACTIVE.transcriptChars` characters each) and that message itself (`latestText`). Null when `seq` is not a message there.
  */
 export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
-  const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1);
+  const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1, true);
   const last = lines.at(-1);
   if (last === undefined || last.seq !== seq) return null;
   return {
     earlier: lines.slice(0, -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
-    latest: { name: last.name, agent: last.agent, text: latestText(last.text) },
+    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text) },
   };
 }
 

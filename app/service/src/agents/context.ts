@@ -864,6 +864,52 @@ export async function receivedReports(q: Queryable, run: { conversationId: strin
  */
 const notThread = (run: Pick<ContextRun, "notThreads">, m: string): string => (run.notThreads === true ? ` and ${m}.errand_reply_of is null` : "");
 
+// The judge reads the conversation transcript. A speaker also has a membership
+// and a floor set by the people whose messages this turn answers.
+export async function loadQuotes(
+  q: Queryable,
+  run: Pick<ContextRun, "conversationId" | "choices" | "notThreads" | "refs" | "upTo"> & { agentId: string | null },
+  targets: readonly unknown[],
+  after = 0,
+) {
+  const quotedSeqs = [...new Set(targets.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n)))];
+  /**
+   * A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known — an album's
+   * as how many files and the first one's name (`quotedAlbumLabel`).
+   */
+  const quotes = new Map<number, string>();
+  const quotedFiles = new Map<number, AttachmentRef[]>();
+  /** A quoted file message's own attachments' ids (`ownFilesSql`): only those get a number. */
+  const quotedOwn = new Map<number, ReadonlySet<string>>();
+  if (quotedSeqs.length > 0) {
+    const quoted = await q.query<{ tap_id?: string; seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
+      `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+              case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
+         from messages m ${run.agentId === null ? "" : VISIBLE_JOIN}
+        where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
+      [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined],
+    );
+    const taps = run.agentId === null ? null : await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
+    for (const r of quoted.rows) {
+      const source = taps?.get(run.agentId + "|" + r.tap_id);
+      if (source && source.selected !== null && Number(source.seq) > after) {
+        quotes.set(Number(r.seq), cardText(source.card.options[source.selected]!));
+      }
+      if (r.text) quotes.set(Number(r.seq), r.text);
+      if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
+      if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
+    }
+  }
+  function quoteFor(seq: number | null | undefined, numbered = false, label?: ContextAttachment): string | null {
+    if (seq == null) return null;
+    const files = quotedFiles.get(seq);
+    return quotes.get(seq) ?? (!files || numbered ? null : files.length > 1
+      ? quotedAlbumLabel(files)
+      : attachmentLabel(label ?? toAttachment(files[0]!, seq, run.conversationId, null)));
+  }
+  return { quoteFor, quotedFiles, quotedOwn };
+}
+
 async function loadPage(
   q: Queryable,
   run: ContextRun,
@@ -955,34 +1001,7 @@ async function loadPage(
     const drawn = drawnFor.get(id);
     return drawn !== undefined && drawn.triggerSeq > (run.group?.after ?? 0) ? drawn.subject : "";
   };
-  const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
-  /**
-   * A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known — an album's
-   * as how many files and the first one's name (`quotedAlbumLabel`).
-   */
-  const quotes = new Map<number, string>();
-  const quotedFiles = new Map<number, AttachmentRef[]>();
-  /** A quoted file message's own attachments' ids (`ownFilesSql`): only those get a number. */
-  const quotedOwn = new Map<number, ReadonlySet<string>>();
-  if (quotedSeqs.length > 0) {
-    const quoted = await q.query<{ tap_id?: string; seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
-      `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
-              case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
-         from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
-      [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
-    );
-    const taps = await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
-    for (const r of quoted.rows) {
-      const source = taps.get(run.agentId + "|" + r.tap_id);
-      if (source && source.selected !== null && Number(source.seq) > (run.group?.after ?? 0)) {
-        quotes.set(Number(r.seq), cardText(source.card.options[source.selected]!));
-      }
-      if (r.text) quotes.set(Number(r.seq), r.text);
-      if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
-      if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
-    }
-  }
+  const { quoteFor, quotedFiles, quotedOwn } = await loadQuotes(q, run, rows.map(r => r.reply_to), run.group?.after ?? 0);
   // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
   // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
   const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
@@ -1019,7 +1038,6 @@ async function loadPage(
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
     if (role === null) return [];
     const replyTo = typeof r.reply_to === "number" ? r.reply_to : null;
-    const quotedText = replyTo === null ? undefined : quotes.get(replyTo);
     const quotedFile = replyTo === null ? undefined : quotedFiles.get(replyTo);
     const seq = Number(r.seq);
     const source = cards.get(run.agentId + "|" + r.choice_id);
@@ -1067,13 +1085,7 @@ async function loadPage(
           ? []
           : quotedFile.map((a) => toAttachment(a, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null, "quoted"));
       const numbered = quotedLabels.length > 0 && quotedLabels.every((a) => a.ref !== undefined);
-      const quote =
-        quotedText ??
-        (quotedFile === undefined || replyTo === null || numbered
-          ? null
-          : quotedFile.length > 1
-            ? quotedAlbumLabel(quotedFile)
-            : attachmentLabel(quotedLabels[0] ?? toAttachment(quotedFile[0]!, replyTo, run.conversationId, null)));
+      const quote = quoteFor(replyTo, numbered, quotedLabels[0]);
       // Old replies may already contain copies. Leave the person's transcript and the words of every other
       // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
       const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? r.text ?? "";
@@ -1119,7 +1131,7 @@ async function loadPage(
     };
     const excerpt = facts !== null && hasExcerpt(r.tool_calls);
     const ask = facts !== null && holdsAsk(r.tool_calls);
-    const quoted = quotedText !== undefined || quotedFile !== undefined;
+    const quoted = quoteFor(replyTo) !== null;
     const speaker =
       group && role === "user"
         ? {
@@ -1214,6 +1226,18 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
   [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
+
+// Reserve every number that is already in the material, before numbering a single result.
+export function reserveCitations(
+  refs: RunRefs, system: SystemText,
+  lines: readonly { entry: ContextEntry; speaker?: { name: string; handle: string } | null; quotedNames?: readonly string[] }[],
+): void {
+  refs.plant(system.text);
+  for (const l of lines) for (const said of [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) refs.plant(said);
+  // Plant the text of the first fit too. Calls with file arguments are still records here: only the
+  // numbered pass below can check them. Planting a past argument would reserve its own number (R2-m3).
+  for (const l of lines) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) refs.plant(partText(p)!);
+}
 
 /**
  * Who said what is loaded and is in the group now (`Loaded.speaker.present`), the latest to speak first, each once: the
@@ -1547,11 +1571,7 @@ export async function loadContext(
     // that none is the run's; then the files of the messages the plan can show, and of no other, get their numbers in the
     // order they are shown, the oldest first, so that a later file leaves every label before it as it was, wherever the
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
-    run.refs.plant(text.text);
-    for (const l of kept) for (const said of [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
-    // Plant the text of the first fit too. Calls with file arguments are still records here: only the
-    // numbered pass below can check them. Planting a past argument would reserve its own number (R2-m3).
-    for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
+    reserveCitations(run.refs, text, kept);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!);
     entries = ordered.map((l) => shown(l, mark));
     could = new ContextPlan(entries, budget, ratio, floor);
@@ -1709,6 +1729,11 @@ export interface LoadedScene extends Omit<GroupScene, "people" | "morePeople"> {
   inGroup: number;
 }
 
+export async function loadGroupTitle(q: Queryable, conversationId: string): Promise<string | null> {
+  const title = await q.query<{ title: string | null }>("select title from conversations where id = $1", [conversationId]);
+  return title.rows[0]?.title ?? null;
+}
+
 /**
  * The group a run of `agent` answers in, for its system text (`groupSystemPrompt`): its title; the other Agents in it
  * now (`inGroupNow`: current members, not deleted — a deleted one is leaving), in the order they joined, at most
@@ -1730,7 +1755,7 @@ export async function loadGroupScene(
   );
   const mine = membership.rows[0];
   if (!mine) return null;
-  const title = await q.query<{ title: string | null }>("select title from conversations where id = $1", [conversationId]);
+  const title = await loadGroupTitle(q, conversationId);
   const { rows } = await q.query<{ name: string; handle: string; intro: string }>(
     `select p.display_name as name, ${handleOf("p")} as handle, a.intro
        from memberships m
@@ -1759,7 +1784,7 @@ export async function loadGroupScene(
   );
   return {
     scene: {
-      title: title.rows[0]?.title ?? null,
+      title,
       agents: rows.slice(0, GROUP_AGENTS_NAMED),
       more: rows.length > GROUP_AGENTS_NAMED,
       members: people.rows.map((r) => ({

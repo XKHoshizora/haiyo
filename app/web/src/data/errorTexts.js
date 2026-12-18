@@ -657,31 +657,31 @@ export const noModelList = (error) =>
  */
 export const MODEL_GONE = Object.freeze({ tag: "模型不可用", action: "换一个模型", sentence: "这个模型不可用，换一个模型。" });
 
-const RUN_FAILED = {
+const runFailed = (retry) => ({
   picture_not_made: "这次没有画出图片。",
   provider_rejected: "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。",
-  provider_unavailable: "暂时连不上模型服务，这次没有回复。可以重试。",
+  provider_unavailable: `暂时连不上模型服务，这次没有回复。${retry ? "可以重试。" : ""}`,
   address_not_allowed: "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。",
   context_too_small: "人格文档太长或模型的上下文太小，放不下你的消息。请缩短人格文档或换一个模型。",
-  thinking_exhausted: "模型把这次的输出额度都用在了思考上，没有写出回答。可以重试，或把思考程度调低。",
+  thinking_exhausted: `模型把这次的输出额度都用在了思考上，没有写出回答。可以${retry ? "重试，或" : ""}把思考程度调低。`,
   // The reply's own time ran out while its model was still working (most often thinking): it was reached, so never 连不上.
-  took_too_long: "这次想得太久，没有等到回复。可以重试，或把思考程度调低一些。",
-  busy: "服务出了点问题，这次没有回复，也没有扣费。可以重试。",
-  rate_limited: "发得太快了，请稍后重试。",
+  took_too_long: `这次想得太久，没有等到回复。可以${retry ? "重试，或" : ""}把思考程度调低一些。`,
+  busy: `服务出了点问题，这次没有回复，也没有扣费。${retry ? "可以重试。" : ""}`,
+  rate_limited: retry ? "发得太快了，请稍后重试。" : "发得太快了，这次没有回复。",
   agent_paused: "已暂停，这次没有回复。",
   agent_deleted: "已删除，这次没有回复。",
   // Its model is not there to call any more (off its provider's list, no longer on the site): only another one helps.
   model_gone: MODEL_GONE.sentence,
   // The provider refuses this model on the interface it was called through: another interface, or another model.
   model_refused: MODEL_REFUSED,
-};
+});
 /** How a reply in a group ends that is not a failure of the owner's to fix: neither is retried (batch 2C). */
 const RUN_ENDED_IN_GROUP = {
   halted: "已被群成员叫停。",
   agent_removed: "已不在这个群里，这条回复没有发出。",
 };
 /** A site model's key and address are the site's: the owner can only wait or choose another model. */
-const SITE_MODEL_FAILED = "站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。";
+const siteModelFailed = (retry) => `站点提供的这个模型暂时用不了，请${retry ? "稍后重试，或" : ""}换一个模型。`;
 const SITE_MODEL_CODES = ["provider_rejected", "provider_unavailable", "address_not_allowed"];
 const RUN_CANCELLED = {
   agent_paused: "已暂停，这次回复已取消。",
@@ -694,14 +694,14 @@ const RUN_CANCELLED = {
  * budget was spent by the time a reply someone else called for was to start). `source` is where the Agent's model
  * comes from ("site" | "provider"; unknown: as for a provider): a site model's key or address is not the owner's to fix.
  */
-export function runFailureText(run, now = Date.now(), source = null) {
+export function runFailureText(run, now = Date.now(), source = null, suggestRetry = true) {
   if (!run) return "";
   if ((run.status === "failed" || run.status === "cancelled") && Object.hasOwn(RUN_ENDED_IN_GROUP, run.error ?? "")) return RUN_ENDED_IN_GROUP[run.error];
   if (run.status === "failed") {
     if (run.error === "no_quota") return noQuotaText({ resetsAt: run.resetsAt ?? null }, now);
-    if (source === "site" && SITE_MODEL_CODES.includes(run.error)) return SITE_MODEL_FAILED;
+    if (source === "site" && SITE_MODEL_CODES.includes(run.error)) return siteModelFailed(suggestRetry);
     if (source === "site" && run.error === "model_refused") return SITE_MODEL_REFUSED;
-    return RUN_FAILED[run.error] ?? "这次没有回复成功。";
+    return runFailed(suggestRetry)[run.error] ?? "这次没有回复成功。";
   }
   if (run.status === "cancelled") return RUN_CANCELLED[run.error] ?? "";
   return "";

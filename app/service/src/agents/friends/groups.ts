@@ -66,13 +66,15 @@ interface Member extends Candidate {
   ownerId: string;
   owner: string;
   joined: number;
+  intro: string;
+  field: string;
   persona: string;
 }
 
 /** One fact per Agent, in join order. A stop and the last time somebody spoke are for choosing candidates only: the system text gets
  * the public facts alone. A former stay is never counted towards how long a member has been quiet in this one. */
 export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
-  const { rows } = await q.query<Member & { intro: string; field: string }>(
+  const { rows } = await q.query<Member>(
     `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner, a.proactive, a.intro, a.field,
             (m.group_stopped or a.paused or a.deleted_at is not null or a.disabled_at is not null or a.model_source is null
               or a.producer = 'external' or ${principalDisabledSql("o")}) as unavailable,
@@ -86,7 +88,7 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
   // The opening judge already sees introduction and specialty (optionsFor, 200 characters). A private
   // persona belongs only to its own speaker. Never read one for the judge, even to shorten it.
   return rows.map(({ intro, field, ...m }) => ({
-    ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner),
+    ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner), intro, field,
     persona: Array.from([oneLine(intro), oneLine(field)].filter(Boolean).join("；")).slice(0, 200).join(""),
   }));
 }
@@ -193,7 +195,7 @@ export async function judgementsDue(q: Queryable, limit: number): Promise<Array<
  * has fallen out of the window or is longer than an earlier line may be. Read one extra line in case
  * the question itself is still in the window. Several waiting Agents can owe the very same question. */
 async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<number>, limits: Config["proactive"]) {
-  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 });
+  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 }, true);
   const lines = new Map<number, { earlier: TranscriptLine[]; latest: TranscriptLine }>();
   for (const origin of origins) {
     const question = await continueLines(q, id, origin, { ...limits, transcriptMessages: 0 });

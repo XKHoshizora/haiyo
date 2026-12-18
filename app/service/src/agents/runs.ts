@@ -14,6 +14,7 @@ import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
 import { disabledSql } from "../principals/active.ts";
 import { originOnlySql } from "./origin.ts";
+import type { GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
@@ -223,8 +224,8 @@ export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: re
  * greeted, and a set-up greeting that failed is never offered 重试 (`retryRun` takes no greeting) — its owner's next message starts the
  * set-up, which the failed line says.
  */
-export function toWireRun(r: RunRow, route?: string | null): WireRun {
-  const offered = retryable(r, route) && r.tellable !== false && r.greets !== true && !r.follow_up_of;
+export function toWireRun(r: RunRow, route?: string | null, here?: { social: boolean; external?: boolean }): WireRun {
+  const offered = retryHere(here?.social === true, here?.external === true) && retryable(r, route) && r.tellable !== false && r.greets !== true && !r.follow_up_of;
   return {
     id: r.id,
     status: r.status,
@@ -244,6 +245,10 @@ export function toWireRun(r: RunRow, route?: string | null): WireRun {
  */
 export type GroupRunState = "replying" | "unavailable" | null;
 
+// A social reply can be retried only through the external Agent's route. Use the same
+// decision on the live run and when reading it back, even if its model is available.
+const retryHere = (social: boolean, external: boolean) => !social || external;
+
 /**
  * The state of an Agent's reply in a group `to` its owner or to any other member (`GroupRunState`). A reply nobody had
  * asked for (lane `proactive`) that failed shows the others nothing — nobody asked them anything of it — while its owner
@@ -251,12 +256,15 @@ export type GroupRunState = "replying" | "unavailable" | null;
  * (`external`, known only where the external seam is given: its standing) only while it is running (`replyingFor`): queued, nothing.
  */
 export function groupRunState(
-  r: (Pick<RunRow, "status" | "dismissed_at"> & { lane: Lane; triggered_by?: string | null; external?: boolean }) | null | undefined,
+  r: (Pick<RunRow, "status" | "dismissed_at"> & { lane: Lane; triggered_by?: string | null; external?: boolean; group_cause?: GroupCause | null }) | null | undefined,
   to: "owner" | "member",
 ): GroupRunState {
   if (!r) return null;
   if (r.status === "queued" || r.status === "running") return replyingFor(r.status, r.external === true) ? "replying" : null;
   if (r.status !== "failed" || r.dismissed_at !== null) return null;
+  // In an Agent group the lane says who pays. Only a person's explicit call
+  // promises an answer to the room, including when the owner pays for it.
+  if (to === "member" && r.group_cause) return r.group_cause.writer === "person" && r.group_cause.why === "called" ? "unavailable" : null;
   // (Nor does a timer's reply that failed, agents/timers: nobody there asked for it at that moment; its owner sees it.)
   return to === "owner" || (r.lane !== "proactive" && r.triggered_by !== "timed") ? "unavailable" : null;
 }
@@ -280,7 +288,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane, x.triggered_by from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane, x.triggered_by, x.group_cause from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -316,10 +324,11 @@ export async function groupRuns(
   config: Pick<Config, "siteModels" | "whispers"> & WithExternal,
   o: { pictures?: boolean } = {},
 ): Promise<GroupRunEntry[]> {
-  if ((await runSitePlace(q, conversationId)) === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
+  const place = await runSitePlace(q, conversationId);
+  if (place === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
   const seam = config.external;
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; triggered_by: string; external?: unknown }>(
-    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
+    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
@@ -355,10 +364,11 @@ export async function groupRuns(
   const entries: GroupRunEntry[] = [];
   for (const row of rows) {
     const owns = row.owner_id === readerId;
-    const state = groupRunState({ ...row, external: standings.get(row.agent_id) != null }, owns ? "owner" : "member");
+    const external = standings.get(row.agent_id) != null;
+    const state = groupRunState({ ...row, external }, owns ? "owner" : "member");
     if (state === null) continue;
     const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
-    entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!]) } : {}), ...draws });
+    entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!], { social: place === "social", external }) } : {}), ...draws });
   }
   return entries;
 }
@@ -434,6 +444,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     dismissed_at: Date | null;
     lane: Lane | null;
     triggered_by: string | null;
+    group_cause: GroupCause | null;
     whisper_id: string | null;
     errand: boolean;
     report: boolean;
@@ -442,7 +453,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
-            r.status, r.dismissed_at, r.lane, r.triggered_by${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
+            r.status, r.dismissed_at, r.lane, r.triggered_by, r.group_cause${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
             (select ac.conversation_id from agent_conversations ac where ac.agent_id = a.agent_id) as own_conversation
        from agent_runs a
        join conversations c on c.id = a.conversation_id
@@ -453,7 +464,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   );
   const row = rows[0];
   if (!row) return null;
-  const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, triggered_by: row.triggered_by, external: row.external === true };
+  const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, triggered_by: row.triggered_by, group_cause: row.group_cause, external: row.external === true };
   return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report };
 }
 
@@ -3165,7 +3176,7 @@ export async function retryRun(
   // item C: the external status never costs an in-site Agent a statement). An external Agent's failed reply there is its owner's to
   // retry (external Agents design §2.4: 重试 for the owner), the owner being there as its observer: S8's route names that Agent
   // (`social.externalAgentId`, from the owner's view of it), and only then is anything read.
-  if (place === "social" && (seam === undefined || social.externalAgentId === undefined)) throw notFound();
+  if (!retryHere(place === "social", seam !== undefined && social.externalAgentId !== undefined)) throw notFound();
   // External Agents, E1 (design §4.2): the named Agent's errand TURN lost after its product accepted it (`agent_lost`, never made again by
   // itself) is made again by its errand's own operation (errands/engine.ts `retryLostTurn`), under S's row first (the lock order).
   if (place === "social") {
@@ -3211,7 +3222,7 @@ export async function retryRun(
   // An external Agent (with the external seam; its standing on its row): able to reply while bound (`canReply`), not by a model.
   const standing = standingOf(agent, seam);
   // In a social conversation only an external Agent's run is retried (above); its row says so, and the run's producer did.
-  if (place === "social" && standing === null) throw notFound();
+  if (!retryHere(place === "social", standing !== null)) throw notFound();
   // An announcement's extra turn can fail like any other reply. It can never be started
   // again by id: that would make a new answer to the original request and buy it another
   // repair. Read only ordinary targets under lock, even on an old client's direct POST.

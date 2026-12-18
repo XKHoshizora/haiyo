@@ -2473,6 +2473,13 @@ describe("Agents in a group (batch 2C)", () => {
     expect(unavailableLines()).toHaveLength(0);
   });
 
+  it("a failed run the service cannot retry offers neither the button nor the advice", async () => {
+    const { transport } = await openGroup([]);
+    await push(transport, groupRun(AG1, { run: runOf(R1, "failed", { error: "busy", retryable: false }) }));
+    expect(within(statusLine()).queryByRole("button", { name: "重试" })).toBeNull();
+    expect(statusLine().textContent).not.toContain("重试");
+  });
+
   it("halted, or taken out of the group while replying: the owner is told why, with nothing to retry; closing it asks nothing", async () => {
     const dismissRun = vi.fn(async () => ({ ok: true }));
     const { transport } = await openGroup([], { api: { dismissRun } });
