@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { auditHash, reconcile } from "../src/admin/audit.ts";
-import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, needsProof, type Registry } from "../src/admin/commands.ts";
+import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, type Registry } from "../src/admin/commands.ts";
 import { PERMISSIONS, ROLES, can } from "../src/admin/permissions.ts";
 import { requireOperator } from "../src/admin/sessions.ts";
 import { hashInviteCode } from "../src/auth/invites.ts";
@@ -88,20 +88,13 @@ describe("the registry: one entry per named command", () => {
     // The site's vendors and models are the owner's.
     for (const name of ["connection.save", "connection.key", "connection.moveIn", "connection.retire"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.secrets", danger: "site-key" });
     for (const name of ["site.publish", "site.restore"]) expect(COMMANDS[name]).toMatchObject({ permission: "site.models", danger: "money" });
-    // Money (§2d): one permission per consequence, each needing a factor proof.
+    // Money (§2d): one permission per consequence.
     expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
     expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });
     expect(COMMANDS["account.reverse"]).toMatchObject({ permission: "points.reverse", danger: "money" });
-    // What people get each day and what a search and a picture cost (每日额度): the owner's, with a fresh proof.
+    // What people get each day and what a search and a picture cost (每日额度): the owner's.
     expect(COMMANDS["siteNumber.set"]).toMatchObject({ permission: "site.numbers", danger: "money" });
     expect(COMMANDS["siteNumber.clear"]).toMatchObject({ permission: "site.numbers", danger: "money" });
-  });
-
-  it("asks for a fresh proof wherever the page's dialog does: every danger but normal, and the ordinary decisions about a person or a report and the opening of a report's material (`proof`)", () => {
-    expect(Object.keys(COMMANDS).filter((name) => !needsProof(COMMANDS[name]!)).sort()).toEqual(["invite.create", "invite.revoke", "operator.confirmLink", "operator.linkAccount", "secret.test"]);
-    for (const name of ["person.restore", "agent.enable", "report.dismiss", "report.material"]) expect(COMMANDS[name]).toMatchObject({ danger: "normal", proof: true });
-    // (`proof` is for an ordinary command alone: a dangerous one needs its proof already.)
-    for (const c of Object.values(COMMANDS)) if (c.proof !== undefined) expect([c.name, c.danger]).toEqual([c.name, "normal"]);
   });
 
   // Take the actual route for every entry, even one whose effect normally needs a live outside service. Stand in for just that
@@ -109,7 +102,7 @@ describe("the registry: one entry per named command", () => {
   // can catch an early answer. Read the row from OUTSIDE the transaction at the first opportunity after commit. Checking the
   // database only after the answer came back would also pass if the answer had gone first and the audit caught up afterwards.
   for (const [name, command] of Object.entries(COMMANDS)) {
-    it(`${name} checks the permission and the proof it asks for and commits its audit row before handing anything out`, async () => {
+    it(`${name} checks the permission and commits its audit row before handing anything out`, async () => {
       const owner = await enrolledOwner(app, db);
       const body = { operationId: randomUUID(), input: SAMPLE[name]!, reasonCategory: command.reasons[0]! };
       const events: string[] = [];
@@ -131,25 +124,16 @@ describe("the registry: one entry per named command", () => {
         return { targetIds: [], fields, result: {}, once: { code: randomUUID() } };
       });
       try {
-        // Use the same operation throughout. Neither a permission refusal nor a missing proof may leave a receipt that the next
-        // request could pick up instead of running the command. The role is the operator's CURRENT role, even on the old cookie.
-        const refused = async (role: string, code: string) => {
-          const r = await send(owner.b, name, body);
-          expect([r.status, r.json.error, !!r.json.receipt, !!r.json.once]).toEqual([403, code, false, false]);
-          expect((await audit()).at(-1)).toMatchObject({ operation_id: body.operationId, actor: owner.operatorId, role, command: name, outcome: code, fields: {}, target_ids: [] });
-          expect((await db.query("select 1 from admin_operations where id = $1", [body.operationId])).rowCount).toBe(0);
-          expect(events).toEqual([]);
-        };
+        // A permission refusal must leave no receipt for the next request. The operator's current role counts even on the old cookie.
         for (const role of ROLES.filter((r) => !can(r, command.permission))) {
           await db.query("update operators set role = $2 where id = $1", [owner.operatorId, role]);
-          await refused(role, "forbidden");
+          const r = await send(owner.b, name, body);
+          expect([r.status, r.json.error, !!r.json.receipt, !!r.json.once]).toEqual([403, "forbidden", false, false]);
+          expect((await audit()).at(-1)).toMatchObject({ operation_id: body.operationId, actor: owner.operatorId, role, command: name, outcome: "forbidden", fields: {}, target_ids: [] });
+          expect((await db.query("select 1 from admin_operations where id = $1", [body.operationId])).rowCount).toBe(0);
+          expect(events).toEqual([]);
         }
         await db.query("update operators set role = 'owner' where id = $1", [owner.operatorId]);
-        await owner.expireProof();
-        if (needsProof(command)) {
-          await refused("owner", "proof_required");
-          expect((await owner.prove()).status).toBe(200);
-        }
         const r = await send(owner.b, name, body);
         events.push("answer");
         expect(events).toEqual(["effect", "committed", "answer"]);
@@ -320,7 +304,7 @@ describe("invite.create", () => {
     expect((await db.query("select code from security_log where code = 'unknown_command'")).rowCount).toBe(1);
   });
 
-  it("no session, an enrolment-only session, a wrong Origin: refused before anything; the actor never comes from the request", async () => {
+  it("no session or a wrong Origin: refused before anything; the actor never comes from the request", async () => {
     const anonymous = new Browser(() => app);
     expect(await send(anonymous, "invite.create", createBody())).toMatchObject({ status: 401, json: { error: "unauthenticated" } });
     const owner = await enrolledOwner(app, db);
@@ -415,23 +399,8 @@ describe("invite.revoke", () => {
   });
 });
 
-describe("the dispatcher checks the session's proof inside the command transaction", () => {
-  const effects: string[] = [];
+describe("the dispatcher checks authority inside the command transaction", () => {
   const registry: Registry = {
-    "test.pay": {
-      name: "test.pay",
-      permission: "points.grant",
-      danger: "money",
-      input: z.strictObject({ n: z.number().int() }),
-      reasons: ["test"],
-      target: (input) => `test:${input.n}`,
-      audit: { n: "int" },
-      run: async (t, _ctx, input) => {
-        await t.query("select 1");
-        effects.push(`paid ${input.n}`);
-        return { result: { n: input.n }, targetIds: [`test:${input.n}`], fields: { n: input.n } };
-      },
-    },
     "test.refuse": {
       name: "test.refuse",
       permission: "points.grant",
@@ -468,17 +437,6 @@ describe("the dispatcher checks the session's proof inside the command transacti
     expect(await dispatch(env(), COMMANDS, stale, "invite.create", createBody(), meta)).toMatchObject({ status: 401, body: { error: "unauthenticated" } });
     expect(await dispatch(env(), COMMANDS, stale, "invite.create", kept, meta)).toMatchObject({ status: 401, body: { error: "unauthenticated" } });
     expect(await invites()).toHaveLength(1);
-  });
-
-  it("a proof that expired after admission no longer opens a money command", async () => {
-    const owner = await enrolledOwner(app, db);
-    const body = { operationId: randomUUID(), input: { n: 1 }, reasonCategory: "test" };
-    const stale = await sessionOf(owner);
-    await owner.expireProof();
-    expect(await dispatch(env(), registry, stale, "test.pay", body, meta)).toMatchObject({ status: 403, body: { error: "proof_required" } });
-    expect(effects).toEqual([]);
-    expect((await audit()).map((r) => r.outcome)).toEqual(["proof_required"]);
-    expect((await db.query("select 1 from admin_operations where id = $1", [body.operationId])).rowCount).toBe(0);
   });
 
   it("a refusal from the command itself rolls back its operation binding: the same id may run again", async () => {

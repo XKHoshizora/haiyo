@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { formatTime } from "../src/kit/format.js";
 import { ALL_PERMISSIONS, LOST, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
-import { click, renderApp, type } from "./render.jsx";
+import { click, renderApp } from "./render.jsx";
 
-/** 举报 (§1.2, §2d, §2f). The list knows nothing of the material; even a successful proof cannot open it before its receipt. */
+/** 举报 (§1.2, §2d, §2f). The list holds no material and the dialog waits for a receipt before opening it. */
 const ROW = {
   id: "11111111-1111-4111-8111-111111111111",
   agentId: "22222222-2222-4222-8222-222222222222",
@@ -18,7 +18,6 @@ const ROW = {
 const BASE = "/api/admin/reports";
 const MATERIAL = `${BASE}/${ROW.id}/material`;
 const PICTURE = `${BASE}/${ROW.id}/picture`;
-const VERIFY = "/api/admin/auth/two-factor/verify-totp";
 const page = (rows, next = null) => ({ json: { rows, next } });
 
 function reports(extra = {}, permissions = ALL_PERMISSIONS) {
@@ -40,21 +39,12 @@ async function open(label) {
   return dialog;
 }
 async function confirm(server, dialog, label, command) {
-  if (server.to("POST", VERIFY).length === 0) {
-    expect(dialog.getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
-    if (dialog.queryByLabelText("登录邮箱")) type("登录邮箱", "owner@example.test");
-    type("密码", "test-password");
-    type("验证码", "123456");
-  } else {
-    expect(dialog.queryByTestId("proof")).toBeNull();
-  }
   fireEvent.click(dialog.getByRole("button", { name: label }));
   const path = `/api/admin/commands/${command}`;
   await waitFor(() => expect(server.to("POST", path).length).toBe(1));
   const sent = server.to("POST", path)[0].body;
   expect(sent.input).toEqual(command === "agent.enable" ? { agentId: ROW.agentId } : { reportId: ROW.id });
   expect(sent.reasonCategory).toBe("other");
-  expect(server.to("POST", VERIFY).map((r) => r.body)).toEqual([{ code: "123456" }]);
   return sent.operationId;
 }
 
@@ -356,7 +346,6 @@ describe("查看举报材料", () => {
     server.routes["POST /api/admin/commands/report.material"] = record();
     server.routes[`GET ${MATERIAL}`] = () => ({ status: 403, json: { error: "material_not_granted" } });
     const d = await open("查看举报材料");
-    expect(d.queryByTestId("proof")).toBeNull();
     fireEvent.click(d.getByRole("button", { name: "确认查看" }));
     expect(await screen.findByText("本次查看已失效，请重新查看举报材料")).toBeTruthy();
   });

@@ -9,7 +9,7 @@ import { useNarrow } from "../kit/narrow.js";
  * What 模型与功能 and 供应商 share (docs/design/2026-12-16-admin-models-and-services.md, slice 1): the one read both pages show
  * (`GET /api/admin/site`), connecting a vendor (choose it, paste the key: tried at once, its models listed and the cheapest tried,
  * offered to everybody or first to the operator alone), and a connection opened (its key changed, more of its models offered, taken
- * back). Every change goes through the page's command runner (kit/siteCommand.jsx): password and code only when the service asks.
+ * back). Each change carries the version or revision the page showed.
  */
 
 export const SITE = ["site"];
@@ -133,7 +133,7 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
       message.success(`${audience === "me" ? "只有你自己能选到" : "大家现在就能选到"} · ${operationShort(r.receipt.operationId)}`);
       onDone();
     } catch (err) {
-      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+      setError(err?.line ?? String(err));
     } finally {
       setSaving(null);
     }
@@ -361,7 +361,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
       setRekey(false);
       onDone(false);
     } catch (err) {
-      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+      setError(err?.line ?? String(err));
     } finally {
       setBusy(null);
     }
@@ -387,7 +387,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
       message.success("已撤下");
       onDone(true);
     } catch (err) {
-      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+      setError(err?.line ?? String(err));
     } finally {
       setBusy(null);
     }

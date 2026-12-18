@@ -86,8 +86,7 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
   return (
     <DecisionDialog
       command={command}
-      // The colour says what the decision does: only a disable stops someone (a restore, a dismissal and a reading do not). Every one
-      // of them asks for the proof all the same (DecisionDialog), and the service refuses each without it.
+      // Only disabling an active Agent or removing a message gets a red button.
       danger={(command === "agent.disable" && !row.disabled) || command === "message.hide" ? "stops-someone" : "normal"}
       target={restore ? row.agentId : row.id}
       title={<Title text={action.title} row={row} />}

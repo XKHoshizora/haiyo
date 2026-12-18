@@ -26,14 +26,13 @@
 //    the browser as a person would: a random password, the authenticator bound with codes computed here (RFC 6238) from the secret the
 //    page shows, the backup codes acknowledged.
 // 5. Every screen of app/admin/src/screens: 设置密码, 登录, 绑定验证器, 邀请码 (an invite made; two people sign up with it through the
-//    people's own routes), 找人, the person page (the personal-account link mailed and confirmed: 关联 → /link-account), 发放点数 with
-//    the second factor (and the 撤销这笔 / 收回点数 dialogs), 外部服务 (the 手机推送 row and its dialog, empty), 模型与功能 and 供应商
+//    people's own routes), 找人, the person page (the personal-account link mailed and confirmed: 关联 → /link-account), 发放点数
+//    (and the 撤销这笔 / 收回点数 dialogs), 外部服务 (the 手机推送 row and its dialog, empty), 模型与功能 and 供应商
 //    (the five walks of docs/design/2026-12-16-admin-models-and-services.md §2 done as the owner would, each tap and typed value counted
 //    into .work/admin-look/walks.json; every screen of the two pages at 1280×800 and 375×812, light and dark), 每日额度 (the free points a
-//    day raised from the next reset and a search's price changed, each SAVED with the second factor; 撤回 and 恢复 opened), 停用账号 → 已停用 on the page and in
-//    找人 → 恢复账号 (each SENT with the second factor), 举报 (four reports of the first person's Agents made by the second person
-//    through the people's own routes, SOCIAL on: 驳回举报, the three queues, 查看举报材料, 停用这个 Agent, 恢复 Agent — each SENT with
-//    the second factor), and signing in again with a code.
+//    day raised from the next reset and a search's price changed, 撤回 and 恢复 opened), 停用账号 → 已停用 on the page and in
+//    找人 → 恢复账号, 举报 (four reports of the first person's Agents made by the second person through the people's own routes,
+//    SOCIAL on: 驳回举报, the three queues, 查看举报材料, 停用这个 Agent, 恢复 Agent), and signing in again with a code.
 //    Screenshots go to .work/admin-look/<nn>-<what>[-bottom]-<1280|390>.png (`-bottom`: the same screen scrolled to its end, where it
 //    is longer than the window). What shows a secret (the authenticator's QR code and key, the
 //    backup codes, an invite code) is masked in the picture; no password or code is ever typed before a screenshot is taken. At 390 px
@@ -651,15 +650,6 @@ async function next(page, ready, what) {
   throw new Error(`${what}: the next screen did not come within 30 s`);
 }
 
-/** Confirm only if the session's proof expired before this dialog opened. */
-async function prove(dialog, op) {
-  if (!(await dialog.getByLabel("密码", { exact: true }).isVisible())) return;
-  const address = dialog.getByLabel("登录邮箱", { exact: true });
-  if (await address.isVisible().catch(() => false)) await address.fill(op.email);
-  await dialog.getByLabel("密码", { exact: true }).fill(op.password);
-  await dialog.getByLabel("验证码", { exact: true }).fill(await freshCode(op.key));
-}
-
 async function menu(page, name) {
   await page.getByRole("menuitem", { name }).click();
   await page.locator("[data-testid=page] h4", { hasText: name }).first().waitFor();
@@ -702,11 +692,11 @@ async function shootSite(page, what) {
   await quiet(page);
 }
 
-/** The walks' counts: what the owner taps and types (data), and the password and code asked (proof), per walk. */
+/** Count what the owner taps and types on each walk. */
 const walks = [];
 let current = null;
 const begin = (name, design) => {
-  current = { name, design, taps: 0, typed: 0, proofs: 0 };
+  current = { name, design, taps: 0, typed: 0 };
   walks.push(current);
 };
 const tap = async (locator) => {
@@ -717,24 +707,6 @@ const typeIn = async (locator, value) => {
   if (current) current.typed += 1;
   await locator.fill(value);
 };
-
-/** The password dialog of these pages appears only when the service asks. */
-async function proofIfAsked(page, op) {
-  const d = page.locator(".ant-modal", { hasText: "确认是你本人" });
-  try {
-    await d.waitFor({ timeout: 3000 });
-  } catch {
-    return false;
-  }
-  const address = d.getByLabel("登录邮箱", { exact: true });
-  if (await address.isVisible().catch(() => false)) await address.fill(op.email);
-  await d.getByLabel("密码", { exact: true }).fill(op.password);
-  await d.getByLabel("验证码", { exact: true }).fill(await freshCode(op.key));
-  if (current) current.proofs += 1;
-  await tap(d.getByRole("button", { name: label("确认") }));
-  await d.waitFor({ state: "detached", timeout: 30_000 });
-  return true;
-}
 
 /** Waits for the page's success line (a message), or fails with the error a drawer or the page shows. */
 async function saved(page, what) {
@@ -756,7 +728,7 @@ const drawer = (page) => page.locator(".ant-drawer-open .ant-drawer-content-wrap
 const siteKey = () => secret(`adminlook-vendor-key-${randomBytes(8).toString("hex")}`);
 
 /** Connects 其他地址 at `address` with a key, ticks `extra` beside the preselected model, offers them to everybody. */
-async function connectVendor(page, op, address, extra = []) {
+async function connectVendor(page, address, extra = []) {
   await drawer(page).waitFor();
   await tap(drawer(page).getByRole("button", { name: /其他地址/ }));
   await typeIn(drawer(page).locator(`input[aria-label="地址"]`), address);
@@ -771,12 +743,11 @@ async function connectVendor(page, op, address, extra = []) {
     }
     if (shots) await shootSite(page, "connect-tried");
     await tap(drawer(page).getByRole("button", { name: label("给大家用") }));
-    await proofIfAsked(page, op);
     await saved(page, "offering the models");
   };
 }
 
-async function siteWalks(page, op, vendor) {
+async function siteWalks(page, vendor) {
   // The page as the deployment left it: its models (one without a key: the red line on top), the jobs.
   await menu(page, "模型与功能");
   await shootSite(page, "models-deployment");
@@ -785,14 +756,14 @@ async function siteWalks(page, op, vendor) {
   await tap(page.getByRole("button", { name: label("添加模型") }));
   await drawer(page).waitFor();
   await shootSite(page, "add-pick");
-  const first = await connectVendor(page, op, `${vendor}/relay-one/v1`, ["GPT-4.1 mini"]);
+  const first = await connectVendor(page, `${vendor}/relay-one/v1`, ["GPT-4.1 mini"]);
   await shootSite(page, "add-key");
   await first(true);
   await shootSite(page, "models-after-connect");
 
   begin("2 add a vendor, offer one model", "1 typed / 5 taps");
   await tap(page.getByRole("button", { name: label("添加模型") }));
-  const second = await connectVendor(page, op, `${vendor}/relay-two/v1`);
+  const second = await connectVendor(page, `${vendor}/relay-two/v1`);
   await second(false);
 
   // The jobs' picker, looked at (not changed): 描述 Agent 的样子.
@@ -820,7 +791,6 @@ async function siteWalks(page, op, vendor) {
   await tap(drawer(page).getByRole("button", { name: label("换一把") }));
   await typeIn(drawer(page).locator(`input[aria-label="新密钥"]`), siteKey());
   await tap(drawer(page).getByRole("button", { name: label("换上") }));
-  await proofIfAsked(page, op);
   await saved(page, "changing the key");
   await page.keyboard.press("Escape");
   await drawer(page).waitFor({ state: "detached" }).catch(() => {});
@@ -830,7 +800,6 @@ async function siteWalks(page, op, vendor) {
   await tap(page.locator(".ant-table-row", { hasText: "小快模型" }).first().getByRole("button", { name: label("设置") }));
   await tap(drawer(page).getByRole("radio", { name: /不再给新的人选/ }));
   await tap(drawer(page).getByRole("button", { name: label("保存") }));
-  await proofIfAsked(page, op);
   await saved(page, "taking the old model off for new people");
   await shootSite(page, "models-after-settings");
 
@@ -839,14 +808,12 @@ async function siteWalks(page, op, vendor) {
   await page.locator("[data-testid=page] h4", { hasText: "供应商" }).waitFor();
   await quiet(page);
   await tap(page.locator(".ant-table-row", { hasText: "来自部署配置" }).filter({ hasText: "视觉小模型" }).getByRole("button", { name: label("搬进后台") }));
-  await proofIfAsked(page, op);
   await saved(page, "moving the route in");
   await tap(page.locator(".ant-table-row").filter({ hasText: "视觉小模型" }).getByRole("button", { name: label("打开") }));
   await drawer(page).waitFor();
   await tap(drawer(page).getByRole("button", { name: label("换一把") }));
   await typeIn(drawer(page).locator(`input[aria-label="新密钥"]`), siteKey());
   await tap(drawer(page).getByRole("button", { name: label("换上") }));
-  await proofIfAsked(page, op);
   await saved(page, "giving the moved-in route its key");
   await page.keyboard.press("Escape");
   await drawer(page).waitFor({ state: "detached" }).catch(() => {});
@@ -860,12 +827,11 @@ async function siteWalks(page, op, vendor) {
   await drawer(page).waitFor();
   await shootSite(page, "versions");
   await drawer(page).getByRole("button", { name: label("恢复到这一版") }).first().click();
-  await proofIfAsked(page, op);
   await saved(page, "restoring the version before");
   await shootSite(page, "models-after-restore");
 
   fs.writeFileSync(path.join(OUT, "walks.json"), `${JSON.stringify(walks, null, 2)}\n`);
-  for (const w of walks) say(`walk ${w.name}: ${w.typed} typed, ${w.taps} taps, ${w.proofs} password-and-code (design: ${w.design})`);
+  for (const w of walks) say(`walk ${w.name}: ${w.typed} typed, ${w.taps} taps (design: ${w.design})`);
 }
 
 // ───────── the walk
@@ -912,7 +878,7 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
 
   if (SITE_ONLY) {
     await page.locator("[data-testid=page] h4", { hasText: "邀请码" }).waitFor();
-    await siteWalks(page, op, vendor);
+    await siteWalks(page, vendor);
     return;
   }
 
@@ -1013,7 +979,7 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await next(page, page.locator("[data-testid=page] .ant-result-success"), "confirming the link");
   await shoot(page, "link-account-done");
 
-  // The other person: 发放点数 with the second factor, the ledger, 撤销这笔 and 收回点数 (opened, not sent), the other tabs.
+  // The other person: 发放点数, the ledger, 撤销这笔 and 收回点数 (opened, not sent), the other tabs.
   await find(people[1].email);
   await page.getByRole("button", { name: label("打开") }).first().click();
   await page.locator("[data-testid=page] h4", { hasText: `@${people[1].handle}` }).waitFor();
@@ -1021,7 +987,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await page.getByRole("button", { name: label("发放点数") }).click();
   await dialog.getByLabel("点数", { exact: true }).fill("50");
   await shoot(page, "grant-dialog");
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: /^发放 50 点$/ }).click();
   await receipt(dialog);
   await shoot(page, "grant-done");
@@ -1045,7 +1010,7 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await page.locator(".ant-table-row", { hasText: "发放点数" }).first().waitFor();
   await shoot(page, "person-audit");
 
-  // 停用账号 on this (enabled) person: the confirmation with what it would end, SENT with the second factor, the receipt; the page and
+  // 停用账号 on this (enabled) person: the confirmation with what it would end, the receipt; the page and
   // 找人 saying 已停用 (and the notice mail's state, the audit's row); then 恢复账号, SENT the same way, and the page afterwards.
   const done = async () => {
     await dialog.getByRole("button", { name: label("完成") }).click();
@@ -1057,7 +1022,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await page.getByRole("button", { name: label("停用账号") }).click();
   await dialog.getByText(/会立刻结束/).waitFor();
   await shoot(page, "disable-dialog", { bottom: true });
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("确认停用") }).click();
   await receipt(dialog);
   await shoot(page, "disable-done");
@@ -1074,7 +1038,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await page.getByRole("button", { name: label("恢复账号") }).click();
   await dialog.waitFor();
   await shoot(page, "restore-dialog", { bottom: true });
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("确认恢复") }).click();
   await receipt(dialog);
   await shoot(page, "restore-done");
@@ -1083,7 +1046,7 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await shoot(page, "restored-person");
 
   // 举报: 驳回举报 of the fourth report first (so one is handled), the three queues, 查看举报材料 of the note with markup, 停用这个 Agent
-  // by the first report, and 恢复 Agent from the handled queue — every decision SENT with the second factor.
+  // by the first report, and 恢复 Agent from the handled queue.
   const reportRow = (id) => page.locator(`.ant-table-row[data-row-key="${id}"]`);
   await menu(page, "举报");
   await reportRow(reportIds[3]).waitFor();
@@ -1091,7 +1054,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await reportRow(reportIds[3]).getByRole("button", { name: label("驳回举报") }).click();
   await dialog.waitFor();
   await shoot(page, "report-dismiss-dialog", { bottom: true });
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("确认驳回") }).click();
   await receipt(dialog);
   await shoot(page, "report-dismiss-done");
@@ -1109,7 +1071,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await reportRow(reportIds[1]).getByRole("button", { name: label("查看举报材料") }).click();
   await dialog.waitFor();
   await shoot(page, "report-material-dialog", { bottom: true });
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("确认查看") }).click();
   await receipt(dialog);
   await dialog.getByText(/这里有尖括号/).waitFor();
@@ -1118,7 +1079,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await reportRow(reportIds[0]).getByRole("button", { name: label("停用这个 Agent") }).click();
   await dialog.waitFor();
   await shoot(page, "report-disable-agent-dialog", { bottom: true });
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("确认停用") }).click();
   await receipt(dialog);
   await shoot(page, "report-disable-agent-done");
@@ -1130,7 +1090,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await reportRow(reportIds[0]).getByRole("button", { name: label("恢复 Agent") }).click();
   await dialog.waitFor();
   await shoot(page, "report-enable-agent-dialog", { bottom: true });
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("确认恢复") }).click();
   await receipt(dialog);
   await shoot(page, "report-enable-agent-done");
@@ -1155,10 +1114,10 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await dialog.waitFor({ state: "detached" });
 
   // 模型与功能 and 供应商: the five walks, counted (below).
-  await siteWalks(page, op, vendor);
+  await siteWalks(page, vendor);
 
   // 每日额度: the list (today's values, where they come from, what happens next) and the last changes; 修改 on 每人每天 to 300 (today's
-  // → new and from the next reset), SAVED with the second factor; the row afterwards (the change waiting, 撤回) and the list of changes;
+  // → new and from the next reset), then the row afterwards (the change waiting, 撤回) and the list of changes;
   // 撤回's dialog (opened, not sent); 修改 on a search to 7, SAVED — the row then 后台改过 with 恢复 — and 恢复's dialog (not sent).
   await menu(page, "每日额度");
   const free = page.locator("[data-row-key=freeDaily]");
@@ -1169,7 +1128,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await dialog.getByLabel("新的数量（点）").fill("300");
   await dialog.locator("[data-testid=change]").waitFor();
   await shoot(page, "site-number-edit");
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("保存") }).click();
   await receipt(dialog);
   await shoot(page, "site-number-saved");
@@ -1188,7 +1146,6 @@ async function walk(page, { setupLink, op, app, databaseUrl, vendor }) {
   await dialog.getByLabel("新的数量（点）").fill("7");
   await dialog.locator("[data-testid=change]").waitFor();
   await shoot(page, "site-number-price-edit");
-  await prove(dialog, op);
   await dialog.getByRole("button", { name: label("保存") }).click();
   await receipt(dialog);
   await dialog.getByRole("button", { name: label("完成") }).click();
@@ -1292,8 +1249,7 @@ async function main() {
     page.on("pageerror", (err) => problems.push(`page error: ${err.message}`));
     page.on("console", (msg) => {
       // (A 401 is how the app learns it is signed out — the session read before signing in, and after signing out: expected.)
-      // A 403 proof_required tells 模型与功能 when to ask for password and code.
-      if (msg.type() === "error" && !/status of 40[13]/.test(msg.text())) problems.push(`console error: ${msg.text()}`);
+      if (msg.type() === "error" && !/status of 401/.test(msg.text())) problems.push(`console error: ${msg.text()}`);
     });
     try {
       await walk(page, { setupLink, op, app, databaseUrl: db.url, vendor: vendor.origin });

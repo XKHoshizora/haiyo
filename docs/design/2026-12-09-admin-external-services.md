@@ -2,6 +2,10 @@
 
 Status: design for review (2026-12-09). Builds on `2026-12-07-admin-foundation.md` (the dispatcher, audit, operator login).
 
+**Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
+Operators enter their password and authenticator code at sign-in. Commands use that session until it ends.
+Setting or clearing a key still requires the owner's permission and leaves an audit record without the key.
+
 ## Why
 
 Every key the site uses to call an outside service (the chat models' gateway, the judgement model, the picture engines, web search)

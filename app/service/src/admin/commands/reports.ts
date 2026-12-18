@@ -13,11 +13,10 @@ import { CommandRefused, type Command } from "../registry.ts";
  * The Agent report queue (docs/design/2026-12-07-admin-foundation.md §2d, §2f, §3 B, Revision 4; task B4), through the dispatcher
  * (src/admin/commands.ts), each in ONE transaction with its receipt and audit row:
  *  - `agent.disable {reportId}`: closes that report `disabled` and disables its Agent in the same transaction (social/reports.ts
- *    `closeReport`, the one path `agent:disable` and `reports:close` take: the replies others asked of it stop); a stop of someone, so it
- *    needs a factor proof. After commit what it stopped is announced.
- *  - `report.dismiss {reportId}`: closes it `dismissed`; nothing else. Ordinary, but it needs a factor proof all the same (`proof`).
+ *    `closeReport`, the one path `agent:disable` and `reports:close` take). After commit what it stopped is announced.
+ *  - `report.dismiss {reportId}` closes the report as `dismissed` and changes nothing else.
  *  - `report.material {reportId}` (查看举报材料): records that this operator opens a report's material — an Agent report's note, a look
- *    report's note and the reported look picture — and returns no word of it. It needs a factor proof (`proof`). The material is handed out only AFTER that row committed, by
+ *    report's note and the reported look picture — and returns no word of it. Only after that row commits can the operator use
  *    `GET /api/admin/reports/:id/material` and `…/picture` naming that operation (`materialGrant`): the note as text in JSON (the admin app
  *    escapes it), the picture as the site's own re-encoded WebP of the reported revision while it is still the Agent's picture. Nothing of
  *    the material is ever in a receipt, an audit row, the security log or a log line.
@@ -72,14 +71,12 @@ export const agentDisable: Command<ReportInput> = {
 /**
  * 恢复 Agent: lift the Agent's own ban, never reopen a report or enable the owner. The page names only the stable id, not a
  * handle (which can change). Hold the live Agent, take the handle here for the CLI's enableAgent, and insist it enabled exactly
- * that id or roll the whole transaction back. A restore stops nobody (`normal`), but both sides of this moderation switch require the
- * session's factor proof (`proof`).
+ * that id or roll the whole transaction back.
  */
 export const agentEnable: Command<{ agentId: string }> = {
   name: "agent.enable",
   permission: "agents.moderate",
   danger: "normal",
-  proof: true,
   input: z.strictObject({ agentId: z.uuid() }),
   reasons: REASONS,
   target: (input) => `principal:${input.agentId}`,
@@ -101,7 +98,6 @@ export const reportDismiss: Command<ReportInput> = {
   name: "report.dismiss",
   permission: "agents.moderate",
   danger: "normal",
-  proof: true,
   input: REPORT,
   reasons: REASONS,
   target: (input) => `report:${input.reportId}`,
@@ -152,8 +148,6 @@ export const reportMaterial: Command<ReportInput> = {
   name: "report.material",
   permission: "reports.material",
   danger: "normal",
-  // A note is more than metadata: a signed-in browser alone never opens one (design Revision 5).
-  proof: true,
   input: REPORT,
   reasons: REASONS,
   target: (input) => `report:${input.reportId}`,
@@ -175,7 +169,7 @@ export const reportMaterial: Command<ReportInput> = {
  * in one transaction — its words and files gone (its body becomes `{"removed": true}`, every reader is shown 「已被管理员移除」, no model,
  * memory or search reads it again; its files are held for the blob sweep), every open report of that message closed `hidden`, and its
  * writer told plainly by mail (an Agent's message: the Agent's owner). After commit the message is pushed again, so open chats change at
- * once. A stop of someone's words: it needs a factor proof.
+ * once.
  */
 export const messageHide: Command<ReportInput> = {
   name: "message.hide",
@@ -241,7 +235,7 @@ export const messageHide: Command<ReportInput> = {
   },
 };
 
-/** Access to the material lasts five minutes from the recorded opening, independently of the session proof. */
+/** Access to the material lasts five minutes from the recorded opening. */
 export const MATERIAL_GRANT_SECONDS = 5 * 60;
 
 /**

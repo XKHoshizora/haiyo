@@ -252,10 +252,7 @@ describe("the .p8 and the token are in the sealed row and nowhere else", () => {
     expect((await post(o, "secret.set", first)).status).toBe(200);
     // The same operation again (a lost answer): its stored receipt.
     expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: true, receipt: { result: { slot: "push", last4: "EY01" } } });
-    // Refused with the key in its input: no proof; the id wrong.
-    await o.expireProof();
-    expect((await post(o, "secret.set", body({ slot: "push", value: JSON.stringify(SECOND) }))).json).toMatchObject({ error: "proof_required" });
-    answers.push(await o.prove());
+    // A wrong key id is refused with the key in the input.
     expect((await setPair(o, { keyId: "bad", p8: SECOND.p8 })).json).toMatchObject({ error: "push_pair_refused", wrong: "key_id" });
     // Used: a push delivered, one refused (the sandbox's), a test, the page.
     expect(await sender().send(note())).toEqual({ outcome: "sent" });

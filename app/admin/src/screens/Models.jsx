@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Select, Space, Tag, Typography } from "antd";
-import { useApi } from "../kit/api.js";
+import { newOperationId, useApi } from "../kit/api.js";
 import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, priceUnknownLine, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, tierOptions, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
-import { useSiteCommand } from "../kit/siteCommand.jsx";
 import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useSite } from "./SiteParts.jsx";
 
 /**
@@ -20,7 +19,8 @@ import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useS
 export function ModelsScreen() {
   const site = useSite();
   const reread = useReread();
-  const { run, prompt } = useSiteCommand();
+  const api = useApi();
+  const run = (name, input) => api.command(name, { operationId: newOperationId(), input, reasonCategory: "other" });
   const { message } = AntApp.useApp();
   const [drawer, setDrawer] = useState(null);
   if (!site.data) return <Loading query={site} />;
@@ -37,7 +37,7 @@ export function ModelsScreen() {
       message.success("已换回来，从下一条回复开始");
       done();
     } catch (err) {
-      if (err?.code !== "cancelled") message.error(err?.line ?? String(err));
+      message.error(err?.line ?? String(err));
     }
   };
   const resting = page.models.filter(m => m.rest);
@@ -171,7 +171,6 @@ export function ModelsScreen() {
       {drawer?.kind === "versions" ? <VersionsDrawer page={page} run={run} onClose={close} onDone={done} message={message} /> : null}
       {drawer?.kind === "add" ? <AddVendorDrawer page={page} run={run} onClose={close} onDone={done} onOpenConnection={(id) => setDrawer({ kind: "connection", id })} /> : null}
       {connection ? <ConnectionDrawer page={page} connection={connection} run={run} onClose={close} onDone={(closeIt) => (closeIt ? done() : void reread())} /> : null}
-      {prompt}
     </div>
   );
 }
@@ -222,7 +221,7 @@ function ModelDrawer({ page, model, run, onClose, onDone }) {
       message.success(`已保存，从下一条回复开始 · ${operationShort(r.receipt.operationId)}`);
       onDone();
     } catch (err) {
-      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+      setError(err?.line ?? String(err));
     } finally {
       setSaving(false);
     }
@@ -311,7 +310,7 @@ function JobDrawer({ page, job, run, onClose, onDone }) {
       message.success(`已换上，从下一次开始用 · ${operationShort(r.receipt.operationId)}`);
       onDone();
     } catch (err) {
-      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+      setError(err?.line ?? String(err));
     } finally {
       setBusy(false);
     }
@@ -365,7 +364,7 @@ function VersionsDrawer({ page, run, onClose, onDone, message }) {
       message.success(`已恢复${kept.length > 0 ? `；${kept.map((id) => page.models.find((m) => m.id === id)?.label ?? id).join("、")} 还有人在用，留着但不再给新的人选` : ""} · ${operationShort(r.receipt.operationId)}`);
       onDone();
     } catch (err) {
-      if (err?.code !== "cancelled") setError(err?.line ?? String(err));
+      setError(err?.line ?? String(err));
     } finally {
       setBusy(null);
     }

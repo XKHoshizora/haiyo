@@ -40,12 +40,6 @@ function peopleServer(extra = {}, permissions = ALL_PERMISSIONS) {
   });
 }
 
-const prove = () => {
-  type("登录邮箱", "owner@example.test");
-  type("密码", "owner-password-0001");
-  type("验证码", "123456");
-};
-
 const lookFor = async (value) => {
   fireEvent.change(await screen.findByPlaceholderText("完整的邮箱、用户名或 ID"), { target: { value } });
   click("查找");
@@ -156,7 +150,7 @@ describe("找人", () => {
 });
 
 describe("停用账号 and 恢复账号", () => {
-  it("keeps the preview and receipt and refreshes the session so restoring needs no further proof", async () => {
+  it("shows the preview, the actual counts in the receipt and the audit rows for disabling and restoring", async () => {
     let disabled = false;
     const rows = [];
     const ended = { running: 1, queued: 4, errands: 0 };
@@ -184,13 +178,11 @@ describe("停用账号 and 恢复账号", () => {
     expect(screen.queryByText("补偿问题")).toBeNull();
     fireEvent.click(screen.getByLabelText("测试"));
     type("工单号", "R-1");
-    prove();
     click("确认停用");
     const actual = "已结束 1 个正在进行的回复、4 个排队的回复、0 个进行中的托办、2 个登录会话";
     expect(await screen.findByText(new RegExp(`已停用 @mika 的账号 · ${actual} · 操作号 [0-9a-f]{4}…`))).toBeTruthy();
     const sent = server.to("POST", "/api/admin/commands/person.disable")[0].body;
     expect(sent).toMatchObject({ input: { personId: MIKA }, reasonCategory: "test", caseRef: "R-1" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     click("完成");
     expect(await screen.findByText("已停用")).toBeTruthy();
     expect(screen.getByText("等待发送")).toBeTruthy();
@@ -201,12 +193,10 @@ describe("停用账号 and 恢复账号", () => {
     click("恢复账号");
     expect(await screen.findByText("恢复 @mika 的账号")).toBeTruthy();
     expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。")).toBeTruthy();
-    expect(screen.queryByTestId("proof")).toBeNull();
     click("确认恢复");
     expect(await screen.findByText(/已恢复 @mika 的账号 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     const back = server.to("POST", "/api/admin/commands/person.restore")[0].body;
     expect(back).toMatchObject({ input: { personId: MIKA }, reasonCategory: "other" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")).toHaveLength(1);
     expect(back.operationId).not.toBe(sent.operationId);
     click("完成");
     expect(await screen.findByRole("button", { name: "发放点数" })).toBeTruthy();
@@ -247,7 +237,7 @@ describe("停用账号 and 恢复账号", () => {
     expect(screen.queryByRole("button", { name: "发放点数" })).toBeNull();
   });
 
-  it("a failed preview never offers a proof or a guessed zero; on retry the account is disabled already", async () => {
+  it("a failed preview never guesses zero and a retry can find the account already disabled", async () => {
     let attempt = 0;
     const server = peopleServer({
       [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ++attempt === 1 ? { status: 429, json: { error: "rate_limited" } } : { json: { personId: MIKA, disabled: true } },
@@ -255,7 +245,7 @@ describe("停用账号 and 恢复账号", () => {
     await openMika(server);
     click("停用账号");
     expect(await screen.findByText("操作太频繁了，请过一分钟再试")).toBeTruthy();
-    expect(screen.queryByTestId("proof")).toBeNull();
+    expect(screen.queryByRole("button", { name: "确认停用" })).toBeNull();
     click("重试");
     expect(await screen.findByText("这个账号已停用，请刷新个人页。")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "确认停用" })).toBeNull();
@@ -274,7 +264,7 @@ describe("停用账号 and 恢复账号", () => {
     expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
   });
 
-  it.each([false, true])("the account has already changed by the time the proof arrives (restore %s); the receipt and the audit row say so", async (restore) => {
+  it.each([false, true])("the account has already changed by the time the command arrives (restore %s); the receipt and the audit row say so", async (restore) => {
     const command = restore ? "person.restore" : "person.disable";
     const counts = { running: 0, queued: 0, errands: 0 };
     const fields = restore ? { wasDisabled: false } : { ...counts, alreadyDisabled: true, sessions: 0 };
@@ -287,27 +277,21 @@ describe("停用账号 and 恢复账号", () => {
     });
     await openMika(server);
     click(restore ? "恢复账号" : "停用账号");
-    await screen.findByTestId("proof");
-    prove();
-    click(restore ? "确认恢复" : "确认停用");
+    fireEvent.click(await screen.findByRole("button", { name: restore ? "确认恢复" : "确认停用" }));
     expect(await screen.findByText(restore ? /@mika 的账号原本就未停用 · 操作号/ : /@mika 的账号原已停用 · 已结束 0 个正在进行的回复/)).toBeTruthy();
     click("完成");
     fireEvent.click(screen.getByRole("tab", { name: "操作记录" }));
     expect(await screen.findByText(restore ? "账号原本就未停用" : /账号原已停用，已结束 0 个正在进行的回复/)).toBeTruthy();
   });
 
-  it("a wrong proof stops the disable and a new opening counts again", async () => {
+  it("cancelling leaves the account alone and a new opening counts again", async () => {
     let n = 0;
     const server = peopleServer({
       [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ({ json: { personId: MIKA, disabled: false, running: ++n, queued: 0, errands: 0 } }),
-      "POST /api/admin/auth/two-factor/verify-totp": () => ({ status: 401, json: { error: "invalid_code" } }),
     });
     await openMika(server);
     click("停用账号");
     expect(await screen.findByText(/会立刻结束：1 个正在进行的回复/)).toBeTruthy();
-    prove();
-    click("确认停用");
-    expect(await screen.findByText("验证码不对或已过期，请重新输入")).toBeTruthy();
     expect(server.to("POST", "/api/admin/commands/person.disable")).toHaveLength(0);
     click("取消");
     click("停用账号");
@@ -328,7 +312,7 @@ describe("停用账号 and 恢复账号", () => {
 });
 
 describe("the person page's money dialogs", () => {
-  it("发放点数: §3's dialog, the confirmation, and §3's receipt; the page refreshes", async () => {
+  it("发放点数 shows the preview and receipt and refreshes the page", async () => {
     const GRANTED = "已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…";
     const server = peopleServer({ "POST /api/admin/commands/account.grant": ({ body }) => receipt(body, "account.grant", { message: GRANTED }) });
     await openMika(server);
@@ -338,15 +322,12 @@ describe("the person page's money dialogs", () => {
     expect(screen.getByText("发放后余额：512 → 1012 点 · 今天还能发放 2000 点")).toBeTruthy();
     expect(screen.getByText("点数会立刻到账，@mika 在「用量」页能看到余额变化。之后可以用「撤销这笔」整笔收回（已被用掉的部分不能收回），撤销也会记录。")).toBeTruthy();
     expect(screen.getByText("选填，只能用字母、数字和横线")).toBeTruthy();
-    expect(screen.getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
     type("工单号", "R-1205-3");
-    prove();
     const before = server.to("GET", `/api/admin/people/${MIKA}`).length;
     click("发放 500 点");
     expect(await screen.findByText(GRANTED)).toBeTruthy();
     const sent = server.to("POST", "/api/admin/commands/account.grant")[0].body;
     expect(sent).toMatchObject({ input: { principalId: MIKA, points: "500" }, reasonCategory: "trial", caseRef: "R-1205-3" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     await waitFor(() => expect(server.to("GET", `/api/admin/people/${MIKA}`).length).toBeGreaterThan(before));
   });
 
@@ -356,7 +337,6 @@ describe("the person page's money dialogs", () => {
     click("发放点数");
     await screen.findByLabelText("点数");
     type("点数", "0.0000001");
-    prove();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "发放点数" }));
     expect(await screen.findByText("点数要大于 0，最多 6 位小数")).toBeTruthy();
     expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
@@ -369,12 +349,11 @@ describe("the person page's money dialogs", () => {
     expect(await screen.findByText("从 @mika 收回点数")).toBeTruthy();
     type("点数", "30");
     expect(screen.getByText("收回后余额：512 → 482 点 · 现在最多能收回 498 点")).toBeTruthy();
-    prove();
     click("收回 30 点");
     expect(await screen.findByText("现在最多能收回 20 点，其余已被正在进行的回复占用")).toBeTruthy();
   });
 
-  it("撤销这笔: the entry named, the proof, the receipt with the committed amount and the new balance", async () => {
+  it("撤销这笔: the entry named, the receipt with the committed amount and the new balance", async () => {
     const REVERSED = "已撤销这笔：收回 500 点 · @mika 现在有 12 点 · 操作号 5e6f…";
     const server = peopleServer({ "POST /api/admin/commands/account.reverse": ({ body }) => receipt(body, "account.reverse", { message: REVERSED }) });
     await openMika(server);
@@ -382,7 +361,6 @@ describe("the person page's money dialogs", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/\+500 点 · 发放 · 试用补充 · R-1205-3 · 星空/)).toBeTruthy();
     expect(within(dialog).getByText(/已被用掉或正被正在进行的回复占用的部分不能收回/)).toBeTruthy();
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "撤销这笔" }));
     expect(await screen.findByText(REVERSED)).toBeTruthy();
     expect(server.to("POST", "/api/admin/commands/account.reverse")[0].body.input).toEqual({ principalId: MIKA, entryId: "901" });

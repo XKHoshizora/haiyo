@@ -29,15 +29,9 @@ export const ALL_PERMISSIONS = [
 ];
 
 export function signedInRoutes(permissions = ALL_PERMISSIONS) {
-  let proofUntil = null;
   return {
-    "GET /api/admin/session": () => ({ json: { ...OWNER, enrolmentOnly: false, proofUntil, loginEndsAt: "2026-12-09T20:00:00.000Z", idleEndsAt: "2026-12-09T08:30:00.000Z" } }),
+    "GET /api/admin/session": () => ({ json: { ...OWNER, enrolmentOnly: false, loginEndsAt: "2026-12-09T20:00:00.000Z", idleEndsAt: "2026-12-09T08:30:00.000Z" } }),
     "GET /api/admin/me": () => ({ json: { ...OWNER, permissions } }),
-    "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true } }),
-    "POST /api/admin/auth/two-factor/verify-totp": () => {
-      proofUntil = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString();
-      return { json: { user: {} } };
-    },
   };
 }
 

@@ -36,9 +36,8 @@ import { formatPoints, toMicro } from "../kit/points.js";
  * closes. 修改 (`siteNumber.set`) shows today's → the new value and when it takes effect (a daily amount at the next reset, a price from
  * the next reply), refuses what is out of range as the service does, and past threefold asks for the number again. 撤回 and 恢复
  * (`siteNumber.clear`, `action` `withdraw` / `restore`) are two buttons for two intentions: take back a change still waiting, or put the
- * deployment's value back — a daily amount from the next reset, asked twice past threefold as a change is. All require the money
- * commands' session proof. The owner's alone (`site.numbers`). What an ordinary day would cost with the new number is not said: no measured day
- * exists to say it honestly from.
+ * deployment's value back — a daily amount from the next reset, asked twice past threefold as a change is. Only the owner
+ * (`site.numbers`) can do this. There is no measured day to base a daily cost estimate on.
  */
 
 const NUMBERS = ["site-numbers"];
@@ -223,7 +222,7 @@ export function historyLine(h) {
   return `${label}：${what}${h.before} 点 → ${h.after} 点（${h.effectiveAt ? `${formatTime(h.effectiveAt)} 起` : "从下一条回复起"}）`;
 }
 
-/** 修改: the new value, typed twice past threefold; today's → new and when, before the proof. */
+/** 修改: the new value, typed twice past threefold; today's → new and when, before submitting. */
 function EditDialog({ row, day, resetsAt, onReceipt, onClose }) {
   const today = toMicro(row.value);
   const range = numberRange(row);

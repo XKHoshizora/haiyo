@@ -2,6 +2,10 @@
 
 The screens, clickable, with a counter of taps: [2026-12-16-admin-models-and-services.html](2026-12-16-admin-models-and-services.html). Line numbers are those of commit `39279829`. The free daily amount is **not** decided here: the owner decides it alone once these pages exist. Slice 1 (§8) is being built on lane `c-admin`.
 
+**Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
+Operators enter their password and authenticator code at sign-in. Commands use that session until it ends.
+This supersedes the six-hour rule below. The page still names new recipients, and every active owner still gets a notice.
+
 ## After review, 2026-12-16
 
 An independent attack on this design found real defects. These rulings change it; the text and the sketch below are corrected to agree.

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Alert, Button, Card, Form, Input, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { SETUP_EMAIL_HINT, signInAs } from "../kit/copy.js";
-import { forgetEmail, rememberEmail, rememberedEmail, signInPassword, useRefreshSession, useSession, verifyBackupCode, verifyCode } from "../kit/session.js";
+import { forgetEmail, rememberEmail, rememberedEmail, signInPassword, useRefreshSession, verifyBackupCode, verifyCode } from "../kit/session.js";
 
 /**
  * 登录 (§2d): e-mail and password, then the authenticator's 6-digit code. An operator who has no authenticator yet gets an
@@ -14,9 +14,8 @@ import { forgetEmail, rememberEmail, rememberedEmail, signInPassword, useRefresh
  * one that received the mail), else the address remembered on this device (kit/session.js: the address alone, written once a password
  * step is accepted, kept at sign-out). 「换一个邮箱」 empties the field and forgets it.
  */
-export function SignInScreen({ setup = null }) {
+export function SignInScreen({ setup = null, lastEmail, onPasswordAccepted }) {
   const api = useApi();
-  const session = useSession();
   const refresh = useRefreshSession();
   const [form] = Form.useForm();
   const emailField = useRef(null);
@@ -26,7 +25,7 @@ export function SignInScreen({ setup = null }) {
   // The address the form starts with: the setup link's, else this device's; none once 「换一个邮箱」 was pressed.
   const [known] = useState(() => setup?.email ?? rememberedEmail());
   const [cleared, setCleared] = useState(false);
-  const startEmail = cleared ? "" : (session.email ?? known ?? "");
+  const startEmail = cleared ? "" : (lastEmail ?? known ?? "");
   const prefilled = startEmail !== "";
 
   const run = (fn) => async (values) => {
@@ -48,7 +47,7 @@ export function SignInScreen({ setup = null }) {
     const r = await signInPassword(api, { email: address, password });
     // The address is the right one: remembered on this device (the address alone).
     rememberEmail(address);
-    session.setEmail(address);
+    onPasswordAccepted(address);
     setCleared(false);
     if (r.twoFactor) setStep("code");
     else await refresh();

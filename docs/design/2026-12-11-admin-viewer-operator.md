@@ -4,6 +4,10 @@ Status: **NOT TO BE BUILT AS WRITTEN** (2026-12-11, after the independent securi
 against the code and true; see the end). First written as: design for review (2026-12-11). Not built. The owner: build it (2026-12-11) — his development assistant must be able to
 see the back office's pages on the acceptance site with its real data, and never signs in as him.
 
+**Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
+Operators enter their password and authenticator code at sign-in. Commands use that session until it ends.
+The login and idle limits still apply. This change grants no new permissions and leaves the viewer proposal on hold.
+
 ## What the foundation said, and how this stays inside it
 
 `2026-12-07-admin-foundation.md` §4.4 put three things "before a second operator": passkeys or an access proxy in front of the

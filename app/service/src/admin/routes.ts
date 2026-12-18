@@ -13,7 +13,7 @@ import { registerReadRoutes } from "./reads/routes.ts";
 import { registerSiteRoutes } from "./site-routes.ts";
 import { voidFactors } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
-import { IDLE_SECONDS, betterAuthSession, endSession, proofUntil, recordSession, requireOperator } from "./sessions.ts";
+import { IDLE_SECONDS, betterAuthSession, endSession, recordSession, requireOperator } from "./sessions.ts";
 
 /**
  * The back office's routes on the admin host (docs/design/2026-12-07-admin-foundation.md §2a, §2d): the operators' Better Auth mount
@@ -59,7 +59,6 @@ const BODIES: Record<Endpoint, z.ZodType> = {
   "POST /sign-out": z.object({}).nullish(),
   "POST /reset-password": z.object({ token: storable(512), newPassword: password }),
   "POST /two-factor/enable": z.object({ password }),
-  // Older pages may still include a proof object. Strip unknown fields and forward only the code.
   "POST /two-factor/verify-totp": z.object({ code: storable(16) }),
   "POST /two-factor/verify-backup-code": z.object({ code: storable(32) }),
 };
@@ -262,7 +261,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
     const current = currents.get(req) ?? null;
     const valid = current !== null && !current.over && current.operatorId !== null ? current : null;
     // Which session Better Auth may see: an enrolment-only one finishing enrolment (verify-totp rotates it) and the session's own
-    // sign-out and enrolment start; never on a sign-in or a challenge's code, which must make a NEW session (a proof replaces the old one).
+    // sign-out and enrolment start. A sign-in or a challenge's code must make a new session even when already signed in.
     const enrolling = valid?.enrolmentOnly === true && (endpoint === "POST /two-factor/verify-totp" || endpoint === "POST /two-factor/enable");
     const keepSession = enrolling || endpoint === "POST /sign-out";
     const cookies = endpoint === "POST /reset-password" ? null : operatorCookies(req.headers.cookie, !keepSession);
@@ -314,8 +313,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
       switch (endpoint) {
         case "POST /sign-in/email": {
           // A code is asked for (the login has an authenticator). Better Auth also expires the session cookie it never saw (we did not
-          // forward it): that deletion is not passed on, so the session the browser holds stays until the code's sign-in replaces it — a
-          // proof abandoned half-way leaves the operator as they were.
+          // forward it). Keep the browser's existing session until the new sign-in succeeds, even if the challenge is abandoned.
           if (token === null) return withoutSessionDeletion(response);
           // A session straight from the password: the login has no authenticator yet — enrolment-only. It replaces the operator's own.
           const s = await operatorOfSession(t, token);
@@ -328,8 +326,8 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
           if (token === null) return new Refusal(409, "enrolment_not_rotated");
           const s = await operatorOfSession(t, token);
           if (!s) return new Refusal(401, "unauthenticated");
-          // Enrolment (Better Auth replaced the enrolment session) or a proof: the original login is the replaced session's, when that one
-          // is still good and the same operator's; the replaced one is void (a proof's, here; an enrolment's, Better Auth did).
+          // Enrolment and repeat sign-in preserve the original login time of a valid session for this operator.
+          // Better Auth already retired the enrolment session. Retire the previous session on repeat sign-in too.
           const same = valid !== null && valid.operatorId === s.operatorId && valid.sessionId !== s.sessionId ? valid : null;
           if (same) await endSession(t, same.sessionId);
           await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: same?.loginAt ?? null, factor: true });
@@ -452,7 +450,6 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
             enrolmentOnly: z.boolean(),
             loginEndsAt: z.string(),
             idleEndsAt: z.string(),
-            proofUntil: z.string().nullable(),
           }),
         },
       },
@@ -466,7 +463,6 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
         enrolmentOnly: s.enrolmentOnly,
         loginEndsAt: new Date(s.loginAt.getTime() + OPERATOR_SESSION_SECONDS * 1000).toISOString(),
         idleEndsAt: new Date(s.activityAt.getTime() + IDLE_SECONDS * 1000).toISOString(),
-        proofUntil: await proofUntil(db, s.sessionId),
       };
     },
   );

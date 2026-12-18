@@ -8,7 +8,6 @@ import { ApiError, useApi } from "./api.js";
  * - `signedOut`: no session, or its clocks ran out (401);
  * - `enrolment`: a session that may only finish enrolment (a password alone before an authenticator exists, or a backup code);
  * - `signedIn`: a full session, with the role's permissions (what the menu and the buttons offer; the service decides again).
- * The service supplies proofUntil for every dialog; a confirmation reads it again (`useReadProof`).
  */
 
 export const SESSION_KEY = ["session"];
@@ -28,7 +27,7 @@ export function useOperatorSession() {
       }
       if (s.enrolmentOnly) return { state: "enrolment", name: s.name, role: s.role, permissions: [] };
       const me = await api.get("/api/admin/me");
-      return { state: "signedIn", name: me.name, role: me.role, permissions: me.permissions, operatorId: me.operatorId, proofUntil: s.proofUntil ?? null };
+      return { state: "signedIn", name: me.name, role: me.role, permissions: me.permissions, operatorId: me.operatorId };
     },
     staleTime: Infinity,
     retry: false,
@@ -36,7 +35,7 @@ export function useOperatorSession() {
 }
 
 /** What the signed-in operator's role may do (`can("people.read")`). */
-export const SessionContext = createContext({ state: "signedOut", permissions: [], email: null, setEmail: () => {} });
+export const SessionContext = createContext({ state: "signedOut", permissions: [] });
 export function useSession() {
   return useContext(SessionContext);
 }
@@ -99,38 +98,6 @@ export async function setPassword(api, { token, newPassword }) {
   const r = await api.post(`${AUTH}/reset-password`, { token, newPassword });
   const email = typeof r?.email === "string" ? r.email.trim() : "";
   return { email: email.includes("@") ? email : null };
-}
-
-/**
- * Reads until when password and code are not asked again, and changes nothing else of the session the app holds. A failed read changes
- * nothing at all: it must never take the screens down while a command is on its way (the service's `proof_required` covers a stale value).
- */
-export function useReadProof() {
-  const api = useApi();
-  const qc = useQueryClient();
-  return async () => {
-    try {
-      const { proofUntil = null } = await api.get("/api/admin/session");
-      qc.setQueryData(SESSION_KEY, (s) => (s?.state === "signedIn" ? { ...s, proofUntil } : s));
-    } catch {
-      // the value held stays
-    }
-  };
-}
-
-/** Both kinds of dialog use a fresh sign-in and the new session's deadline. */
-export function useConfirmIdentity() {
-  const api = useApi();
-  const session = useSession();
-  const readProof = useReadProof();
-  return async (values) => {
-    const email = session.email ?? String(values.email ?? "").trim();
-    const first = await signInPassword(api, { email, password: values.password ?? "" });
-    if (!first.twoFactor) throw new ApiError({ status: 403, code: "enrolment_required", line: "这个账号还没有绑定验证器，请先完成绑定" });
-    await verifyCode(api, { code: String(values.code ?? "").trim() });
-    session.setEmail?.(email);
-    await readProof();
-  };
 }
 
 export async function signOut(api, queryClient) {

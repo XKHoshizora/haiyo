@@ -37,7 +37,7 @@ import { formatAgo, formatTime } from "../kit/format.js";
  * that read the same deployment key while this one does (`sharedWith`) — never a key, never a variable's name.
  *
  * The rows are in the page's own order (聊天模型, 判断模型（主）/（备用）, 画图, 照图改图, 联网搜索, 发邮件), whatever order the service answers.
- * 更换 / 填写 (`secret.set`), 清除 (`secret.clear`) — both need a fresh proof — and 测试 (`secret.test`, no proof: it stores nothing) act
+ * 更换 / 填写 (`secret.set`), 清除 (`secret.clear`) and 测试 (`secret.test`) act
  * on that row's use alone: one click, one spinner, one result, in that row; rows that share a deployment key are told so in small words
  * (「和 … 共用」), an explanation only. A test's outcome is a dot and a few words in the row's 测试结果; it stays until that use's key is
  * changed or cleared, or the page is left. The columns are fixed, so nothing moves when a button spins or a result appears. The owner's
@@ -335,7 +335,7 @@ function pushValueOf(v) {
 
 /**
  * Push's 更换 / 填写 combines the key id and .p8 into one value. CommandDialog keeps both in memory only and clears them together
- * after a receipt or a refusal other than proof_required. The service checks the pair and names the one that is wrong.
+ * after a receipt or a refusal. The service checks the pair and names the one that is wrong.
  */
 function SetPushKeyDialog({ row, onReceipt, onClose }) {
   const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";

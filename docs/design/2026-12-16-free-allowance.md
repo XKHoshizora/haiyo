@@ -49,6 +49,10 @@ Not usable for our people: Google's unpaid tier (people may read the content; no
 
 ## 4. The back office: a page 「每日额度」
 
+**Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
+Operators enter their password and authenticator code at sign-in. Changes to daily amounts and prices use that session.
+Owner permission, checks against the displayed value and day, retyping large changes and audit receipts still apply.
+
 Yes, it can, the way 站点模型 does: one `site_settings` row, deployment values underneath, `siteNumber.set / clear {name, expected, value}`, one lock, password + code, an audit row and a receipt with before → after. The owner's alone (a new permission, `site.numbers`).
 
 | Number | Today | Proposed | Accepts | Takes effect |

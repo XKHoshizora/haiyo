@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { App as AntApp, Button, Flex, Tag, Typography } from "antd";
+import { newOperationId, useApi } from "../kit/api.js";
 import { VENDORS_LINE, operationShort } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
-import { useSiteCommand } from "../kit/siteCommand.jsx";
 import { AddVendorDrawer, ConnectionDrawer, Loading, useReread, useSite } from "./SiteParts.jsx";
 
 /**
@@ -15,7 +15,8 @@ import { AddVendorDrawer, ConnectionDrawer, Loading, useReread, useSite } from "
 export function VendorsScreen() {
   const site = useSite();
   const reread = useReread();
-  const { run, prompt } = useSiteCommand();
+  const api = useApi();
+  const run = (name, input) => api.command(name, { operationId: newOperationId(), input, reasonCategory: "other" });
   const { message } = AntApp.useApp();
   const [drawer, setDrawer] = useState(null);
   const [moving, setMoving] = useState(null);
@@ -33,7 +34,7 @@ export function VendorsScreen() {
       const r = await run("connection.moveIn", { route: token, expected: page.version });
       message.success(`已搬进后台，什么都没有变 · ${operationShort(r.receipt.operationId)}`);
     } catch (err) {
-      if (err?.code !== "cancelled") message.error(err?.line ?? String(err));
+      message.error(err?.line ?? String(err));
     } finally {
       setMoving(null);
       void reread();
@@ -93,7 +94,6 @@ export function VendorsScreen() {
       <DataTable rowKey="key" columns={columns} dataSource={rows} pagination={false} locale={{ emptyText: "还没有供应商。点「添加供应商」，粘贴一把密钥" }} />
       {drawer?.kind === "add" ? <AddVendorDrawer page={page} run={run} onClose={close} onDone={done} onOpenConnection={(id) => setDrawer({ kind: "connection", id })} /> : null}
       {connection ? <ConnectionDrawer page={page} connection={connection} run={run} onClose={close} onDone={(closeIt) => (closeIt ? done() : void reread())} /> : null}
-      {prompt}
     </div>
   );
 }

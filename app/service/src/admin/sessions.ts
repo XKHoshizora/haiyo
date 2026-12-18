@@ -6,16 +6,13 @@ import { OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
 import type { Role } from "./permissions.ts";
 
 /**
- * The three server-side clocks of an operator session (docs/design/2026-12-07-admin-foundation.md §2d), kept in `operator_sessions`
- * (migration 091), one row per Better Auth session of the operators' instance, and decided on the database's clock:
- * - the original login (OPERATOR_SESSION_SECONDS), kept across every replacement of the session;
- * - the last deliberate activity (IDLE_SECONDS), excluding requests marked BACKGROUND_HEADER;
- * - the last password and authenticator code, never renewed by a command.
+ * The login and idle limits of an operator session (docs/design/2026-12-07-admin-foundation.md §2d) use the database clock.
+ * The original login (OPERATOR_SESSION_SECONDS) survives session replacement. Only deliberate activity moves the idle
+ * deadline (IDLE_SECONDS), so requests marked BACKGROUND_HEADER cannot keep a session alive.
  * A session whose row says `enrolment_only` (a password alone, or a backup code) may only finish enrolment.
  */
 
 export const IDLE_SECONDS = 7 * 24 * 60 * 60;
-const PROOF_SECONDS = 6 * 60 * 60;
 /** A request the admin app makes by itself (a refresh, a poll), not the operator: it never moves the activity clock (§2d). */
 export const BACKGROUND_HEADER = "x-admin-background";
 
@@ -30,8 +27,8 @@ export interface OperatorSession {
 }
 
 /**
- * Writes the row of a new operator session. `loginAt` null: the original login is now (a sign-in); else the replaced session's (an
- * enrolment, a proof). Only a verified authenticator code starts the window. A backup code allows enrolment alone.
+ * A replacement at enrolment or repeat sign-in inherits the original login time. Record the time of a verified
+ * authenticator code here. A backup code allows enrolment alone.
  */
 export async function recordSession(
   q: Queryable,
@@ -108,14 +105,4 @@ export async function requireOperator(op: OperatorAuth, db: Queryable, req: Fast
     loginAt: row.login_at,
     activityAt,
   };
-}
-
-/** The fixed end of a current proof on the database clock. Dispatch reads it again in the transaction that runs the command. */
-export async function proofUntil(q: Queryable, sessionId: string): Promise<string | null> {
-  const { rows } = await q.query<{ until: Date }>(
-    `select factor_at + make_interval(secs => $2) as until from public.operator_sessions
-      where session_id = $1 and not enrolment_only and factor_at > now() - make_interval(secs => $2)`,
-    [sessionId, PROOF_SECONDS],
-  );
-  return rows[0]?.until.toISOString() ?? null;
 }

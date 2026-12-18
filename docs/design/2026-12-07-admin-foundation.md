@@ -2,6 +2,11 @@
 
 Status: revision 2 after an independent attack (`.superpowers/sdd/2026-11-22-polish/admin-design-attack-codex.md`, verdict REDESIGN) and the controller's rulings. No code yet. Builds on the research [2026-12-07-admin-backoffice-and-trial-points.md](../research/2026-12-07-admin-backoffice-and-trial-points.md). The owner asked on 2026-12-07 for **the foundation of a complete back office, so the first release is never torn down**. Web sources were read on 2026-12-06. The package tree was resolved the same day into a lockfile only (`npm install --package-lock-only`, nothing installed). Code facts come from this worktree.
 
+**Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
+Operators enter their password and authenticator code at sign-in. Commands use that session until it ends.
+The 30-day login limit, 7-day idle limit, sign-out and password changes still end sessions.
+Command permissions, operation binding, ceilings, audit receipts and the five-minute report material grant still apply.
+
 **Controller's assumption, which the owner can overturn:** during the trial the owner is the only operator.
 
 ## 0. The whole idea on one page

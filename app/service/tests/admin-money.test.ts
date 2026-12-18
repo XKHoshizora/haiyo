@@ -22,7 +22,7 @@ import { totpCode } from "./helpers/totp.ts";
  * (4) a concurrent grant and spend stays consistent (ledger = balance; a take-back within the unreserved balance), and a concurrent double
  * reversal.
  */
-const { app, db } = useApp({ agentWorker: false, env: ADMIN_ENV });
+const { app, db } = useApp({ agentWorker: false, env: { ...ADMIN_ENV, TOOLS: JSON.stringify({ web: { enabled: true } }) } });
 
 beforeEach(async () => {
   await clearOperators(db);
@@ -43,7 +43,7 @@ const body = (input: Record<string, unknown>, over: Partial<{ operationId: strin
 type Body = ReturnType<typeof body>;
 
 /** Sign in on a second browser for the concurrent reversal. */
-async function proveIn(browser: Browser, uri: string): Promise<void> {
+async function signInOn(browser: Browser, uri: string): Promise<void> {
   const first = await browser.call("POST", "/api/admin/auth/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
   expect(first.json).toMatchObject({ twoFactorRedirect: true });
   expect((await browser.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) })).status).toBe(200);
@@ -92,29 +92,30 @@ async function runningReply(owner: string, hold: number | bigint, chargeTo: "bal
   return rows[0]!.id;
 }
 
-describe("account.grant (发放点数)", () => {
-  it("grants inside six hours without extending the window, refuses a second later and accepts the same operation after confirmation", async () => {
-    const { o } = await ready();
-    const person = await makePerson(db, "window_test");
-    const grant = (points: string) => body({ principalId: person.id, points });
-    const first = grant("1");
-    const next = grant("2");
-    const until = async () => (await o.b.call("GET", "/api/admin/session")).json.proofUntil;
-    await db.query("update operator_sessions set factor_at = now() - interval '5 hours 59 minutes' where operator_id = $1", [o.operatorId]);
-    const end = await until();
-    expect(typeof end).toBe("string");
-    expect((await post(o.b, "account.grant", first)).status).toBe(200);
-    expect(await until()).toBe(end);
-    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where operator_id = $1", [o.operatorId]);
-    expect(await post(o.b, "account.grant", next)).toMatchObject({ status: 403, json: { error: "proof_required" } });
-    expect(await post(o.b, "account.grant", first)).toMatchObject({ status: 200, json: { replayed: true } });
-    expect(await balance(person.id)).toBe(micro(1));
-    expect((await o.prove()).status).toBe(200);
-    expect((await post(o.b, "account.grant", next)).status).toBe(200);
-    expect(await balance(person.id)).toBe(micro(3));
-    expect(await ledger(person.id)).toHaveLength(2);
-  });
+it("one session still gets receipts for money, a site key and a stop seven hours after sign-in", async () => {
+  const { o } = await ready();
+  const person = await makePerson(db, "session_test");
+  const aged = await db.query(
+    "update operator_sessions set login_at = now() - interval '7 hours', factor_at = now() - interval '7 hours' where operator_id = $1",
+    [o.operatorId],
+  );
+  expect(aged.rowCount).toBe(1);
+  const commands = [
+    ["account.grant", { principalId: person.id, points: "1" }],
+    ["secret.clear", { slot: "web_search" }],
+    ["person.disable", { personId: person.id }],
+  ] as const;
+  for (const [command, input] of commands) {
+    const request = body(input, { reasonCategory: "other" });
+    const r = await send(o, command, request);
+    expect(r.status).toBe(200);
+    expect(r.json.receipt).toMatchObject({ command, operationId: request.operationId, auditId: expect.any(String) });
+    expect((await audit()).at(-1)).toMatchObject({ id: r.json.receipt.auditId, command, outcome: "ok" });
+  }
+  expect(await balance(person.id)).toBe(micro(1));
+});
 
+describe("account.grant (发放点数)", () => {
   it("refuses with §3's sentences — no link, the operator's own account, an Agent, a bad amount, no ceiling, past the ceiling — and changes nothing", async () => {
     const o = await enrolledOwner(app, db);
     const mika = await makePerson(db, "mika_grant");
@@ -134,8 +135,6 @@ describe("account.grant (发放点数)", () => {
     }
     // The owner role has no number yet: it cannot grant.
     expect(await grant({ principalId: mika.id, points: "1" })).toMatchObject({ status: 409, json: { error: "over_ceiling", left: "0", message: "这个数超过了今天还能发放的 0 点" } });
-    await db.query("update operator_sessions set factor_at = now() - interval '6 hours' where operator_id = $1", [o.operatorId]);
-    expect(await post(o.b, "account.grant", body({ principalId: mika.id, points: "1" }))).toMatchObject({ status: 403, json: { error: "proof_required", message: "距离上次确认身份已超过 6 小时，请重新输入密码和验证码" } });
 
     expect(await ledger(mika.id)).toEqual([]);
     expect(await ledger(me.id)).toEqual([]);
@@ -429,7 +428,7 @@ describe("account.reverse (撤销这笔)", () => {
     const second = new Browser(() => app, ADMIN_ORIGIN);
     const a = body({ principalId: mika.id, entryId });
     const c = body({ principalId: mika.id, entryId });
-    await proveIn(second, o.uri);
+    await signInOn(second, o.uri);
     const [x, y] = await Promise.all([post(o.b, "account.reverse", a), post(second, "account.reverse", c)]);
     expect([x.status, y.status].sort()).toEqual([200, 409]);
     expect([x.json.error, y.json.error].filter(Boolean)).toEqual(["already_reversed"]);

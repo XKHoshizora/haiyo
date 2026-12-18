@@ -5,7 +5,7 @@ import { click, renderApp } from "./render.jsx";
 
 /**
  * 模型与功能 and 供应商 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): what the owner sees and what each tap sends.
- * A change is sent at once. When the service asks for password and code, the same operation is sent again after confirmation.
+ * Each change is sent once with the version the page showed.
  * A key is checked for another vendor's prefix before anything is sent. A model is tried before it can be offered.
  */
 
@@ -147,50 +147,21 @@ describe("模型与功能", () => {
     expect(commands(server, "site.publish")[0].body.input.models).toEqual([{ id: "local", tier: "paid" }]);
   });
 
-  it("设置 sends only what changed, at once (the window); when the service asks, password and code once, sent again under the same operation id", async () => {
-    let sent = 0;
+  it("设置 sends only the changed audience and the version the page showed", async () => {
     const server = siteServer({
-      "POST /api/admin/commands/site.publish": ({ body }) => (++sent === 1 ? { status: 403, json: { error: "proof_required", message: "验证码不对或已过期，请重新输入" } } : receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] })),
+      "POST /api/admin/commands/site.publish": ({ body }) => receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] }),
     });
     renderApp(server, "/models");
     await screen.findAllByText("小快模型", {}, { timeout: 5000 });
     fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
     fireEvent.click(await screen.findByRole("radio", { name: /不再给新的人选/ }));
     click("保存");
-    expect(await screen.findByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
-    expect(screen.queryByText("确认是你本人")).toBeNull();
-    fireEvent.change(screen.getByLabelText("登录邮箱"), { target: { value: "owner@example.test" } });
-    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "owner-password-0001" } });
-    fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
-    click("确认");
-    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(2));
-    const [first, second] = commands(server, "site.publish").map((c) => c.body);
-    expect(first.input).toEqual({ expected: "7", models: [{ id: "chat-small", audience: "no_new" }] });
-    expect(second).toEqual(first);
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
-    expect(server.to("GET", "/api/admin/session")).toHaveLength(2);
-  });
-
-  it("the session cannot be read again after the code: the page stays and the result is shown", async () => {
-    let sent = 0;
-    let reads = 0;
-    const server = siteServer({
-      "GET /api/admin/session": () => (++reads === 1 ? { json: { operatorId: "op-1", name: "站长", role: "owner", enrolmentOnly: false, proofUntil: null } } : { status: 503, json: {} }),
-      "POST /api/admin/commands/site.publish": ({ body }) => (++sent === 1 ? { status: 403, json: { error: "proof_required", message: "x" } } : receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] })),
+    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(1));
+    expect(commands(server, "site.publish")[0].body).toEqual({
+      operationId: expect.any(String),
+      input: { expected: "7", models: [{ id: "chat-small", audience: "no_new" }] },
+      reasonCategory: "other",
     });
-    renderApp(server, "/models");
-    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
-    fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
-    fireEvent.click(await screen.findByRole("radio", { name: /不再给新的人选/ }));
-    click("保存");
-    fireEvent.change(await screen.findByLabelText("登录邮箱"), { target: { value: "owner@example.test" } });
-    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "owner-password-0001" } });
-    fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
-    click("确认");
-    await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(2));
-    await waitFor(() => expect(reads).toBe(2));
-    expect(screen.queryByText(/打不开后台/)).toBeNull();
-    expect(screen.getByRole("heading", { name: "模型与功能" })).toBeTruthy();
   });
 
   it("explains a restricted offer in its row and blocks offering it again", async () => {

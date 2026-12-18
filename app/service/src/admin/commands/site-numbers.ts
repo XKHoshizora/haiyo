@@ -22,8 +22,8 @@ import { canonical, REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
 /**
- * 每日额度 (docs/design/2026-12-16-free-allowance.md §4; src/site-numbers.ts): two commands, the owner's alone (`site.numbers`), with a
- * fresh factor proof (`money`: they change what people get and pay), on the dispatcher's transaction. Each is bound to what the page
+ * 每日额度 (docs/design/2026-12-16-free-allowance.md §4; src/site-numbers.ts). Only the owner (`site.numbers`) can change what people
+ * get and pay. Both commands run in the dispatcher's transaction. Each is bound to what the page
  * showed: the number's entry (`expected`, null: none) and the site day it was shown on (`day`). Under the ONE lock on the setting's name
  * the committed entry is read; one that is not `expected` any more (another tab, another operator) refuses `site_number_changed`
  * (「别人刚改过，请重新打开」), and a page of another day — a reset came meanwhile, and with it what is waiting and what is in effect —

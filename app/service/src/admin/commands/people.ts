@@ -132,8 +132,6 @@ export const personRestore: Command<PersonInput> = {
   name: "person.restore",
   permission: "people.disable",
   danger: "normal",
-  // Stops nobody, but a decision about a person: the same fresh proof as the disable.
-  proof: true,
   input: PERSON,
   reasons: REASONS,
   target: (input) => `principal:${input.personId}`,

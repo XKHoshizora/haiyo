@@ -25,9 +25,6 @@ export const reasonLabel = (value) => REASONS.find((r) => r.value === value)?.la
 export const CASE_REF_HINT = "选填，只能用字母、数字和横线";
 export const CASE_REF = /^[A-Za-z0-9-]{1,32}$/;
 
-/** §3's step-up line in the dialog. */
-export const PROOF_LINE = "确认是你本人。接下来 6 小时内不再问。";
-
 /** §3: a bad amount (the service's own sentence for `invalid_points`). */
 export const INVALID_POINTS = "点数要大于 0，最多 6 位小数";
 

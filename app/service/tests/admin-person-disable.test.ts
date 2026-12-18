@@ -68,12 +68,8 @@ const makeRun = async (o: { conv: string; agent: string; owner: string; status: 
   ).rows[0]!.id;
 const runOf = async (id: string) => (await db.query(`select status, error, interrupted from agent_runs where id = $1`, [id])).rows[0] as { status: string; error: string | null; interrupted: string | null };
 
-const send = (b: Owner["b"], name: string, body: Record<string, unknown>) => b.call("POST", `/api/admin/commands/${name}`, body);
-async function proven(owner: Owner, name: string, input: Record<string, unknown>, over: Record<string, unknown> = {}) {
-  const b = { operationId: randomUUID(), input, reasonCategory: "other", caseRef: "R-1208-1", ...over };
-  expect((await owner.prove()).status).toBe(200);
-  return send(owner.b, name, b);
-}
+const send = (owner: Owner, command: string, input: Record<string, unknown>) =>
+  owner.b.call("POST", `/api/admin/commands/${command}`, { operationId: randomUUID(), input, reasonCategory: "other", caseRef: "R-1208-1" });
 const audit = async () =>
   (await db.query("select command, outcome, target_ids, reason_category, case_ref, fields from admin_audit where actor <> 'maintenance' order by id")).rows;
 
@@ -87,9 +83,9 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 }
 
 describe("the registry", () => {
-  it("person.disable is a dangerous command of people.disable; person.restore an ordinary one of the same permission that needs a fresh proof all the same; both take a person's id and nothing else", () => {
+  it("person.disable and person.restore share a permission and take only a person's id", () => {
     expect(COMMANDS["person.disable"]).toMatchObject({ permission: "people.disable", danger: "stops-someone" });
-    expect(COMMANDS["person.restore"]).toMatchObject({ permission: "people.disable", danger: "normal", proof: true });
+    expect(COMMANDS["person.restore"]).toMatchObject({ permission: "people.disable", danger: "normal" });
     for (const name of ["person.disable", "person.restore"]) {
       const c = COMMANDS[name]!;
       expect(PERMISSIONS).toContain(c.permission);
@@ -137,16 +133,10 @@ describe("person.disable (release gate 5: disabling stops active work in every l
     expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
     expect(await runOf(r.groupQueued)).toMatchObject({ status: "queued" });
 
-    await owner.expireProof();
-    const bare = await send(owner.b, "person.disable", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" });
-    expect(bare).toMatchObject({ status: 403, json: { error: "proof_required" } });
-    expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
-
-    const done = await proven(owner, "person.disable", { personId: w.p.id });
+    const done = await send(owner, "person.disable", { personId: w.p.id });
     expect(done.status).toBe(200);
     expect(done.json.receipt.result).toEqual({ personId: w.p.id, alreadyDisabled: false, ended: { running: 3, queued: 2, errands: 2 }, sessions: 1 });
     expect((await audit()).filter((a) => a.command === "person.disable")).toEqual([
-      { command: "person.disable", outcome: "proof_required", target_ids: [], reason_category: null, case_ref: null, fields: {} },
       { command: "person.disable", outcome: "ok", target_ids: [`principal:${w.p.id}`], reason_category: "other", case_ref: "R-1208-1", fields: { alreadyDisabled: false, running: 3, queued: 2, errands: 2, sessions: 1 } },
     ]);
     expect((await db.query("select disabled_at is not null as d from principals where id = $1", [w.p.id])).rows[0]).toEqual({ d: true });
@@ -226,7 +216,7 @@ describe("person.disable (release gate 5: disabling stops active work in every l
       expect((await api(people, w.p, "POST", `/api/conversations/${w.x.conversationId}/messages`, { text: "在吗", clientTxn: `hg${w.tag}` })).status).toBe(201);
       const running = app.agentWorker.runOnce();
       const call = await within(hold.reached, "the call reached the model");
-      expect((await within(proven(owner, "person.disable", { personId: w.p.id }), "the disable")).status).toBe(200);
+      expect((await within(send(owner, "person.disable", { personId: w.p.id }), "the disable")).status).toBe(200);
       expect(await within(running, "the run ended")).toBe(true);
       expect(call.signal?.aborted).toBe(true);
       const runs = (await db.query("select status, interrupted from agent_runs where agent_id = $1", [w.x.id])).rows;
@@ -241,11 +231,11 @@ describe("person.disable (release gate 5: disabling stops active work in every l
   it("refusals: no such principal 404, an Agent 400 not_a_person, a second disable changes nothing and mails nothing; the preview's own refusals", async () => {
     const owner = await enrolledOwner(app, db);
     const w = await world();
-    expect(await proven(owner, "person.disable", { personId: randomUUID() })).toMatchObject({ status: 404, json: { error: "not_found" } });
-    expect(await proven(owner, "person.disable", { personId: w.x.id })).toMatchObject({ status: 400, json: { error: "not_a_person" } });
+    expect(await send(owner, "person.disable", { personId: randomUUID() })).toMatchObject({ status: 404, json: { error: "not_found" } });
+    expect(await send(owner, "person.disable", { personId: w.x.id })).toMatchObject({ status: 400, json: { error: "not_a_person" } });
     expect((await db.query("select count(*)::int as n from principals where disabled_at is not null")).rows[0].n).toBe(0);
-    expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
-    const second = await proven(owner, "person.disable", { personId: w.p.id });
+    expect((await send(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+    const second = await send(owner, "person.disable", { personId: w.p.id });
     expect(second.json.receipt.result).toMatchObject({ alreadyDisabled: true, ended: { running: 0, queued: 0, errands: 0 }, sessions: 0 });
     expect((await db.query("select count(*)::int as n from mail_outbox where kind = 'account_disabled'")).rows[0].n).toBe(1);
     expect((await owner.b.call("GET", `/api/admin/people/${w.p.id}/disable-preview`)).json).toMatchObject({ disabled: true, running: 0, queued: 0, errands: 0 });
@@ -254,7 +244,7 @@ describe("person.disable (release gate 5: disabling stops active work in every l
     // A role without the permission reads nothing and does nothing.
     await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
     expect((await owner.b.call("GET", `/api/admin/people/${w.p.id}/disable-preview`)).status).toBe(403);
-    expect(await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" })).toMatchObject({ status: 403, json: { error: "forbidden" } });
+    expect(await send(owner, "person.restore", { personId: w.p.id })).toMatchObject({ status: 403, json: { error: "forbidden" } });
     // A people's session never reaches it (another host, another login).
     expect((await api(people, w.v, "GET", `/api/admin/people/${w.p.id}/disable-preview`)).status).toBe(404);
   }, 120_000);
@@ -277,7 +267,7 @@ describe("person.disable and a reply settling meanwhile (B34 review B8)", () => 
       return "settled";
     });
     await hasLock;
-    const disabling = proven(owner, "person.disable", { personId: w.p.id });
+    const disabling = send(owner, "person.disable", { personId: w.p.id });
     // The disable has the person's row and waits for the Agent's.
     await until(async () => (await db.query("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update of a%'")).rows[0].n > 0);
     release();
@@ -294,7 +284,7 @@ describe("person.disable and the person's external Agents (B34 review B1)", () =
     const fake = { online: () => false, cancel: () => {}, revoke: async () => {}, wake: () => {}, disableOwner: async (id: string) => void asked.push(id) };
     setHubControl(fake);
     try {
-      expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+      expect((await send(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
       await until(async () => asked.length > 0);
       expect(asked).toEqual([w.p.id]);
     } finally {
@@ -310,7 +300,7 @@ describe("person.restore", () => {
     const second = (await mustCreateAgent(people, w.p, { handle: `dw${w.tag}` })) as { id: string };
     await db.query("update agents set disabled_at = now() where principal_id = $1", [second.id]);
     const queued = await makeRun({ conv: w.g, agent: w.x.id, owner: w.p.id, status: "queued", lane: "others", caller: w.v.id });
-    expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+    expect((await send(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
     expect(await runOf(queued)).toMatchObject({ status: "cancelled" });
     // A session row made while P was disabled (a sign-in that raced the disable's commit, B34 review B9) is no way back in after the restore.
     const raced = randomUUID();
@@ -319,11 +309,7 @@ describe("person.restore", () => {
       [raced, `tok-${raced}`, w.p.id],
     );
 
-    await owner.expireProof();
-    expect(await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" })).toMatchObject({ status: 403, json: { error: "proof_required" } });
-    expect((await db.query("select disabled_at is not null as d from principals where id = $1", [w.p.id])).rows[0]).toEqual({ d: true });
-    expect((await audit()).at(-1)).toMatchObject({ command: "person.restore", outcome: "proof_required", target_ids: [] });
-    const back = await proven(owner, "person.restore", { personId: w.p.id });
+    const back = await send(owner, "person.restore", { personId: w.p.id });
     expect(back).toMatchObject({ status: 200, json: { receipt: { result: { personId: w.p.id, wasDisabled: true } } } });
     expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
     expect((await db.query(`select count(*)::int as n from "session" where id = $1`, [raced])).rows[0].n).toBe(0);
@@ -334,7 +320,7 @@ describe("person.restore", () => {
     const signedIn = await signIn(people, w.p.email, w.p.password);
     expect((await api(people, { cookie: cookieHeaderFrom(signedIn.headers["set-cookie"]) }, "GET", "/api/me")).status).toBe(200);
     // Again: nothing to lift, said so.
-    const again = await proven(owner, "person.restore", { personId: w.p.id });
+    const again = await send(owner, "person.restore", { personId: w.p.id });
     expect(again.json.receipt.result).toEqual({ personId: w.p.id, wasDisabled: false });
   }, 120_000);
 });
@@ -354,7 +340,7 @@ describe("person.disable and the finals of an errand it ends (B34 re-review R1)"
     });
     await db.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, next_side = null where id = $1", [s.errand.id]);
 
-    expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+    expect((await send(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
     const reportRuns = async () =>
       (await db.query<{ agent_id: string; status: string; caller_id: string }>("select agent_id, status, caller_id from agent_runs where errand_id = $1 and errand_step = 'report' order by agent_id", [s.errand.id])).rows;
     // The ending (after commit) owes both finals and queues them: Y's for Q is a run asked by P's side (lane `others`, caller P).

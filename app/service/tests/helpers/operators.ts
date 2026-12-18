@@ -69,9 +69,6 @@ export interface Owner {
   operatorId: string;
   b: Browser;
   uri: string;
-  /** A password and authenticator sign-in replaces the session. */
-  prove(): Promise<Answer>;
-  expireProof(): Promise<void>;
 }
 
 /** Bootstrap, setup link, password, enrolment: a fully enrolled owner, signed in. */
@@ -84,15 +81,7 @@ export async function enrolledOwner(app: FastifyInstance, db: Pick<Db, "query">,
   expect(enabled.status).toBe(200);
   const uri: string = enabled.json.totpURI;
   expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) })).status).toBe(200);
-  const prove = async () => {
-    const first = await b.call("POST", "/api/admin/auth/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
-    expect(first.json).toMatchObject({ twoFactorRedirect: true });
-    return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) });
-  };
-  const expireProof = async () => {
-    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where operator_id = $1 and not enrolment_only", [operatorId]);
-  };
-  return { operatorId, b, uri, prove, expireProof };
+  return { operatorId, b, uri };
 }
 
 /** A person of the people's site, for the back office's tests: a verified login, a principal and an account. */

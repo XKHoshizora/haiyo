@@ -49,11 +49,6 @@ function numbersServer(extra = {}, { numbers = [FREE, OTHERS, MEMORY, SEARCH, PI
     ...extra,
   });
 }
-const prove = () => {
-  if (screen.queryByLabelText("登录邮箱")) type("登录邮箱", "owner@example.test");
-  type("密码", "owner-password-0001");
-  type("验证码", "123456");
-};
 async function rowOf(name) {
   await waitFor(() => expect(document.querySelector(`tr[data-row-key="${name}"]`)).toBeTruthy());
   return document.querySelector(`tr[data-row-key="${name}"]`);
@@ -160,7 +155,6 @@ describe("修改", () => {
     expect(within(dialog).getByTestId("change").textContent).toBe(`20 点 → 100 点${at} 起生效，今天谁的点数都不变。在那之前可以撤回。`);
     // Five times: the number is asked for again, and nothing is sent until it matches.
     expect(within(dialog).getByText("改动超过三倍，请把新的数字再输一遍。")).toBeTruthy();
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(dialog.querySelector(".ant-form-item-explain-error")?.textContent).toBe("改动超过三倍，请把新的数字再输一遍。"));
     type("再输一遍新的数量", "10");
@@ -172,8 +166,6 @@ describe("修改", () => {
     expect(await screen.findByText(new RegExp(`^已保存，${at} 起生效 · 操作号 `))).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/siteNumber.set");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { name: "memoryDaily", expected: null, day: TODAY, value: 100_000_000, again: 100_000_000 }, reasonCategory: "other" });
-    const [verify] = server.to("POST", "/api/admin/auth/two-factor/verify-totp");
-    expect(verify.body).toEqual({ code: "123456" });
     click("完成");
     await waitFor(() => expect(server.to("GET", "/api/admin/site-numbers").length).toBeGreaterThanOrEqual(2));
   });
@@ -184,7 +176,6 @@ describe("修改", () => {
     fireEvent.click(within(await rowOf("searchPrice")).getByRole("button", { name: "修改" }));
     const dialog = await screen.findByRole("dialog");
     type("新的数量（点）", "101");
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect((await within(dialog).findAllByText("请填 0 到 100 之间的点数，最多 6 位小数")).length).toBeGreaterThan(0);
     expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
@@ -201,7 +192,6 @@ describe("修改", () => {
     fireEvent.click(within(await rowOf("othersDaily")).getByRole("button", { name: "修改" }));
     const dialog = await screen.findByRole("dialog");
     type("新的数量（点）", "200");
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await within(dialog).findByText("别人刚改过，请重新打开")).toBeTruthy();
     expect(screen.queryByText(/^已保存/)).toBeNull();
@@ -218,7 +208,6 @@ describe("撤回 and 恢复", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("撤回：每人每天的免费点数")).toBeTruthy();
     expect(within(dialog).getByTestId("change").textContent).toBe(`${at} 起的 300 点 不改了，仍是 200 点`);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "撤回" }));
     expect(await screen.findByText(/^已撤回 · 操作号 /)).toBeTruthy();
     expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "freeDaily", expected: FREE.entry, day: TODAY, action: "withdraw" });
@@ -231,7 +220,6 @@ describe("撤回 and 恢复", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("恢复：别人每天最多能用多少")).toBeTruthy();
     expect(within(dialog).getByTestId("change").textContent).toBe(`恢复为部署配置：150 点 → 300 点${at} 起生效，今天谁的点数都不变。在那之前可以撤回。`);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
     expect(await screen.findByText(new RegExp(`^已恢复为部署配置，${at} 起生效 · 操作号 `))).toBeTruthy();
     expect(server.to("POST", "/api/admin/commands/siteNumber.clear")[0].body.input).toEqual({ name: "othersDaily", expected: { value: 150_000_000 }, day: TODAY, action: "restore" });
@@ -247,7 +235,6 @@ describe("撤回 and 恢复", () => {
     fireEvent.click(within(await rowOf("searchPrice")).getByRole("button", { name: "恢复" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("恢复：联网搜索一次")).toBeTruthy();
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
     await waitFor(() => expect(dialog.querySelector(".ant-form-item-explain-error")?.textContent).toBe("改动超过三倍，请把新的数字再输一遍。"));
     type("再输一遍恢复后的数量（点）", "12");

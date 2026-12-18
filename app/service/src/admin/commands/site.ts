@@ -133,7 +133,7 @@ async function newRecipients(t: Tx, ctx: CommandContext, before: ReturnType<type
   const body = [
     "你好，",
     `从现在起，大家和 Agent 的对话也会发给 ${added.join("、")}。`,
-    `这是刚刚在 ${PRODUCT_NAME} 运营后台的「供应商」或「模型与功能」里做的改动，操作人在改动前 6 小时内用密码和验证码确认过身份。`,
+    `这是刚刚在 ${PRODUCT_NAME} 运营后台的「供应商」或「模型与功能」里做的改动。`,
     "如果这不是你们中的某一位做的，请立刻登录后台，在「模型与功能」的「历史版本」里恢复到之前的一版，并联系站点所有者。",
   ].join("\n");
   for (const r of rows) await sendMail(t, "operator_notice", r.email, subject, body, ctx.mailPolicy);

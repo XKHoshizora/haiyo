@@ -16,8 +16,8 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, type Answer, type Owner } fro
 
 /**
  * 每日额度, service side (docs/design/2026-12-16-free-allowance.md §4; src/site-numbers.ts): the owner changes the free points a day,
- * others' daily part, memory's daily amount and the search and picture prices with `siteNumber.set` / `siteNumber.clear` under
- * the session proof, read on `GET /api/admin/site-numbers`. A daily amount changes at the next reset and can be taken back before; a price at once, and
+ * others' daily part, memory's daily amount and the search and picture prices with `siteNumber.set` / `siteNumber.clear`.
+ * The page reads `GET /api/admin/site-numbers`. A daily amount changes at the next reset and can be taken back before; a price at once, and
  * a reply keeps the prices it was admitted at; typing errors are refused; every change is in the audit, its receipt and the page's list.
  * The deployment here: 200 points a day, 300 for others, 20 for memory, 13 a search (Exa's default), 25 a picture.
  */
@@ -318,7 +318,7 @@ describe("每日额度: a price", () => {
 });
 
 describe("每日额度: refused, changing nothing", () => {
-  it("outside the range, not whole points for a daily amount, more than threefold without the number typed again, another tab, no fresh proof, another role, a picture's price while pictures are not priced", async () => {
+  it("outside the range, not whole points for a daily amount, more than threefold without the number typed again, another tab, another role, a picture's price while pictures are not priced", async () => {
     const o = await enrolledOwner(app, db);
     expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 2000 之间的整数") });
     expect((await set(o, "freeDaily", null, 300_500_000n)).json).toMatchObject({ error: "site_number_out_of_range" });
@@ -334,13 +334,10 @@ describe("每日额度: refused, changing nothing", () => {
     // Another tab opened before that change: told, nothing changed.
     expect((await set(o, "freeDaily", null, 250n * M)).json).toMatchObject({ error: "site_number_changed", message: "别人刚改过，请重新打开" });
     expect((await withdraw(o, "freeDaily", null)).json).toMatchObject({ error: "site_number_changed" });
-    await o.expireProof();
-    expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, day: today(), value: 30_000_000 }))).json).toMatchObject({ error: "proof_required" });
     await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
     expect((await post(o, "siteNumber.set", body({ name: "memoryDaily", expected: null, day: today(), value: 30_000_000 }))).json).toMatchObject({ error: "forbidden" });
     expect((await o.b.call("GET", "/api/admin/site-numbers")).status).toBe(403);
     await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
-    expect((await o.prove()).status).toBe(200);
     // Pictures not priced in the deployment: no row to change.
     const images = cfg().images;
     cfg().images = { ...images, model: { ...images.model, pointsMicro: null } };
@@ -364,7 +361,6 @@ describe("每日额度: refused, changing nothing", () => {
       "site_number_again",
       "site_number_changed",
       "site_number_changed",
-      "proof_required",
       "forbidden",
       "site_number_unknown",
     ]);

@@ -16,7 +16,7 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
 
 /**
  * The money commands of the back office (docs/design/2026-12-07-admin-foundation.md §2g, §3 B; task B1) and the personal-account link
- * they need (§2d). Each runs on the dispatcher's ONE transaction (permission → binding → proof → run → audit row → receipt), and moves
+ * they need (§2d). Each runs on the dispatcher's ONE transaction (permission → binding → run → audit row → receipt), and moves
  * points only through `applyManualLedger`, whose entry names this command's audit row.
  *
  * - `account.grant` (发放点数, `points.grant`): to an enabled human, never an Agent, never the operator's own linked account; charged to the

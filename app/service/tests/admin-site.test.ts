@@ -23,7 +23,7 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, type
  * host against a local stand-in vendor (其他地址 at 127.0.0.1, the app built with `allowInsecureLocal`): a vendor connected by its key,
  * its models listed and TRIED, offered to everybody (which mails the owners) or to the
  * operator alone; whom a model is offered to, 免费/付费, the jobs (tried first), 撤回, a key changed (a moved-in one written to every
- * slot that shared it), 搬进后台 and 撤下 — and the six-hour window. No key in a receipt, an audit row or a page's read.
+ * slot that shared it), 搬进后台 and 撤下. No key in a receipt, an audit row or a page's read.
  */
 
 const KEY = "stub-vendor-key-0123456789";
@@ -324,7 +324,7 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect(JSON.stringify((await db.query("select * from admin_audit")).rows)).not.toContain(KEY);
   });
 
-  it("a new recipient within six hours needs no further proof and every owner is mailed once, even on replay", async () => {
+  it("a new recipient is named in one email to each owner, even on replay", async () => {
     const owner = await enrolledOwner(app, db);
     const id = await connected(owner.b, ["gpt-4.1-mini", "mystery-1"]);
     expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "mystery-1", tier: "free", audience: "all" }] })).json.error).toBe("price_unknown");
@@ -332,14 +332,13 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] };
     await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified") values ('second', 'second', 'second@example.test', true)`);
     await db.query("insert into operators (login_id, name, role) values ('second', 'second', 'owner')");
-    await db.query("update operator_sessions set factor_at = now() - interval '5 hours' where operator_id = $1", [owner.operatorId]);
     const operationId = randomUUID();
     const saved = await command(owner.b, "connection.save", input, operationId);
     expect(saved.status).toBe(200);
     expect(saved.json.receipt.result.recipients).toEqual([new URL(stub.baseUrl).host]);
     expect((await command(owner.b, "connection.save", input, operationId)).json.replayed).toBe(true);
     const mails = await db.query<{ recipient: string; correct: boolean }>(
-      "select recipient, body like '%6 小时%' and strpos(body, $1) > 0 as correct from mail_outbox where kind = 'operator_notice' and body like '%也会发给%' order by recipient",
+      "select recipient, body not like '%6 小时%' and strpos(body, $1) > 0 as correct from mail_outbox where kind = 'operator_notice' and body like '%也会发给%' order by recipient",
       [new URL(stub.baseUrl).host],
     );
     expect(mails.rows.map((m) => m.recipient)).toEqual([OWNER_EMAIL, "second@example.test"]);
@@ -443,12 +442,11 @@ describe("a stand-in and a replacement", () => {
   });
 });
 
-describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the window", () => {
-  it("下架 (no new people) hides a model from new choices; a stale page is told 别人刚改过; nothing changed is said; past six hours password and code are asked once, then not again", async () => {
+describe("模型与功能: whom, 免费/付费, the jobs and 撤回", () => {
+  it("下架 hides a model from new choices, a stale page is told 别人刚改过 and an unchanged model is refused", async () => {
     const owner = await enrolledOwner(app, db);
     const page = await site(owner.b);
     expect(page).toMatchObject({ version: null, versions: [{ id: "0", at: null, command: null }], linked: false, jobs: { memory: { id: "deploy/chat", pinned: false } } });
-    expect(page).not.toHaveProperty("proofUntil");
     expect(page.models).toEqual([expect.objectContaining({ id: "deploy/chat", from: "deployment", audience: "all", replyMicro: String(8000 * 100 + 100 * 400), usable: true })]);
     const published = await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "no_new", tier: "paid" }] });
     expect(published.status).toBe(200);
@@ -460,9 +458,6 @@ describe("模型与功能: whom, 免费/付费, the jobs, 撤回 — and the win
     expect((await command(owner.b, "site.publish", { expected: null, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("site_changed");
     const version = (await site(owner.b)).version;
     expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", tier: "paid" }] })).json.error).toBe("nothing_changed");
-    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where operator_id = $1", [owner.operatorId]);
-    expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", audience: "all" }] })).json.error).toBe("proof_required");
-    expect((await owner.prove()).status).toBe(200);
     expect((await command(owner.b, "site.publish", { expected: version, models: [{ id: "deploy/chat", audience: "all" }] })).status).toBe(200);
     expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id: "deploy/chat", label: "改个名字" }] })).status).toBe(200);
   });

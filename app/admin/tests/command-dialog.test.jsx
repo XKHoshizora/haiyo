@@ -1,12 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { Form, Input } from "antd";
 import { CommandDialog } from "../src/kit/CommandDialog.jsx";
 import { LOST, fakeServer, receipt } from "./fake-server.js";
-import { EMAIL, click, renderSignedIn, type } from "./render.jsx";
+import { click, renderSignedIn, type } from "./render.jsx";
 
 /**
- * The command dialog (docs/design/2026-12-07-admin-foundation.md §2d, §2g): form → step-up proof when the window has expired → pending →
+ * The command dialog (docs/design/2026-12-07-admin-foundation.md §2d, §2g): form → pending →
  * receipt or the refusal's line; a lost answer is never re-sent by itself and is checked under the SAME operation id and body.
  */
 
@@ -40,22 +40,11 @@ function Create(props) {
   return <CommandDialog command="invite.create" title="生成邀请码" toInput={() => ({ uses: 1, ttlHours: 72 })} submitText={() => "生成"} onClose={() => {}} {...props} />;
 }
 
-const stepUp = () => ({
-  "POST /api/admin/auth/sign-in/email": () => ({ json: { twoFactorRedirect: true, twoFactorMethods: ["totp"] } }),
-  "POST /api/admin/auth/two-factor/verify-totp": () => ({ json: { user: { id: "login-1" } } }),
-});
-
-const prove = () => {
-  type("密码", "owner-password-0001");
-  type("验证码", "123456");
-};
-
 describe("a normal command", () => {
-  it("form → pending → receipt with 「操作号 …」; the request is the dispatcher's envelope and no proof is asked", async () => {
+  it("form → pending → receipt with 「操作号 …」; the request is the dispatcher's envelope", async () => {
     let release;
     const server = fakeServer({ "POST /api/admin/commands/invite.create": ({ body }) => new Promise((r) => (release = () => r(receipt(body, "invite.create", {})))) });
     renderSignedIn(server, <Create />);
-    expect(screen.queryByTestId("proof")).toBeNull();
     fireReason("测试");
     type("工单号", "R-1205-3");
     click("生成");
@@ -123,123 +112,32 @@ describe("a lost answer", () => {
     expect(server.to("POST", "/api/admin/commands/invite.create")[0].body).toEqual(kept);
   });
 
-  it("a money command's lost answer is checked without a second proof", async () => {
+  it("a money command's lost answer is checked with the same operation and amount", async () => {
     let n = 0;
-    const server = fakeServer({ ...stepUp(), "POST /api/admin/commands/account.grant": ({ body }) => (++n === 1 ? LOST : receipt(body, "account.grant", { message: GRANTED })) });
+    const server = fakeServer({ "POST /api/admin/commands/account.grant": ({ body }) => (++n === 1 ? LOST : receipt(body, "account.grant", { message: GRANTED })) });
     renderSignedIn(server, <Grant />);
     type("点数", "500");
-    prove();
     click("发放");
     expect(await screen.findByText("发出去了没有还不确定")).toBeTruthy();
     click("核对这次操作");
     expect(await screen.findByText(GRANTED)).toBeTruthy();
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")).toHaveLength(1);
     const [a, b] = server.to("POST", "/api/admin/commands/account.grant");
     expect(b.body).toEqual(a.body);
   });
 });
 
-describe("the step-up proof (money)", () => {
-  it("brings back the fields at expiry while the dialog stays open", () => {
-    vi.useFakeTimers();
-    try {
-      renderSignedIn(fakeServer(), <Grant />, { proofUntil: new Date(Date.now() + 60_000).toISOString() });
-      type("点数", "500");
-      act(() => vi.advanceTimersByTime(59_999));
-      expect(screen.queryByTestId("proof")).toBeNull();
-      act(() => vi.advanceTimersByTime(1));
-      expect(screen.getByTestId("proof")).toBeTruthy();
-      expect(screen.getByLabelText("点数").value).toBe("500");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("hides the fields while the session proof is current, even when the input changes", async () => {
+describe("a money command", () => {
+  it("submits the amount and reason without a password or authenticator code", async () => {
     const server = fakeServer({ "POST /api/admin/commands/account.grant": ({ body }) => receipt(body, "account.grant", { message: GRANTED }) });
-    renderSignedIn(server, <Grant />, { proofUntil: new Date(Date.now() + 60_000).toISOString() });
-    expect(screen.queryByTestId("proof")).toBeNull();
-    type("点数", "400");
+    renderSignedIn(server, <Grant />);
     type("点数", "500");
     type("工单号", "R-1");
     expect(screen.queryByLabelText("密码")).toBeNull();
     expect(screen.queryByLabelText("验证码")).toBeNull();
     click("发放");
     expect(await screen.findByText(GRANTED)).toBeTruthy();
-    expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
-  });
-
-  it("shows the same prompt after expiry and sends only the code to verify-totp", async () => {
-    const server = fakeServer({ ...stepUp(), "POST /api/admin/commands/account.grant": ({ body }) => receipt(body, "account.grant", { message: GRANTED }) });
-    renderSignedIn(server, <Grant />, { proofUntil: new Date(Date.now() - 1000).toISOString() });
-    expect(screen.getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
-    type("点数", "500");
-    prove();
-    click("发放");
-    expect(await screen.findByText(GRANTED)).toBeTruthy();
-    expect(server.to("POST", "/api/admin/auth/sign-in/email")[0].body.email).toBe(EMAIL);
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
-  });
-
-  it("proof_required overrides the browser clock and keeps the key in the form alone for the same operation", async () => {
-    let n = 0;
-    const server = fakeServer({
-      ...stepUp(),
-      "POST /api/admin/commands/secret.set": ({ body }) => ++n === 1 ? { status: 403, json: { error: "proof_required", message: "验证码不对或已过期，请重新输入" } } : receipt(body, "secret.set", {}),
-    });
-    renderSignedIn(server, <CommandDialog command="secret.set" danger="site-key" title="更换" secretFields={["value"]}
-      fields={<Form.Item label="密钥" name="value"><Input.Password /></Form.Item>}
-      toInput={({ value }) => ({ value, slot: "test" })} submitText={() => "保存"} onClose={() => {}} />,
-      { proofUntil: new Date(Date.now() + 60_000).toISOString() });
-    type("密钥", "typed-test-value");
-    type("工单号", "R-1");
-    expect(screen.queryByTestId("proof")).toBeNull();
-    click("保存");
-    await screen.findByTestId("proof");
-    expect(screen.queryByText("验证码不对或已过期，请重新输入")).toBeNull();
-    expect(screen.getByLabelText("密钥").value === "typed-test-value").toBe(true);
-    expect(screen.getByLabelText("工单号").value).toBe("R-1");
-    expect(window.sessionStorage.length).toBe(0);
-    prove();
-    click("保存");
-    await screen.findByText(/已完成 · 操作号/);
-    const [first, retry] = server.to("POST", "/api/admin/commands/secret.set");
-    expect(retry.body.operationId).toBe(first.body.operationId);
-    expect(retry.body.input.value === "typed-test-value").toBe(true);
-    expect(screen.getByLabelText("密钥").value).toBe("");
-  });
-
-  it("a wrong code is the sign-in's refusal: the command is not sent", async () => {
-    const server = fakeServer({ ...stepUp(), "POST /api/admin/auth/two-factor/verify-totp": () => ({ status: 401, json: { error: "invalid_code" } }) });
-    renderSignedIn(server, <Grant />);
-    type("点数", "500");
-    prove();
-    click("发放");
-    expect(await screen.findByText("验证码不对或已过期，请重新输入")).toBeTruthy();
-    expect(server.to("POST", "/api/admin/commands/account.grant")).toHaveLength(0);
-    expect(screen.getByTestId("proof")).toBeTruthy();
-  });
-
-  it("the service's 「proof_required」 asks for the proof again even for the same request", async () => {
-    const server = fakeServer({ ...stepUp(), "POST /api/admin/commands/account.grant": () => ({ status: 403, json: { error: "proof_required", message: "验证码不对或已过期，请重新输入" } }) });
-    renderSignedIn(server, <Grant />);
-    type("点数", "500");
-    prove();
-    click("发放");
-    await waitFor(() => expect(server.to("POST", "/api/admin/commands/account.grant")).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "取消" }).disabled).toBe(false));
-    expect(screen.getByTestId("proof")).toBeTruthy();
-  });
-
-  it("asks for the sign-in address too when the page does not know it (after a reload)", async () => {
-    const server = fakeServer({ ...stepUp(), "POST /api/admin/commands/account.grant": ({ body }) => receipt(body, "account.grant", { message: GRANTED }) });
-    renderSignedIn(server, <Grant />, { email: null });
-    type("点数", "500");
-    type("登录邮箱", "owner@example.test");
-    prove();
-    click("发放");
-    expect(await screen.findByText(GRANTED)).toBeTruthy();
-    expect(server.to("POST", "/api/admin/auth/sign-in/email")[0].body.email).toBe("owner@example.test");
+    expect(server.calls.map((c) => c.path)).toEqual(["/api/admin/commands/account.grant"]);
+    expect(server.calls[0].body).toMatchObject({ input: { principalId: PERSON, points: "500" }, caseRef: "R-1" });
   });
 });
 

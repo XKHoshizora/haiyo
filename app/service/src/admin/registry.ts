@@ -58,10 +58,7 @@ export interface CommandServices {
  * reason categories it takes, its target, its audit field list, and `run(t, ctx, input)` on the dispatcher's transaction.
  */
 
-/**
- * `money` (also what people pay: 站点模型's prices), `stops-someone` and `site-key` (a key the whole site calls an outside service with is
- * set or cleared: 外部服务) require a current session proof. So does an ordinary command marked `proof`.
- */
+/** The kind of consequence a command has, including prices (`money`) and shared service keys (`site-key`). */
 export type Danger = "normal" | "money" | "stops-someone" | "site-key";
 
 /** The kinds of value an audit field may hold (§2e): a whole number, an id/token, an amount in micro-points (a digit string), a UTC day, a flag. */
@@ -102,8 +99,6 @@ export interface Command<I = any> {
   name: string;
   permission: Permission;
   danger: Danger;
-  /** Some ordinary commands also require a current proof, including restores and opening a report's material. */
-  proof?: true;
   input: z.ZodType<I>;
   reasons: readonly ReasonCategory[];
   /** What the operation id is bound to besides the input (an id token), or null (something new). */
@@ -118,9 +113,6 @@ export interface Command<I = any> {
 }
 
 export type Registry = Readonly<Record<string, Command>>;
-
-/** Every danger but normal, plus ordinary commands that explicitly require proof. */
-export const needsProof = (command: Pick<Command, "danger" | "proof">): boolean => command.danger !== "normal" || command.proof === true;
 
 /**
  * A refusal decided by the dispatcher or a command: its HTTP status and code, and the values its sentence names (`left` of

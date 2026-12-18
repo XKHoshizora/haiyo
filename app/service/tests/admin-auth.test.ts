@@ -8,6 +8,7 @@ import { buildApp } from "../src/app.ts";
 import { auditHash } from "../src/admin/audit.ts";
 import { OPERATOR_COOKIE_PREFIX, createOperatorAuth } from "../src/admin/auth.ts";
 import { OperatorRefused, bootstrapOwner, changeOperator, recoverOwner } from "../src/admin/operators.ts";
+import { COMMANDS } from "../src/admin/commands.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
@@ -16,7 +17,7 @@ import { totpCode } from "./helpers/totp.ts";
 /**
  * A2 of the back office (docs/design/2026-12-07-admin-foundation.md §2d, §4.3): the operators' login over HTTP on the admin host —
  * one-time atomic bootstrap with a setup link, enrolment-only sessions until a code is proven, offline backup codes, both recoveries,
- * the last owner, the three server-side clocks with the session replaced at enrolment and at each proof, and the throttles.
+ * the last owner, the login and idle limits across session replacements, and the throttles.
  */
 const ADMIN = "http://admin.localhost:5174";
 const ADMIN_HOST = "admin.localhost:5174";
@@ -87,11 +88,11 @@ async function ownerWithPassword(email = EMAIL, password = PASSWORD): Promise<{ 
 }
 
 /** Signs in with the password; for an enrolled owner, then with a code. */
-async function signIn(b: Browser, opts: { uri?: string; proof?: Record<string, unknown>; email?: string; password?: string } = {}) {
+async function signIn(b: Browser, opts: { uri?: string; email?: string; password?: string } = {}) {
   const first = await b.call("POST", "/api/admin/auth/sign-in/email", { email: opts.email ?? EMAIL, password: opts.password ?? PASSWORD });
   if (!opts.uri) return first;
   expect(first.json).toMatchObject({ twoFactorRedirect: true });
-  return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(opts.uri), ...(opts.proof ? { proof: opts.proof } : {}) });
+  return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(opts.uri) });
 }
 
 /** A fully enrolled owner and their signed-in browser. */
@@ -182,9 +183,12 @@ describe("enrolment-only until a code is proven", () => {
     const b = new Browser();
     expect((await signIn(b)).status).toBe(200);
     const first = b.cookie;
-    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null, role: "owner" });
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, role: "owner" });
     expect(await b.call("GET", "/api/admin/me")).toMatchObject({ status: 403, json: { error: "enrolment_required" } });
-    expect(await b.call("POST", "/api/admin/commands/account.grant", {})).toMatchObject({ status: 403, json: { error: "enrolment_required" } });
+    for (const command of Object.keys(COMMANDS)) {
+      const r = await b.call("POST", `/api/admin/commands/${command}`, {});
+      expect([command, r.status, r.json.error]).toEqual([command, 403, "enrolment_required"]);
+    }
     const before = await row(first);
     expect(before).toMatchObject({ enrolment_only: true, factor_at: null });
 
@@ -231,27 +235,36 @@ describe("enrolment-only until a code is proven", () => {
   });
 });
 
-describe("the session's six-hour proof", () => {
-  it("accepts an old client's proof field without validating it, rotates the session and keeps the original login", async () => {
+describe("session replacement and expiry", () => {
+  it("signing in again rotates the session and keeps the original login", async () => {
     const { b, uri } = await enrolledOwner();
     const old = b.cookie;
     const before = await row(old);
     await new Promise((r) => setTimeout(r, 30));
-    const proof = await signIn(b, { uri, proof: { operationId: "ignored" } });
-    expect(proof.status).toBe(200);
+    expect((await signIn(b, { uri })).status).toBe(200);
+    expect(b.cookie).not.toBe(old);
     const after = await row(b.cookie);
     expect(after.login_at.getTime()).toBe(before.login_at.getTime());
     expect(after.factor_at.getTime()).toBeGreaterThan(before.factor_at.getTime());
     const session = (await b.call("GET", "/api/admin/session")).json;
-    expect(session.proofUntil).toBe(new Date(after.factor_at.getTime() + 6 * 60 * 60 * 1000).toISOString());
+    expect(Object.keys(session).sort()).toEqual(["enrolmentOnly", "idleEndsAt", "loginEndsAt", "name", "operatorId", "role"]);
     expect((await new Browser().call("GET", "/api/admin/me", undefined, { cookie: old })).status).toBe(401);
-    await db.query("update operator_sessions set factor_at = now() - interval '6 hours 1 second' where session_id = $1", [after.session_id]);
-    expect((await b.call("GET", "/api/admin/session")).json.proofUntil).toBeNull();
   });
-});
 
-describe("the three clocks", () => {
-  it("the original login ends a session after 30 days whatever happens; 7 days without deliberate activity end it; background requests do not count", async () => {
+  it("a signed-out or idle-expired session cannot run a command", async () => {
+    const { b, uri } = await enrolledOwner();
+    const old = b.cookie;
+    const url = "/api/admin/commands/account.grant";
+    expect((await b.call("POST", "/api/admin/auth/sign-out", {})).status).toBe(200);
+    expect(await new Browser().call("POST", url, {}, { cookie: old })).toMatchObject({ status: 401, json: { error: "unauthenticated" } });
+
+    expect((await signIn(b, { uri })).status).toBe(200);
+    await db.query("update operator_sessions set activity_at = now() - interval '7 days' where session_id = $1", [(await row(b.cookie)).session_id]);
+    expect(await b.call("POST", url, {})).toMatchObject({ status: 401, json: { error: "session_expired" } });
+    expect((await db.query("select 1 from admin_operations")).rowCount).toBe(0);
+  });
+
+  it("seven days without deliberate activity end a session and background requests do not count", async () => {
     const { b } = await enrolledOwner();
     const r = await row(b.cookie);
     await db.query("update operator_sessions set activity_at = now() - interval '10 minutes' where session_id = $1", [r.session_id]);
@@ -285,7 +298,7 @@ describe("recovery", () => {
     const b = new Browser();
     expect((await b.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD })).json).toMatchObject({ twoFactorRedirect: true });
     expect((await b.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[0] })).status).toBe(200);
-    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
     expect((await b.call("GET", "/api/admin/me")).status).toBe(403);
     expect((await row(b.cookie)).factor_at).toBeNull();
     expect(await b.call("POST", "/api/admin/commands/account.grant", {})).toMatchObject({ status: 403, json: { error: "enrolment_required" } });
@@ -319,7 +332,7 @@ describe("recovery", () => {
     // A wrong code finishes nothing, and the login still asks everyone for a code.
     expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: "000000" })).status).toBe(401);
     expect((await db.query(`select "twoFactorEnabled" from operator_auth."user"`)).rows).toEqual([{ twoFactorEnabled: true }]);
-    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
 
     // The right one: the session is replaced by a full one, and the new authenticator is the login's.
     const before = b.cookie;
@@ -343,7 +356,7 @@ describe("recovery", () => {
     const c = new Browser();
     await c.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD });
     expect((await c.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[1] })).status).toBe(200);
-    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
+    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
     expect((await b.call("GET", "/api/admin/session")).status).toBe(401);
     expect((await db.query("select count(*)::int as n from operator_auth.session")).rows[0].n).toBe(1);
   });
@@ -361,7 +374,7 @@ describe("recovery", () => {
     const c = new Browser();
     expect((await c.call("POST", "/api/admin/auth/reset-password", { token: await setupToken(), newPassword: "new-owner-password-2" })).status).toBe(200);
     expect((await signIn(c, { password: "new-owner-password-2" })).status).toBe(200);
-    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true, proofUntil: null });
+    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
     expect((await db.query("select id from operators")).rows).toEqual([{ id: operatorId }]);
   });
 

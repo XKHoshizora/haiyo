@@ -1,17 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Form, Input, Modal, Radio, Result, Space, Spin, Typography } from "antd";
+import { useRef, useState } from "react";
+import { Alert, Button, Form, Input, Modal, Radio, Result, Spin, Typography } from "antd";
 import { newOperationId, useApi } from "./api.js";
-import { CASE_REF, CASE_REF_HINT, CHECKING, PROOF_LINE, REASONS, RETYPE_SECRET, UNCERTAIN, operationShort } from "./copy.js";
-import { useConfirmIdentity, useReadProof, useSession } from "./session.js";
+import { CASE_REF, CASE_REF_HINT, CHECKING, REASONS, RETYPE_SECRET, UNCERTAIN, operationShort } from "./copy.js";
 
 /**
- * One command, end to end (docs/design/2026-12-07-admin-foundation.md §2c, §2d, §2g, §3): form, password and code when needed,
- * pending, then the receipt (「操作号 …」) or the refusal's line.
+ * One command, end to end (docs/design/2026-12-07-admin-foundation.md §2c, §2g, §3). The form submits once, waits,
+ * then shows the receipt (「操作号 …」) or the refusal's line.
  *
  * - The operation id is made when the dialog first submits and kept until a receipt is shown: in memory, and in `sessionStorage`
  *   while an answer is awaited, so a reload during the wait still knows what was sent. A refusal keeps it (the service rolled the
  *   binding back with everything else); a new dialog is a new operation.
- * - The session deadline controls the prompt. The service can still ask for proof if the clocks disagree.
  * - A lost answer (the network, a gateway, a 5xx) shows 「发出去了没有还不确定」: the form is locked, and the operator's 「核对」 sends
  *   the SAME request again — the same operation id and body, which the service answers with the stored receipt if the first one
  *   committed and runs once if it never arrived (§2g "A retry after a lost answer never pays twice"). Nothing is ever re-sent by itself,
@@ -21,8 +19,7 @@ import { useConfirmIdentity, useReadProof, useSession } from "./session.js";
  *   is gone, so the dialog asks for it again and sends it under a NEW
  *   operation id — the service replays an operation by its id and the kept fields alone, so a value retyped under the old id would get
  *   the first request's receipt while the first value (if it arrived) stays in place; a new id stores what was typed now, whatever
- *   happened to the first. A receipt or a refusal clears the secret and its component fields (push's key id and .p8). The only
- *   exception is proof_required, so the operator can confirm without having to paste the key again.
+ *   happened to the first. A receipt or a refusal clears the secret and its component fields (push's key id and .p8).
  */
 
 const STORE_PREFIX = "haiyo-admin.operation.";
@@ -79,7 +76,6 @@ function requestOf(values, operationId, toInput, fixedReason) {
 export function CommandDialog({
   command,
   danger = "normal",
-  requireProof = danger !== "normal",
   reasons = REASONS,
   target = null,
   title,
@@ -98,7 +94,6 @@ export function CommandDialog({
   clearFields = secretFields,
 }) {
   const api = useApi();
-  const session = useSession();
   const [form] = Form.useForm();
   const key = storeKey(command, target);
   // The form's first values, fixed for the dialog's life (a new dialog is a new operation).
@@ -112,27 +107,6 @@ export function CommandDialog({
   const [refusal, setRefusal] = useState(null);
   const [answer, setAnswer] = useState(null);
   const operationRef = useRef(retyping ? null : (kept?.operationId ?? null));
-  const confirmIdentity = useConfirmIdentity();
-  const [proofRequired, setProofRequired] = useState(false);
-  const until = Date.parse(session.proofUntil);
-  const needsProof = proofRequired || (requireProof && !(until > Date.now()));
-
-  // The window may have been opened again in another tab since this one read it.
-  const readProof = useReadProof();
-  const [stale] = useState(needsProof);
-  useEffect(() => {
-    if (stale) void readProof();
-    // (Once, as the dialog opens.)
-  }, []);
-
-  // Show the fields at expiry even if the operator has left the form untouched.
-  useEffect(() => {
-    if (!requireProof || !Number.isFinite(until)) return;
-    const delay = until - Date.now();
-    if (delay <= 0) return;
-    const timer = setTimeout(() => setProofRequired(true), delay);
-    return () => clearTimeout(timer);
-  }, [requireProof, until]);
 
   async function send(body, checking = false) {
     // Kept for a reload: never a secret field (the whole request, secrets included, is in memory alone: `pending`).
@@ -163,13 +137,8 @@ export function CommandDialog({
       // A definite answer: nothing of this request committed (the service rolled it back whole).
       clearStored(key);
       setPending(null);
-      if (err?.code === "proof_required") {
-        // Expiry asks for confirmation. Only a failed sign-in should say the code was wrong.
-        setProofRequired(true);
-      } else {
-        blankTyped();
-        setRefusal(err?.line ?? String(err));
-      }
+      blankTyped();
+      setRefusal(err?.line ?? String(err));
       setPhase("form");
     }
   }
@@ -179,23 +148,10 @@ export function CommandDialog({
     const operationId = (operationRef.current ??= newOperationId());
     const body = requestOf(all, operationId, toInput, fixedReason);
     if (body === null) return;
-    if (needsProof) {
-      setPhase("proving");
-      try {
-        await confirmIdentity(all);
-      } catch (err) {
-        form.setFieldsValue({ code: "" });
-        setRefusal(err?.line ?? String(err));
-        setPhase("form");
-        return;
-      }
-      setProofRequired(false);
-      form.setFieldsValue({ password: "", code: "" });
-    }
     await send(body);
   }
 
-  const busy = phase === "proving" || phase === "pending" || phase === "checking";
+  const busy = phase === "pending" || phase === "checking";
   const locked = phase === "uncertain" || phase === "checking";
 
   let footer;
@@ -228,7 +184,7 @@ export function CommandDialog({
       {/* The form stays mounted (hidden while locked or done), so what the operator typed is still there after a check's refusal. */}
       <div style={phase === "receipt" || locked ? { display: "none" } : undefined}>
         {retyping ? <Alert type="warning" showIcon title={RETYPE_SECRET} style={{ marginBottom: 16 }} /> : null}
-        <Spin spinning={busy} description={phase === "proving" ? "正在确认是你……" : "正在提交……"}>
+        <Spin spinning={busy} description="正在提交……">
           <Form form={form} layout="vertical" initialValues={start} onValuesChange={(_, all) => setValues(all)} onFinish={submit} disabled={busy} requiredMark={false}>
             {fields}
             {fixedReason ? null : (
@@ -244,24 +200,6 @@ export function CommandDialog({
             {preview ? <div style={{ marginBottom: 12 }}>{preview(values)}</div> : null}
             {consequence ? (
               <Typography.Paragraph type="secondary">{typeof consequence === "function" ? consequence(values) : consequence}</Typography.Paragraph>
-            ) : null}
-            {needsProof ? (
-              <div data-testid="proof">
-                <Typography.Paragraph strong>{PROOF_LINE}</Typography.Paragraph>
-                {session.email ? null : (
-                  <Form.Item label="登录邮箱" name="email" rules={[{ required: true, message: "请输入登录邮箱" }]}>
-                    <Input autoComplete="username" />
-                  </Form.Item>
-                )}
-                <Space align="start" wrap>
-                  <Form.Item label="密码" name="password" rules={[{ required: true, message: "请输入密码" }]}>
-                    <Input.Password autoComplete="current-password" />
-                  </Form.Item>
-                  <Form.Item label="验证码" name="code" rules={[{ required: true, pattern: /^\s*[0-9]{6}\s*$/, message: "请输入验证器上的 6 位数字" }]}>
-                    <Input inputMode="numeric" autoComplete="one-time-code" maxLength={8} />
-                  </Form.Item>
-                </Space>
-              </div>
             ) : null}
             {refusal ? <Alert type="error" showIcon title={refusal} /> : null}
           </Form>

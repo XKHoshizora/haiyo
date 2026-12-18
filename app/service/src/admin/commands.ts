@@ -21,22 +21,21 @@ import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
-import { CommandRefused, needsProof, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
-import { proofUntil, requireOperator, type OperatorSession } from "./sessions.ts";
+import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
+import { requireOperator, type OperatorSession } from "./sessions.ts";
 
-export { CommandRefused, REASON_CATEGORIES, needsProof };
+export { CommandRefused, REASON_CATEGORIES };
 export type { Command, CommandContext, CommandResult, Registry };
 
 /**
  * The back office's command dispatcher (docs/design/2026-12-07-admin-foundation.md §2c, §2e, §2g), task A3. Every operator action is one
  * named command of `COMMANDS`; the admin app and the authenticated CLI both send it to `POST /api/admin/commands/<name>` with
- * `{operationId, input, reasonCategory, caseRef?}`. The actor and their role come from the session (`requireOperator`, all three clocks),
+ * `{operationId, input, reasonCategory, caseRef?}`. The actor and their role come from the session (`requireOperator`),
  * never from the request. In order:
  *  1. the envelope (strict), the reason the command takes, the command's ONE permission (`can`), its strict input schema;
  *  2. ONE transaction: the session, its operator and the role read AGAIN (a session ended or a permission taken away since the request
  *     came in refuses here, before any receipt or effect); the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
- *     as it is (the permission was just rechecked), a mismatch refused. Check the session's current proof for commands that need
- *     one. The effect, audit row, receipt and security-log row commit together.
+ *     as it is (the permission was just rechecked), a mismatch refused. The effect, audit row, receipt and security-log row commit together.
  *  3. after the commit: the audit row's log line (the witness), then the command's after-commit work.
  * A refusal at any step is an audit row with its code only (no target, no reason, no field) in a small transaction of its own, a
  * security-log row, and its log line. An unknown command name, a missing session and the throttle are security-log rows only (the audit's
@@ -203,7 +202,6 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         await logSecurity(t, { event: "command", code: "replayed", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
         return { row, receipt: bound.receipt, replayed: true };
       }
-      if (needsProof(command) && (await proofUntil(t, s.sessionId)) === null) throw new CommandRefused(403, "proof_required");
       const out = await command.run(t, ctx, input);
       checkResult(command, out);
       const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields }, auditId === null ? {} : { id: auditId });

@@ -15,7 +15,6 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
  * - `secret.clear {slot}` removes the stored one — the deployment variable that use's configuration names, if set, is used again at once;
  * - `secret.test {slot}` makes one cheap call for that use with the key as it would be called now and says works / refused /
  *   unreachable. It stores nothing (it leaves an audit row, as every command does).
- * Set and clear change what the site calls an outside service with: they need a fresh factor proof (`site-key`).
  *
  * THE VALUE is in the request alone. It is never in the receipt (slot, source, last four characters of a key of 12 or more, time), the
  * audit row (the slot only), a log line or an error (a refusal is a fixed code; nothing here throws with it), and no stored fingerprint

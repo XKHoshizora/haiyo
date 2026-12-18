@@ -3,6 +3,10 @@
 Status: design only, for review (2026-12-10). Not built. Builds on `2026-12-07-admin-foundation.md` (the dispatcher, audit, its
 "later: a `site_settings` table of declared, writable keys") and `2026-12-09-admin-external-services.md` (keys per use, live at once).
 
+**Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
+Operators enter their password and authenticator code at sign-in. Commands use that session until it ends.
+The owner still reviews the change, and the service checks the version shown on the page and records the operation.
+
 ## What there is today
 
 - **`SITE_MODELS`**, one JSON deployment variable: per model `id`, `label`, `tier` (free | paid), `protocol`, `baseUrl`, `apiKeyEnv`,

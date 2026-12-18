@@ -434,11 +434,11 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | --- | --- |
 | `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
-| `POST /api/admin/auth/two-factor/verify-totp` `{code}` | Finishes enrolment or answers the sign-in challenge. The new session has a six-hour proof and keeps the original login when replacing a session. Older clients' extra `proof` field is ignored. |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code}` | Finishes enrolment or answers the sign-in challenge. A new session replaces the same operator's valid session and keeps its original login time. |
 | `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
 | `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
 | `POST /api/admin/auth/sign-out` | Ends the session |
-| `GET /api/admin/session` | Any operator session, enrolment-only included. Returns `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt, proofUntil}`. The proof deadline is ISO or null. |
+| `GET /api/admin/session` | Any operator session, enrolment-only included. Returns `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}`. |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
@@ -470,11 +470,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   audit row in that transaction (actor `maintenance`, command `operator.bootstrap` / `operator.recover`, the operator's id)
   and prints the row's witness line; and it is refused, with nothing made or changed, when the setup mail cannot be queued
   for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
-- **Three clocks per session** run on database time (`src/admin/sessions.ts`). A session ends 30 days after the original
-  login or after 7 days without deliberate activity. Requests with `x-admin-background` leave activity unchanged.
-  The password and authenticator code at sign-in or dialog confirmation open all commands requiring proof for six hours.
-  Commands never renew this deadline. Confirmation replaces the session and preserves the original login.
-  Enrolment-only and backup-code sessions have no proof.
+- **Session limits** use database time (`src/admin/sessions.ts`). A session ends 30 days after the original login or after
+  7 days without deliberate activity. Requests with `x-admin-background` leave activity unchanged. Password and authenticator
+  code are checked at sign-in. Commands require a full session and the appropriate permission, with no further sign-in.
+  Password-only setup and backup-code recovery sessions can only finish enrolment.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
   credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
   are mailed. Only for an active owner (an owner resets other operators, later).
@@ -488,13 +487,12 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 
 **The dispatcher** (task A3, `src/admin/commands.ts`, `operations.ts`, `audit.ts`). Every operator action is one named command
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
-danger (`normal`, `money`, `stops-someone`, `site-key`: what it does — it colours the page's button), whether an ordinary
-command needs a factor proof all the same (`proof`), the reason categories it takes, its target, its audit field list and
+danger (`normal`, `money`, `stops-someone`, `site-key`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
 `{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
-`{personId}` (`people.disable`; the disable `stops-someone`, the restore `normal` with `proof`; **停用账号**, below);
+`{personId}` (`people.disable`; the disable `stops-someone`, the restore `normal`; **停用账号**, below);
 `agent.disable` `{reportId}` (`agents.moderate`, `stops-someone`), `agent.enable` `{agentId}` and `report.dismiss` `{reportId}`
-(`agents.moderate`, `normal` with `proof`) and `report.material` `{reportId}` (`reports.material`, `normal` with `proof`; **the
+(`agents.moderate`, `normal`) and `report.material` `{reportId}` (`reports.material`, `normal`; **the
 report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
@@ -503,15 +501,14 @@ come from the session, never from the request.
 - **One transaction**: the session, its operator and the role are read again (a session ended, an operator disabled or a
   permission taken away since the request came in is refused here: 401 / 403, nothing made, no receipt handed out); the
   operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
-  (`admin_operations`); a command that needs a proof (`needsProof`: a `money`, `stops-someone` or `site-key` one, and an
-  ordinary one marked `proof`) checks the session proof in that transaction. Expiry returns 403 `proof_required`.
+  (`admin_operations`).
   The effect, audit row, receipt and security-log row commit together.
 - **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
   code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
   `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
   401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
-  (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
+  (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 429
   `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
   `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`: 404
   `not_found`, 409 `already_handled`; `report.material`: 404 `not_found`).
@@ -558,7 +555,7 @@ come from the session, never from the request.
   「会立刻结束：{running} 个正在进行的回复、{queued} 个排队的回复、{errands} 个进行中的托办；恢复账号后它们不会自动继续。」 The
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
-- `person.restore {personId}` (`normal`, with `proof`: requires a current session proof) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
+- `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
 
 **The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
@@ -606,17 +603,15 @@ report is closed by `report.dismiss`. `agent.disable` refuses a report that is n
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
 agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
 **恢复 Agent**: `agent.enable {agentId}` lifts the live Agent's own ban (`{agentId, wasDisabled}`, 404 `not_found` if gone).
-The report's outcome stays. A look row (`reason: "look"`) offers material alone. Every one of these actions and both account
-actions require the session proof, including ordinary commands marked `proof`. If it has expired, the dispatcher
-returns 403 `proof_required` and the dialog asks for a password and code.
-**查看举报材料**: `report.material {reportId}` (an Agent report or a look report; with its proof) writes its audit row `{kind, hasNote,
+The report's outcome stays. A look row (`reason: "look"`) offers material alone.
+**查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
 hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
 (`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
 a receipt, an audit row or a log line.
 
 **Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
 Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
-taken before the row is written) and carries no note. Every money command is `money` (requires a current session proof), needs the
+taken before the row is written) and carries no note. Every money command is `money`, needs the
 operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
   `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
@@ -684,13 +679,13 @@ at each send and holds one numbered credential at a time (Push notifications).
   Push's row also has `apple`: what Apple last said of the pair in effect, `[{env: "production" | "sandbox", answer:
   "delivered" | "refused" | "none", at}]`, for each environment the site has phones in or Apple has answered on (held in
   memory by the sender: a restart, or a new pair, starts at `none`).
-- `secret.set` `{slot, value}` (`site.secrets`, `site-key`: requires a current session proof): `value` 8–1000 printable characters,
+- `secret.set` `{slot, value}` (`site.secrets`, `site-key`): `value` 8–1000 printable characters,
   the white space around it dropped — for `push`, the JSON `{"keyId", "p8"}` (the two strings; at most 10 000 characters),
   checked as start-up checks `APNS_KEY_ID` and `APNS_KEY_P8` and refused when it fails, 400 `push_pair_refused` with
   `wrong` `key_id` | `p8` | `both` (nothing stored). The receipt's `result`: `{slot, source: "table", last4, updatedAt}`; audit field
   `{slot}`. The value is in the request alone: not in the receipt, the audit row, a log line or an error, and in no stored
   hash. The operation's fingerprint covers the slot alone, so the same operation id with the same slot answers its stored
-  receipt whatever was typed. The dialog keeps the typed key in memory during a proof prompt.
+  receipt whatever was typed.
 - `secret.clear` `{slot}` (`site.secrets`, `site-key`): removes that use's stored key; the deployment variable its
   configuration names, if set, is used again at once. `result`: `{slot, wasSet, source: "variable" | "none", last4: null,
   updatedAt: null}`.
@@ -753,8 +748,8 @@ Every site model's call carries its key's origins as `keyOrigins`. A connection'
   is said to see. `error`: `key_of_other_vendor` (`vendor`), `address_refused`, `key_refused`, `unreachable`, `nothing_answers`,
   `model_refused`, `no_key`, `trial_gone`, `key_needed_again` (a connection's stored key is not sent to an address on no origin
   it was entered for: the key is entered again). Sight counts only when the model named the picture's colour.
-- Commands, the owner's, each under one lock and holding the live version as the page saw it (`expected`; another written since:
-  409 `site_changed`), use the same six-hour proof as the rest of the back office. A new recipient of people's words
+- Only the owner can run these commands. Each checks the version the page showed (`expected`) under one lock and
+  refuses a stale version with 409 `site_changed`. A new recipient of people's words
   is named at the choice and triggers a notice to every active owner.
   `connection.save {trialId, expected, models: [{model, tier, audience: all | me}]}` (`site.secrets`; a vendor connected — its
   key stored under `connection:<id>` — or more models of one; each model tried in that trial and with a known official price:

@@ -131,6 +131,24 @@ describe("the address remembered on this device", () => {
     }
   });
 
+  it("the same tab can prefill the accepted address after sign-out when storage is unavailable", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+    try {
+      const { server } = authServer();
+      renderApp(server);
+      await screen.findByLabelText("邮箱");
+      type("邮箱", "owner@example.test");
+      await signIn();
+      click("退出登录");
+      expect(await screen.findByLabelText("邮箱")).toHaveProperty("value", "owner@example.test");
+      expect(window.localStorage.getItem(REMEMBERED)).toBeNull();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   it("a fresh page starts with it; 「换一个邮箱」 empties the field and forgets it", async () => {
     window.localStorage.setItem(REMEMBERED, "owner@example.test");
     const { server } = authServer();

@@ -51,13 +51,6 @@ function servicesServer(extra = {}, { secrets = HIS, permissions = ALL_PERMISSIO
 const setReceipt = (body) => receipt(body, "secret.set", { slot: body.input.slot, source: "table", last4: "6789", updatedAt: "2026-12-10T01:02:03.000Z" });
 const tested = (body, outcome) => receipt(body, "secret.test", { slot: body.input.slot, source: "variable", outcome });
 
-/** The page's proof (the sign-in address is not known after `renderApp`: it is asked too). */
-const prove = () => {
-  type("登录邮箱", "owner@example.test");
-  type("密码", "owner-password-0001");
-  type("验证码", "123456");
-};
-
 /** A use's row, by its slot (antd's row key). */
 async function rowOf(slot) {
   await waitFor(() => expect(document.querySelector(`tr[data-row-key="${slot}"]`)).toBeTruthy());
@@ -310,18 +303,14 @@ describe("更换 / 填写", () => {
     expect(field.getAttribute("type")).toBe("password");
     expect(field.getAttribute("autocomplete")).toBe("off");
     expect(within(dialog).queryByText("原因")).toBeNull();
-    expect(within(dialog).getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
 
     type("密钥", `  ${KEY}  `);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥 ····6789 · 操作号 /)).toBeTruthy();
 
     // Sent once, trimmed, for that one use, in the command alone.
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "u-image", value: KEY }, reasonCategory: "other" });
-    const [verify] = server.to("POST", "/api/admin/auth/two-factor/verify-totp");
-    expect(verify.body).toEqual({ code: "123456" });
     expect(server.calls.filter((c) => JSON.stringify(c.body ?? null).includes(KEY))).toHaveLength(1);
     // While the answer was awaited the request was kept for a reload — without the key.
     expect(setItem).toHaveBeenCalledWith(STORED("u-image"), JSON.stringify({ operationId: sent.body.operationId, input: { slot: "u-image" }, reasonCategory: "other" }));
@@ -366,7 +355,6 @@ describe("更换 / 填写", () => {
     fireEvent.click(within(main).getByRole("button", { name: "更换" }));
     const dialog = await screen.findByRole("dialog");
     type("密钥", KEY);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥/)).toBeTruthy();
     await waitFor(() => expect(outcomeOf(document.querySelector('tr[data-row-key="u-judge1"]'))).toBe(""));
@@ -382,7 +370,6 @@ describe("更换 / 填写", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("填写密钥：照图改图")).toBeTruthy();
     type("密钥", KEY);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("发出去了没有还不确定")).toBeTruthy();
 
@@ -413,14 +400,12 @@ describe("更换 / 填写", () => {
     expect(within(dialog).getByLabelText("密钥").value).toBe("");
 
     type("密钥", KEY);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥 ····6789 · 操作号 /)).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body.operationId).toMatch(UUID);
     expect(sent.body.operationId).not.toBe(OLD);
     expect(sent.body.input).toEqual({ slot: "u-edit", value: KEY });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     expect(setItem.mock.calls.flat().join("\n")).not.toContain(KEY);
     expect(storageText()).toBe("");
   });
@@ -431,7 +416,6 @@ describe("更换 / 填写", () => {
     fireEvent.click(within(await rowOf("u-search")).getByRole("button", { name: "更换" }));
     const dialog = await screen.findByRole("dialog");
     type("密钥", "has a space");
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText("密钥应为 8 到 1000 个英文字母、数字或符号，中间不能有空格")).toBeTruthy();
     expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
@@ -494,7 +478,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect(outcomeOf(push)).not.toContain("能正常调用");
   });
 
-  it("更换 asks for the key id and the .p8 (pasted), sends them as ONE value in secret.set alone — not in storage, not in the proof — and clears both after the receipt", async () => {
+  it("更换 sends the pasted key pair as one value in secret.set, keeps it out of storage and clears both fields after the receipt", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     const server = servicesServer({ "POST /api/admin/commands/secret.set": ({ body }) => pushReceipt(body) }, { secrets: [PUSH] });
     renderApp(server, "/services");
@@ -509,13 +493,11 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect(hintUnder("密钥文件（.p8）")).toBe("创建密钥时下载的 .p8 文件，只能下载一次");
     type("密钥编号（Key ID）", ` ${KEY_ID} `);
     type("密钥文件（.p8）", P8);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
 
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "p1", value: JSON.stringify({ keyId: KEY_ID, p8: P8 }) }, reasonCategory: "other" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     for (const secret of [P8_BODY, KEY_ID]) {
       expect([secret, server.calls.filter((c) => JSON.stringify(c.body ?? null).includes(secret)).length]).toEqual([secret, 1]);
       expect([secret, setItem.mock.calls.flat().join("\n").includes(secret)]).toEqual([secret, false]);
@@ -540,12 +522,10 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     fireEvent.change(chooser, { target: { files: [new File([P8], "AuthKey_NEWKEY0001.p8", { type: "application/octet-stream" })] } });
     await waitFor(() => expect(within(dialog).getByLabelText("密钥文件（.p8）").value).toBe(P8));
     type("密钥编号（Key ID）", KEY_ID);
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/secret.set");
     expect(sent.body.input).toEqual({ slot: "p1", value: JSON.stringify({ keyId: KEY_ID, p8: P8 }) });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     expect(setItem.mock.calls.flat().join("\n")).not.toContain(P8_BODY);
     expect(storageText()).toBe("");
     expect(onPage()).not.toContain(P8_BODY);
@@ -564,7 +544,6 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     renderApp(server, "/services");
     fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "更换" }));
     const dialog = await screen.findByRole("dialog");
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(await within(dialog).findByText("密钥编号应为 10 位大写字母或数字，在苹果后台这把密钥的详情里")).toBeTruthy();
     expect(within(dialog).getByText("请粘贴 .p8 文件的全部内容，或选择这个文件")).toBeTruthy();
@@ -583,7 +562,6 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect([within(dialog).getByLabelText("密钥编号（Key ID）").value, within(dialog).getByLabelText("密钥文件（.p8）").value]).toEqual(["", ""]);
     expect(onPage().includes(P8_BODY)).toBe(false);
 
-    expect(within(dialog).queryByTestId("proof")).toBeNull();
     type("密钥编号（Key ID）", KEY_ID);
     type("密钥文件（.p8）", P8);
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
@@ -660,7 +638,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
 });
 
 describe("清除", () => {
-  it("names the one use and what happens to it, asks for the proof, sends secret.clear for that slot, and says what answers now", async () => {
+  it("names the one use and what happens to it, sends secret.clear for that slot, and says what answers now", async () => {
     const server = servicesServer(
       { "POST /api/admin/commands/secret.clear": ({ body }) => receipt(body, "secret.clear", { slot: body.input.slot, wasSet: true, source: "variable", last4: null, updatedAt: null }) },
       { secrets: AFTER_IMAGE_SET },
@@ -670,13 +648,10 @@ describe("清除", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("清除密钥：画图")).toBeTruthy();
     expect(within(dialog).getByText("清除后，画图 改用部署变量里的密钥（如果有），立即生效。")).toBeTruthy();
-    expect(within(dialog).getByText("确认是你本人。接下来 6 小时内不再问。")).toBeTruthy();
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "清除" }));
     expect(await screen.findByText(/^已清除，现在改用部署变量里的密钥 · 操作号 /)).toBeTruthy();
     const [sent] = server.to("POST", "/api/admin/commands/secret.clear");
     expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "u-image" }, reasonCategory: "other" });
-    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456" });
     await waitFor(() => expect(server.to("GET", "/api/admin/secrets")).toHaveLength(2));
   });
 
@@ -688,7 +663,6 @@ describe("清除", () => {
     renderApp(server, "/services");
     fireEvent.click(within(await rowOf("t2")).getByRole("button", { name: "清除" }));
     const dialog = await screen.findByRole("dialog");
-    prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "清除" }));
     expect(await screen.findByText(/^已清除，现在没有可用的密钥 · 操作号 /)).toBeTruthy();
   });

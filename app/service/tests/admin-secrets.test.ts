@@ -463,11 +463,8 @@ describe("the typed value is in the sealed row and nowhere else", () => {
     // The same operation, sent again (a lost answer): its stored receipt.
     expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: true, receipt: { result: { slot: C1, last4: "4T9x" } } });
     expect((await post(o, "secret.test", body({ slot: C1 }))).status).toBe(200);
-    // Refusals that carry the value in their input: no proof; a slot the configuration does not have; a variable's name where the slot
+    // Refusals that carry the value in their input: a slot the configuration does not have; a variable's name where the slot
     // goes; a value the schema refuses; an unknown field.
-    await o.expireProof();
-    expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
-    answers.push(await o.prove());
     expect((await set(o, "image_edit", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
     expect((await set(o, "chat_models:EXTSVC_UNUSED_KEY", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
     expect((await set(o, "AUTH_SECRET", TYPED)).json).toMatchObject({ error: "invalid_input" });
@@ -556,23 +553,10 @@ describe("what is refused", () => {
     expect(new Set(rows.map((r) => r.outcome))).toEqual(new Set(["secret_slot_refused", "invalid_input"]));
   });
 
-  it("set and clear share the session's proof while test works after expiry", async () => {
-    const o = await enrolledOwner(app, db);
-    await o.expireProof();
-    expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
-    expect((await post(o, "secret.clear", body({ slot: C1 }))).json).toMatchObject({ error: "proof_required" });
-    expect(await stored()).toEqual([]);
-    expect((await post(o, "secret.test", body({ slot: C1 }))).status).toBe(200);
-    answers.push(await o.prove());
-    expect((await set(o, C1, TYPED)).status).toBe(200);
-    expect((await clear(o, C1)).status).toBe(200);
-  });
-
   it("every role but the owner: 403 forbidden for the three commands and the page, each command's refusal a row; nothing is stored", async () => {
     const o = await enrolledOwner(app, db);
     for (const role of ROLES.filter((r) => r !== "owner")) {
       await db.query("update operators set role = $2 where id = $1", [o.operatorId, role]);
-      // (The permission is looked at before any proof: none is made here.)
       expect([role, (await post(o, "secret.set", body({ slot: C1, value: TYPED }))).status]).toEqual([role, 403]);
       expect([role, (await post(o, "secret.clear", body({ slot: C1 }))).status]).toEqual([role, 403]);
       expect([role, (await post(o, "secret.test", body({ slot: C1 }))).json]).toEqual([role, { error: "forbidden" }]);
