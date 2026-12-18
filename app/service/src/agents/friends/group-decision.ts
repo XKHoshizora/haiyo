@@ -32,7 +32,7 @@ function namesIn(text: string): (name: string) => boolean {
  * being the writer, does not make the other Agent of that name the one the message meant. A picked mention names its id, even when
  * the text alone would be ambiguous. Agent posts carry no picked mentions, so a written full handle counts too. */
 export function candidates<T extends Candidate>(
-  all: T[], writer: string, text: string, mentions: string[],
+  all: T[], writer: string, text: string, mentions: string[], person = false,
 ): Array<T & { label: string; named: boolean; mentioned: boolean }> {
   const counts = new Map<string, number>();
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
@@ -41,7 +41,8 @@ export function candidates<T extends Candidate>(
   const says = namesIn(text);
   // When more than six names occur, a picked mention is the one unambiguous address even if the other names are in prose.
   for (const m of all) if (handles.has("@" + m.handle.toLowerCase()) || (counts.get(m.name) === 1 && says(m.name))) named.add(m.id);
-  return all.filter((m) => !m.unavailable && m.id !== writer && (m.proactive || mentions.includes(m.id)))
+  // 主动参与 is about speaking unasked. A person who writes to the room has asked: every Agent may be the one addressed.
+  return all.filter((m) => !m.unavailable && m.id !== writer && (m.proactive || person || mentions.includes(m.id)))
     .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
     .sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || Number(b.named) - Number(a.named) || a.last - b.last);
 }

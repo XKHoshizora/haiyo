@@ -42,6 +42,10 @@ it("the judge sees the measured room shape and each namesake has a distinct labe
 
 it("only a resolved call reaches a quiet Agent and neither a call nor a name brings back the writer", () => {
   const quiet = roster.slice(0, 3).map((m) => ({ ...m, proactive: false }));
+  // A person who writes to the room has asked: quiet Agents can be the ones addressed, and the writer still cannot.
+  expect(candidates(quiet, "9", "", [], true).map((m) => m.id)).toEqual(["0", "1", "2"]);
+  expect(candidates(quiet, "0", "", [], true).map((m) => m.id)).toEqual(["1", "2"]);
+  expect(candidates(quiet, "9", "", [])).toHaveLength(0);
   expect(candidates(quiet, "0", quiet[2]!.name, ["0"])).toHaveLength(0);
   const called = candidates(quiet, "0", "", ["1"]);
   expect(groupQuestions(called, true, "on")[0]!.questions.map((q) => q.key)).toEqual(["hush", "closing"]);

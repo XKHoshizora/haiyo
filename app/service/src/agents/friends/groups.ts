@@ -161,7 +161,7 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
        join memberships m on m.conversation_id = c.id and m.principal_id = $2 and m.left_seq is null and not m.group_stopped
        join agents a on a.principal_id = m.principal_id join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
       where c.id = $1 and c.closed_at is null and not g.fused and g.revision = $3 and g.waiting[1] = $2
-        and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' = 'called')
+        and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' in ('called', 'addressed'))
         and not exists (select 1 from messages am where am.conversation_id = c.id and ${refusedInGroup("am.sender_id", "a.principal_id")}
               and am.seq in (select jsonb_array_elements_text(coalesce(g.causes -> ($2::uuid)::text -> 'asked',
                 case when g.causes -> ($2::uuid)::text ->> 'writer' = 'person' then jsonb_build_array(g.causes -> ($2::uuid)::text -> 'seq') end))::bigint))
@@ -248,7 +248,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   if (!snapshot) return null;
   const { message, roster, shut } = snapshot;
   // Left out of the line altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on it.
-  const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id)).filter((m) => !shut.has(m.id));
+  const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id), message.human).filter((m) => !shut.has(m.id));
   const spent = new Map<string, boolean>();
   const options: typeof ranked = [];
   const now = new Date();
@@ -279,7 +279,11 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
     : null;
   const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
-  const { picks, observed } = decideLine(options, answers, message.human, config.friends);
+  const decided = decideLine(options, answers, message.human, config.friends);
+  // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
+  const quietOnes = new Set(roster.filter((m) => !m.proactive).map((m) => m.id));
+  const picks = decided.picks.filter((m) => m.why !== "adds" || !quietOnes.has(m.id));
+  const { observed } = decided;
   // A person asked for quiet. Nobody brings anything up here until a person writes again, however long that takes.
   const quiet = message.human && toldToStop(answers, config.friends) === true;
 
@@ -421,7 +425,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   const { revision } = turn;
   const skip = () => skipGroupHead(t, speaker, revision);
   const cause = turn.causes[agent.id];
-  if (!agent.model || (!agent.proactive && cause?.why !== "called") || await groupSpeaks(t, config, speaker, turn.revision)) {
+  if (!agent.model || (!agent.proactive && cause?.why !== "called" && cause?.why !== "addressed") || await groupSpeaks(t, config, speaker, turn.revision)) {
     await skip();
     return { dropped: "agent" };
   }

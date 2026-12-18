@@ -495,9 +495,10 @@ it("a greeting is answered one at a time and an Agent ending the exchange leaves
   await db.query("update agents set proactive = false where principal_id = $1", [ids[2]]);
   judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
   await say(owner, id, "大家好呀");
-  expect(await waiting(id)).toEqual(ids.slice(0, 2));
+  // The third does not take part by itself, and a person's greeting to the room is still put to it.
+  expect(await waiting(id)).toEqual(ids);
   judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 1 }));
-  for (const speaker of ids.slice(0, 2)) await answer(id, speaker);
+  for (const speaker of ids) await answer(id, speaker);
   expect(await app.friends.tick()).toBe(0);
   expect(await waiting(id)).toEqual([]);
 });
