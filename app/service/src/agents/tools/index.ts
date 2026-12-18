@@ -375,7 +375,7 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
       // (`officeStatus`); every other reply exactly as before.
       const cards = deps.config.chatChoices === "on" && where.choices && (where.place === "own" || where.place === "group") && !where.timed
-        ? [choiceSpec, ...(where.place === "group" && where.poll && !where.tapOnly ? [pollSpec] : [])] : [];
+        ? [choiceSpec, ...(where.place === "group" && where.poll ? [pollSpec] : [])] : [];
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
         sending
           ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}) }

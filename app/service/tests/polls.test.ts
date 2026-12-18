@@ -193,7 +193,7 @@ it("a departing voter stays named, a pending deletion cannot tap, and a tombston
   expect(result.voters.find((v: {id: string}) => v.id === guest.id).name).toBe("已注销用户");
 });
 
-it("a choice tap alone cannot start a poll, and undoing 162 preserves the choice and the poll's words", async () => {
+it("a tap on the Agent's own option can start a poll, and undoing 162 preserves the choice and the poll's words", async () => {
   const { owner, guest, room, ask } = await prepare();
   const seq = await ask(guest);
   await answer(owner, room, seq, 0);
@@ -204,7 +204,7 @@ it("a choice tap alone cannot start a poll, and undoing 162 preserves the choice
   expect((await api(app, guest, "POST", path(room) + "/" + choice + "/card", { option: 1, clientTxn: "choose" })).status).toBe(201);
   gateway.reply("好");
   await app.agentWorker.runOnce();
-  expect(gateway.calls.at(-1)?.tools?.some(t => t.name === "start_poll")).toBe(false);
+  expect(gateway.calls.at(-1)?.tools?.some(t => t.name === "start_poll")).toBe(true);
   expect((await read(owner, room, seq)).card.closed).toBeNull();
   await app.realtime.idle();
   const url = testDatabaseUrl();

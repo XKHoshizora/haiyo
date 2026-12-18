@@ -2845,7 +2845,8 @@ export class DbAgentPort implements AgentPort {
       // tap cannot displace that call, even if the tap came last.
       const target = inSite && !unasked && timed === null && !state.follow_up_of
         ? evidence.find(c => !away || calls.includes(c.callSeq)) : undefined;
-      const poll = mayOffer && place === "group" && target && target.seq === target.callSeq && hasVisibleText(target.text)
+      // A tap on the Agent's own option may start a vote or a list too: neither can authorize anything, and the person who tapped is the one who asked.
+      const poll = mayOffer && place === "group" && target && hasVisibleText(target.text)
         && await groupCanPoll(t, run.conversationId);
       let offer: Offer | null =
         mayOffer
@@ -5122,7 +5123,7 @@ export class DbAgentPort implements AgentPort {
       if (!flags.tools.source || this.deps.config.chatChoices !== "on") return { output: { error: UNUSABLE } };
       if (flags.choice) return { output: { state: "already_offered", note: "这条回复已有一组选项，其余内容请用文字说明。" } };
       if (call.name === START_POLL) {
-        if (flags.place !== "group" || !flags.tools.poll || flags.tools.tapOnly) return { output: { error: UNUSABLE } };
+        if (flags.place !== "group" || !flags.tools.poll) return { output: { error: UNUSABLE } };
         const plan = await planPoll(this.deps.db, run, flags.tools.source, call.input);
         if (plan.card) flags.choice = plan.card;
         if (plan.point) flags.pollPoint = plan.point;
