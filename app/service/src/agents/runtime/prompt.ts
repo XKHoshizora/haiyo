@@ -158,12 +158,19 @@ export const DRAW_RULES = [
  * What an Agent can show by writing it (app/web/src/ui/DiagramBlock.jsx): told to every reply in a chat, whoever asked, for it costs no
  * picture. Without it an Agent asked for a moving SVG paid for a still picture (seen 2026-12-18).
  */
-export const DIAGRAM_LINE =
+/** How a drawing is written into a reply: the part every reply that may draw this way is told. */
+export const DIAGRAM_HOW =
   "聊天里能直接显示你写的图：流程图、时序图写成 ```mermaid 代码块；示意图、会动的图写成 ```svg 代码块，里面是一段完整的 <svg>，写明 viewBox，" +
   "动画用 <animate>、<animateTransform> 或 CSS，不能用脚本和外部图片。" +
   "凭判断给几个选项评高低时写成评分（只有很高、较高、中等、较低、很低五档；比真实的数字写成 Markdown 表格）：\n```ratings\n公园 | 较高 | 近，人多\n```\n" +
-  "讲由哪几层组成时写成分层图，* 标主要的一层：\n```layers\n顾客 | 外卖\n* 厨房：出菜 [炒, 煮]\n```\n" +
+  "讲由哪几层组成时写成分层图，* 标主要的一层：\n```layers\n顾客 | 外卖\n* 厨房：出菜 [炒, 煮]\n```";
+
+export const DIAGRAM_LINE =
+  DIAGRAM_HOW + "\n" +
   "对方要 SVG、动画、流程图、结构图、对比、表格时都直接写在回复里，不要用画图工具代替；要照片、插画时才画图。平常聊天不用配图。";
+
+/** In a group of Agents nothing draws pictures: what can be shown is what is written into the reply. */
+export const DIAGRAM_LINE_GROUP = DIAGRAM_HOW + "\n" + "要用图、对比、流程、结构说清一件事时直接写在回复里；别人已经画过的不重复画。平常聊天不用配图。";
 
 /** The line of a reply somebody other than the owner caused, while the site draws for owners. */
 export const DRAW_OWNER_ONLY = "你现在只在主人自己让你画图的时候才能画，这次回复画不了图。有人想让你画图时，用你自己的话告诉对方现在还不能替别人画。";
