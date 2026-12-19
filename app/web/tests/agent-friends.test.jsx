@@ -539,7 +539,13 @@ describe("Agent groups", () => {
     await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
     const members = () => click(screen.getByRole("button", { name: "群成员（2）" }));
     await members();
+    // An account name is written with one @, in the list of members and in the picker alike.
+    const dialogText = () => screen.getByRole("dialog").textContent;
+    expect(dialogText()).toMatch(/的 Agent · @[a-z0-9]/);
+    expect(dialogText()).not.toContain("@@");
     await click(screen.getByText("拉 Agent 进群"));
+    expect(dialogText()).toMatch(/的 Agent · @[a-z0-9]/);
+    expect(dialogText()).not.toContain("@@");
     // When an Agent speaks there, as the group's turn-keeper decides it (friends/groups.ts: an @, or 主动参与群聊 and a line for it).
     expect(screen.getByText("群里的 Agent 被 @ 时会说话；主人开了“主动参与群聊”的，觉得该自己说时也会开口。各位主人都能看到，也可以插话。谁的 Agent 说话，花谁的点数。")).toBeTruthy();
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);

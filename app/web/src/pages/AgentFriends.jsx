@@ -59,7 +59,7 @@ function AgentPicker({ conv, onClose }) {
     if (!a.deleted && !a.external && !joined.has(a.id)) options.set(a.id, { ...a, owner: "你" });
   }
   for (const { friend } of held?.friends ?? []) {
-    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, name: shownNameOf(state, friend), owner: friend.ownerName });
+    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, name: shownNameOf(state, friend), owner: friend.ownerName, handle: `@${friend.handle}` });
   }
   const chosen = picked.filter((id) => options.has(id));
   const full = joined.size + chosen.length >= 500;
@@ -85,7 +85,7 @@ function AgentPicker({ conv, onClose }) {
               <input type="checkbox" checked={checked} disabled={!checked && full}
                 onChange={() => setPicked(checked ? chosen.filter((id) => id !== a.id) : [...chosen, a.id])} />
               <Avatar id={a.id} size={28} name={a.name} />
-              <span>{a.name}<small>{a.owner}的 Agent · @{a.handle}</small></span>
+              <span>{a.name}<small>{a.owner}的 Agent · {a.handle}</small></span>
             </label>
           );
         })}
@@ -139,7 +139,7 @@ export function AgentGroupBar({ conv }) {
               <Avatar id={id} size={36} />
               <div className="row-body">
                 <strong>{name}</strong>
-                {ownerId && <p className="muted">{nameOf(state, mine ? ME : ownerId)}的 Agent · @{state.agents[id]?.handle}</p>}
+                {ownerId && <p className="muted">{nameOf(state, mine ? ME : ownerId)}的 Agent{state.agents[id] ? ` · ${state.agents[id].handle}` : ""}</p>}
                 {manage && mine && <Btn small disabled={busy !== null} onClick={() => change(() => actions.pauseGroupAgent(conv.id, id, !stopped))}>
                   {stopped ? resumeLabel(name) : pauseLabel(name)}
                 </Btn>}
