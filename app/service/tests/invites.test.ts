@@ -118,7 +118,7 @@ describe("invite codes good for several sign-ups", () => {
     expect(await pendingCount(code)).toBe(0);
   });
 
-  test("two verifications racing for the last use: exactly one account becomes real, the other is refused and stays unverified", async () => {
+  test("two verifications racing for the last use: one account becomes real and the other handle is freed", async () => {
     for (let round = 0; round < 3; round++) {
       const { code } = await makeInvite(db, { ttlHours: 1, uses: 3 });
       for (const k of [0, 1, 2, 3]) expect(await register(code, `r${round}_${k}`)).toEqual(CREATED);
@@ -130,8 +130,8 @@ describe("invite codes good for several sign-ups", () => {
       expect(results[loser]!.to).toContain("error=INVITE_USED_UP");
       expect(await row(code)).toMatchObject({ uses: 3, maxUses: 3 });
       expect(await principals(code)).toHaveLength(3);
-      expect(await verified(`r${round}_${2 + loser}`)).toBe(false);
-      expect(await pendingCount(code)).toBe(1);
+      expect(await accounts(`r${round}_${2 + loser}`)).toBe(0);
+      expect(await pendingCount(code)).toBe(0);
     }
   });
 
@@ -188,9 +188,37 @@ describe("invite codes good for several sign-ups", () => {
     expect(await register(code, "x2")).toEqual(CREATED);
     expect(OK((await verify("x1")).to)).toBe(true);
     expect(await row(code)).toMatchObject({ uses: 1 });
-    // The single use is gone: the other pending sign-up is refused at verification, and stays unverified.
+    // The single use is gone. The refused sign-up no longer holds its handle.
     expect((await verify("x2")).to).toContain("error=INVITE_USED_UP");
-    expect(await verified("x2")).toBe(false);
+    expect(await accounts("x2")).toBe(0);
+  });
+
+  test.each(["used", "revoked"])("a proved address can register again with the same handle after its code was %s", async (reason) => {
+    const code = await createInvite(db, { ttlHours: 1 });
+    const next = await createInvite(db, { ttlHours: 1 });
+    expect(await register(code, "retry")).toEqual(CREATED);
+    const old = await mailLink(app, "ivretry@example.test", "verify_email");
+    if (reason === "used") expect(OK((await join(code, "last")).to)).toBe(true);
+    else expect((await revokeInvite(db, hashInviteCode(code).slice(0, 8))).ok).toBe(true);
+    expect((await register(next, "retry")).status).toBe(409);
+    expect((await verify("retry")).to).toContain("error=INVITE_USED_UP");
+    expect(await register(next, "retry")).toEqual(CREATED);
+    expect((await app.inject({ method: "GET", url: old })).headers.location).toContain("error=INVALID_TOKEN");
+    expect(await verified("retry")).toBe(false);
+    expect(OK((await verify("retry")).to)).toBe(true);
+    expect(await verified("retry")).toBe(true);
+    expect((await row(next)).uses).toBe(1);
+  });
+
+  test("verification without a redirect frees the same handle when the code is spent", async () => {
+    const code = await createInvite(db, { ttlHours: 1 });
+    expect(await register(code, "direct")).toEqual(CREATED);
+    const link = new URL(await mailLink(app, "ivdirect@example.test", "verify_email"), "http://localhost");
+    link.searchParams.delete("callbackURL");
+    expect(OK((await join(code, "other")).to)).toBe(true);
+    const answer = await api(app, null, "GET", link.pathname + link.search);
+    expect(answer).toEqual({ status: 400, json: { error: "invite_used_up" } });
+    expect(await register(await createInvite(db, { ttlHours: 1 }), "direct")).toEqual(CREATED);
   });
 
   test("a code revoked between sign-up and verification refuses the verification; accounts made stay", async () => {
@@ -199,7 +227,7 @@ describe("invite codes good for several sign-ups", () => {
     expect(await register(code, "v2")).toEqual(CREATED);
     expect(await revokeInvite(db, hashInviteCode(code).slice(0, 8))).toMatchObject({ ok: true });
     expect((await verify("v2")).to).toContain("error=INVITE_USED_UP");
-    expect(await verified("v2")).toBe(false);
+    expect(await accounts("v2")).toBe(0);
     expect(await verified("v1")).toBe(true);
     expect(await register(code, "v3")).toEqual(REFUSED);
     expect((await row(code)).uses).toBe(1);
@@ -301,6 +329,23 @@ describe("invite codes good for several sign-ups", () => {
     expect(await waiting(code)).toBe(0);
     const notices = await db.query("select 1 from mail_outbox where kind = 'registration_attempt' and recipient = $1", [owner.email]);
     expect(notices.rowCount).toBe(1);
+  });
+
+  test("a verification mail resent after 23 hours still works when the sweep runs three hours later", async () => {
+    const code = await createInvite(db, { ttlHours: 48 });
+    expect(await register(code, "resend")).toEqual(CREATED);
+    const age = (hours: number) =>
+      db.query("update pending_invites set created_at = created_at - make_interval(hours => $1) where code_hash = $2", [hours, hashInviteCode(code)]);
+    await age(23);
+    const result = await api(app, null, "POST", "/api/auth/sign-in/email", {
+      email: "ivresend@example.test", password: PASSWORD, callbackURL: "/verify",
+    });
+    expect(result).toMatchObject({ status: 403, json: { error: "email_not_verified" } });
+    expect((await db.query("select 1 from mail_outbox where kind = 'verify_email' and recipient = 'ivresend@example.test'")).rowCount).toBe(2);
+    await age(3);
+    expect(await sweepExpiredSignups(db, { limit: 100 })).toBe(0);
+    expect((await verify("resend")).to).toBe("/verify?verified=1");
+    expect(await verified("resend")).toBe(true);
   });
 
   test("the sweep removes unverified accounts whose link has expired, with their notes, and nothing else", async () => {

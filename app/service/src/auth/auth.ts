@@ -16,7 +16,7 @@ import { addressKey, failureLock } from "../limits.ts";
 import { withdrawDeletion } from "../accounts/withdraw.ts";
 import { endConnectionsOfAccount } from "../agents/external/cloud/revoke.ts";
 import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
-import { lockAccountEmail } from "./accounts.ts";
+import { findAccountByEmail, lockAccountEmail, removeUnverifiedAccount } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, resetPasswordMail, verifyEmailMail } from "./mail-copy.ts";
@@ -235,8 +235,7 @@ async function announceSessionEnded(
 // --- the Better Auth instance -------------------------------------------------------------
 
 export function createAuth(config: Config, db: Db, sessions: SessionEvents, log: Pick<FastifyBaseLogger, "error"> & Partial<Pick<FastifyBaseLogger, "warn">>) {
-  // Mail caused by a registration commits with it (and cannot be written once that transaction is
-  // over); everything else writes straight to the pool. A mail the hourly cap leaves unwritten is a log line (with a `warn`).
+  // Mail caused by a registration commits with it and cannot be written once that transaction is over.
   const mailDb = (): Queryable => currentDb(db);
   const warn = log.warn?.bind(log);
   const policy = mailPolicy(config, warn ? { warn: (details, msg) => warn(details, msg) } : undefined);
@@ -301,7 +300,20 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
       sendOnSignIn: true,
       sendVerificationEmail: async ({ user, url }) => {
         const mail = verifyEmailMail(url);
-        await sendMail(mailDb(), "verify_email", user.email, mail.subject, mail.body, policy, mail.html);
+        const queue = (q: Queryable) => sendMail(q, "verify_email", user.email, mail.subject, mail.body, policy, mail.html);
+        const q = mailDb();
+        if (q !== db) {
+          // Registration creates the pending note in this same transaction, after the mail.
+          await queue(q);
+          return;
+        }
+        // A resend and the sweep decide under the same lock. Never queue a link for a replaced account.
+        await db.tx(async (t) => {
+          await lockAccountEmail(t, user.email);
+          const account = await findAccountByEmail(t, user.email);
+          if (account?.userId !== user.id || account.verified) return;
+          if (await queue(t)) await t.query("update pending_invites set created_at = now() where principal_id = $1", [account.principalId]);
+        });
       },
     },
     databaseHooks: {
@@ -473,15 +485,17 @@ interface Endpoint {
   /**
    * Decides, before any transaction is opened, whether Better Auth's handling of this request runs inside one of
    * ours: the work to wrap it in (what to lock before `handle`, what to write after it), or null to just hand the
-   * request on. Only an answer below 400 commits.
+   * request on. An error rolls back unless the work explicitly commits a recovery.
    */
   transaction?: (req: FastifyRequest) => Promise<TransactionWork | null>;
   /** Once the reply is sent, whatever answered it (Better Auth, a limiter, a schema, an error): its status. */
   settle?: (req: FastifyRequest, status: number) => void;
 }
 
+/** A recovery can succeed even when the client receives an error, such as a refused invitation. */
+type TransactionAnswer = Response | { commit: Response };
 /** Better Auth's handling (`handle`) inside a transaction of ours, which its queries join. */
-type TransactionWork = (t: Tx, handle: () => Promise<Response>) => Promise<Response>;
+type TransactionWork = (t: Tx, handle: () => Promise<Response>) => Promise<TransactionAnswer>;
 
 /** Thrown to roll back an `answerInTransaction` whose answer is a failure, carrying that answer out. */
 class Unsuccessful extends Error {
@@ -503,8 +517,8 @@ function inviteRunOutAnswer(callbackURL: string | undefined, appOrigin: string):
   return new Response(null, { status: 302, headers: { location: url.toString() } });
 }
 
-/** Runs `fn` in a transaction of ours that Better Auth's queries join; commits only an answer below 400. */
-async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<Response>): Promise<Response> {
+/** Runs `fn` in a transaction of ours that Better Auth's queries join. */
+async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAnswer>): Promise<Response> {
   // Announcements made inside (ended sessions) wait for the commit; a rollback drops them.
   const afterCommit: Array<() => void> = [];
   let response: Response;
@@ -514,6 +528,7 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<Response>): Pr
         t,
         async () => {
           const answer = await fn(t);
+          if ("commit" in answer) return answer.commit;
           if (answer.status >= 400) throw new Unsuccessful(answer);
           return answer;
         },
@@ -618,9 +633,26 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
           // The code this account signed up with takes its use now, as the account becomes real, in this
           // transaction. A code that ran out or was revoked since the sign-up refuses the verification (rolled back).
           const pending = await pendingInviteOf(t, email);
+          if (pending) await t.query("savepoint before_verification");
           const response = await handle();
           if (pending && response.status < 400 && (await isVerified(t, pending.userId))) {
-            if (!(await takeInviteUse(t, pending))) throw new Unsuccessful(inviteRunOutAnswer(callbackURL, app.deps.config.appOrigin));
+            if (!(await takeInviteUse(t, pending))) {
+              // The mail link proved this exact account. Undo verification but keep the address locked while
+              // freeing the failed sign-up's handle. Registration itself must never reveal whose handle it was.
+              await t.query("rollback to savepoint before_verification");
+              const account = await findAccountByEmail(t, email);
+              if (account?.userId === pending.userId) {
+                const affected = await removeUnverifiedAccount(t, account);
+                if (affected.length) whenCommitted(() => app.deps.social.emit(affected, req.log));
+              }
+              // Commit the cleanup for the JSON error (400) as well as the redirect (302).
+              return { commit: inviteRunOutAnswer(callbackURL, app.deps.config.appOrigin) };
+            }
+          }
+          // Only a successful redirect to our verification page carries an explicit success marker.
+          const location = response.headers.get("location");
+          if (location === "/verify" || location === `${app.deps.config.appOrigin}/verify`) {
+            response.headers.set("location", `${location}?verified=1`);
           }
           return response;
         };

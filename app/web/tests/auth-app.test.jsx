@@ -241,7 +241,7 @@ describe("sign-in", () => {
 
   it.each([
     ["invalid_email_or_password", 401, "邮箱或密码不对，请再试一次。"],
-    ["email_not_verified", 403, "这个邮箱还没有验证。我们刚刚又发了一封验证邮件，请查收后再登录。"],
+    ["email_not_verified", 403, "请用最近收到的验证邮件完成验证。没收到？请 1 小时后再登录。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
     // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
     ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
@@ -318,12 +318,15 @@ describe("register", () => {
     expectLegalLinks();
   });
 
-  it("the check-your-mailbox page tells what to do when nothing arrives", async () => {
-    await open();
+  it.each([true, false])("the same registration answer covers new and returning users without promising mail", async (mailDelivered) => {
+    await open(outApi({ getSite: vi.fn(async () => ({ mailDelivered, termsRequired: true })) }));
     fill();
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
-    expect(screen.getByText("没收到？看看垃圾邮件箱；还没验证时用注册的邮箱和密码登录，我们会再发一封。")).toBeTruthy();
+    await screen.findByRole("link", { name: "去登录" });
+    expect(document.body.textContent).not.toMatch(/已向|发送了一封|再发一封/);
+    expect(screen.getByText(/新账号/)).toBeTruthy();
+    expect(screen.getByText("已经注册过？直接登录就行。")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "忘记密码" }).getAttribute("href")).toBe("/forgot");
   });
 
   it("its sign-in link and the one on the check-your-mailbox page are the shared text link", async () => {
@@ -331,7 +334,7 @@ describe("register", () => {
     expect(screen.getByRole("link", { name: "已有账号？去登录" }).classList.contains("text-link")).toBe(true);
     fill();
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
+    await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
     expect(screen.getByRole("link", { name: "去登录" }).classList.contains("text-link")).toBe(true);
   });
 
@@ -354,7 +357,7 @@ describe("register", () => {
     const api = await open();
     fill({ 邀请码: " inv-1 ", 昵称: " 小安 " });
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
+    await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
     expect(api.register).toHaveBeenCalledWith({ inviteCode: "inv-1", email: "ann@x.com", password: "0123456789", displayName: "小安", handle: "ann_1", ...ACCEPTANCE });
   });
 
@@ -374,7 +377,7 @@ describe("register", () => {
     expect(api.register).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox", { name: AGREE_LABEL }));
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
+    await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
     expect(api.register).toHaveBeenCalledTimes(1);
   });
 
@@ -425,18 +428,18 @@ describe("register", () => {
     const api = await open(outApi({ getSite: vi.fn(async () => ({ mailDelivered: false, termsRequired: true })) }));
     fill();
     submit("注册");
-    await screen.findByText("这个站点不发送邮件。请向管理员索取验证链接。");
+    await screen.findByText("这个站点不发送邮件。新账号请向管理员索取验证链接。");
     expect(document.body.textContent).not.toMatch(/发送了一封|查收|垃圾邮件|重置链接/);
     expect(screen.getByRole("link", { name: "去登录" }).classList.contains("text-link")).toBe(true);
     expect(api.getSite).toHaveBeenCalledTimes(1);
   });
 
-  it("on a site that sends mail the page is as it was", async () => {
+  it("a site that delivers mail directs new accounts to the mailbox", async () => {
     await open(outApi({ getSite: vi.fn(async () => ({ mailDelivered: true, termsRequired: true })) }));
     fill();
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
-    expect(screen.queryByText("这个站点不发送邮件。请向管理员索取验证链接。")).toBeNull();
+    await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+    expect(screen.queryByText(/请向管理员索取验证链接/)).toBeNull();
   });
 });
 
@@ -454,7 +457,7 @@ describe("a site that does not require the terms yet (LEGAL off: GET /api/site a
     expect(screen.queryByText("Haiyo 只给 18 岁以上的人使用。")).toBeNull();
     for (const [label, value] of Object.entries({ 邀请码: "inv-1", 邮箱: "ann@x.com", 密码: "0123456789", 昵称: "小安", 账号名: "ann_1" })) typeInto(label, value);
     submit("注册");
-    await screen.findByText("这个站点不发送邮件。请向管理员索取验证链接。");
+    await screen.findByText("这个站点不发送邮件。新账号请向管理员索取验证链接。");
     expect(api.register).toHaveBeenCalledWith({ inviteCode: "inv-1", email: "ann@x.com", password: "0123456789", displayName: "小安", handle: "ann_1" });
     // The three pages are still linked.
     expectLegalLinks();
@@ -469,7 +472,7 @@ describe("a site that does not require the terms yet (LEGAL off: GET /api/site a
     expect(screen.queryByRole("checkbox")).toBeNull();
     for (const [label, value] of Object.entries({ 邀请码: "inv-1", 邮箱: "ann@x.com", 密码: "0123456789", 昵称: "小安", 账号名: "ann_1" })) typeInto(label, value);
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
+    await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
     expect(api.register).toHaveBeenCalledWith({ inviteCode: "inv-1", email: "ann@x.com", password: "0123456789", displayName: "小安", handle: "ann_1" });
   });
 
@@ -492,7 +495,7 @@ describe("a site that does not require the terms yet (LEGAL off: GET /api/site a
     expect(register).toHaveBeenCalledTimes(1);
     tickAcceptance();
     submit("注册");
-    await screen.findByText(/已向 ann@x.com 发送了一封验证邮件/);
+    await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
     expect(register).toHaveBeenLastCalledWith({ inviteCode: "inv-1", email: "ann@x.com", password: "0123456789", displayName: "小安", handle: "ann_1", ...ACCEPTANCE });
   });
 
@@ -595,16 +598,30 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
 });
 
 describe("verification landing", () => {
-  it("/verify without an error is the success page with a sign-in button, and keeps the address clean", async () => {
+  it.each([outApi, fakeApi])("a failed verification stays failed on refresh", async (api) => {
+    at("/verify?error=TOKEN_EXPIRED&token=discard");
+    const first = mount(api());
+    await screen.findByRole("heading", { name: "邮箱没有验证成功" });
+    await waitFor(() => expect(location.search).not.toContain("token="));
+    first.unmount();
+    mount(api());
+    await screen.findByRole("heading", { name: "邮箱没有验证成功" });
+  });
+
+  it("a bare verification page does not claim success", async () => {
     at("/verify");
+    mount(outApi());
+    await screen.findByRole("link", { name: "去登录" });
+    expect(screen.queryByRole("heading", { name: "邮箱已验证" })).toBeNull();
+  });
+
+  it("a successful verification offers sign-in", async () => {
+    at("/verify?verified=1");
     document.title = "";
     mount(outApi());
     await screen.findByText("邮箱已验证，现在可以登录了。");
-    // The page cleans the address in an effect that runs a moment after it is drawn (on a busy machine React lets the test in between):
-    // a press before it would be undone by it — the address put back to /verify, the sign-in never shown. The tab's name is set by an
-    // effect of the same moment, so once it is there, so is the address's.
     await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
-    expect(place()).toBe("/verify");
+    expect(place()).toBe("/verify?verified=1");
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
     await screen.findByRole("button", { name: "登录" });
     expect(place()).toBe("/signin");
@@ -620,10 +637,28 @@ describe("verification landing", () => {
   it("/?error=TOKEN_EXPIRED (where the service redirects a bad link) shows the failure and moves to /verify", async () => {
     at("/?error=TOKEN_EXPIRED");
     mount(outApi());
-    const text = "验证链接已过期。请直接登录，我们会重新发送一封验证邮件。";
+    const text = "验证链接已过期。登录不了？请在登录页重新注册。";
     await screen.findByText(text);
-    await waitFor(() => expect(place()).toBe("/verify"));
+    await waitFor(() => expect(place()).toBe("/verify?error=TOKEN_EXPIRED"));
     expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it("a link whose pending account is gone offers registration", async () => {
+    at("/verify?error=USER_NOT_FOUND");
+    mount(outApi());
+    await screen.findByRole("heading", { name: "邮箱没有验证成功" });
+    fireEvent.click(screen.getByRole("link", { name: "重新注册" }));
+    await screen.findByRole("button", { name: "注册" });
+  });
+
+  it.each([[outApi, true], [outApi, false], [fakeApi, true]])("an unusable invitation leads straight to registration with a new code", async (createApi, mailDelivered) => {
+    at("/verify?error=INVITE_USED_UP");
+    mount(createApi({ getSite: vi.fn(async () => ({ mailDelivered })) }));
+    await screen.findByRole("heading", { name: "邮箱没有验证成功" });
+    expect(screen.getByText(/新邀请码/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "重新注册" }));
+    await screen.findByRole("button", { name: "注册" });
+    expect(place()).toBe("/register");
   });
 
   it("/verify?error=INVALID_TOKEN shows the shared failure text", async () => {
@@ -663,7 +698,9 @@ describe("forgot and reset password", () => {
     await screen.findByText("请输入邮箱");
     typeInto("邮箱", "nobody@x.com");
     submit("发送重置邮件");
-    await screen.findByText("如果这个邮箱已注册，我们会发送一封重置密码的邮件。链接 1 小时内有效。");
+    await screen.findByRole("heading", { name: "请查收邮箱" });
+    expect(document.body.textContent).not.toMatch(/我们会发|已发送/);
+    expect(screen.getByText(/1 小时后再/)).toBeTruthy();
     expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "nobody@x.com" });
   });
 
@@ -675,7 +712,7 @@ describe("forgot and reset password", () => {
     typeInto("邮箱", "nobody@x.com");
     submit("发送重置邮件");
     // A reset asks the administrator for a reset link, not a verification link (the forgot form's lead says the same).
-    await screen.findByText("这个站点不发送邮件。请向管理员索取重置链接。");
+    await screen.findByText("这个站点不发送邮件。如已注册，请向管理员索取重置链接。");
     expect(document.body.textContent).not.toMatch(/我们会发送|查收|验证链接/);
     expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "nobody@x.com" });
   });
@@ -694,7 +731,7 @@ describe("forgot and reset password", () => {
     typeInto("邮箱", "ann@x.com");
     typeInto("密码", "0123456789");
     submit("登录");
-    await screen.findByText("这个邮箱还没有验证。这个站点不发送邮件，请向管理员索取验证链接。");
+    await screen.findByText("这个站点不发送邮件，请向管理员索取验证链接。");
     cleanup();
     at("/verify?error=TOKEN_EXPIRED");
     mount(outApi(noMail));
@@ -742,13 +779,21 @@ describe("forgot and reset password", () => {
     expect(place()).toBe("/reset-password");
   });
 
-  it("reset: invalid_token from the service is shown on the form", async () => {
+  it.each([outApi, fakeApi])("an invalid reset link leads to a new request even if already signed in", async (createApi) => {
     at("/reset-password?token=spent");
-    mount(outApi({ resetPassword: vi.fn(async () => Promise.reject(new ApiError(400, "invalid_token"))) }));
+    const api = createApi({ resetPassword: vi.fn(async () => Promise.reject(new ApiError(400, "invalid_token"))) });
+    mount(api);
     await screen.findByRole("button", { name: "重置密码" });
     typeInto("新密码", "a-long-new-password");
     submit("重置密码");
     await screen.findByText("链接无效或已过期，请重新申请。");
+    expect(screen.queryByLabelText("新密码")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "重新申请" }));
+    await screen.findByRole("button", { name: "发送重置邮件" });
+    typeInto("邮箱", "a@x.com");
+    submit("发送重置邮件");
+    await screen.findByRole("heading", { name: "请查收邮箱" });
+    expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "a@x.com" });
   });
 
   it("reset: with no token there is no form, only a way to ask again", async () => {
@@ -1238,11 +1283,10 @@ describe("a share link opened signed out (find-agent D3): its page after the sig
 
   it("after registering: the verification mail's page, 去登录, then the link's page", async () => {
     await visitedSignedOut();
-    at("/verify");
+    at("/verify?verified=1");
     document.title = "";
     mount(signInApi());
     await screen.findByText("邮箱已验证，现在可以登录了。");
-    // (The page cleans the address in an effect after it is drawn, with the one that names the tab: a press before it is undone by it.)
     await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
     await screen.findByRole("button", { name: "登录" });

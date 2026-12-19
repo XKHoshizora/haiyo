@@ -60,7 +60,7 @@ describe("accounts", () => {
     expect(me.json.termsAccepted).toBe(true);
   });
 
-  test("the verification link lands on the client's /verify page: success plain, failure with ?error=CODE", async () => {
+  test("the verification link lands on the client's /verify page with an explicit outcome", async () => {
     await register({ inviteCode: await invite() });
     const link = await mailLink(app, "new@example.test", "verify_email");
     expect(new URL(link, "http://x").searchParams.get("callbackURL")).toBe("http://localhost:5173/verify");
@@ -71,7 +71,7 @@ describe("accounts", () => {
 
     const good = await app.inject({ method: "GET", url: link });
     expect(good.statusCode).toBe(302);
-    expect(good.headers.location).toBe("http://localhost:5173/verify");
+    expect(good.headers.location).toBe("http://localhost:5173/verify?verified=1");
   });
 
   test("register without an invite code is refused", async () => {

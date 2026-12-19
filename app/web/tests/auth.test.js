@@ -114,7 +114,7 @@ describe("field rules", () => {
 describe("error codes", () => {
   const table = {
     invalid_email_or_password: "邮箱或密码不对，请再试一次。",
-    email_not_verified: "这个邮箱还没有验证。我们刚刚又发了一封验证邮件，请查收后再登录。",
+    email_not_verified: "请用最近收到的验证邮件完成验证。没收到？请 1 小时后再登录。",
     invalid_invite: "邀请码无效、已过期或已用完，请向邀请你的人确认。",
     handle_taken: "这个账号名已被占用，换一个试试。",
     rate_limited: "操作太频繁了，请稍等一分钟再试。",
@@ -135,8 +135,12 @@ describe("error codes", () => {
     expect(messageFor(undefined)).toBe(FALLBACK_MESSAGE);
   });
 
-  it("the unverified-e-mail text says a new mail was sent", () => {
-    expect(messageFor("email_not_verified")).toContain("又发了一封验证邮件");
+  it("the verification prompt works even when no new mail could be queued", () => {
+    const text = messageFor("email_not_verified");
+    expect(text).not.toMatch(/又发|已发|会重新发送|这个邮箱还没有验证/);
+    expect(text).toContain("最近");
+    expect(verifyMessage("TOKEN_EXPIRED")).not.toContain("会重新发送");
+    expect(VERIFY_FALLBACK).not.toContain("会重新发送");
   });
 
   it("sign_in_locked: when to try again on the viewer's clock, and that a reset gets in at once (from the administrator without mail)", () => {
@@ -161,10 +165,11 @@ describe("error codes", () => {
     }
   });
 
-  it("verification failures: expired has its own text, the others share one", () => {
-    expect(verifyMessage("TOKEN_EXPIRED")).toBe("验证链接已过期。请直接登录，我们会重新发送一封验证邮件。");
-    expect(verifyMessage("INVITE_USED_UP")).toBe("这个邀请码的名额已经用完。");
-    for (const code of ["INVALID_TOKEN", "USER_NOT_FOUND", "INVALID_USER", "x"]) expect(verifyMessage(code)).toBe(VERIFY_FALLBACK);
+  it("verification failures point to registration when a new link cannot help", () => {
+    expect(verifyMessage("TOKEN_EXPIRED")).toContain("重新注册");
+    expect(verifyMessage("INVITE_USED_UP")).toContain("新邀请码");
+    expect(verifyMessage("USER_NOT_FOUND")).toContain("重新注册");
+    for (const code of ["INVALID_TOKEN", "INVALID_USER", "x"]) expect(verifyMessage(code)).toBe(VERIFY_FALLBACK);
   });
 });
 
@@ -200,9 +205,11 @@ describe("router decisions", () => {
     }
   });
 
-  it("signed in: the app shows, sign-in, register and forgot go to the app, verify and reset still show", () => {
+  it("signed in: recovery stays available while sign-in goes to the app", () => {
     expect(decide(route("/"), "in")).toEqual({ view: "app" });
-    for (const p of ["/signin", "/register", "/forgot"]) expect(decide(route(p), "in")).toEqual({ redirect: "/" });
+    expect(decide(route("/signin"), "in")).toEqual({ redirect: "/" });
+    expect(decide(route("/register"), "in")).toEqual({ view: "register" });
+    expect(decide(route("/forgot"), "in")).toEqual({ view: "forgot" });
     expect(decide(route("/verify"), "in")).toEqual({ redirect: "/" });
     expect(decide(route("/verify", "?error=INVALID_TOKEN"), "in")).toEqual({ view: "verify" });
     expect(decide(route("/reset-password"), "in")).toEqual({ view: "reset" });

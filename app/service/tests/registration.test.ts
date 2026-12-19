@@ -138,7 +138,7 @@ describe("registering an e-mail that already has an account", () => {
     // The fresh mail's link verifies the new account, which signs in with the new password only.
     const freshLink = await mailLink(app, "claim@example.test", "verify_email");
     expect(freshLink).not.toBe(staleLink);
-    expect((await app.inject({ method: "GET", url: freshLink })).headers.location).toBe("http://localhost:5173/verify");
+    expect((await app.inject({ method: "GET", url: freshLink })).headers.location).toBe("http://localhost:5173/verify?verified=1");
     expect((await signIn(app, "claim@example.test", "the squatter's password")).statusCode).toBe(401);
     expect((await signIn(app, "claim@example.test", "the owner's own password")).statusCode).toBe(200);
 
@@ -271,7 +271,7 @@ describe("registering an e-mail that already has an account", () => {
       await sleep(300);
       expect(answered).toBe(false);
       await holder.query("commit");
-      expect((await verifying).headers.location).toBe("http://localhost:5173/verify");
+      expect((await verifying).headers.location).toBe("http://localhost:5173/verify?verified=1");
     } finally {
       holder.release();
     }

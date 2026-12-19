@@ -21,7 +21,8 @@ async function expectMailPage(page, noMailTitle, link) {
     return;
   }
   await expect(page.getByRole("heading", { name: noMailTitle })).toBeVisible();
-  await expect(page.getByText(`这个站点不发送邮件。请向管理员索取${link}。`)).toBeVisible();
+  await expect(page.getByText("这个站点不发送邮件。", { exact: false })).toBeVisible();
+  await expect(page.getByText(`请向管理员索取${link}。`, { exact: false })).toBeVisible();
   const other = link === "验证链接" ? "重置链接" : "验证链接";
   await expect(page.getByText(other)).toHaveCount(0);
 }

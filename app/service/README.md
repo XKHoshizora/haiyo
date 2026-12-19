@@ -4650,10 +4650,11 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - 201 `{"ok": true}` whether or not the e-mail already has an account, and the invite is untouched either way: a use of
   it is taken when the account becomes real, at e-mail verification (in the same transaction; a code that has run out
   or been revoked since the sign-up refuses that verification — the link redirects to `/verify?error=INVITE_USED_UP`
-  and the account stays unverified). So the answer, its timing and the invite afterwards are the same for every
-  address, an abandoned or replaced sign-up costs the code nothing, and a code made with `--uses n` admits n
+  and the failed sign-up is removed, freeing its handle for registration with a new code). So the answer, its timing
+  and the invite afterwards are the same for every address, an abandoned or replaced sign-up costs the code nothing,
+  and a code made with `--uses n` admits n
   verified accounts. At most 2 x (uses left) + 5 sign-ups per code may wait for their link at once (a sign-up waits
-  for as long as its 24 h link works); over that the answer is the usual `invalid_invite`. The periodic sweep removes
+  for 24 h from the last verification mail queued); over that the answer is the usual `invalid_invite`. The periodic sweep removes
   unverified accounts whose link has expired, with their invite note (100 a run; never a verified account, one without
   an invite note, or one that holds anything a signed-in person makes). What an invite holder can still learn, accepted: after a 201 for an address, whether the chosen
   handle now exists (a handle lookup, a second registration with that handle — 409 —, or signing in with the chosen
@@ -4679,7 +4680,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   Registrations of one address are decided one at a time, and a verification link for that address waits
   until they are done (so a link mailed for a replaced account can never verify its replacement).
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
-  callback URL-encoded), valid 24 h; opening it lands on the client's `<APP_ORIGIN>/verify` (or
+  callback URL-encoded), valid 24 h; opening it lands on the client's `<APP_ORIGIN>/verify?verified=1` (or
   `/verify?error=CODE`). A link only ever verifies the account it was mailed for.
   The e-mail must be verified before sign-in works.
 - While the site requires the terms, the account made records the acceptance with it (Terms, below), in the same
@@ -4705,8 +4706,9 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
   `"url": <callbackURL>` and a `Location` header (still status 200).
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
-  same time), 403 `email_not_verified` (right password, e-mail not verified: a fresh verification mail is
-  sent, whose link ends at `callbackURL` or `/`), 400 `invalid_email`, 400 `password_too_long`,
+  same time), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
+  whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
+  leaves the deadline unchanged), 400 `invalid_email`, 400 `password_too_long`,
   400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).
 - Limit: 10 per minute per client address + e-mail, and 60 per minute per client address. Besides, an e-mail
   (trimmed, lower-cased) may have 10 failed attempts — answered 401 — in 10 minutes from the first, whatever
@@ -4731,10 +4733,13 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 *Session: none.* The link from the verification mail.
 
 - Query: `token` (at most 4096), `callbackURL` (optional redirect target). Nothing else.
-- With `callbackURL`: 302 to `callbackURL` once verified (or already verified); a bad token redirects to
+- With `callbackURL`: 302 to `callbackURL` once verified (or already verified), adding `?verified=1` for the site's
+  `/verify` page. A bad token redirects to
   `callbackURL?error=INVALID_TOKEN` (or `TOKEN_EXPIRED`, `USER_NOT_FOUND`, `INVALID_USER`).
 - Without: 200 `{"status": true, "user": null}`, or 401 `invalid_token` / `token_expired` / `user_not_found` /
   `invalid_user`. Verifying does not sign in.
+- If the invitation ran out or was revoked, verification fails with `INVITE_USED_UP` on the redirect or
+  400 `invite_used_up` without a callback. Either way the failed sign-up releases its handle.
 - A genuine, unexpired link is handled in a transaction holding its address's lock (see `POST /api/register`);
   its signature and expiry are checked before that, so a forged or expired link is answered without a
   transaction or a lock.
