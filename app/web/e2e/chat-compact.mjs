@@ -33,6 +33,23 @@ async function show(browser, width, theme, { reduced = false, fail = false } = {
   await list.locator(".streaming").waitFor();
   check(!await page.locator("vite-error-overlay").count(), "render");
   await page.evaluate(() => document.fonts.ready);
+  if (reduced) {
+    // Read an older row while the line appears and disappears below the viewport.
+    const top = await list.evaluate((node) => {
+      node.style.maxHeight = "240px";
+      node.scrollTop = 20;
+      return node.scrollTop;
+    });
+    await page.keyboard.press("w");
+    const line = list.locator(".gist-divider");
+    await line.waitFor();
+    check(await line.evaluate((node) => node.getBoundingClientRect().top > node.parentElement.getBoundingClientRect().bottom), "line below view");
+    check(top > 0 && await list.evaluate((node) => node.scrollTop) === top, "scroll above line");
+    await page.keyboard.press("Escape");
+    await line.waitFor({ state: "detached" });
+    check(await list.evaluate((node) => node.scrollTop) === top, "scroll after removal");
+    await list.evaluate((node) => { node.style.maxHeight = ""; });
+  }
   // Start at the newest reply as the chat would. Check every frame, including the frame the line goes in and the
   // one it comes out. A test checking the end alone would miss a scroll the browser corrected in between.
   await list.evaluate((node) => {

@@ -43,6 +43,50 @@ describe("the line between the messages", () => {
 const tick = (ms) => act(() => vi.advanceTimersByTime(ms));
 const rect = (top, bottom) => () => new DOMRect(0, top, 360, bottom - top);
 
+describe("making room in a scrolled chat", () => {
+  function chatAt(end, scrollTop = 137) {
+    const view = (shown) => (
+      <ol style={{ overflowY: "auto", rowGap: 12 }}>
+        <li />
+        {shown && <GistDivider state="working" />}
+        <li />
+      </ol>
+    );
+    const chat = render(view(false));
+    const list = chat.container.firstElementChild;
+    Object.defineProperties(list, { scrollHeight: { value: 1000 }, clientHeight: { value: 360 } });
+    list.getBoundingClientRect = rect(100, 460);
+    list.firstElementChild.getBoundingClientRect = rect(end - 80, end);
+    list.lastElementChild.getBoundingClientRect = rect(end + 60, end + 140);
+    list.scrollTop = scrollTop;
+    const write = vi.spyOn(list, "scrollTop", "set");
+    chat.rerender(view(true));
+    return { list, write, remove: () => chat.rerender(view(false)) };
+  }
+
+  it.each([520, 280])("keeps the first visible row still when the preceding row ends at %i", (end) => {
+    const { write, remove } = chatAt(end);
+    remove();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("makes room above the reader and checks again after the reader scrolls up", () => {
+    const { list, remove } = chatAt(100);
+    expect(list.scrollTop).toBe(185);
+    list.scrollTop = 20;
+    list.firstElementChild.getBoundingClientRect = rect(105, 185);
+    remove();
+    expect(list.scrollTop).toBe(20);
+  });
+
+  it("keeps the newest reply in place when following the end of the chat", () => {
+    const { list, remove } = chatAt(280, 592);
+    expect(list.scrollTop).toBe(640);
+    remove();
+    expect(list.scrollTop).toBe(592);
+  });
+});
+
 function gathering({ top = 100, bottom = 460, state = "working" } = {}) {
   vi.useFakeTimers();
   const view = (phase) => (

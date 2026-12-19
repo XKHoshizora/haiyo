@@ -7,6 +7,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { recentPictures } from "../images/records.ts";
 import { costsNothing, costsNothingSql } from "../metering/prices.ts";
 import { offeredTo } from "../site-models.ts";
+import { withdrawnLabels } from "../site-config.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { requirePrincipal } from "../session.ts";
 import { siteNumber } from "../site-numbers.ts";
@@ -42,6 +43,7 @@ const usageResponse = z.object({
       agentId: z.string().nullable(),
       purpose: z.enum(["reply", "draft", "memory"]),
       model: z.string(),
+      label: z.string().optional(),
       source: z.enum(["site", "provider"]),
       points: z.string(),
       tier: z.literal("none").optional(),
@@ -92,7 +94,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       const now = new Date();
       // One connection, one read-only snapshot (taken at its first read): a settlement committing meanwhile is seen
       // whole or not at all — never a usage record without its charge.
-      const { tier, balanceMicro, agentCount, used, memoryUsed, recent, web, debt, pictures } = await onSnapshot(db, async (t) => {
+      const { tier, balanceMicro, agentCount, used, memoryUsed, recent, web, debt, pictures, withdrawn } = await onSnapshot(db, async (t) => {
         const account = await readAccount(t, me.id);
         const agentCount = await countLiveAgents(t, me.id);
         const used = await freeUsedToday(t, me.id, now, config.siteTimezone);
@@ -131,7 +133,8 @@ export function registerAccountRoutes(app: FastifyInstance): void {
         // The days' pictures (images/records.ts), whatever the switch says now: a picture charged before it went off is still the owner's
         // spending (IMG-16). None on a schema without the table.
         const pictures = await recentPictures(t, me.id, since);
-        return { ...account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures };
+        const withdrawn = await withdrawnLabels(t, config, recent.rows.flatMap(r => r.source === "site" ? [r.model] : []));
+        return { ...account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures, withdrawn };
       });
       // Today's two allowances as the back office may have changed them (每日额度: a change reaches them at the next reset).
       const today = siteDay(now, config.siteTimezone);
@@ -159,6 +162,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
           agentId: r.agent_id,
           purpose: r.purpose,
           model: r.model,
+          ...(r.source === "site" && withdrawn.has(r.model) ? { label: withdrawn.get(r.model) } : {}),
           source: r.source,
           points: formatPoints(BigInt(r.points)),
           replies: r.replies,

@@ -488,6 +488,32 @@ it("reconnecting refreshes old and detached polls once in each group, including 
   expect(t.agentLog.filter(([kind]) => kind === "message")).toHaveLength(3);
 });
 
+it("refreshes another group's poll while the first group keeps failing", async () => {
+  const ids = [G1, "second"];
+  const poll = (id, version) => wire(id, 1, AG1, "", { card: { mode: "vote", version } });
+  let failed = 0;
+  const t = fakeTransport({
+    sync: () => syncOf(ids.map(id => group(id, { lastSeq: 1 })), ids.map(id => poll(id, 1))),
+    message: id => {
+      if (id === G1 && ++failed <= 2) throw apiError(429, "rate_limited");
+      return { message: poll(id, 2), principals: {} };
+    },
+  });
+  const { box, timers } = run(t);
+  await settle();
+  t.socket.drop(1006);
+  timers.advance(timers.delays()[0]);
+  await settle();
+  expect(box.model.messages[G1][0].card.version).toBe(1);
+  expect(box.model.messages.second[0].card.version).toBe(2);
+  for (let i = 0; i < 2; i++) {
+    timers.advance(60_000);
+    await settle();
+  }
+  expect(box.model.messages[G1][0].card.version).toBe(2);
+  expect(t.agentLog.filter(([kind]) => kind === "message").length).toBe(4);
+});
+
 it("a rate limit on reconnect defers the poll refresh without losing it or blocking the chat", async () => {
   const poll = version => wire(G1, 1, AG1, "", { card: { mode: "signup", version } });
   const t = fakeTransport({

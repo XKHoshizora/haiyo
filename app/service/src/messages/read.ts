@@ -10,6 +10,7 @@ import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversatio
 import { companyOf, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import { UNASKED_COLUMNS, unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
+import { withdrawnLabels } from "../site-config.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { previewsOf } from "../attachments/making/store.ts";
@@ -249,10 +250,10 @@ interface ViaRow {
 
 /**
  * `via` from what the query read: for an external reply (S8, switch on), `{source: "external", product, label, billing, processor}`
- * without requiring a site model or usage record; for a site model its id and configured label now (id when no longer configured; never
+ * without requiring a site model or usage record; for a site model its id and current or last published label (id if unknown; never
  * upstream name, address, key variable or prices); for a provider model the name its owner saved; `webSearches` only when its run searched the web.
  */
-function toWireVia(r: ViaRow, config: ReadConfig): WireVia | null {
+function toWireVia(r: ViaRow, config: ReadConfig, withdrawn: ReadonlyMap<string, string>): WireVia | null {
   if (r.via_source === "external") {
     if (r.via_billing == null || r.via_ext == null) return null;
     return {
@@ -266,7 +267,7 @@ function toWireVia(r: ViaRow, config: ReadConfig): WireVia | null {
   if (r.via_source === null || r.via_model === null || r.via_reasoning === null || r.via_points === null) return null;
   const id = r.via_model;
   const model: SiteOrProviderVia["model"] =
-    r.via_source === "site" ? { source: "site", id, label: config.siteModels.find((m) => m.id === id)?.label ?? id } : { source: "provider", model: id };
+    r.via_source === "site" ? { source: "site", id, label: config.siteModels.find((m) => m.id === id)?.label ?? withdrawn.get(id) ?? id } : { source: "provider", model: id };
   return {
     model,
     reasoning: r.via_reasoning,
@@ -650,8 +651,9 @@ export async function toWireForReaders(
   const convByMsg = extOn ? new Map(msgs.map((m) => [m.id, m.conversationId])) : null;
   /** reader|message → one summary of what the run behind a final reply was shown of that reader's file messages, when not every file. */
   const coverageFor = new Map<string, WireCoverage>();
+  const withdrawn = await withdrawnLabels(q, config, shown.rows.flatMap(r => r.via_source === "site" && r.via_model ? [r.via_model] : []));
   for (const r of shown.rows) {
-    const via = toWireVia(r, config);
+    const via = toWireVia(r, config, withdrawn);
     if (via) viaFor.set(`${r.reader_id}|${r.id}`, via);
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
     if (extOn && r.has_receipts === true) {

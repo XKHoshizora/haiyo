@@ -41,6 +41,12 @@ async function openUsage({ getUsage = vi.fn(async () => usageOf()), open = true,
 }
 
 describe("usage and balance", () => {
+  it("uses the saved public label for a site model missing from the catalogue", async () => {
+    const recent = [{ agentId: AG1, purpose: "reply", source: "site", model: "archived/1", label: "A1", points: "1", replies: 1 }];
+    await openUsage({ getUsage: async () => usageOf({ recent }) });
+    expect(recentRows()[0][1] === recent[0].label + "（本站）").toBe(true);
+  });
+
   it("shows 不花点数 for the replies admitted at zero even after the model changes price", async () => {
     const recent = [{ agentId: AG1, purpose: "reply", source: "site", model: "free-1", points: "0", replies: 12, tier: "none" }];
     await openUsage({ getUsage: async () => usageOf({ recent }) });

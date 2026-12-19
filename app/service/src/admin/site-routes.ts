@@ -112,7 +112,9 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       const rest = config.siteRest?.resting(m);
       const called = answering(config, m.id);
       const instead = destination(list, m, m.instead);
-      const candidates = list.filter(b => !b.instead && mayTakeOver(m, b)).map(b => ({
+      // A new route serving others must also be publishable. Keep existing selections visible.
+      const candidates = list.filter(b => !b.instead && mayTakeOver(m, b) &&
+        (m.onlyFor || m.standIn === b.id || m.instead === b.id || !offerNotice(b.baseUrl, b.model)?.blocked)).map(b => ({
         id: b.id,
         company: modelRecipients(b.baseUrl, b.model).map(v => v.company).join("、"),
         sameConnection: connection ? connection.id === connectionAt(b)?.id :
