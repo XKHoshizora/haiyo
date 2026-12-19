@@ -142,19 +142,19 @@ describe("a reply that writes a file carries it", () => {
   it("a full site refuses the file and the reply can finish", async () => {
     const w = await owned("sf_quota");
     await say(w.owner, w.conv, "发个文件");
-    const config = app.deps.config;
-    const before = config.attachmentSiteQuotaBytes;
-    config.attachmentSiteQuotaBytes = 1;
-    try {
-      gateway.callTools([send("a.txt", REPORT)]).reply("没发成。");
-      expect(await app.agentWorker.runOnce()).toBe(true);
-      expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: FILE_NO_ROOM }]);
-      expect(await filesOf(w.agent.id, w.conv)).toHaveLength(0);
-      expect((await db.query("select 1 from pending_blobs")).rowCount).toBe(0);
-      expect((await db.query("select status from agent_runs where agent_id = $1", [w.agent.id])).rows).toEqual([{ status: "done" }]);
-    } finally {
-      config.attachmentSiteQuotaBytes = before;
-    }
+    const limit = app.deps.config.attachmentSiteQuotaBytes;
+    expect(Buffer.byteLength(REPORT)).toBeLessThan(limit);
+    await db.query(
+      `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
+       values ($1, $2, 'att-full', 'a.bin', $3, 'application/octet-stream', false)`,
+      [w.conv, w.owner.id, limit],
+    );
+    gateway.callTools([send("a.txt", REPORT)]).reply("没发成。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: FILE_NO_ROOM }]);
+    expect(await filesOf(w.agent.id, w.conv)).toHaveLength(0);
+    expect((await db.query("select 1 from pending_blobs")).rowCount).toBe(0);
+    expect((await db.query("select status from agent_runs where agent_id = $1", [w.agent.id])).rows).toEqual([{ status: "done" }]);
   });
 
   it("a typed file label gets one redraft with the file tool still offered and the actual file is posted", async () => {

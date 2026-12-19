@@ -15,7 +15,7 @@ import { album } from "./albums.js";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 
 const NOW = new Date(2026, 11, 3, 12, 0).getTime();
-const FILE_MAX = 100 * 1024 ** 2;
+const FILE_MAX = 32 * 1024 ** 2;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -43,7 +43,7 @@ const baseSync = () => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 }), grou
 async function openApp({ perMessage = 1, sync = baseSync, api = {} } = {}) {
   const uploads = fakeUploads();
   const transport = fakeTransport({ sync, social: emptySocial });
-  transport.getSite = async () => ({ attachmentsPerMessage: perMessage });
+  transport.getSite = async () => ({ attachmentsPerMessage: perMessage, attachmentMaxBytes: FILE_MAX });
   const calls = {
     sendMessage: vi.fn(() => new Promise(() => {})),
     sendAlbum: vi.fn(() => new Promise(() => {})),
@@ -112,11 +112,11 @@ describe("picking, pasting and dropping stage chips; nothing is sent before 发�
     expect(chips()[2].classList.contains("failed")).toBe(true);
   });
 
-  it("a file over 100 MB is a failed chip 超过 100 MB, never uploaded and never offered 重试; 100 MB itself uploads", async () => {
+  it("a file over the site's limit fails without upload or retry while one at the limit uploads", async () => {
     const { uploads } = await openApp();
     await openChat("小安");
     await pick([fakeFile("巨大.iso", FILE_MAX + 1), fakeFile("刚好.bin", FILE_MAX)]);
-    expect(chipNames()).toEqual(["文件 巨大.iso，100 MB，上传失败：超过 100 MB", "文件 刚好.bin，100 MB，上传中 0%"]);
+    expect(chipNames()).toEqual(["文件 巨大.iso，32 MB，上传失败：超过 32 MB", "文件 刚好.bin，32 MB，上传中 0%"]);
     expect(uploads.calls.map((c) => c.file.name)).toEqual(["刚好.bin"]);
     expect(within(chips()[0]).queryByRole("button", { name: /重试/ })).toBeNull();
     expect(within(chips()[0]).getByRole("button", { name: "移除 巨大.iso" })).toBeTruthy();

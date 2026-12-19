@@ -4584,10 +4584,10 @@ and personal providers. No host paths, credentials, model ids, user ids or count
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "attachmentMaxBytes"?: number, "minWebBuild"?: number}`.
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "attachmentMaxBytes": number, "minWebBuild"?: number}`.
 `minWebBuild` is 4 with `CHAT_CHOICES=on`, otherwise 2 with pictures in chat on (`IMAGES.enabled`), otherwise absent.
 A signed-in tab reads `/api/site` on every connection. An older build (`app/web/src/build.js`) reloads at most once in 30 s.
-`attachmentMaxBytes` tells the file picker the maximum in bytes when it differs from 100 MiB.
+`attachmentMaxBytes` tells the file picker the maximum in bytes. Until the answer arrives, the server alone checks file size.
 `attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
 default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks

@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holdThen, someoneWaits } from "./helpers/locks.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 const blobDir = mkdtempSync(path.join(tmpdir(), "af-att-quota-"));
@@ -42,7 +43,9 @@ describe("storage across the site", () => {
     expect((await upload(a, dm, QUOTA)).status).toBe(201);
     expect((await upload(b, dm, QUOTA - 1)).status).toBe(201);
     expect(await upload(c, g, 2)).toEqual({ status: 413, json: QUOTA_REFUSAL });
-    expect((await upload(c, g, 1)).status).toBe(201);
+    expect((await upload(b, dm, 1)).status).toBe(201);
+    expect(await stored(b)).toBe(QUOTA);
+    expect(await stored(c)).toBe(0);
     const put = vi.spyOn(app.deps.blobs, "put");
     try {
       expect(await upload(c, g, 1)).toEqual({ status: 413, json: QUOTA_REFUSAL });
@@ -59,7 +62,17 @@ describe("storage across the site", () => {
     const { conversationId: dm } = await befriend(app, a, b);
     const g = await group(app, a, "team", [b, c]);
     expect((await upload(a, dm, QUOTA)).status).toBe(201);
-    const results = await Promise.all([upload(b, dm, QUOTA), upload(c, g, QUOTA)]);
+    // Hold the site lock until both uploads have streamed and are waiting to count the same remaining space.
+    const gate = holdThen(db, ["select pg_advisory_xact_lock($1::int, 0)", [0x617474]], ["select 1", []]);
+    await gate.locked;
+    const uploads = Promise.all([upload(b, dm, QUOTA), upload(c, g, QUOTA)]);
+    try {
+      await someoneWaits(db, ["%pg_advisory_xact_lock%"], 2);
+    } finally {
+      gate.release();
+      await gate.done;
+    }
+    const results = await uploads;
     expect(results.map((r) => r.status).sort()).toEqual([201, 413]);
     expect(results.find((r) => r.status === 413)?.json).toEqual(QUOTA_REFUSAL);
     expect((await stored(b)) + (await stored(c))).toBe(QUOTA);

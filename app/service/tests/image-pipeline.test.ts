@@ -267,10 +267,21 @@ describe("no picture: the record is closed, the reservation released, nothing le
     const w = await world("ip_quota");
     const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
     const config = { ...p.config, attachmentSiteQuotaBytes: 1 };
-    expect(await drawPicture({ ...p, config }, request(w))).toEqual({ kind: "unavailable" });
+    const keys = new Set<string>();
+    const blobs: BlobStore = {
+      ...p.blobs,
+      async put(key, body, call) {
+        const written = await p.blobs.put(key, body, call);
+        keys.add(key);
+        return written;
+      },
+    };
+    expect(await drawPicture({ ...p, config, blobs }, request(w))).toEqual({ kind: "unavailable" });
     expect(await recordOf(w)).toMatchObject({ state: "failed", attachmentId: null });
     expect(await attachmentsOf(w)).toHaveLength(0);
     await vi.waitFor(async () => expect(await pending()).toBe(0), { timeout: 5000 });
+    expect(keys.size).toBe(2);
+    for (const key of keys) await expect(bytesOf(key)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("the blob store failing leaves no row and no held blob; the record is `failed`", async () => {

@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api/http.js";
 import * as routes from "../src/api/routes.js";
 import { createDataLayer } from "../src/data/store.jsx";
-import { MAX_FILE_BYTES, STAGE_MAX, BUSY_RETRY_MS, BUSY_RETRIES } from "../src/data/actions.js";
+import { STAGE_MAX, BUSY_RETRY_MS, BUSY_RETRIES } from "../src/data/actions.js";
 import { toView } from "../src/data/viewmodel.js";
 import { albumRefusalText, chipFailureText, failureText } from "../src/data/uploadErrors.js";
-import { ANN, ATT, D1, G1, ME_ID, apiError, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, settle, syncOf, wire } from "./fixtures.js";
+import { ANN, ATT, D1, G1, ME_ID, apiError, deferred, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, settle, syncOf, wire } from "./fixtures.js";
 import { album } from "./albums.js";
 
 const NOW = 1_700_000_000_000;
@@ -125,7 +125,7 @@ describe("the album route, the sender's lookup and the refusal's ids (api)", () 
 
 describe("what a chip and a refused album say", () => {
   it("a chip's failure", () => {
-    expect(chipFailureText({ code: "too_large" })).toBe("超过 100 MB");
+    expect(chipFailureText({ code: "too_large" })).toBe("文件太大，请换个小一点的文件");
     expect(failureText({ code: "too_large", reason: "quota" })).toBe("附件空间不足，请稍后重试");
     expect(chipFailureText({ code: "too_large", reason: "quota" })).toBe("附件空间不足，请稍后重试");
     expect(chipFailureText({ code: "unreadable" })).toBe("读不出这个文件（是文件夹吗？）");
@@ -191,18 +191,32 @@ describe("stage: pick, paste and drop", () => {
     const env = await loaded({ attachmentMaxBytes: max });
     env.actions.stage(D1, [fakeFile("big", max + 1), fakeFile("edge", max)]);
     await settle();
-    expect(env.staged(D1).items[0].text).toBe("超过 200 MB");
+    expect(env.up.calls.map((c) => c.file.name)).toEqual(["edge"]);
+    expect(env.staged(D1).items[0]).toMatchObject({ name: "big", status: "failed", error: { code: "too_large" }, text: "超过 200 MB" });
+    expect(env.actions.retryStaged(D1, env.staged(D1).items[0].key)).toMatchObject({ ok: false });
     expect(env.up.calls).toHaveLength(1);
   });
 
-  it("a file over 100 MB is a failed chip 「超过 100 MB」 and is never uploaded; exactly 100 MB uploads", async () => {
-    const env = await loaded();
-    env.actions.stage(D1, [fakeFile("big", MAX_FILE_BYTES + 1), fakeFile("edge", MAX_FILE_BYTES)]);
+  it("lets the server decide while reconnecting and keeps the limit that caused an earlier refusal", async () => {
+    const env = await loaded({ attachmentMaxBytes: 64 * 1024 ** 2 });
+    const file = fakeFile("large", 150 * 1024 ** 2);
+    env.actions.stage(D1, [file]);
+    expect(env.staged(D1).items[0].text).toBe("超过 64 MB");
+    const site = deferred();
+    env.transport.getSite = () => site.promise;
+    env.transport.socket.drop(1006);
+    env.timers.advance(60_000);
     await settle();
-    expect(env.up.calls.map((c) => c.file.name)).toEqual(["edge"]);
-    expect(env.staged(D1).items[0]).toMatchObject({ name: "big", status: "failed", error: { code: "too_large" }, text: "超过 100 MB" });
-    expect(env.actions.retryStaged(D1, env.staged(D1).items[0].key)).toMatchObject({ ok: false });
+    expect(env.model().site?.attachmentMaxBytes).toBeUndefined();
+    env.actions.stage(D1, [file]);
+    await settle();
     expect(env.up.calls).toHaveLength(1);
+    env.up.finish(0);
+    site.resolve({ attachmentMaxBytes: 200 * 1024 ** 2 });
+    await settle();
+    expect(env.model().site.attachmentMaxBytes).toBe(200 * 1024 ** 2);
+    expect(env.staged(D1).items[0].text).toBe("超过 64 MB");
+    expect(env.staged(D1).items[1].status).toBe("done");
   });
 
   it("where sending is held nothing is staged", async () => {

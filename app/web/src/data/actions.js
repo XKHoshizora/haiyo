@@ -90,8 +90,6 @@ import {
   stayOf,
 } from "./model.js";
 
-/** The trial default applies unless the site advertises a different file size. */
-export const MAX_FILE_BYTES = 100 * 1024 ** 2;
 /** Hits per page of either search (the service's default). */
 export const SEARCH_PAGE = 20;
 /** A hit is shown in a window of this many messages (at most), the hit being near its middle. */
@@ -568,14 +566,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const room = Math.max(0, STAGE_MAX - stagedOf(getModel(), conversationId).items.length);
     const taken = list.slice(0, room);
     const ignored = list.length - taken.length;
-    const maxBytes = getModel().site?.attachmentMaxBytes ?? MAX_FILE_BYTES;
+    const maxBytes = getModel().site?.attachmentMaxBytes;
     const items = taken.map((file) => {
       const key = `chip-${++chips}`;
       const mime = typeof file.type === "string" && file.type !== "" ? file.type : null;
       const thumb = mime?.startsWith("image/") ? objectUrl(file) : null;
       stagedFiles.set(key, { file, thumb });
-      const tooBig = file.size > maxBytes;
-      return { key, name: String(file.name ?? ""), size: file.size, mime, thumb, status: tooBig ? "failed" : "queued", progress: 0, id: null, inline: false, error: tooBig ? dropped("too_large") : null };
+      // Until the site answers, the server decides. Keep the limit that refused this file even across a reconnect.
+      const error = maxBytes != null && file.size > maxBytes ? { ...dropped("too_large"), maxBytes } : null;
+      return { key, name: String(file.name ?? ""), size: file.size, mime, thumb, status: error ? "failed" : "queued", progress: 0, id: null, inline: false, error };
     });
     setModel(stageItems(getModel(), conversationId, items));
     const text = ignored > 0 ? ignoredText(ignored, STAGE_MAX) : null;

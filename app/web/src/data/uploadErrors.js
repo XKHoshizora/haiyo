@@ -30,10 +30,10 @@ export const retryHopeless = (error) => error?.code === "too_large" || error?.st
 // ───────── staged files and albums (design 2026-12-01 §5)
 
 /** Why a staged file's chip failed, short, under its name. */
-export function chipFailureText(error, limit = "100 MB") {
+export function chipFailureText(error, limit) {
   const code = error?.code;
   if (code === "too_large" && error?.reason === "quota") return NO_SPACE;
-  if (code === "too_large" || error?.status === 413) return `超过 ${limit}`;
+  if (code === "too_large" || error?.status === 413) return limit ? `超过 ${limit}` : failureText(error);
   if (code === "unreadable") return "读不出这个文件（是文件夹吗？）";
   // Another tab of mine holds the three upload places (`busy`): tried again by itself; this is said once that has not helped.
   if (code === "rate_limited" && error?.reason === "busy") return "同时上传的文件太多，稍后重试";
