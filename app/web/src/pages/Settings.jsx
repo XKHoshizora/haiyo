@@ -367,7 +367,7 @@ function DeleteAccount({ onDone }) {
 }
 
 function ProfilePage() {
-  const { state, dispatch, actions } = useStore();
+  const { state, actions } = useStore();
   const signOut = useSignOut();
   // (Before the first load there is no account yet: the page shows what the people table knows.)
   const self = entity(state, ME);

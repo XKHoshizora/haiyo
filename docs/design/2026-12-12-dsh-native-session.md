@@ -1,6 +1,7 @@
 # One conversation: the owner and the Agent, at the desk and on Haiyo
 
 Status: **revision 3 (2026-12-12), for review. Nothing built.**
+**Status, 2026-12-19:** built and shipped (see `app/dsh-plugin/src/desk.ts`).
 
 History. Revision 1 (a native DeepSeek Harness session, persona and memory in its prompt, every turn copied to Haiyo as ordinary
 messages) was reviewed REWORK (eight findings, scratchpad `review-native.out.md`). Revision 2 removed memory and copying altogether;

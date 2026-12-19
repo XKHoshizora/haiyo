@@ -16,7 +16,7 @@ import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { CLAMPED, M1_QUEUE, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";

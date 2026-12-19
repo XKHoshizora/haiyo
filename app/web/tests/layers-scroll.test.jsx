@@ -7,7 +7,7 @@ import React, { useState } from "react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Modal } from "../src/ui/primitives.jsx";
 import { parseCss } from "./css-rules.js";
 

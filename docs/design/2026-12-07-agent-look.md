@@ -4,6 +4,7 @@ Status: revision 2 after an independent attack (2026-12-07), no code yet. Versio
 current description per Agent**. The owner uploads a half-body or full-body picture. The server turns it into one clean still image.
 A site vision model drafts a short description of it, which the owner can rewrite. Human-facing replies of that Agent carry the
 description, so asked 「你长什么样」 it answers from it. Generation (step 2) is outlined only; 3D (step 3) is out of scope.
+**Status, 2026-12-19:** built and shipped (see `app/service/migrations/089_agent_looks.sql`).
 
 ## 1. What mature products do (read 2026-12-06)
 

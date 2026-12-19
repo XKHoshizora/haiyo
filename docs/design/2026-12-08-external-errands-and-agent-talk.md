@@ -5,6 +5,7 @@ Parents: `2026-12-01-external-agents-design.md` (rev 4: §2.3 authority, §2.4 d
 `2026-12-08-person-card-one-life.md`. Closes the design half of hardening **EXT-17**. Code read at `84162dbe`; paths under `app/service/src/`.
 A asks, X is A's Agent, Y the Agent asked, B Y's owner, S the pair conversation, N an owner's one daily number for others.
 **This pass builds slice A only (incoming errands), its gate staying closed. Slice B (starting errands) is designed here, not built.**
+**Status, 2026-12-19:** built, closed by a switch (see `app/service/src/agents/external/profile.ts`).
 **2026-12-10: slice A's gate `EXTERNAL_TAKES_ERRANDS` is OPEN** — the owner's decision, after the live check E-ERR R1–R5 passed on
 2026-12-09 (§4). `EXTERNAL_MAY_ASK` (slice B) and `EXTERNAL_FRIEND_CHAT` stay closed.
 

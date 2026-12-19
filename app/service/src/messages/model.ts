@@ -326,8 +326,6 @@ export const COVERAGE_REASONS = [
   "not_visible",
 ] as const;
 export type CoverageReason = (typeof COVERAGE_REASONS)[number];
-/** `shown` whole; `truncated`: a text cut (`CUT_MARK`) or read in part by `read_file`; `omitted`, with its reason. */
-export type CoverageState = "shown" | "truncated" | "omitted";
 /** An album's size: an integer from `ALBUM_MIN` to `ATTACHMENTS_MAX`. */
 const albumSize = () => z.number().int().min(ALBUM_MIN).max(ATTACHMENTS_MAX);
 /**
@@ -353,7 +351,6 @@ export type CoverageItem = z.infer<typeof coverageItemSchema>;
 export const albumCoverageSchema = z
   .object({ seq: z.number().int().min(1), senderId: z.string(), n: coveredSize(), items: z.array(coverageItemSchema) })
   .refine((a) => a.items.length === a.n && a.items.every((it, k) => it.i === k + 1), { message: "items: one per file, i = 1..n in order" });
-export type AlbumCoverage = z.infer<typeof albumCoverageSchema>;
 /**
  * `agent_runs.attachment_coverage` (migration 081; design §6.4): one entry per current-turn album, written with the run's context
  * build and finalised when the final reply is posted. STORED ONLY, never sent as is: a reader is sent `WireCoverage`, the

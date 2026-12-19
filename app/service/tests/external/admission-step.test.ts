@@ -2,7 +2,6 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks } from "../../src/agents/external/authority.ts";
 import { profileOf } from "../../src/agents/external/profile.ts";
-import type { ExternalAdmitPlan } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";

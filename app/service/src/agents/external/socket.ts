@@ -24,9 +24,6 @@ import { PRODUCT_BEFORE_PRODUCTS } from "./kind.ts";
  * After `ready`, the run frames go to the hub (`run.accept`, `heartbeat`, `run.result`, `run.failed`), each fenced there by one statement.
  * A socket that sends nothing for 45 s is terminated and detached at once (the Agent offline, §2.2; wiring F1). Nothing is logged but
  * codes and ids.
- *
- * Not wired (nothing switched on): `registerConnectorSocket` needs `@fastify/websocket` registered (sync/ws.ts does) and sync/ws.ts's
- * upgrade hook to admit `CONNECTOR_WS_PATH` (written need).
  */
 export const CONNECTOR_WS_PATH = "/api/connector/ws";
 export const SUBPROTOCOL = "haiyo-connector.1";

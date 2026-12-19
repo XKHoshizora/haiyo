@@ -3,6 +3,7 @@
 Status: version 1 cut down after an independent review (`.superpowers/sdd/2026-11-22-polish/image-design-attack-codex.md`, verdict REDESIGN) and
 the controller's rulings. No code yet. The product owner decided (2026-12-04) that pictures happen inside the chat; video comes later; the look
 feature (`docs/design/2026-12-07-agent-look.md`) builds on this later.
+**Status, 2026-12-19:** built and shipped (see `app/service/src/agents/tools/image.ts`).
 
 **Version 1 in one paragraph.** The Agent's chat model is offered one tool, `generate_image {prompt, shape?}`, only in a reply to a message **its
 owner wrote**: in their own conversation, or by addressing the Agent in a group. The service sends the prompt, after a vault check, to **one site

@@ -29,8 +29,6 @@ const memberIds = async (who: Actor, conv: string): Promise<string[]> =>
   (await members(who, conv)).json.members.map((m: { id: string }) => m.id).sort();
 const count = async (sql: string, params: unknown[] = []) =>
   Number((await db.query<{ n: string }>(sql, params)).rows[0]!.n);
-const events = async (who: Actor, conv: string): Promise<string[]> =>
-  (await history(who, conv)).json.messages.filter((m: any) => m.kind === "system").map((m: any) => m.system.event);
 const creatorOf = async (conv: string) =>
   (await db.query<{ creator_id: string }>("select creator_id from conversations where id = $1", [conv])).rows[0]!.creator_id;
 

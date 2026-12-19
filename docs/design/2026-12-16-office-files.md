@@ -1,6 +1,7 @@
 # Agents make real Excel, Word and PDF files · 2026-12-16
 
 Design only, nothing built, not reviewed. Step 1 of [agents that do work](2026-12-16-agents-that-do-work.md). Builds on `send_file` ([2026-12-10](2026-12-10-agent-sends-files.md)) and on reading Office files ([2026-12-09](2026-12-09-read-what-people-send.md)). For the owner, with the question he is asked: [2026-12-16-office-files.html](2026-12-16-office-files.html).
+**Status, 2026-12-19:** built and shipped (see `app/service/src/agents/tools/send-file.ts`).
 
 **In short.** The model never writes a file and never writes code. It fills in a small structure: a table as typed columns and rows, a document as plain Markdown. We build the file from it, do the arithmetic ourselves, check it, and keep the structure beside the file, so "加一列保修" is a change to the structure, never to the binary. Excel needs no new package: we write it ourselves on the zip code we already have, because the file must carry the values we computed. Word uses `docx`, PDF uses `pdfkit` with two CJK fonts: about 58 MB, all MIT or OFL, no known advisories. First slice: Excel only.
 
@@ -131,3 +132,4 @@ Read 2026-12-16 on each package's npm page, its repository and the GitHub API. S
 **Together:** `docx` and `pdfkit` resolved in one tree: 15 new packages, 32.7 MiB, all MIT, `npm audit` 0; with the fonts **57.6 MiB**. Excel adds nothing.
 
 **Not checked:** opening on phones; Excel's and WPS's reaction to our files (nothing built); Office's default CJK font names; PDF size with subset fonts; pdfkit's memory with CJK OTF on 0.21; `docx` on Node 24 and 26 (declared ≥ 16); SheetJS 0.20.3's date and tree; write-excel-file's issue tracker (GitLab refused an automated read; its README was read on npm).
+**Status, 2026-12-19:** built and shipped (see `app/service/src/agents/tools/send-file.ts`).

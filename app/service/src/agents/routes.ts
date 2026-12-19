@@ -232,7 +232,7 @@ const agentView = z.object({
       machine: z.string().nullable(),
       /** §8.4 定时处理: daily times configured on the Agent (empty array when unset). */
       schedule: z.array(z.string()),
-      /** Its computer's check of the product failed and no check has passed since (contracts.ts `ExternalCheckView`, review #31): it cannot reply. */
+      /** Its computer's check of the product failed and no check has passed since: it cannot reply. */
       checkFailed: z.boolean(),
       /** Anthropic did not accept the key its computer's window holds, and no run has answered since (key billing D6): strangers' calls wait. */
       keyRefused: z.boolean(),

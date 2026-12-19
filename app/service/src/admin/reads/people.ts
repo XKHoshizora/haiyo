@@ -5,7 +5,7 @@ import type { Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
 import { readParts } from "../../metering/wallet.ts";
 import { finalAt } from "../../accounts/withdraw.ts";
-import { operatorDisabledSql, principalDisabledSql } from "../../principals/active.ts";
+import { operatorDisabledSql } from "../../principals/active.ts";
 import { siteNumber } from "../../site-numbers.ts";
 import { ceilingToday } from "../ceilings.ts";
 import { can, type Role } from "../permissions.ts";

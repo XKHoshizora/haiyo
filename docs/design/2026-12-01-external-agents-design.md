@@ -11,6 +11,7 @@ R1, R5–R10, N1–N6 (revision 3 quoted the owner's rejections of the conservat
 two attacks, the research notes `ext-agents-research-{A,B,C,D-subscriptions}.md` (every product fact is
 **cited-but-unverified**, tagged e.g. [B §5 H8]; **UNVERIFIED** is carried where a note says so), and the code at
 `de3c6525`, re-read for every point of §12. Paths are under `app/service/src/` unless said otherwise.
+**Status, 2026-12-19:** built and shipped (see `app/dsh-plugin/src/product.ts`).
 
 **The rule.** An external Agent is a resident under **the same rules as an in-site Agent**, and is never given less
 for a privacy reason: the remedy is disclosure. Three things differ: who produces the reply; the mark 「外接 · {产品}」 with one

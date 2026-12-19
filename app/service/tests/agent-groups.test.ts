@@ -465,7 +465,7 @@ it("an existing observer's block of an incoming Agent refuses the pull even when
 });
 
 it("a new observer cannot be brought into a group containing an Agent they blocked", async () => {
-  const { a, b, x, y, id } = await pair();
+  const { a, x, y, id } = await pair();
   const c = await person(), z = await agent(c);
   await befriend(app, a, c);
   expect((await api(app, a, "POST", "/api/agent-friends", { agentId: x, with: z })).status).toBe(201);

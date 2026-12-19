@@ -82,15 +82,6 @@ export function writeWhole(path: string, value: unknown, flush = false): boolean
   }
 }
 
-/** The JSON at `path`; undefined when there is none yet, or it cannot be read or parsed (a fresh start). */
-export function readWhole(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The JSON at `path`, telling apart the two ways of having none (the desk's files, src/desk-store.ts and src/desk-queue.ts): `missing` —
  * no such file, a fresh start — and `failed` — a file is there and cannot be read or parsed now (locked, a folder, cut short): what it

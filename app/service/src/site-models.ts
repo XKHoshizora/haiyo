@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { SiteModel } from "./config.ts";
 import type { Queryable } from "./db.ts";
 import { TOOL_PREAMBLE_TOKENS } from "./metering/tokens.ts";
@@ -7,7 +6,7 @@ import { loadSite, type LiveVersion } from "./site-config.ts";
 /**
  * The site's models as the rest of the service reads them (docs/design/2026-12-16-admin-models-and-services.md): the list is
  * `config.siteModels`, made by src/site-config.ts from the deployment's `SITE_MODELS` and what the back office says (模型与功能, 供应商).
- * Here: whom a model is offered to, the bound a price must keep, how the audit names a model, what a route refused, and the operator's
+ * Here: whom a model is offered to, the bound a price must keep, what a route refused, and the operator's
  * `models:list`.
  */
 
@@ -60,16 +59,6 @@ export const offeredTo = (m: SiteModel, principalId: string): boolean => !m.inst
 export async function loadSiteModels(q: Queryable, deployed: readonly SiteModel[], log?: { warn(details: Record<string, unknown>, msg: string): void }): Promise<{ models: SiteModel[]; live: LiveVersion | null }> {
   const { models, live } = await loadSite(q, deployed, log);
   return { models, live };
-}
-
-/**
- * How the audit names a model (an audit row's token: letters, digits, `.`, `:`, `_`, `-`, at most 64): `model:` and its id with every
- * other character as `-` (at most 40), then 8 hex digits of its SHA-256 — so `vendor/model` and `vendor-model` are told apart. The
- * receipt bound to the row holds the id itself.
- */
-export function siteModelRef(id: string): string {
-  const readable = id.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 40);
-  return `model:${readable}:${createHash("sha256").update(id, "utf8").digest("hex").slice(0, 8)}`;
 }
 
 /**

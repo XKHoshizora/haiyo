@@ -5,7 +5,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
-import { button, click, dialog, flush, goContacts, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
+import { click, dialog, flush, goContacts, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
 afterEach(() => {

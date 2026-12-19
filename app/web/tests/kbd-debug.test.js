@@ -2,7 +2,7 @@
 // The dark re-land, item 2: the keyboard readout (`?kbdebug=1`, ui/kbdDebug.js) — a fixed, pointer-less box above everything at the visible part's corner,
 // numbers only, updated at the viewports' and the focus's events and every frame while a field has the focus; it changes no layout and no focus.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readout, startKbdDebug } from "../src/ui/kbdDebug.js";
+import { startKbdDebug } from "../src/ui/kbdDebug.js";
 import { resetComposerKeyboard } from "../src/ui/composerKeyboard.js";
 import { resetKbdFlags, startKbdFlags } from "../src/ui/kbdFlags.js";
 import { memoryStorage } from "./kbd-helpers.js";

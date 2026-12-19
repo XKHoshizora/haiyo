@@ -5,7 +5,7 @@ import { openSiteKey, sealSiteKey } from "./providers/crypto.ts";
 import { deploymentPushValue, PUSH_KEY_VARIABLE, PUSH_SLOT } from "./push/credential.ts";
 import { chatModelSlot, isConnectionSlot, judgeSlots } from "./site-key-slots.ts";
 
-export { chatModelSlot, connectionSlot, isConnectionSlot, isSiteKeySlot, judgeSlots, siteModelSlot, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
+export { chatModelSlot, connectionSlot, isSiteKeySlot, judgeSlots, siteModelSlot } from "./site-key-slots.ts";
 
 /**
  * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 to 5): the chat models'

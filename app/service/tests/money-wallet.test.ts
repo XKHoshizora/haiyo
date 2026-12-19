@@ -12,7 +12,7 @@ import { WEB_NO_MONEY } from "../src/agents/tools/web/words.ts";
 import type { Config } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { admitRun, classOfCall, HeldBack, raiseHold, type Admission } from "../src/metering/admit.ts";
+import { admitRun, classOfCall, HeldBack, raiseHold } from "../src/metering/admit.ts";
 import { settle } from "../src/metering/settle.ts";
 import { partsOf, readParts, type PoolRow } from "../src/metering/wallet.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -73,8 +73,6 @@ const runOf = async (runId: string) =>
   ).rows[0]!;
 const NO_LOG = { warn: () => {} };
 const debtOf = async (runId: string) => BigInt((await db.query<{ d: string }>("select debt_micro::text as d from usage_records where run_id = $1", [runId])).rows[0]!.d);
-const settleWith = (runId: string, config: Config, usage: { inputTokens: number; outputTokens: number } | null, now = new Date()) =>
-  db.tx((t) => settle(t, config, runId, usage, { inputChars: 0, outputChars: 0 }, "done", now, { log: NO_LOG }));
 /** Settles `runId` and moves it out of `running` in one transaction, as `finish` does. */
 const finishWith = (runId: string, config: Config, usage: { inputTokens: number; outputTokens: number } | null) =>
   db.tx(async (t) => {

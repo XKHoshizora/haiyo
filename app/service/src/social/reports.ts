@@ -1,7 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { signalLookAccess } from "../agents/look-signal.ts";
 import type { Config } from "../config.ts";
-import type { Db, Queryable, Tx } from "../db.ts";
+import type { Queryable, Tx } from "../db.ts";
 import { agentSeenSql } from "../principals/store.ts";
 import { interruptOthersRuns } from "./agent-contacts.ts";
 

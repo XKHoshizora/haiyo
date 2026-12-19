@@ -1466,8 +1466,7 @@ export function externalView(raw) {
   keep("billingSeen", (v) => EXTERNAL_SEEN.has(v));
   keep("bound", (v) => typeof v === "boolean");
   keep("online", (v) => typeof v === "boolean");
-  // Its computer's self-check of the product did not pass (wiring §3, `self_check_failed`; review #31): it cannot reply though bound and
-  // online. ⚠ The service's contract has no such field yet — this is the name the web reads.
+  // A failed self-check prevents replies even when the computer is bound and online.
   keep("checkFailed", (v) => typeof v === "boolean");
   // Anthropic did not accept the key its computer's window holds (key billing D6): strangers' calls wait as 留言 until a run answers.
   keep("keyRefused", (v) => typeof v === "boolean");
@@ -1936,7 +1935,6 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       detached: Boolean(win),
       rowMessage: last,
       at: formatAt(activity || null, now),
-      lastActivity: activity,
       cutoffs: {},
       messages,
     };

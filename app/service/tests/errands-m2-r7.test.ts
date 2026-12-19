@@ -224,7 +224,7 @@ describe("R7 (D7): the extension's input — revision R's set, its own instructi
   });
 
   test("the request holds the opening, revision 1's instruction, the extension's instruction, the listed note and the thread — never revision 0's, the note staged at R + 1, unlisted, vault, hearsay or another conversation", async () => {
-    const r = await extensionReady("leak");
+    await extensionReady("leak");
     const w = rig(LIFTED);
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);

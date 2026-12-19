@@ -51,7 +51,6 @@ const withMemory = (memory: Partial<Config["memory"]>): Partial<Config> => ({ me
 const ownerUsed = async (id = ownerId) =>
   (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from memory_judge_usage where owner_id = $1", [id])).rows[0]!.calls;
 const used = async () => (await db.query<{ calls: number }>("select coalesce(sum(calls), 0)::int as calls from judge_usage")).rows[0]!.calls;
-const optionKeys = (q: unknown): string[] => Object.keys((q as { options: object }).options);
 const today = () => siteDay(new Date(), app.deps.config.siteTimezone);
 /** Memory's own judgements of today, another owner's (`rival`): what its share of the site's day is held to. */
 const memoryUsed = async (calls: number) =>

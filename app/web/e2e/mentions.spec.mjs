@@ -436,7 +436,6 @@ test("an IME composition inside a tag keeps what was composed and takes the tag;
   const page = ann.page;
   await openChat(page, title);
   const box = boxOf(page, title);
-  const tag = `@${bo.displayName}`;
   const ime = await page.context().newCDPSession(page);
   const composing = async (steps) => {
     for (const text of steps) await ime.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });

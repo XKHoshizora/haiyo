@@ -11,8 +11,6 @@ import { addDelivery, leaseNotesPass, lockErrand, passExtension, readErrand, rea
 import { nameWord, tieWords } from "./tie.ts";
 import type { QueuedTurn } from "./types.ts";
 
-export { TIE_STOPLIST } from "./tie.ts";
-
 /**
  * Errands (托办), lane A: the notes pass (docs/design/2026-11-28-errands-plan.md, A6a, A6b; v2 §3.2; X3, X4, X19; T4, T5, T31, T38). On the
  * site's judgement model it selects what of A's notes (and X's own) may travel for one revision of an errand: `use` (notes outside the

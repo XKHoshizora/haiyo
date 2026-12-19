@@ -8,7 +8,6 @@ import { oneLife } from "./errands-one-life-harness.ts";
  */
 const h = oneLife({ tag: "olk", errands: { stepThreadWeight: 40 } });
 const { w } = h;
-const db = w.db;
 
 describe("§3: an interim never records a cut message as covered", () => {
   test("P's long reply: an interim that would start with it cut writes nothing (no model call); a close owes the final, which reads the reply to its end", async () => {

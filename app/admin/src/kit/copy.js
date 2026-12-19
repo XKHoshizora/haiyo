@@ -171,7 +171,6 @@ export const AUDIENCES = [
   { value: "me", label: "只给我自己试", hint: "只有你关联的个人账号能选到，试好了再给大家" },
   { value: "no_new", label: "不再给新的人选", hint: "已经在用的 Agent 照常回复" },
 ];
-export const audienceLabel = (a) => AUDIENCES.find((x) => x.value === a)?.label ?? a;
 export const NO_LINK_FOR_ME = "要先只给你自己试，先在「找人」里找到你自己的账号，点「关联」。";
 /** One ordinary reply's points, short: 「一条约 0.4 点」 (at least 0.1 shown as such, less as 「不到 0.1」). */
 export function replyLine(replyMicro) {

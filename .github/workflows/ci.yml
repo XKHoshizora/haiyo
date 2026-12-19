@@ -34,7 +34,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The throwaway database every job below starts (see the "Start Postgres" steps).
+  # Jobs with a "Start Postgres" step use this temporary database.
   TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/af_test
 
 jobs:
@@ -125,7 +125,6 @@ jobs:
       # Needs no install: it only reads the sample files and the service sources.
       - run: node scripts/calibrate-memory.mjs --check
         working-directory: app/service
-      # The errand benches: a bench file not written yet is "missing (pending)"; add --require-all once all four have landed.
       - run: node scripts/calibrate-errands.mjs --check
         working-directory: app/service
       # Agent friends' two benches (CONTINUE, START): whole, and the wordings the service's.

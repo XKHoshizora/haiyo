@@ -60,8 +60,6 @@ export const sub = (a: Rat, b: Rat): Rat => rat(a.p * b.q - b.p * a.q, a.q * b.q
 export const mul = (a: Rat, b: Rat): Rat => rat(a.p * b.p, a.q * b.q);
 export const div = (a: Rat, b: Rat): Rat => rat(a.p * b.q, a.q * b.p);
 export const neg = (a: Rat): Rat => ({ p: -a.p, q: a.q });
-export const isZero = (a: Rat): boolean => a.p === 0n;
-export const equal = (a: Rat, b: Rat): boolean => a.p === b.p && a.q === b.q;
 export const ZERO: Rat = { p: 0n, q: 1n };
 export const HUNDRED: Rat = { p: 100n, q: 1n };
 

@@ -65,7 +65,6 @@ export interface Table {
 export const PROBLEMS_SHOWN = 10;
 /** Excel's own limit of one cell's text. */
 export const CELL_MAX_CHARS = 32_767;
-export { DIGITS_MAX };
 /** The checks a file can fail, by name: what is counted (never what was written). */
 export type Check = "shape" | "value" | "formula" | "total_claim" | "empty" | "size" | "source" | "picture" | "glyphs";
 
@@ -341,7 +340,6 @@ function evaluate(e: Expr, value: (col: number) => Rat | null): Rat | null {
 // --- checking ----------------------------------------------------------------------------------------------------------------
 
 const NUMERIC: ReadonlySet<ColumnType> = new Set(["number", "money", "percent", "date"]);
-const TEXTUAL: ReadonlySet<ColumnType> = new Set(["text", "link", "source"]);
 
 /** Brackets can surround the label or its unit. A currency or tax qualifier can follow a total, but a note is still data. */
 export function totalWord(text: string): boolean {

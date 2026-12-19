@@ -11,7 +11,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { isMissingBlob, newBlobKey, type BlobStore, type ByteRange } from "./blob.ts";
-import { FILE_NAME_MAX_CHARS, sanitizeFileName } from "./names.ts";
+import { sanitizeFileName } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import type { UploadSlots } from "./slots.ts";
@@ -24,7 +24,7 @@ import { withoutMetadata } from "./strip.ts";
  * not counted.
  */
 export const UPLOADS_PER_HOUR = 200;
-export { FILE_NAME_MAX_CHARS, sanitizeFileName };
+export { sanitizeFileName };
 /** The one multipart part an upload consists of. */
 export const FILE_FIELD = "file";
 

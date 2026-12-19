@@ -13,10 +13,6 @@ import { canReply, parseStanding, type ExternalStanding } from "./authority.ts";
  * is missing (then it is no different from an in-site Agent without a model: called by nothing, §2.2 未连接).
  */
 
-/** `agents.producer` (and `agent_runs.producer`, the run's Agent's frozen as the run is made). */
-export const PRODUCERS = ["site", "external"] as const;
-export type Producer = (typeof PRODUCERS)[number];
-
 /** The products of §9, as `external_agents.product` names them (migration 103's check; the last two: 158, cloud/products.ts). */
 export const PRODUCTS = ["claude_code", "codex", "opencode", "antigravity", "deepseek_harness", "hermes", "dots", "grok", "muse", "claude_app", "chatgpt"] as const;
 export type Product = (typeof PRODUCTS)[number];

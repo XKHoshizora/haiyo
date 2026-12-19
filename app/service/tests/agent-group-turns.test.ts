@@ -798,7 +798,7 @@ it("a change of audience does not buy the first Agent a second redraft", async (
 });
 
 it.each(["stop", "leave", "pull", "disable"])("a change while an Agent's line is being judged cannot release a later speaker early (%s)", async (what) => {
-  const { a, b, x, y, id } = await group();
+  const { a, b, y, id } = await group();
   const z = await addMember(a, id);
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, hush: 0, "addressed_*": 1 }));
   await say(a, id);

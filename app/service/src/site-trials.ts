@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Config, Protocol, ReasoningLevel, SiteModel } from "./config.ts";
-import { callLevel, providerAbilities, resolveModel, siteKeyOrigins } from "./models/resolve.ts";
+import { callLevel, providerAbilities, siteKeyOrigins } from "./models/resolve.ts";
 import { ModelError, type ModelCall, type ModelGateway } from "./models/gateway.ts";
 import { rootUrl } from "./providers/base-url.ts";
 import { detectWith, firstFailure, readEveryList } from "./providers/discovery.ts";
@@ -10,7 +10,7 @@ import { derivedBaseUrl, ENDPOINT_ORDER, keyMaySend } from "./providers/interfac
 import type { ProviderCallError, ProviderProbe } from "./providers/probe.ts";
 import type { SiteConnection } from "./site-config.ts";
 import type { SiteKeys } from "./site-keys.ts";
-import { keyVendor, OTHER_VENDOR, siteVendor, siteVendors, vendorName } from "./site-vendors.ts";
+import { keyVendor, OTHER_VENDOR, siteVendor, vendorName } from "./site-vendors.ts";
 
 /**
  * Trials (docs/design/2026-12-16-admin-models-and-services.md §3 "Any untried change"): before anything the back office changes about the
@@ -302,8 +302,5 @@ export function trialView(trial: Trial): { id: string; vendor: string; name: str
 /** No price in the first snapshot means we cannot yet tell an unlisted model from a priced one. */
 export const pricesKnown = (): boolean => catalogue().models.some((m) => m.cost !== undefined);
 export { officialPrice as priceOf, priceUnclear } from "./providers/hints.ts";
-
-/** Whether `vendor` is one the page offers (a tile, or 其他地址). */
-export const knownVendor = (vendor: string): boolean => vendor === OTHER_VENDOR || siteVendors().some((v) => v.id === vendor);
 
 export { isRefusal };

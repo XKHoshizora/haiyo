@@ -276,7 +276,6 @@ export interface PairingDeps {
 
 /**
  * Registers the owner's pairing routes, the connector's two, the external Agent's creation and test turn, 断开, and 断开 before a delete.
- * Not registered by app.ts yet (task X2 does, with the hub).
  */
 export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): void {
   const { db } = app.deps;

@@ -1,6 +1,7 @@
 # One provider, several interfaces — design (2026-12-04, revision 3)
 
 Status: design only. No code is written from it until review passes. Cut from `c8e2270f`.
+**Status, 2026-12-19:** built and shipped (see `app/service/migrations/085_provider_endpoints.sql`).
 
 Binding inputs:
 - `.superpowers/sdd/2026-11-22-polish/provproto-research-cherry.md`

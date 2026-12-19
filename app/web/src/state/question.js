@@ -72,9 +72,6 @@ export function composerQuestion(state, conv, now = serverNow()) {
   };
 }
 
-/** Whether P may press 不回答 / 回复这个问题 on card `errandId` of `conv`: P's own card (not A's), open. */
-export const answerable = (state, conv, errandId) => askedHere(state, conv) && questionStatusIn(state, conv, errandId) === "open";
-
 /** The quiet tag on a message of a question's thread (`errandReplyOf`), or null: 「{A} 的问题」; A, who asked, reads 你的问题. */
 export function threadTagOf(state, conv, msg) {
   if (typeof msg?.errandReplyOf !== "string" || msg.question || !(personErrandOf(conv) !== null || personThread(conv))) return null;

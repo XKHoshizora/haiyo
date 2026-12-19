@@ -442,7 +442,7 @@ async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "soc
  * the Agent's mouth; its owner is shown the proposal's card alone) — and stored in this same
  * transaction (`storeProposal`, against the persona version read under this lock), the message's body naming it
  * (`proposalId`). The text is then cut at 8 000 characters, which marks it `truncated`. Without a proposal, a reply that
- * was stopped or cut (`truncated`) loses everything from its first `<af-` on (`withoutUnfinishedBlock`: it ended inside
+ * was stopped or cut (`truncated`) loses everything from its first `<af-` on (`withoutUnfinishedBlockPlaced`: it ended inside
  * a block it never finished); a complete reply with a malformed block keeps it as written. `reasoning` follows the rules
  * of message text, is cut at 32 000 characters (no mark) and is stored only when there is some. What its tools looked up
  * (messages/lookups.ts) is kept as checked there — the counts and the messages found wherever it posts, the search words
@@ -450,7 +450,7 @@ async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "soc
  *
  * Anywhere else — a group (plan Task 5) — the Agent must be a current member of that conversation, read under its row's
  * lock, which every membership change takes: else 409 `agent_removed`. Its reply is never read for a proposal: whatever
- * follows its first `<af-` is dropped (`withoutUnfinishedBlock`, as for a stopped reply), so no block, whole or not,
+ * follows its first `<af-` is dropped (`withoutUnfinishedBlockPlaced`, as for a stopped reply), so no block, whole or not,
  * reaches the group, and nothing of the Agent changes. Its reasoning is kept as in its own conversation (the product
  * owner's decision of 2026-11-18, replacing plan ruling 2): every member reads the message, but its reasoning is sent
  * only to the owner of the Agent that sent it (messages/read.ts `toWireForReaders`), since a model's thinking often
@@ -986,7 +986,7 @@ export function turnPlaced(reply: Pick<AgentReply, "text" | "refs" | "truncated"
 /**
  * An errand's opening as `acceptOpening` is handed it (plan B4a: "its post → `acceptOpening` with the cleaned text"): the text as a
  * message of the owner's own conversation would keep it, but never read for a proposal — it follows the rules of message text
- * (`cleanModelText`), loses everything from its first `<af-` on (`withoutUnfinishedBlock`, as in a group: no block reaches anyone), is
+ * (`cleanModelText`), loses everything from its first `<af-` on (`withoutUnfinishedBlockPlaced`, as in a group: no block reaches anyone), is
  * cut at `MESSAGE_TEXT_MAX` characters and trimmed. A run offered its tool (`refs`, B4b) first loses every token-shaped string, citing
  * nothing (`takeCites`): no number of a run reaches anyone. Its reasoning is never kept. Null when nothing visible is left.
  */
@@ -1278,7 +1278,7 @@ async function friendRefusal(
   return null;
 }
 
-/** `p` as `withoutUnfinishedBlock` leaves its text: cut at its first `<af-` (the cites after it gone), its end trimmed. */
+/** Cut the text and its citations at the first `<af-` and trim the end. */
 function withoutUnfinishedBlockPlaced(p: Placed): Placed {
   const at = p.text.indexOf("<af-");
   return at < 0 ? p : trimPlaced(cutPlaced(p, at));

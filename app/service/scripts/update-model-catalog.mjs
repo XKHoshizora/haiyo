@@ -15,7 +15,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ABILITIES, API_URL, GUARD, MAX_DOWNLOAD_BYTES, MODELS_URL, abilitiesOf, guardCatalog, guardProviders, isObject, keyOf, reduceCatalog, reduceProviders } from "../src/providers/catalog-reduction.ts";
 
-export { ABILITIES, API_URL, DNS_NAME, GUARD, LEVELS, MODELS_URL, guardCatalog, guardProviders, levelsOf, reduceCatalog, reduceProviders } from "../src/providers/catalog-reduction.ts";
+export { ABILITIES, DNS_NAME, guardCatalog, guardProviders, reduceCatalog, reduceProviders } from "../src/providers/catalog-reduction.ts";
 
 /** How often a download is tried, and how long is waited between tries. */
 const DOWNLOAD = { tries: 3, waitMs: 5_000 };

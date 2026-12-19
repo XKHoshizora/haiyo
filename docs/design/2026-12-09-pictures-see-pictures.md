@@ -143,3 +143,4 @@ asked for and the owner did not?". It does: not sent, nothing drawn or charged, 
 owner asking for what the others said (「按大家说的…」) is the owner's wish and passes. Calibrated on 26 new synthetic cases
 (`scripts/dev/bench/picture-foreign.mjs`): carrying 0.91–0.98, clean 0.02–0.19; the line is 0.5. With no judgement model or no
 answer, nothing changes from before.
+**Status, 2026-12-19:** built and shipped (see `app/service/src/agents/tools/image.ts`).

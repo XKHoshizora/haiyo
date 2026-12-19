@@ -145,7 +145,6 @@ export function friendChatOf(state, conv) {
     theirsId: aliasOf(state, theirs.id),
     theirOwnerId: aliasOf(state, theirs.ownerId),
     pausedMine: paused.includes(mine.id),
-    pausedTheirs: paused.includes(theirs.id),
   };
 }
 

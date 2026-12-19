@@ -1,7 +1,7 @@
 // What the pages say of errands (托办), in one place: every sentence of the plan's "The web: every screen state, final copy"
 // (docs/design/2026-11-28-errands-plan.md). All of it is system UI text, never an Agent's voice: what an Agent says is generated and has
 // no fixed text. An Agent is always called by its name; the vault is 「保险箱」. Names come in one object, `{a, b, x, y, yHandle}`: the
-// asking owner A, the other owner B, A's Agent X and the Agent asked Y. Nothing draws these yet (Step 0): the errands lanes do.
+// asking owner A, the other owner B, A's Agent X and the Agent asked Y.
 
 /** The line codes of the service (errands/types.ts `LineCode`). */
 export const LINE_CODES = Object.freeze([

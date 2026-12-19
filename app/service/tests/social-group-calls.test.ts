@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { endGrants } from "../src/social/agent-contacts.ts";
-import { api, befriend, signUp } from "./helpers/actors.ts";
+import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";

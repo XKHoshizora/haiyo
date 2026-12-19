@@ -1,32 +1,23 @@
 import { createHash, randomUUID } from "node:crypto";
-import { z } from "zod";
 import { lockAccount } from "../accounts/store.ts";
-import { PROTOCOLS, type Protocol } from "../config.ts";
+import type { Protocol } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound, type ErrorDetails } from "../errors.ts";
 import { forgetProviderRatios } from "../metering/tokens.ts";
-import { userText } from "../schemas.ts";
 import { KeyUnreadableError, openKey, sealKey } from "./crypto.ts";
-import { modelLevels } from "./levels.ts";
 import {
   addressKey,
   applyListing,
-  CONTEXT_TOKENS,
-  modelName,
   originOf,
   parseModels,
-  protocolEnum,
   providerInterfaces,
   snapshotSchema,
   storedModel,
   storedSource,
   toModel,
-  toolsOf,
-  unlistedOf,
   withoutUndefined,
   type EndpointRow,
   type LearnedOn,
-  type ListingRead,
   type ListingSnapshot,
   type ModelPatch,
   type ProviderModel,
@@ -41,7 +32,6 @@ import {
   legacyMainAddress,
   modelRoute,
   protocolSet,
-  type ListedEntry,
   type ModelSource,
   type ProviderInterfaces,
   type RootAddress,
@@ -52,22 +42,18 @@ export const MAX_PROVIDERS = 10;
 /** Models one provider may list. */
 export const MAX_MODELS = 100;
 
-export { MODEL_LEVELS, modelLevels, type ModelLevel } from "./levels.ts";
+export { MODEL_LEVELS, modelLevels } from "./levels.ts";
 
-// The pure half lives in providers/model-list.ts (docs/design/2026-12-16-admin-models-and-services.md §6); every name stays importable here.
+// The pure listing functions live in providers/model-list.ts.
 export {
   applyListing,
   CONTEXT_TOKENS,
   modelName,
-  parseModels,
   providerInterfaces,
   toolsOf,
   unlistedOf,
-  type EndpointRow,
-  type LearnedOn,
   type ListingRead,
   type ListingSnapshot,
-  type ModelPatch,
   type ProviderModel,
   type ProviderRow,
 } from "./model-list.ts";

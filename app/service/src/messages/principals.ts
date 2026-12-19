@@ -75,12 +75,7 @@ export const agentProfileShape = {
 };
 
 /**
- * External Agents, S8's ONE switch (design 2026-12-01 revision 4; nothing is switched on: no external Agent can exist in production
- * yet). Off — the default, and production today — every statement of the public profile (`AGENT_PROFILE_COLUMNS`, `AGENT_PROFILE_JOIN`),
- * of the notices (conversations/system.ts `renderNotice`) and of the owner's Agent and run routes (agents/routes.ts, agents/run-routes.ts)
- * is exactly as before S8, and so is every wire. On, those statements also read what S8 shows of an external Agent — one column more of
- * the same statement, never one more statement for an in-site Agent — and `online` answers whether the Agent's computer is connected now
- * (the External hub's memory, S2: §2.2 "Online"). The integration turns it on where it installs the external seam (`config.external`).
+ * When external integration is active, profile and notice queries include external Agent details and the hub supplies online status.
  */
 export interface ExternalWire {
   /** §2.2: a socket of connection `connectionId`'s live generation is authenticated now (S2's `ExternalHub.online(connectionId)`). */

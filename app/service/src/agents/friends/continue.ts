@@ -103,11 +103,6 @@ export const lineOf = (l: TranscriptLine): string => `${l.name}${l.agent ? "（A
 /** START's transcript: its heading, then the lines. */
 export const transcriptOf = (lines: readonly TranscriptLine[]): string => `${TRANSCRIPT_HEADING}\n${lines.map(lineOf).join("\n")}`;
 
-/** The latest message's text as the state shows it: on one line; past `LATEST.max` characters, its first `head` … its last `tail`. */
-export function latestText(text: string): string {
-  return shortenLatest(oneLine(text));
-}
-
 function shortenLatest(text: string): string {
   const chars = Array.from(text);
   return chars.length > LATEST.max ? `${chars.slice(0, LATEST.head).join("")}…${chars.slice(-LATEST.tail).join("")}` : chars.join("");
@@ -240,7 +235,7 @@ export async function chatTranscript(q: Queryable, conversationId: string, upTo:
 
 /**
  * CONTINUE's view of friend chat `conversationId` at its message `seq`: the newest `PROACTIVE.transcriptMessages` messages before it
- * (`PROACTIVE.transcriptChars` characters each) and that message itself (`latestText`). Null when `seq` is not a message there.
+ * (`PROACTIVE.transcriptChars` characters each) and that message itself (`shortenLatest`). Null when `seq` is not a message there.
  */
 export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
   const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1, true);

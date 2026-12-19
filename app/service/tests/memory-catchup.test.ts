@@ -6,7 +6,7 @@ import type { PipelineDeps } from "../src/memory/pipeline.ts";
 import type { Judge, Question } from "../src/judge/client.ts";
 import { settled } from "../src/memory/stats.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, group } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";

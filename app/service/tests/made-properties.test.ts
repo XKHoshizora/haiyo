@@ -68,12 +68,6 @@ const awayAt = (a: Q, d: number): Q => {
   if (abs(s % a[1]) * 2n >= a[1]) n += a[0] < 0n ? -1n : 1n;
   return q(n, 10n ** BigInt(d));
 };
-const terminating = (a: Q) => {
-  let d = a[1];
-  while (d % 2n === 0n) d /= 2n;
-  while (d % 5n === 0n) d /= 5n;
-  return d === 1n;
-};
 const text = (a: Q): string => {
   let scale = 0;
   while ((a[0] * 10n ** BigInt(scale)) % a[1] !== 0n) scale++;

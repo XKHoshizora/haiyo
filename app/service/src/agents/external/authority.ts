@@ -15,7 +15,7 @@ import type { LaunchBilling } from "./contracts.ts";
  *   bypass (the run's conversation, caller, lane and errand turn; an owner's act signed by the run's owner; an interjection only on an
  *   errand answer). Rows are never updated nor deleted but with their run.
  * - ONE evaluator, `partition`: which of a run's rows may run NOW, given the Agent's standing now. Nothing else decides authority: a
- *   fresh call is classified by it (`decideCall`), a 重试 is checked by it (`retryAsks`), and the offer applies it (runs.ts `offerRun`).
+ *   fresh call is classified by it (`decideCall`), a 重试 is checked by it (`retryAsks`), and the offer applies it (runs.ts `admitExternalRun`).
  * - Every path only CREATES rows (a call queued, a fold, a rate_limited record), COPIES them (a 重试, an interjection's replacement) or
  *   MOVES them (the offer: what may not run LEAVES the run as a 留言 — `external_run_asks_left`, insert-only — and the same run is
  *   offered asking exactly what is left). A waiting call's kind is kept as it is accepted (`external_deferred_asks`) and decides it when
@@ -31,8 +31,6 @@ export const ASK_KINDS = ["owner_message", "owner_errand", "owner_release", "own
 export type AskKind = (typeof ASK_KINDS)[number];
 /** The standings: others' calls run automatically under them (a key the self-check saw; a hosted assistant the vendor pays for). */
 export type StandingKind = "key" | "hosted";
-/** The owner's acts: each signed by the run's Agent's owner. */
-export type OwnerKind = Exclude<AskKind, StandingKind>;
 export const isStandingKind = (k: AskKind): k is StandingKind => k === "key" || k === "hosted";
 
 /** `external_agents.form` (§4.5): what the product's experiment earned. Only `full` answers anyone but its owner. */
@@ -114,8 +112,6 @@ export interface ErrandTuple {
   turn: number | null;
   revision: number | null;
 }
-/** Kept under its earlier name for S4 and S7: the errand a 留言 answers for. */
-export type WaitingErrand = ErrandTuple;
 
 /** One row of `external_run_asks`, as the writer takes it and the evaluator reads it (its run and conversation are the run's). */
 export interface Ask {

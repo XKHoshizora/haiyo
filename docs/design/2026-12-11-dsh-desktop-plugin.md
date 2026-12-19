@@ -5,6 +5,7 @@ REWORK: a DSH session is reachable by things a mode cannot shut out — the refe
 message, other plugins add tools on `agent/created`, the GUI and the scheduler can steer a live Agent, the session is kept and can
 be resumed or forked, the title provider makes a second model request on another route. Each could have been answered with a rule;
 all five have one cause, so the cause is removed: **there is no session.**
+**Status, 2026-12-19:** built and shipped (see `app/dsh-plugin/src/app.ts`).
 
 Replaces §4.6's DeepSeek Harness row of `2026-12-01-external-agents-design.md` by the owner's decision of 2026-12-11 (DSH's users
 live in the desktop app and install plugins from its market). Marks: **M** measured in the owner's real app (DSH Desktop

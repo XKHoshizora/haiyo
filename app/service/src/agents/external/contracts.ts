@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import type { Tx } from "../../db.ts";
 import type { ExternalPlanned } from "../port-impl.ts";
-import type { Ask, ExternalStanding, Form } from "./authority.ts";
+import type { Ask, ExternalStanding } from "./authority.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
 import type { Envelope, Rendered } from "./view.ts";
 
@@ -15,7 +15,7 @@ import type { Envelope, Rendered } from "./view.ts";
  * |---|---|---|
  * | `pairingCheck`, `pairClaim`, `pairStatus`, `pairingStatusMessage`, the paths, the answers | here | P1 (routes), C1 (connector), `app/connector-stub`, W1 (the six digits) |
  * | `OwnerPairing*`, `ExternalAgentCreate`, `TestTurn` (the owner's side of the card) | here | P1, W1 |
- * | `RunOfferFrame`, `RunCancelFrame`, `CancelReason` | here | H1 (hub), C1 |
+ * | `RunOfferFrame`, `CancelReason` | here | H1 (hub), C1 |
  * | `RenderRun`, `IssueToken`, `HubControl` | here | H1 implements; X2 (`wire.ts`), P1 (revoke on 断开 / re-pair), E1 (`cancel {interjection}`) call |
  * | `EXTERNAL_MIGRATIONS` | here | H1 (106), P1 (107) |
  * | `FORMS` / `formOf` (profile.ts): the one gate for opening a product | here | P1 (creation, pairing), W1 (what is listed) |
@@ -64,10 +64,6 @@ export const pairClaim = z.strictObject({
   products: z.array(z.enum(PRODUCTS)).max(PRODUCTS.length),
 });
 export type PairClaim = z.infer<typeof pairClaim>;
-/** Its answer: the digits to show. Any refusal (unknown, expired, used, claimed already) is the same 404 `not_found`. */
-export interface PairClaimed {
-  check: string;
-}
 
 /** What the connector signs to ask how its claim stands: only the key that claimed the code is answered. */
 export const pairingStatusMessage = (code: string, nonce: string): Buffer => Buffer.from(`haiyo-pair-status\n${code}\n${nonce}`, "utf8");
@@ -76,7 +72,6 @@ export const pairingStatusMessage = (code: string, nonce: string): Buffer => Buf
  * code is in the BODY (EXT-3: a path is what proxies and access logs keep); one that is not a code is the same 404 as an unknown one.
  */
 export const pairStatus = z.strictObject({ code: z.string().max(64), nonce: z.string().min(16).max(64), sig: z.string().min(1).max(256) });
-export type PairStatus = z.infer<typeof pairStatus>;
 /**
  * Its answer: `waiting` (claimed, the owner has not confirmed), `confirmed` with the connection to authenticate sockets as and the product
  * it is bound to (§2: the connector keeps it with the pairing; a connector from before products passes it by), `void` (a second claim, a
@@ -182,10 +177,6 @@ export interface TestTurn {
  */
 export const CHECK_FAILURES = ["self_check_failed", "key_refused"] as const;
 export type CheckFailure = (typeof CHECK_FAILURES)[number];
-/** What the owner's view of an external Agent (`GET /api/agents/:id` `external`, agents/routes.ts) says of it: `checkFailed` while one is kept. */
-export interface ExternalCheckView {
-  checkFailed: boolean;
-}
 
 /** `POST /api/agents/:id/external/disconnect` → 204. */
 export const DISCONNECT_PATH = (agentId: string): string => `/api/agents/${agentId}/external/disconnect`;
@@ -246,11 +237,6 @@ export interface RunMcp {
  * pressed 停止 (`stopped`).
  */
 export type CancelReason = "timeout" | "lost" | "interjection" | "revoked" | "stopped";
-export interface RunCancelFrame {
-  type: "run.cancel";
-  offerId: string;
-  reason: CancelReason;
-}
 /** Close codes this pass adds to socket.ts `CONNECTOR_CLOSE`: `revoked` shares 4401 (the connection is no longer one), `shutdown` is 1001. */
 export const CLOSE_REVOKED = 4401;
 /**
@@ -333,6 +319,3 @@ export const EXTERNAL_MIGRATIONS = {
   deskTurns: "127_external_desk_turns",
   deskJobs: "133_external_desk_jobs",
 } as const;
-
-/** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */
-export type { Form };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { writeAsks, type Ask, type ExternalSeam, type ExternalStanding, type WaitingCall, type WaitingNotice } from "../../src/agents/external/authority.ts";
+import { writeAsks, type Ask, type ExternalSeam, type ExternalStanding, type WaitingCall } from "../../src/agents/external/authority.ts";
 import {
   appendsLastMinute,
   createWaitingSeam,

@@ -4,7 +4,7 @@ import { lockAccount, siteDay, siteDayStart } from "../src/accounts/store.ts";
 import { lockAgents } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Db, Tx } from "../src/db.ts";
+import type { Tx } from "../src/db.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { cardPushKey, deliver, errandWireOf, ownerCardOf, vaultOfferPrefix } from "../src/errands/deliver.ts";

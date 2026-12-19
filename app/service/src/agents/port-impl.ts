@@ -231,8 +231,7 @@ export interface AgentPortDeps {
   /** After the picture's post commits, copy that run's drawing as the first look. Recovery makes the same copy (set-look.ts). */
   firstPicture?(runId: string): Promise<void>;
   /**
-   * Errands milestone 2 (S0b, errands/basis.ts): what is built — X's step, the extension run. Default the constants (`BUILT`: neither),
-   * which app.ts passes; read at each admission (`ADMITTED`), post (`errandRefusal`) and queue this port makes. Lane tests lift it.
+   * The port checks the build flags at admission, post and queue time, with steps and extensions enabled by default.
    */
   built?: Built;
   /**
@@ -4672,7 +4671,6 @@ export class DbAgentPort implements AgentPort {
       before: { after: number; from: number | null; summary: string } | null;
     },
   ): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
-    const { config } = this.deps;
     const { resolved, planned, covers, kind, range, before } = p;
     // (One life, §3: a PERSON card's final starts after the last WRITTEN report — an interim that told A is never told again; none
     // written: from the opening. An Agent's final reads from the opening, as before.)
@@ -4792,7 +4790,6 @@ export class DbAgentPort implements AgentPort {
       before: { after: number; from: number | null; summary: string } | null;
     },
   ): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
-    const { config } = this.deps;
     const { resolved, planned, covers, kind, upTo, before } = p;
     const after = before !== null ? before.after : kind === "late" ? await coveredSince(t, errand.id, "target") : null;
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);

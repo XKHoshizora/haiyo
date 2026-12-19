@@ -62,7 +62,6 @@ function rig(o: { wrap?: (port: DbAgentPort) => AgentPort; config?: Config } = {
 
 const OPENING = "你好，我替主人来问问周末的安排。";
 const ANSWER = "周六可以，下午三点以后。";
-const plain = (s: string) => s;
 
 /**
  * A one-exchange thread of A's X with B's Y that settled an hour ago: X's opening (also the errand's `opening_text`) and Y's answer in S,

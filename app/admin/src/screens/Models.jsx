@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Select, Space, Tag, Typography } from "antd";
 import { newOperationId, useApi } from "../kit/api.js";
-import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, audienceLabel, operationShort, priceUnknownLine, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, tierOptions, trialLine } from "../kit/copy.js";
+import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, operationShort, priceUnknownLine, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, tierOptions, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
@@ -397,5 +397,3 @@ function VersionsDrawer({ page, run, onClose, onDone, message }) {
     </SiteDrawer>
   );
 }
-
-export { audienceLabel };

@@ -28,7 +28,7 @@ import {
 import type { LineCode } from "../src/errands/types.ts";
 import { insertMessage, type SystemEvent } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
-import { CLAMPED, M1_QUEUE, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
+import { M1_QUEUE, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**

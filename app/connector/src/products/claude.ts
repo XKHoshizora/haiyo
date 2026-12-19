@@ -252,7 +252,6 @@ export class ClaudeProduct implements Product {
   }
 
   private async execute(run: RunInput, k: RunCtl): Promise<RunEnd> {
-    const kill = this.o.killTree ?? killTree;
     const { envelope, mcp } = run;
     // What the run needs, or nothing is started: an envelope with its history (no sessions: ruling W1), tools of the paired site only.
     let onSite = false;

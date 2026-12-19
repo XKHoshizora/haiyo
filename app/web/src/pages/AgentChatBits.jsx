@@ -41,7 +41,7 @@ export function seesImages(state, model) {
 }
 
 
-export { AgentText, StreamingAgentText, loadMarkdown } from "../ui/AgentText.jsx";
+export { AgentText, StreamingAgentText } from "../ui/AgentText.jsx";
 
 /**
  * Ends a reply being written (or its thinking) of which only the first part is kept and shown (model.js STREAM_CHARS).

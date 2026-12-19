@@ -71,7 +71,6 @@ async function world(tag: string) {
   await db.query("update agent_runs set status = 'cancelled', finished_at = now() where agent_id = $1 and status in ('queued', 'running')", [agent.id]);
   return { owner, visitor, mia, agent, g, b, s };
 }
-type World = Awaited<ReturnType<typeof world>>;
 
 const rowsIn = async (table: string, agentId: string, conv: string): Promise<unknown[]> =>
   (await db.query(`select * from ${table} where agent_id = $1 and conversation_id = $2`, [agentId, conv])).rows;

@@ -109,7 +109,7 @@ describe("upload deadlines", () => {
       "", // the request head only
       `--${BOUNDARY}\r\nContent-Disposition: form-data; na`, // stalled inside the first part's head
     ];
-    for (const [i, partial] of heads.entries()) {
+    for (const partial of heads) {
       const linesBefore = logLines.length;
       const socket = net.connect({ port, host: "127.0.0.1" });
       socket.on("error", () => {});

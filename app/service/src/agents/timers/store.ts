@@ -1,6 +1,6 @@
 import { ianaZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import type { Queryable, Tx } from "../../db.ts";
-import { momentAfter, ruleOf, ruleWords, type Rule } from "./when.ts";
+import { momentAfter, ruleOf, type Rule } from "./when.ts";
 import { timedOf, type Timed } from "./words.ts";
 
 /**
@@ -207,12 +207,6 @@ export async function resumeTimer(t: Tx, id: string, count: Count): Promise<Time
   );
   return rows[0]!;
 }
-
-/** The words of a stored rule (`ruleWords`); a rule this code cannot read says nothing. */
-export const wordsOf = (row: Pick<TimerRow, "rule">, zone: string): string => {
-  const rule = ruleOf(row.rule);
-  return rule === null ? "" : ruleWords(rule, zone);
-};
 
 /** The people who may see a conversation's timers now: its current human members (an Agent's own conversation: its owner). */
 export async function timerReaders(q: Queryable, conversationId: string): Promise<string[]> {
