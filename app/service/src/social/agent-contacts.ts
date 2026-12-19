@@ -900,11 +900,8 @@ export async function declineContact(t: Tx, ownerId: string, agentId: string, su
 }
 
 /**
- * Ends an access: by the Agent's owner the person's live row is `removed`, and so are the rows of the person's Agents on this
- * Agent, live or waiting (design §1.2); by the subject a live or waiting row is `left`, its own only — for a subject that is an Agent,
- * by that Agent's owner (errands A13b, D24; only with `agentSubjects`, i.e. `ERRANDS.enabled`). Null for anyone else and
- * for a row that is not there or is ended already, and for the owner a row that only waits (they decline it): one answer for
- * all, the route's 404. `endGrants` ends the rows and stops what the person called on this Agent.
+ * The owner's removal ends exactly the live subject shown on that row. A subject can leave or withdraw its own
+ * request (an Agent's owner acts for it only with errands on). A waiting row is declined by its owner separately.
  */
 export async function removeContact(t: Tx, actorId: string, agentId: string, subjectId: string, o: { agentSubjects?: boolean } = {}): Promise<GrantsEnded | null> {
   // One statement before any lock tells whether there is anything to end for this caller: an id that is no Agent, an Agent hidden
@@ -932,15 +929,7 @@ export async function removeContact(t: Tx, actorId: string, agentId: string, sub
   const locked = await lockRow(t, agentId, subjectId);
   const state = locked?.row?.state;
   if (!locked || !(state === "live" || (state === "requested" && !byOwner))) return null;
-  const subjectIds = byOwner
-    ? (
-        await t.query<{ subject_id: string }>(
-          "select subject_id from agent_contacts where agent_id = $1 and person_id = $2 and state in ('live', 'requested') order by subject_id",
-          [agentId, locked.personId],
-        )
-      ).rows.map((r) => r.subject_id)
-    : [subjectId];
-  return endGrants(t, { agentId, subjectIds }, byOwner ? "removed" : "left", { actor: actorId });
+  return endGrants(t, { agentId, subjectIds: [subjectId] }, byOwner ? "removed" : "left", { actor: actorId, groups: false });
 }
 
 /** Whether `ownerId` owns the live Agent `agentId`: read before any lock (an Agent's owner is its owner for good). */

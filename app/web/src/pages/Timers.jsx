@@ -12,6 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { dateTimeText } from "../data/errorTexts.js";
 import { isEnter, isEscape } from "../ui/keys.js";
+import { ReadFailure } from "./ReadFailure.jsx";
 import { Btn, LoadingRow } from "../ui/primitives.jsx";
 
 /** Why a moment did not run, or its reply did not come, as the line says it. */
@@ -77,21 +78,24 @@ function useRoomTimers(conversationId, news) {
     room.listeners.add(fn);
     return () => room.listeners.delete(fn);
   }, [room]);
-  useEffect(() => {
-    if (room.news === news && (room.timers !== null || room.pending !== null)) return;
+  const read = useCallback(() => {
+    if (room.news === news && room.pending) return room.pending;
     room.news = news;
     const pending = actions.loadRoomTimers(conversationId);
     room.pending = pending;
-    pending.then((r) => {
+    return pending.then((r) => {
       if (room.pending !== pending) return;
       room.pending = null;
-      // (A failed read is read again by the next line that mounts, or the next push.)
+      room.failed = !r.ok;
       if (r.ok) room.timers = r.value;
       else room.news = null;
       tell(room);
     });
   }, [actions, room, conversationId, news]);
-  return room.timers;
+  useEffect(() => {
+    if (room.news !== news) read();
+  }, [read, room, news]);
+  return { timers: room.timers, failed: room.failed, read };
 }
 
 /** A timer's view replaced in the conversation's held list (after the person's own 停掉 / 继续 / 改): every line shows it at once. */
@@ -110,13 +114,16 @@ function ChangeTime({ timer, onDone }) {
   const { actions } = useStore();
   const [time, setTime] = useState(timer.rule.time);
   const [date, setDate] = useState(timer.rule.date ?? "");
+  const [missing, setMissing] = useState("");
   const box = useRef(null);
   const sent = useRef(false);
   const apply = async () => {
     if (sent.current) return;
-    sent.current = true;
     const t = clock(time);
-    if (t === null || (t === timer.rule.time && (timer.rule.repeat !== "once" || date === timer.rule.date))) return onDone(null);
+    if (!t) return setMissing("请填写几点。");
+    if (timer.rule.repeat === "once" && !date) return setMissing("请选择哪天。");
+    sent.current = true;
+    if (t === timer.rule.time && (timer.rule.repeat !== "once" || date === timer.rule.date)) return onDone(null);
     const r = await actions.changeTimer(timer.id, timer.rule.repeat === "once" ? { time: t, date } : { time: t });
     onDone(r.ok ? r.value : null, r.ok ? null : r.text);
   };
@@ -135,8 +142,9 @@ function ChangeTime({ timer, onDone }) {
     if (!box.current?.contains(e.relatedTarget)) apply();
   };
   return (
-    <span className="timer-change" ref={box}>
+    <span className="timer-change" ref={box} onChange={() => setMissing("")}>
       {timer.rule.repeat === "once" && <input type="date" aria-label="哪天" value={date} onChange={(e) => setDate(e.target.value)} onKeyDown={keys} onBlur={left} />}
+      {missing && <span className="field-msg" role="alert">{missing}</span>}
       <input type="time" aria-label="几点" value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={keys} onBlur={left} />
     </span>
   );
@@ -153,7 +161,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
   const [said, setSaid] = useState(null);
   const done = (next, error) => {
     setChanging(false);
-    if (error) setSaid(error);
+    setSaid(error ?? null);
     if (next && next.id) {
       keep(actions, next);
       onChanged?.(next);
@@ -168,15 +176,17 @@ export function TimerLine({ timer, page = false, onChanged }) {
   };
   const on = timer.state === "on";
   const paused = timer.state === "paused";
+  const group = timer.where?.own === false;
   const where = timer.where?.own ? "私聊" : `「${timer.where?.title ?? "群聊"}」`;
   return (
     <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id}>
       <span className="timer-what">
         <b>{ruleText(timer.rule)}</b>
+        {group && "（按主人时间）"}
         {timer.what ? ` · ${timer.what}` : null}
         {page && <span className="muted">{` · ${where}`}</span>}
       </span>
-      {page && on && timer.next && <span className="muted">{`下次 ${dateTimeText(timer.next)}`}</span>}
+      {(page || group) && on && timer.next && <span className="muted">{`下次 ${dateTimeText(timer.next)}${group ? "（本地时间）" : ""}`}</span>}
       {paused && timer.why === "unread" && <span className="muted">前几次都没看，先停了</span>}
       {!on && !paused && <span className="muted">{endedText(timer)}</span>}
       {page && on && timer.missed && <span className="muted">{`上次没做 · ${WHY_NOT[timer.missed]}`}</span>}
@@ -191,7 +201,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
               </Btn>
             )}
             {on && timer.mine && (
-              <Btn small disabled={busy} onClick={() => setChanging(true)}>
+              <Btn small disabled={busy} onClick={() => { setSaid(null); setChanging(true); }}>
                 改
               </Btn>
             )}
@@ -216,7 +226,8 @@ export function TimerLine({ timer, page = false, onChanged }) {
  */
 export function TimerLines({ ids, conv, running = false }) {
   const { state } = useStore();
-  const timers = useRoomTimers(conv.id, state.timersNews?.[conv.id] ?? 0);
+  const { timers, failed, read } = useRoomTimers(conv.id, state.timersNews?.[conv.id] ?? 0);
+  if (failed && ids.length) return <ReadFailure retry={read}>定时任务暂时无法读取。</ReadFailure>;
   if (!timers) return null;
   const shown = ids.map((id) => timers.find((t) => t.id === id)).filter((t) => t && (!running || t.state === "on" || t.state === "paused"));
   if (shown.length === 0) return null;
@@ -263,11 +274,7 @@ export function AgentTimers({ agent }) {
         {timers === null && !failed && <LoadingRow />}
         {timers !== null && timers.length === 0 && <li className="rows-empty">{`还没有到点要做的事。在聊天里跟${agent.name}说一句就行，比如「每天早上八点告诉我天气」。`}</li>}
       </ul>
-      {failed && (
-        <p role="alert" className="field-msg">
-          没能加载，请再试一次。 <Btn small onClick={read}>重试</Btn>
-        </p>
-      )}
+      {failed && <ReadFailure retry={read}>定时任务暂时无法读取。</ReadFailure>}
     </>
   );
 }

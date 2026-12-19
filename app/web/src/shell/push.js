@@ -6,7 +6,7 @@
 // app, never the sign-in screen). `denied`: nothing is asked, nothing is shown. A token is sent to `POST /api/push/devices` and goes nowhere
 // else: not the log, not the address, not any storage.
 //
-// A registration that fails (the shell's `timeout` or `busy`, a refused question, a POST that fails) is never retried in a loop. It is tried again
+// A transient POST failure gets one more attempt with the same token. A remaining failure is shown in Settings and tried again
 // when the app comes back (`pushOnResume`: once per resume, and only while the permission is `granted`; a fresh `hello` also tells a permission
 // changed in the system's Settings) and at the next cold start. One `push.register` is in flight at a time. On sign-out the phone is unbound first
 // (`DELETE /api/push/devices/current`), then the badge is cleared, and both happen before the session is gone, within a few seconds in all.
@@ -30,8 +30,22 @@ export const counters = { unknownEnv: 0 };
 let generation = 0;
 /** The signed-in app has begun registering this session (the one first attempt is made). */
 let active = false;
-/** This session's phone is bound at the service. */
-let registered = false;
+/** Permission alone does not mean this phone can receive notifications. Never keep the token for a retry. */
+let registration = "idle";
+let sessionApi = null;
+const listeners = new Set();
+export const pushRegistration = () => registration;
+export function watchRegistration(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+function publish(status) {
+  registration = status;
+  for (const fn of listeners) fn();
+}
+export function retryPush() {
+  if (sessionApi && registration === "failed") return pushOnResume(sessionApi);
+}
 /** The `push.register` that is waiting for its answer: `{ id, generation, push, at }`, or null. It is abandoned (and a new one may start) when its session ended, when a hello reports another permission, or after `ABANDON_MS`. */
 let inflight = null;
 let attempts = 0;
@@ -49,25 +63,35 @@ const holding = (info) => inflight && inflight.generation === generation && infl
 
 /** One `push.register` and the POST that follows. Never throws; never two at once (unless the earlier is abandoned, see `inflight`). */
 async function attempt(api, info) {
-  if (registered || holding(info)) return;
+  if (registration === "registered" || holding(info)) return;
   const claim = { id: (attempts += 1), generation, push: info.push, at: Date.now() };
   inflight = claim;
+  publish("pending");
   asked = true;
   const mine = generation;
   try {
     const reply = await request("push.register", {});
     if (mine !== generation || inflight !== claim) return;
+    if (reply?.denied) return publish("idle");
     const env = ENVIRONMENTS[reply?.env];
     if (typeof reply?.token === "string" && TOKEN.test(reply.token) && !env) counters.unknownEnv += 1;
     if (typeof reply?.token !== "string" || !TOKEN.test(reply.token) || !env) return;
     const body = { token: reply.token, env };
     if (typeof info.shell === "string" && VERSION.test(info.shell)) body.appVersion = info.shell;
-    await api.registerPushDevice(body);
-    if (mine === generation && inflight === claim) registered = true;
+    try {
+      await api.registerPushDevice(body);
+    } catch (error) {
+      if (mine !== generation || inflight !== claim || (error?.status >= 400 && error.status < 500)) return;
+      await api.registerPushDevice(body);
+    }
+    if (mine === generation && inflight === claim) publish("registered");
   } catch {
-    /* tried again at the next resume or cold start; what failed is not logged (a token is in what was sent) */
+    // Registration errors can contain the token. Only the status belongs on the page.
   } finally {
-    if (inflight === claim) inflight = null;
+    if (inflight === claim) {
+      inflight = null;
+      if (registration === "pending") publish("failed");
+    }
   }
 }
 
@@ -75,6 +99,7 @@ async function attempt(api, info) {
 export async function registerPush(api) {
   if (!inShell() || active) return;
   active = true;
+  sessionApi = api;
   cleared = false;
   sendBadge(); // (What the page said before the phone was bound, in this session.)
   const mine = generation;
@@ -157,7 +182,8 @@ export async function unregisterPush(api) {
   if (!inShell()) return;
   generation += 1;
   active = false;
-  registered = false;
+  sessionApi = null;
+  publish("idle");
   inflight = null;
   asked = false;
   const control = new AbortController();
@@ -186,7 +212,8 @@ export async function pushSessionEnded() {
   if (!inShell()) return;
   generation += 1;
   active = false;
-  registered = false;
+  sessionApi = null;
+  publish("idle");
   inflight = null;
   asked = false;
   if (!cleared) await clearBadge();

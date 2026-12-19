@@ -645,3 +645,14 @@ describe("Agents never hold up or break the connection (M4)", () => {
     expect(box.model.streams).toEqual({ [R2]: { text: "你", reasoning: "" } });
   });
 });
+
+it("a failed Agent list is retried on the next sync even without a new Agent conversation", async () => {
+  const agents = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValue({ agents: [agentOf(AG1)] });
+  const { box, engine } = run(agentsTransport({ sync: () => syncOf([], []), agents }));
+  await settle();
+  expect(box.model.agentListFailed).toBe(true);
+  engine.request({ sync: true });
+  await settle();
+  expect(box.model.agentListFailed).toBe(false);
+  expect(box.model.agents[AG1]).toBeTruthy();
+});

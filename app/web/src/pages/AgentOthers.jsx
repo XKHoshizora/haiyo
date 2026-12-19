@@ -8,13 +8,15 @@ import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
 import { lastPreview, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendIds, isObserved, socialOn } from "../state/social.js";
-import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
+import { ReadFailure } from "./ReadFailure.jsx";
+import { Avatar, Btn, Modal, Tag } from "../ui/primitives.jsx";
 import { socialAction, useAction, useNow } from "./useAction.js";
 import { MemoryDisclosure } from "./ShownNotes.jsx";
 import { groupMentionsQuestion } from "./AgentForm.jsx";
 import { copyText } from "./messageActions.js";
 import { LIST_TAG } from "../data/errandCopy.js";
 import { FRIEND_TAG } from "../data/friendCopy.js";
+import { ContactHandle } from "./ContactHandle.jsx";
 import { AgentFriends } from "./AgentFriends.jsx";
 
 /** The share link of an Agent (find-agent D2): its card on this site, by its id (`/a/<id>`, state/location.js `shareLinkOf`). */
@@ -37,6 +39,16 @@ const formOf = (res) => ({ policy: res.policy, picked: res.picked, picks: res.pi
 /** Whether the form says something other than what the service holds (what 保存 would change). */
 const edited = (form, held) => form.policy !== held.policy || form.picked !== held.picked || !sameSet(form.picks, held.picks);
 
+function ContactIdentity({ subject }) {
+  const { state } = useStore();
+  return (
+    <>
+      <strong>{shownNameOf(state, subject)}</strong>
+      <ContactHandle subject={subject} />
+    </>
+  );
+}
+
 /** @param {{agent: {id: string, name: string}}} props */
 export function AgentOthersTab({ agent }) {
   const { state, dispatch, actions } = useStore();
@@ -45,6 +57,7 @@ export function AgentOthersTab({ agent }) {
   const on = socialOn(state);
   /** What the service says of this Agent's contacts (`GET /api/agents/:id/contacts`); null until it came, "failed" when it could not. */
   const [held, setHeld] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const [form, setForm] = useState(null);
   /** The save waiting for 确定: how many accesses it would end. */
   const [ask, setAsk] = useState(null);
@@ -72,7 +85,7 @@ export function AgentOthersTab({ agent }) {
     return () => {
       alive = false;
     };
-  }, [on, actions, agent.id, stamp]);
+  }, [on, actions, agent.id, stamp, attempt]);
 
   const friends = useMemo(() => friendIds(state).filter((id) => state.people[id]), [state]);
   const observed = useMemo(
@@ -83,8 +96,8 @@ export function AgentOthersTab({ agent }) {
     [state.order, state.convs, agent.id],
   );
   if (!on) return null;
+  if (held === "failed") return <ReadFailure retry={() => { setHeld(null); setAttempt((n) => n + 1); }} />;
   if (held === null || form === null) return <p className="muted">正在读取…</p>;
-  if (held === "failed") return <Notice tone="warn">暂时读不到这些内容，请稍后再试。</Notice>;
 
   const changed = edited(form, held);
   const body = (dryRun) => ({
@@ -182,8 +195,7 @@ export function AgentOthersTab({ agent }) {
             <li key={r.subject.id}>
               <Avatar id={r.subject.id} size={40} />
               <div className="member-body">
-                <strong>{shownNameOf(state, r.subject)}</strong>
-                <p className="muted">{r.subject.kind === "agent" ? (r.subject.ownerName ? `${r.subject.ownerName}的 Agent` : "Agent") : `@${r.subject.handle}`}</p>
+                <ContactIdentity subject={r.subject} />
               </div>
               <div className="member-actions">
                 <Btn small disabled={busy !== null} onClick={() => act(`remove:${r.subject.id}`, () => actions.removeAgentContact(agent.id, r.subject.id), "已移除")}>
@@ -204,7 +216,7 @@ export function AgentOthersTab({ agent }) {
             <li key={r.subject.id}>
               <Avatar id={r.subject.id} size={40} />
               <div className="member-body">
-                <strong>{shownNameOf(state, r.subject)}</strong>
+                <ContactIdentity subject={r.subject} />
                 <p className="muted">{r.until ? untilText(r.until, now) : ""}</p>
               </div>
               {/* (One past its deadline is still held until the next load drops it: it reads 已过期 and has nothing to answer.) */}

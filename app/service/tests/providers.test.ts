@@ -803,7 +803,7 @@ describe("listing the provider's models", () => {
     for (const body of [[], [1]]) expect([body, (await api(app, owner, "POST", `/api/providers/${p.id}/models/list`, body)).status]).toEqual([body, 400]);
   });
 
-  it("at most 500 entries, from the first 1 000 the provider lists; a huge list is answered quickly", async () => {
+  it("search receives the whole discovered list even when the provider lists more than 1 000 models", async () => {
     const owner = await signUp(app, "many");
     const p = await mustCreate(owner, { baseUrl: stub.baseUrl() });
     const ids = Array.from({ length: 149_000 }, (_, i) => i.toString(36).padStart(4, "0"));
@@ -813,7 +813,7 @@ describe("listing the provider's models", () => {
     const started = Date.now();
     const res = await api(app, owner, "POST", `/api/providers/${p.id}/models/list`);
     expect(Date.now() - started).toBeLessThan(2000);
-    expect(res.json.listed.map((m: any) => m.name)).toEqual(ids.slice(0, 500));
+    expect(res.json.listed.map((m: any) => m.name)).toEqual(ids.slice(0, 1000));
     // Past the first 1 000 entries nothing is looked at, even when none of those is a usable name.
     stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [...Array.from({ length: 1000 }, () => ({ id: "" })), { id: "late" }] }) }));
     expect(await api(app, owner, "POST", `/api/providers/${p.id}/models/list`)).toEqual({ status: 200, json: { ok: true, listed: [], source: "upstream", unlisted: [], listingRev: 2 } });

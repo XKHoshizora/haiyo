@@ -1,5 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import { pushRegistration, retryPush, watchRegistration } from "../shell/push.js";
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { PRODUCT_NAME } from "../brand.js";
+import { ReadFailure } from "./ReadFailure.jsx";
 import { usePushPermission } from "../shell/useShell.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { useUp } from "../state/appHistory.js";
@@ -150,6 +152,7 @@ export function SettingsList() {
   const open = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   // In the iOS app, when the system's notifications are off for it: one quiet line, no banner, no question.
   const notificationsOff = usePushPermission() === "denied";
+  const registration = useSyncExternalStore(watchRegistration, pushRegistration);
   return (
     <>
       <ListHeader title="设置" />
@@ -164,11 +167,14 @@ export function SettingsList() {
         <SettingsRow name={SETTINGS_PAGE_NAMES.profile} note="昵称、头像与账户" onOpen={() => open({ settingsPage: "profile" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.providers} note="你自己的模型服务账号与密钥" onOpen={() => open({ settingsPage: "providers" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.usage} note="今日免费额度、余额与最近用量" onOpen={() => open({ settingsPage: "usage" })} />
-        <SettingsRow name={SETTINGS_PAGE_NAMES.others} note="别人每天最多能花你多少点" onOpen={() => open({ settingsPage: "others" })} />
+        <SettingsRow name={SETTINGS_PAGE_NAMES.others} note="访客的每日额度和用量" onOpen={() => open({ settingsPage: "others" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.memory} note="记住的关于你的事，可以在这里整理" onOpen={() => open({ settingsPage: "memory" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.blocks} note="你拉黑的人和 Agent，可在这里解除" onOpen={() => open({ settingsPage: "blocks" })} />
         <li className="rows-label">通知</li>
         {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
+        {!notificationsOff && registration === "failed" && (
+          <li className="rows-note"><ReadFailure retry={retryPush}>新消息提醒没能开启。</ReadFailure></li>
+        )}
         <NotificationSetting />
         <AppearanceSetting />
         {/* (A phone has no profile page open beside this list: the way out of the account is here.) */}
@@ -675,7 +681,7 @@ function MemoryPage() {
         {room ? (
           <MemoryRoom title="关于我" helper="你名下的所有 Agent 共用这一份。" memory={memory} />
         ) : failure ? (
-          <p className="field-msg" role="alert">{failure}</p>
+          <ReadFailure retry={memory.reload}>{failure}</ReadFailure>
         ) : (
           <p className="muted">正在读取…</p>
         )}

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
+import { A1, A2, AG1, AG2, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, elapse, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { checkedRow, pickerButton, pickerList, pickerPanel, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
@@ -114,13 +114,13 @@ async function openPalace(svc) {
 
 const AGENT = agentOf(AG1, { model: { source: "site", id: "free-1" } });
 
-async function openAgentPalace(svc, record = AGENT) {
+async function openAgentPalace(svc, record = AGENT, others = []) {
   const principals = [...PRINCIPALS, agentPrincipal(record.id, record.handle, record.name)];
   const sync = () => syncOf([agentConv(record.conversationId, record.id, { agent: { paused: false, deleted: record.deleted } })], [], principals);
   const app = await openApp({
     sync,
     api: { getModels: vi.fn(async () => MODELS), listProviders: vi.fn(async () => ({ providers: [] })), listAgents: vi.fn(() => new Promise(() => {})), ...svc.api },
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, models: () => MODELS },
+    handlers: { agents: () => ({ agents: [record, ...others] }), agent: () => record, models: () => MODELS },
   });
   fireEvent.click(rail(/^Agent/));
   await flush();
@@ -1305,4 +1305,32 @@ describe("fix round 1", () => {
     expect(inMain().getByLabelText("新记下的内容").value).toBe("open");
     expect(inMain().getByLabelText("新记下的内容").disabled).toBe(false);
   });
+});
+
+it.each([false, true])("switching Agents isolates drafts, vault and notes even if the new read fails (%s)", async (fail) => {
+  const svc = service({ notes: [note("a", "旧笔记")] });
+  const next = agentOf(AG2, { handle: "next", name: "第二位", conversationId: A2 });
+  await openAgentPalace(svc, AGENT, [next]);
+  typeInto(inMain().getByLabelText("新的笔记"), "草稿");
+  await click(inMain().getByRole("checkbox", { name: "放进保险箱" }));
+  if (fail) svc.api.getAgentMemory.mockRejectedValueOnce(apiError(503, "unavailable"));
+  else svc.notes = [];
+  await click(screen.getByText(next.name, { selector: ".list-col .row-name" }));
+  expect(svc.api.getAgentMemory).toHaveBeenLastCalledWith(AG2);
+  expect(mainText()).not.toMatch(/旧笔记|改动已保存/);
+  if (fail) expect(inMain().queryByLabelText("新的笔记")).toBeNull();
+  else {
+    expect(inMain().getByLabelText("新的笔记").value).toBe("");
+    expect(inMain().getByRole("checkbox", { name: "放进保险箱" }).checked).toBe(false);
+  }
+});
+
+it.each([true, false])("retry loads the right room after a failed first read (shared %s)", async (shared) => {
+  const svc = service({ notes: [note("a", "已读到")] });
+  const load = shared ? svc.api.listMemoryNotes : svc.api.getAgentMemory;
+  load.mockRejectedValueOnce(apiError(503, "busy"));
+  await (shared ? openPalace(svc) : openAgentPalace(svc));
+  await click(inMain().getByRole("button", { name: "重试" }));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(mainText()).toContain("已读到");
 });

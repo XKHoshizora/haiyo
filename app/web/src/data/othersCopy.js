@@ -54,7 +54,7 @@ export function othersResetHint(resetsAt, now = Date.now(), timeZone) {
  */
 export const OTHERS_NOTICE_BUTTON = "知道了";
 export const OTHERS_NOTICE_LINK = "查看和修改";
-export const othersNoticeText = (limit) => `别人用你的 Agent，每天合计最多花 ${formatPoints(limit)} 点。`;
+export const othersNoticeText = (limit) => `别人用你的 Agent，每天共用额度 ${formatPoints(limit)} 点。`;
 
 /** Under each of the two level selects: the most one reply to someone else can cost at that level (decimal points, the service's). */
 export const levelCeilingText = (points) => `这一档单条回复最多约 ${formatPoints(points)} 点`;

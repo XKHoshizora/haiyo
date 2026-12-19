@@ -23,7 +23,7 @@ import { defaultTimers } from "../timers.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
-import { createOrder, holdAgent, holdAgentGone, holdAgentList, lookKey } from "./order.js";
+import { createOrder, holdAgent, holdAgentGone, holdAgentList, failedAgentList, lookKey } from "./order.js";
 import {
   applyCatchup,
   applyConversation,
@@ -365,6 +365,7 @@ export function start(
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
     const after = getModel();
+    if (after.agentListFailed) agentNeed.agents = true;
     for (const conv of Object.values(after.conversations)) {
       // Poll answers never advance a conversation's sequence. Even a closed
       // card outside the sync window can have changed when a voter left.
@@ -531,9 +532,13 @@ export function start(
     agentNeed.agents = false;
     agentNeed.agentIds.clear();
     const ticket = order.send();
-    const res = await transport.listAgents();
-    if (my !== conn) return;
-    setModel(holdAgentList(order, getModel(), res?.agents, ticket));
+    try {
+      const res = await transport.listAgents();
+      if (my === conn) setModel(holdAgentList(order, getModel(), res?.agents, ticket));
+    } catch (err) {
+      if (my === conn && !isSignedOut(err)) setModel(failedAgentList(order, getModel(), ticket));
+      throw err;
+    }
   }
 
   /** One Agent after an `agent` push. 404: not mine any more (dropped); another failure: the whole list instead. */

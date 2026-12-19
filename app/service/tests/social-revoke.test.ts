@@ -251,7 +251,22 @@ describe("endGrants: what it stops", () => {
 });
 
 describe("what takes it over", () => {
-  it("the owner's removal ends the person's row and their Agents' on that Agent, and stops what the person called", async () => {
+  it("removing an Agent leaves the person and their other grants and requests alone", async () => {
+    const { owner, agent, v } = await world("one");
+    const x = await agentOf(v.id);
+    const sibling = await agentOf(v.id);
+    const waiting = await agentOf(v.id);
+    await live(agent.id, v.id);
+    await live(agent.id, x, v.id);
+    await live(agent.id, sibling, v.id);
+    await requested(agent.id, waiting, v.id);
+    expect((await api(app, owner, "DELETE", `/api/agent-contacts/${agent.id}/${x}`)).status).toBe(200);
+    expect(await rowOf(agent.id, x)).toMatchObject({ state: "ended", end_reason: "removed" });
+    for (const id of [v.id, sibling]) expect(await rowOf(agent.id, id)).toMatchObject({ state: "live" });
+    expect(await rowOf(agent.id, waiting)).toMatchObject({ state: "requested" });
+  });
+
+  it("removing a person stops their conversation and leaves their Agents alone", async () => {
     const { owner, agent, v } = await world("rm");
     const w = await signUp(app, "rmw");
     const vAgent = await agentOf(v.id);
@@ -271,7 +286,7 @@ describe("what takes it over", () => {
       interrupt.mockRestore();
     }
     expect(await rowOf(agent.id, v.id)).toMatchObject({ state: "ended", end_reason: "removed" });
-    expect(await rowOf(agent.id, vAgent)).toMatchObject({ state: "ended", end_reason: "removed" });
+    expect(await rowOf(agent.id, vAgent)).toMatchObject({ state: "live" });
     expect(await rowOf(agent.id, w.id)).toMatchObject({ state: "live" });
     expect(await rowOf(agent.id, wAgent)).toMatchObject({ state: "requested" });
     expect(await runOf(running)).toMatchObject({ status: "running", ...ended });

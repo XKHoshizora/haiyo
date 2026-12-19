@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ChevronLeft } from "../icons.js";
 import { useUp } from "../state/appHistory.js";
 import { nameOf } from "../state/selectors.js";
-import { disclosureText, myOwnAgentRows } from "../state/social.js";
+import { useVisitRequest } from "./useVisitRequest.js";
+import { disclosureText } from "../state/social.js";
 import { Avatar, Btn, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { openAgentChat } from "./AgentForm.jsx";
 import { useAction } from "./useAction.js";
@@ -22,9 +23,8 @@ export function VisitChat({ id }) {
   const agent = state.agents[id];
   const name = agent?.name ?? visit?.name;
   const owner = agent?.ownerId ? nameOf(state, agent.ownerId) : visit?.ownerName;
-  const row = myOwnAgentRows(state).find((r) => r.agentId === id);
-  const [asked, setAsked] = useState(visit?.requested ?? false);
-  const waiting = asked || row?.state === "requested";
+  const { row, pending, acknowledge } = useVisitRequest(state, id, visit?.requested);
+  const waiting = pending || row?.state === "requested";
   const chat = row?.state === "live" && row.conversationId;
   useEffect(() => {
     if (chat) dispatch({ type: "nav", patch: { opening: { convId: chat, replace: true } } });
@@ -33,7 +33,7 @@ export function VisitChat({ id }) {
   const ask = async () => {
     const result = await run("ask", () => actions.addAgentContact(id), socialErrorText);
     if (!result.ok) return;
-    if (result.value.state === "requested") setAsked(true);
+    if (result.value.state === "requested") acknowledge();
     else openAgentChat(state, dispatch, actions, result.value.conversationId, { replace: true });
   };
   return (

@@ -411,7 +411,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // notice stays in the history: never 今天, which is the viewer's day, not the accounting day's). An event without it says no time.
       if (typeof system.points !== "string" || !/^\d{1,12}(\.\d{1,6})?$/.test(system.points)) return fallback;
       const when = dateTimeText(system.resetsAt, where.timeZone);
-      text = `别人用你的 Agent 已经花到每天上限 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
+      text = `访客已用完每天的额度 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
       break;
     }
     case "learned_week":
@@ -1964,6 +1964,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
+    agentListFailed: model.agentListFailed === true,
     /** Whether `/api/social` (friends, requests, blocks) has answered: it comes after the sync, so a list of friends waits for it too. */
     socialLoaded: Boolean(social),
     providers: model.providers ?? {},

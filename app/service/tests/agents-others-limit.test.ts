@@ -205,7 +205,7 @@ describe("the owner's one number for others' use", () => {
     expect(await ownerNotices(w.owner)).toEqual([
       {
         conversation_id: anna.conversationId,
-        body: { event: EVENT, actorId: anna.id, agentId: anna.id, points: "2", resetsAt, text: "别人用你的 Agent 已经花到每天上限 2 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。" },
+        body: { event: EVENT, actorId: anna.id, agentId: anna.id, points: "2", resetsAt, text: "访客已用完每天的额度 2 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。" },
       },
     ]);
     expect(await noticesIn(w.g)).toBe(0);

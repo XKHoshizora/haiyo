@@ -4,7 +4,8 @@
 import { useCloseWhenDisabled } from "../ui/lifecycle.js";
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { commonErrorText, friendErrorText } from "../data/errorTexts.js";
+import { ReadFailure } from "./ReadFailure.jsx";
+import { friendErrorText } from "../data/errorTexts.js";
 import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockedMe, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
@@ -64,15 +65,16 @@ export function PersonRow({ person, onOpen, children }) {
 
 /**
  * 「{name}的 Agent」 of `person` ({id, handle, displayName}): `agents` when in hand (the add dialog's exact step), else asked by the exact
- * step of their account name (`GET /api/principals/search?exact=1`). Nothing while asked, when there is none, or when the step was refused
- * for its limit (429: the person is shown without them, and without an error). Each opens its card over the page; `onLive()` as the card's.
+ * step of their account name (`GET /api/principals/search?exact=1`). A request refused
+ * temporarily can be tried again in place. Each opens its card over the page; `onLive()` as the card's.
  * An Agent whose add answered 404, or any of theirs once a block is known, is no longer listed (G2); the marks are the dialog's it is in
  * (the add dialog's), else its own, given on to the cards it opens (fix round 2, H2); its own fresh answer offers its Agents again.
  */
 export function PersonAgents({ person, agents: given = null, onLive }) {
   const { actions } = useStore();
   const [asked, setAsked] = useState(null);
-  const [failed, setFailed] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const { offered, marks, forget } = useOfferedAgents();
   const agents = offered(given ?? asked ?? []);
   const [open, setOpen] = useState(null);
@@ -85,17 +87,17 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
         forget(agentIdsOf(res));
         setAsked(res?.exact?.person?.id === person.id && Array.isArray(res.exact.agents) ? res.exact.agents : []);
       },
-      (error) => alive && error?.status !== 429 && setFailed(commonErrorText(error)),
+      () => alive && setFailed(true),
     );
     return () => {
       alive = false;
     };
-  }, [actions, person.id, person.handle, given, forget]);
+  }, [actions, person.id, person.handle, given, forget, attempt]);
 
   const title = `${person.displayName}的 Agent`;
   return (
     <OfferedScope marks={marks}>
-      {failed && <p className="muted">{failed}</p>}
+      {failed && <ReadFailure retry={() => { setFailed(false); setAttempt((n) => n + 1); }}>Agent 列表暂时无法读取。</ReadFailure>}
       {agents.length > 0 && (
         <>
           <h3>{title}</h3>

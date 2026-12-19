@@ -22,6 +22,7 @@ import { tailTimeLine, timeLinesFor } from "../ui/timeLines.js";
 import { GrowContext, ImageViewerProvider } from "../ui/ImageViewer.jsx";
 import {
   AGENT_PAUSED_TEXT,
+  EmptyAgentHint,
   GroupReplying,
   GroupUnavailable,
   HaltBar,
@@ -907,9 +908,7 @@ export function ChatView({ conv }) {
             {/* An Agent conversation with nothing in it yet (its greeting could not be made, or none was): the system's hint,
                 never a line as the Agent. */}
             {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
-              <li className="msg-system">
-                <span>{`和 ${convTitle(state, conv)} 说点什么吧。`}</span>
-              </li>
+              <EmptyAgentHint conv={conv} title={convTitle(state, conv)} />
             )}
             {groupRows.length > 0 && timeLine("t:tail", tailLine)}
             {groupRows.map((row) =>

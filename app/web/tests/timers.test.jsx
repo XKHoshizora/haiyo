@@ -6,6 +6,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, wire, at } from "./fixtures.js";
+import { dateTimeText } from "../src/data/errorTexts.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 
 beforeEach(() => installBrowser());
@@ -173,7 +174,7 @@ describe("the Agent's page", () => {
     expect(rows[0].textContent).toContain("每周一 8:00 · 这周的天气 · 私聊");
     expect(rows[0].textContent).toContain("下次 ");
     expect(rows[0].textContent).toContain("上次没做 · 到点时点数不够");
-    expect(rows[1].textContent).toContain("每天 21:00 · 提醒大家打卡 · 「打卡群」");
+    expect(rows[1].textContent).toContain("每天 21:00（按主人时间） · 提醒大家打卡 · 「打卡群」");
     expect(rows[1].textContent).toContain("已停掉");
     // A one-off that was skipped is not done, and says why; 已做完 only when its reply was posted.
     expect(rows[2].textContent).toContain("12月17日 周四 15:00 · 给妈妈打电话");
@@ -190,4 +191,52 @@ describe("the Agent's page", () => {
     await click(inMain().getByRole("tab", { name: "最近做了什么" }));
     expect(inMain().getAllByRole("listitem")[0].textContent).toContain("在你们的私聊按时做了「吃药」3 次");
   });
+});
+
+it("a group schedule distinguishes the owner's clock from the next occurrence here", async () => {
+  const shared = timer({ mine: false, where: { own: false, title: "群聊" } });
+  await openChat({ timers: [shared] });
+  expect(lineIn(2).textContent).toContain("按主人时间");
+  expect(lineIn(2).textContent).toContain(`下次 ${dateTimeText(shared.next)}（本地时间）`);
+});
+
+it.each(["几点", "哪天"])("clearing %s leaves the editor open on blur and Enter", async (label) => {
+  const { routes } = await openChat({ timers: [timer({ rule: { repeat: "once", time: "08:00", date: "2026-12-21" } })] });
+  const line = within(lineIn(2));
+  await click(line.getByRole("button", { name: "改" }));
+  const field = line.getByLabelText(label);
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.blur(field);
+  await flush();
+  expect(line.getByRole("alert").textContent).toContain(label);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(line.getByLabelText(label)).toBe(field);
+  expect(routes.changeTimer).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(line.queryByRole("alert")).toBeNull();
+});
+
+it("a corrected edit clears the previous refusal", async () => {
+  const { routes } = await openChat();
+  routes.changeTimer.mockRejectedValueOnce(apiError(409, "timer_same"));
+  const line = within(lineIn(2));
+  for (const time of ["09:00", "10:00"]) {
+    await click(line.getByRole("button", { name: "改" }));
+    const field = line.getByLabelText("几点");
+    fireEvent.change(field, { target: { value: time } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await flush();
+    if (time === "09:00") expect(line.getByRole("alert")).toBeTruthy();
+  }
+  expect(lineIn(2).textContent).toContain("10:00");
+  expect(line.queryByRole("alert")).toBeNull();
+});
+
+it("a failed timer read can be retried once for all lines in the chat", async () => {
+  const getConversationTimers = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValue({ timers: [timer()] });
+  await openChat({ api: { getConversationTimers } });
+  expect(li(2).textContent).toContain("定时任务暂时无法读取");
+  await click(within(li(2)).getByRole("button", { name: "重试" }));
+  expect(getConversationTimers).toHaveBeenCalledTimes(2);
+  for (const seq of [2, 3]) expect(within(lineIn(seq)).getByRole("button", { name: "停掉" })).toBeTruthy();
 });

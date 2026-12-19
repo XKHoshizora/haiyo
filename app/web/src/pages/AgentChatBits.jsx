@@ -7,7 +7,7 @@
 import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { MODEL_GONE, runFailureText } from "../data/errorTexts.js";
+import { MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
 import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
@@ -20,7 +20,7 @@ import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, p
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
-import { agentLevel, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
+import { agentLevel, hasBalance, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
@@ -540,6 +540,37 @@ export const greetingLine = (name) => `已创建。${name} 正在向你打招呼
  */
 export const greetingFailedNext = (name, mentionOnly = false) => (mentionOnly ? `在消息里 @${name}，就会开始设定。` : `给 ${name} 发一条消息，就会开始设定。`);
 
+/** A quiet hello carries no failure reason. Check whether this model can reply now before suggesting a first message. */
+export function EmptyAgentHint({ conv, title }) {
+  const { state, actions } = useStore();
+  const model = state.agents[conv.agentId]?.model;
+  const check = conv.run?.greets && conv.run.status === "cancelled" && model?.source === "site" && siteModelOf(state, model.id)?.tier === "paid";
+  useEffect(() => {
+    if (check) actions.loadUsage();
+  }, [check, actions, conv.run?.id]);
+  const balance = state.usage?.balance;
+  if (check && typeof balance === "string" && !hasBalance(balance)) {
+    return (
+      <li className="msg-system run-status">
+        <Notice tone="warn" action={<QuotaAction agent={conv.agentId} />}>{noQuotaText({})}</Notice>
+      </li>
+    );
+  }
+  return <li className="msg-system"><span>{`和 ${title} 说点什么吧。`}</span></li>;
+}
+
+function QuotaAction({ agent }) {
+  const { state, dispatch } = useStore();
+  const model = state.agents[agent]?.model;
+  const canSwitch = model?.source === "site" && state.siteModels.some((m) =>
+    m.id !== model.id && (m.tier === "none" || (m.tier === "free" && state.usage?.canStartFreeReply)));
+  return canSwitch ? (
+    <Btn small onClick={() => openModelChoice(dispatch, agent)}>换一个模型</Btn>
+  ) : (
+    <Btn small onClick={() => dispatch({ type: "nav", patch: { pane: "main", section: "settings", settingsPage: "usage" } })}>查看用量与余额</Btn>
+  );
+}
+
 /**
  * A failed reply, at the end of the list: not a message (no seq, no avatar, no time, nothing to quote or find). Its
  * sentence, 重试 when trying again may work, where to fix it (usage and balance, the Agent's edit page), and a close
@@ -551,7 +582,12 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   const { state, dispatch, actions } = useStore();
   const agent = agentId ?? conv.agentId;
   // (A site model's key and address are the site's: its sentence does not send me to my settings.)
-  const source = state.agents[agent]?.model?.source ?? null;
+  const model = state.agents[agent]?.model;
+  const source = model?.source ?? null;
+  const quota = run.error === "no_quota";
+  useEffect(() => {
+    if (quota && source === "site" && !run.resetsAt) actions.loadUsage();
+  }, [actions, quota, source, run.resetsAt, run.id]);
   const mounted = useMounted();
   // (A reset time reads 今天 / 明天 from now: kept current while the line is shown.)
   const now = useNow();
@@ -582,16 +618,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 <RotateCw size={13} aria-hidden="true" /> 重试
               </Btn>
             )}
-            {run.error === "no_quota" && (
-              <Btn small onClick={() => go({ section: "settings", settingsPage: "usage" })}>
-                查看用量与余额
-              </Btn>
-            )}
-            {run.error === "no_quota" && source === "site" && state.siteModels.some((m) => m.tier === "none") && (
-              <Btn small onClick={() => openModelChoice(dispatch, agent)}>
-                换一个模型
-              </Btn>
-            )}
+            {quota && <QuotaAction agent={agent} />}
             {run.error === "context_too_small" && (
               <Btn small onClick={() => go({ section: "agents", agentId: agent, agentView: "edit" })}>
                 修改 Agent
@@ -615,7 +642,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
         {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source, !agentId || offered)}
-        {run.greets && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
+        {run.greets && !quota && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>

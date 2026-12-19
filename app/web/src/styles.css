@@ -302,12 +302,12 @@ html[data-layer-open] body { overflow: hidden; }
    cover the whole window, so a wheel lands on them (checked in Chromium by an e2e), and the locked document does not scroll; a layer opened on a page whose document
    itself scrolls (none today: the public pages open none) would shift that page by its scrollbar's width. */
 @media (hover: none) and (pointer: coarse) {
-  body > [inert] :is(.pills, .rows, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .diagram [data-diagram-scroll], .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .diagram [data-diagram-scroll], .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .agent-detail, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
   /* (Design 3, `?kbd=3`: the composer's footer and the emoji picker scroll too.) */
   html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 @supports (-webkit-touch-callout: none) {
-  body > [inert] :is(.pills, .rows, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .diagram [data-diagram-scroll], .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .diagram [data-diagram-scroll], .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .agent-detail, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
   html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 /* The only gesture the browser starts inside a layer is scrolling the layer's own scroller: its hosts and the parts that do not scroll take none (a drag there
@@ -1905,3 +1905,9 @@ button.viewer-original-btn { background: none; }
 
 /* A touch screen or a narrow one: the buttons of a dialog's foot, of a panel's action stack, of a notice, of the persona card and of the blocks page's rows, and a dialog form's own button (the add dialog's 查找), are 44px targets (shared; first asked by Agent social's screens). */
 @media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }
+
+/* On a short screen the profile and tabs alone may already fill the viewport. */
+@media (max-height: 480px) {
+  .agent-detail { overflow-y: auto; }
+  .agent-detail > .page-body { flex: none; overflow: visible; }
+}

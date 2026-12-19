@@ -39,9 +39,6 @@ import {
   type ProviderRow,
 } from "./store.ts";
 
-/** How many models `POST /api/providers/:id/models/list` answers at most. */
-export const MAX_LISTED_MODELS = 500;
-
 /**
  * How a model is called on the provider, as the view and a listed row show it (design §3, §10): `via` and `basis` with the usable
  * declarations (`declared`, when there are any), or `unavailable` with every declared interface (`declared`: what §9's sentence
@@ -701,7 +698,7 @@ export function registerProviderRoutes(
       // (And when the key was saved again meanwhile: what the old one read is not stored.)
       const listingRev = await db.tx((t) => storeListing(t, me.id, req.params.id, snapshot, target.keyStamp));
       const interfaces = target.interfaces;
-      const listed = snapshot.entries.slice(0, MAX_LISTED_MODELS).map((entry) => {
+      const listed = snapshot.entries.map((entry) => {
         const saved = target.models.find((m) => m.name === entry.name);
         // A saved model as the apply would leave it (its stored choice and kept sources); a new one with this listing's sources.
         const model = saved && modelRoute(saved, interfaces).via !== undefined ? saved : saved ? applyListing([saved], snapshot)[0]! : entry;

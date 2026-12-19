@@ -624,6 +624,7 @@ describe("the owner's page", () => {
     expect(got.json).toEqual({
       limit: "300",
       used: "9.5",
+      charged: "3.5",
       proactive: "1",
       ownKeyPoints: "6",
       reached: false,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The limits redesign, Part 1: others' use of my Agents is ONE number — 「别人每天最多花我 N 点」 (300 by default) — for all my Agents and
+// The limits redesign, Part 1: others' use of my Agents is ONE number — 「访客每日额度 N 点」 (300 by default) — for all my Agents and
 // their proactive replies together. The use page (Settings › 别人怎么用我的 Agent) shows today's use against it, who used it and the one
 // editable number; the usage page has one line of it; 我的 Agent says once at its top when the day is used up, and its one-time notice is
 // one sentence and an entry. Everything shown is the service's (`GET /api/me/others-use`): the web only words it, and never compares what
@@ -77,7 +77,7 @@ const goAgents = async () => {
   fireEvent.click(rail(/^Agent/));
   await flush();
 };
-const pointsBox = () => inMain().getByLabelText("每天最多花的点数");
+const pointsBox = () => inMain().getByLabelText("每天的访客额度");
 const enter = (box) => fireEvent.keyDown(box, { key: "Enter" });
 const typeInto = (box, value) => fireEvent.change(box, { target: { value } });
 
@@ -119,21 +119,21 @@ describe("the settings row and the page", () => {
     expect(window.location.pathname).toBe("/settings/others");
     expect(document.title).toBe(`${NAME} · 设置 · Haiyo`);
     expect([...mainEl().querySelectorAll("h2")].map((h) => h.textContent)).toEqual([NAME]);
-    expect(inList().getByText("别人每天最多能花你多少点")).toBeTruthy();
+    expect(inList().getByText("访客的每日额度和用量")).toBeTruthy();
   });
 
   it("the sentence with the owner's one number (300 by default) and what it covers; today's use with the proactive part; who used it, by points", async () => {
     const { calls } = await openPage({ answer: () => useOf({ proactive: "2" }) });
     expect(calls.getOthersUse).toHaveBeenCalled();
     expect(pointsBox().value).toBe("300");
-    expect(pointsBox().closest("p").textContent).toBe("别人用我的 Agent，每天合计最多花我点");
+    expect(pointsBox().closest("p").textContent).toBe("别人用我的 Agent，每天共用额度点");
     const text = mainText();
     // One number for all of them, proactive replies included; an own key's reply counted at the service's number; replies under way finish.
     // (An answer without resetsAt names no time: never 零点, task TZ.)
-    expect(text).toContain("你所有的 Agent 合在一起算，主动回复的也算。用你自己的模型密钥时不扣点，每条回复按 6 点计，联网搜索另计。每天重新算。已经在回复的会照常回完，所以一天用的可能超过这个数。");
-    expect(text).toContain("今天别人花了 12.5 点（其中主动回复 2 点）");
+    expect(text).toContain("你所有的 Agent 合在一起算，主动回复的也算。「不花点数」的模型和自带密钥的模型不扣本站点数，每条回复按 6 点计，联网搜索另计。接入的 Agent 用密钥或由服务商付费时也计入额度，费用更高时按实际用量算。每天重新算。已经在回复的会照常回完，所以一天用的可能超过这个数。");
+    expect(text).toContain("今天已用额度 12.5 点（其中主动回复 2 点）");
     expect(text).toContain("小美");
-    expect(text).toContain("@mei · 花了 8 点");
+    expect(text).toContain("@mei · 已用额度 8 点");
     expect(text).toContain("阿健");
     // No Agent-by-Agent part, no count of answers, no per-day estimate.
     expect(mainEl().querySelector(".others-agents")).toBeNull();
@@ -358,13 +358,13 @@ describe("the settings row and the page", () => {
       used = "25";
       await readOthersUse(app.layer.actions, storeOf(app.layer.actions));
       await flush();
-      expect(mainEl().querySelector(".others-today").textContent).toContain("今天别人花了 25 点");
+      expect(mainEl().querySelector(".others-today").textContent).toContain("今天已用额度 25 点");
       // The save is answered; the reload after it fails.
       failing = true;
       gate.resolve({ points: "20" });
       await flush();
       const today = mainEl().querySelector(".others-today").textContent;
-      expect(today).toContain("今天别人花了 25 点");
+      expect(today).toContain("今天已用额度 25 点");
       expect(today).toContain("今天给别人的额度用完了");
     });
 
@@ -395,7 +395,7 @@ describe("the settings row and the page", () => {
 
   it("the proactive part of today's line is left out when it is zero", async () => {
     await openPage({ answer: () => useOf({ proactive: "0" }) });
-    expect(mainEl().querySelector(".others-today").textContent).toContain("今天别人花了 12.5 点");
+    expect(mainEl().querySelector(".others-today").textContent).toContain("今天已用额度 12.5 点");
     expect(mainEl().querySelector(".others-today").textContent).not.toContain("主动回复");
   });
 
@@ -448,7 +448,7 @@ describe("the settings row and the page", () => {
     expect(get.mock.calls.length).toBe(sentBefore + 1);
     for (const g of gates) g();
     await flush();
-    expect(mainText()).toContain("今天别人花了 13.75 点");
+    expect(mainText()).toContain("今天已用额度 13.75 点");
   });
 
   it("a read sent before a save that fails after the save's answer: the page says nothing of stale data (review 5, item 8)", async () => {
@@ -507,7 +507,7 @@ describe("people on the page: links to their profile only while Agent social is 
     const link = within(mainEl().querySelector(".others-people")).getByRole("link", { name: "小美" });
     expect(link.getAttribute("href")).toBe(`/contacts/${MEI.id}`);
     expect(mainText()).toContain("点名字进入对方的资料页，可以在那里停止往来。");
-    expect(mainText()).toContain("别人在群里 @ 你的 Agent、和你的 Agent 聊天，花的点都算在你这里。");
+    expect(mainText()).toContain("别人在群里 @ 你的 Agent、和你的 Agent 聊天，都算在访客额度里。");
     expect(inMain().queryByRole("button", { name: /停止往来|恢复往来/ })).toBeNull();
     expect(calls.putBar).not.toHaveBeenCalled();
     expect(calls.deleteBar).not.toHaveBeenCalled();
@@ -523,7 +523,7 @@ describe("people on the page: links to their profile only while Agent social is 
       expect(mainText()).not.toContain("可以在那里停止往来");
       expect(mainText()).toContain("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。");
       expect(mainText()).not.toContain("重新添加");
-      expect(mainText()).toContain("别人在群里 @ 你的 Agent，花的点都算在你这里。");
+      expect(mainText()).toContain("别人在群里 @ 你的 Agent，都算在访客额度里。");
       expect(mainText()).not.toContain("聊天");
       expect(inMain().queryByRole("button", { name: /停止往来|恢复往来/ })).toBeNull();
       expect(calls.putBar).not.toHaveBeenCalled();
@@ -612,7 +612,7 @@ describe("the usage page's section", () => {
     await click(inList().getByText("用量与余额", { selector: ".row-name" }));
     const section = mainEl().querySelector(".others-usage");
     expect(section.querySelector("h3").textContent).toBe("别人用我的 Agent");
-    expect(section.textContent).toContain("今天别人花了 301 点，每天最多 300 点 · 今天给别人的额度用完了，明天恢复");
+    expect(section.textContent).toContain("今天已用额度 301 点，每天最多 300 点 · 今天给别人的额度用完了，明天恢复");
     await click(within(section).getByRole("link", { name: NAME }));
     expect(window.location.pathname).toBe("/settings/others");
   });
@@ -685,9 +685,9 @@ describe("the one-time notice at the top of 我的 Agent", () => {
   it("one sentence with the owner's number, and the entry to see and change it", async () => {
     await openWith({ answer: () => useOf({ notice: true }) });
     await goAgents();
-    expect(othersNoticeText("300")).toBe("别人用你的 Agent，每天合计最多花 300 点。");
+    expect(othersNoticeText("300")).toBe("别人用你的 Agent，每天共用额度 300 点。");
     expect(OTHERS_NOTICE_LINK).toBe("查看和修改");
-    expect(document.querySelector(".list-col .others-notice").textContent).toContain("别人用你的 Agent，每天合计最多花 300 点。");
+    expect(document.querySelector(".list-col .others-notice").textContent).toContain("别人用你的 Agent，每天共用额度 300 点。");
     expect(othersNoticeText("300")).not.toMatch(/[!！]/);
     await click(within(noticeEl()).getByRole("link", { name: "查看和修改" }));
     expect(window.location.pathname).toBe("/settings/others");
@@ -696,7 +696,7 @@ describe("the one-time notice at the top of 我的 Agent", () => {
   it("the owner's own number is in it (grouped digits)", async () => {
     await openWith({ answer: () => useOf({ notice: true, limit: "1500.5" }) });
     await goAgents();
-    expect(noticeEl().textContent).toContain("每天合计最多花 1,500.5 点。");
+    expect(noticeEl().textContent).toContain("每天共用额度 1,500.5 点。");
   });
 
   it("shown once: 知道了 tells the service and the notice goes; it is not there when the service says no", async () => {
@@ -760,4 +760,12 @@ it("a group charge belongs to the speaking Agent and never names an invented fri
   expect(mainText().includes("在已退出的 Agent 群里")).toBe(true);
   expect(mainText().includes("朋友的 Agent")).toBe(true);
   expect(mainText().includes("undefined")).toBe(false);
+});
+
+it("zero-cost replies use the visitor allowance without a deduction", async () => {
+  await openPage({ answer: () => useOf({ used: "6", limit: "6", reached: true, charged: "0", byPerson: [{ person: MEI, points: "6" }] }) });
+  expect(mainText()).toContain("今天已用额度 6 点");
+  expect(mainText()).toContain("实际扣点 0 点");
+  expect(mainText()).toContain("不花点数");
+  expect(mainText()).not.toContain("花了");
 });
