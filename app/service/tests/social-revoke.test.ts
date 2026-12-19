@@ -39,7 +39,7 @@ async function newGroup(creator: string): Promise<string> {
   return rows[0]!.id;
 }
 /**
- * An active reply of `agentId` in `conversationId` called by `callerId` (`pending_seq` is set, as the code before 078 noted, and is no longer read). In a
+ * An active reply of `agentId` in `conversationId` called by `callerId`. In a
  * group the call is a real message (by `author`, the caller unless said), which `call_seqs` and `covers_seq` name: an ending
  * decides a group reply by whose calls it answers.
  */
@@ -55,13 +55,13 @@ async function runIn(agentId: string, conversationId: string, callerId: string |
     );
   }
   const { rows } = await db.query<{ id: string }>(
-    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, call_seqs, pending_seq, triggered_by, lane, caller_id, started_at, asker_ids)
-     values ('reply', $1, $2, (select owner_id from principals where id = $2), $4, $6, case when $7::boolean then array[$6::bigint] end, 5 + $6, 'human', 'others', $3, case when $4 = 'running' then now() end, $5) returning id`,
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, call_seqs, triggered_by, lane, caller_id, started_at, asker_ids)
+     values ('reply', $1, $2, (select owner_id from principals where id = $2), $4, $6, case when $7::boolean then array[$6::bigint] end, 'human', 'others', $3, case when $4 = 'running' then now() end, $5) returning id`,
     [conversationId, agentId, callerId, status, askers, call, group],
   );
   return rows[0]!.id;
 }
-const runOf = async (id: string) => (await db.query(`select status, error, interrupted, pending_seq from agent_runs where id = $1`, [id])).rows[0] as { status: string; error: string | null; interrupted: string | null; pending_seq: string | null };
+const runOf = async (id: string) => (await db.query(`select status, error, interrupted from agent_runs where id = $1`, [id])).rows[0] as { status: string; error: string | null; interrupted: string | null };
 const untouched = { error: null, interrupted: null };
 const ended = { interrupted: "access_ended" };
 const rowOf = async (agentId: string, subjectId: string) =>

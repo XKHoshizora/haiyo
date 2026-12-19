@@ -788,7 +788,7 @@ describe("告诉他们", () => {
 
 describe("the state of a told whisper is derived, never stored (Redesign D)", () => {
   /** What a whisper's row holds: telling it — however that goes — changes none of it. */
-  const rowOf = async (id: string) => (await db.query("select status, resolved_at, revision, body from whispers where id = $1", [id])).rows[0];
+  const rowOf = async (id: string) => (await db.query("select status, resolved_at, body from whispers where id = $1", [id])).rows[0];
   /** The whisper made, its owner's 告诉他们 answered `telling`, and the told reply queued; the sockets of all three, open from the start. */
   async function toldQueued() {
     const w = await world();

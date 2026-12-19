@@ -44,7 +44,7 @@ const there = async () => (await db.query("select 1 from information_schema.tabl
 /** 124's two prices on a run (migration 148 adds a third, for cached input, which is its own). */
 const priceColumns = async () =>
   (await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_name = 'agent_runs' and column_name in ('input_micro_per_token', 'output_micro_per_token') order by 1")).rows.map((r) => r.c);
-const put = (name: string, value: unknown = { [MODEL.id]: { inputMicroPerToken: 9 } }, audit: number | null = 1) =>
+const put = (name: string, value: unknown = { searchPrice: { value: 9000 } }, audit: number | null = 1) =>
   db.query("insert into site_settings (name, value, audit_id) values ($1, $2::jsonb, $3)", [name, JSON.stringify(value), audit]);
 /** A persona draft's run of `owner` (no Agent, no conversation), running, with these two prices. */
 const run = async (owner: string, prices: [number | null, number | null]) =>
@@ -53,11 +53,11 @@ const run = async (owner: string, prices: [number | null, number | null]) =>
 describe("124: the back office's settings, and the prices a run was admitted at", () => {
   it("is applied (the last migration or under later ones): one row per declared name, an object for its value, the time, the audit row; the two prices on a run, both or neither, none below 0; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
-    await put("site_model_overrides");
+    await put("site_numbers");
     expect((await db.query("select name, value, updated_at > now() - interval '1 minute' as fresh from site_settings")).rows).toEqual([
-      { name: "site_model_overrides", value: { [MODEL.id]: { inputMicroPerToken: 9 } }, fresh: true },
+      { name: "site_numbers", value: { searchPrice: { value: 9000 } }, fresh: true },
     ]);
-    await expect(put("site_model_overrides")).rejects.toThrow(/site_settings_pkey/);
+    await expect(put("site_numbers")).rejects.toThrow(/site_settings_pkey/);
     await expect(put("Site-Models")).rejects.toThrow(/name/);
     await expect(put("other", [1, 2])).rejects.toThrow(/value/);
     await expect(put("other", {}, null)).rejects.toThrow(/audit_id/);

@@ -229,7 +229,7 @@ export async function shownSummary(q: Queryable, r: PlacedReader, s: Summary, ma
 
 /**
  * Stores the pair's summary as `s` (inserted, or replacing the one there), in the caller's transaction: its items; a row
- * written before migration 059 that it replaces loses its text. The 056 `speakers` column is left as it is, unused.
+ * written before migration 059 that it replaces loses its text.
  */
 export async function writeSummary(q: Queryable, conversationId: string, agentId: string, s: Summary & { items: Sections }): Promise<void> {
   await q.query(

@@ -13,8 +13,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
  *    default, so it is cleared too (the plan's stated rule). The column default becomes null.
  *  - an Agent's proactive budget at exactly 20 points becomes 70, and the column default becomes 70.
  *  - nothing of an owner's (`accounts.others_*`) is written.
- * (The limits redesign reads none of those Agent columns any more — they stay, unread, until a later cleanup — so what 074 meant for
- * admission is gone with them; what it does to the rows is still what a deploy's Up and Down do.)
+ * Migration 165 drops both Agent budgets. This test exercises 074 with them restored.
  */
 
 const sql = readFileSync(new URL("../migrations/074_others_step_l.sql", import.meta.url), "utf8");
@@ -26,15 +25,7 @@ afterEach(async () => {
   await closeAllSockets();
 });
 
-const columnDefault = async (column: string): Promise<string | null> =>
-  (await db.query<{ d: string | null }>(`select column_default as d from information_schema.columns where table_name = 'agents' and column_name = $1`, [column])).rows[0]!.d;
-
 describe("074: the step-L change", () => {
-  it("is the live database's state: an Agent has no number of its own by default, and a proactive budget of 70", async () => {
-    expect(await columnDefault("others_budget_micro")).toBeNull();
-    expect(await columnDefault("proactive_budget_micro")).toBe("70000000");
-  });
-
   // The pattern of schema-social.test.ts (073) and money-wallet.test.ts: split the file, run its Down, write the old code's rows, run its Up,
   // all inside one transaction that is rolled back.
   it("on rows crossing 10 and 100: only a number at exactly 20 points is raised, no row is otherwise touched, the defaults change, Down puts the defaults back (rolled back)", async () => {
@@ -51,6 +42,9 @@ describe("074: the step-L change", () => {
       one(`select column_name c, column_default d from information_schema.columns where table_name = 'agents' and column_name in ('others_budget_micro', 'proactive_budget_micro') order by 1`);
     try {
       await client.query("begin");
+      // These migrations operate on columns that 165 later dropped. Restore them inside this rollback-only transaction.
+      const cleanup = readFileSync(new URL("../migrations/165_drop_unused_columns.sql", import.meta.url), "utf8");
+      await client.query(cleanup.split("-- Down Migration")[1]!);
       await client.query(down);
       expect(await defaults()).toEqual([
         { c: "others_budget_micro", d: "20000000" },

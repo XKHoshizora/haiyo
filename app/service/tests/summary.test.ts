@@ -236,15 +236,14 @@ const storeSummary = (conv: string, agentId: string, from: number, upto: number,
     upto,
     JSON.stringify(sections(items)),
   ]);
-/** A summary as one written before migration 059 has it: its text and its 056 record, no items. */
-const storeLegacy = (conv: string, agentId: string, from: number, upto: number, text: string, speakers: Record<string, string>) =>
-  db.query("insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, text, speakers) values ($1, $2, $3, $4, $5, $6::jsonb)", [
+/** A summary as one written before migration 059 has it: its text, no items. */
+const storeLegacy = (conv: string, agentId: string, from: number, upto: number, text: string) =>
+  db.query("insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, text) values ($1, $2, $3, $4, $5)", [
     conv,
     agentId,
     from,
     upto,
     text,
-    JSON.stringify(speakers),
   ]);
 const counted = async (name: string): Promise<number> => {
   await settled();
@@ -1746,12 +1745,11 @@ describe("round 2", () => {
     expect(replyCalls()[0]!.system).toContain(passageText(sections({ 人物与称呼: [{ said_by: MEMBER("fhm", "fhm"), text: "说自己也在" }] })));
   });
 
-  it("N-4: a summary stored before migration 059 (its text, no items) is not shown and none of it reaches a call; its next job writes it anew from the messages, and it is shown again; its 056 record is left as it was", async () => {
+  it("N-4: a summary stored before migration 059 (its text, no items) is not shown and none of it reaches a call; its next job writes it anew from the messages, and it is shown again", async () => {
     const w = await groupWorld("fi", 0);
     const joined = await joinedSeq(w.g, w.agent.id);
     const seqs = await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 130 }, (_, i) => mid(i)));
-    const speakers = { "fim（@fim）": w.m.id };
-    await storeLegacy(w.g, w.agent.id, joined + 1, seqs[9]!, ["人物与称呼", "LEGACY-CANARY fim（@fim）也在", "说过的事", "定下的事", "还没解决的"].join("\n"), speakers);
+    await storeLegacy(w.g, w.agent.id, joined + 1, seqs[9]!, ["人物与称呼", "LEGACY-CANARY fim（@fim）也在", "说过的事", "定下的事", "还没解决的"].join("\n"));
     await say(w.v, w.g, `@${w.agent.handle} 说到哪了`);
     await reply("好。", ANSWER);
     expect(replyCalls()[0]!.system).toContain(HEADING);
@@ -1762,12 +1760,12 @@ describe("round 2", () => {
     const input = inputOf(summaryCalls()[0]!);
     expect(input.summary).toBeNull();
     expect(input.messages[0]).toEqual({ said_by: "p1", text: mid(0) });
-    // Written anew in the new form: the old text gone with it; the 056 column, unused, left as it was.
-    const row = (await db.query<{ f: string; text: string | null; speakers: unknown; items: unknown }>(
-      "select from_seq::text as f, text, speakers, items from conversation_summaries where conversation_id = $1 and agent_id = $2",
+    // Written anew in the new form: the old text gone with it.
+    const row = (await db.query<{ f: string; text: string | null; items: unknown }>(
+      "select from_seq::text as f, text, items from conversation_summaries where conversation_id = $1 and agent_id = $2",
       [w.g, w.agent.id],
     )).rows[0]!;
-    expect(row).toEqual({ f: String(seqs[0]), text: null, speakers, items: saidAs(ITEMS, { p1: w.v.id, p2: w.m.id }) });
+    expect(row).toEqual({ f: String(seqs[0]), text: null, items: saidAs(ITEMS, { p1: w.v.id, p2: w.m.id }) });
     // Shown again.
     await say(w.m, w.g, `@${w.agent.handle} 继续`);
     await reply("好。");

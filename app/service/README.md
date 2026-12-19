@@ -712,7 +712,7 @@ at each send and holds one numbered credential at a time (Push notifications).
 the list of models the site uses is the deployment's `SITE_MODELS`, then what the back office says of them and the models it
 added from vendors it connected — read from the LAST row of `site_versions` (append-only, migration 155: `{models: [{id, …entry}],
 jobs: {memory?, look?}}`, a job's model an id or null) and `site_connections`. An entry of a deployment's model may change its `label`, `tier`, its two prices
-(only as 站点模型 left them: version 1, copied from `site_settings` `site_model_overrides` by 155) and whom it is offered to
+(only as 站点模型 left them in version 1, copied by 155 before 165 deleted the old setting) and whom it is offered to
 (`audience`: everybody, `me` — the operator's own account alone —, or `no_new`); an entry with a `route` is a model of a
 connection (its connection and upstream name, with the window, output limit, abilities and prices copied when it was saved).
 Each entry is checked alone (one that cannot be read, or whose connection is gone — or whose address is on no origin its key was
@@ -822,6 +822,22 @@ at, command, outcome, operator, reasonCategory, caseRef, fields}`.
 
 **Build and start.** See Commands: `npm run build`, `npm run migrate:prod`, `npm start`.
 
+**Migration 165 (`165_drop_unused_columns.sql`).** Back up the database before deploying. Up permanently drops
+`agent_runs.pending_seq`, `owner_call_seqs` and `withheld_notes`, both Agent budgets retired by 077, `others_answers`
+on Agents and accounts, `conversation_summaries.speakers`, `whispers.revision`, the two operator proof columns
+retired after 115 and `refused_agent_calls`. It deletes only `site_model_overrides` from `site_settings`. The copy
+155 made in `site_versions`, `site_numbers`, `call_refusals` and `operator_sessions.factor_at` stay.
+
+During overlap, ordinary requests from the previous release still work. Its account erasure sweep fails at
+`withheld_notes` and logs `erase_failed`. The final transaction rolls back. Recording the erasure, retiring Agents
+and leaving groups happen earlier and can already have succeeded. Check that the new worker completes the next sweep.
+
+To take the deploy back, stop the service and workers and run
+`node dist/cli.js migrate:down --name 165_drop_unused_columns --i-understand-this-deletes-data --in-production`
+before restarting the previous release or undoing 164. Down restores empty storage with the defaults and constraints
+from 164. It leaves the old override absent, as on a fresh 124. To go back past 155, save `site_versions` first.
+Undoing 155 drops that copy too. Recover historical settings from the pre-165 backup if needed.
+
 **Migrations 074 (others' numbers), 075 (Agent social) and 076 (the two thinking levels): one deploy, one transaction.** The
 three are ring 1a's. `migrate` applies every pending migration in ONE transaction, so on a database that has 073 they commit
 together or not at all: 074 can never be applied without 075 and 076.
@@ -890,11 +906,9 @@ person's message a limit refused, and why (the sender's line, `refused`, `WireMe
 `migrate` applies it in the one transaction with whatever is pending beside it (074 to 076 too, when they are: then the four
 commit together or not at all), and it is taken back FIRST, before 076: `node dist/cli.js migrate:down --name
 077_call_refusals --i-understand-this-deletes-data --in-production`. Its Down drops the table: the recorded lines go (a sender
-no longer reads why an earlier call was refused) and nothing else; code from before 077 never reads it. The code that comes
-with 077 no longer reads what an Agent held of its own for others (`agents.others_budget_micro`, `others_answers`,
-`proactive_budget_micro`) nor an owner's answers number (`accounts.others_answers`): the columns stay, unread and unwritten,
-and `accounts.others_points_micro` is the owner's one number. So the code from before 077, put back on the schema, finds those
-columns as it left them (an Agent made since has their defaults).
+no longer reads why an earlier call was refused) and nothing else; code from before 077 never reads it. The code that came
+with 077 retired `agents.others_budget_micro`, `agents.others_answers`, `agents.proactive_budget_micro` and
+`accounts.others_answers`. Migration 165 dropped all four. The owner's daily number remains in `accounts.others_points_micro`.
 
 Before this deploy, take `answersPerDay`, `outputTokens` and `overCapNotes` out of the site's `OTHERS` if it pins any of them:
 they are no keys of `OTHERS` any more, and a value naming one stops the new service at start-up (Configuration: an invalid value
@@ -915,14 +929,13 @@ its seed moved there and answers no call. It cuts over by
 draining, not by inference: its Up ends every reply queued at the deploy (`cancelled`, it never reached a model), marks every
 reply under way so that start-up recovery, before the worker starts, ends it `cancelled` without posting and settles it as any
 recovery does (nothing is charged; a group reply ends with no error, a social one `access_ended`), and clears what was noted on
-any run (`agent_runs.pending_seq`, which nothing reads any more). **Deploy it only while the site is idle**: a reply asked for
+any run (`agent_runs.pending_seq`, dropped in 165). **Deploy it only while the site is idle**: a reply asked for
 just then is not answered (its asker asks again). There is no production data yet; acceptance data may lose its replies in
 flight. It is taken back FIRST, before 077: `node dist/cli.js migrate:down --name 078_deferred_calls
 --i-understand-this-deletes-data --in-production`. Its Down drops the table (the calls waiting then are never answered) and
 `origin_seq`, after writing each reply's origin back among its calls (as the code before it reads one), and nothing else: the
-replies its Up ended stay ended. The code that comes with 078 neither reads nor writes `agent_runs.pending_seq`
-or `owner_call_seqs` (076's column, whose rows from before it 076 no longer fills in): both stay, unread, for a later cleanup
-migration. So the code from before 078, put back on the schema, finds them as it left them, empty.
+replies its Up ended stay ended. Migration 078 retired `agent_runs.pending_seq` and `agent_runs.owner_call_seqs` (076).
+Migration 165 dropped both. Undoing 165 restores only nulls and empty arrays.
 
 **Migration 081 (several attachments in one message, step 0): its lock window.** It runs inside the deploy's one transaction,
 so every lock it takes is held until that transaction COMMITS. In order: it builds `messages_file_names_trgm_idx` on `messages`
@@ -1174,7 +1187,7 @@ drops it — every key kept there is lost, and each service is called with its d
 before 121.
 
 **Migration 124 (站点模型: `124_site_settings.sql`).** It creates `site_settings (name, value, updated_at, audit_id)` — a setting
-the back office changed, by its declared name (the first: `site_model_overrides`) — and adds `agent_runs.input_micro_per_token`,
+the back office changed, by its declared name (the first, `site_model_overrides`, was copied by 155 and deleted by 165) — and adds `agent_runs.input_micro_per_token`,
 `output_micro_per_token`: the unit prices a run on a site model was admitted at, both or neither
 (`tests/migration-124-site-settings.test.ts`). An empty table changes nothing, and a run admitted before the columns settles as
 before: it needs no stop. Its Down drops all three — every change made on 站点模型 is lost and `SITE_MODELS` is used as it is; a
@@ -1214,10 +1227,10 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
-**Migration 115 (the back office's money: `115_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
-names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
-forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes
-(`tests/migration-115-admin-money.test.ts`). It must be undone before 114.
+**Migration 115 (the back office's money: `115_admin_money.sql`).** It added `operator_sessions.proof_hash` to bind each proof
+to its command. Its Down forgets pending proofs and drops the hash before 114. The proof flow was removed on
+2026-12-18. Migration 165 dropped both `proof_hash` and `proof_operation_id` and their checks, keeping `factor_at`
+(`tests/migration-115-admin-money.test.ts`, `tests/migration-165.test.ts`).
 
 **Migration 116 (the back office's ledger: `116_admin_ledger.sql`).** The ledger's part of the design's "migration N+1":
 `balance_ledger.audit_id` (a manual entry's audit row; no foreign key — the reconciliation checks the pair) and `reverses_id` (unique: 撤销这笔 once), the
@@ -7363,8 +7376,8 @@ not even a query.
   (those its calls are for read why on their messages, and the owner is told once a day). No minute is met again: each call met
   them as it was made. An assignment with no call left is dropped and the next taken. A mention refused when it was posted — an
   Agent's for the group halted, the chain limit, its chain budget, the owner's number for others' use or a block; a person's for
-  the owner's number — never waits and is never a call of anything: nothing of the refusal is written (`refused_agent_calls`,
-  migrations 022–023, which the follow-ups read, is read and written by nothing since 078 and stays, unread, for a later cleanup).
+  the owner's number — never waits and is never a call of anything: nothing of the refusal is written. Migration 165 dropped
+  the old `refused_agent_calls` table (022–023), unused since 078.
 - A halt (`POST /api/conversations/:id/agents/halt`) cancels the group's queued runs Agents called for and those nobody
   called for (lane `proactive`, Proactive replies) (`halted`) and marks the running ones `interrupted` `halted`: never
   posted, they end `cancelled`, `halted`, settled as any.

@@ -33,7 +33,6 @@ async function world() {
 interface Seed {
   status: RunStatus;
   error?: string;
-  pending?: number;
   caller?: string | null;
   lane?: "own" | "others";
   dismissed?: boolean;
@@ -41,11 +40,11 @@ interface Seed {
 async function seedRun(w: Awaited<ReturnType<typeof world>>, s: Seed): Promise<RunRow> {
   const seq = Number((await db.query<{ seq: string }>("select seq from conversations where id = $1", [w.conv])).rows[0]!.seq);
   const { rows } = await db.query<RunRow>(
-    `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, error, covers_seq, pending_seq, dismissed_at, triggered_by, caller_id, lane, started_at, finished_at, call_seqs)
-     values ('reply', $1, $2, $3, $4, $5, $6, $7, case when $8 then now() end, 'human', $9, $10, case when $4 <> 'queued' then now() end,
+    `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, error, covers_seq, dismissed_at, triggered_by, caller_id, lane, started_at, finished_at, call_seqs)
+     values ('reply', $1, $2, $3, $4, $5, $6, case when $7 then now() end, 'human', $8, $9, case when $4 <> 'queued' then now() end,
              case when $4 not in ('queued', 'running') then now() end, array[$6::bigint])
      returning ${RUN_COLUMNS}`,
-    [w.conv, w.agent.id, w.owner.id, s.status, s.error ?? null, seq, s.pending ?? null, s.dismissed === true, s.caller === undefined ? w.v.id : s.caller, s.lane ?? "others"],
+    [w.conv, w.agent.id, w.owner.id, s.status, s.error ?? null, seq, s.dismissed === true, s.caller === undefined ? w.v.id : s.caller, s.lane ?? "others"],
   );
   return rows[0]!;
 }

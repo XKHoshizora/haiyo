@@ -83,7 +83,6 @@ const HIDDEN_KEYS = [
   "shownNotes",
   "withheld",
   "shown_notes",
-  "withheld_notes",
   // The use page's own keys (limits redesign, Part 1): others' use of the owner's Agents, per person.
   "byPerson",
   "ownKeyPoints",

@@ -19,7 +19,13 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
     migrationsTable: "pgmigrations",
     count: Infinity,
     singleTransaction: true,
-    log: quiet ? () => {} : (msg: string) => console.log(msg),
+    log: quiet ? () => {} : (msg: string) => {
+      console.log(msg);
+      // The runner lists pending files before it starts the transaction. Warn only on the deploy that applies 165.
+      if (msg === "> - 165_drop_unused_columns") {
+        console.warn("WARNING: 165 permanently discards retired run, limit, summary, whisper and proof data, refused_agent_calls and site_model_overrides. Down restores only empty storage and defaults.");
+      }
+    },
   });
 }
 
@@ -154,6 +160,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "165_drop_unused_columns":
+    "165's Down restores the retired columns with nulls or defaults and an empty refused_agent_calls table. It cannot recover the discarded history or site_model_overrides. Back up site_versions before rolling back past 155. Undo before 164.",
   "164_mail_notice_key": "Drops mail_outbox.notice_key and its unique index. Already queued notices remain but cannot prevent repeats. Undo before 163.",
   "163_site_cost": "Drops agent_runs.site_price and usage_records.site_cost_micro_points. The site loses its separate upstream estimates. Charges stay unchanged. Undo before 162.",
   "162_group_polls": "Removes group polls, sign-ups, card_answers and retry keys. 162 must be undone before 161.",
@@ -169,7 +177,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "156_agent_heard":
     "156's Down drops the table agent_heard: which recordings each Agent was already given with a posted answer. Afterwards a recording brought back by a quote, 重新生成 or a retry can be sent to the model, and paid for, again. It also clears agent_runs.external_cost_micro on runs of a provider's model (what their recordings were counted at toward their owners' numbers for others today) and allows it again only on external runs. It must be undone before 155.",
   "155_site_connections":
-    "155's Down drops site_connections and site_versions: every vendor connected on 供应商 and every change made on 模型与功能 since 155 is lost, and the keys kept under those connections' own slots are deleted. The site goes back to the deployment's SITE_MODELS with the 站点模型 changes of 124. Agents on a model that came from the back office have no model until their owner picks one. Stop the service first. It must be undone before 154.",
+    "155's Down drops site_connections and site_versions: every vendor connected on 供应商 and every change made on 模型与功能 since 155 is lost, and the keys kept under those connections' own slots are deleted. The site goes back to the deployment's SITE_MODELS with any 站点模型 changes still in site_settings (165 permanently removed the old overrides). Agents on a model that came from the back office have no model until their owner picks one. Stop the service first. It must be undone before 154.",
   "154_agent_timers":
     "154's Down drops agent_timers (every timer an Agent was set: the owner's sentence, its rule, its next moment and its state) agent_runs.timed (the fact a timed reply was made from) and the trigger that ends an Agent's timers when its stay in a room ends. A timed reply still queued or running is cancelled; every timed run's cause becomes `human`. Their messages remain. Stop the service first. It must be undone before the migration right under it in migrations/.",
   "153_judge_picture_calls":

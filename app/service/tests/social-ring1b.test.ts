@@ -53,8 +53,8 @@ async function note(w: World, kind: "owner" | "self", text: string, vault: boole
   return { kind, id: rows[0]!.id, version: rows[0]!.version };
 }
 const runOf = async (w: World) =>
-  (await db.query<{ id: string; status: string; error: string | null; interrupted: string | null; shown_notes: unknown; withheld_notes: unknown }>(
-    "select id, status, error, interrupted, shown_notes, withheld_notes from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc, id desc limit 1",
+  (await db.query<{ id: string; status: string; error: string | null; interrupted: string | null; shown_notes: unknown }>(
+    "select id, status, error, interrupted, shown_notes from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc, id desc limit 1",
     [w.agent.id, w.conv],
   )).rows[0]!;
 const postedTexts = async (w: World) =>
@@ -87,7 +87,7 @@ describe("T1: what a social reply is shown of its Agent's memory", () => {
     for (const never of ["OWNER-VAULT-1b", "OWNER-ORIGIN-1b", "SELF-VAULT-1b", "SELF-ORIGIN-1b", "HEARSAY-HERE-1b", "HEARSAY-OWN-1b"]) expect([never, sent.includes(never)]).toEqual([never, false]);
     // Posted, and what it was shown is on its run: the owner's first, then its own, each at the version it was read at; nothing withheld.
     expect(await postedTexts(w)).toEqual(["他爱吃辣。"]);
-    expect(await runOf(w)).toMatchObject({ status: "done", error: null, interrupted: null, shown_notes: [ownerOpen, selfOpen], withheld_notes: null });
+    expect(await runOf(w)).toMatchObject({ status: "done", error: null, interrupted: null, shown_notes: [ownerOpen, selfOpen] });
   });
 
   it("its memory off: nothing at all, and nothing recorded", async () => {

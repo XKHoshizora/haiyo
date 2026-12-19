@@ -90,21 +90,16 @@ describe("073: others' columns and the social skeleton", () => {
     }
     await expect(setInterrupted("visitor_left")).rejects.toThrow(/agent_runs_interrupted_check/);
     // The new columns of a run are null until a lane writes them.
-    expect((await db.query(`select admitted_at, shown_notes, withheld_notes from agent_runs limit 1`)).rows[0]).toEqual({ admitted_at: null, shown_notes: null, withheld_notes: null });
+    expect((await db.query(`select admitted_at, shown_notes from agent_runs limit 1`)).rows[0]).toEqual({ admitted_at: null, shown_notes: null });
   });
 
   test("numbers in range", async () => {
     const owner = await human("owner_n");
-    const agent = await agentPrincipal(owner, "bot_n");
     await db.query(`insert into accounts (principal_id) values ($1)`, [owner]);
-    expect((await db.query(`select others_answers, others_points_micro, others_notice_seen_at from accounts`)).rows).toEqual([{ others_answers: null, others_points_micro: null, others_notice_seen_at: null }]);
-    await expect(db.query("update accounts set others_answers = 0 where principal_id = $1", [owner])).rejects.toThrow(/check/);
-    await expect(db.query("update accounts set others_answers = 1001 where principal_id = $1", [owner])).rejects.toThrow(/check/);
+    expect((await db.query(`select others_points_micro, others_notice_seen_at from accounts`)).rows).toEqual([{ others_points_micro: null, others_notice_seen_at: null }]);
     await expect(db.query("update accounts set others_points_micro = 999999 where principal_id = $1", [owner])).rejects.toThrow(/check/);
     await expect(db.query("update accounts set others_points_micro = 100000000001 where principal_id = $1", [owner])).rejects.toThrow(/check/);
-    await expect(db.query("update agents set others_answers = 0 where principal_id = $1", [agent])).rejects.toThrow(/check/);
-    await db.query("update accounts set others_answers = 1000, others_points_micro = 1000000 where principal_id = $1", [owner]);
-    await db.query("update agents set others_answers = 1 where principal_id = $1", [agent]);
+    await db.query("update accounts set others_points_micro = 1000000 where principal_id = $1", [owner]);
   });
 
   // 073 is applied to a live site at the merge and can never be edited again, so this is the proof that it is inert: on tables with
@@ -136,6 +131,9 @@ describe("073: others' columns and the social skeleton", () => {
     });
     try {
       await client.query("begin");
+      // These migrations operate on columns that 165 later dropped. Restore them inside this rollback-only transaction.
+      const cleanup = readFileSync(new URL("../migrations/165_drop_unused_columns.sql", import.meta.url), "utf8");
+      await client.query(cleanup.split("-- Down Migration")[1]!);
       const before = await shape();
       await client.query(down!);
       // The old code's rows: 105 people with accounts, 12 Agents (no budget, 5 points, the old default 20), 105 conversations of
@@ -176,7 +174,7 @@ describe("073: others' columns and the social skeleton", () => {
       await client.query(owed![0]);
       expect(await rows()).toEqual(old);
       expect(await shape()).toEqual(before);
-      // 074 (lane B) dropped 020's default of 20 points: it is whatever the live database has, which 073 does not touch.
+      // 074 (lane B) dropped 020's default of 20 points: 073 leaves it unchanged.
       expect((await one(`select column_default d from information_schema.columns where table_name = 'agents' and column_name = 'others_budget_micro'`))[0]).toEqual({ d: null });
       expect(
         await one(`select (select count(*)::int from social_pairs) pairs, (select count(*)::int from agent_contacts) contacts,
@@ -192,9 +190,6 @@ describe("073: others' columns and the social skeleton", () => {
 
   test("is inert: the skeleton is empty, and no existing row or default changed", async () => {
     for (const t of ["social_pairs", "agent_contacts"]) expect(await count(t)).toBe(0);
-    expect(await columnDefault("agents", "others_budget_micro")).toBeNull(); // 074 (B4) dropped the 20-point default; 073 does not touch it
-    expect(await columnDefault("agents", "others_answers")).toBeNull();
-    expect(await columnDefault("accounts", "others_answers")).toBeNull();
     expect(await columnDefault("accounts", "others_points_micro")).toBeNull();
     expect(await columnDefault("agent_runs", "admitted_at")).toBeNull();
   });

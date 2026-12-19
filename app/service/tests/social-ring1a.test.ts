@@ -422,8 +422,7 @@ describe("I1a.5, as ring 1b has it: the vault never reaches a visitor's reply, t
     const read = await api(app, w.v, "GET", `/api/conversations/${w.conv}/messages`);
     expect(JSON.stringify(read.json)).not.toContain("CANARY");
     expect(JSON.stringify(socket.events)).not.toContain("CANARY");
-    const [run] = (await db.query<{ shown_notes: Array<{ kind: string }> | null; withheld_notes: unknown }>("select shown_notes, withheld_notes from agent_runs where agent_id = $1 and conversation_id = $2", [w.agent.id, w.conv])).rows;
-    expect(run!.withheld_notes).toBeNull();
+    const [run] = (await db.query<{ shown_notes: Array<{ kind: string }> | null }>("select shown_notes from agent_runs where agent_id = $1 and conversation_id = $2", [w.agent.id, w.conv])).rows;
     expect(run!.shown_notes!.map((r) => r.kind)).toEqual(["owner", "self"]);
     // What the visitor is sent of the reply: its text; never its reasoning, the model it used or what its search asked for.
     const reply = (read.json.messages as Array<Record<string, unknown>>).find((m) => m.senderId === w.agent.id)!;

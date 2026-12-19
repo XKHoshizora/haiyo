@@ -82,7 +82,6 @@ const oldRun = async (agentId: string, status: string, lane: string, caller: "ow
       [agentId, status, covers, lane, calls, caller],
     )
   ).rows[0]!.id;
-const ownerCalls = async (runId: string) => (await db.query<{ c: number[] }>("select owner_call_seqs::int[] as c from agent_runs where id = $1", [runId])).rows[0]!.c;
 const statusOf = async (runId: string) => (await db.query<{ s: string }>("select status as s from agent_runs where id = $1", [runId])).rows[0]!.s;
 const applied = async () => (await db.query<{ name: string }>("select name from pgmigrations where name >= '073' order by name")).rows.map((r) => r.name);
 /** Each Agent's two numbers in points, by the name part it was made with. */
@@ -182,8 +181,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await levelColumns()).toEqual(["others_reasoning", "proactive_reasoning"]);
     expect(await refusalsTable()).toBe(true);
     expect(await deferredTable()).toBe(true);
-    // 076 infers no owner call from a run from before any more (078: the column is neither read nor written): it is empty on every one.
-    for (const id of Object.values(legacy)) expect(await ownerCalls(id)).toEqual([]);
+    expect(await ownerCallsColumn()).toBe(false);
     // 078 drains: the queued ones end cancelled; the one under way is left to recovery, marked (its end: tests/deferred-calls-migration).
     expect([await statusOf(legacy.ownQueued), await statusOf(legacy.unasked), await statusOf(legacy.othersRunning), await statusOf(legacy.ownFailedNoCalls)]).toEqual(["cancelled", "cancelled", "running", "failed"]);
     await db.query("delete from agent_runs where id = any($1::uuid[])", [Object.values(legacy)]);
@@ -193,9 +191,8 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     await db.query("update agents set others_reasoning = default, proactive_reasoning = default where principal_id = $1", [ids.seventy]);
     expect((await levels()).seventy).toEqual(["none", "none", "none"]);
     await expect(db.query("update agents set others_reasoning = 'loud'")).rejects.toThrow(/check/);
-    const first = await numbers();
-    expect(first).toEqual({ olddefault: [null, 70], nolimit: [null, 70], chosen: [35, 50], seventy: [70, 70], small: [5, 9], big: [150, 101] });
-    expect(await defaults()).toEqual({ others_budget_micro: null, proactive_budget_micro: "70000000" });
+    // 074's data conversion is tested at that migration in others-migration.test.ts. The full chain ends without either budget.
+    expect(await defaults()).toEqual({});
     // 075: one `block` bar per block between two PEOPLE, each direction its own row; none for the block of an Agent; nothing else moved.
     const bars = (await db.query<{ setter_id: string; other_id: string; kind: string }>("select setter_id, other_id, kind from access_bars order by 1, 2")).rows;
     const pairs = (
@@ -252,11 +249,9 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await afterThere()).toEqual([false, false, false, false, false, false, false]);
     await db.query("drop table agent_reports_one_open_idx");
 
-    // ── Second way: both applied, and the new container never serves; the old code is what answers, on the new schema. It reads the
-    // numbers 074 cleared as "no limit": the state to leave at once.
+    // ── Second way: the deploy commits but the new container never serves.
     await runMigrations(url, quiet);
-    expect(await numbers()).toEqual(first);
-    expect(Object.values(await numbers()).filter(([others]) => others === null)).toHaveLength(2);
+    expect(await defaults()).toEqual({});
     // The take-back is 075's Down and THEN 074's: the other order is refused and undoes nothing.
     await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(notTheTip);
     expect((await applied()).slice(-CHAIN.length)).toEqual(CHAIN);
@@ -269,15 +264,15 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect((await applied()).at(-1)).toBe("073_others_columns_and_social_skeleton");
     const back = await numbers();
     expect(Object.values(back).filter(([others]) => others === null)).toHaveLength(0);
-    // Every NULL is 20 again (also the owner's 不限: the safe direction), a proactive budget at exactly 70 is 20 again, nothing else moved.
-    expect(back).toEqual({ olddefault: [20, 20], nolimit: [20, 20], chosen: [35, 50], seventy: [70, 20], small: [5, 9], big: [150, 101] });
+    // 165 restores null and 70 for every Agent. 074 then takes both back to 20, including previously chosen budgets.
+    expect(Object.values(back)).toEqual(Object.keys(before).map(() => [20, 20]));
     expect(await defaults()).toEqual({ others_budget_micro: "20000000", proactive_budget_micro: "20000000" });
     expect((await db.query<{ t: string | null }>("select to_regclass('public.access_bars')::text as t")).rows[0]!.t).toBeNull();
 
     // ── Fixed forward: both run again; every row is where the first Up put it.
     await runMigrations(url, quiet);
     expect((await applied()).slice(-CHAIN.length)).toEqual(CHAIN);
-    expect(await numbers()).toEqual(first);
+    expect(await defaults()).toEqual({});
     expect((await db.query("select setter_id, other_id, kind from access_bars order by 1, 2")).rows).toEqual(pairs);
     // And the service, on what the migrations left, answers as ever.
     expect((await api(app, ann, "GET", "/api/me/others-use")).status).toBe(200);

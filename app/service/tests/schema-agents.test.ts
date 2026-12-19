@@ -85,50 +85,17 @@ describe("agent, provider, metering and run tables", () => {
     await expect(insert("cb_null", null)).rejects.toMatchObject({ code: "23502" });
   });
 
-  test("proactive is off, proactive_level normal and proactive_budget_micro 70 points by default (074); the level is one of three, the budget from 1 to 100 000 points", async () => {
+  test("proactive is off by default and its level defaults to normal and accepts only three values", async () => {
     const owner = await human("owner_pr");
     const insert = async (handle: string, column: string, value: unknown) =>
       db.query(`insert into agents (principal_id, ${column}) values ($1, $2)`, [await agentPrincipal(owner, handle), value]);
     await db.query(`insert into agents (principal_id) values ($1)`, [await agentPrincipal(owner, "pr_default")]);
-    expect(
-      (await db.query(`select proactive, proactive_level, proactive_budget_micro::text as budget from agents`)).rows,
-    ).toEqual([{ proactive: false, proactive_level: "normal", budget: "70000000" }]);
+    expect((await db.query("select proactive, proactive_level from agents")).rows).toEqual([{ proactive: false, proactive_level: "normal" }]);
     for (const level of ["less", "normal", "more"]) await insert(`pr_${level}`, "proactive_level", level);
-    await insert("pr_low", "proactive_budget_micro", "1000000");
-    await insert("pr_high", "proactive_budget_micro", "100000000000");
-    for (const [handle, column, value] of [
-      ["pr_bad_level", "proactive_level", "most"],
-      ["pr_under", "proactive_budget_micro", "999999"],
-      ["pr_zero", "proactive_budget_micro", "0"],
-      ["pr_over", "proactive_budget_micro", "100000000001"],
-    ] as const) {
-      await expect(insert(handle, column, value)).rejects.toMatchObject({ code: CHECK_VIOLATION });
-    }
-    for (const [n, column] of ["proactive", "proactive_level", "proactive_budget_micro"].entries()) {
+    await expect(insert("pr_bad_level", "proactive_level", "most")).rejects.toMatchObject({ code: CHECK_VIOLATION });
+    for (const [n, column] of ["proactive", "proactive_level"].entries()) {
       await expect(insert(`pr_null_${n}`, column, null)).rejects.toMatchObject({ code: "23502" });
     }
-  });
-
-  test("others_budget_micro is null by default (074), from 1 to 100 000 points in micro-points, or null for no limit", async () => {
-    const owner = await human("owner_ob");
-    const insert = async (handle: string, value: unknown) =>
-      db.query(`insert into agents (principal_id, others_budget_micro) values ($1, $2)`, [await agentPrincipal(owner, handle), value]);
-    await db.query(`insert into agents (principal_id) values ($1)`, [await agentPrincipal(owner, "ob_default")]);
-    await insert("ob_low", "1000000");
-    await insert("ob_high", "100000000000");
-    await insert("ob_null", null);
-    for (const [handle, value] of [["ob_under", "999999"], ["ob_zero", "0"], ["ob_over", "100000000001"], ["ob_minus", "-1"]] as const) {
-      await expect(insert(handle, value)).rejects.toMatchObject({ code: CHECK_VIOLATION });
-    }
-    const { rows } = await db.query(
-      `select p.handle::text as handle, a.others_budget_micro::text as budget from agents a join principals p on p.id = a.principal_id order by p.handle`,
-    );
-    expect(rows).toEqual([
-      { handle: "ob_default", budget: null },
-      { handle: "ob_high", budget: "100000000000" },
-      { handle: "ob_low", budget: "1000000" },
-      { handle: "ob_null", budget: null },
-    ]);
   });
 
   test("owner_appellation is null or 1 to 20 characters; agent_appellations are one per target, never for the Agent itself, and go with either end", async () => {
@@ -418,16 +385,6 @@ describe("agent, provider, metering and run tables", () => {
       await db.query(`insert into persona_proposals (agent_id, message_id, base_persona_version, persona) values ($1, $2, 0, 'be nice')`, [agent, messageId]);
       expect((await db.query(`select status from persona_proposals`)).rows).toEqual([{ status: "open" }]);
       await rejectedWith(CHECK_VIOLATION, `insert into persona_proposals (agent_id, message_id, base_persona_version, persona, status) values ($1, $2, 0, 'x', 'maybe')`, [agent, messageId]);
-    });
-
-    test("a refused call refers to its message and to the Agent's principal — never its agents row, which writing it must not lock", async () => {
-      const { rows } = await db.query<{ def: string }>(
-        "select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'refused_agent_calls'::regclass and contype = 'f' order by 1",
-      );
-      expect(rows.map((r) => r.def)).toEqual([
-        "FOREIGN KEY (agent_id) REFERENCES principals(id) ON DELETE CASCADE",
-        "FOREIGN KEY (conversation_id, seq) REFERENCES messages(conversation_id, seq) ON DELETE CASCADE",
-      ]);
     });
   });
 });

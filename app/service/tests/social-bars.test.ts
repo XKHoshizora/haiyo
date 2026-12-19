@@ -80,13 +80,13 @@ async function queuedRun(agentId: string, conversationId: string, callerId: stri
     );
   }
   const { rows } = await db.query<{ id: string }>(
-    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, call_seqs, pending_seq, triggered_by, lane, caller_id, started_at)
-     values ('reply', $1, $2, (select owner_id from principals where id = $2), $4, $5, case when $6::boolean then array[$5::bigint] end, 5 + $5, 'human', 'others', $3, case when $4 = 'running' then now() end) returning id`,
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, call_seqs, triggered_by, lane, caller_id, started_at)
+     values ('reply', $1, $2, (select owner_id from principals where id = $2), $4, $5, case when $6::boolean then array[$5::bigint] end, 'human', 'others', $3, case when $4 = 'running' then now() end) returning id`,
     [conversationId, agentId, callerId, status, call, group],
   );
   return rows[0]!.id;
 }
-const runOf = async (id: string) => (await db.query(`select status, error, interrupted, pending_seq from agent_runs where id = $1`, [id])).rows[0] as { status: string; error: string | null; interrupted: string | null; pending_seq: string | null };
+const runOf = async (id: string) => (await db.query(`select status, error, interrupted from agent_runs where id = $1`, [id])).rows[0] as { status: string; error: string | null; interrupted: string | null };
 
 describe("停止往来 and 恢复往来 (design test 6)", () => {
   it("a stop ends every row between the two sides; no row passes it while it stands (an approval by the OTHER side is refused); only the setter lifts it", async () => {

@@ -838,8 +838,7 @@ describe("POST /api/conversations/:id/agents/halt", () => {
         return { message, ...(await triggerFromAgent(t, w.g, message, poster, null, app.deps.config, null)) };
       });
       expect(refused.runs).toEqual([]);
-      // (`refused_agent_calls`, read by nothing since the follow-up went, is written no more; the table stays, unread.)
-      const recorded = await db.query("select agent_id from refused_agent_calls where conversation_id = $1 and seq = $2", [w.g, refused.message.seq]);
+      const recorded = await db.query("select agent_id from call_refusals where conversation_id = $1 and seq = $2", [w.g, refused.message.seq]);
       expect(recorded.rows).toEqual([]);
       expect(await waitingOf(b.id, w.g)).toEqual([]);
     } finally {

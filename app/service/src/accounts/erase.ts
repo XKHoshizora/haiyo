@@ -186,7 +186,6 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "principals.owner_kind", act: "keep", why: "as above" },
   { column: "providers.owner_id", act: "delete", why: "their provider keys (after their Agents let go of them, step: Agents)" },
   { column: "push_devices.principal_id", act: "delete", why: "their phones' push tokens" },
-  { column: "refused_agent_calls.agent_id", act: "delete", why: OWN },
   { column: "reserved_handles.principal_id", act: "delete", why: "the handles they gave up are never free again: kept only as hashes (step: handles), as their own is" },
   { column: "social_pairs.a_id", act: "keep", why: "a chat between a person and an Agent stays readable for the other side" },
   { column: "social_pairs.b_id", act: "keep", why: "as above" },
@@ -207,7 +206,6 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_friendships.turn_agent", act: "keep", why: "as agent_friendships" },
   { column: "agent_runs.asker_ids", act: "keep", why: "who asked another owner's reply: that owner's record" },
   { column: "agent_runs.held_back_by", act: "keep", why: "as above" },
-  { column: "agent_runs.owner_call_seqs", act: "keep", why: "message numbers, not people" },
   { column: "allowance_reminders.agent_id", act: "keep", why: "goes with its owner's rows (allowance_reminders.owner_id)" },
   { column: "deferred_calls.asker_ids", act: "keep", why: "a call waiting for someone else's Agent: that owner's" },
   { column: "erasures.principal_id", act: "step", why: "the erasure list: their id is added, to erase again after a restore" },
@@ -367,7 +365,7 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
 
   // Step "runs": what their replies' records carried of notes and diagnostics (the rows stay: usage rows hang on them; an errand's
   // report keeps its kind, which the errand's record needs).
-  await t.query("update agent_runs set shown_notes = null, withheld_notes = null, diagnostics = null, error = null where owner_id = $1", [personId]);
+  await t.query("update agent_runs set shown_notes = null, diagnostics = null, error = null where owner_id = $1", [personId]);
 
   // Step "link": a back-office operator whose personal account this is keeps their operator account; the link and its confirmation go
   // together (091's check: no confirmation without an account).

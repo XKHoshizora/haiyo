@@ -46,8 +46,8 @@ async function world(tag: string, model: typeof FREE_MODEL | typeof PAID_MODEL =
 }
 type World = Awaited<ReturnType<typeof world>>;
 const runOf = async (w: World) =>
-  (await db.query<{ id: string; status: string; error: string | null; shown_notes: unknown; withheld_notes: unknown }>(
-    "select id, status, error, shown_notes, withheld_notes from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc, id desc limit 1",
+  (await db.query<{ id: string; status: string; error: string | null; shown_notes: unknown }>(
+    "select id, status, error, shown_notes from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc, id desc limit 1",
     [w.agent.id, w.conv],
   )).rows[0]!;
 
@@ -70,7 +70,7 @@ describe("ring 1b shows a visitor's reply the notes outside the vault, and nothi
     const posted = await db.query<{ body: unknown }>("select body from messages where conversation_id = $1 and sender_id = $2", [w.conv, w.agent.id]);
     expect(JSON.stringify(posted.rows)).not.toContain("CANARY");
     const run = await runOf(w);
-    expect(run).toMatchObject({ status: "done", withheld_notes: null });
+    expect(run).toMatchObject({ status: "done" });
     expect((run.shown_notes as Array<{ kind: string }>).map((r) => r.kind)).toEqual(["owner", "self"]);
   });
 });
@@ -97,7 +97,7 @@ describe("a social run with a tool round", () => {
 });
 
 describe("loadNotes wired into the social run", () => {
-  it("a fake answer with two notes: the kept notes' refs are the run's shown_notes, written with the admission and not before; withheld_notes is never written", async () => {
+  it("a fake answer with two notes: the kept notes' refs are the run's shown_notes, written with the admission and not before", async () => {
     const at = new Date("2026-03-01T04:00:00Z");
     const refs = [
       { kind: "owner" as const, id: "11111111-1111-4111-8111-111111111111", version: "v1" },
@@ -114,14 +114,14 @@ describe("loadNotes wired into the social run", () => {
     await paidReply(db, { agentId: refused.agent.id, ownerId: refused.owner.id, conversationId: refused.agent.conversationId, lane: "others", micro: POINT });
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect((await runOf(refused)).status).not.toBe("done");
-    expect(await runOf(refused)).toMatchObject({ shown_notes: null, withheld_notes: null });
+    expect(await runOf(refused)).toMatchObject({ shown_notes: null });
     // Admitted, they are written with the admission.
     const w = await world("fake");
     await say(w.v, w.conv, "你好呀");
     gateway.reply("好。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     // (Ring 1b: there is no post-time note check, so the reply is posted whatever it was shown.)
-    expect(await runOf(w)).toMatchObject({ status: "done", error: null, shown_notes: refs, withheld_notes: null });
+    expect(await runOf(w)).toMatchObject({ status: "done", error: null, shown_notes: refs });
     // The kept notes are in the request as the social passage shows them.
     expect(gateway.calls.at(-1)!.system).toContain("SHOWN-OWNER");
     expect(gateway.calls.at(-1)!.system).toContain("现在是在你和对方的对话里");

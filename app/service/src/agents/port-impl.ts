@@ -3370,7 +3370,7 @@ export class DbAgentPort implements AgentPort {
         return { end: unpaid };
       }
       // What a social reply was shown of its owner's notes: written with the admission, in this transaction (null when empty, also over
-      // an earlier attempt's). (`withheld_notes`, ring 1b's old design, is never written: it stays null.)
+      // an earlier attempt's).
       // (An own-conversation reply's new notes, T0.2, go into the admission's one update below: no statement more for it.)
       if (first.social?.own !== true) await writeShownNotes(t, run.id, first.social);
 

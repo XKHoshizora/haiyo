@@ -65,10 +65,10 @@ async function world(visitorName = "stvisit", ownerName = "stowner") {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-const lastRun = async (w: World): Promise<RunRow & { lane: string; shown_notes: unknown; withheld_notes: unknown }> =>
+const lastRun = async (w: World): Promise<RunRow & { lane: string; shown_notes: unknown }> =>
   (
-    await db.query<RunRow & { lane: string; shown_notes: unknown; withheld_notes: unknown }>(
-      `select ${RUN_COLUMNS}, r.lane, r.shown_notes, r.withheld_notes from agent_runs r where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' order by r.created_at desc, r.id desc limit 1`,
+    await db.query<RunRow & { lane: string; shown_notes: unknown }>(
+      `select ${RUN_COLUMNS}, r.lane, r.shown_notes from agent_runs r where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' order by r.created_at desc, r.id desc limit 1`,
       [w.agent.id, w.conv],
     )
   ).rows[0]!;
