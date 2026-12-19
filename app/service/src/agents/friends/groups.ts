@@ -433,11 +433,16 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   }
   // Each waiting place keeps its own cause. A later speaker and a change of seats can both leave
   // this debt standing. Charge by the person who actually wrote that line, as admission does below.
-  const own = cause?.writer === "person" && (await t.query(
-    "select 1 from messages where conversation_id = $1 and seq = $2 and sender_id = $3",
+  const author = cause?.writer === "person" ? (await t.query<{ own: boolean; recalled: boolean | null }>(
+    "select sender_id = $3 as own, body -> 'recalled' = 'true'::jsonb as recalled from messages where conversation_id = $1 and seq = $2",
     [id, cause.seq, agent.ownerId],
-  )).rowCount === 1;
-  const room = await friendRoom(t, config, agent.ownerId, own);
+  )).rows[0] : undefined;
+  // Only the first speaker had a run to stop when the person recalled a question to several Agents.
+  if (author?.recalled) {
+    await skip();
+    return { dropped: "ended" };
+  }
+  const room = await friendRoom(t, config, agent.ownerId, author?.own);
   if (room === "spent") {
     await skip();
     return { spent: speaker };

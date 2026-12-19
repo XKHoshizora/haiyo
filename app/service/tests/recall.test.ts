@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { readPlaced } from "../src/agents/summary/store.ts";
 import { recallMessage } from "../src/messages/recall.ts";
 import { namedMessage } from "../src/push/alert.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
-import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
+import { latestRunId, mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { wave } from "./helpers/audio.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { seedErrand } from "./helpers/errands.ts";
@@ -12,7 +12,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
-import { closeAllSockets, issueTicket, tryConnect } from "./helpers/ws.ts";
+import { closeAllSockets, connect, issueTicket, tryConnect } from "./helpers/ws.ts";
 
 const gateway = scriptedGateway();
 const { blobs } = useProbeBlobs("af-recall-");
@@ -83,7 +83,10 @@ it("a visitor can recall their own file in a chat with someone else's Agent", as
   const attachmentId = await upload(visitor, id, "note.txt", "file");
   const seq = await send(visitor, id, "caption", { attachmentId });
   expect((await recall(owner, id, seq)).status).toBe(404);
+  const run = await latestRunId(db, id);
+  expect((await runState(run)).status).toBe("queued");
   expect((await recall(visitor, id, seq)).status).toBe(200);
+  expect((await runState(run)).status).toBe("stopped");
 });
 
 it("a person can recall their own line in an errand thread", async () => {
@@ -138,7 +141,183 @@ it("pictures, files, recordings and albums release all attachment rows and leave
   }
 }, 120000);
 
-it("an Agent's later context, quotes and summary input omit recalled words and files without cancelling the queued reply", async () => {
+async function ownCall() {
+  const owner = await signUp(app, "recallown");
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, memory: false });
+  const id: string = agent.conversationId;
+  const seq = await send(owner, id, "question");
+  return { owner, id, seq, run: await latestRunId(db, id) };
+}
+
+const runState = async (run: string) => (await db.query(
+  "select status, stop_asked, covers_seq::int as covers, call_seqs::int[] as calls, hold_micro::int as held from agent_runs where id = $1", [run],
+)).rows[0];
+const later = async (id: string, seq: number) => (await db.query(
+  "select seq from messages where conversation_id = $1 and seq > $2", [id, seq],
+)).rowCount;
+
+it("recalling the only queued call ends the thinking row without a model call or a notice", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const socket = await connect(app, owner);
+  const before = gateway.calls.length;
+  expect((await recall(owner, id, seq)).status).toBe(200);
+  expect((await runState(run)).status).toBe("stopped");
+  await socket.next(e => e.type === "run" && e.run.id === run && e.run.status === "stopped");
+  expect(await app.agentWorker.runOnce()).toBe(false);
+  expect(gateway.calls.length).toBe(before);
+  expect(await later(id, seq)).toBe(0);
+});
+
+it("a recall stops every Agent called by the message and lets the next caller through", async () => {
+  const owner = await signUp(app, "recallmany");
+  const member = await signUp(app, "recallcaller");
+  const id = await group(app, owner, "team", [member, await signUp(app, "recallpeer")]);
+  const add = async (handle: string) => {
+    const agent = await mustCreateAgent(app, owner, { handle, model: { source: "site", id: "fast" } });
+    expect((await api(app, owner, "POST", `/api/conversations/${id}/members`, { principalId: agent.id })).status).toBe(201);
+    return agent.id as string;
+  };
+  const a = await add("firstbot");
+  const b = await add("secondbot");
+  const seq = await send(member, id, "@firstbot @secondbot");
+  const first = await latestRunId(db, id, a);
+  const second = await latestRunId(db, id, b);
+  const waiting = await send(owner, id, "@firstbot next");
+  // An older run has only its history bound to identify the call.
+  await db.query("update agent_runs set call_seqs = null where id = $1", [second]);
+  expect((await recall(member, id, seq)).status).toBe(200);
+  expect((await runState(first)).status).toBe("stopped");
+  expect((await runState(second)).status).toBe("stopped");
+  expect(await runState(await latestRunId(db, id, a))).toMatchObject({ status: "queued", calls: [waiting] });
+});
+
+it("a history bound with no calls does not make the run an answer to the recalled message", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  await db.query("update agent_runs set call_seqs = '{}' where id = $1", [run]);
+  expect((await recall(owner, id, seq)).status).toBe(200);
+  expect(await runState(run)).toMatchObject({ status: "queued", stop_asked: false });
+});
+
+it("recalling while the gateway is streaming stops and settles once without posting the draft", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const socket = await connect(app, owner);
+  const hold = gateway.hangAfter("partial answer");
+  const working = app.agentWorker.runOnce();
+  await hold.reached;
+  try {
+    expect((await recall(owner, id, seq)).status).toBe(200);
+    expect((await runState(run)).stop_asked).toBe(true);
+    await socket.next(e => e.type === "run" && e.run.id === run && e.run.status === "stopped");
+  } finally {
+    hold.release("rest");
+    await working;
+  }
+  expect(await runState(run)).toMatchObject({ status: "stopped", held: 0 });
+  expect((await db.query("select outcome from usage_records where run_id = $1", [run])).rows).toEqual([{ outcome: "stopped" }]);
+  expect(await later(id, seq)).toBe(0);
+});
+
+it("a group reply keeps the other person's call when the last call is recalled", async () => {
+  const owner = await signUp(app, "recallgroup");
+  const member = await signUp(app, "recallmember");
+  const id = await group(app, owner, "team", [member, await signUp(app, "recallthird")]);
+  const agent = await mustCreateAgent(app, owner, { handle: "helper", model: { source: "site", id: "fast" }, memory: false });
+  expect((await api(app, owner, "POST", `/api/conversations/${id}/members`, { principalId: agent.id })).status).toBe(201);
+  const first = await send(owner, id, "@helper keepthis");
+  const last = await send(member, id, "dropthis");
+  const run = await latestRunId(db, id);
+  // New sends fold only for the same caller. Exercise a stored assignment shared by two people.
+  await db.query("update agent_runs set call_seqs = $2, covers_seq = $3, asker_ids = $4 where id = $1", [run, [first, last], last, [owner.id, member.id]]);
+  expect((await recall(member, id, last)).status).toBe(200);
+  expect(await runState(run)).toMatchObject({ status: "queued", calls: [first], covers: first });
+  gateway.reply("answer");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  const shown = JSON.stringify(gateway.calls.at(-1)?.messages);
+  expect(shown.includes("keepthis")).toBe(true);
+  expect(shown.includes("dropthis")).toBe(false);
+  expect((await runState(run)).status).toBe("done");
+});
+
+it("a running reply keeps its first call when the second folded call is recalled", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const last = await send(owner, id, "followup");
+  expect((await runState(run)).calls).toEqual([seq, last]);
+  const hold = gateway.hang();
+  const working = app.agentWorker.runOnce();
+  await hold.reached;
+  try {
+    expect((await recall(owner, id, last)).status).toBe(200);
+    expect(await runState(run)).toMatchObject({ status: "running", stop_asked: false, calls: [seq], covers: seq });
+  } finally {
+    hold.release("answer");
+    await working;
+  }
+  expect((await runState(run)).status).toBe("done");
+  expect(await later(id, last)).toBe(1);
+});
+
+it("a recalled call waiting behind a running reply is never taken as its next assignment", async () => {
+  const { owner, id, run } = await ownCall();
+  const hold = gateway.hang();
+  const working = app.agentWorker.runOnce();
+  await hold.reached;
+  try {
+    const last = await send(owner, id, "waiting");
+    expect((await db.query("select 1 from deferred_calls where conversation_id = $1", [id])).rowCount).toBe(1);
+    expect((await recall(owner, id, last)).status).toBe(200);
+  } finally {
+    hold.release("answer");
+    await working;
+  }
+  expect((await runState(run)).status).toBe("done");
+  expect(await latestRunId(db, id)).toBe(run);
+});
+
+it("recall leaves a posted reply alone even before the worker settles it", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const ticket = (await app.agentPort.claimNext())!;
+  expect(await app.agentPort.begin(ticket)).toHaveProperty("call");
+  expect(await app.agentPort.post(ticket, { text: "answer", reasoning: "", stopped: false, truncated: false })).toBe("posted");
+  expect((await recall(owner, id, seq)).status).toBe(200);
+  expect(await runState(run)).toMatchObject({ status: "running", stop_asked: false });
+  expect(await later(id, seq)).toBe(1);
+});
+
+it("a posted acknowledgement counts as words already sent", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const ticket = (await app.agentPort.claimNext())!;
+  expect(await app.agentPort.begin(ticket)).toHaveProperty("call");
+  expect(await app.agentPort.acknowledge(ticket, { text: "acknowledgement", reasoning: "" })).toBe("posted");
+  expect((await recall(owner, id, seq)).status).toBe(200);
+  expect(await runState(run)).toMatchObject({ status: "running", stop_asked: false });
+  expect(await later(id, seq)).toBe(1);
+});
+
+it("failure to announce a stop does not turn a committed recall into an error", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const announce = vi.spyOn(app.agentPort, "announce").mockImplementationOnce(() => { throw new Error("unavailable"); });
+  try {
+    expect((await recall(owner, id, seq)).status).toBe(200);
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect((await runState(run)).status).toBe("stopped");
+  } finally {
+    announce.mockRestore();
+  }
+});
+
+it("a database error while stopping a reply cannot undo the recall", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  await db.query("alter table agent_runs add constraint reject_stop check (status <> 'stopped') not valid");
+  try {
+    expect((await recall(owner, id, seq)).status).toBe(200);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and seq = $2 and removed_at is not null", [id, seq])).rowCount).toBe(1);
+    expect((await runState(run)).status).toBe("queued");
+  } finally {
+    await db.query("alter table agent_runs drop constraint reject_stop");
+  }
+});
+
+it("an Agent's later context, quotes and summary input omit recalled words and files", async () => {
   const owner = await signUp(app, "recallh");
   const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, memory: false });
   const id = agent.conversationId;
@@ -152,7 +331,7 @@ it("an Agent's later context, quotes and summary input omit recalled words and f
   const queued = await send(owner, id, "queuedcanary", { replyToSeq: seq });
   expect((await recall(owner, id, seq)).status).toBe(200);
   expect((await recall(owner, id, queued)).status).toBe(200);
-  expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rowCount).toBeGreaterThan(0);
+  expect((await runState(await latestRunId(db, id))).status).toBe("stopped");
   const last = await send(owner, id, "continue", { replyToSeq: seq });
   gateway.reply("ok");
   expect(await app.agentWorker.runOnce()).toBe(true);

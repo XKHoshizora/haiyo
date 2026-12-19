@@ -11,7 +11,7 @@ import { modelRouteOf } from "../models/resolve.ts";
 import { canReply, parseStanding } from "./external/authority.ts";
 import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
-import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes, type RunRow } from "./runs.ts";
+import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes, type RunRow, type StopResult } from "./runs.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
@@ -27,6 +27,19 @@ const agentBody = z.object({ agentId: uuidParam.optional() }).nullish();
 const retryBody = z.object({ runId: uuidParam, agentId: z.unknown().optional() });
 /** The reply whose failed picture card was pressed (重新生成), by its seq. */
 const redrawBody = z.object({ seq: z.number().int().positive() });
+
+/** After the stop commits, announce the queued changes or ask the worker holding the run to settle it. */
+export async function afterStop(app: FastifyInstance, runId: string, { stopped, running, next }: StopResult): Promise<void> {
+  // A told reply's announcement brings its owner its whisper as it is now: open again.
+  if (stopped) app.agentPort.announce(stopped);
+  if (next.run) app.agentPort.announce(next.run);
+  app.agentPort.actOnTold(next);
+  if (!running) return;
+  // A local worker checks the flag within 50 ms. An external Agent's product is told to stop.
+  // A run nobody here is working on would never read the flag, so release it as recovery would.
+  if (app.agentWorker.isWorking(runId)) app.agentPort.stopAsked(runId);
+  else if ((await app.agentPort.stopExternalRun(runId)) === null) await app.agentPort.releaseRun(runId);
+}
 
 /**
  * The owner's view of their Agent's replies, per conversation (README "Replies"). For anyone else, and for a
@@ -95,21 +108,8 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
-      const { stopped, running, next } = await db.tx((t) => stopRun(t, me.id, req.params.id, req.params.runId, config));
-      // (A told reply's announcement brings its owner its whisper as it is now: open again — sync/hub.ts.)
-      if (stopped) app.agentPort.announce(stopped);
-      // A queued run stopped: the reply queued for what waited behind it, after the stopped one.
-      if (next.run) app.agentPort.announce(next.run);
-      app.agentPort.actOnTold(next);
-      if (running) {
-        // This process's worker stops it within 50 ms; a later attempt of it ends stopped (the stop is kept in its row).
-        // A run nobody here is working on (another instance's, or one left by a process that is gone) would never read
-        // the flag: it is released now, as recovery would end it.
-        // An external Agent's run is nobody's here either, but it is not lost: its product is told to stop and the run ends stopped
-        // (port-impl.ts `stopExternalRun`; null: no external run).
-        if (app.agentWorker.isWorking(req.params.runId)) app.agentPort.stopAsked(req.params.runId);
-        else if ((await app.agentPort.stopExternalRun(req.params.runId)) === null) await app.agentPort.releaseRun(req.params.runId);
-      }
+      const result = await db.tx((t) => stopRun(t, me.id, req.params.id, req.params.runId, config));
+      await afterStop(app, req.params.runId, result);
       return { ok: true as const };
     },
   );

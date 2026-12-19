@@ -45,12 +45,13 @@ interface World {
 
 let txn = 0;
 /** An owner, their Agent, a message of the owner's in the Agent's conversation, and a reply run of it that is `running`. */
-async function world(name: string): Promise<World> {
+async function world(name: string, anotherCall = false): Promise<World> {
   const owner = await signUp(app, name);
   const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
   const conv = agent.conversationId as string;
   const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "画一只淋雨的橘猫", clientTxn: `il${++txn}` });
   const seq = sent.json.message.seq as number;
+  if (anotherCall) expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "followup", clientTxn: `il${++txn}` })).status).toBe(201);
   const runId = (await db.query<{ id: string }>("update agent_runs set status = 'running', started_at = now() where conversation_id = $1 and agent_id = $2 and status = 'queued' returning id", [conv, agent.id])).rows[0]!.id;
   return { owner, agentId: agent.id, conv, seq, runId };
 }
@@ -85,7 +86,8 @@ const post = (w: World, text: string, picture: { recordId: string; attachment: A
 
 describe("reserve", () => {
   it("a drawing begun after a recall cannot put the request back into later context", async () => {
-    const w = await world("il_recall");
+    // The second call keeps the run alive while the first one's drawing is being reserved.
+    const w = await world("il_recall", true);
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${w.seq}/recall`, {})).status).toBe(200);
     expect((await mustReserve(w)).subject).toBe("");
     expect((await db.query("select status from agent_runs where id = $1", [w.runId])).rows[0].status).toBe("running");

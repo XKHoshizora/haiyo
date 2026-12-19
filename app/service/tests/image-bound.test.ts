@@ -156,9 +156,9 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
   });
 
   /** The reply's post and its release both lost: the run left `running` with its picture `stored`, for recovery. */
-  async function leftForRecovery(name: string) {
-    const { owner, agentId, conv } = await asked(name);
-    draw();
+  async function leftForRecovery(name: string, acknowledgement?: string) {
+    const { owner, agentId, conv, seq } = await asked(name);
+    draw(acknowledgement);
     gateway.reply("画好了。");
     const port = app.agentPort;
     const lost = () => Promise.reject(new Error("Connection terminated unexpectedly"));
@@ -171,8 +171,17 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
       delete (port as { release?: unknown }).release;
     }
     expect(await records(conv)).toEqual([{ n: 1, state: "stored", charged: "0" }]);
-    return { owner, agentId, conv, runId: await latestRunId(db, conv) };
+    return { owner, agentId, conv, seq, runId: await latestRunId(db, conv) };
   }
+
+  it("recovery cannot post a stored picture after the only call was recalled", async () => {
+    const { owner, agentId, conv, seq } = await leftForRecovery("ib_recall", "");
+    expect((await fromAgent(owner, conv, agentId)).length).toBe(0);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages/${seq}/recall`, {})).status).toBe(200);
+    expect(await withPicture(owner, conv, agentId)).toBe(0);
+    expect(await records(conv)).toEqual([{ n: 1, state: "discarded", charged: "0" }]);
+  });
+
   /** Every message of `agentId`'s that carries a file meets `code` from the database — the first `times` of them (a sequence: not rolled back). */
   async function refusing(agentId: string, code: string, times: number) {
     await db.query("create sequence if not exists ib_refusals");

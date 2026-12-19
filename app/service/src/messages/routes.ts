@@ -3,7 +3,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { plainDeskInput, queueDesk } from "../agents/external/desk.ts";
 import type { HubControl } from "../agents/external/contracts.ts";
-import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
+import { afterStop } from "../agents/run-routes.ts";
+import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, recallCalls, type Triggered } from "../agents/runs.ts";
 import type { PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
 import { personSend, type PersonSend } from "../errands/person-thread.ts";
@@ -263,8 +264,28 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     async (req) => {
       const me = await requirePrincipal(req);
       const { id, seq } = req.params;
-      const changed = await db.tx((t) => recallMessage(t, me.id, id, seq));
-      if (changed) void app.realtime.pushRemoved(id, seq, true);
+      const stops = await db.tx(async (t) => {
+        if (!(await recallMessage(t, me.id, id, seq))) return null;
+        // Keep the conversation lock through the stop, but let the recall commit even after a SQL error.
+        await t.query("savepoint recalled_calls");
+        try {
+          return await recallCalls(t, id, seq, config);
+        } catch {
+          await t.query("rollback to savepoint recalled_calls");
+          req.log.warn({ conversationId: id, seq }, "could not stop replies to a recalled message");
+          return [];
+        }
+      });
+      if (stops) {
+        void app.realtime.pushRemoved(id, seq, true);
+        for (const { runId, result } of stops) {
+          try {
+            await afterStop(app, runId, result);
+          } catch {
+            req.log.warn({ runId }, "could not deliver a stop after recall");
+          }
+        }
+      }
       return { ok: true as const };
     },
   );

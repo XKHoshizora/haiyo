@@ -48,6 +48,7 @@ import {
   queueRun,
   RUN_COLUMNS,
   standingCalls,
+  stoppedByRecall,
   toWireRun,
   triggerFromAgent,
   type Announced,
@@ -382,6 +383,8 @@ export async function postPictureAlone(
   clock: Date | (() => Date),
 ): Promise<StoredMessage | null> {
   if (record.attachmentId === null || run.interrupted !== null || agent.deleted || agent.paused) return null;
+  // Recovery can race a recall just as the worker can. Leave a picture with no call for the usual discard.
+  if (await stoppedByRecall(t, run.id)) return null;
   const own = conversationId === agent.conversationId;
   if (!own) {
     if (!(await currentMembership(t, conversationId, agent.id))) return null;
@@ -572,8 +575,8 @@ export async function postAsAgent(
   if (run.rows[0]?.status !== "running") throw new RunNotRunning(runId, run.rows[0]?.status ?? null);
   if (run.rows[0].errand_id !== errandId) throw new Error("postAsAgent: the run's errand is not the one its caller read");
   // Stop and posting take the same Agent lock. A stop can win after the
-  // worker's last check. Only its explicitly stopped partial reply may stand.
-  if (run.rows[0].stop_asked && !reply.stopped) throw new RunNotRunning(runId, "stopped");
+  // worker's last check. Keep a stopped draft only if its call was not recalled.
+  if (run.rows[0].stop_asked && (!reply.stopped || (await stoppedByRecall(t, runId)))) throw new RunNotRunning(runId, "stopped");
   const interrupted = run.rows[0].interrupted;
   if (interrupted) throw new AppError(409, interrupted);
   if (agent.deleted) throw new AppError(409, "agent_deleted");

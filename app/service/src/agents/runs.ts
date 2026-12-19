@@ -982,9 +982,9 @@ async function standingSeqs(q: Queryable, runId: string): Promise<number[] | nul
  * the calls the run answers, nobody refused is among its askers, and what the run covers ends at the latest call left (`covers_seq`).
  * A refusal removes a call from the assignment and NOTHING else: the run's lane and caller stay what they were made (limits
  * redesign, Part 2); whose message called (`triggered_by`) follows the calls left (a person's while one is left; a reply nobody
- * asked for keeps its own). Asked only of a reply not admitted yet: once a reply is admitted its calls are what it was made for
- * (port-impl.ts `begin`, step 3), and an ending of access in flight is `standingCalls`'. The owner's own call is never dropped
- * (`refusedInGroup` never refuses the owner). Returns what the run now covers and answers (nothing more when nothing was dropped: one
+ * asked for keeps its own). An ending of access after admission is `standingCalls`'. Recall can also narrow a running assignment:
+ * remove just that sequence, even the owner's own, leaving access checks to admission and posting as usual.
+ * Returns what the run now covers and answers (nothing more when nothing was dropped: one
  * query) and, read in that same query, `answers`: the person behind the latest call left (`behindMessageSql`; null when nobody is, or no
  * call is known) — whom the reply answers, whose clock it is told (task TZ, port-impl.ts `begin`: an owner's 重试 of a member's call is the
  * owner's own reply, its lane and caller, yet it answers that member). Null when no call is left: its calls are stored as none, and the
@@ -994,6 +994,7 @@ export async function dropRefusedCalls(
   t: Tx,
   runId: string,
   readFollow = false,
+  recalledSeq?: number,
 ): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null; answers: string | null; follow?: boolean } | null> {
   // Only for the prompt. A recognised call is still a call on retry or after a fold,
   // but the Agent must not be told the person typed an @ that isn't there.
@@ -1006,7 +1007,7 @@ export async function dropRefusedCalls(
     ),
     [runId],
   );
-  const left = rows.filter((r) => !r.refused);
+  const left = rows.filter((r) => recalledSeq === undefined ? !r.refused : Number(r.seq) !== recalledSeq);
   const heard = { answers: left.at(-1)?.answers ?? null, ...(readFollow ? { follow: left.some((r) => r.follow) } : {}) };
   if (left.length === rows.length) return heard;
   if (left.length === 0) {
@@ -3469,7 +3470,7 @@ export async function stopRun(
   conversationId: string,
   runId: string,
   config: RunLimits,
-): Promise<{ stopped: Announced | null; running: boolean; next: Next }> {
+): Promise<StopResult> {
   // A group or a social conversation: the owner is a current member there (an observer in a social one), under its row.
   if ((await runSitePlace(t, conversationId)) !== "own") await lockForWrite(t, conversationId, ownerId);
   else if (!(await ownedAgentOf(t, ownerId, conversationId))) throw notFound();
@@ -3482,8 +3483,25 @@ export async function stopRun(
     "select status, covers_seq::text as covers from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' for update",
     [runId, conversationId, ownerId],
   );
-  const status = rows[0]?.status;
-  if (status === undefined) throw notFound();
+  if (!rows[0]) throw notFound();
+  return stopLockedRun(t, agent, conversationId, runId, rows[0], config);
+}
+
+export interface StopResult {
+  stopped: Announced | null;
+  running: boolean;
+  next: Next;
+}
+
+/** Both the owner's stop and a recall have locked the conversation, Agent and run, in that order. */
+async function stopLockedRun(
+  t: Tx,
+  agent: AgentRow,
+  conversationId: string,
+  runId: string,
+  { status, covers }: { status: RunStatus; covers: string | null },
+  config: RunLimits,
+): Promise<StopResult> {
   if (status === "running") {
     // Kept in the row (`stop_asked`): an attempt that begins after this — the same, or the next after its admission held
     // it back — ends stopped (port-impl.ts `halted`), whatever this process's flags say.
@@ -3496,8 +3514,67 @@ export async function stopRun(
   if (status === "done") await t.query("update agent_runs set stop_asked = true where id = $1 and not stop_asked", [runId]);
   if (status !== "queued") return { stopped: null, running: false, next: nextOf(null) };
   const stopped = await t.query<RunRow>(`update agent_runs as r set status = 'stopped', finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [runId]);
-  const ended = { ownerId, conversationId, run: toWireRun(stopped.rows[0]!) };
-  return { stopped: ended, running: false, next: await takeDeferred(t, agent, conversationId, Number(rows[0]!.covers ?? 0), config) };
+  const ended = { ownerId: agent.ownerId, conversationId, run: toWireRun(stopped.rows[0]!) };
+  return { stopped: ended, running: false, next: await takeDeferred(t, agent, conversationId, Number(covers ?? 0), config) };
+}
+
+/**
+ * Most replies name their calls directly. The two kinds of social turn have empty call_seqs: an Agent group
+ * records the line it chose to answer, and a pair's CONTINUE answers the last text or file it saw, never an opener.
+ * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
+ */
+const callsForRecall = `case
+  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array[(r.group_cause ->> 'seq')::bigint]
+  when r.friendship_id is not null and r.opener is null then array[
+    (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
+  else coalesce(r.call_seqs, array[r.covers_seq]) end`;
+
+/** A stopped stream normally posts its draft. A recall that won the conversation lock leaves nothing to answer. */
+export async function stoppedByRecall(t: Tx, runId: string): Promise<boolean> {
+  const { rows } = await t.query(
+    `select 1 from agent_runs r join messages m on m.conversation_id = r.conversation_id and m.seq = any(${callsForRecall})
+      where r.id = $1 and r.stop_asked and r.errand_id is null and m.body -> 'recalled' = 'true'::jsonb limit 1`, [runId],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * The sender has recalled this message under the conversation lock, which also orders posts (including acknowledgements).
+ * It can have called several Agents. Lock all their rows before any run row, then recheck the active runs in id order:
+ * a worker may have claimed one in between. Only the call authorises this stop, never ownership of the Agent.
+ */
+export async function recallCalls(t: Tx, conversationId: string, seq: number, config: RunLimits): Promise<Array<{ runId: string; result: StopResult }>> {
+  const match = `r.conversation_id = $1 and r.purpose = 'reply' and r.errand_id is null and r.status in ('queued', 'running')
+          and $2::bigint = any(${callsForRecall})
+          and not exists (select 1 from messages m where m.conversation_id = r.conversation_id and m.sender_id = r.agent_id
+                            and m.client_txn in (r.id::text, 'ack:' || r.id::text))`;
+  const found = await t.query<{ agent_id: string }>(`select r.agent_id from agent_runs r where ${match} order by r.agent_id`, [conversationId, seq]);
+  const agents = new Map<string, AgentRow>();
+  for (const { agent_id } of found.rows) agents.set(agent_id, await lockAgent(t, agent_id, conversationId, config.external?.standingSql));
+  const { rows } = await t.query<{
+    id: string; agent_id: string; owner_id: string; status: RunStatus; covers: string | null; calls: string[] | null; producer: string;
+  }>(
+    `select r.id, r.agent_id, r.owner_id, r.status, r.covers_seq::text as covers, r.call_seqs::text[] as calls, r.producer
+       from agent_runs r where ${match} and r.agent_id = any($3::uuid[]) order by r.id for update of r`,
+    [conversationId, seq, [...agents.keys()]],
+  );
+  // A call waiting behind another reply must not turn into a fresh assignment when that reply ends.
+  await dropWaiting(t, "r.conversation_id = $1 and r.message_seq = $2", [conversationId, seq]);
+  await lockAccounts(t, rows.filter(r => r.status === "queued").map(r => r.owner_id));
+  const stops = [];
+  for (const run of rows) {
+    if (run.calls && run.calls.length > 1) {
+      const left = await dropRefusedCalls(t, run.id, false, seq);
+      if (left !== null) {
+        // A later offer reads the external Agent's asks again.
+        if (run.producer === "external") await leaveAsks(t, run.id, [seq]);
+        continue;
+      }
+    }
+    const result = await stopLockedRun(t, agents.get(run.agent_id)!, conversationId, run.id, run, config);
+    stops.push({ runId: run.id, result });
+  }
+  return stops;
 }
 
 /** A failure its owner dismissed in a group: the others are told its Agent's state again (`Hub.pushRunState`). */

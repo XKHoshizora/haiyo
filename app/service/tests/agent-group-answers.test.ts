@@ -109,6 +109,20 @@ it.each([true, false])("the second Agent answers only if there is still somethin
   expect(runs.rows).toEqual(Array(complete ? 1 : 2).fill({ triggered_by: "human", writer: "person", paid: true }));
 });
 
+it("recalling the person's question stops the queued speaker and nobody else answers that question", async () => {
+  const { owner, id, ids } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "question");
+  expect(await waiting(id)).toEqual(ids);
+  const seq = (await db.query("select seq from conversations where id = $1", [id])).rows[0].seq;
+  expect(await app.friends.tick()).toBe(1);
+  expect((await api(app, owner, "POST", `/api/conversations/${id}/messages/${seq}/recall`, {})).status).toBe(200);
+  expect((await db.query("select status from agent_runs where conversation_id = $1", [id])).rows).toEqual([{ status: "stopped" }]);
+  expect(await app.friends.tick()).toBe(0);
+  expect(await waiting(id)).toEqual([]);
+  expect(await app.agentWorker.runOnce()).toBe(false);
+});
+
 it("a second Agent called by the person answers even when the first answer leaves nothing to add", async () => {
   const { id, owner, ids, members } = await makeGroup(2);
   const first = `@${members[0]!.name}`, second = `@${members[1]!.name}`;

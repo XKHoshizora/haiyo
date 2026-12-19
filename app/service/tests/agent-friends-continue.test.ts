@@ -88,6 +88,25 @@ const noHello = (p: Pair) => db.query("update agent_friendships set turn_agent =
 const asked = (from: number) => judge.calls.slice(from).filter((c) => c.questions.some((q) => q.key === "ask" || q.key === "hush"));
 const keysOf = (call: { questions: readonly Question[] }) => call.questions.map((q) => q.key);
 
+it.each(["waiting", "queued"])("a person can recall the line the other owner's Agent is about to answer while the turn is %s", async (phase) => {
+  const restore = open();
+  try {
+    const p = await friends();
+    await noHello(p);
+    answers({ hush: 0, [p.ky]: 1, [p.kx]: 0 });
+    await say(p.a, p.conv, "question");
+    expect((await waiting(p.id)).turn_agent).toBe(p.y.id);
+    const seq = (await db.query("select seq from conversations where id = $1", [p.conv])).rows[0].seq;
+    if (phase === "queued") expect(await app.friends.tick()).toBe(1);
+    expect((await api(app, p.a, "POST", `/api/conversations/${p.conv}/messages/${seq}/recall`, {})).status).toBe(200);
+    expect(await app.friends.tick()).toBe(0);
+    expect((await db.query("select status from agent_runs where conversation_id = $1", [p.conv])).rows).toEqual(phase === "queued" ? [{ status: "stopped" }] : []);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
 describe("closed: FRIENDS.continues false", () => {
   it("with FRIENDS.continues false the judgement is never asked: after the hello nobody speaks, and nothing is counted", async () => {
     // Open as shipped: closed here explicitly (the rest of this file's numbers as `open` sets them).

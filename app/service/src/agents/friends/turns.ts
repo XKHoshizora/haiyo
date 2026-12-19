@@ -60,8 +60,11 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
   if (!seen?.conversation_id || !seen.turn_agent) return null;
   const conversationId = seen.conversation_id;
   const agent = await lockAgent(t, seen.turn_agent, conversationId);
-  const row = await t.query<{ revision: number; turn_agent: string | null; turn_kind: TurnKind | null; turn_key: string | null; turn_redraft: boolean; seq: string; rests: boolean }>(
+  // CONTINUE may have chosen a speaker before the owner recalled the line, while no run existed to stop.
+  const row = await t.query<{ revision: number; turn_agent: string | null; turn_kind: TurnKind | null; turn_key: string | null; turn_redraft: boolean; seq: string; rests: boolean; recalled: boolean | null }>(
     `select f.revision, f.turn_agent, f.turn_kind, f.turn_key, f.turn_redraft, (select c.seq from conversations c where c.id = f.conversation_id)::text as seq,
+            f.turn_kind = 'turn' and (select m.body -> 'recalled' = 'true'::jsonb from messages m
+              where m.conversation_id = f.conversation_id and m.kind in ('text', 'file') order by m.seq desc limit 1) as recalled,
             ${pairOwnerDisabledSql("f")} as rests
        from agent_friendships f where f.id = $1 and f.turn_agent = $2 and f.turn_at <= coalesce($3::timestamptz, now()) for update of f`,
     [friendshipId, agent.id, now],
@@ -72,6 +75,7 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
     await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
     return { dropped: why };
   };
+  if (turn.recalled) return drop("ended");
   // (An owner of the two disabled by an operator, 停用账号: the pair rests — neither side's turn is made.)
   if (agent.deleted || agent.paused || agent.model === null || turn.rests) return drop("agent");
   const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId, revision: turn.revision });
