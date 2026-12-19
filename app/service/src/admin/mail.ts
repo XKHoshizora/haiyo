@@ -1,6 +1,7 @@
 import { NUMBERS, REASONS } from "../../../shared/admin-copy.mjs";
 import { PRODUCT_NAME } from "../brand.ts";
 import { formatPoints } from "../accounts/store.ts";
+import { offsetName, siteDateTime } from "../agents/tools/clock.ts";
 import { RESET_PASSWORD_TTL_SECONDS } from "../auth/mail-copy.ts";
 import { isSiteNumberName } from "../site-numbers.ts";
 import type { AuditRow } from "./audit.ts";
@@ -194,11 +195,17 @@ export const ACTION_LINES: Readonly<Record<string, ActionLine>> = {
 /** The subject says which kind of thing was done, by the command's family; the line in the body says exactly what. */
 const ACTION_SUBJECTS: Readonly<Record<string, string>> = { operator: "管理员有变动", secret: "有密钥被更换", connection: "有密钥被更换", account: "有点数变动", siteNumber: "每日额度或价格有改动" };
 
-export function actionMail(line: string, actor: string, receipt: Receipt) {
+/** A moment as an owner reads it: the site's own date and time of day, with its offset (`2026-12-19 11:20（UTC+09:00）`). */
+export function mailTime(at: Date, timeZone: string): string {
+  const { date, time } = siteDateTime(at, timeZone);
+  return `${date} ${time}（${offsetName(at, timeZone)}）`;
+}
+
+export function actionMail(line: string, actor: string, receipt: Receipt, timeZone: string) {
   const details = [
     line,
     `操作人：${actor}`,
-    `时间：${receipt.at}`,
+    `时间：${mailTime(new Date(receipt.at), timeZone)}`,
     `操作编号：${receipt.auditId}`,
     "如果不是你们中的某一位做的，请立刻登录运营后台查看，并按运营手册重设密码（operator:recover）。",
   ].join("\n");

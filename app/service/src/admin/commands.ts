@@ -149,7 +149,7 @@ async function tellOwners(t: Tx, env: DispatchEnv, row: AuditRow, receipt: Recei
       if (row.command.startsWith("operator.") && typeof receipt.result.operatorId === "string") {
         line += `\n管理员邮箱：${await address(receipt.result.operatorId)}`;
       }
-      action = actionMail(line, await address(row.actor), receipt);
+      action = actionMail(line, await address(row.actor), receipt, env.config.siteTimezone);
     }
     if (companies.length) await mailNewCompanies(t, companies, policy, action?.details);
     else if (action) await mailOwners(t, "operator_action", action, policy);

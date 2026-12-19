@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { siteDay } from "../src/accounts/store.ts";
 import { mailModelAlerts, mailSpendAlert } from "../src/admin/alerts.ts";
 import { setCeiling } from "../src/admin/ceilings.ts";
+import { mailTime } from "../src/admin/mail.ts";
 import { mailPolicy } from "../src/auth/mailer.ts";
 import { lookWriterModel } from "../src/agents/look-writer.ts";
 import { memoryModel } from "../src/memory/call.ts";
@@ -694,7 +695,7 @@ describe("what owners hear after a command", () => {
       expect(pair.map(r => r.recipient).sort()).toEqual([OWNER_EMAIL, "second@example.test"]);
       for (const r of pair) {
         expect(r.kind).toBe("operator_action");
-        for (const word of [...words, OWNER_EMAIL, at, `操作编号：${auditId}`, "operator:recover"]) expect(r.body.includes(word), name).toBe(true);
+        for (const word of [...words, OWNER_EMAIL, `时间：${mailTime(new Date(at), app.deps.config.siteTimezone)}`, `操作编号：${auditId}`, "operator:recover"]) expect(r.body.includes(word), name).toBe(true);
       }
       return result;
     }
