@@ -275,8 +275,9 @@ export async function removeMember(
   const choice = typeof target === "string" ? null : target;
   const targetId = typeof target === "string" ? target : target.personId ?? actorId;
   const principal = await principalOf(t, targetId);
-  const { conversation, membership } = await lockGroup(t, conversationId, actorId, undefined, choice?.agentGroups);
   const leaving = targetId === actorId;
+  // A joined person can still leave a visible group when the site stops allowing new Agent groups.
+  const { conversation, membership } = await lockGroup(t, conversationId, actorId, undefined, choice !== null && (leaving || choice.agentGroups));
   const agent = principal?.kind === "agent";
   if (!leaving && conversation.creatorId !== actorId && !(agent && principal.ownerId === actorId)) throw forbidden();
   const targetMembership = leaving ? membership : await currentMembership(t, conversationId, targetId);

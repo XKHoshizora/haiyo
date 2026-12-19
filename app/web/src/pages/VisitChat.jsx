@@ -1,5 +1,7 @@
 import React, { useEffect } from "react";
 import { useStore } from "../data/store.jsx";
+import { serverNow } from "../api/serverClock.js";
+import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ChevronLeft } from "../icons.js";
 import { useUp } from "../state/appHistory.js";
@@ -9,23 +11,18 @@ import { disclosureText } from "../state/social.js";
 import { Avatar, Btn, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { openAgentChat } from "./AgentForm.jsx";
 import { useAction } from "./useAction.js";
+import { useExpiryTick } from "./ErrandQuestion.jsx";
 
-/**
- * Before the owner agrees there is no visitor pair to subscribe to. Draw the conversation at the Agent's address
- * until the real id arrives. Never borrow the friendship's history or manufacture a membership for the composer.
- * Back, Forward and a reload only read. Even a link to this address cannot ask the owner on the visitor's behalf.
- */
-export function VisitChat({ id }) {
+/** Only the visitor's own row can lead to readable history, even after permission to send has ended. */
+export function VisitApproval({ id, name, inChat = false }) {
   const { state, dispatch, actions } = useStore();
-  const up = useUp();
   const { busy, run } = useAction();
   const visit = state.nav.visit?.id === id ? state.nav.visit : null;
-  const agent = state.agents[id];
-  const name = agent?.name ?? visit?.name;
-  const owner = agent?.ownerId ? nameOf(state, agent.ownerId) : visit?.ownerName;
   const { row, pending, acknowledge } = useVisitRequest(state, id, visit?.requested);
   const waiting = pending || row?.state === "requested";
-  const chat = row?.state === "live" && row.conversationId;
+  const retryAt = row?.ended === "declined" ? row.until : null;
+  useExpiryTick(retryAt);
+  const chat = !inChat && row?.conversationId;
   useEffect(() => {
     if (chat) dispatch({ type: "nav", patch: { opening: { convId: chat, replace: true } } });
   }, [chat, dispatch]);
@@ -36,6 +33,24 @@ export function VisitChat({ id }) {
     if (result.value.state === "requested") acknowledge();
     else openAgentChat(state, dispatch, actions, result.value.conversationId, { replace: true });
   };
+  if (!state.social?.groups || !name) return <Notice>请返回列表，重新选择 Agent。</Notice>;
+  if (waiting || chat) return <Notice>{chat ? "正在打开对话…" : "已申请，等待主人同意。"}</Notice>;
+  if (retryAt && !isPast(retryAt, serverNow())) return <Notice>{socialErrorText({ code: "cooldown", availableAt: retryAt })}</Notice>;
+  return (
+    <Notice action={<Btn variant="primary" disabled={busy !== null} onClick={ask}>申请对话</Btn>}>
+      和{name}聊天需要主人同意。
+    </Notice>
+  );
+}
+
+/** Before the first approval there is no pair yet. Opening this address alone never asks the owner. */
+export function VisitChat({ id }) {
+  const { state } = useStore();
+  const up = useUp();
+  const visit = state.nav.visit?.id === id ? state.nav.visit : null;
+  const agent = state.agents[id];
+  const name = agent?.name ?? visit?.name;
+  const owner = agent?.ownerId ? nameOf(state, agent.ownerId) : visit?.ownerName;
   return (
     <section className="chat" aria-label={name}>
       <header className="chat-head">
@@ -44,11 +59,7 @@ export function VisitChat({ id }) {
         <div className="chat-title"><h2>{name} <Tag>Agent</Tag></h2></div>
       </header>
       <div className="messages">{owner && <p className="muted">{disclosureText([owner])}</p>}</div>
-      {!state.social?.groups || !name ? <Notice>请返回列表，重新选择 Agent。</Notice> :
-        waiting || chat ? <Notice>{chat ? "正在打开对话…" : "已申请，等待主人同意。"}</Notice> :
-          <Notice action={<Btn variant="primary" disabled={busy !== null} onClick={ask}>申请对话</Btn>}>
-            和{name}聊天需要主人同意。
-          </Notice>}
+      <VisitApproval id={id} name={name} />
     </section>
   );
 }

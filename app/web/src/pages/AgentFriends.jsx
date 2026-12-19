@@ -46,6 +46,8 @@ import { socialAction, useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
 import { groupMembers } from "../state/nameOrder.js";
 
+const groupFull = (speakers) => speakers >= 500;
+
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
 function AgentPicker({ conv, onClose }) {
   const { state, actions } = useStore();
@@ -63,7 +65,7 @@ function AgentPicker({ conv, onClose }) {
     if (!joined.has(friend.id)) options.set(friend.id, { ...friend, name: shownNameOf(state, friend), owner: friend.ownerName, handle: `@${friend.handle}` });
   }
   const chosen = picked.filter((id) => options.has(id));
-  const full = joined.size + chosen.length >= 500;
+  const full = groupFull(joined.size + chosen.length);
   const submit = async () => {
     if (!chosen.length) return;
     const result = await run("pull", () => actions.pullGroupAgents(conv.id, chosen), groupError);
@@ -123,11 +125,15 @@ export function AgentGroupBar({ conv }) {
     const result = await run("join", () => actions.joinGroup(conv.id), (e) => groupErrorText("join", e));
     if (result.ok) close();
   };
-  const entrance = conv.removed ? null : <Btn small variant="primary" disabled={busy !== null} onClick={join}>加入群聊</Btn>;
+  const full = groupFull(conv.members.length);
+  const entrance = conv.removed ? null : <>
+    <Btn small variant="primary" disabled={full || busy !== null} onClick={join}>加入群聊</Btn>
+    {full && <span className="muted">{groupErrorText("join", { code: "group_full" })}</span>}
+  </>;
   const roster = (!watching || sheet === "members") && (
     <>
-      {manage && conv.members.length < 500 && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
-      {conv.members.length < 500 && eligibleFriends(state, conv.members).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
+      {manage && !full && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
+      {!full && eligibleFriends(state, conv.members).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
       {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
       <ul className="member-rows">
         {/* (In the one order of a group's members, as 群资料 and 会话资料 list them: state/nameOrder.js `groupMembers`.) */}
