@@ -940,7 +940,7 @@ it("a question already being judged survives a pull but a new stay cannot inheri
   const during = vi.spyOn(judge, "ask").mockImplementationOnce(async (_state, questions) => {
     started();
     await delayed;
-    return new Map(questions.map((q) => [q.key, { type: "noul" as const, p: Number(q.key !== "hush") }]));
+    return new Map(questions.map((q) => [q.key, { type: "noul" as const, p: Number(q.key !== "hush" && q.key !== "closing") }]));
   });
   try {
     const writing = say(a, id);

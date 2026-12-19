@@ -507,9 +507,11 @@ it("a greeting is answered one at a time and an Agent ending the exchange leaves
 // for every reply so the script cannot end the exchange by changing its mind on the last one.
 it("when the Agents thank everyone in turn the first one is not asked to thank everyone again", async () => {
   const { id, owner, ids } = await makeGroup(2);
-  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0, adds_waiting: 1 }));
-  await say(owner, id, "谢谢大家");
+  // The owner's line is an open address. A person's own thanks would start nobody (group-decision.ts `decideLine`).
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0, adds_waiting: 1 }));
+  await say(owner, id, "大家辛苦了，各说一句吧");
   expect(await waiting(id)).toEqual(ids);
+  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0, adds_waiting: 1 }));
   for (const speaker of ids) await answer(id, speaker, "谢谢大家");
   expect((await waiting(id)).length).toBe(0);
   expect(await app.friends.tick()).toBe(0);
@@ -568,5 +570,13 @@ it("without web access a reply to the owner has just the clock and observation s
   expect(reply.tools?.map((t) => t.name)).toEqual(["current_time"]);
   expect(reply.system.includes("current_time") && !reply.system.includes("search_web")).toBe(true);
   expect(observation(before)).toEqual({ candidates: 1, would_speak: 1, closing: false, dropped: 0 });
+  expect(await app.friends.tick()).toBe(0);
+});
+
+it("a person's thanks to everyone starts nobody", async () => {
+  const { id, owner } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 1, "adds_*": 0, adds_waiting: 1 }));
+  await say(owner, id, "谢谢大家");
+  expect(await waiting(id)).toEqual([]);
   expect(await app.friends.tick()).toBe(0);
 });
