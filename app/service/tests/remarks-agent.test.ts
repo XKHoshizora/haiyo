@@ -8,7 +8,7 @@ import { queueClamp } from "../src/errands/basis.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { type Clarify, type Decision, fold, keysOf, namedByStoredKeys, personRow, read, resolveText, type Row, type Verdict } from "../src/errands/resolve.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
-import { takeOwed } from "../src/errands/store.ts";
+import { disclosedSet, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
@@ -466,6 +466,22 @@ const HEADER = "主人私下给一些人起了备注名";
 const passageOf = (...said: Array<[string, Actor, string]>) => remarksPassage(said.map(([r, p, name]) => ({ remark: r, name, handle: p.handle })));
 /** Everything a call sent the model, as one string. */
 const sent = (call: ModelCall): string => `${call.system}\n${JSON.stringify(call.messages)}`;
+
+test("Outward instructions replace only original mentions, once per word", async () => {
+  const prefix = `请问 @${zhou.handle}，`;
+  const original = prefix + "妈妈、妈、老板、老板娘、妈妈。";
+  const t = await turn(original);
+  expect((await asked(t)).state).toBe("started");
+  await ended(t.runId);
+  const id = (await db.query<{ id: string }>("select id from errands where owner_id = $1 and target_id = $2", [a.id, zhou.id])).rows[0]!.id;
+  await db.query("update principals set display_name = $2 where id = $1", [zhou.id, "岚笺"]);
+  await db.query("update principals set display_name = $2 where id = $1", [li.id, "禾妈"]);
+  await remark(a, zhou.id, "妈");
+  await remark(a, li.id, "老板");
+  const [out] = (await disclosedSet(db, id)).instructions;
+  const expected = [prefix + "岚笺", "岚笺", "禾妈", "老板娘", "岚笺。"];
+  expect(out?.split("、").map((part, i) => part === expected[i])).toEqual([true, true, true, true, true]);
+});
 
 describe("the passage: whom the 备注名 the owner just used mean", () => {
   test("remarksPassage: one line per 备注名 said, the real name and @handle; nothing for none", () => {

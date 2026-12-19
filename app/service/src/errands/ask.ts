@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { FastifyBaseLogger } from "fastify";
 import { canReply, parseStanding, standingKind, type WithExternal } from "../agents/external/authority.ts";
 import { hubControl } from "../agents/external/contracts.ts";
@@ -16,7 +17,7 @@ import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
 import { remarksGiven } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
-import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
+import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
@@ -646,7 +647,10 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     const handles = await visibleHandles(deps, run.ownerId, ids);
     // P1: the choices, people among them, rendered now. P1 fix round 1, A: a person only while a candidate now (a current friend — P2 fix
     // round 1, C: blocked or not —, cross-owner errands on) — one who is not is dropped, as a hidden Agent is.
-    const choices = await choicesOf(deps, run.ownerId, ids);
+    const { choices, asked } = await choicesForAsk(deps, run.ownerId, ids, record?.asked ?? []);
+    if (record && !isDeepStrictEqual(asked, record.reshown?.[run.runId] ?? record.asked)) {
+      await deps.db.tx((t) => storeRetryChoices(t, row.id, run.runId, asked));
+    }
     const named = { named: choices };
     // R-a: a first contact is answered as such on a retry too; and (P1) several recipients — while two or more are left to name (fix
     // round 1, A: a list left with one choice or none is answered as that many).
@@ -697,13 +701,15 @@ const peopleNow = (deps: AskDeps): boolean => deps.config.errands.crossOwner;
  * A (not deleted; another owner's with that owner's name, fix round 1 F), a person while a candidate now (fix round 1, A: a current friend —
  * P2 fix round 1, C: blocked or not —, cross-owner errands on). One statement.
  */
-async function choicesOf(deps: AskDeps, ownerId: string, ids: readonly string[]): Promise<Named[]> {
+async function choicesOf(deps: AskDeps, ownerId: string, ids: readonly string[], shown?: Map<string, RowKeys>): Promise<Named[]> {
   if (ids.length === 0) return [];
   const socialOn = deps.config.social.enabled ? "true" : "false";
-  const { rows } = await deps.db.query<{ id: string; kind: string; name: string; handle: string; owner: string | null }>(
+  const { rows } = await deps.db.query<{ id: string; kind: string; name: string; handle: string; owner: string | null; owner_name: string; owner_handle: string }>(
     `select p.id, p.kind, p.display_name as name, ${handleOf("p")} as handle,
-            case when p.kind = 'agent' and p.owner_id <> $2 then (select w.display_name from principals w where w.id = p.owner_id) end as owner
+            case when p.kind = 'agent' and p.owner_id <> $2 then w.display_name end as owner,
+            w.display_name as owner_name, w.handle::text as owner_handle
        from principals p left join agents ag on ag.principal_id = p.id
+       left join principals w on w.id = p.owner_id
       where p.id = any($1::uuid[])
         and ((p.kind = 'agent' and ag.deleted_at is null and ag.principal_id is not null
               and (p.owner_id = $2 or ${discoverableSql({ agent: "p.id", viewer: "$2::uuid", socialOn })}))
@@ -717,9 +723,18 @@ async function choicesOf(deps: AskDeps, ownerId: string, ids: readonly string[])
       const r = byId.get(id);
       if (!r) return [];
       const remark = remarks.has(id) ? { remark: remarks.get(id)! } : {};
+      shown?.set(id, keysOf({ name: r.name, handle: r.handle, person: r.kind === "human", ownerName: r.owner_name, ownerHandle: r.owner_handle, ...remark }));
       return [{ name: r.name, handle: `@${r.handle}`, type: r.kind === "human" ? "好友" : "Agent", ...(r.owner !== null ? { owner: r.owner } : {}), ...remark }];
     })
     .slice(0, SHOWN_MAX);
+}
+
+/** Read the labels and their keys together. Keep missing choices so an old name cannot silently switch to a visible peer. */
+async function choicesForAsk(deps: AskDeps, ownerId: string, ids: readonly string[], previous: AskedAgent[]) {
+  const shown = new Map<string, RowKeys>();
+  const choices = await choicesOf(deps, ownerId, ids, shown);
+  const asked = previous.map(({ id, keys }) => ({ id, keys: shown.get(id) ?? keys }));
+  return { choices, asked };
 }
 
 /**
@@ -863,13 +878,13 @@ interface AskBack {
  */
 async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]): Promise<AskBack | "unreadable" | null> {
   const minSeq = Math.min(...seqs);
-  const { rows } = await deps.db.query<{ id: string; outcome: StoredOutcome; call_seqs: string[]; between: boolean; fresh: boolean }>(
-    `select i.id, i.outcome, i.call_seqs::text[] as call_seqs,
+  const { rows } = await deps.db.query<{ id: string; outcome: StoredOutcome; call_seqs: string[]; delivered: string; between: boolean; fresh: boolean }>(
+    `select i.id, i.outcome, i.call_seqs::text[] as call_seqs, d.client_txn as delivered,
             exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $3 and m.seq > i.max_seq and m.seq < $2) as between,
             coalesce(d.seq < $2 and r.last_at <= d.created_at + make_interval(mins => $5), false) as fresh
        from errand_instructions i
        left join lateral (
-         select m.seq, m.created_at from messages m
+         select m.seq, m.created_at, m.client_txn from messages m
           where m.conversation_id = i.own_conversation_id and m.sender_id = $4
             and m.client_txn in (select x.id::text from agent_runs x where x.id = i.ask_run_id or x.retry_of = i.ask_run_id)
           order by m.seq limit 1) d on true
@@ -885,6 +900,7 @@ async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]):
   // Fix round 4, B-ii: an ask-back within its 30 minutes whose record cannot be read (none, or of no version this branch stored) is never
   // answered by a fresh resolution of the reply: the caller asks back again.
   if (record === null) return "unreadable";
+  record.asked = record.reshown?.[p.delivered] ?? record.asked;
   if (record.asked.length === 0 || record.reason === "veto" || record.turns > EARLIER_TURNS_MAX) return null;
   return { seqs: p.call_seqs.map(Number), record, firstContact: record.reason === "first_contact" ? record.asked[0]!.id : null };
 }
@@ -1299,10 +1315,10 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     case "whose": {
       const handles = await visibleHandles(deps, run.ownerId, d.asked);
       // P1: who each choice is (name, handle, 好友 / Agent).
-      const named = { named: await choicesOf(deps, run.ownerId, d.asked) };
+      const { choices, asked } = await choicesForAsk(deps, run.ownerId, d.asked, askedOf(d.asked));
       return keep(
-        { state: d.outcome, handles, ...named, reason: d.reason },
-        { reason: d.reason, strong: null, asked: askedOf(d.asked), mapped: mappedBesides(d.asked), keys: keyRecord() },
+        { state: d.outcome, handles, named: choices, reason: d.reason },
+        { reason: d.reason, strong: null, asked, mapped: mappedBesides(d.asked), keys: keyRecord() },
         d.outcome === "whose" ? d.asked[0] : null,
       );
     }

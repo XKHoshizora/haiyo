@@ -3,7 +3,7 @@ import type { Queryable } from "../db.ts";
 import { attachmentsSql, notDesk } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
-import { saidOutward } from "../principals/remarks.ts";
+import { outwardSql, type OutwardWords, saidOutward } from "../principals/remarks.ts";
 import { readRecord } from "./askback.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
@@ -592,8 +592,8 @@ export async function loadStep(
   // the opening carried out, and every later one, in order — so a condition A gave in the first ask ("if he asks when, say two") is there
   // when P asks. An Agent errand's statement is unchanged: revisions 1 to R.)
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
-  const instructions = await q.query<{ text: string | null }>(
-    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+  const instructions = await q.query<{ text: OutwardWords }>(
+    `select ${outwardSql("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
        from errand_instructions i join errands e on e.id = i.errand_id
@@ -604,7 +604,7 @@ export async function loadStep(
   return {
     to: { name: disclosed.names.y, handle: disclosed.names.yHandle },
     opening: disclosed.opening,
-    instructions: instructions.rows.map((r) => r.text ?? "").filter((t) => t !== ""),
+    instructions: instructions.rows.map((r) => saidOutward(r.text)).filter((t) => t !== ""),
     notes: disclosed.notes.map((n) => n.text),
     ...(await recentThread(q, o, "initiator")),
   };
@@ -692,15 +692,15 @@ export async function loadExtension(
   o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
 ): Promise<ExtensionLoad> {
   const step = await loadStep(q, { ...o, revision: o.revision - 1 });
-  const { rows } = await q.query<{ text: string | null }>(
-    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+  const { rows } = await q.query<{ text: OutwardWords }>(
+    `select ${outwardSql("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
        from errand_extensions x join errands e on e.id = x.errand_id
       where x.errand_id = $1 and x.revision = $2`,
     [o.errandId, o.revision],
   );
-  const text = rows[0]?.text ?? null;
+  const text = rows[0] ? saidOutward(rows[0].text) : null;
   return { ...step, instruction: text === null || text.trim() === "" ? null : text };
 }
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Queryable } from "../db.ts";
+import type { Queryable, Tx } from "../db.ts";
 import type { Kind, RowKeys } from "./resolve.ts";
 
 /**
@@ -66,6 +66,8 @@ export interface AskRecord {
   turns: number;
   /** S, whole, in the order shown (first occurrence). */
   asked: AskedAgent[];
+  /** A retry can show different names. Only the run whose question reached the owner defines the reply's choices. */
+  reshown?: Record<string, AskedAgent[]>;
   /** The other Agents the judged keys denoted when this was decided, with their keys then (R-f's mapping, with S). */
   mapped: AskedAgent[];
   keys: KeyVerdict[];
@@ -112,7 +114,10 @@ const isAgents = (xs: unknown): xs is AskedAgent[] => Array.isArray(xs) && xs.ev
 function upgraded(got: unknown): AskRecord | null {
   const r = got as Record<string, unknown> | null;
   if (typeof r !== "object" || r === null || !isAgents(r.asked) || !Array.isArray(r.keys) || typeof r.turns !== "number") return null;
-  if (r.v === 2) return isAgents(r.mapped) ? (r as unknown as AskRecord) : null;
+  if (r.v === 2) {
+    if (r.reshown !== undefined && (!r.reshown || typeof r.reshown !== "object" || !Object.values(r.reshown).every(isAgents))) return null;
+    return isAgents(r.mapped) ? (r as unknown as AskRecord) : null;
+  }
   if (r.v === 1) {
     const keys = (r.keys as Array<Record<string, unknown>>).map((k) => ({ kind: k.kind, key: k.key, who: "", verdict: k.verdict, score: null, ids: k.ids }));
     return { v: 2, reason: r.reason as RecordReason, strong: r.strong as boolean | null, saidSha256: r.saidSha256 as string, turns: r.turns, asked: r.asked, mapped: [], keys: keys as KeyVerdict[] };
@@ -145,6 +150,15 @@ export function recordOf(instructionId: string, keys: readonly string[]): AskRec
 /** Stores `record` for instruction `instructionId`, in the caller's transaction. */
 export async function storeRecord(q: Queryable, instructionId: string, record: AskRecord): Promise<void> {
   await q.query("insert into errand_marks (key) select unnest($1::text[]) on conflict (key) do nothing", [recordKeys(instructionId, record)]);
+}
+
+/** Replace the chunks together so a reader always sees one complete version, including any other retries. */
+export async function storeRetryChoices(t: Tx, instructionId: string, runId: string, asked: AskedAgent[]): Promise<void> {
+  await t.query("select id from errand_instructions where id = $1 for update", [instructionId]);
+  const record = await readRecord(t, instructionId);
+  if (!record) return;
+  await t.query("delete from errand_marks where key like $1", [`${PREFIX}${instructionId}:%`]);
+  await storeRecord(t, instructionId, { ...record, reshown: { ...record.reshown, [runId]: asked } });
 }
 
 /** The record of instruction `instructionId`, or null (none, or not readable: a stored set that cannot be read is no stored set). */

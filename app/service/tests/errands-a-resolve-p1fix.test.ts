@@ -73,6 +73,38 @@ function clarified(earlier: string, reply: string, rows: Row[], asked: string[],
   return { outcome: summary(got.decision), judged: got.asked.map((k) => `${k.kind}:${k.key}`) };
 }
 
+describe("An owner mentioned elsewhere cannot settle a name shared by a friend and an Agent", () => {
+  const owner = { ...ANN, ownerName: "栖禾" };
+  const peer = personRow({ id: "peer", name: owner.ownerName, handle: "qihes" });
+  const person = personRow({ id: "friend", name: "岚笺", handle: "lanjians" });
+  const other = agent("bot", person.name, "lan", owner);
+  const rows = [peer, person, other];
+  const asked = [person.id, other.id];
+  const earlier = `问问好友${person.name}，${peer.name}能来吗`;
+
+  test("A separate mention of the owner in the request still asks which recipient", () => {
+    const result = resolveText(earlier, [X, ...rows], judge({ [peer.name]: "fail" }));
+    expect(result.decision.outcome).toBe("ambiguous");
+    if (result.decision.outcome === "ambiguous") expect(result.decision.asked.sort()).toEqual([...asked].sort());
+  });
+
+  test("A shared name alone in the reply still asks which recipient", () => {
+    expect(clarified(earlier, person.name, rows, asked).outcome).toBe("ambiguous many [bot,friend]");
+  });
+
+  test("An explicit friend in the reply wins over the earlier owner mention", () => {
+    expect(clarified(earlier, `好友${person.name}`, rows, asked).outcome).toBe("person friend");
+  });
+
+  test("A friend's Agent with the friend's own name still leaves both choices in the reply", () => {
+    const twin = agent(other.id, person.name, "twin", { ownerId: person.id, ownerName: person.name, ownerHandle: person.handle }, { friend: true });
+    const pair = [person, twin];
+    const request = `问问${person.name}明天能来吗`;
+    expect(clarified(request, person.name, pair, asked).outcome).toBe("ambiguous many [bot,friend]");
+    expect(clarified(request, `好友${person.name}`, pair, asked).outcome).toBe("person friend");
+  });
+});
+
 describe("B: a person's key the judge fails is as if it were not there", () => {
   const AMO = agent("L1", "阿默", "amo", LIN, { history: true });
   table([
