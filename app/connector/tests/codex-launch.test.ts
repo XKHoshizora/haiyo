@@ -22,13 +22,12 @@ import {
   toolsHold,
   type CodexBlock,
 } from "../src/cli/codex.ts";
-import { killTree } from "../src/proc.ts";
 import { ConnectorClient, type Clock } from "../src/protocol/client.ts";
 import type { WsSocket } from "../src/protocol/ws.ts";
 import { CODEX_SLOTS, CodexProduct, codexHome } from "../src/products/codex.ts";
 import { EMPTY_REMINDER } from "../src/products/product.ts";
 import { fakeCodex, kindOf, startedAfterExit, type CodexRecord, type CodexScenario } from "./codex-helpers.ts";
-import { alive, ENVELOPE_STDIN, envelope, mcp, removeDir, SITE, tempDir, TOKEN, until } from "./helpers.ts";
+import { alive, ENVELOPE_STDIN, envelope, killFakeTree, mcp, removeDir, SITE, tempDir, TOKEN, until } from "./helpers.ts";
 
 const win = process.platform === "win32";
 /** A parent environment full of what must never reach the product: keys, tokens, endpoints, another home, a git dir, node options. */
@@ -183,7 +182,7 @@ const realPrint = (
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
 /** A root, and the product's own home in it holding a login (as the owner's one `codex login` there leaves it: synthetic). */
-function setup(scenario: CodexScenario, o: { replyMs?: number; apiKey?: string | null; loggedIn?: boolean; killTree?: typeof killTree; model?: string | null; effort?: string } = {}) {
+function setup(scenario: CodexScenario, o: { replyMs?: number; apiKey?: string | null; loggedIn?: boolean; killTree?: typeof killFakeTree; model?: string | null; effort?: string } = {}) {
   const fake = fakeCodex(scenario);
   const root = join(tempDir("hy-root-"), "hy");
   dirs.push(fake.dir, dirname(root));
@@ -198,7 +197,7 @@ function setup(scenario: CodexScenario, o: { replyMs?: number; apiKey?: string |
     env: PARENT,
     ...(o.replyMs !== undefined ? { replyMs: o.replyMs } : {}),
     ...(o.apiKey !== undefined ? { apiKey: o.apiKey } : {}),
-    ...(o.killTree !== undefined ? { killTree: o.killTree } : {}),
+    killTree: o.killTree ?? killFakeTree,
     ...(o.model !== undefined ? { model: o.model } : {}),
     ...(o.effort !== undefined ? { effort: o.effort } : {}),
   });
@@ -548,7 +547,8 @@ describe("the tool self-check (E2 residual risk 1): the launch's own flags throu
       const { fake, product } = setup({ ...scenario, text: "must never be used", child: true });
       assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "self_check_failed" });
       const rec = execOf(fake.records())!;
-      await until(() => !alive(rec.pid) && (rec.childPid === null || !alive(rec.childPid)), "the whole tree gone");
+      assert.ok(rec.childPid !== null);
+      await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
     }
   });
 });
@@ -733,7 +733,8 @@ describe("the kill (tree, checked) and the reply time", () => {
   it("a tree that could not be seen gone ends the run kill_failed, never a quiet cancelled — and keeps the one slot (review BLOCK 4): the run waiting for it and every later one end kill_failed, nothing of them started", async () => {
     // The kill's verdict stood in for: nothing killed, so the launch and its child really live on.
     const survivors: ChildProcess[] = [];
-    const { fake, product } = setup({ hang: true, child: true }, { killTree: async (c) => (survivors.push(c), false) });
+    // POSIX also sweeps the groups of the helpers that already exited. Only the live exec should survive.
+    const { fake, product } = setup({ hang: true, child: true }, { killTree: async (c) => c.exitCode !== null ? killFakeTree(c) : (survivors.push(c), false) });
     const h = product.start(run(1));
     const queued = product.start(run(2));
     await until(() => execOf(fake.records())?.childPid != null, "running");
@@ -747,7 +748,7 @@ describe("the kill (tree, checked) and the reply time", () => {
       assert.deepEqual(kinds(fake.records()), ["login status", "debug models", "debug prompt-input", "exec"], "only the first run's processes ever started");
     } finally {
       // The test's own processes, killed whole and seen gone.
-      for (const c of survivors) await killTree(c);
+      for (const c of survivors) await killFakeTree(c);
       await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
     }
   });

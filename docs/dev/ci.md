@@ -2,7 +2,8 @@
 
 The workflow is `.github/workflows/ci.yml` (named "Verify"). It runs on every push to any branch and on pull requests,
 and a newer push to the same branch cancels the run that is still going. A push that only touches `docs/`,
-`.superpowers/`, `*.md` files or `app/ios/` starts nothing. It needs no secret: the only outside value is the address of
+`.superpowers/`, `*.md` files or `app/ios/` starts nothing, except that the root notices and the web vendor and model icon
+directories always trigger verification. It needs no secret. The only outside value is the address of
 a throwaway Postgres that each job starts for itself.
 
 ## The jobs (they run side by side)
@@ -13,6 +14,9 @@ a throwaway Postgres that each job starts for itself.
 | service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the suite's time, three files at a time: `npx vitest run --shard=i/6 --maxWorkers=3` | about 4 to 6 min each (expected; was 9 to 19) |
 | memory calibration check | From `app/service`, run `node scripts/calibrate-memory.mjs --check`, `node scripts/calibrate-errands.mjs --check` and `node scripts/calibrate-friends.mjs --check --require-all` | under 1 min |
 | web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 3 min |
+| connector tests | Install the web bundler and run `npm ci` and `npm test` in `app/connector` | unmeasured |
+| DSH plugin tests | Install the web bundler and run `npm ci`, `npm run build` and `npm test` in `app/dsh-plugin` so the bundle tests run | unmeasured |
+| third-party notices | Install the five locked trees and run `node scripts/generate-notices.mjs --check` from the root. Regenerate both files locally by omitting `--check`. | unmeasured |
 | browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 4 to 6 min each |
 | browser suite (WebKit) | same suite in WebKit; only when started by hand | not on a push |
 
