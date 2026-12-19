@@ -6,7 +6,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { queueTurn, readErrand } from "../src/errands/store.ts";
+import { isHalted, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -77,6 +77,7 @@ describe("with errands off, a bulk path that cancels a queued errand run gives i
     expect(await port(configWith({ social: false })).claimNext()).toBeNull();
     expect(await runOf(foreign)).toEqual({ status: "cancelled", error: "access_ended" });
     expect(await stateOf(victim.errand.id)).toEqual(["open", null, null]);
+    expect(await isHalted(db, victim.errand.id)).toBe(false);
   });
 
   it("a pause (interruptRuns given the configuration, errands off): Y's queued answer is cancelled and the errand ends unavailable (paused)", async () => {

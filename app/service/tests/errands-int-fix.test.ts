@@ -319,7 +319,7 @@ describe("D: every outward post of X's on a person thread checks P's latest tagg
     expect((await runsIn(s)).filter((r) => r.status === "queued")).toEqual([]);
   });
 
-  test("P corrects while X writes its supplement: nothing held or posted; regenerated once, reading the correction", async () => {
+  test("P corrects while X writes the supplement and X answers the correction before redrafting", async () => {
     const { id, s } = await openCard();
     await reply(id, s, "周六可以");
     expect(await runWith("那就周六早上八点见？")).toBe(true);
@@ -334,6 +334,9 @@ describe("D: every outward post of X's on a person thread checks P's latest tagg
     await idle();
     expect(await heldText(id)).toBeNull();
     expect(await xPosts(s)).toEqual(before);
+    expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["step"]);
+    expect(await runWith("九点可以。")).toBe(true);
+    expect(lastRequest()).toContain("九点吧");
     expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["extension"]);
     expect(await runWith("阿丽说油钱她出一半，九点也行。")).toBe(true);
     expect(lastRequest()).toContain("九点吧");

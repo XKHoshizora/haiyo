@@ -1734,6 +1734,7 @@ export class DbAgentPort implements AgentPort {
     );
     if (found[0]?.found !== true) return;
     const withErrands = found[0].errand === true;
+    const participant = "x.id = r.errand_id and r.agent_id in (x.initiator_id, x.target_id)";
     const { rows, errands } = await this.deps.db.tx(async (t) => {
       // Errands (fix round 1, ruling f): an errand whose run is queued here cannot go on with the switch off — it ends `unavailable`
       // (`switch`) in this transaction, its rows locked before any run row (L2), so the run's cancelling is that ending's one outcome.
@@ -1747,8 +1748,7 @@ export class DbAgentPort implements AgentPort {
         : (
             await t.query<{ id: string }>(
               `select e.id from errands e
-                where e.id in (select r.errand_id from agent_runs r join errands x on x.id = r.errand_id
-                                where ${queuedSocial} and r.agent_id in (x.initiator_id, x.target_id))
+                where e.id in (select r.errand_id from agent_runs r join errands x on ${participant} where ${queuedSocial})
                 order by e.id for update of e`,
             )
           ).rows.map((e) => e.id);
@@ -1776,9 +1776,7 @@ export class DbAgentPort implements AgentPort {
       }
       // The run's own social conversation qualifies it for cancellation. Only a participant's run needs
       // its errand locked first. A participant that arrived after the lookup waits for the next pass.
-      const foreign = withErrands
-        ? " or not exists (select 1 from errands e where e.id = r.errand_id and r.agent_id in (e.initiator_id, e.target_id))"
-        : "";
+      const foreign = withErrands ? ` or not exists (select 1 from errands x where ${participant})` : "";
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
         `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
             and (r.errand_id is null or r.errand_id = any($2::uuid[])${foreign})
