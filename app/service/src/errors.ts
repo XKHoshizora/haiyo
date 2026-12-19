@@ -9,6 +9,7 @@ export type ErrorCode =
   | "unauthenticated"
   | "rate_limited"
   | "cannot_send"
+  | "recall_expired"
   | "too_large"
   | "busy"
   | "no_quota"

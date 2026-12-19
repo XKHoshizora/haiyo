@@ -81,7 +81,7 @@ async function sendFile(who: Actor, conv: string, filename: string, data: Buffer
   const key = (await db.query<{ blob_key: string }>("select blob_key from attachments where id = $1", [id])).rows[0]!.blob_key;
   const chunks: Buffer[] = [];
   for await (const c of await app.deps.blobs.get(key)) chunks.push(c as Buffer);
-  return { id, key, sha: sha(Buffer.concat(chunks)) };
+  return { id, key, seq: sent.json.message.seq as number, sha: sha(Buffer.concat(chunks)) };
 }
 async function owned(name: string) {
   const owner = await signUp(app, name);
@@ -606,6 +606,18 @@ describe("the picture's card is told which pictures it was made from — to whoe
     expect((await lastOf(w.owner, w.conv)).attachment.from).toBeUndefined();
   });
 
+  it("a drawing identifies its source message and later readers lose the source after recall", async () => {
+    const w = await owned("ii_recall");
+    const source = await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    await reply(w, "改成黑白", { "a.png": "f1" }, { prompt: "改成黑白", images: ["f1"] });
+    const drawing = await lastOf(w.owner, w.conv);
+    expect(drawing.attachment.from).toEqual([{ id: source.id, name: "a.png", seq: source.seq }]);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${source.seq}/recall`, {})).status).toBe(200);
+    const later = await lastOf(w.owner, w.conv);
+    expect(later.attachment.id).toBe(drawing.attachment.id);
+    expect(later.attachment.from).toBeUndefined();
+  });
+
   it("in a group: the members who can see the picture used read it; one who joined after it was posted reads the reply's picture without it", async () => {
     const w = await grouped("ii_from_g", "iifrom");
     const theirs = await sendFile(w.member, w.conv, "theirs.png", await plainPng(50, 50, "#aa3377"));
@@ -613,7 +625,7 @@ describe("the picture's card is told which pictures it was made from — to whoe
     await befriend(app, w.owner, late);
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/members`, { principalId: late.id })).status).toBe(201);
     await reply(w, "@iifrom 这张改成黑白", { "theirs.png": "f1" }, { prompt: "把这张改成黑白", images: ["f1"] });
-    for (const who of [w.owner, w.member]) expect((await lastOf(who, w.conv)).attachment.from).toEqual([{ id: theirs.id, name: "theirs.png" }]);
+    for (const who of [w.owner, w.member]) expect((await lastOf(who, w.conv)).attachment.from).toEqual([{ id: theirs.id, name: "theirs.png", seq: theirs.seq }]);
     // The engine is withdrawn after the post. Read again, through the same route, on both sides of the join.
     const edit = app.deps.config.images.edit;
     const engine = edit.engine;

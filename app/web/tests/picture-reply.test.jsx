@@ -8,7 +8,7 @@ import { openReplyChat as openChat, row } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, installBrowser, toastText } from "./harness.jsx";
+import { click, elapse, flush, installBrowser, push, toastText } from "./harness.jsx";
 import { createHash } from "node:crypto";
 import { PICK_HELLO, installShell } from "./shell-fake.js";
 import { refreshHello, startShell, stopShell } from "../src/shell/bridge.js";
@@ -241,6 +241,51 @@ describe("the pictures a drawing was made from", () => {
     expect("from" in b.picture).toBe(false);
     expect(c.picture.from).toEqual([{ id: idOf(23), name: "只这张.png", url: `/api/attachments/${idOf(23)}` }]);
     expect(viewOf([wire(A1, 1, AG1, "换好了", { attachment: { ...still(1), from: [] } })])[0].picture.from).toBeUndefined();
+  });
+
+  it("a recall and an operator removal each drop only their own source thumbnail and name", async () => {
+    const sources = from.map((source, i) => ({ ...source, seq: i + 1 }));
+    const { transport } = await openChat([
+      wire(A1, 1, ME_ID, "", { kind: "file", attachment: { ...still(21), name: from[0].name } }),
+      wire(A1, 2, ME_ID, "", { kind: "file", attachment: { ...still(22), name: from[1].name } }),
+      drawn(3, "", 3, { attachment: { ...still(3), from: sources } }),
+    ]);
+    const names = () => [...row(3).querySelectorAll(".picture-sources img")].map(img => img.alt);
+    expect(names()).toEqual(from.map(f => f.name));
+    await push(transport, { type: "removed", conversationId: A1, seq: 1, recalled: true });
+    expect(names()).toEqual([from[1].name]);
+    await push(transport, { type: "removed", conversationId: A1, seq: 2 });
+    expect(row(3).querySelector(".picture-sources")).toBeNull();
+    const picture = within(row(3)).getByRole("button", { name: still(3).name });
+    expect(picture.querySelector("img").getAttribute("src")).toBe(`/api/attachments/${idOf(3)}`);
+  });
+
+  it("a source outside loaded history also disappears from detached drawings and late responses", () => {
+    const drawing = drawn(50, "", 3, { attachment: { ...still(3), from: [{ ...from[0], seq: 1 }] } });
+    const snapshot = syncOf([agentConv(A1, AG1, { lastSeq: 50 })], [drawing]);
+    const state = M.applySync(M.initial(), snapshot);
+    const detached = { ...state, windows: { [A1]: { messages: [drawing] } } };
+    for (const recalled of [true, false]) {
+      const removed = M.applyRemoved(detached, A1, 1, recalled);
+      expect(removed.windows[A1].messages[0].attachment.from).toBeUndefined();
+      expect(M.applyMessageUpdate(removed, drawing).messages[A1][0].attachment.from).toBeUndefined();
+    }
+  });
+
+  it("a reconnect refreshes the sources of a detached drawing even when the original is outside history", () => {
+    const drawing = drawn(50, "", 3, { attachment: { ...still(3), from: [{ ...from[0], seq: 1 }] } });
+    const room = agentConv(A1, AG1, { lastSeq: 50 });
+    const state = M.applySync(M.initial(), syncOf([room], [drawing]));
+    const detached = { ...state, windows: { [A1]: { messages: [drawing] } } };
+    const next = M.applySync(detached, syncOf([room], [drawn(50, "", 3)]));
+    expect(next.windows[A1].messages[0].attachment.from).toBeUndefined();
+  });
+
+  it("a loaded album supplies the IDs for drawings from before source message numbers", () => {
+    const album = wire(A1, 1, ME_ID, "", { kind: "file", attachments: [still(21), still(22)] });
+    const drawing = drawn(2, "", 3, { attachment: { ...still(3), from } });
+    const state = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 2 })], [album, drawing]));
+    expect(M.applyRemoved(state, A1, 1, true).messages[A1][1].attachment.from).toBeUndefined();
   });
 
   it("the card shows them small under the picture, in order; a drawing from words shows none; one that does not load leaves the row", async () => {

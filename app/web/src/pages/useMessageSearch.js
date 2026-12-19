@@ -18,7 +18,7 @@ const keyOf = (m) => `${m.conversationId}:${m.seq}`;
  * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], more: boolean, loadingMore: boolean,
  *   error: object|null, loadMore: () => void, retry: () => void}}
  */
-export function useMessageSearch(query, search, scope = "") {
+export function useMessageSearch(query, search, scope = "", recalls) {
   const q = query.trim();
   const [state, setState] = useState(IDLE);
   const latest = useRef(state);
@@ -80,7 +80,7 @@ export function useMessageSearch(query, search, scope = "") {
   return {
     status: state.status,
     q: state.q,
-    hits: state.hits,
+    hits: recalls ? state.hits.filter(m => !recalls[m.conversationId]?.has(m.seq)) : state.hits,
     more: state.nextBefore !== null && state.nextBefore !== undefined,
     loadingMore: state.loadingMore,
     error: state.status === "error" ? state.error : state.moreError,

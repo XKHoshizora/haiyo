@@ -2,7 +2,8 @@
 import { agentDeleted, copiedTextOf, drawnTextOf, isMyAgent } from "../state/selectors.js";
 import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
-import { CircleAlert, Copy, Download, ImageDown, Reply, User } from "../icons.js";
+import { serverNow } from "../api/serverClock.js";
+import { CircleAlert, Copy, Download, ImageDown, Reply, Undo2, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
 import { savePicture } from "../ui/photoSave.js";
 
@@ -55,6 +56,7 @@ export const canReply = (msg) => MESSAGE_KINDS.has(msg.kind) && msg.seq !== null
 
 /** In a file's bubble the name is text. In a quote the caption owns the mention ranges. */
 export const replyTarget = (msg) => {
+  if (msg.recalled) return { ...msg, from: null, text: "引用的消息已撤回" };
   if (msg.card?.preview) return { ...msg, text: msg.card.preview, picture: null, mentions: [] };
   if (msg.kind === "file" || msg.kind === "image") return { ...msg, kind: "file", text: msg.caption ?? "", attachmentName: msg.text };
   return msg;
@@ -133,6 +135,17 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
   if (msg.kind === "album") {
     for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });
+  }
+  const expiresAt = Date.parse(msg.createdAt) + 120_000;
+  if (conv?.id && msg.from === ME && canReply(msg) &&
+      Number.isSafeInteger(msg.seq) && !msg.card && msg.tap === undefined && !msg.desk && serverNow() < expiresAt) {
+    out.push({
+      id: "recall", label: "撤回", icon: Undo2, expiresAt,
+      run: async () => {
+        const result = await actions.recallMessage(conv.id, msg.seq);
+        if (!result.ok) dispatch({ type: "toast", text: result.text });
+      },
+    });
   }
   // 举报 (migration 150): someone else's stored message, a person's or an Agent's, not one already removed — the store's report dialog
   // (pages/ReportModal.jsx `ReportHost`), which offers blocking its writer once it is reported.

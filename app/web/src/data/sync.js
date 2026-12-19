@@ -360,7 +360,9 @@ export function start(
       return;
     }
     const before = getModel();
-    setModel(applySync(before, res));
+    // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read:
+    // the service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push.
+    setModel((res.removed ?? []).reduce((m, r) => applyRemoved(m, r.conversationId, r.seq, r.recalled === true), applySync(before, res)));
     // Agent conversations: the run of each new one (of every one, the first time on this connection), the Agent of
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
@@ -762,8 +764,7 @@ export function start(
         setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
       case "removed":
-        // A message an operator removed (`message.hide`): its words leave the copy held and every quote of it, at once.
-        setModel(applyRemoved(model, event.conversationId, event.seq));
+        setModel(applyRemoved(model, event.conversationId, event.seq, event.recalled === true));
         return;
       case "remark":
         // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own

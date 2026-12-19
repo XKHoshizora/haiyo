@@ -440,8 +440,7 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
-  // Removed by an operator (`message.hide`): nothing of what it said is left to show — no quote, no file, no lookup.
-  if ((msg.body as { removed?: unknown }).removed === true) return { ...wire, text: "", removed: true };
+  if (msg.body.removed === true) return { ...wire, text: "", removed: true, ...(msg.body.recalled === true ? { recalled: true as const } : {}) };
   const { album, one } = filesOf(msg);
   if (album) {
     // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
@@ -478,7 +477,8 @@ function toWire(
       if (inQuote.length > 0) quote.mentions = inQuote.map(({ id, start, length }) => ({ id, start, length }));
       wire.replyTo = quote;
     } else {
-      wire.replyTo = { seq: replyToSeq, visible: false };
+      const recalled = visibleQuote?.conversationId === msg.conversationId && visibleQuote.seq === replyToSeq && visibleQuote.body.recalled === true;
+      wire.replyTo = { seq: replyToSeq, visible: false, ...(recalled ? { recalled: true as const } : {}) };
     }
   }
   // Who its mentions mean, as stored when it was sent (ids of members then): to every reader of the message alike.
@@ -870,6 +870,10 @@ export async function toWireForReaders(
       const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
       const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      if (wire.removed) {
+        list.push(wire);
+        continue;
+      }
       // A file it made: its preview, under its card (that message's own file only).
       if (wire.files && previews.size > 0) {
         const at = (f: { id: string }) => `${m.id}/${f.id.toLowerCase()}`;
@@ -882,13 +886,13 @@ export async function toWireForReaders(
       const from = madeFrom?.get(`${reader.toLowerCase()}|${pictureOfMessage.get(m.id)?.toLowerCase()}`);
       if (from && wire.attachment) wire.attachment = { ...wire.attachment, from };
       const choice = cards.get(key);
-      if (wire.kind === "tap" && !wire.removed) {
+      if (wire.kind === "tap") {
         if (choice && choice.selected !== null) {
           const label = choice.card.options[choice.selected]!;
           wire.tap = { card: Number(choice.seq), option: choice.selected, label, preview: cardText(label) };
           wire.replyTo = { seq: Number(choice.seq), visible: true, senderId: choice.agent, text: choice.card.question, kind: "text" };
         }
-      } else if (choice && config.chatChoices === "on" && !wire.removed) {
+      } else if (choice && config.chatChoices === "on") {
         const { question, options, askedId } = choice.card;
         wire.card = { question, options, askedId, asked: choice.asked, maker: choice.maker, selected: choice.selected,
           closesAt: choice.closes.toISOString(), closed: choice.closed,

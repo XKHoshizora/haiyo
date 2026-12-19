@@ -91,6 +91,7 @@ const syncResponse = z.object({
   social: z.object({ enabled: z.boolean(), groups: z.literal(true).optional() }),
   conversations: z.array(conversationEntrySchema),
   principals: z.array(syncPrincipalSchema),
+  removed: z.array(z.object({ conversationId: z.string(), seq: z.number().int().positive(), recalled: z.literal(true).optional() })).optional(),
   messages: z.array(wireMessageSchema),
   whispers: z.array(wireWhisperSchema).optional(),
 });

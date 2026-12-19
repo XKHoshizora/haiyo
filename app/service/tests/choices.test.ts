@@ -100,6 +100,15 @@ it("a tap is textless, quotes its question and continues exactly M in one reply,
   expect((await read(owner, room, seq + 2)).card.askedId).toBe(owner.id);
 });
 
+it("a choice card and my own tap on it cannot be recalled", async () => {
+  const { room, seq, who } = await offer();
+  const result = await tap(who, room, seq);
+  expect(result.status).toBe(201);
+  for (const target of [seq, result.json.message.seq]) {
+    expect((await api(app, who, "POST", path(room) + "/" + target + "/recall", {})).status).toBe(404);
+  }
+});
+
 it("only the person answered may tap in a group and concurrent picks make just one ordinary call", async () => {
   const { room, seq, owner, who, agent } = await offer(true);
   expect((await tap(owner, room, seq)).status).toBe(409);

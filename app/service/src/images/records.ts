@@ -244,7 +244,9 @@ export async function reserve(
   if (!(await fuseHasRoom(t, siteDay(now, config.siteTimezone), o.quote.costMicroUsd, o.fuseMicroUsd))) return { refused: "site_fuse" };
   const { rows } = await t.query<Row>(
     `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, n, requester_id, run_id, state, model, price_version, reserved_micro, subject, greeting)
-     values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8, $9, $11)
+     values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8,
+             case when exists (select 1 from messages where conversation_id = $3 and seq = $4 and removed_at is not null)
+                  then '' else $9 end, $11)
      returning ${COLUMNS()}`,
     [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, part.promised.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1, o.greeting === true],
   );
@@ -524,16 +526,17 @@ export async function picturesByAttachment(
  * `visibleJoin("r.reader_id")`, the caller's) — in the order the Agent listed them. Keyed `reader|picture attachment` (lower case).
  * One statement; asked only while the site names an engine that takes pictures (messages/read.ts).
  */
-export async function inputsSeenBy(q: Queryable, readers: readonly string[], ids: readonly string[], visible: string): Promise<Map<string, Array<{ id: string; name: string }>>> {
-  const out = new Map<string, Array<{ id: string; name: string }>>();
+export async function inputsSeenBy(q: Queryable, readers: readonly string[], ids: readonly string[], visible: string) {
+  // A removal names the message even when the reader only has the drawing, outside the source's history page.
+  const out = new Map<string, Array<{ id: string; name: string; seq: number }>>();
   if (ids.length === 0 || readers.length === 0) return out;
-  const { rows } = await q.query<{ reader_id: string; picture: string; id: string; name: string }>(
-    `select r.reader_id, g.attachment_id as picture, a.id, a.name
+  const { rows } = await q.query<{ reader_id: string; picture: string; id: string; name: string; seq: string }>(
+    `select r.reader_id, g.attachment_id as picture, a.id, a.name, m.seq::text as seq
        from unnest($1::uuid[]) as r (reader_id)
        cross join image_generations g
        join image_generation_inputs i on i.generation_id = g.id
        join attachments a on a.id = i.attachment_id and a.inline
-       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
+       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id and m.removed_at is null
        ${visible}
       where g.attachment_id = any($2::uuid[]) and g.state = 'captured'
       order by i.position`,
@@ -542,8 +545,9 @@ export async function inputsSeenBy(q: Queryable, readers: readonly string[], ids
   for (const r of rows) {
     const key = `${r.reader_id.toLowerCase()}|${r.picture.toLowerCase()}`;
     const list = out.get(key);
-    if (list) list.push({ id: r.id, name: r.name });
-    else out.set(key, [{ id: r.id, name: r.name }]);
+    const source = { id: r.id, name: r.name, seq: Number(r.seq) };
+    if (list) list.push(source);
+    else out.set(key, [source]);
   }
   return out;
 }

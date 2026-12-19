@@ -3,6 +3,7 @@
 // gestures that open it and what they must not do (select text, open the viewer or a mention card, hijack a link's own menu).
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { serverNow } from "../api/serverClock.js";
 import { isEscape } from "./keys.js";
 import { usePhotoSaves } from "./photoSave.js";
 
@@ -206,6 +207,17 @@ export function useBubbleMenu(getActions, getNote = () => null) {
       was.returnTo.focus({ preventScroll: true });
     }
   }, []);
+  // Only the open menu needs a timer. Re-read its actions when a service deadline passes.
+  useEffect(() => {
+    const until = shown?.actions.find((a) => a.expiresAt)?.expiresAt;
+    if (!until) return;
+    const expiry = setTimeout(() => {
+      const actions = get.current();
+      if (actions.length) setShown({ ...shown, actions });
+      else close();
+    }, Math.max(0, until - serverNow()));
+    return () => clearTimeout(expiry);
+  }, [shown, close]);
   useEffect(
     () => () => {
       clearTimeout(timer.current);

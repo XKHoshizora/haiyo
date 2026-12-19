@@ -314,6 +314,21 @@ async function checkGap(w: Awaited<ReturnType<typeof own>>, outcome: string) {
   expect(sync.messages.some((m: any) => m.remembered)).toBe(false);
 }
 
+it("a summary already being written cannot put back a recalled line", async () => {
+  const w = await own("gistrecall");
+  const seqs = [...(await longConversation(w, 60)).values()];
+  const held = gateway.hang();
+  memory().summarise(w.agent.id, w.conv, Math.max(...seqs));
+  await held.reached;
+  try {
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${seqs[0]}/recall`, {})).status).toBe(200);
+  } finally {
+    held.release(ANSWER);
+    await memory().idle();
+  }
+  expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
+});
+
 it("continues without waiting for a writer already at work and a lost lease cannot publish its answer", async () => {
   const w = await own("gistbusy");
   const seqs = await longConversation(w, 60);

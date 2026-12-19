@@ -37,7 +37,7 @@ export interface PlacedReader {
 /** `$1` the Agent, `$2` the conversation, `$3`/`$4` the places (after, up to and with), `$5` group, `$6` the owner. */
 const PLACED_FROM = `from messages m ${VISIBLE_JOIN}
   left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}`;
-const PLACED_WHERE = `where m.conversation_id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+const PLACED_WHERE = `where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
     and ${notAcknowledgement("m")} and ${notReport("m")}
     and m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4
     and ($5::boolean or m.sender_id in ($1, $6))`;

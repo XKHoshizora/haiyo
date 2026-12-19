@@ -76,7 +76,7 @@ export function ChatList() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   // Below the local matches: the messages that contain the text (searched at the service, in every conversation I am in).
-  const search = useMessageSearch(query, (term, before) => actions.searchAll({ q: term, before }), "all");
+  const search = useMessageSearch(query, (term, before) => actions.searchAll({ q: term, before }), "all", state.recalls);
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const [menu, setMenu] = useState(false);

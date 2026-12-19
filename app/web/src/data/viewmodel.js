@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
 
@@ -108,7 +108,7 @@ export const withPictureLabel = (words) => (words ? `${PICTURE_LABEL} ${words}` 
 
 function quoteView(replyTo, alias, proposalAt = () => false) {
   if (!replyTo) return null;
-  if (!replyTo.visible) return { seq: replyTo.seq, visible: false };
+  if (!replyTo.visible) return { seq: replyTo.seq, visible: false, ...(replyTo.recalled ? { recalled: true } : {}) };
   // A quote of an errand's report (`report`, sent to its owner alone): drawn as 转述, its words plain — no mention chip (they are relayed).
   if (replyTo.report === true) {
     return { seq: replyTo.seq, visible: true, report: true, from: alias(replyTo.senderId), text: replyTo.text ?? "", kind: "text", attachmentName: null, mentions: [] };
@@ -914,7 +914,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
-  // An operator removed it for everybody (message.hide): nothing of it is left but the fact.
+  // Use the current viewer's name for the sender, including their private remark.
+  else if (m.recalled) text = `${m.senderId === meId ? "你" : nameOf(m.senderId) ?? "已退出的成员"}撤回了一条消息`;
   else if (m.removed === true) text = REMOVED_TEXT;
   else if (kind === "system") {
     // A notice of an event this client does not know shows nothing (it stays in the list, so seqs and reads are kept).
@@ -933,6 +934,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     stopped: Boolean(m.stopped),
     truncated: Boolean(m.truncated),
     ...(m.removed === true ? { removed: true } : {}),
+    ...(m.recalled ? { recalled: true } : {}),
     ...(m.kind === "tap" && !m.removed ? { tap: m.tap ?? null } : {}),
     ...(m.kind === "text" && m.card && !m.removed ? { card: m.card.mode ? {
       ...m.card,
@@ -1252,7 +1254,7 @@ function pendingBaseView(p, { held, alias, now }) {
     /** While the file is queued or uploading: {phase: "queued" | "uploading", progress: 0..1}; else null. */
     upload: p.upload ?? null,
     replyTo: p.replyToSeq !== null && p.replyToSeq !== undefined ? `m${p.replyToSeq}` : null,
-    quote: quoted
+    quote: quoted?.removed ? { seq: quoted.seq, visible: false, recalled: quoted.recalled } : quoted
       ? {
           seq: quoted.seq,
           visible: true,
@@ -1749,6 +1751,8 @@ function usageView(u) {
  *   providerDefaults, proactiveAvailable, avatarVersions}} — merged by the store with the UI state (nav, toast) and `connection`.
  */
 export function toView(model, { now = Date.now(), offersAt = now } = {}) {
+  // Mask only the view until the service answers. Failure reveals the latest synced copy, including any intervening removal.
+  for (const { conversationId, seq } of model.recalling ?? []) model = applyRemoved(model, conversationId, seq, true);
   const meId = model.me?.id ?? null;
   const alias = (id) => (id === null || id === undefined ? null : id === meId ? ME : id);
   const social = model.social;
@@ -1956,6 +1960,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     relations,
     blocks,
     drafts: model.drafts,
+    recalls: model.recalls,
     refills: model.refills ?? {},
     /** conversation id → the question card its composer answers (an errand to a person), and what is remembered of S's cards (model.js). */
     replyTo: model.replyTo ?? {},

@@ -269,7 +269,7 @@ export function ChatView({ conv }) {
   useLayoutEffect(() => {
     previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
   }, [conv.id, conv.lastSeq, last?.seq]);
-  const search = useMessageSearch(searching ? query : "", (term, before) => actions.searchConversation(conv.id, { q: term, before }), conv.id);
+  const search = useMessageSearch(searching ? query : "", (term, before) => actions.searchConversation(conv.id, { q: term, before }), conv.id, state.recalls);
   const showHits = searching && q !== "";
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();

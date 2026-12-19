@@ -115,6 +115,7 @@ export const leaveGroup = (conversationId, keepAgents) =>
 export const readDesk = (id, seqs) => request("GET", withQuery(`/api/conversations/${seg(id)}/desk`, { seqs: seqs.join(",") }));
 export const controlDesk = (id, action, requestId) => request("POST", `/api/conversations/${seg(id)}/desk/${seg(action)}`, { requestId });
 export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body);
+export const recallMessage = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}/recall`, {});
 /**
  * Two to ten files in one message (design 2026-12-01 §4.2). body: {clientTxn, text?, attachmentIds (2-10, the picker's order),
  * replyToSeq?, mentions?}; the same clientTxn and the same body when retrying. → {message, duplicate}. 404 on a server without the

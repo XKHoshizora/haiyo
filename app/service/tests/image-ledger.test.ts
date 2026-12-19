@@ -84,6 +84,13 @@ const post = (w: World, text: string, picture: { recordId: string; attachment: A
   db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply(text), null, app.deps.config, "reply", null, undefined, undefined, picture ? { ...picture, config: app.deps.config, now: () => now } : undefined));
 
 describe("reserve", () => {
+  it("a drawing begun after a recall cannot put the request back into later context", async () => {
+    const w = await world("il_recall");
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${w.seq}/recall`, {})).status).toBe(200);
+    expect((await mustReserve(w)).subject).toBe("");
+    expect((await db.query("select status from agent_runs where id = $1", [w.runId])).rows[0].status).toBe("running");
+  });
+
   it("holds the quote as its own promise on the owner's pots: counted by the pool while open, gone when it ends; one that finds less than its quote left holds the last of it; nothing written when nothing is left", async () => {
     const w = await world("il_reserve");
     const record = await mustReserve(w);

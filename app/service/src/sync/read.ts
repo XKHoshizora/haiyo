@@ -131,6 +131,11 @@ export interface SyncView {
    * `messages` holds (all of a conversation whose messages are all there); only when there are any.
    */
   whispers?: WireWhisper[];
+  /**
+   * What was removed lately (a sender's recall, an operator's removal) in the caller's conversations, newest first: a client that was
+   * away when the removal was pushed drops the copy it holds, however old (`messages` only carries the newest of each conversation).
+   */
+  removed?: Array<{ conversationId: string; seq: number; recalled?: true }>;
 }
 
 export interface CatchUp {
@@ -421,6 +426,10 @@ export async function syncConversation(db: Db, me: string, conversationId: strin
  * Everything the web client loads at start: the caller's current conversations and what they may read of them. `built` (milestone 2,
  * errands/basis.ts; absent: the constants): what of milestone 2's sync fields is sent (S's `consulting`).
  */
+/** A removal is replayed to a reconnecting client for this long (a client away longer starts from a fresh read anyway), and at most this many. */
+const REMOVED_REPLAY_DAYS = 7;
+const REMOVED_REPLAY_MAX = 500;
+
 export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView> {
   return onSnapshot(db, async (t) => {
     const counts = await unreadTotal(t, me, config, true);
@@ -458,6 +467,15 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       config.whispers.elsewhereTtlHours,
     );
 
+    const removed = await t.query<{ conversation_id: string; seq: string; recalled: boolean | null }>(
+      `select m.conversation_id, m.seq::text as seq, m.body -> 'recalled' = 'true'::jsonb as recalled
+         from memberships me join messages m on m.conversation_id = me.conversation_id
+        where me.principal_id = $1 and me.left_seq is null and m.seq > me.joined_seq
+          and m.removed_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
+        order by m.removed_at desc limit ${REMOVED_REPLAY_MAX}`,
+      [me],
+    );
+
     const mentioned = new Set<string>([me.toLowerCase()]);
     for (const c of out) for (const m of c.members) mentioned.add(m.id);
     for (const m of messages) for (const id of mentionedIn(m)) mentioned.add(id);
@@ -470,6 +488,9 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       principals,
       messages,
       ...(whispers.length > 0 ? { whispers: await wireWhispers(t, whispers, wireOptions(config)) } : {}),
+      ...(removed.rows.length > 0
+        ? { removed: removed.rows.map((r) => ({ conversationId: r.conversation_id, seq: Number(r.seq), ...(r.recalled ? { recalled: true as const } : {}) })) }
+        : {}),
     };
   });
 }
