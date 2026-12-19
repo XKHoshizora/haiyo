@@ -834,7 +834,7 @@ caller's own minute, the owner's concurrency and the owner's balance): acceptabl
 The old code knows none of 075's tables and columns nor 076's two columns, and never reads them.
 
 Whether the OLD deployment keeps serving when a new one does not become healthy must be CHECKED on the platform before the
-deploy, not assumed: a service with a volume attached (this one has one, `.railway/railway.ts`) may have its old deployment
+deploy, not assumed: a service with a volume attached may have its old deployment
 stopped before the new one starts, and then a failed deploy is "the site is down", with no old code on the new schema and no
 money window. Before deploying: take a database backup; find out which of the two the platform does; rehearse the take-back's
 refusal (below); where a short outage is acceptable, stop the old container before the new one starts (there is then no window

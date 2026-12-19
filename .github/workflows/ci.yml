@@ -258,21 +258,3 @@ jobs:
             app/web/e2e/test-results
           retention-days: 7
           if-no-files-found: ignore
-
-  # The old project at the repository root (the version still running online; README, "目录"; the root Dockerfile
-  # still builds it). Unchanged from before, so a change to it is still checked; remove with the old project.
-  legacy-root:
-    name: old root project
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e

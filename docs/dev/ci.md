@@ -15,7 +15,6 @@ a throwaway Postgres that each job starts for itself.
 | web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 3 min |
 | browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 4 to 6 min each |
 | browser suite (WebKit) | same suite in WebKit; only when started by hand | not on a push |
-| old root project | the old project at the repository root, unchanged | about 2.5 min |
 
 Why 6 service shards: the service suite is about 9,900 tests in 620 files. Each shard's global setup migrates its
 database once and copies it for each of its three workers (`app/service/tests/helpers/global-setup.ts`), so three files

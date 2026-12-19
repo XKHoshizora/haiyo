@@ -1,6 +1,6 @@
 // What the service (app/service) adds to the notices for the Word and PDF files an Agent makes (docs/design/2026-12-16-office-files.md
 // §6): `docx` and `pdfkit` with every package they bring (from app/service/package-lock.json), and the Noto Sans CJK fonts PDFs embed.
-// Read by scripts/generate-notices.mjs, which writes both into THIRD-PARTY-NOTICES.md and public/THIRD-PARTY-LICENSES.txt.
+// Read by scripts/generate-notices.mjs, which writes both into THIRD-PARTY-NOTICES.md and THIRD-PARTY-LICENSES.txt.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -60,7 +60,7 @@ export function serviceSection(root = ".") {
   ].join("\n");
 }
 
-/** The licence texts for public/THIRD-PARTY-LICENSES.txt: each package's own file (or where it is published), then the fonts'. */
+/** The licence texts for THIRD-PARTY-LICENSES.txt: each package's own file (or where it is published), then the fonts'. */
 export function serviceLicenses(root = ".") {
   const out = ["", "=".repeat(78), "app/service: packages for Word and PDF files, and the fonts PDFs embed", ""];
   for (const p of servicePackages(root)) {
