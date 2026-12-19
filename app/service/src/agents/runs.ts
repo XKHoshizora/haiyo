@@ -24,7 +24,7 @@ import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, requeueReport, type CancelledRun } from "../errands/engine.ts";
 import { endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp } from "../errands/basis.ts";
-import { hubControl } from "./external/contracts.ts";
+import { hubControl, OFFER_EXPIRES_SECONDS } from "./external/contracts.ts";
 import type { EndCause, ErrandStep, ReportKind } from "../errands/types.ts";
 import {
   asksOf,
@@ -2798,12 +2798,6 @@ export interface Offer {
 }
 
 /**
- * How long an offer not accepted holds (external Agents design §2.4: "Local, offered, not accepted — 60 s — re-offered"): a queued run
- * whose offer is older may be offered again (`offerRun`), and is decided again then.
- */
-export const OFFER_EXPIRES_SECONDS = 60;
-
-/**
  * THE EVALUATOR (`partition`) on the rows external run `runId` is asked, with its Agent's standing NOW (`standing`, read by the caller under
  * its locks; the run's row locked by the caller): the rows that may run, and those that may not — which LEAVE the run (`leaveAsks`) and
  * become ONE 留言 of the run's caller with its errand turn (`converted`; its owner's notice into `told.waiting`, pushed after commit). Null
@@ -2865,6 +2859,7 @@ export async function authoriseRows(
  * standing then; it takes no fold across attempts (`offered_at` is never cleared). Nothing (no offer, nothing written) for a run that is
  * not queued, whose offer holds, that has no rows (an in-site run), or whose Agent cannot reply (`canReply`: unbound).
  */
+// Test seam: Exercise standing and expiry in isolation while the hub prepares offers directly.
 export async function offerRun(t: Tx, runId: string, standing: ExternalStanding, config: WithExternal): Promise<Offer> {
   const told = noneTold();
   const none: Offer = { offer: null, cancelled: null, told };
@@ -2892,6 +2887,20 @@ export async function offerRun(t: Tx, runId: string, standing: ExternalStanding,
     [runId, run.map((a) => a.seq), run.some((a) => a.via === "human"), wait.length > 0],
   );
   return { ...none, offer: { ownerId: agent.ownerId, conversationId: row.conversation_id, run: toWireRun(offered.rows[0]!) } };
+}
+
+/** Under the conversation lock, pin the owner's Agent and its current group membership for a retry or redraw. */
+async function lockReplyAgent(t: Tx, ownerId: string, conversationId: string, place: "own" | "group", agentId: string | undefined) {
+  if (place === "group") {
+    if (agentId === undefined) {
+      await lockForWrite(t, conversationId, ownerId);
+      throw notFound();
+    }
+    const { joinedSeq } = await ownAgentInGroup(t, ownerId, conversationId, agentId);
+    return { agentId, joinedSeq };
+  }
+  if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) throw notFound();
+  return { agentId, joinedSeq: null };
 }
 
 /**
@@ -3156,7 +3165,7 @@ export async function retryRun(
     runId,
     conversationId,
   ]);
-  const agentId = of.rows[0]?.agent_id;
+  let agentId = of.rows[0]?.agent_id;
   let joinedSeq: number | null = null;
   if (place === "social") {
     // The run is the named Agent's: only now its standing is asked (S1's expression; S1's `lockAgent` carries it again below), before
@@ -3167,14 +3176,8 @@ export async function retryRun(
     await lockForWrite(t, conversationId, ownerId);
     const owns = await t.query("select 1 from principals where id = $1 and owner_id = $2 and kind = 'agent'", [agentId, ownerId]);
     if (owns.rowCount === 0) throw notFound();
-  } else if (place === "group") {
-    if (agentId === undefined) {
-      await lockForWrite(t, conversationId, ownerId);
-      throw notFound();
-    }
-    joinedSeq = (await ownAgentInGroup(t, ownerId, conversationId, agentId)).joinedSeq;
-  } else if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) {
-    throw notFound();
+  } else {
+    ({ agentId, joinedSeq } = await lockReplyAgent(t, ownerId, conversationId, place, agentId));
   }
   const agent = await lockAgent(t, agentId, conversationId, seam?.standingSql);
   if (agent.deleted) throw new AppError(409, "agent_deleted");
@@ -3293,17 +3296,7 @@ export async function redrawPicture(
     "select sender_id as agent_id, body from messages where conversation_id = $1 and seq = $2 and kind = 'text' and sender_id is not null",
     [conversationId, seq],
   );
-  const agentId = of.rows[0]?.agent_id;
-  let joinedSeq: number | null = null;
-  if (place === "group") {
-    if (agentId === undefined) {
-      await lockForWrite(t, conversationId, ownerId);
-      throw notFound();
-    }
-    joinedSeq = (await ownAgentInGroup(t, ownerId, conversationId, agentId)).joinedSeq;
-  } else if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) {
-    throw notFound();
-  }
+  const { agentId, joinedSeq } = await lockReplyAgent(t, ownerId, conversationId, place, of.rows[0]?.agent_id);
   // (Its standing with its row, as 重试 reads it: an external Agent draws nothing here — the 404 of a reply that is not one to redraw.)
   const agent = await lockAgent(t, agentId, conversationId, config.external?.standingSql);
   if (standingOf(agent, config.external) !== null) throw notFound();

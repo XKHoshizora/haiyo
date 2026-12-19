@@ -3,8 +3,8 @@ import { DRAFT_INSTRUCTION, draftData } from "../src/agents/persona.ts";
 import { ContextPlan, contextBudget, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { ReplyStream } from "../src/agents/runtime/stream.ts";
 import type { Tx } from "../src/db.ts";
-import { cutToWeight as memoryCutToWeight, TOKENS_PER_WEIGHT as MEMORY_TOKENS_PER_WEIGHT, weight as memoryWeight, weightOf as memoryWeightOf } from "../src/memory/weight.ts";
-import { estimateTokens as pricesEstimateTokens, IMAGE_TOKENS } from "../src/metering/prices.ts";
+import { cutToWeight as memoryCutToWeight, weight as memoryWeight, weightOf as memoryWeightOf } from "../src/memory/weight.ts";
+import { IMAGE_TOKENS } from "../src/metering/prices.ts";
 import { settle, type SettleLog } from "../src/metering/settle.ts";
 import {
   CONTEXT_HEADROOM,
@@ -135,12 +135,11 @@ describe("one ruler", () => {
     expect(memoryWeight).toBe(weight);
     expect(memoryWeightOf).toBe(weightOf);
     expect(memoryCutToWeight).toBe(cutToWeight);
-    expect([TOKENS_PER_WEIGHT, MEMORY_TOKENS_PER_WEIGHT]).toEqual([1, 1]);
+    expect(TOKENS_PER_WEIGHT).toBe(1);
   });
 
-  it("3 000 English letters are 1 000 tokens (they were 3 000) and 1 000 Chinese characters still 1 000; prices' estimate is this one; a ratio scales and rounds up", () => {
+  it("3 000 English letters are 1 000 tokens (they were 3 000) and 1 000 Chinese characters still 1 000; a ratio scales and rounds up", () => {
     expect(estimateTokens("a".repeat(3000))).toBe(1000);
-    expect(pricesEstimateTokens("a".repeat(3000))).toBe(1000);
     expect(estimateTokens("字".repeat(1000))).toBe(1000);
     expect(estimateTokens("a".repeat(3000), 1.5)).toBe(1500);
     expect(estimateTokens("hello", 1.5)).toBe(3); // weight 2

@@ -37,6 +37,11 @@ export async function judgementsOn(q: Queryable, day: string): Promise<number> {
   return rows[0]?.calls ?? 0;
 }
 
+/** Charge the shared count after the caller reserves its own share under the day's lock. */
+export async function chargeJudgements(t: Tx, day: string, n: number): Promise<void> {
+  await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
+}
+
 /**
  * Of them, those about what is said in groups that nobody asked an Agent about (agents/proactive/decide.ts): whether an Agent volunteers
  * a reply, and what Agents that listen for their owners hear.

@@ -4,7 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import { createBlobStore } from "./attachments/blob.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { DEFAULT_UNSENT_AFTER_MINUTES, runSweep } from "./attachments/sweeper.ts";
-import { applyLedger, ensureAccount, formatPoints, freshAccountingDay, lockAccount, parsePoints } from "./accounts/store.ts";
+import { applyLedger, ensureAccount, formatPoints, freshAccountingDay, lockAccount, parsePoints, readAccount } from "./accounts/store.ts";
 import { mailCounts } from "./auth/mail-sender.ts";
 import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
@@ -256,12 +256,8 @@ if (command === "migrate") {
       });
       console.log(`${person.handle} is now on tier ${tier}`);
     } else {
-      const { rows } = await db.query<{ tier: string; balance_micro: string }>(
-        "select tier, balance_micro::text from accounts where principal_id = $1",
-        [person.id],
-      );
-      const row = rows[0];
-      console.log(`${person.handle}\ntier ${row?.tier ?? "free"}\nbalance ${formatPoints(BigInt(row?.balance_micro ?? "0"))}`);
+      const { tier, balanceMicro } = await readAccount(db, person.id);
+      console.log(`${person.handle}\ntier ${tier}\nbalance ${formatPoints(balanceMicro)}`);
     }
   } finally {
     await db.close();

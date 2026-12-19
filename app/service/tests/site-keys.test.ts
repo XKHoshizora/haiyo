@@ -5,7 +5,8 @@ import { loadConfig, SERVICE_SECRET_VARIABLES } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
 import { KeyUnreadableError, openKey, openSiteKey, sealKey, sealSiteKey } from "../src/providers/crypto.ts";
 import { checkPushPair, pushPairOf, pushPairValue } from "../src/push/credential.ts";
-import { chatModelSlot, createSiteKeys, HOLD_MS, isServiceSecret, isSiteKeySlot, judgeSlots, keyNow, last4Of, MAIL_KEY_VARIABLE, siteKey, siteKeyUses, storeSiteKey, useVariableKey, variableSiteKey } from "../src/site-keys.ts";
+import { createSiteKeys, HOLD_MS, isServiceSecret, isSiteKeySlot, judgeSlots, keyNow, last4Of, MAIL_KEY_VARIABLE, siteKey, siteKeyUses, storeSiteKey, useVariableKey, variableSiteKey } from "../src/site-keys.ts";
+import { chatModelSlot } from "../src/site-key-slots.ts";
 
 /**
  * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, revisions 2 and 3), without a database: the

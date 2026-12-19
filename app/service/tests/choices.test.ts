@@ -6,10 +6,9 @@ import { profileOf } from "../src/agents/external/profile.ts";
 import { isOwnerMessage, ownersOwnWords, writeAsks } from "../src/agents/external/authority.ts";
 import { judgeable } from "../src/agents/proactive/candidates.ts";
 import { partText } from "../src/agents/runtime/context.ts";
-import { onMessages } from "../src/conversations/events.ts";
 import { NOTHING } from "../src/agents/runtime/port.ts";
 import { choiceInput } from "../src/messages/choices.ts";
-import { messageAlert } from "../src/push/alert.ts";
+import { namedMessage } from "../src/push/alert.ts";
 import { messageLine } from "../src/push/preview.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
@@ -107,7 +106,7 @@ it("only the person answered may tap in a group and concurrent picks make just o
   await db.query("update conversations set agents_halted_seq = seq where id = $1", [room]);
   const both = await Promise.all([tap(who, room, seq), tap(who, room, seq, 1)]);
   expect(both.map(r => r.status).sort()).toEqual([201,409]);
-  const alert = await messageAlert(db, app.deps.config, owner.id, room, seq + 1, "full");
+  const alert = await namedMessage(db, app.deps.config, owner.id, room, seq + 1, "full");
   expect(alert?.body.includes("：[选项] ")).toBe(true);
   const runId = await latestRunId(db, room, agent.id);
   expect((await db.query("select caller_id,lane from agent_runs where id=$1", [runId])).rows[0]).toEqual({ caller_id: who.id, lane: "others" });
@@ -401,7 +400,7 @@ it("keeps both lone card calls privately and shows each once on the third reques
   const socket = await connect(app, owner);
   let events = 0;
   let leaked = false;
-  const off = onMessages(app, batch => {
+  const off = app.deps.conversations.onMessages(batch => {
     events += batch.length;
     leaked ||= JSON.stringify(batch).includes("toolCalls");
   });

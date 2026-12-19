@@ -31,12 +31,6 @@ export const AUDIO: Record<Protocol, { window: number; billable: number; formats
 /** Tokens counted per kilobyte (1 000 bytes) of a PDF shown to a model. */
 export const PDF_TOKENS_PER_KB = 300;
 
-/**
- * Tokens of `text` when nobody counted them: its weight (ceil(utf-8 bytes / 3)), times its model's learned ratio when
- * given. The one measure lives in tokens.ts; this is it.
- */
-export { estimateTokens } from "./tokens.ts";
-
 /** Tokens counted for a PDF of `bytes` bytes shown to a model: `PDF_TOKENS_PER_KB` per 1 000 bytes, rounded up. */
 export function pdfTokens(bytes: number): number {
   return Math.ceil((bytes * PDF_TOKENS_PER_KB) / 1000);

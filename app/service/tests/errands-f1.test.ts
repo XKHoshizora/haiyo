@@ -571,7 +571,7 @@ describe("F1 fix round 1", () => {
       config: c,
       log,
       continues: async (owner, state, o) => {
-        // After the binding read the rows, before askAgent's transaction: a newer errand of the pair opens.
+        // After the binding read the rows, before askForAgent's transaction: a newer errand of the pair opens.
         if (!injected) {
           injected = true;
           await settled(a, b, x.id, y.id);

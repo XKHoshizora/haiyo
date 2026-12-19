@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { GENERATE_IMAGE, PROMPT_MAX } from "../src/agents/tools/image.ts";
-import { onMessages } from "../src/conversations/events.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -53,7 +52,7 @@ describe("what lives only as long as the drawing's reply", () => {
     const sockets = [await connect(app, owner), await connect(app, owner)];
     const counts = [0, 0];
     let leaks = 0;
-    const off = counts.map((_, i) => onMessages(app, (messages) => {
+    const off = counts.map((_, i) => app.deps.conversations.onMessages((messages) => {
       if (privatePart(messages)) leaks++;
       if (messages.some((m) => m.conversationId === conv && m.senderId === agent.id && m.body.attachment)) counts[i]!++;
     }));

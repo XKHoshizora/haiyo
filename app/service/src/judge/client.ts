@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import type { Config } from "../config.ts";
 import { guardedFetch, GuardGaveUp } from "../providers/guard.ts";
 import { keyRefused } from "../providers/probe.ts";
@@ -66,7 +67,6 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_CALLS = 32;
 
 const isProbability = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Whether `q` can be sent at all: a choice needs 1 to `MAX_CHOICE_OPTIONS` options, each with a name. */
 export function askable(q: Question): boolean {

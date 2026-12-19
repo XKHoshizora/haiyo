@@ -1,3 +1,4 @@
+import { isRecord } from "../../record.ts";
 import { add, decimalText, DIGITS_MAX, div, exactScale, HUNDRED, mul, neg, parseDecimal, rat, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
 
 /**
@@ -398,8 +399,6 @@ export interface Checked {
 }
 
 export type CheckOutcome = { ok: true; checked: Checked } | { ok: false; problems: Problem[] };
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** What a wrong value is said as: its first 20 characters. */
 const shortly = (v: unknown): string => {

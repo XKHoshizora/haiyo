@@ -6,7 +6,7 @@ import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import { removeSupplement } from "./extension.ts";
 import type { PostDeps } from "./opening.ts";
-import { personReach } from "./person-reach.ts";
+import { initiatorState, personReach } from "./person-reach.ts";
 import { addDelivery, endErrand, endOrHalt, haltedPrefix, isHalted, isPerson, lockErrand, oweFinal, personNews, personReplied, readErrand } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Fuse, LineCode, QueuedTurn, Side } from "./types.ts";
 
@@ -48,12 +48,7 @@ export async function personOpen(t: Queryable, e: ErrandRow, now: number, deps: 
     return (await personReplied(t, e.id)) ? { close: { reason: "expired", line: null } } : { close: { reason: "expired", cause: "no_reply", side: "target" } };
   }
   if (!E.enabled || !deps.config.social.enabled || !E.crossOwner) return { close: { reason: "unavailable", cause: "switch" } };
-  const x = (
-    await t.query<{ paused: boolean; deleted: boolean; disabled: boolean }>(
-      "select paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = $1",
-      [e.initiatorId],
-    )
-  ).rows[0];
+  const x = await initiatorState(t, e.initiatorId);
   if (!x || x.deleted) return { close: { reason: "unavailable", cause: "deleted", side: "initiator" } };
   // (X disabled by the operator: `declined` on X's side, as opening.ts ends it — A reads `unavailable_self`.)
   if (x.disabled) return { close: { reason: "declined", side: "initiator" } };

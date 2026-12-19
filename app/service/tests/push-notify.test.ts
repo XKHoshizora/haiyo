@@ -4,7 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { removeMember } from "../src/conversations/groups.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
-import { countsForPush, PRESENCE_PROBE_MS, PUSH_BODY } from "../src/push/notify.ts";
+import { PRESENCE_PROBE_MS, PUSH_BODY } from "../src/push/notify.ts";
+import { countsForPush } from "../src/messages/model.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";

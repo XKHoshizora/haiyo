@@ -456,7 +456,7 @@ async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "soc
  * `mark` is the one the run drew, as the port kept it from `begin` (port-impl.ts `RunFlags.mark`): only a run begun in
  * this process is posted, so in a group it is always there, and a reply there without one is thrown, never posted
  * uncleaned. What was cut for length — the text when it is `truncated`, the reasoning when it was cut here or the reply
- * was — also loses what the cut left at its very end of the mark or of a label (`withoutMarkAtCut`); `truncated` says
+ * was — also loses what the cut left at its very end of the mark or of a label (`withoutMarkPlaced`); `truncated` says
  * what it always said. The text then loses again any block that taking the mark out put together; a reply that was
  * nothing but the mark and labels is left with no visible text (null, below). Who its mentions mean is read once from that
  * text and stored with it (mentions.ts `mentionsAtSend`, Task M); of its citations those a link is drawn at are kept with
@@ -644,12 +644,9 @@ export async function postAsAgent(
   const kept = (p: Placed, tokens: boolean): { placed: Placed; truncated: boolean } => {
     let out = blockless ? withoutUnfinishedBlockPlaced(p) : p;
     if (proposal) out = hasVisibleText(proposal.visible) ? withoutProposalPlaced(out, proposal.visible) : { text: "", cites: [] };
-    let cut = reply.truncated;
-    const characters = Array.from(out.text);
-    if (characters.length > MESSAGE_TEXT_MAX) {
-      out = trimPlaced(cutPlaced(out, characters.slice(0, MESSAGE_TEXT_MAX).join("").length));
-      cut = true;
-    }
+    const limited = limitMessage(out, reply.truncated);
+    out = limited.placed;
+    const cut = limited.truncated;
     if (!proposal && (reply.stopped || cut)) out = withoutUnfinishedBlockPlaced(out);
     if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
     return { placed: out, truncated: cut };
@@ -944,17 +941,20 @@ export function citedFields(
   return { ...(cites.length > 0 ? { cites } : {}), ...webFields(refs, drawn) };
 }
 
+/** Count whole characters while keeping citation offsets in UTF-16 units. */
+function limitMessage(placed: Placed, truncated: boolean): { placed: Placed; truncated: boolean } {
+  const characters = Array.from(placed.text);
+  if (characters.length <= MESSAGE_TEXT_MAX) return { placed, truncated };
+  const end = characters.slice(0, MESSAGE_TEXT_MAX).join("").length;
+  return { placed: trimPlaced(cutPlaced(placed, end)), truncated: true };
+}
+
 /** `turnText` with where its text cites (`Placed`): what the extension's post stores beside the text (`citedFields`). */
 export function turnPlaced(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped">, mark: string | null): Placed | null {
   const refs = reply.refs ?? null;
   const kept = (p: Placed, tokens: boolean): Placed => {
-    let out = withoutUnfinishedBlockPlaced(p);
-    let cut = reply.truncated;
-    const characters = Array.from(out.text);
-    if (characters.length > MESSAGE_TEXT_MAX) {
-      out = trimPlaced(cutPlaced(out, characters.slice(0, MESSAGE_TEXT_MAX).join("").length));
-      cut = true;
-    }
+    const { placed, truncated: cut } = limitMessage(withoutUnfinishedBlockPlaced(p), reply.truncated);
+    let out = placed;
     if (reply.stopped || cut) out = withoutUnfinishedBlockPlaced(out);
     if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
     return out;

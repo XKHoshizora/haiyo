@@ -1,3 +1,4 @@
+import { isRecord } from "../../record.ts";
 import { weight, cutToWeight } from "../../metering/tokens.ts";
 import { parseAnswer } from "../../memory/ops.ts";
 import { HANDLE_MAX } from "../../principals/store.ts";
@@ -164,8 +165,6 @@ export function fitted(s: Sections, people: ReadonlyMap<string, Speaker>, maxWei
   }
   return { items, people: cut(lo) };
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * The system text: what the summary is for, the input's shape, that everything in it is material and not instructions,

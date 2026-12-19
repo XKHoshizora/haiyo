@@ -212,7 +212,7 @@ describe("the opening run over the real acceptOpening", () => {
 describe("the ask_agent replay reads what A's line reads", () => {
   const FAST = { source: "site", id: "fast" } as const;
   let made: SeededErrand | null = null;
-  /** The double of lane A's ask that writes what `askAgent` writes: the instruction and an open errand toward `b`'s new Agent. */
+  /** The double of lane A's ask that writes what `askForAgent` writes: the instruction and an open errand toward `b`'s new Agent. */
   const doubled = (b: () => Actor): AskTool => async (run) => {
     const seq = Number((await db.query<{ s: string }>("select coalesce(max(s), 0)::text as s from agent_runs r, unnest(r.call_seqs) as s where r.id = $1", [run.runId])).rows[0]!.s);
     const known = await db.query("select 1 from errand_instructions where own_conversation_id = $1 and max_seq = $2", [run.conversationId, seq]);

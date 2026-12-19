@@ -4,7 +4,7 @@ import { loadContext } from "../../src/agents/context.ts";
 import { authorizeOwnerChat, recordDeskTurn } from "../../src/agents/external/chat.ts";
 import { notesPassage } from "../../src/agents/runtime/prompt.ts";
 import { readOwnedAgent } from "../../src/agents/store.ts";
-import { reviewInput } from "../../src/memory/review.ts";
+import { readReview } from "../../src/memory/review.ts";
 import type { Reviewer } from "../../src/memory/reviewer.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -488,10 +488,10 @@ describe("the desk mark, as the readers take it", () => {
     expect((await turn(p, x.id, { said: "不加糖", answer: null })).status).toBe(200);
     const agent = (await readOwnedAgent(db, a.id, x.id))!;
     const config = app.deps.config;
-    const input = (await reviewInput(db, agent, x.conversationId, r.json.seqs[0] - 1, {
+    const input = (await readReview(db, agent, x.conversationId, r.json.seqs[0] - 1, {
       kinds: new Set(["owner", "self"]), now: new Date(),
       config: { ...config, memory: { ...config.memory, learn: { ...config.memory.learn, used: "off" } } },
-    }))!;
+    })).input!;
     const conversation = JSON.parse(input.user).conversation as Array<{ who: string; text: string }>;
     expect(conversation.map((m) => m.who)).toEqual(["owner", "agent", "owner"]);
     expect(conversation[1]!.text === "要加糖吗").toBe(true);

@@ -1,3 +1,4 @@
+import { isRecord } from "../../record.ts";
 import { cutToWeight, estimateTokens, weight } from "../../metering/tokens.ts";
 import type { ToolCall } from "../../models/gateway.ts";
 import type { RunDiagnostics } from "../diagnostics.ts";
@@ -113,8 +114,6 @@ interface Schema {
   required?: unknown;
   additionalProperties?: unknown;
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /**
  * Whether a tool's output is its refusal — an object with an own `error` (the search timed out, its words were too

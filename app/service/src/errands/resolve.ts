@@ -60,8 +60,11 @@ const LETTER_NUMBER_MARK = /^[\p{L}\p{N}\p{M}]$/u;
 export function isWord(c: string | undefined): boolean {
   return c !== undefined && (c === "_" || (LETTER_NUMBER_MARK.test(c) && !UNSPACED.test(c)));
 }
+// Test seam: Check boundary classification independently of the final match.
 export const isUnspaced = (c: string): boolean => UNSPACED.test(c);
+// Test seam: Check combining marks at individual code points.
 export const isMark = (c: string): boolean => MARK.test(c);
+// Test seam: Check ignorable characters before matching can hide their effect.
 export const isDefaultIgnorable = (c: string): boolean => DEFAULT_IGNORABLE.test(c);
 
 /**
@@ -92,6 +95,7 @@ function foldChars(c: string): string[] {
 }
 
 /** The fold of one code point alone (what the Unicode-table hash pins, and what decides that a code point is invisible here). */
+// Test seam: Property tests compare each fold with its expansion.
 export const foldCodePoint = (c: string): string => foldChars(c).join("");
 
 /** A folded text: its characters, each knowing its NFC code point, and where each NFC code point stands in the typed text. */
@@ -783,7 +787,7 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   return { outcome: "selected", selection, strong: strength(y, selection) };
 }
 
-/** The whole of it with verdicts given per key, synchronously (tests; the service judges between `judged` and `decide`). */
+// Test seam: Supply deterministic verdicts between reading and deciding and inspect which keys were judged.
 export function resolveText(
   input: string | readonly string[],
   rows: readonly Row[],

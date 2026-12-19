@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { catalogue } from "./catalogue.ts";
-import { undated, type Abilities, type CatalogEntry } from "./hint-index.ts";
+import { mediaAbilities, undated, type Abilities, type CatalogEntry } from "./hint-index.ts";
 import type { ModelLevel } from "./levels.ts";
 
-export { ABILITY_KEYS, abilitiesOf, mergedAbilities, type Abilities } from "./hint-index.ts";
+export { abilitiesOf, type Abilities } from "./hint-index.ts";
 
 /**
  * What a provider's model can do, as far as its name tells: hints for its owner, who can change them when adding it
@@ -56,11 +56,7 @@ export function makerFamily(maker: unknown): ModelFamily | undefined {
  */
 export const abilitiesView = {
   reportedTools: z.literal(true).optional(),
-  audioIn: z.literal(true).optional(),
-  videoIn: z.literal(true).optional(),
-  imageOut: z.literal(true).optional(),
-  videoOut: z.literal(true).optional(),
-  audioOut: z.literal(true).optional(),
+  ...mediaAbilities,
 };
 
 export interface ModelHints extends NameHints, Abilities {

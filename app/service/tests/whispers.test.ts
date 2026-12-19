@@ -14,7 +14,7 @@ import {
   WHISPER_OPEN_DAYS,
   WHISPER_SWEEP_BATCH,
   WHISPER_TEXT_MAX,
-  whisperBody,
+  checkBody,
   type Whisper,
   type WhisperBody,
 } from "../src/whispers/store.ts";
@@ -202,7 +202,7 @@ describe("a body that could not be stored or would weigh on every sync", () => {
     expect(WHISPER_DETAIL_MAX).toBe(8192);
     const w = await world();
     for (const [what, body] of REFUSED) {
-      expect([what, whisperBody(body)]).toEqual([what, null]);
+      expect([what, checkBody(body)]).toEqual([what, { refused: expect.any(String) }]);
       const after = await db.tx(async (t) => {
         expect([what, await make(t, w, body)]).toEqual([what, null]);
         // The caller's transaction goes on: nothing it was doing was aborted.

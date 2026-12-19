@@ -8,9 +8,6 @@ import { endGrants, liftBlockBar, setBar, withPersonEndings } from "./agent-cont
 import { endFriendshipsOnBlock } from "./friendships.ts";
 import { lockPair } from "./pair.ts";
 
-// The read-only pair questions live in relations.ts (a leaf module conversations can import).
-export { canDirectSend } from "./relations.ts";
-
 export interface BlockResult {
   /** False when the block already existed. */
   created: boolean;

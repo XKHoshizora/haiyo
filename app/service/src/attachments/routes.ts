@@ -24,7 +24,6 @@ import { withoutMetadata } from "./strip.ts";
  * not counted.
  */
 export const UPLOADS_PER_HOUR = 200;
-export { sanitizeFileName };
 /** The one multipart part an upload consists of. */
 export const FILE_FIELD = "file";
 

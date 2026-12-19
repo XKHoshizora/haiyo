@@ -26,6 +26,9 @@ import type { Envelope, Rendered } from "./view.ts";
  * Agent as for any). An external Agent has no model of its own, so 帮我起草 stays hidden for it, as W1 built it.
  */
 
+/** An unaccepted local offer can be offered again after this many seconds. */
+export const OFFER_EXPIRES_SECONDS = 60;
+
 // ───────── pairing (wiring §2 "Pairing")
 
 /** A pairing code: 8 characters of this alphabet (no 0 O 1 I L: read aloud and typed), single use, 10 minutes (migration 103). */
@@ -63,6 +66,7 @@ export const pairClaim = z.strictObject({
    */
   products: z.array(z.enum(PRODUCTS)).max(PRODUCTS.length),
 });
+// Test seam: The connector checks the claim shape against the service at compile time.
 export type PairClaim = z.infer<typeof pairClaim>;
 
 /** What the connector signs to ask how its claim stands: only the key that claimed the code is answered. */
@@ -176,6 +180,7 @@ export interface TestTurn {
  * kept. An allowlist: never the product's words.
  */
 export const CHECK_FAILURES = ["self_check_failed", "key_refused"] as const;
+// Test seam: The connector checks that both ends agree on failure codes.
 export type CheckFailure = (typeof CHECK_FAILURES)[number];
 
 /** `POST /api/agents/:id/external/disconnect` → 204. */
@@ -302,6 +307,7 @@ export function setHubControl(c: HubControl | null, only?: HubControl): void {
 
 // ───────── migrations this pass adds (097–099 are the review branch's; 100–105 are the lane's)
 
+// Test seam: Contract tests pin the migrations behind the wire protocol.
 export const EXTERNAL_MIGRATIONS = {
   /** H1: `agent_runs.processor`, written at acceptance (EI-10). */
   runProcessor: "106_external_run_processor",

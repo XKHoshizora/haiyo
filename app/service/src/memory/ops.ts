@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import { modelNote } from "./clean.ts";
 import { isDirection, type Direction } from "./manner-questions.ts";
 import type { NoteKind } from "./store.ts";
@@ -87,10 +88,17 @@ export function parseAnswer(answer: string): unknown {
 /** What two texts must differ in to be different: lower case, no whitespace, no punctuation. */
 export const sameKey = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}]/gu, "");
 
-const hasExactly = (o: Record<string, unknown>, keys: string[]): boolean => {
+export const hasExactly = (o: Record<string, unknown>, keys: string[]): boolean => {
   const own = Object.keys(o);
   return own.length === keys.length && keys.every((k) => Object.hasOwn(o, k));
 };
+
+/** Both kinds of memory review use the same envelope, with their own rules for the operations inside. */
+export function operationList(answer: string): unknown[] {
+  const parsed = parseAnswer(answer);
+  if (!isRecord(parsed)) return [];
+  return Array.isArray(parsed.ops) ? parsed.ops : [];
+}
 
 function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<string> = new Set(), manners: MannerIds = NO_MANNERS): Op | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
@@ -143,10 +151,7 @@ function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<strin
  */
 export function refusedInPlace(answer: string, refs: ReadonlySet<string>, manners = false): boolean {
   try {
-    const parsed = parseAnswer(answer);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
-    const list = (parsed as { ops?: unknown }).ops;
-    if (!Array.isArray(list)) return false;
+    const list = operationList(answer);
     const looked = new Set(lookedAt(list, manners));
     return list.some((raw) => {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
@@ -177,10 +182,7 @@ export function parseOps(
   manners: MannerIds = NO_MANNERS,
 ): Op[] {
   try {
-    const parsed = parseAnswer(answer);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
-    const list = (parsed as { ops?: unknown }).ops;
-    if (!Array.isArray(list)) return [];
+    const list = operationList(answer);
     const seen = new Set(existing.map(sameKey));
     const mentioned = new Set<string>();
     const usedRefs = new Set<string>();

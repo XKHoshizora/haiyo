@@ -13,11 +13,11 @@ import {
   mapEndpointTypes,
   modelRoute,
   protocolSet,
-  rootUrl,
   shownMainAddress,
   type ModelSource,
   type ProviderInterfaces,
 } from "../src/providers/interfaces.ts";
+import { rootUrl } from "../src/providers/base-url.ts";
 
 /**
  * The pure rules of one provider with several interfaces (docs/design/2026-12-04-provider-endpoints.md §2, §3):

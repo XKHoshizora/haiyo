@@ -133,7 +133,7 @@ export function childOptions(): { env: Record<string, string>; cwd: string; stdi
 }
 
 let started = 0;
-/** Children started by this process so far: for tests (a path that must start none). */
+// Test seam: Check that rejected inputs never start an extraction child.
 export const childrenStarted = (): number => started;
 
 /**
@@ -242,7 +242,7 @@ export interface Slot {
 
 let running = false;
 const queue: Array<{ hand: (slot: Slot) => void }> = [];
-/** Calls waiting for the child slot now: for tests and diagnostics. */
+// Test seam: Observe queue pressure without racing a worker.
 export const callsWaiting = (): number => queue.length;
 
 function slot(waited: boolean): Slot {

@@ -3,13 +3,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { admitExternal } from "../../src/agents/external/admit.ts";
 import { parseStanding, writeAsks, type Ask, type WithExternal } from "../../src/agents/external/authority.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { createWaitingSeam, expireWaiting, releaseWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, expireDue, releaseWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
 import { postAsAgent } from "../../src/agents/conversation.ts";
 import { actOnTriggered, maybeTrigger } from "../../src/agents/runs.ts";
 import { externalViewSql } from "../../src/agents/routes.ts";
 import { lockAgent, readOwnedAgent } from "../../src/agents/store.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import { appendSystem, companyLine, companyOf, discloseErrandReceived, discloseProcessor, externalLines, processorOf, renderNotice } from "../../src/conversations/system.ts";
+import { appendSystem, companyLine, companyOf, discloseErrandReceived, discloseProcessor, processorOf, renderNotice } from "../../src/conversations/system.ts";
 import { deliver, storeAskNames } from "../../src/errands/deliver.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import {
@@ -441,15 +441,18 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     expect("external" in after.body).toBe(false);
   });
 
-  it("externalLines (for an errand's card, S7): the lines of the external Agents among the ids, in the order given; none for in-site Agents and people", async () => {
+  it("Social notices include the lines of the external Agents among the ids, in the order given; none for in-site Agents and people", async () => {
     const owner = await signUp(app, `eo${tag()}`);
     const x = await external(owner, "阿外", { product: "opencode", processor: "OpenAI" });
     const y = await external(owner, "阿二", { product: "antigravity" });
     const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
-    expect(await externalLines(db, [y.id, z.id, owner.id, x.id])).toEqual([
+    const event = { event: "social_opened" as const, actorId: x.id, agentIds: [y.id, z.id, owner.id, x.id], ownerIds: [owner.id] };
+    const plain = await renderNotice(db, x.conversationId, event);
+    expect(await on(() => renderNotice(db, x.conversationId, event))).toBe([
+      plain,
       "阿二 是外接的 Antigravity，阿二 读到的内容会交给 Google 处理和保存。",
       "阿外 是外接的 OpenCode，阿外 读到的内容会交给 OpenAI 处理和保存。",
-    ]);
+    ].join(""));
   });
 
   it("IN-SITE AGENTS ARE UNCHANGED: an in-site Agent's join renders the same sentence with the switch off and on, and only the notice's one names statement differs", async () => {
@@ -908,7 +911,7 @@ describe("Finding 3 — 留言 receipts on the sender's messages (`messages/read
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() - interval '8 days')`,
         [old.id, old.agent_id, old.owner_id, old.conversation_id, old.seq, old.caller_id, old.lane, old.via, old.askers, old.receipt_to, old.converted],
       );
-      await db.tx((t) => expireWaiting(t));
+      await db.tx((t) => expireDue(t));
       const expiredPage = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
       expect(expiredPage.find((m) => m.seq === seq2)?.receipts).toEqual([
         { agentId: x.id, state: "expired", text: WAITING_COPY.expired("主人甲", "阿外") },

@@ -213,12 +213,12 @@ export class Hub {
     this.timer.unref();
   }
 
-  /** Whether the heartbeat runs on its timer. */
+  // Test seam: Observe whether teardown stopped the heartbeat.
   get beating(): boolean {
     return this.timer !== null;
   }
 
-  /** Resolves once no delivery is queued or under way (for tests: what a finished test leaves running). */
+  // Test seam: Wait for outstanding deliveries before assertions and database teardown.
   async idle(): Promise<void> {
     while (!this.stopped && this.queues.size > 0) await new Promise<void>((r) => setImmediate(r));
   }

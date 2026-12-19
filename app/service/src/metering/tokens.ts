@@ -1,3 +1,4 @@
+import { isCount } from "./prices.ts";
 import type { Protocol } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 
@@ -143,7 +144,6 @@ export const MIN_LEARNED_ESTIMATE = 200;
 export const LEARN_LOCK_WAIT_MS = 100;
 
 const clampRatio = (r: number): number => Math.min(MAX_RATIO, Math.max(MIN_RATIO, r));
-const isWhole = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
 
 /** Where learning says that a sample was skipped; settlement passes its own. */
 export interface RatioLog {
@@ -216,8 +216,8 @@ export async function readRatio(q: Tx, key: string): Promise<number> {
  * skipped, the transaction goes on, and `log` is told the database's error code — nothing of any text.
  */
 export async function learnRatio(q: Tx, key: string, estimatedInput: number, reportedInput: number, log?: RatioLog): Promise<void> {
-  if (!isWhole(estimatedInput) || estimatedInput < MIN_LEARNED_ESTIMATE) return;
-  if (!isWhole(reportedInput) || reportedInput === 0) return;
+  if (!isCount(estimatedInput) || estimatedInput < MIN_LEARNED_ESTIMATE) return;
+  if (!isCount(reportedInput) || reportedInput === 0) return;
   const sample = clampRatio(reportedInput / estimatedInput);
   try {
     await inSavepoint(q, async () => {

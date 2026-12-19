@@ -13,7 +13,6 @@ import { remarkShape } from "../messages/principals.ts";
 import { agentSeenSql, findByHandle, HANDLE_PATTERN } from "../principals/store.ts";
 import { requirePrincipal } from "../session.ts";
 import { blockChanged, blockPrincipal, unblockPrincipal, type BlockResult } from "./blocks.ts";
-import type { SocialListener } from "./events.ts";
 import {
   decideRequest,
   readRequest,
@@ -32,11 +31,6 @@ const STATUS: Record<Refusal, number> = {
   request_expired: 409,
   request_not_pending: 409,
 };
-
-/** Subscribe to "these principals' friends/blocks/requests changed" (fires after commit). Returns unsubscribe. */
-export function onSocialChanged(app: FastifyInstance, fn: SocialListener): () => void {
-  return app.deps.social.on(fn);
-}
 
 // (`remark`: the caller's own 备注名 for them, only when they gave one — principals/remarks.ts.)
 const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), ...remarkShape });

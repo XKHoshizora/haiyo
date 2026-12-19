@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { imageEditEngineOf } from "../src/app.ts";
-import { DEFAULT_IMAGES, loadConfig } from "../src/config.ts";
+import { loadConfig } from "../src/config.ts";
 import { editOf, inputQuoteOf, quoteWith, fuseMicroUsd, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady, quoteOf } from "../src/images/settings.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -15,7 +15,7 @@ const images = (value: unknown) => loadConfig({ ...base, IMAGES: JSON.stringify(
 describe("IMAGES", () => {
   it("unset: off, the owner's model, one size and quality, no price, no cost, no fuse — not ready, no quote", () => {
     const c = loadConfig(base).images;
-    expect(c).toEqual(DEFAULT_IMAGES);
+    expect(c).toEqual(images({}));
     expect(c.enabled).toBe(false);
     expect(c.model).toMatchObject({ id: "gpt-image-2.6-sunburst", model: "gpt-image-2.6-sunburst", vendor: "OpenAI", baseUrl: null, apiKeyEnv: null, safetyIdentifier: false, size: "1024x1024", quality: "low", pointsMicro: null, costMicroUsd: null });
     expect([c.timeoutMs, c.finalWordsMs, c.siteUsdPerDay]).toEqual([100_000, 15_000, null]);

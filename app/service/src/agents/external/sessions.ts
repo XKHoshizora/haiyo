@@ -77,6 +77,7 @@ export function heldDigest(p: Pick<Projection, "system" | "entries">, answer: re
  * digest equals `p`'s cut at the same `upto`, something follows it, and this run consumed it; otherwise FRESH — the epoch raised (1 for a
  * session not yet made) and the stored prefix cleared in one statement, so two runs that both start fresh never share an epoch.
  */
+// Test seam: Resume decisions stay covered while the hub sends full history.
 export async function startSession(q: Queryable, key: SessionKey, p: Pick<Projection, "system" | "entries">): Promise<SessionStart> {
   const { rows } = await q.query<{ epoch: number; prefix_digest: string | null; prefix_upto: string | null }>(
     "select epoch, prefix_digest, prefix_upto::text from external_sessions where agent_id = $1 and conversation_id = $2",
@@ -111,6 +112,7 @@ export async function startSession(q: Queryable, key: SessionKey, p: Pick<Projec
  * nothing a later projection can be compared with — an unplaced entry, an answer not verified, a file sent as a ref — has its prefix
  * cleared: the next run starts fresh.
  */
+// Test seam: Keep the persistence contract paired with the dormant resume path.
 export async function recordSession(
   q: Queryable,
   key: SessionKey,

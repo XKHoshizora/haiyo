@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
-import { askAgent, createAskTool } from "../src/errands/ask.ts";
+import { askForAgent, createAskTool } from "../src/errands/ask.ts";
 import { readRecord } from "../src/errands/askback.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { readErrand } from "../src/errands/store.ts";
@@ -313,11 +313,11 @@ describe("the ask tool over resolver v4", () => {
   });
 });
 
-describe("askAgent re-reads eligibility and strength in its transaction (R-k)", () => {
+describe("askForAgent re-reads eligibility and strength in its transaction (R-k)", () => {
   async function ask(targetId: string, selection: { by: "name" | "handle"; unique: boolean; co: boolean; untainted: boolean; confirmed: boolean }) {
     const seq = await message(x.own, a.id, "（指令）");
     const runId = await run([seq]);
-    return askAgent({ db, config: config(), log }, { ownerId: a.id, agentId: x.id, targetId, ownConversationId: x.own, runId, maxSeq: seq, callSeqs: [seq], selection });
+    return askForAgent({ db, config: config(), log }, { ownerId: a.id, agentId: x.id, targetId, ownConversationId: x.own, runId, maxSeq: seq, callSeqs: [seq], selection });
   }
 
   test("a selection by name whose relationship is gone since → whose (not_eligible); nothing started", async () => {

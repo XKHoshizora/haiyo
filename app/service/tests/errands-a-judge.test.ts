@@ -10,7 +10,7 @@ import {
   askVaultNote,
   INTENT,
   INTENT_QUESTION,
-  intent,
+  intentScored,
   NAMED,
   NAMED_QUESTION,
   RELATED,
@@ -85,7 +85,7 @@ describe("intent", () => {
       [0.49, "no"],
     ] as const) {
       judge.answer(() => ({ intent: intentIs(p) }));
-      expect(await intent(deps(), owner, TEXT, WHO)).toBe(want);
+      expect((await intentScored(deps(), owner, TEXT, WHO)).verdict).toBe(want);
     }
     expect(judge.calls).toHaveLength(3);
     expect(await errandCalls()).toBe(3);
@@ -94,13 +94,13 @@ describe("intent", () => {
 
   test("the state is { said, who, others } (J3b, reading c): A's words unmarked and verbatim, the typed text of the key asked about, the other keys as given; ONE choice question, INTENT's eight options", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
-    await intent(deps(), owner, TEXT, WHO);
+    await intentScored(deps(), owner, TEXT, WHO);
     // No other key given: others is [].
     expect(judge.calls[0]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默", others: [] }));
-    await intent(deps(), owner, TEXT, WHO, { others: ["小林"] });
+    await intentScored(deps(), owner, TEXT, WHO, { others: ["小林"] });
     expect(judge.calls[1]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默", others: ["小林"] }));
     judge.calls.splice(0);
-    await intent(deps(), owner, TEXT, WHO);
+    await intentScored(deps(), owner, TEXT, WHO);
     expect(judge.calls[0]!.questions).toEqual([{ key: "intent", type: "choice", instructions: INTENT, options: INTENT_QUESTION.options }]);
     expect(Object.keys(judge.calls[0]!.questions[0]!.type === "choice" ? judge.calls[0]!.questions[0]!.options : {})).toEqual([
       "ask_contact",
@@ -113,7 +113,7 @@ describe("intent", () => {
       "not_name",
     ]);
     // The owner's own 【】 stays as typed: nothing is marked any more.
-    await intent(deps(), owner, "【小林】让阿默去", "阿默");
+    await intentScored(deps(), owner, "【小林】让阿默去", "阿默");
     expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "【小林】让阿默去", who: "阿默", others: [] });
   });
 
@@ -130,39 +130,39 @@ describe("intent", () => {
     ];
     for (const [name, script] of cases) {
       judge.answer(script as never);
-      expect(await intent(deps(config(at)), owner, TEXT, WHO), name).toBe("unavailable");
+      expect((await intentScored(deps(config(at)), owner, TEXT, WHO)).verdict, name).toBe("unavailable");
     }
     // Whole, and low: no.
     judge.answer(() => ({ intent: intentIs(0.1) }));
-    expect(await intent(deps(config(at)), owner, TEXT, WHO)).toBe("no");
+    expect((await intentScored(deps(config(at)), owner, TEXT, WHO)).verdict).toBe("no");
   });
 
   test("intentAt null: unavailable, and no call", async () => {
     judge.answer(() => ({ intent: intentIs(0.99) }));
-    expect(await intent(deps(config({ intentAt: null })), owner, TEXT, WHO)).toBe("unavailable");
+    expect((await intentScored(deps(config({ intentAt: null })), owner, TEXT, WHO)).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(await errandCalls()).toBe(0);
   });
 
   test("a JudgeError, a missing key, no judgement model: unavailable", async () => {
     judge.answer(() => new JudgeError("timeout"));
-    expect(await intent(deps(), owner, TEXT, WHO)).toBe("unavailable");
+    expect((await intentScored(deps(), owner, TEXT, WHO)).verdict).toBe("unavailable");
     judge.answer(() => ({}));
-    expect(await intent(deps(), owner, TEXT, WHO)).toBe("unavailable");
-    expect(await intent({ ...deps(), judge: null }, owner, TEXT, WHO)).toBe("unavailable");
-    expect(await intent(deps({ ...config(), judge: null }), owner, TEXT, WHO)).toBe("unavailable");
+    expect((await intentScored(deps(), owner, TEXT, WHO)).verdict).toBe("unavailable");
+    expect((await intentScored({ ...deps(), judge: null }, owner, TEXT, WHO)).verdict).toBe("unavailable");
+    expect((await intentScored(deps({ ...config(), judge: null }), owner, TEXT, WHO)).verdict).toBe("unavailable");
   });
 
   test("the owner's judgePerOwnerDay used: unavailable, nothing sent, counted refused {which}", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     await seedErrands(owner, 300);
-    expect(await intent(deps(), owner, TEXT, WHO)).toBe("unavailable");
+    expect((await intentScored(deps(), owner, TEXT, WHO)).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(await errandCalls()).toBe(300);
     expect(refused()).toEqual([expect.objectContaining({ metric: "errand_judge_refused", which: "intent", reason: "owner" })]);
     // Another owner is not held by it.
     const other = (await signUp(app, `judgeother${++names}`)).id;
-    expect(await intent(deps(), other, TEXT, WHO)).toBe("yes");
+    expect((await intentScored(deps(), other, TEXT, WHO)).verdict).toBe("yes");
   });
 
   test("errands' share of the site's day reached (by any owners): unavailable, nothing sent", async () => {
@@ -170,8 +170,8 @@ describe("intent", () => {
     const other = (await signUp(app, `judgeother${++names}`)).id;
     // (The share as configured — `ERRANDS.judgeShare`, 0.3 since I3's flip, 0.2 before.)
     await seedErrands(other, app.deps.config.errands.judgeShare * JUDGE.dailyLimit - 1);
-    expect(await intent(deps(), owner, TEXT, WHO)).toBe("yes");
-    expect(await intent(deps(), owner, TEXT, WHO)).toBe("unavailable");
+    expect((await intentScored(deps(), owner, TEXT, WHO)).verdict).toBe("yes");
+    expect((await intentScored(deps(), owner, TEXT, WHO)).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(1);
     expect(refused()).toEqual([expect.objectContaining({ which: "intent", reason: "share" })]);
   });
@@ -187,7 +187,7 @@ describe("intent", () => {
     expect(await reserveIntent(deps(), owner, 3)).toBe(true);
     expect(await errandCalls()).toBe(300);
     expect(await siteCalls()).toBe(3);
-    for (let i = 0; i < 3; i++) expect(await intent(deps(), owner, TEXT, WHO, { reserved: true })).toBe("yes");
+    for (let i = 0; i < 3; i++) expect((await intentScored(deps(), owner, TEXT, WHO, { reserved: true })).verdict).toBe("yes");
     expect(judge.calls).toHaveLength(3);
     expect(await errandCalls()).toBe(300);
     // No judgement model: refused, nothing counted.
@@ -197,8 +197,8 @@ describe("intent", () => {
   test("two calls racing for the owner's 300th: one is sent", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     await seedErrands(owner, 299);
-    const both = await Promise.all([intent(deps(), owner, TEXT, WHO), intent(deps(), owner, TEXT, WHO)]);
-    expect([...both].sort()).toEqual(["unavailable", "yes"]);
+    const both = await Promise.all([intentScored(deps(), owner, TEXT, WHO), intentScored(deps(), owner, TEXT, WHO)]);
+    expect(both.map((answer) => answer.verdict).sort()).toEqual(["unavailable", "yes"]);
     expect(judge.calls).toHaveLength(1);
     expect(await errandCalls()).toBe(300);
   });
@@ -230,7 +230,7 @@ describe("the shares of the site's day", () => {
     judge.answer(() => ({ sort: 0.99, intent: intentIs(0.9) }));
     expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(judge.calls).toHaveLength(0);
-    expect(await intent(deps(c), owner, TEXT, WHO)).toBe("yes");
+    expect((await intentScored(deps(c), owner, TEXT, WHO)).verdict).toBe("yes");
   });
 
   test("with ERRANDS off, an ordinary note sort makes no errand query (fix round 1, I-4): a failing errand table cannot fail it", async () => {
@@ -250,7 +250,7 @@ describe("the shares of the site's day", () => {
     await seedSite(JUDGE.dailyLimit);
     judge.answer(() => ({ sort: 0.99, intent: intentIs(0.9) }));
     expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
-    expect(await intent(deps(c), owner, TEXT, WHO)).toBe("unavailable");
+    expect((await intentScored(deps(c), owner, TEXT, WHO)).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(refused()).toEqual([expect.objectContaining({ which: "intent", reason: "site" })]);
   });

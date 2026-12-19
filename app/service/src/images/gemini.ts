@@ -1,5 +1,6 @@
-import { BASE64, cappedText, cleanCategory, count, DECODED_MAX_BYTES, isRecord, said, thrownOutcome, type ImageEngine, type ImageEngineLog, type ImageOutcome } from "./engine.ts";
-import { keyNow, type KeySource } from "../site-keys.ts";
+import { isRecord } from "../record.ts";
+import { cappedText, cleanCategory, count, decodedImage, DECODED_MAX_BYTES, imageBody, said, startImageRequest, thrownOutcome, type ImageEngine, type ImageEngineLog, type ImageOutcome } from "./engine.ts";
+import type { KeySource } from "../site-keys.ts";
 import { fitTogether } from "./fit.ts";
 
 /**
@@ -58,17 +59,11 @@ export function geminiImages(o: GeminiImagesOptions): ImageEngine {
   return {
     model: o.model,
     async generate(prompt, { signal, timeoutMs, inputs = [] }) {
-      const started = performance.now();
-      const timeout = AbortSignal.timeout(timeoutMs);
+      const request = startImageRequest(o.apiKey, timeoutMs, o.log, o.model, inputs.length);
+      if (request.failure) return request.failure;
+      const { started, timeout, key } = request;
       let out: ImageOutcome;
       let http: number | undefined;
-      // The key as it is now. None (it was cleared since the reply was offered the tool): nothing is sent — the site's account to mend.
-      const key = keyNow(o.apiKey);
-      if (key === null) {
-        out = { kind: "failed", reason: "account" };
-        said(o.log, o.model, out, { http, ms: 0, inputs: inputs.length });
-        return out;
-      }
       try {
         // What the pictures may be together: the request's limit less the prompt and the frame, as the bytes base64 makes four of three of.
         const room = maxRequest - FRAME_BYTES - Buffer.byteLength(JSON.stringify(prompt)) - PART_BYTES * inputs.length;
@@ -101,13 +96,9 @@ export function geminiImages(o: GeminiImagesOptions): ImageEngine {
 
 /** A 200's body: the picture and the usage, a refusal, or why there is no picture. */
 function read(text: string, maxDecoded: number): ImageOutcome {
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    return { kind: "failed", reason: "bad_json" };
-  }
-  if (!isRecord(body)) return { kind: "failed", reason: "no_image" };
+  const parsed = imageBody(text);
+  if ("failure" in parsed) return parsed.failure;
+  const { body } = parsed;
   const blocked = isRecord(body.promptFeedback) ? body.promptFeedback.blockReason : undefined;
   if (typeof blocked === "string" && blocked !== "" && blocked !== "BLOCK_REASON_UNSPECIFIED") return { kind: "refused", category: cleanCategory(blocked) ?? "" };
   const candidates = Array.isArray(body.candidates) ? body.candidates.filter(isRecord) : [];
@@ -122,14 +113,9 @@ function read(text: string, maxDecoded: number): ImageOutcome {
       break;
     }
   }
-  if (b64 === "" || !BASE64.test(b64)) return { kind: "failed", reason: "no_image" };
-  if (Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0) > maxDecoded) return { kind: "failed", reason: "too_large" };
-  const bytes = Buffer.from(b64, "base64");
-  if (bytes.length === 0) return { kind: "failed", reason: "no_image" };
   const meta = isRecord(body.usageMetadata) ? body.usageMetadata : null;
   const input = meta ? count(meta.promptTokenCount) : null;
   const output = meta ? count(meta.candidatesTokenCount) : null;
   const total = meta ? count(meta.totalTokenCount) : null;
-  const usage = { ...(input !== null ? { inputTokens: input } : {}), ...(output !== null ? { outputTokens: output } : {}), ...(total !== null ? { totalTokens: total } : input !== null && output !== null ? { totalTokens: input + output } : {}) };
-  return { kind: "made", bytes, ...(Object.keys(usage).length > 0 ? { usage } : {}) };
+  return decodedImage(b64, maxDecoded, input, output, total);
 }

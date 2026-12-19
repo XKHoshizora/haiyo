@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createInvite } from "../src/auth/invites.ts";
+import { makeInvite } from "../src/auth/invites.ts";
 import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -31,7 +31,7 @@ const rename = (who: Actor, handle: string, more: Record<string, unknown> = {}) 
 const changedDaysAgo = (who: Actor, days: number) => db.query("update principals set handle_changed_at = now() - make_interval(days => $2) where id = $1", [who.id, days]);
 
 async function register(handle: string) {
-  const inviteCode = await createInvite(db, { ttlHours: 1 });
+  const inviteCode = (await makeInvite(db, { ttlHours: 1 })).code;
   return api(app, null, "POST", "/api/register", { inviteCode, email: `${handle}-${Date.now()}@example.test`, password: "a-long-password-1", displayName: handle, handle, ...TERMS });
 }
 

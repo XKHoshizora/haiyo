@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { eraseDue, ERASED_NAME, ERASURE_PLAN, planStatements } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
-import { createInvite } from "../src/auth/invites.ts";
+import { makeInvite } from "../src/auth/invites.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -179,7 +179,7 @@ describe("after 14 days: erased for good", () => {
     expect((await db.query("select count(*)::int as n from principals where handle = $1", [w.p.handle])).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int as n from reserved_handles where handle = $1", [w.p.handle])).rows[0].n).toBe(0);
     const register = async (handle: string) =>
-      api(app, null, "POST", "/api/register", { inviteCode: await createInvite(db, { ttlHours: 1 }), email: w.p.email, password: "another-password-1", displayName: "新的我", handle, ...TERMS });
+      api(app, null, "POST", "/api/register", { inviteCode: (await makeInvite(db, { ttlHours: 1 })).code, email: w.p.email, password: "another-password-1", displayName: "新的我", handle, ...TERMS });
     expect((await register(w.p.handle)).json).toMatchObject({ error: "handle_taken" });
     expect((await register(`n${w.p.handle}`.slice(0, 24))).status).toBe(201);
   });

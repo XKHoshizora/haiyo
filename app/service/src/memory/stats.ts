@@ -1,3 +1,4 @@
+import { drainPending } from "../pending.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../accounts/store.ts";
 import type { Queryable } from "../db.ts";
@@ -21,9 +22,9 @@ export function configureStats(options: { siteTimezone: string; log: Pick<Fastif
 /** The counts under way: a test waits for them (`settled`). */
 const pending = new Set<Promise<void>>();
 
-/** Resolves once every count started so far has been written (or has failed): for tests; the service never waits for one. */
-export async function settled(): Promise<void> {
-  while (pending.size > 0) await Promise.allSettled([...pending]);
+// Test seam: Wait for asynchronous counters before assertions and database teardown.
+export function settled(): Promise<void> {
+  return drainPending(pending);
 }
 
 const UPSERT =

@@ -4,8 +4,8 @@ import type { Config } from "../src/config.ts";
 import type { Tx } from "../src/db.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import { renderNotice } from "../src/conversations/system.ts";
-import { askAgent, type AskDeps } from "../src/errands/ask.ts";
-import { deliver, noticeWithAskNames } from "../src/errands/deliver.ts";
+import { askForAgent, type AskDeps } from "../src/errands/ask.ts";
+import { deliver, noticeDetailWithAskNames } from "../src/errands/deliver.ts";
 import { acceptOpening, postOpening, type OpeningDeps, type PostDeps } from "../src/errands/opening.ts";
 import type { AfterCommit } from "../src/errands/seams.ts";
 import { addDelivery, endErrand } from "../src/errands/store.ts";
@@ -346,13 +346,13 @@ async function askingRun(owner: Actor, x: AgentOf): Promise<{ runId: string; seq
 const askDeps = (): AskDeps => ({ db, config: config(), log });
 async function ask(owner: Actor, x: AgentOf, y: AgentOf) {
   const r = await askingRun(owner, x);
-  return askAgent(askDeps(), { ownerId: owner.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+  return askForAgent(askDeps(), { ownerId: owner.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
 }
 const rename = (id: string, name: string) => db.query("update principals set display_name = $2 where id = $1", [id, name]);
 async function systemMessages(conversationId: string): Promise<StoredMessage[]> {
   return (await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.kind = 'system' order by m.seq`, [conversationId])).rows.map(toStored);
 }
-type NoticeEvent = Parameters<typeof noticeWithAskNames>[1];
+type NoticeEvent = Parameters<typeof noticeDetailWithAskNames>[1];
 
 describe("A7: names stored with the errand; a reciprocal ask before the post", () => {
   test("a line delivered after renames, and B's card at the post, name everyone as they were at the ask; askedBy too", async () => {
@@ -398,10 +398,10 @@ describe("A7: names stored with the errand; a reciprocal ask before the post", (
       { event: "errand_vault", actorId: x.id, errandId, revision: 0 },
       ...codes.map((code) => ({ event: "errand_line", actorId: x.id, errandId, code, n: 0 })),
     ] as NoticeEvent[];
-    for (const e of events) expect(await noticeWithAskNames(db, e)).toBe(await renderNotice(db, x.own, e));
+    for (const e of events) expect((await noticeDetailWithAskNames(db, e))?.text ?? null).toBe(await renderNotice(db, x.own, e));
     await db.query("update agents set deleted_at = now() where principal_id = $1", [y.id]);
     const line = { event: "errand_line", actorId: x.id, errandId, code: "unavailable_other", n: 0 } as NoticeEvent;
-    expect(await noticeWithAskNames(db, line)).toBe(await renderNotice(db, x.own, line));
+    expect((await noticeDetailWithAskNames(db, line))?.text ?? null).toBe(await renderNotice(db, x.own, line));
   });
 
   test("B's reciprocal ask (Y → X) while A's errand X → Y is drafting or holding answers unavailable, as for a Y that cannot be asked now; once open, busy", async () => {

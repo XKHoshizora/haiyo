@@ -10,7 +10,7 @@ import { pollInput, pollTime, START_POLL } from "./card-label.ts";
 import type { Choice, TapInput } from "./choices.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "./model.ts";
 
-export { pollInput, START_POLL };
+export { START_POLL };
 export const pollSpec: ToolSpec = {
   name: START_POLL,
   description: "只在这次叫你的人亲自请你发起时用；对方点了你给出的选项来要投票或认领，也算亲自请你发起。让群里每个人点选，实名统计。vote 每人一票，signup 认领任意多项。下次在这里说话时能看到进展。已有投票或认领时，只有原提问人或你的主人才可请你换掉，其他人请指向原来的那条。问题和选项用单行纯文字，不带链接、账号或引用。closes_at 按提问人的当地时间填 YYYY-MM-DD HH:mm，10 分钟到 7 天，默认 24 小时。",

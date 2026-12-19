@@ -227,20 +227,7 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
   const since = await initiatorSince(q, o.errandId);
   if ("whole" in o) return { disclosed, since, ...(await reportPage(q, o)) };
   const LIMIT = 500;
-  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
-    `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
-            case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
-            case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
-                 when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
-       from errands e
-       join messages m on m.conversation_id = e.conversation_id
-      where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
-        and ${READABLE("m")}
-        and ${THREAD("m", o.person)}
-      order by m.seq
-      limit ${LIMIT}`,
-    [o.errandId, o.conversationId, o.upTo, since],
-  );
+  const { rows } = await reportRows(q, o, since, LIMIT);
   const thread: ReportTurn[] = [];
   let used = 0;
   // Everything up to `upTo` was given unless a message is left out below (or the page was full: up to its last row).
@@ -373,6 +360,22 @@ const whoSql = (side: Side): string =>
     : `case when m.sender_id = e.target_id then 'you' when m.sender_id = e.initiator_id then 'them'
             when m.sender_id = e.target_owner_id then 'your_owner' else 'their_owner' end`;
 
+function reportRows(q: Queryable, o: { errandId: string; conversationId: string; side: Side; upTo: number; person?: boolean }, after: number | null, limit: number) {
+  return q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+            case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
+            ${whoSql(o.side)} as who
+       from errands e
+       join messages m on m.conversation_id = e.conversation_id
+      where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
+        and ${READABLE("m")}
+        and ${THREAD("m", o.person)}
+      order by m.seq
+      limit ${limit}`,
+    [o.errandId, o.conversationId, o.upTo, after],
+  );
+}
+
 /**
  * Milestone 2 (R1, R5; D12, "the whole outcome, paged"): ONE page of report range `o` — the thread's readable messages (as milestone 1 reads
  * them: `READABLE`, `IN_THREAD`, through `withoutLinksAndCalls`) after `o.after` (null: from the errand's opening) up to `o.upTo`, oldest
@@ -392,19 +395,7 @@ async function reportPage(
   let after = o.after;
   let from = o.from ?? 0;
   for (;;) {
-    const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
-              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
-              ${whoSql(o.side)} as who
-         from errands e
-         join messages m on m.conversation_id = e.conversation_id
-        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
-          and ${READABLE("m")}
-          and ${THREAD("m", o.person)}
-        order by m.seq
-        limit ${BATCH}`,
-      [o.errandId, o.conversationId, o.upTo, after],
-    );
+    const { rows } = await reportRows(q, o, after, BATCH);
     for (const m of rows) {
       const seq = Number(m.seq);
       const whole = withoutLinksAndCalls(m.text ?? "").trim();
@@ -446,11 +437,23 @@ async function reportPage(
   }
 }
 
+const PAGE_SIZE = 100;
+type ThreadRow = { seq: string; text: string | null; files: number };
+
+/** A page of links alone does not settle whether the thread still has readable material. */
+async function hasReadablePage(cursor: number | null, read: (after: number | null) => Promise<{ rows: ThreadRow[] }>): Promise<boolean> {
+  for (;;) {
+    const { rows } = await read(cursor);
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.length < PAGE_SIZE) return false;
+    cursor = Number(rows.at(-1)!.seq);
+  }
+}
+
 /** Whether report range `o` holds a readable message with something in it after `seq` (to `o.upTo`): `reportPage`'s reading. */
 async function readableAfter(q: Queryable, o: { errandId: string; conversationId: string; upTo: number; person?: boolean }, seq: number): Promise<boolean> {
-  let after = seq;
-  for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+  return hasReadablePage(seq, (after) =>
+    q.query<ThreadRow>(
       `select m.seq::text as seq, m.body ->> 'text' as text,
               case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
          from errands e
@@ -459,13 +462,10 @@ async function readableAfter(q: Queryable, o: { errandId: string; conversationId
           and ${READABLE("m")}
           and ${THREAD("m", o.person)}
         order by m.seq
-        limit 100`,
+        limit ${PAGE_SIZE}`,
       [o.errandId, o.conversationId, o.upTo, after],
-    );
-    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
-    if (rows.length < 100) return false;
-    after = Number(rows.at(-1)!.seq);
-  }
+    ),
+  );
 }
 
 /**
@@ -501,9 +501,8 @@ export async function pageBefore(q: Queryable, runId: string): Promise<{ after: 
 export async function unreportedSpeech(q: Queryable, errandId: string, after: number | null, side: Side = "initiator"): Promise<boolean> {
   const covered = await coveredSince(q, errandId, side);
   const writer = side === "initiator" ? "e.target_owner_id" : "e.owner_id";
-  let from = Math.max(after ?? -1, covered ?? -1);
-  for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+  return hasReadablePage(Math.max(after ?? -1, covered ?? -1), (after) =>
+    q.query<ThreadRow>(
       `select m.seq::text as seq, m.body ->> 'text' as text,
               case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
          from errands e
@@ -514,13 +513,10 @@ export async function unreportedSpeech(q: Queryable, errandId: string, after: nu
           and ${READABLE("m")}
           and ${IN_THREAD("m")}
         order by m.seq
-        limit 100`,
-      [errandId, from],
-    );
-    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
-    if (rows.length < 100) return false;
-    from = Number(rows.at(-1)!.seq);
-  }
+        limit ${PAGE_SIZE}`,
+      [errandId, after],
+    ),
+  );
 }
 
 /**
@@ -537,9 +533,8 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
   // (By obligation, fix round 1: past what the reports cover, `coveredSince`.)
   const since = await coveredSince(q, o.errandId, side);
   const onlyOtherOwner = side === "target" ? " and e.owner_id <> e.target_owner_id and m.sender_id = e.owner_id" : "";
-  let after = since;
-  for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+  return hasReadablePage(since, (after) =>
+    q.query<ThreadRow>(
       `select m.seq::text as seq, m.body ->> 'text' as text,
               case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
          from errands e
@@ -550,13 +545,10 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
           and ${READABLE("m")}
           and ${THREAD("m", o.person)}
         order by m.seq
-        limit 100`,
+        limit ${PAGE_SIZE}`,
       [o.errandId, after, o.upTo],
-    );
-    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
-    if (rows.length < 100) return false;
-    after = Number(rows.at(-1)!.seq);
-  }
+    ),
+  );
 }
 
 /** What `loadStep` read: X's step's whole input (D5), nothing else. */

@@ -37,7 +37,7 @@ export function clientIp(req: FastifyRequest): string {
 
 let warnedAboutHeader = false;
 
-/** For tests: lets the once-per-process warning of `clientIp` be seen again. */
+// Test seam: Restore the process-wide warning state between cases.
 export function resetClientIpWarning(): void {
   warnedAboutHeader = false;
 }

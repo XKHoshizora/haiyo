@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { MAX_GROUP_MEMBERS } from "../src/conversations/store.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
-import { countsForPush } from "../src/push/notify.ts";
+import { countsForPush } from "../src/messages/model.ts";
 import { connect } from "./helpers/ws.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../src/social/agent-groups.ts";
 import { hermetic } from "./errands-b-config.ts";

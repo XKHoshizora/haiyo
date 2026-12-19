@@ -5,14 +5,14 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { isRunEnd, NOTHING } from "../src/agents/runtime/port.ts";
 import {
   GROUP_PEOPLE_NAMED,
-  groupSystemPrompt,
+  groupSystemText,
   labelName,
   labelSafe,
   newMark,
   shownAppellation,
   speakerLabel,
   withoutMark,
-  withoutMarkAtCut,
+  withoutMarkPlaced,
   type GroupScene,
 } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -232,14 +232,14 @@ describe("withoutMark", () => {
     expect(withoutMark("〔k7f2ab 阿哲｜你的主人〕k7f2ab", null)).toBe("〔k7f2ab 阿哲｜你的主人〕k7f2ab");
   });
 
-  it("of a text cut for length (withoutMarkAtCut), also takes out what the cut left at its very end: the mark's first characters, or a label it opened", () => {
-    for (const k of [1, 2, 3, 4, 5]) expect([k, withoutMarkAtCut(`想${"k7f2ab".slice(0, k)}`, "k7f2ab")]).toEqual([k, "想"]);
-    expect(withoutMarkAtCut("前文〔k7f2ab 阿哲", "k7f2ab")).toBe("前文");
-    expect(withoutMarkAtCut("前文〔k7f", "k7f2ab")).toBe("前文");
-    expect(withoutMarkAtCut("前文〔", "k7f2ab")).toBe("前文");
-    expect(withoutMarkAtCut("说 k7f2ab k7f2a", "k7f2ab")).toBe("说  ");
+  it("of a text cut for length (withoutMarkPlaced), also takes out what the cut left at its very end: the mark's first characters, or a label it opened", () => {
+    for (const k of [1, 2, 3, 4, 5]) expect([k, withoutMarkPlaced(`想${"k7f2ab".slice(0, k)}`, "k7f2ab", [], true).text]).toEqual([k, "想"]);
+    expect(withoutMarkPlaced("前文〔k7f2ab 阿哲", "k7f2ab", [], true).text).toBe("前文");
+    expect(withoutMarkPlaced("前文〔k7f", "k7f2ab", [], true).text).toBe("前文");
+    expect(withoutMarkPlaced("前文〔", "k7f2ab", [], true).text).toBe("前文");
+    expect(withoutMarkPlaced("说 k7f2ab k7f2a", "k7f2ab", [], true).text).toBe("说  ");
     // Nothing else: not before the end, not a label that was closed, not a bracket on an earlier line.
-    for (const text of ["k7f 想", "〔注〕后", "〔注\n后", "〔注〕k7f2ab", "好的"]) expect(withoutMarkAtCut(text, "k7f2ab")).toBe(withoutMark(text, "k7f2ab"));
+    for (const text of ["k7f 想", "〔注〕后", "〔注\n后", "〔注〕k7f2ab", "好的"]) expect(withoutMarkPlaced(text, "k7f2ab", [], true).text).toBe(withoutMark(text, "k7f2ab"));
   });
 
   /**
@@ -432,7 +432,7 @@ describe("the roster in a group's system text", () => {
     morePeople,
   });
   const inGroup = (scene: GroupScene): string =>
-    groupSystemPrompt({ name: "小帮手", handle: "helper_bot", persona: "你说话简短。" }, { displayName: "owen" }, scene, NOW, "UTC", "k7f2ab");
+    groupSystemText({ name: "小帮手", handle: "helper_bot", persona: "你说话简短。" }, { displayName: "owen" }, scene, NOW, "UTC", "k7f2ab").text;
 
   it("comes after the scene and before the other Agents, under its heading: a label per person with the run's mark, and what to call them where that is set; the rest of the text is as with nobody listed", () => {
     const text = inGroup(

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { insertMessage, wireMessageSchema, type AttachmentRef, type MessageBody } from "../src/messages/model.ts";
 import { getMessage, toWireForReaders } from "../src/messages/read.ts";
 import { searchAll, searchConversation } from "../src/messages/search.ts";
-import { messageAlert } from "../src/push/alert.ts";
+import { namedMessage } from "../src/push/alert.ts";
 import { messageLine } from "../src/push/preview.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -154,9 +154,9 @@ describe("the same projection for quote, search and push", () => {
     const seq = await pictureReply(conv, agent.id, "画好了", await file(conv, agent.id));
     const alone = await pictureReply(conv, agent.id, "", await file(conv, agent.id));
     const config = { siteModels: app.deps.config.siteModels };
-    expect((await messageAlert(db, config, owner.id, conv, seq, "full"))?.body).toBe("[图片] 画好了");
-    expect((await messageAlert(db, config, owner.id, conv, alone, "full"))?.body).toBe("[图片]");
-    expect((await messageAlert(db, config, owner.id, conv, seq, "sender"))?.body).toBe("发来一条消息");
+    expect((await namedMessage(db, config, owner.id, conv, seq, "full"))?.body).toBe("[图片] 画好了");
+    expect((await namedMessage(db, config, owner.id, conv, alone, "full"))?.body).toBe("[图片]");
+    expect((await namedMessage(db, config, owner.id, conv, seq, "sender"))?.body).toBe("发来一条消息");
   });
 });
 

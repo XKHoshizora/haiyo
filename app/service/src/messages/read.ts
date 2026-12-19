@@ -1,3 +1,4 @@
+import { subscribe } from "../listeners.ts";
 import { displayPreview } from "../../../shared/display-fences.mjs";
 import type { FastifyBaseLogger } from "fastify";
 import { pollPreview } from "./polls.ts";
@@ -1129,8 +1130,7 @@ export function createReadEvents(): ReadEvents {
   const listeners = new Set<ReadListener>();
   return {
     onRead(fn) {
-      listeners.add(fn);
-      return () => void listeners.delete(fn);
+      return subscribe(listeners, fn);
     },
     publish(marker, log) {
       for (const fn of [...listeners]) {

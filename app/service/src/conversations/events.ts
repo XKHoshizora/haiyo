@@ -1,4 +1,5 @@
-import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import { subscribe } from "../listeners.ts";
+import type { FastifyBaseLogger } from "fastify";
 import { CONTEXT_ONLY_KEYS, type StoredMessage } from "../messages/model.ts";
 
 export type MessagesListener = (messages: StoredMessage[]) => void | Promise<void>;
@@ -32,8 +33,7 @@ function listeners<A extends unknown[]>(label: string) {
   const fns = new Set<(...args: A) => void | Promise<void>>();
   return {
     on(fn: (...args: A) => void | Promise<void>): () => void {
-      fns.add(fn);
-      return () => void fns.delete(fn);
+      return subscribe(fns, fn);
     },
     emit(log: Pick<FastifyBaseLogger, "error">, args: () => A): void {
       for (const fn of [...fns]) {
@@ -73,14 +73,4 @@ export function createConversationEvents(): ConversationEvents {
       for (const c of change.conversations) membership.emit(log, () => [c.conversationId, [...c.principalIds], [...(c.seatChanged ?? [])]]);
     },
   };
-}
-
-/** Subscribe to every stored message (after commit). Returns unsubscribe. */
-export function onMessages(app: FastifyInstance, fn: MessagesListener): () => void {
-  return app.deps.conversations.onMessages(fn);
-}
-
-/** Subscribe to joins, leaves, removals, creator changes, renames, closing and direct-chat sendability flips. */
-export function onMembershipChanged(app: FastifyInstance, fn: MembershipListener): () => void {
-  return app.deps.conversations.onMembershipChanged(fn);
 }

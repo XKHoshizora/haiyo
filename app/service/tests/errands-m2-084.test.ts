@@ -231,7 +231,7 @@ describe("084 on milestone 1's data", () => {
       expect(hold.version).toBe(Date.parse("2026-11-30T01:02:03.456Z") * 1000 + 789);
       expect((await readErrand(db, E.draft))!.names).toEqual({ a: "老A", b: "老B", x: "小X", y: "小Y" });
       // Fix round 1, finding 7: an errand with no names mark (or one that does not read) keeps none — its notices go on reading the names
-      // as they are now, as milestone 1 read them for it (deliver.ts `noticeWithAskNames` null → system.ts renders with the names now).
+      // as they are now, as milestone 1 read them for it (deliver.ts `noticeDetailWithAskNames` null → system.ts renders with the names now).
       expect(hold.names).toBeNull();
       expect((await readErrand(db, E.step))!.names).toBeNull();
       expect((await readErrand(db, E.answer))!).toMatchObject({ initiatorFuse: 1, targetFuse: 0, version: 0, unsureRun: 0, consulting: null, endSeq: null });

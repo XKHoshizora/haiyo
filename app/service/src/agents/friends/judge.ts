@@ -4,7 +4,7 @@ import type { Config } from "../../config.ts";
 import type { Db } from "../../db.ts";
 import { REVEALS_PER_CALL } from "../../errands/judge.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
-import { judgementsOn, lockJudgementsOn, releaseJudgement, reserveOptional, wentOut } from "../../judge/day.ts";
+import { chargeJudgements, judgementsOn, lockJudgementsOn, releaseJudgement, reserveOptional, wentOut } from "../../judge/day.ts";
 
 /**
  * Agent friends, step A (design §4.4): the friends' judge bucket. Every question a friend chat puts to the site's judgement model — who
@@ -110,7 +110,7 @@ async function reserve(
         [ownerId, day, n],
       );
       if (group) await t.query("update agent_groups set judge_reserved = $2 where conversation_id = $1", [group.conversationId, calls]);
-      await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
+      await chargeJudgements(t, day, n);
       return null;
     });
   } catch {

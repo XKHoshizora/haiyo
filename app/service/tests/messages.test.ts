@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { onMessages } from "../src/conversations/events.ts";
 import type { Queryable } from "../src/db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
 import { toWireForReaders } from "../src/messages/read.ts";
@@ -355,7 +354,7 @@ describe("idempotency", () => {
     const { conversationId: dm } = await befriend(app, a, b);
     const g = await group(app, a, "g", [b, c]);
     const announced: number[] = [];
-    const off = onMessages(app, (msgs) => void announced.push(...msgs.map((m) => m.seq)));
+    const off = app.deps.conversations.onMessages((msgs) => void announced.push(...msgs.map((m) => m.seq)));
     try {
       const first = await post(a, dm, { text: "once", clientTxn: "retry-1" });
       expect(first.status).toBe(201);

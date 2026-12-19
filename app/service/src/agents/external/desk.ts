@@ -27,10 +27,6 @@ export function plainDeskInput(input: unknown): boolean {
   return Object.keys(input).every((k) => k === "clientTxn" || k === "text" || k === "fresh" || k === "mentions");
 }
 
-/** The transaction of the one resend of an ended line: named by the line and its conversation (as the web names it), so a second tap on
- * any screen is the same send and a resend of chat A can never be taken for one of chat B. (7 + 36 + 1 + 16 characters: within a key.) */
-export const resendTxn = (conversationId: string, seq: number): string => `resend-${conversationId}-${seq}`;
-
 type Target = { agentId: string; ownerId: string; conversationId: string };
 type Binding = { connection_id: string; generation: string; desk_enabled: boolean; desk_epoch: string; desk_counter: string; desk_mode: "ask" | "full" | null };
 const refused = () => new AppError(403, "not_allowed");

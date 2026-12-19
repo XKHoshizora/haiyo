@@ -153,7 +153,7 @@ export type AskOutcome = { state: ToolState; errandId?: string; reason?: "not_el
 
 /**
  * The lock of one instruction (A's own conversation, its highest call seq), for the rest of transaction `t`: every writer of its stored
- * outcome takes it (`askAgent`, the tool's `keep`), so its outcome is decided once. Nothing else takes it.
+ * outcome takes it (`askForAgent`, the tool's `keep`), so its outcome is decided once. Nothing else takes it.
  */
 export async function lockInstruction(t: Tx, ownConversationId: string, maxSeq: number): Promise<void> {
   await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-instruction:${ownConversationId}:${maxSeq}`]);
@@ -171,6 +171,9 @@ interface AgentFacts {
   provider_id: string | null;
   provider_model: string | null;
 }
+
+// Another copy can win with a different recipient. Only the stored instruction says whether a name may be given.
+type AgentDecision = AskOutcome & { stored?: StoredRow };
 
 /**
  * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT taken for update, L1). In
@@ -208,16 +211,7 @@ interface AgentFacts {
  * (no eligibility re-decided: the pair has history), with one more statement after step 1: that thread no longer the newest of the pair,
  * or the asking Agent's own open thread with the target there → `unavailable`, nothing written.
  */
-export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
-  const { stored: _stored, ...answer } = await askForAgent(deps, ask);
-  return answer;
-}
-
-// The tool also needs the instruction that beat this copy. Its recipient need not even be of the same kind:
-// only the stored row can say whether a name may be given. Keep the direct caller's outcome as it was.
-type AgentDecision = AskOutcome & { stored?: StoredRow };
-
-async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecision> {
+export async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecision> {
   const { config } = deps;
   // ONE statement, before any lock, for an unknown id, a deleted Agent and another owner's Agent hidden from A or X alike (fix round 1, I-5):
   // the same state and the same work — a hidden target never waits on the pair's locks an unknown one cannot take. (Checked again under
@@ -599,18 +593,6 @@ export function createAskTool(deps: AskToolDeps): AskTool {
 
 /** One life (§4): the reasons a person's `extended` / `held` carries to the tool (to-person.ts `SupplementReason`). */
 const PERSON_REASONS: ReadonlySet<string> = new Set(["staged", "posted", "unsent", "preview", "preparing"]);
-
-/**
- * External Agents, E1 (design §4.4, S7; wiring EI-11): the errands' ask for an EXTERNAL run — what the run token's MCP `ask_agent` calls
- * (mcp/server.ts `RunMcpDeps.ask`, `AskTool`'s shape), once it has claimed the run's one ask and found no earlier tool result (`not_now`
- * is the handler's, before this). The run must be an external Agent's (`producer` `external`) and running (its token fenced by the
- * handler); then it is the in-site tool exactly (`createAskTool`): a reply in the Agent's own conversation, lane `own`, called by its
- * owner, with calls — so an Agent that answers its owner alone (`owner_only`) is still its owner's initiator. Anything else throws (the
- * handler answers it as unusable).
- */
-export function askFromRun(deps: AskToolDeps): AskTool {
-  return askOfExternalRun(deps.db, createAskTool(deps));
-}
 
 /**
  * `ask` — THE errands' ask as the service built it (service.ts: its hooks, its continuation judge, its person arm) — for an external run's
@@ -1204,6 +1186,14 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     return { state: "extended" };
   };
 
+  const instructionSource = {
+    ownerId: run.ownerId,
+    agentId: run.agentId,
+    ownConversationId: run.conversationId,
+    runId: run.runId,
+    maxSeq,
+    callSeqs: instruction,
+  };
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
     case "veto": {
       return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
@@ -1240,13 +1230,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         const p = bound.otherId;
         const base = { asked: [], mapped: [], keys: [], ...(bound.open ? {} : { answers: bound.messageId }) };
         const asked = await askPersonOf(deps, {
-          ownerId: run.ownerId,
-          agentId: run.agentId,
+          ...instructionSource,
           personId: p,
-          ownConversationId: run.conversationId,
-          runId: run.runId,
-          maxSeq,
-          callSeqs: instruction,
           redecide: async () => ({ outcome: "person", id: p }),
           record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, ...base },
           // (The integrated fix round, B: the errand bound, carried by id into the locked write — only it is extended.)
@@ -1256,13 +1241,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       }
       if (bound !== null && answers && bound.open && bound.side === "initiator") {
         const out = await askForAgent(deps, {
-          ownerId: run.ownerId,
-          agentId: run.agentId,
+          ...instructionSource,
           targetId: bound.otherId,
-          ownConversationId: run.conversationId,
-          runId: run.runId,
-          maxSeq,
-          callSeqs: instruction,
           continuation: { errandId: bound.errandId, reportId: bound.reportId },
           record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [] },
         });
@@ -1281,13 +1261,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       if (bound !== null && answers) {
         const record: AskRecord = { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [], answers: bound.messageId };
         const out = await askForAgent(deps, {
-          ownerId: run.ownerId,
-          agentId: run.agentId,
+          ...instructionSource,
           targetId: bound.otherId,
-          ownConversationId: run.conversationId,
-          runId: run.runId,
-          maxSeq,
-          callSeqs: instruction,
           // (Fix round 1, item 7: B answering X's errand, its report delivered to B — the binding read it so.)
           answering: { errandId: bound.errandId, messageId: bound.messageId, grounded: bound.side === "target" },
           record,
@@ -1340,13 +1315,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         if (resumed) return resumed;
       }
       const out = await askForAgent(deps, {
-        ownerId: run.ownerId,
-        agentId: run.agentId,
+        ...instructionSource,
         targetId: y,
-        ownConversationId: run.conversationId,
-        runId: run.runId,
-        maxSeq,
-        callSeqs: instruction,
         redecide,
         record,
       });
@@ -1360,25 +1330,20 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         continue;
       }
       if (out.state === "started") return { state: "started" };
-      // (Milestone 2, S3: stored with its extension in `askAgent`'s transaction.)
+      // (Milestone 2, S3: stored with its extension in `askForAgent`'s transaction.)
       if (out.state === "extended") return { state: "extended" };
       if (out.state === "needs_approval") return { state: "needs_approval" };
       return keep({ state: out.state }, { reason: null, strong: d.strong, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() }, y);
     }
     case "person": {
       // The recipient is one of the owner's friends.
-      // re-decides in its transaction as `askAgent` does, writes the person errand and stores the instruction (`started` / `extended`,
+      // re-decides in its transaction as `askForAgent` does, writes the person errand and stores the instruction (`started` / `extended`,
       // `matched_id` the person); `unreachable` is stored here (a `not_named` row whose record says so); `unavailable` is not stored.
       const p = d.id;
       const record: AskRecord = { v: 2, reason: null, strong: null, saidSha256: saidSha256(said), turns, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() };
       const asked = await askPersonOf(deps, {
-        ownerId: run.ownerId,
-        agentId: run.agentId,
+        ...instructionSource,
         personId: p,
-        ownConversationId: run.conversationId,
-        runId: run.runId,
-        maxSeq,
-        callSeqs: instruction,
         redecide,
         record,
       });

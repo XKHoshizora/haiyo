@@ -10,6 +10,7 @@ export const SEND_FILE = "send_file";
  * Older replies kept the UTF-8 byte count in place of the content. Recognise those rows on read so
  * their other calls can return. No new trace writes this string and no request shows it as an argument.
  */
+// Test seam: Build historical traces to check compatibility without writing new ones.
 export const contentPlaceholder = (bytes: number): string => `（内容不在这里，${bytes} 字节）`;
 /** A string `contentPlaceholder` writes, and nothing else. */
 export const CONTENT_PLACEHOLDER = /^（内容不在这里，(0|[1-9][0-9]{0,15}) 字节）$/;

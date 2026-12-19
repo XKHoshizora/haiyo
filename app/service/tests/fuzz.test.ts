@@ -4,7 +4,7 @@ import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import type { RouteEntry } from "../src/app.ts";
 import { AUTH_BASE_PATH } from "../src/auth/auth.ts";
-import { createInvite } from "../src/auth/invites.ts";
+import { makeInvite } from "../src/auth/invites.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { appendSystem } from "../src/conversations/system.ts";
 import type { ModelEvent, ModelGateway } from "../src/models/gateway.ts";
@@ -401,7 +401,7 @@ async function fixture(): Promise<Fixture> {
     dm,
     attachment,
     request: req.json.id,
-    invite: await createInvite(app.deps.db, { ttlHours: 1 }),
+    invite: (await makeInvite(app.deps.db, { ttlHours: 1 })).code,
     agent: agent.id,
     agentConv: agent.conversationId,
     run: runs.rows[0]!.id,

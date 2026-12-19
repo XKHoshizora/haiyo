@@ -1,7 +1,8 @@
+import { addressKey } from "./base-url.ts";
 import type { Protocol } from "../config.ts";
 import { catalogueModels } from "./catalogue.ts";
 import { ENDPOINT_ORDER, type ListedEntry } from "./interfaces.ts";
-import { NoListInAnswer, ProviderCallError, toProviderCallError, type ProviderProbe } from "./probe.ts";
+import { NoListInAnswer, notOffered, ProviderCallError, toProviderCallError, type ProviderProbe } from "./probe.ts";
 import type { ListingRead, ListingSnapshot } from "./store.ts";
 import { modelName } from "./store.ts";
 import { keyPieceMatcher } from "./upstream-detail.ts";
@@ -24,16 +25,6 @@ import { keyPieceMatcher } from "./upstream-detail.ts";
 export interface ReadGroup {
   address: string;
   protocols: Protocol[];
-}
-
-/** An address as `store.ts` compares it (`addressKey`): origin and path without trailing slashes; the text itself when no URL. */
-function addressKey(address: string): string {
-  try {
-    const url = new URL(address);
-    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-  } catch {
-    return address;
-  }
 }
 
 /** The distinct effective addresses of `endpoints` (each `{protocol, baseUrl}` with its effective address), each with its interfaces. */
@@ -60,8 +51,6 @@ function formsOf(protocols: readonly Protocol[]): Protocol[] {
 }
 
 const isOpenAiForm = (protocol: Protocol): boolean => protocol === "openai_chat" || protocol === "openai_responses";
-const notOffered = (err: ProviderCallError): boolean =>
-  err.code === "provider_unavailable" && (err.upstreamStatus === 404 || err.upstreamStatus === 405 || err.upstreamStatus === 200);
 
 /** What one form at one address gave: entries from a list (`kind` list or sibling), or the catalogue's, or a failure. */
 type FormOutcome = { entries: ListedEntry[]; catalogue: boolean } | { failure: ProviderCallError };

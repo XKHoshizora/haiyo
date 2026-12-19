@@ -41,11 +41,6 @@ export async function makeInvite(q: Queryable, opts: { ttlHours: number; uses?: 
   return { code, hashPrefix: hash.slice(0, PREFIX_SHOWN), maxUses: uses, expiresAt: rows[0]!.expires_at };
 }
 
-/** Tests use only the code returned by `makeInvite`. */
-export async function createInvite(db: Queryable, opts: { ttlHours: number; uses?: number }): Promise<string> {
-  return (await makeInvite(db, opts)).code;
-}
-
 /**
  * How many sign-ups waiting for their link a code may have: PENDING_PER_USE_LEFT for each use it has left, plus
  * PENDING_SLACK. Every one costs a mail and a held handle, so this bounds them by what the code can still admit (a

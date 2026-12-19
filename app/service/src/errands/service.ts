@@ -1,3 +1,4 @@
+import { drainPending } from "../pending.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { checkErrandTurns } from "../config.ts";
@@ -129,9 +130,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     // Milestone 2, S1 (D2): a post's routing, for R3's post; over J1's judgement when given.
     routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? createAskRoute(deps) }),
     withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
-    idle: async () => {
-      while (pending.size > 0) await Promise.allSettled([...pending]);
-    },
+    idle: () => drainPending(pending),
   };
   /** The notes pass of an errand the ask just started (never waited for: the ask's reply goes on; a pass that fails is the sweep's, A12). */
   const started = (errandId: string): void => {

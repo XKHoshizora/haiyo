@@ -1,3 +1,4 @@
+import { requireSocial } from "./require-social.ts";
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -79,11 +80,6 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
   // Stopping and letting go on write a line both owners read: one budget for both.
   const pauseLimit = perPrincipalLimit(app, 20);
 
-  /** Every route here answers 404 while the site's switch is off; after the session (and the terms) have been asked. */
-  const requireSocial = (): void => {
-    if (!config.social.enabled) throw notFound();
-  };
-
   /** Today, as the site counts a day: what a friend's spend is summed over, and whether `ownerId`'s friend chats are used up for it. */
   const today = async (ownerId: string): Promise<{ start: Date; end: Date; spent: boolean }> => {
     const now = new Date();
@@ -114,7 +110,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
     },
     async (req, reply) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       await addLimit(req, me.id);
       const outcome = await db.tx((t) => requestFriendship(t, config, me.id, req.body.agentId, req.body.with));
       if ("refused" in outcome) {
@@ -144,7 +140,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
 
   api.post("/api/agent-friends/:id/approve", { schema: { params: idParams, querystring: empty, body: empty.nullish(), response: { 200: live } } }, async (req) => {
     const me = await requirePrincipal(req);
-    requireSocial();
+    requireSocial(config);
     const result = await db.tx((t) => approveFriendship(t, me.id, req.params.id));
     if ("refused" in result) throw result.refused === "not_found" ? notFound() : new AppError(409, "not_requested");
     if (result.approved) app.push.requestAccepted({ conversationId: result.conversationId, ...result.approved });
@@ -156,7 +152,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
   for (const act of ["decline", "withdraw"] as const) {
     api.post(`/api/agent-friends/:id/${act}`, { schema: { params: idParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } }, async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       const result = await db.tx((t) => (act === "decline" ? declineFriendship(t, config, me.id, req.params.id) : withdrawFriendship(t, me.id, req.params.id)));
       if ("refused" in result) throw result.refused === "not_found" ? notFound() : new AppError(409, "not_requested");
       announce(req, result.ownerIds);
@@ -167,7 +163,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
   for (const act of ["pause", "resume"] as const) {
     api.post(`/api/agent-friends/:id/${act}`, { schema: { params: idParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } }, async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       await pauseLimit(req, me.id);
       const changed = await db.tx((t) => pauseFriend(t, me.id, req.params.id, act === "pause"));
       if (!changed) throw notFound();
@@ -178,7 +174,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
 
   api.delete("/api/agent-friends/:id", { schema: { params: idParams, querystring: empty, response: { 200: ok } } }, async (req) => {
     const me = await requirePrincipal(req);
-    requireSocial();
+    requireSocial(config);
     const ended = await db.tx((t) => removeFriendship(t, me.id, req.params.id));
     if (!ended) throw notFound();
     await announceEnded(app.agentPort, ended);
@@ -188,7 +184,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
 
   api.get("/api/agents/:id/friends", { schema: { params: idParams, querystring: empty, response: { 200: view } } }, async (req) => {
     const me = await requirePrincipal(req);
-    requireSocial();
+    requireSocial(config);
     const found = await friendsOf(db, me.id, req.params.id, await today(me.id));
     if (!found) throw notFound();
     return found;
@@ -196,7 +192,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
 
   api.get("/api/agent-friends", { schema: { params: empty, querystring: empty, response: { 200: view } } }, async (req) => {
     const me = await requirePrincipal(req);
-    requireSocial();
+    requireSocial(config);
     return (await friendsOf(db, me.id, null, await today(me.id)))!;
   });
 }

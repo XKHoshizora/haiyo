@@ -1,3 +1,4 @@
+import { modelFields } from "./model-list.ts";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -18,11 +19,9 @@ import { sourceOf } from "./listing-reads.ts";
 import { ProviderCallError, toProviderCallError, type DetectTarget, type Detected } from "./probe.ts";
 import {
   applyListing,
-  CONTEXT_TOKENS,
   destinationChanges,
   MAX_MODELS,
   MODEL_LEVELS,
-  modelLevels,
   createProvider,
   deleteProvider,
   listProviders,
@@ -78,13 +77,7 @@ const protocolEnum = z.enum(PROTOCOLS);
 const interfaceList = z.array(protocolEnum).max(PROTOCOLS.length);
 const modelInput = z
   .strictObject({
-    name: modelName,
-    vision: z.boolean().optional(),
-    pdf: z.boolean().optional(),
-    reasoning: z.boolean().optional(),
-    contextTokens: z.number().int().min(CONTEXT_TOKENS.min).max(CONTEXT_TOKENS.max).optional(),
-    reasoningLevels: modelLevels.optional(),
-    tools: z.boolean().optional(),
+    ...modelFields,
     /** The interface the owner chose for it (高级); null: 自动. Absent: what is stored stays. */
     interface: protocolEnum.nullable().optional(),
   });

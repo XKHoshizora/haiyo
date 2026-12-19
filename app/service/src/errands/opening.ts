@@ -17,7 +17,7 @@ import { bumpCard, deliverCardIn, publishDelivered, republishCards, VAULT_OFFER,
 import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension, stageExtension, withdrawSupplement } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
-import { personReach } from "./person-reach.ts";
+import { initiatorState, personReach } from "./person-reach.ts";
 import { closePerson, personOpen, type Closed } from "./person-close.ts";
 import { declineErrand, tagMessage, touchPerson } from "./person-thread.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -289,12 +289,7 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
    * written, no `agents` row required of P. `stopListening` is the Agent pair's (an older thread of X and P: none can be listening).
    */
   async function postToPerson(t: Tx, e: ErrandRow): Promise<PostOutcome> {
-    const x = (
-      await t.query<{ paused: boolean; deleted: boolean; disabled: boolean }>(
-        "select paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = $1",
-        [e.initiatorId],
-      )
-    ).rows[0];
+    const x = await initiatorState(t, e.initiatorId);
     if (!x || x.deleted) {
       await end(t, "unavailable", { cause: "deleted", side: "initiator" });
       return "unavailable";

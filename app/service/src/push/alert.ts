@@ -136,15 +136,7 @@ export function shownTitle(title: string): string {
  *  - a question card (X's opening of an errand to a person, as the reader's wire draws it): title X's name, 「替 {owner} 来问你一件事」 /
  *    「{owner} 想问：{question}」, the names as the posted card says them (`questionNames`).
  *
- * Nothing is logged here.
- */
-export async function messageAlert(q: Queryable, read: ReadConfig, readerId: string, conversationId: string, seq: number, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null> {
-  const named = await namedMessage(q, read, readerId, conversationId, seq, detail);
-  return named === null ? null : { title: named.title, body: named.body };
-}
-
-/**
- * `messageAlert`, with who it names (NOTIF-AV, `NamedAlert`) — given exactly when the alert names its sender, of the same reading:
+ * Also returns who it names (NOTIF-AV, `NamedAlert`) — given exactly when the alert names its sender, of the same reading:
  *  - `from`: the sender (a question card's: the asking Agent), its id, and its name as the alert says it, cut at 64 (`PUSH_FROM_CHARS`) —
  *    the very string of the title in a direct chat and of the body's 「{name}：」 in a group; its picture's key when it has a custom one (and
  *    is no deleted Agent);

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { agentLimit, countLiveAgents } from "../agents/store.ts";
+import { onSnapshot } from "../db.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { recentPictures } from "../images/records.ts";
 import { costsNothing, costsNothingSql } from "../metering/prices.ts";
@@ -9,7 +10,7 @@ import { offeredTo } from "../site-models.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { requirePrincipal } from "../session.ts";
 import { siteNumber } from "../site-numbers.ts";
-import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDay, siteDayStart } from "./store.ts";
+import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, readAccount, siteDay, siteDayStart } from "./store.ts";
 
 /** How many site-days `recent` covers, today included. */
 const RECENT_DAYS = 7;
@@ -91,9 +92,8 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       const now = new Date();
       // One connection, one read-only snapshot (taken at its first read): a settlement committing meanwhile is seen
       // whole or not at all — never a usage record without its charge.
-      const { account, agentCount, used, memoryUsed, recent, web, debt, pictures } = await db.tx(async (t) => {
-        await t.query("set transaction isolation level repeatable read, read only");
-        const account = await t.query<{ tier: string; balance_micro: string }>("select tier, balance_micro::text from accounts where principal_id = $1", [me.id]);
+      const { tier, balanceMicro, agentCount, used, memoryUsed, recent, web, debt, pictures } = await onSnapshot(db, async (t) => {
+        const account = await readAccount(t, me.id);
         const agentCount = await countLiveAgents(t, me.id);
         const used = await freeUsedToday(t, me.id, now, config.siteTimezone);
         const memoryUsed = await memoryUsedToday(t, me.id, now, config.siteTimezone);
@@ -131,11 +131,8 @@ export function registerAccountRoutes(app: FastifyInstance): void {
         // The days' pictures (images/records.ts), whatever the switch says now: a picture charged before it went off is still the owner's
         // spending (IMG-16). None on a schema without the table.
         const pictures = await recentPictures(t, me.id, since);
-        return { account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures };
+        return { ...account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures };
       });
-      // An account with no row yet is a free-tier account with nothing in it; reading never creates one.
-      const tier = account.rows[0]?.tier ?? "free";
-      const balanceMicro = BigInt(account.rows[0]?.balance_micro ?? "0");
       // Today's two allowances as the back office may have changed them (每日额度: a change reaches them at the next reset).
       const today = siteDay(now, config.siteTimezone);
       const allowance = siteNumber(config, "freeDaily", today);

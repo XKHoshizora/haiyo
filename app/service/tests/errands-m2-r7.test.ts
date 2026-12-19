@@ -9,7 +9,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
-import { createAcceptExtension, extensionRetryKey } from "../src/errands/extension.ts";
+import { acceptExtension, extensionRetryKey } from "../src/errands/extension.ts";
 import { loadExtension } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addDelivery, addExtension, passExtension, readErrand, readExtension, takeOwed } from "../src/errands/store.ts";
@@ -67,7 +67,7 @@ function rig(
     askerAdmissible: async () => "ok",
     afterCommit: () => {},
     consultOwner: async () => "noted",
-    acceptExtension: createAcceptExtension({ db, judge, config: c, log }),
+    acceptExtension: (runId, text, cited) => acceptExtension({ db, judge, config: c, log }, runId, text, cited),
   };
   const gateway = o.gateway ?? scriptedGateway();
   const { blobs, conversations, reads, searches } = app.deps;

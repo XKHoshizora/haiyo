@@ -70,3 +70,23 @@ export function rootUrl(typed: string, allowInsecureLocal = false): RootAddress 
   const url = new URL(base);
   return { url: `${url.origin}${url.pathname.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "")}`, asTyped: false };
 }
+
+/** The origin of an http(s) address as the URL parser writes it; null for anything else. */
+export function originOf(address: string): string | null {
+  try {
+    const url = new URL(address);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An address as compared: origin and path without trailing slashes; the text itself when it is no URL. */
+export function addressKey(address: string): string {
+  try {
+    const url = new URL(address);
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return address;
+  }
+}

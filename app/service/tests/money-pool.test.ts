@@ -7,7 +7,6 @@ import {
   fuseCost,
   inBand,
   room,
-  round,
   searchCharge,
   settle,
   SHARE_WHOLE,
@@ -56,7 +55,7 @@ describe("the check for a new part (v3 §2)", () => {
     // Its excess is promised to nobody: a free-tier reply starts (not held back), rounds stay "ok", its search is held.
     expect(start(at, parts, { run: "f", cls: "AB", x: P(20) })).toEqual({ kind: "started", part: part("f", "AB", 20) });
     const withF = [...parts, part("f", "AB", 20)];
-    expect(round(at, withF, { run: "f", cls: "AB", x: P(10) })).toEqual({ answer: "ok", add: part("f", "AB", 10) });
+    expect(extendRound(at, withF, { run: "f", cls: "AB", held: 0n, ok: P(10), final: P(10), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 10) });
     expect(tool(at, [...withF, part("f", "AB", 10)], { run: "f", cls: "AB", x: P(13) })).toEqual(part("f", "AB", 13));
   });
 
@@ -119,7 +118,7 @@ describe("the check for a new part (v3 §2)", () => {
     expect(room(at, parts, "AB", half)).toBe(P(6)); // 5 + 5 − 4
     expect(start(at, parts, { run: "y", cls: "AB", x: P(7), share: half })).toEqual({ kind: "waits" });
     expect(start(at, parts, { run: "y", cls: "AB", x: P(6), share: half })).toEqual({ kind: "started", part: part("y", "AB", 6) });
-    expect(round(at, parts, { run: "x", cls: "AB", x: P(16) })).toEqual({ answer: "ok", add: part("x", "AB", 16) });
+    expect(extendRound(at, parts, { run: "x", cls: "AB", held: 0n, ok: P(16), final: P(16), allowed: true })).toEqual({ answer: "ok", add: part("x", "AB", 16) });
   });
 });
 
@@ -149,7 +148,7 @@ describe("the start rule, the lone reply and the rounds (v3 §3; attack V2-I2, V
     expect(started).toEqual({ kind: "started", part: part("f", "AB", 3, 10) });
     const parts = [part("f", "AB", 3, 10)];
     expect(tool(at, parts, { run: "f", cls: "AB", x: P(13) })).toBeNull();
-    expect(round(at, parts, { run: "f", cls: "AB", x: P(5) })).toEqual({ answer: "final", add: part("f", "AB", 0, 5) });
+    expect(extendRound(at, parts, { run: "f", cls: "AB", held: 0n, ok: P(5), final: P(5), allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 0, 5) });
   });
 
   it("review I1 — a paid reply is alone on the balance when nobody else needs it: A 80, B 5, a free-tier reply's 13 all within the allowance, a paid hold of 8 starts (5 promised, 3 over), its over its own debt", () => {
@@ -186,9 +185,9 @@ describe("the start rule, the lone reply and the rounds (v3 §3; attack V2-I2, V
   it("V3-I1 — after a lone start past its pot (A 2, B 0, hold 13 → 2 + 11) a round asking nothing more is 'final', not 'ok'", () => {
     const at = pots(2, 0);
     const parts = [part("f", "AB", 2, 11)];
-    expect(round(at, parts, { run: "f", cls: "AB", x: 0n })).toEqual({ answer: "final", add: part("f", "AB", 0) });
+    expect(extendRound(at, parts, { run: "f", cls: "AB", held: 0n, ok: 0n, final: 0n, allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 0) });
     // Another run's over is not this one's: beside g's lone start, f's round that fits is "ok".
-    expect(round(pots(10, 0), [part("g", "AB", 2, 11), part("f", "AB", 3)], { run: "f", cls: "AB", x: P(4) }).answer).toBe("ok");
+    expect(extendRound(pots(10, 0), [part("g", "AB", 2, 11), part("f", "AB", 3)], { run: "f", cls: "AB", held: 0n, ok: P(4), final: P(4), allowed: true }).answer).toBe("ok");
   });
 
   it("extend's two targets onto the pool (third attack, minor 4): 'ok' — raised to ok, all promised — when tools are allowed, the raise fits whole and the class carries no over; else 'final', raised to final, promised what fits; a target at or below the hold raises nothing", () => {
@@ -220,7 +219,7 @@ describe("settlement (v3 §4; attack V2-I1)", () => {
     const withP = [part("p", "B", 8)];
     const f = start(at, withP, { run: "f", cls: "AB", x: P(2) });
     expect(f).toEqual({ kind: "started", part: part("f", "AB", 2) });
-    const raised = round(at, [...withP, part("f", "AB", 2)], { run: "f", cls: "AB", x: P(10) });
+    const raised = extendRound(at, [...withP, part("f", "AB", 2)], { run: "f", cls: "AB", held: 0n, ok: P(10), final: P(10), allowed: true });
     expect(raised).toEqual({ answer: "final", add: part("f", "AB", 0, 10) });
     const all = [...withP, part("f", "AB", 2), raised.add];
     const charges: Record<string, Charge[]> = { p: [{ cls: "B", cost: P(8) }], f: [{ cls: "AB", cost: P(12) }] };

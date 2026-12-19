@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { MADE_DOCUMENT_NOTE, READ_FILE } from "../src/agents/tools/file.ts";
-import { DOCUMENT_ATTACHED, DOCUMENT_NOT_MADE, fileNotHere, glyphsMissing, pictureUnknown, SEND_FILE } from "../src/agents/tools/send-file.ts";
+import { DOCUMENT_ATTACHED, DOCUMENT_NOT_MADE, fileNotHere, pictureUnknown, SEND_FILE } from "../src/agents/tools/send-file.ts";
+import { glyphsMissing } from "../src/attachments/making/document.ts";
 import { DOCX_MIME, PDF_MIME } from "../src/attachments/making/document.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";

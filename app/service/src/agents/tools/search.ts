@@ -1,3 +1,4 @@
+import { cleanToolText } from "./clean.ts";
 import type { Tx } from "../../db.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
 import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
@@ -5,7 +6,7 @@ import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
-import { cleanText, labelName, NO_GROUP_TITLE, oneLine, speakerRole, TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
+import { cleanText, labelName, NO_GROUP_TITLE, oneLine, speakerRole, TOOL_MATERIAL } from "../runtime/prompt.ts";
 import { groupPlaceSql, type Place } from "../../social/place.ts";
 import { handleByRemark } from "../../principals/remarks.ts";
 import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
@@ -344,7 +345,7 @@ const WIDEST_FILE = "f999999";
  * by its number as the model is shown it, `〔m1〕` (`ref`, refs.ts): the only numbers it can cite.
  */
 function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { results: Result[]; refs: MessageRef[]; more: boolean } {
-  const clean = (s: string): string => withoutMark(s, scope.place !== "own" ? scope.mark : null);
+  const clean = cleanToolText(scope);
   const drafts = found.rows.slice(0, SEARCH_RESULTS_MAX).map((row) => {
     const seq = Number(row.seq);
     // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.

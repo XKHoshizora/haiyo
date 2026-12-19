@@ -304,7 +304,7 @@ export interface ModelGateway {
  * The codes a model call fails with: those of a provider call (the address guard's, the provider's refusal, the rest),
  * `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning came or
  * reasoning tokens were reported; and `model_refused`: the provider will not serve this model on the interface it was
- * called through (`interfaceRefusal`). A reply may retry it only on a different model before any progress.
+ * called through (`refusalOf`). A reply may retry it only on a different model before any progress.
  */
 export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused";
 
@@ -752,7 +752,7 @@ type InterfaceRefusal = { status: number; by: "code" | "text" };
 const record = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
 /**
- * `interfaceRefusal`'s reading (§7), looking through causes for the upstream's answer:
+ * `refusalOf`'s reading (§7), looking through causes for the upstream's answer:
  * 1. on a 4xx but 401, 403, 408 and 429, structured first: `error.code` or `code` one of `REFUSAL_CODES` → by code;
  *    `error.type` one of them with no code beside it, or `model_not_supported` beside the measured `MEASURED_CODE` (both
  *    measured bodies carry it there) → by code; any other `error.code` / `code` (non-empty) → not; Anthropic's
@@ -763,7 +763,7 @@ const record = (v: unknown): Record<string, unknown> | undefined => (typeof v ==
  *    field (`FIELD_REJECTED`: that is the field's refusal, handled as always) → by text.
  * Only read here; nothing of the body is kept.
  */
-function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
+export function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
   const answer = apiFailure(err);
   const status = answer?.statusCode;
   if (answer === undefined || status === undefined || status < 400 || status >= 500 || OWN_MEANING.has(status)) return null;
@@ -797,12 +797,6 @@ function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
   const refused = NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) && !FIELD_REJECTED.some((words) => words.test(text));
   return refused ? { status, by: "text" } : null;
 }
-
-/**
- * Whether `err` is the upstream saying it does not serve `model` on the interface it was called through (§7): a permanent
- * refusal, `model_refused` — never retried, never said to pass. `refusalOf` is the rule.
- */
-export const interfaceRefusal = (err: unknown, model: string): boolean => refusalOf(err, model) !== null;
 
 /**
  * The call's provider options: the protocol's own, with the reasoning level's merged in, per provider namespace; a
@@ -1413,7 +1407,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  *
  * A refusal of the audio alone replaces it with the label once, before deciding about the model or fields. The
  * resulting request still gets the ordinary fallbacks below. An upstream that does not serve the model on this
- * interface (`interfaceRefusal`) ends the call `model_refused` at once: nothing is lowered, left out or remembered — but words rejecting an
+ * interface (`refusalOf`) ends the call `model_refused` at once: nothing is lowered, left out or remembered — but words rejecting an
  * optional field (`FIELD_REJECTED`) are about that field, and handled as they always were.
  *
  * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or

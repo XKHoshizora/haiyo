@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { randomBytes } from "node:crypto";
-import { createInvite } from "../../src/auth/invites.ts";
+import { makeInvite } from "../../src/auth/invites.ts";
 import { LEGAL_VERSIONS } from "../../src/legal.ts";
 
 /** What every registration carries: the documents in force accepted, 18+ declared (src/legal.ts). */
@@ -74,7 +74,7 @@ export async function signUp(app: FastifyInstance, name: string): Promise<Actor>
   const email = `${handle}@example.test`;
   const password = `pw-${randomBytes(9).toString("hex")}`;
 
-  const inviteCode = await createInvite(app.deps.db, { ttlHours: 1 });
+  const inviteCode = (await makeInvite(app.deps.db, { ttlHours: 1 })).code;
   const reg = await api(app, null, "POST", "/api/register", { inviteCode, email, password, displayName: name, handle, ...TERMS });
   if (reg.status !== 201) throw new Error(`signUp: register failed ${reg.status} ${JSON.stringify(reg.json)}`);
 

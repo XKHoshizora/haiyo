@@ -21,6 +21,14 @@ export function abilitiesOf(from: Abilities): Abilities {
   return out;
 }
 
+export const mediaAbilities = {
+  audioIn: z.literal(true).optional(),
+  videoIn: z.literal(true).optional(),
+  imageOut: z.literal(true).optional(),
+  videoOut: z.literal(true).optional(),
+  audioOut: z.literal(true).optional(),
+};
+
 export const catalogEntry = z.strictObject({
   id: z.string().min(1),
   lab: z.string(),
@@ -32,11 +40,7 @@ export const catalogEntry = z.strictObject({
   contextTokens: z.number().int().positive().optional(),
   reasoningLevels: modelLevels.optional(),
   tools: z.literal(true).optional(),
-  audioIn: z.literal(true).optional(),
-  videoIn: z.literal(true).optional(),
-  imageOut: z.literal(true).optional(),
-  videoOut: z.literal(true).optional(),
-  audioOut: z.literal(true).optional(),
+  ...mediaAbilities,
   cost: z.strictObject({ input: z.number().min(0), output: z.number().min(0) }).optional(),
   costPartial: z.literal(true).optional(),
 });

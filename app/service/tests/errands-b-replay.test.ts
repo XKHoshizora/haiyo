@@ -28,7 +28,7 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
  * its own conversation are shown it in the provider's own form, its result built from the service's rows — whom it went to, the status,
  * the day and, for the thread's latest call among the 2 newest replies that hold one, X's own reports (≤ 3 newest, each ≤ 200 weight,
  * no link, no call) under the material sentence — never from S. A tool-less request sees nothing of it. On the real port, worker,
- * toolbox and database; lane A's `ask` is a double that writes what `askAgent` writes (the instruction, the errand).
+ * toolbox and database; lane A's `ask` is a double that writes what `askForAgent` writes (the instruction, the errand).
  */
 const { app, db } = useApp({ ...hermetic(METER_ENV, { social: { enabled: true } }), agentWorker: false });
 

@@ -4,7 +4,7 @@ import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import { renderNotice } from "../src/conversations/system.ts";
 import { reveals } from "../src/errands/guard.ts";
-import { intent } from "../src/errands/judge.ts";
+import { intentScored } from "../src/errands/judge.ts";
 import { notesPass } from "../src/errands/notes.ts";
 import { endErrand, readErrand } from "../src/errands/store.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
@@ -63,7 +63,7 @@ describe("the judge budget of one errand (ruling i)", () => {
     expect(1 + (E.notesCalls + E.notesPerCall) + 2 * Math.ceil(Math.min(E.revealsMax, 20 * E.revealsCalls) / 20)).toBe(57);
     const c = config({ judgePerOwnerDay: 57 });
     // (The scripted judge answers nothing: every call is made and counted, and answers no gate.)
-    expect(await intent(deps(c), a.id, SAID, "阿默")).toBe("unavailable");
+    expect((await intentScored(deps(c), a.id, SAID, "阿默")).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(1);
     expect(await notesPass(deps(c), errand.id, 0, { full: SAID })).toBe("done");
     expect(await used()).toBe(27);
@@ -72,7 +72,7 @@ describe("the judge budget of one errand (ruling i)", () => {
     expect(await used()).toBe(57);
     expect(judge.calls).toHaveLength(57);
     // The 58th: refused before anything is sent.
-    expect(await intent(deps(c), a.id, SAID, "阿默")).toBe("unavailable");
+    expect((await intentScored(deps(c), a.id, SAID, "阿默")).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(57);
     expect(lines).toContainEqual(expect.objectContaining({ metric: "errand_judge_refused", which: "intent", reason: "owner" }));
   });
@@ -80,7 +80,7 @@ describe("the judge budget of one errand (ruling i)", () => {
   test("the count used up: the ask is unavailable; the pass releases nothing, even at 0 thresholds, yet records its revision; reveals is no_count; the errand ends unavailable (judge) with A's line", async () => {
     const c = config({ judgePerOwnerDay: 1 });
     await db.query("insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, 1)", [a.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
-    expect(await intent(deps(c), a.id, SAID, "阿默")).toBe("unavailable");
+    expect((await intentScored(deps(c), a.id, SAID, "阿默")).verdict).toBe("unavailable");
     expect(await notesPass(deps(c), errand.id, 0, { full: "跟阿默说：“第1条秘密”" })).toBe("done");
     expect((await db.query("select 1 from errand_notes where errand_id = $1", [errand.id])).rowCount).toBe(0);
     expect((await readErrand(db, errand.id))!.notesRevision).toBe(0);

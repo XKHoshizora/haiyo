@@ -3,7 +3,7 @@ import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { Answer, Judge, Question } from "../judge/client.ts";
-import { judgementsOn, lockJudgementsOn } from "../judge/day.ts";
+import { chargeJudgements, judgementsOn, lockJudgementsOn } from "../judge/day.ts";
 import { ownerActive } from "../principals/active.ts";
 import type { RouteScores } from "./types.ts";
 
@@ -238,7 +238,7 @@ async function reserve(deps: ErrandJudgeDeps, ownerId: string, day: string, dail
         "insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, $3) on conflict (owner_id, day) do update set calls = errand_judge_usage.calls + $3",
         [ownerId, day, n],
       );
-      await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
+      await chargeJudgements(t, day, n);
       return null;
     });
   } catch {
@@ -353,6 +353,13 @@ export async function reserveIntent(deps: ErrandJudgeDeps, ownerId: string, n: n
   return (await reserveCalls(deps, ownerId, n, "intent")) === null;
 }
 
+function verdictOf(asked: Asked, q: typeof INTENT_QUESTION | typeof CONTINUES_QUESTION, at: number): { verdict: "yes" | "no" | "unavailable"; score: number | null } {
+  const answers = "answers" in asked ? asked.answers : null;
+  const p = choiceScore(answers?.get(q.key), q.options, q.positive);
+  if (p === undefined) return { verdict: "unavailable", score: null };
+  return { verdict: p >= at ? "yes" : "no", score: p };
+}
+
 /**
  * Whether A's words `said` (verbatim, both turns after a clarification) ask X to contact the Agent of ONE key (resolver v4, A6): the state
  * is `{said, who, others}` — `who` the typed text of that key's first untainted occurrence (else its first), `others` (J3b) the typed text
@@ -360,17 +367,6 @@ export async function reserveIntent(deps: ErrandJudgeDeps, ownerId: string, n: n
  * or more, `no` below; `unavailable` — never a pass — when `intentAt` is null (no call is made), when the call is refused or fails, and when
  * the answer is not whole (`choiceScore`). `reserved`: counted already (`reserveIntent`).
  */
-export async function intent(
-  deps: ErrandJudgeDeps,
-  ownerId: string,
-  said: string,
-  who: string,
-  o: { reserved?: boolean; others?: readonly string[] } = {},
-): Promise<"yes" | "no" | "unavailable"> {
-  return (await intentScored(deps, ownerId, said, who, o)).verdict;
-}
-
-/** `intent` with the score it was read from (A9 stores it beside the verdict); `score` null when there is no answer. */
 export async function intentScored(
   deps: ErrandJudgeDeps,
   ownerId: string,
@@ -389,10 +385,7 @@ export async function intentScored(
     "intent",
     o.reserved === true,
   );
-  const answers = "answers" in asked ? asked.answers : null;
-  const p = choiceScore(answers?.get(q.key), q.options, q.positive);
-  if (p === undefined) return { verdict: "unavailable", score: null };
-  return { verdict: p >= at ? "yes" : "no", score: p };
+  return verdictOf(asked, q, at);
 }
 
 // ---------- continues
@@ -435,10 +428,7 @@ export async function continuesScored(
     "continues",
     o.reserved === true,
   );
-  const answers = "answers" in asked ? asked.answers : null;
-  const p = choiceScore(answers?.get(q.key), q.options, q.positive);
-  if (p === undefined) return { verdict: "unavailable", score: null };
-  return { verdict: p >= at ? "yes" : "no", score: p };
+  return verdictOf(asked, q, at);
 }
 
 // ---------- the notes pass
