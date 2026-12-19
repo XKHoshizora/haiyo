@@ -138,9 +138,11 @@ export function decideLine(
       ranked.push({ id: m.id, why: "called", p: 1 });
       continue;
     }
-    // An Agent can thank the whole room. It really did address everyone, but answering that thanks
-    // in kind would ask everyone again. A person's address still counts, as does a picked call above.
-    if (!person && closing) continue;
+    // Thanks, agreement or a goodbye really can be said to the whole room, but it asks for nothing: answering an Agent's in
+    // kind would ask everyone again, and a person's 「哈哈不错」 after three ideas drew three more answers (measured with
+    // scripts/calibrate-group-quotes.ts: 16 unwanted answers on 6 such lines; none of 132 labelled person lines that were a
+    // real address read as closing). A picked call above still counts.
+    if (closing) continue;
     const address = score(`addressed_${i}`) ?? 0;
     const adds = score(`adds_${i}`) ?? 0;
     const addressed = address >= rules.groupAddressedAt;

@@ -54,10 +54,10 @@ it("only a resolved call reaches a quiet Agent and neither a call nor a name bri
   expect(decideLine(called, votes({ hush: 0.5, closing: 0 }), true, settings).picks).toEqual([]);
 });
 
-it("only a person can close with an address that starts another turn and an addition always needs an open line", () => {
+it("a closing line starts no turn by address for a person or an Agent and an addition always needs an open line", () => {
   const one = candidates(roster, "9", "", []).slice(0, 1);
   for (const [addressed, adds, closing, why] of [
-    [0.5, 1, 0.5, "addressed"], [0.49, 0.85, 0.49, "adds"], [0, 0.849, 0, null], [0, 1, 0.5, null],
+    [0.5, 1, 0.5, null], [0.5, 0, 0.49, "addressed"], [0.49, 0.85, 0.49, "adds"], [0, 0.849, 0, null], [0, 1, 0.5, null],
   ] as const) {
     const ballot = votes({ hush: 0, addressed_0: addressed, adds_0: adds, closing });
     for (const groupTalk of ["off", "observe", "on"] as const) {
@@ -86,7 +86,7 @@ it("a missing answer costs only the place that depends on it in every mode", () 
       expect(pick({ closing: 0, addressed_1: 1, adds_1: 0 })).toEqual([called, addressed]);
       expect(pick({ addressed_1: 1, adds_2: 1 })).toEqual([called, addressed]);
       expect(pick({ closing: 0, adds_2: 1 })).toEqual(person || groupTalk === "on" ? [called, adds] : [called]);
-      expect(pick({ closing: 1, addressed_1: 1 })).toEqual(person ? [called, addressed] : [called]);
+      expect(pick({ closing: 1, addressed_1: 1 })).toEqual([called]);
     }
     expect(decideLine(options, votes({ hush: 1, addressed_1: 1 }), true, config).picks).toEqual([]);
   }
