@@ -1,6 +1,9 @@
 // Field rules, the same as the service's (app/service/README.md, POST /api/register and the reset routes).
 // Each rule returns an error text, or "" when the value is fine.
 
+export const AGENT_HANDLE_HINT = "2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改";
+export const HANDLE_WRONG = "账号名为 3 到 24 位小写字母、数字或下划线";
+
 export const HANDLE_PATTERN = /^[a-z0-9_]{3,24}$/;
 /** An Agent's name part (family names): its handle is `<owner's handle>.<name part>`. */
 export const NAME_PART_PATTERN = /^[a-z0-9_]{2,24}$/;
@@ -93,7 +96,7 @@ export function appellation(value) {
 
 export function handle(value) {
   if (!value) return "请输入账号名";
-  if (!HANDLE_PATTERN.test(value)) return "账号名为 3 到 24 位小写字母、数字或下划线";
+  if (!HANDLE_PATTERN.test(value)) return HANDLE_WRONG;
   return "";
 }
 

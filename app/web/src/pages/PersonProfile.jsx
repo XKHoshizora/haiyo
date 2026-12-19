@@ -1,7 +1,8 @@
 // A person's profile (find-agent A, D10): their picture, name and account name, how we stand (the friend request), and 「{name}的 Agent」 —
 // the Agents of theirs I may see, for whoever knows their account name (R2), each opening the one card (AgentCard.jsx). Also for a person
 // this page holds nothing of (a search's result): the person is what the caller hands in.
-import React, { useEffect, useRef, useState } from "react";
+import { useCloseWhenDisabled } from "../ui/lifecycle.js";
+import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText, friendErrorText } from "../data/errorTexts.js";
 import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
@@ -120,11 +121,7 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
   // The person with the 备注名 I saved here since (one this page does not hold: what was handed in is from before).
   const [person, remarkSaved] = useSavedProfile(given);
   const on = socialOn(state);
-  const closeNow = useRef(onClose);
-  closeNow.current = onClose;
-  useEffect(() => {
-    if (!on) closeNow.current();
-  }, [on]);
+  useCloseWhenDisabled(on, onClose);
   if (!on) return null;
   // The name I am shown (my 备注名 for them, when I gave one): the sheet's title; their own then under it (`RealNameLine`).
   const name = shownNameOf(state, person);

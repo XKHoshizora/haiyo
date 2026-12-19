@@ -3,6 +3,7 @@
 // pick the Agent for a message about 川菜 and hear 别插话 as a request for quiet — picks it. Its owner's copy of the reply
 // says so (` · 主动回复` on the model line under it); a member's shows no such line, and nothing the member's browser
 // receives says so. Asked to keep out of it, the Agent goes quiet and the group is told; chit-chat gets no reply.
+import { recordTraffic } from "./support/tools.mjs";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, createAgentUi, messageList, openChat, openSettingsCard, sendText } from "./support/app.mjs";
@@ -19,37 +20,6 @@ test.beforeEach(async () => {
 /** The notices of the open conversation that contain `text`. */
 const notices = (chat, text) => messageList(chat).locator("li.msg-system").filter({ hasText: text });
 
-/**
- * Everything `context`'s pages receive from now on that comes from the service: every WebSocket frame, and the body of
- * every answer under `/api/` (each `url\nbody`). `api()` waits for the bodies still being read.
- */
-function recordTraffic(context) {
-  const bodies = [];
-  const frames = [];
-  const reading = [];
-  const watch = (page) => {
-    page.on("response", (response) => {
-      if (!new URL(response.url()).pathname.startsWith("/api/")) return;
-      reading.push(
-        response.body().then(
-          (body) => bodies.push(`${response.url()}\n${body.toString("utf8")}`),
-          () => {},
-        ),
-      );
-    });
-    page.on("websocket", (ws) => ws.on("framereceived", (frame) => frames.push(typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8"))));
-  };
-  context.on("page", watch);
-  for (const page of context.pages()) watch(page);
-  return {
-    frames,
-    async api() {
-      await Promise.all(reading);
-      return bodies;
-    },
-  };
-}
-
 test("an Agent replies unasked when the judgement picks it: its owner sees ` · 主动回复`, a member sees and receives nothing of it; asked to keep out, it goes quiet and the group is told; chit-chat gets no reply", async ({ people }) => {
   const ann = await people.member("Ann");
   const cy = await people.member("Cy");
@@ -57,7 +27,7 @@ test("an Agent replies unasked when the judgement picks it: its owner sees ` · 
   const bo = await people.member("Bo", { open: false });
   await befriend(ann, bo);
   await befriend(ann, cy);
-  const traffic = recordTraffic(bo.context);
+  const traffic = recordTraffic(bo.context, { apiOnly: true });
   bo.page = await people.openApp(bo);
 
   // Ann creates her Agent with 主动参与群聊 on: the switch is offered because the site has a judgement model.

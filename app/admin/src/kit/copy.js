@@ -249,6 +249,9 @@ export const numberRange = (row) => (row.whole ? `请填 ${row.min} 到 ${row.ma
 export const SETUP_EMAIL_HINT = "登录邮箱是收到这封设置邮件的那个地址。";
 export const signInAs = (email) => `用这个邮箱登录：${email}`;
 
+const INVALID_REQUEST = "填写的内容不对，请检查后再试";
+const INVALID_CODE = "验证码不对或已过期，请重新输入";
+
 /** Codes the service answers without a sentence of its own (`error`), and what the operator does next. */
 const LINES = {
   network: "连不上服务器，请检查网络后再试",
@@ -262,8 +265,8 @@ const LINES = {
   internal: "服务器出错了，请稍后再试",
   failed: "服务器出错了，这次操作没有生效，请稍后再试",
   not_found: "没有找到，请检查后再试",
-  invalid_request: "填写的内容不对，请检查后再试",
-  invalid_input: "填写的内容不对，请检查后再试",
+  invalid_request: INVALID_REQUEST,
+  invalid_input: INVALID_REQUEST,
   operation_mismatch: "这个操作号已经用在另一项操作上，请关闭对话框重新开始",
   unknown_command: "后台和服务器版本不一致，请刷新页面",
   ambiguous: "这个编号对应不止一个邀请码，请多输入几位",
@@ -272,8 +275,8 @@ const LINES = {
   // The operators' sign-in (Better Auth's codes, lower-cased by app/service/src/admin/routes.ts).
   invalid_email_or_password: "邮箱或密码不对",
   invalid_password: "密码不对",
-  invalid_code: "验证码不对或已过期，请重新输入",
-  otp_has_expired: "验证码不对或已过期，请重新输入",
+  invalid_code: INVALID_CODE,
+  otp_has_expired: INVALID_CODE,
   invalid_two_factor_cookie: "这次登录已过期，请重新输入邮箱和密码",
   too_many_attempts_request_new_code: "验证码错误次数太多，请重新输入邮箱和密码",
   account_temporarily_locked: "验证码错误次数太多，账号暂时锁定，请稍后再试",

@@ -1,6 +1,9 @@
+import { COMMON } from "./commonErrors.js";
+
 // The service's error codes (app/service/README.md) as Chinese texts, and which form field a code belongs to.
 
 const MESSAGES = {
+  ...COMMON,
   invalid_email_or_password: "邮箱或密码不对，请再试一次。",
   // An account an operator disabled (the service's 401 `account_disabled`, src/session.ts): whom to write to, never why.
   account_disabled: "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。",
@@ -13,14 +16,10 @@ const MESSAGES = {
   terms_outdated: "条款刚刚更新了，请刷新页面后再试。",
   // A registration sent without the two boxes, on a site that asks for them (POST /api/register): the page shows them now.
   terms_required: "请先勾选下面两项，再注册。",
-  rate_limited: "操作太频繁了，请稍等一分钟再试。",
   invalid_token: "链接无效或已过期，请重新申请。",
   invalid_email: "邮箱格式不正确",
   password_too_short: "密码至少 10 位",
   password_too_long: "密码最多 128 位",
-  invalid_request: "填写的内容有误，请检查后再试。",
-  network_error: "连不上服务，请检查网络后重试。",
-  busy: "服务现在有点忙，请稍后再试。",
 };
 
 export const FALLBACK_MESSAGE = "出了点问题，请稍后再试。";

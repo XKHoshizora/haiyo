@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // Attachments in the chat pages: picking, paste, drop, progress, cancel, failures, retry, and how files and images are shown.
+import { setupChatBrowser, flush } from "./chat-browser.js";
 import React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { A1, AG1, ANN, ATT, D1, G1, ME, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, direct, emptySocial, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, syncOf, wire } from "./fixtures.js";
@@ -37,26 +38,7 @@ function chatApi(over = {}) {
   };
 }
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = () => {};
-  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
-});
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
-  history.replaceState(null, "", "/");
-});
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
-
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 6; i += 1) await vi.advanceTimersByTimeAsync(0);
-  });
+setupChatBrowser({ visible: true });
 const toastText = () => document.querySelector(".toast")?.textContent ?? null;
 
 async function openApp({ sync = baseSync, api = {}, handlers = {}, attachmentMaxBytes } = {}) {

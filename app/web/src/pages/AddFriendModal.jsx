@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { friendErrorText } from "../data/errorTexts.js";
+import { OWN_AGENT, friendErrorText } from "../data/errorTexts.js";
 import { HANDLE_PATTERN, NAME_PART_PATTERN } from "../auth/validation.js";
 import { Avatar, Btn, Field, Modal, Reason } from "../ui/primitives.jsx";
 import { shownNameOf } from "../state/selectors.js";
@@ -161,7 +161,7 @@ function FindModal({ onClose, returnTo }) {
     const handle = query.toLowerCase();
     if (AGENT_HANDLE.test(handle) && handle.startsWith(`${state.account?.handle}.`)) {
       setExact(undefined);
-      setError("你自己的 Agent 不用添加。");
+      setError(OWN_AGENT);
       return;
     }
     setError("");

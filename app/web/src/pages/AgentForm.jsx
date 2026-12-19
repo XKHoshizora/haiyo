@@ -1,8 +1,9 @@
+import { listenForDismissal } from "../ui/popover.js";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
-import { agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
+import { AGENT_HANDLE_HINT, agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { PROACTIVE_LEVELS, isProactiveLevel } from "../data/viewmodel.js";
 import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
 import { Btn, Field, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
@@ -431,12 +432,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     const escape = (event) => {
       if (isEscape(event)) setAskCatchUp(false);
     };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
+    return listenForDismissal(outside, escape);
   }, [askCatchUp, catchUp.busy]);
 
   // Memory turned out to be on already (turned on elsewhere, another tab): there is nothing left to ask.
@@ -861,7 +857,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
                 </div>
               ) : (
-                <Field label="账号名" hint="2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改" error={handleError}>
+                <Field label="账号名" hint={AGENT_HANDLE_HINT} error={handleError}>
                   <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-required="true" data-need="账号名" />
                 </Field>
               )}

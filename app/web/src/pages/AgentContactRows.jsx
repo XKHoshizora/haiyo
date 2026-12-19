@@ -10,7 +10,7 @@ import { entity, nameOf, convTitle, shownNameOf } from "../state/selectors.js";
 import { agentContactsOf, myAgentsAsks, myOwnAgentRows, socialOn } from "../state/social.js";
 import { CONTACTS_SENT_TITLE, WITHDRAW_REQUEST, contactRow } from "../data/errandCopy.js";
 import { Avatar, Btn, Tag } from "../ui/primitives.jsx";
-import { useAction, useNow } from "./useAction.js";
+import { socialAction, useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { MemoryDisclosure } from "./ShownNotes.jsx";
@@ -116,25 +116,27 @@ export function AgentContactRows({ query }) {
   const [leaving, setLeaving] = useState(null);
   if (!socialOn(state)) return null;
   const { agentsAsks, live, asked, incoming } = agentContactRowsFor(state, query);
-  const nameFor = (row) => contactName(state, row);
+  const identity = (row, tag, detail) => (
+    <>
+      <Avatar id={row.agentId} size={48} />
+      <span className="row-body">
+        <span className="row-top">
+          <span className="row-name">{contactName(state, row)}</span>
+          {tag}
+        </span>
+        {detail}
+      </span>
+    </>
+  );
 
-  const go = async (key, work, done) => {
-    const res = await run(key, work, (e) => socialErrorText(e));
-    if (res.ok && done) dispatch({ type: "toast", text: done });
-  };
+  const go = socialAction(run, dispatch);
 
   return (
     <>
       {(live.length > 0 || asked.length > 0) && <li className="rows-label">我添加的 Agent</li>}
       {live.map((r) => (
         <li key={`live:${r.agentId}`} className="social-row">
-          <Avatar id={r.agentId} size={48} />
-          <span className="row-body">
-            <span className="row-top">
-              <span className="row-name">{nameFor(r)}</span>
-              <Tag>Agent</Tag>
-            </span>
-          </span>
+          {identity(r, <Tag>Agent</Tag>)}
           <span className="social-row-actions">
             <Btn small variant="primary" onClick={() => openAgentChat(state, dispatch, actions, r.conversationId)}>聊天</Btn>
             <Btn small onClick={() => setLeaving(r.agentId)}>移除</Btn>
@@ -143,16 +145,11 @@ export function AgentContactRows({ query }) {
       ))}
       {asked.map((r) => (
         <li key={`asked:${r.agentId}`} className="social-row">
-          <Avatar id={r.agentId} size={48} />
-          <span className="row-body">
-            <span className="row-top">
-              <span className="row-name">{nameFor(r)}</span>
-              <Tag tone="pending">等主人同意</Tag>
-            </span>
+          {identity(r, <Tag tone="pending">等主人同意</Tag>,
             <span className="row-sub">
               <span className="row-preview">{r.until ? untilText(r.until, now) : "等主人同意"}</span>
             </span>
-          </span>
+          )}
         </li>
       ))}
       {agentsAsks.length > 0 && <li className="rows-label">{CONTACTS_SENT_TITLE}</li>}

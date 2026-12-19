@@ -18,6 +18,7 @@
 // never so far that the button leaves (ChatView `keepNewestInView`, through GrowContext); in a chat scrolled up, opening
 // moves it only when the block's first row would be out of sight, and as little (`openingScroll`). Folding while the
 // focus is inside the block hands it to the button.
+import { JUMP_FAILED, MESSAGE_GONE } from "./useJumpTo.js";
 import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { lookupLine, searchHitView, sourcesLine } from "../data/viewmodel.js";
@@ -146,8 +147,8 @@ function FoundRow({ found, onJump, kept }) {
     };
   }, [actions, kept, key, found.conversationId, found.seq]);
   if (loaded === null) return <li className="muted">正在加载…</li>;
-  if (loaded.gone) return <li className="muted">这条消息已经看不到了</li>;
-  if (loaded.failed) return <li className="muted">没能打开这条消息，请稍后再试</li>;
+  if (loaded.gone) return <li className="muted">{MESSAGE_GONE}</li>;
+  if (loaded.failed) return <li className="muted">{JUMP_FAILED}</li>;
   const hit = searchHitView(loaded.message, { meId, now: Date.now() });
   // (A found file, when the view names it, opens there as a cited one does: design 2026-12-01 §7.1.)
   return <ChatHitRow hit={hit} q="" onPick={() => (found.attachmentId ? onJump(found.conversationId, found.seq, found.attachmentId) : onJump(found.conversationId, found.seq))} />;

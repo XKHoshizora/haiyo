@@ -35,7 +35,7 @@ const UNAVAILABLE = Object.freeze({ plain: true, reason: "unavailable" });
 const FAILED = Object.freeze({ plain: true, reason: "error" });
 /** What a request no one wanted any more resolves to. */
 export const DROPPED = Object.freeze({ dropped: true });
-/** Whether a plain result is shown with the note "这条回复内容过于复杂，已按纯文本显示。". */
+/** Whether the plain result needs the SLOW_TEXT_NOTE explanation. */
 export const withNote = (result) => result?.plain === true && (result.reason === "complex" || result.reason === "slow");
 
 const newWorker = () => new Worker(new URL("./markdownWorker.js", import.meta.url), { type: "module" });

@@ -13,48 +13,15 @@ import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentP
  * Several attachments in one message, step-0 acceptance (T4 part 2, item 3): the web readers this feature touched, compared with the
  * code BEFORE the feature — de3c6525 (`git merge-base HEAD de3c6525`). For every EXISTING shape (a text, a legacy one-file message with
  * and without a quote, a picture, hidden and visible quotes, notices, a persona-proposal card), the expected values are literals;
- * each was produced by the function as de3c6525 had it, copied here VERBATIM (marked so) and run in this file, and the current code
+ * each was produced by the function as de3c6525 had it, copied here (with omissions marked) and run in this file, and the current code
  * must return the same — but where the design changed it on purpose, which is pinned as such. The helpers the copies call
  * (data/mentions.js, data/identities.js, `formatAt`, `drawnTextOf`, `isAgent`, `senderName`, ui/markdownPreview.js, icons.js,
  * `PROPOSAL_ONLY`) are unchanged since de3c6525.
  */
 
-// ───────── verbatim from de3c6525:app/web/src/pages/messageActions.js (plainText, copyText, save, messageActions)
+// From de3c6525:app/web/src/pages/messageActions.js. Only reply is invoked, so omit the clipboard and download callbacks.
 const plainText = drawnTextOf;
-async function copyText(text) {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // (Falls through to the old way.)
-  }
-  const field = document.createElement("textarea");
-  field.value = text;
-  field.setAttribute("readonly", "");
-  field.style.cssText = "position:fixed;top:0;left:0;opacity:0";
-  document.body.append(field);
-  field.select();
-  let done = false;
-  try {
-    done = document.execCommand?.("copy") ?? false;
-  } catch {
-    done = false;
-  }
-  field.remove();
-  return done;
-}
-function save(url, name) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.rel = "noopener";
-  document.body.append(link);
-  link.click();
-  link.remove();
-}
-function messageActionsAtBase({ state, dispatch, msg, onReply }) {
+function messageActionsAtBase({ state, msg, onReply }) {
   const out = [];
   const stored = msg.seq !== null && msg.status !== "failed" && msg.status !== "sending";
   if ((msg.kind === "text" || msg.kind === "image") && stored) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(msg) });
@@ -63,14 +30,13 @@ function messageActionsAtBase({ state, dispatch, msg, onReply }) {
       id: "copy",
       label: "复制",
       icon: Copy,
-      run: async () => dispatch({ type: "toast", text: (await copyText(plainText(state, msg))) ? "已复制" : "没能复制，请再试一次" }),
     });
   }
-  if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });
-  if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
+  if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download });
+  if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download });
   return out;
 }
-// ───────── end of the verbatim copy
+// End of the message action fixture.
 
 // ───────── verbatim from de3c6525:app/web/src/state/selectors.js (ERRAND_WAITING, lastPreview)
 const ERRAND_WAITING = new Set(["drafting", "holding"]);

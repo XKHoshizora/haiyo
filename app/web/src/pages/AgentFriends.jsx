@@ -41,7 +41,7 @@ import { eligibleFriends, friendChatOf, socialOn } from "../state/social.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
-import { useAction, useNow } from "./useAction.js";
+import { socialAction, useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
 import { groupMembers } from "../state/nameOrder.js";
 
@@ -335,11 +335,7 @@ export function AgentFriends({ agent }) {
   const [held, reload] = useFriends(agent.id);
   const [making, setMaking] = useState(false);
   if (held === null) return null;
-  const act = async (key, work, done) => {
-    const res = await run(key, work, (e) => socialErrorText(e));
-    if (res.ok && done) dispatch({ type: "toast", text: done });
-    if (res.ok) await reload();
-  };
+  const act = socialAction(run, dispatch, reload);
   const face = (f) => (
     <>
       <Avatar id={f.friend.id} size={40} name={shownNameOf(state, f.friend)} />
@@ -427,10 +423,7 @@ export function FriendChatBar({ conv }) {
   // (No longer friends: the composer's own line says so and how to go on — data/viewmodel.js `holdOf`; nothing is left to stop here.)
   if (chat.state !== "live") return null;
   const mine = nameOf(state, chat.mineId);
-  const act = async (key, work, done) => {
-    const res = await run(key, work, (e) => socialErrorText(e));
-    if (res.ok && done) dispatch({ type: "toast", text: done });
-  };
+  const act = socialAction(run, dispatch);
   return (
     <div className="friend-chat-bar" data-testid="friend-chat-bar">
       {chat.pausedMine ? (

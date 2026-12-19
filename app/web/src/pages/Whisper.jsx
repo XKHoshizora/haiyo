@@ -10,6 +10,7 @@
 // 可以再试一次。 above its buttons — when it posted nothing. Only a stale answer (`stale_whisper`) takes the buttons away;
 // a refusal of the reply 告诉他们 would start (it is replying, paused, has no model, too many replies a minute) says why and
 // leaves them. Following MemoryNotice.
+import { sessionStorageForTab } from "../sessionStorage.js";
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ChevronDown, Lock } from "../icons.js";
@@ -36,16 +37,9 @@ const OPENED_KEPT = 200;
 /** Ids remembered in this page when the tab's storage cannot be used (missing, full, refused). */
 const inPage = new Set();
 
-function storage() {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
 function storedOpened() {
   try {
-    const parsed = JSON.parse(storage()?.getItem(OPENED_KEY) ?? "[]");
+    const parsed = JSON.parse(sessionStorageForTab()?.getItem(OPENED_KEY) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
   } catch {
     return [];
@@ -60,9 +54,9 @@ function rememberOpened(id, opened) {
   else inPage.delete(id);
   const next = [...storedOpened().filter((x) => x !== id), ...(opened ? [id] : [])].slice(-OPENED_KEPT);
   try {
-    storage()?.setItem(OPENED_KEY, JSON.stringify(next));
+    sessionStorageForTab()?.setItem(OPENED_KEY, JSON.stringify(next));
     // Kept by the tab: the page need not hold it too (a clear of the tab's storage then forgets it, as it should).
-    if (storage()) inPage.delete(id);
+    if (sessionStorageForTab()) inPage.delete(id);
   } catch {
     // Not remembered beyond this page: rendering never depends on it.
   }

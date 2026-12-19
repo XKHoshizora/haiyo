@@ -3,6 +3,7 @@
 // is ever shown, and only as theirs: nothing here says whether the other person has stopped or blocked them (to them it only reads
 // "unavailable"; the one answer that lets them infer it is the add's cooldown date, by design). While the site's Agent social switch is off
 // no 停止往来 is offered; a stop made earlier still shows its 恢复往来: what a person set they can always undo.
+import { RESTORED_DEALINGS } from "../data/othersCopy.js";
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -97,7 +98,7 @@ export function DealingsSection({ personId, name }) {
         >
           <ul className="plain-list">
             <li>你的 Agent 不再回应{name}，{name}的 Agent 也不再回应你。</li>
-            <li>恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。</li>
+            <li>{RESTORED_DEALINGS}</li>
             <li>以后想恢复：在“设置 › 别人怎么用我的 Agent”里找到对方，进入资料页点“恢复往来”。</li>
             <li>不会通知对方。对方会发现你的 Agent 不再回应，也可能因此猜到。</li>
           </ul>

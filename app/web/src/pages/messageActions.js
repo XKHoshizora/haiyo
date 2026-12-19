@@ -47,11 +47,10 @@ function save(url, name) {
   link.remove();
 }
 
-/** The kinds of message 回复 is offered for, once stored: a text, a picture, a file, several files (design 2026-12-01 §7.1). */
-const REPLIABLE = new Set(["text", "image", "file", "album"]);
+const MESSAGE_KINDS = new Set(["text", "image", "file", "album"]);
 
 /** Whether 回复 is offered for `msg` (the button under it and its menu alike). */
-export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && !msg.removed;
+export const canReply = (msg) => MESSAGE_KINDS.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && !msg.removed;
 
 /**
  * What 回复 hands the composer for `msg`: the message itself; a file's without its caption's mentions, since what the reply chip
@@ -138,12 +137,9 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
   return out;
 }
 
-/** The kinds of stored message 举报 is offered for. */
-const REPORTABLE = new Set(["text", "image", "file", "album"]);
-
 /**
  * Whether 举报 is offered for `msg` in `conv`: someone else's (not mine, not my own Agent's) stored message, not removed — never in my own
  * Agent's conversation, where nobody else writes.
  */
 export const canReport = (state, msg, conv) =>
-  Boolean(conv?.id) && conv.type !== "agent" && REPORTABLE.has(msg.kind) && msg.tap === undefined && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME && !isMyAgent(state, msg.from);
+  Boolean(conv?.id) && conv.type !== "agent" && MESSAGE_KINDS.has(msg.kind) && msg.tap === undefined && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME && !isMyAgent(state, msg.from);

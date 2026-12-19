@@ -4,6 +4,7 @@
 // keyboard up (874 → 538): the opening tap settles the caret as the platform's own click would (a draft ending in `@…` opens the @ list, so Enter picks and
 // never sends an unfinished mention as plain text); and every footer control — 发送, attaching, 表情, the @ list — works in Safari's event order (the press,
 // the field blurred with relatedTarget null, then the click) with the shell's frame held until its click, so the control never moves under the finger.
+import { installKeyboardViewport } from "./viewport.js";
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -29,22 +30,7 @@ beforeEach(() => {
   // Design 3 is dark: these run with the device's flag on (`?kbd=3`).
   startKbdFlags("?kbd=3", memoryStorage());
   resetComposerKeyboard();
-  for (const key of Object.keys(listeners)) delete listeners[key];
-  vv = {
-    scale: 1,
-    offsetLeft: 0,
-    offsetTop: 0,
-    width: 402,
-    height: 874,
-    addEventListener: (type, fn) => (listeners[type] ??= new Set()).add(fn),
-    removeEventListener: (type, fn) => listeners[type]?.delete(fn),
-  };
-  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 874 });
-  window.scrollTo = vi.fn();
-  // Animation frames on the fake clock (a frame is 16ms of it).
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((fn) => setTimeout(() => fn(Date.now()), 16));
-  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => clearTimeout(id));
+  vv = installKeyboardViewport(listeners);
 });
 afterEach(() => {
   cleanup();

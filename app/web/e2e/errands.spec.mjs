@@ -10,11 +10,11 @@
 // typing into a conversation it had never opened): every conversation is opened from the list (`openChat`), as on a phone one pane shows
 // at a time; the four names are settled as the in-process walk settles them (`settleNames`; since 2026-12-05 no name is held back from
 // matching, so this only keeps the two walks alike); the scripted steps start only once Y's reply to 你好 is stored.
+import { prepareErrand } from "./support/errands.mjs";
 import { test, expect } from "./support/fixtures.mjs";
-import { befriend, grantPoints, sendApi } from "./support/accounts.mjs";
+import { befriend, grantPoints } from "./support/accounts.mjs";
 import { composer, messageList, openChat, sendText } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
-import { settleNames } from "./support/db.mjs";
 import { ERRAND_SETTLED, judgeStub } from "./support/judge-stub.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { agentApi } from "./support/tools.mjs";
@@ -59,23 +59,7 @@ for (const [size, contextOptions] of SIZES) {
     await grantPoints(ann, "100");
     const x = await agentApi(ann, { name: "小记" });
     const y = await agentApi(bo, { name: "阿默" });
-    expect((await bo.request.put(`/api/agents/${y.id}/contact-policy`, { data: { policy: "contacts", picked: false, picks: [] } })).status()).toBe(200);
-    // History on the pair (resolver ruling R-c): A has written in A's own social conversation with Y, so 阿默 by name is strong.
-    const added = await ann.request.post("/api/agent-contacts", { data: { agentId: y.id } });
-    expect(added.status()).toBe(201);
-    const social = (await added.json()).conversationId;
-    await sendApi(ann, social, "你好");
-    // Y's ordinary reply there takes the stub's default answer; nothing is scripted until it is stored (and the stub is quiet after it).
-    await expect
-      .poll(
-        async () => ((await (await ann.request.get(`/api/conversations/${social}/messages`)).json()).messages ?? []).some((m) => m.senderId === y.id && m.kind === "text"),
-        { message: "Y's reply to 你好 in A's social conversation with Y", timeout: 30_000 },
-      )
-      .toBe(true);
-    await modelStub.quiet(4_000);
-    // The four names as old as the in-process walk makes them (errands-ring1-walks `settle()`). Not needed for matching any more (the
-    // 7-day rename rule was removed 2026-12-05); kept so both walks see the same rows.
-    expect(await settleNames([ann.id, bo.id, x.id, y.id])).toBe(4);
+    await prepareErrand(ann, bo, x, y);
     expect((await ann.request.post("/api/memory/notes", { data: { text: ALLERGY, vault: true } })).status()).toBe(201);
 
     // ── First run: the opening shown whole, the countdown, 撤回. Nothing reaches B.

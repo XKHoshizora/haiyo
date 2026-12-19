@@ -1,3 +1,4 @@
+import { useAuthSubmit } from "../kit/useAuthSubmit.js";
 import { useRef, useState } from "react";
 import { Alert, Button, Card, Form, Input, Typography } from "antd";
 import { useApi } from "../kit/api.js";
@@ -20,27 +21,15 @@ export function SignInScreen({ setup = null, lastEmail, onPasswordAccepted }) {
   const [form] = Form.useForm();
   const emailField = useRef(null);
   const [step, setStep] = useState("password");
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run } = useAuthSubmit((err) => {
+    // The code's challenge is over (expired, or too many wrong codes): back to the password.
+    if (["invalid_two_factor_cookie", "too_many_attempts_request_new_code"].includes(err?.code)) setStep("password");
+  });
   // The address the form starts with: the setup link's, else this device's; none once 「换一个邮箱」 was pressed.
   const [known] = useState(() => setup?.email ?? rememberedEmail());
   const [cleared, setCleared] = useState(false);
   const startEmail = cleared ? "" : (lastEmail ?? known ?? "");
   const prefilled = startEmail !== "";
-
-  const run = (fn) => async (values) => {
-    setError(null);
-    setBusy(true);
-    try {
-      await fn(values);
-    } catch (err) {
-      setError(err?.line ?? String(err));
-      // The code's challenge is over (expired, or too many wrong codes): back to the password.
-      if (["invalid_two_factor_cookie", "too_many_attempts_request_new_code"].includes(err?.code)) setStep("password");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const onPassword = run(async ({ email, password }) => {
     const address = email.trim();

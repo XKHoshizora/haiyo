@@ -1,6 +1,7 @@
 // The browser side of the avatar adjust dialog: decoding the picked file (with its EXIF orientation) and cutting the chosen
 // square out of it. Everything it computes is in avatarCrop.js; this file only talks to the DOM, so tests replace it whole.
 import {
+  IMAGE_UNREADABLE,
   MAX_AVATAR_BYTES,
   MAX_LOOK_BYTES,
   OUTPUT_SIZE,
@@ -94,7 +95,7 @@ async function bitmapOf(file) {
   try {
     return await createImageBitmap(file);
   } catch {
-    throw new AvatarProblem(mayBeUnknownFormat(file) ? "这张图片打不开，请换成 JPG 或 PNG 格式的图片。" : "这张图片无法读取，请换一张。");
+    throw new AvatarProblem(mayBeUnknownFormat(file) ? "这张图片打不开，请换成 JPG 或 PNG 格式的图片。" : IMAGE_UNREADABLE);
   }
 }
 

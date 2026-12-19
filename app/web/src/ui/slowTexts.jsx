@@ -2,6 +2,7 @@
 // so across reloads) so they are shown as plain text from then on, without being sent to the worker again. Only a
 // digest of each text is kept (a 64-bit non-cryptographic hash and its length), never the text. Storage that is
 // missing, full or refused only means a text is not remembered: rendering never depends on it.
+import { sessionStorageForTab } from "../sessionStorage.js";
 import React from "react";
 
 export const SLOW_TEXT_NOTE = "这条回复内容过于复杂，已按纯文本显示。";
@@ -22,14 +23,6 @@ export function digestOf(text) {
   return `${hex(a)}${hex(b)}:${text.length}`;
 }
 
-function storage() {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
 /** Digests remembered in this page (also when storage is unavailable). */
 const inPage = new Set();
 /** The stored list, parsed once per stored value. */
@@ -37,7 +30,7 @@ let last = { raw: null, list: [], set: new Set() };
 function remembered() {
   let raw = null;
   try {
-    raw = storage()?.getItem(KEY) ?? null;
+    raw = sessionStorageForTab()?.getItem(KEY) ?? null;
   } catch {
     raw = null;
   }
@@ -68,7 +61,7 @@ export function rememberSlowText(text) {
   if (set.has(digest)) return;
   const next = [...list, digest].slice(-SLOW_TEXTS_KEPT);
   try {
-    storage()?.setItem(KEY, JSON.stringify(next));
+    sessionStorageForTab()?.setItem(KEY, JSON.stringify(next));
   } catch {
     /* storage refused or full: the text is just not remembered */
   }

@@ -1,3 +1,5 @@
+import { openOthersSettings } from "./useOthersUse.js";
+import { useMounted } from "../ui/lifecycle.js";
 import { ChoiceCard } from "./ChoiceCard.jsx";
 import { DeskLine } from "./Desk.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -170,13 +172,7 @@ function FailedPicture({ msg, conv, arrives = null, redrawing = false }) {
   const { state, dispatch, actions } = useStore();
   const [drawKey] = useState(() => arrives ?? `message:${msg.id}`);
   const [pressed, setPressed] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useMounted();
   // (Its run held: the run says the card waits from now on.)
   useEffect(() => {
     if (redrawing) setPressed(false);
@@ -449,10 +445,7 @@ function PictureNote({ note }) {
 /** The owner's notice that others' use of their Agents reached their one number today, with the entry to the page of that number. */
 function OthersReachedNotice({ msg }) {
   const { dispatch } = useStore();
-  const open = (event) => {
-    event.preventDefault();
-    dispatch({ type: "nav", patch: { section: "settings", settingsPage: "others", pane: "main" } });
-  };
+  const open = openOthersSettings(dispatch);
   return (
     <li className="msg-system" data-msg={msg.id}>
       <span>

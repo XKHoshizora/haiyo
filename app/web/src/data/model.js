@@ -364,7 +364,7 @@ function advance(list, seq) {
  * with the `card` only its owner is sent; plan A8b). Never what was said at the desk (`desk`: a turn of my DeepSeek Harness session with
  * my Agent, recorded in its conversation — I was there). The service counts by the same rule (sync/read.ts).
  */
-const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
+export const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
 const countsAsUnread = (m, meId, social, groups) =>
   m.kind === "system"
     ? (groups === true && m.system?.event === "agent_pulled" && m.system.ownerId === meId && m.system.actorId !== meId) ||
@@ -1935,9 +1935,7 @@ export function applyRemoved(state, conversationId, seq) {
   return next;
 }
 
-/** My confirmation or discard was answered: the card says so at once (the `agent` push refetches the others). */
-export function setProposalStatus(state, conversationId, proposalId, status) {
-  const mark = (list) => list.map((m) => (m.proposal?.id === proposalId ? { ...m, proposal: { ...m.proposal, status } } : m));
+function markHeldMessages(state, conversationId, mark) {
   if (!state.conversations[conversationId]) return state;
   const win = state.windows[conversationId];
   return {
@@ -1947,6 +1945,12 @@ export function setProposalStatus(state, conversationId, proposalId, status) {
   };
 }
 
+/** My confirmation or discard was answered: the card says so at once (the `agent` push refetches the others). */
+export function setProposalStatus(state, conversationId, proposalId, status) {
+  const mark = (list) => list.map((m) => (m.proposal?.id === proposalId ? { ...m, proposal: { ...m.proposal, status } } : m));
+  return markHeldMessages(state, conversationId, mark);
+}
+
 /**
  * My undo, confirmation or discard of a memory change was answered with its new `status`: the notice says so at once (the
  * service pushes it again with the same status). Nothing changes for a change not held.
@@ -1954,13 +1958,7 @@ export function setProposalStatus(state, conversationId, proposalId, status) {
 export function setMemoryChangeStatus(state, conversationId, changeId, status) {
   const mark = (list) =>
     list.map((m) => (m.system?.event === "memory_changed" && m.system.changeId === changeId ? { ...m, system: { ...m.system, status, pending: status === "pending" } } : m));
-  if (!state.conversations[conversationId]) return state;
-  const win = state.windows[conversationId];
-  return {
-    ...state,
-    messages: { ...state.messages, [conversationId]: mark(state.messages[conversationId] ?? []) },
-    windows: win ? { ...state.windows, [conversationId]: { ...win, messages: mark(win.messages) } } : state.windows,
-  };
+  return markHeldMessages(state, conversationId, mark);
 }
 
 // ───────── whispers (see the header)

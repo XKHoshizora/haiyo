@@ -2,17 +2,26 @@
 // Input: the route's ApiError ({code, status, reason, resetsAt, agents}) or the actions' error object of the same
 // fields. Each route lists the codes the service documents for it (app/service/README.md); anything else is generic.
 
-import { APPELLATION_WRONG } from "../auth/validation.js";
+import { COMMON } from "../auth/commonErrors.js";
+import { pad } from "./date.js";
+import { HANDLE_WRONG, APPELLATION_WRONG } from "../auth/validation.js";
 
 const GENERIC = "操作没有成功，请稍后再试。";
 
-/** Codes any route can answer. */
-const COMMON = {
-  rate_limited: "操作太频繁了，请稍等一分钟再试。",
-  busy: "服务现在有点忙，请稍后再试。",
-  network_error: "连不上服务，请检查网络后重试。",
-  invalid_request: "填写的内容有误，请检查后再试。",
+const AVATAR_ERRORS = {
+  invalid_request: "头像需要是 PNG、JPEG 或 WebP 格式的图片。",
+  too_large: "头像不能超过 2 MB。",
 };
+
+const NOT_IN_GROUP = "你已不在这个群聊中。";
+
+const REQUEST_ENDED = {
+  not_found: "这条申请已经不存在了。",
+  request_not_pending: "这条申请已经处理过了。",
+  request_expired: "这条申请已过期。",
+};
+
+const withStatus = (text, status) => `${text}（供应商返回的状态码：${status}）`;
 
 const FRIENDS = {
   lookup: {
@@ -27,21 +36,13 @@ const FRIENDS = {
     request_pending: "你们之间已有一条待处理的申请。",
   },
   accept: {
-    not_found: "这条申请已经不存在了。",
-    request_not_pending: "这条申请已经处理过了。",
+    not_found: REQUEST_ENDED.not_found,
+    request_not_pending: REQUEST_ENDED.request_not_pending,
     request_expired: "这条申请已过期，请让对方重新发送。",
     blocked: "你们之间存在拉黑，无法同意这条申请。",
   },
-  reject: {
-    not_found: "这条申请已经不存在了。",
-    request_not_pending: "这条申请已经处理过了。",
-    request_expired: "这条申请已过期。",
-  },
-  withdraw: {
-    not_found: "这条申请已经不存在了。",
-    request_not_pending: "这条申请已经处理过了。",
-    request_expired: "这条申请已过期。",
-  },
+  reject: REQUEST_ENDED,
+  withdraw: REQUEST_ENDED,
   unfriend: {
     not_found: "你们已经不是好友了。",
   },
@@ -68,20 +69,19 @@ const GROUPS = {
   },
   rename: {
     forbidden: "只有群的创建者可以修改群名称。",
-    not_found: "你已不在这个群聊中。",
+    not_found: NOT_IN_GROUP,
     invalid_request: "群名称需要 1–60 个字，且只能一行。",
   },
   add: {
-    not_found: "你已不在这个群聊中。",
+    not_found: NOT_IN_GROUP,
     already_member: "对方已经在群里了。",
     forbidden: "没能添加：对方已不是你的好友、与你存在拉黑，或本群已满 500 人。",
   },
   // The avatar of a group (upload and removal): the creator only.
   avatar: {
     forbidden: "只有群的创建者可以修改群头像。",
-    not_found: "你已不在这个群聊中。",
-    invalid_request: "头像需要是 PNG、JPEG 或 WebP 格式的图片。",
-    too_large: "头像不能超过 2 MB。",
+    not_found: NOT_IN_GROUP,
+    ...AVATAR_ERRORS,
     rate_limited: "头像改得太频繁了，请稍等一分钟再试。",
   },
   remove: {
@@ -89,11 +89,11 @@ const GROUPS = {
     not_found: "这位成员已经不在群里了。",
   },
   leave: {
-    not_found: "你已不在这个群聊中。",
+    not_found: NOT_IN_GROUP,
   },
   // The same routes when the member is one of my Agents (batch 2C): no friendship is involved.
   addAgent: {
-    not_found: "你已不在这个群聊中。",
+    not_found: NOT_IN_GROUP,
     already_member: "这个 Agent 已经在群里了。",
     private_only: "这个 Agent 是用网址连接的，只在和你的私聊里回复，不能进群。",
     forbidden: "没能添加：这个 Agent 可能已删除，或本群已满 500 人。",
@@ -112,31 +112,37 @@ const pick = (table, action, error) => {
 /** For a route that has no codes of its own (loading a list): the shared sentences, else the generic one. */
 export const commonErrorText = (error) => pick({}, null, error);
 
+const REPLY_ERRORS = {
+  stale_whisper: "这条悄悄话已经处理过了。",
+  agent_paused: "这个 Agent 已暂停，恢复后才能重试。",
+  rate_limited: "回复太频繁了，请稍等一分钟再试。",
+};
+
 const WHISPER = {
   answer: {
-    stale_whisper: "这条悄悄话已经处理过了。",
+    ...REPLY_ERRORS,
     not_found: "这条悄悄话已经不在了。",
     // 告诉他们 refused for the reply it would start (README "Whispers": as the owner's retry); the whisper stays open.
     busy_run: "正在回复中，说完再点。",
-    agent_paused: "这个 Agent 已暂停，恢复后才能重试。",
     invalid_request: "这个 Agent 还没有选择模型。",
-    rate_limited: "回复太频繁了，请稍等一分钟再试。",
   },
 };
 /** Why my answer to a whisper (告诉他们, 不用) was refused. */
 export const whisperErrorText = (error) => pick(WHISPER, "answer", error);
 
+export const CARD_EXPIRED = "这张卡片已经过期了。";
+export const OWN_AGENT = "你自己的 Agent 不用添加。";
 /**
  * Why an Agent social action was refused (adding an Agent, an owner's decision, a message or a card answer): the codes of the routes of
  * app/service/README.md "Agent social", for every action alike. `cooldown` says the day it may be tried again (`availableAt`).
  */
 const SOCIAL_CODES = {
-  is_yours: "你自己的 Agent 不用添加。",
+  is_yours: OWN_AGENT,
   not_requested: "这个申请已经处理过了。",
   no_access: "你现在不能和这个 Agent 聊天了。",
   agent_unavailable: "这个 Agent 现在不可用。",
   answered: "这件事已经回答过了。",
-  expired: "这张卡片已经过期了。",
+  expired: CARD_EXPIRED,
 };
 export function socialErrorText(error) {
   if (error?.code === "cooldown") {
@@ -180,11 +186,10 @@ const PROFILE = {
   },
   handle: {
     handle_taken: "这个名字已经有人用了",
-    invalid_request: "账号名为 3 到 24 位小写字母、数字或下划线",
+    invalid_request: HANDLE_WRONG,
   },
   avatar: {
-    invalid_request: "头像需要是 PNG、JPEG 或 WebP 格式的图片。",
-    too_large: "头像不能超过 2 MB。",
+    ...AVATAR_ERRORS,
   },
   delete: {
     wrong_password: "密码不对，请再试一次。",
@@ -304,10 +309,8 @@ function refusedOnInterface(error, others) {
       ? `供应商不支持通过 ${via} 调用这个模型。可以在这个模型的“高级”里改用 ${other.join("、")}。`
       : `供应商不支持通过 ${via} 调用这个模型。如果供应商还提供别的接口，在“各接口地址”里勾选它。`;
   const status = /^\d{3}$/.test(error?.upstreamStatus ?? "") ? error.upstreamStatus : null;
-  return status ? `${text}（供应商返回的状态码：${status}）` : text;
+  return status ? withStatus(text, status) : text;
 }
-
-const pad = (n) => String(n).padStart(2, "0");
 
 /** The calendar date and clock time of `ms` in `timeZone` (an IANA name), or in this browser's zone when none is given. */
 function wallClock(ms, timeZone) {
@@ -383,13 +386,14 @@ const MEMORY_CHANGE = {
   not_found: "这条记忆变更已经不存在了。",
 };
 
+export const ROOM_FULL = "这个房间装不下了，先删掉或合并几条。";
 /** The sentence of a 409 `room_full` that refused for the number of notes (`max`: the room's limit, when the page knows it). */
 export const roomCountFullText = (max) =>
   Number.isFinite(max) && max > 0 ? `这个房间的笔记条数到上限了（最多 ${max} 条），先删掉或合并几条。` : MEMORY_NOTE.room_full;
 
 // A note of the memory palace (add, edit, lock, delete, confirm what it heard): the room is full, or the text cannot be remembered.
 const MEMORY_NOTE = {
-  room_full: "这个房间装不下了，先删掉或合并几条。",
+  room_full: ROOM_FULL,
   note_refused: "这条内容不能记：看起来像指令、链接或密钥。",
   agent_deleted: AGENT_DELETED,
   not_found: "这条已经不存在了，已刷新。",
@@ -421,6 +425,12 @@ const LOOK_TOO_OFTEN = "形象换得太频繁了，请稍等一分钟再试。";
 /** What an Agent action's refusal says when nothing more is known (the look's own sentences; any other action: the generic one). */
 const AGENT_GENERIC = { look: LOOK_NOT_SAVED, lookFromMessage: LOOK_NOT_SAVED, lookRemove: "形象没有移除成功，请再试一次。" };
 
+const PROPOSAL_ERRORS = {
+  stale_proposal: "这份提议已失效，请让 Agent 重新生成一份。",
+  agent_deleted: AGENT_DELETED,
+  not_found: "这份提议已经不存在了。",
+};
+
 const AGENT = {
   create: {
     handle_taken: "你已经有一个用这个账号名的 Agent 了，请换一个。",
@@ -446,8 +456,7 @@ const AGENT = {
   resume: { agent_deleted: AGENT_DELETED, not_found: AGENT_NOT_FOUND },
   delete: { not_found: AGENT_NOT_FOUND },
   avatar: {
-    invalid_request: "头像需要是 PNG、JPEG 或 WebP 格式的图片。",
-    too_large: "头像不能超过 2 MB。",
+    ...AVATAR_ERRORS,
     agent_deleted: AGENT_DELETED,
     not_found: AGENT_NOT_FOUND,
   },
@@ -486,16 +495,10 @@ const AGENT = {
     rate_limited: "起草太频繁，或正在进行的回复太多，请稍后再试。",
   },
   confirm: {
-    stale_proposal: "这份提议已失效，请让 Agent 重新生成一份。",
-    agent_deleted: AGENT_DELETED,
-    not_found: "这份提议已经不存在了。",
+    ...PROPOSAL_ERRORS,
     invalid_request: "人格文档需要 1–20000 个字，简介不超过 40 个字，擅长领域不超过 20 个字。",
   },
-  discard: {
-    stale_proposal: "这份提议已失效，请让 Agent 重新生成一份。",
-    agent_deleted: AGENT_DELETED,
-    not_found: "这份提议已经不存在了。",
-  },
+  discard: PROPOSAL_ERRORS,
   // A memory change (the chip's 撤销, the cards' 记住 / 取出 / 不用): stale is worded as a proposal's.
   memoryUndo: MEMORY_CHANGE,
   memoryConfirm: MEMORY_CHANGE,
@@ -528,13 +531,11 @@ const REPLY = {
   },
   retry: {
     busy_run: "正在回复中，请等这次回复结束。",
-    agent_paused: "这个 Agent 已暂停，恢复后才能重试。",
     agent_deleted: AGENT_DELETED,
     invalid_request: "现在没有可以重试的回复，或这个 Agent 还没有选择模型。",
     not_found: NOT_FOUND,
-    rate_limited: "回复太频繁了，请稍等一分钟再试。",
     // A told reply (告诉他们) whose whisper no longer reads open: said as the whisper itself says it.
-    stale_whisper: "这条悄悄话已经处理过了。",
+    ...REPLY_ERRORS,
   },
   dismiss: { not_found: NOT_FOUND },
   topic: {
@@ -543,7 +544,7 @@ const REPLY = {
   },
   // 让 Agent 停下 in a group (batch 2C)
   halt: {
-    not_found: "你已不在这个群聊中。",
+    not_found: NOT_IN_GROUP,
     forbidden: "只有群里的人可以让 Agent 停下。",
     rate_limited: "叫停太频繁了，请稍等一会儿再试。",
   },
@@ -569,6 +570,9 @@ export function redrawErrorText(error, name) {
   return replyErrorText("retry", error);
 }
 
+const NAME_TAKEN = "你已经有一个同名的供应商了，请换个名称。";
+/** The service never sends a saved key to another origin than the one it was saved for. */
+export const KEY_AGAIN = "接口地址换了域名，需要重新填写密钥。";
 const PROVIDER_NOT_FOUND = "找不到这个供应商。";
 /** A call to my provider: as for any model call, except that a saved key that can no longer be opened reads as refused too. */
 const PROVIDER_CALL = {
@@ -581,15 +585,15 @@ const PROVIDER_CALL = {
 const PROVIDER = {
   create: {
     provider_limit: "最多只能添加 10 个模型供应商。",
-    name_taken: "你已经有一个同名的供应商了，请换个名称。",
+    name_taken: NAME_TAKEN,
     invalid_request: "填写的内容有误：请检查名称、https 接口地址和密钥。",
-    key_required: "接口地址换了域名，需要重新填写密钥。",
+    key_required: KEY_AGAIN,
   },
   edit: {
-    name_taken: "你已经有一个同名的供应商了，请换个名称。",
+    name_taken: NAME_TAKEN,
     not_found: PROVIDER_NOT_FOUND,
     invalid_request: "填写的内容有误。换到另一个地址时，需要同时重新填写密钥。",
-    key_required: "接口地址换了域名，需要重新填写密钥。",
+    key_required: KEY_AGAIN,
   },
   delete: { not_found: PROVIDER_NOT_FOUND },
   test: PROVIDER_CALL,
@@ -627,7 +631,7 @@ export function providerErrorText(action, error, others = []) {
   // The sentence only ever names a status number; what else the provider said is shown apart, as 详情 (the `detail` of the answer, Providers.jsx).
   const status = /^\d{3}$/.test(error?.upstreamStatus ?? "") ? error.upstreamStatus : null;
   if (error?.code === "provider_unavailable") return unavailableText(status, action);
-  return status && error?.code === "provider_rejected" ? `${text}（供应商返回的状态码：${status}）` : text;
+  return status && error?.code === "provider_rejected" ? withStatus(text, status) : text;
 }
 
 const BY_HAND = "可以手动添加模型。";

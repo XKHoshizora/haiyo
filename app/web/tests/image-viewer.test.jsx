@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // The image viewer (src/ui/ImageViewer.jsx) as the chat uses it: opening from a picture, what it shows, closing and where
 // the focus goes, stepping through the conversation's pictures, zoom, the loading and error states, swipes.
+import { setupChatBrowser, flush } from "./chat-browser.js";
 import React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { ANN, BO, D1, G1, ME, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf, wire } from "./fixtures.js";
@@ -24,27 +25,10 @@ const baseSync = () =>
     ],
   );
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = () => {};
-  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
-});
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
-  history.replaceState(null, "", "/");
-});
+setupChatBrowser({ visible: true });
 afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
   document.body.style.overflow = "";
 });
-
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 6; i += 1) await vi.advanceTimersByTimeAsync(0);
-  });
 
 async function openApp(sync = baseSync) {
   const transport = fakeTransport({ sync, social: emptySocial });

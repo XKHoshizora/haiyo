@@ -1,3 +1,4 @@
+import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { PRODUCT_NAME, titled } from "../brand.js";
 import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/primitives.jsx";
@@ -59,13 +60,7 @@ function useAuthForm({ initial, rules: fieldRules, submit, noMail = false }) {
   const [busy, setBusy] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const formRef = useRef(null);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useMounted();
 
   // Focus the first invalid field once the errors it depends on are on screen.
   useEffect(() => {

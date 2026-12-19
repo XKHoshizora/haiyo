@@ -47,12 +47,14 @@ export const LINE_CODES = Object.freeze([
   "unsettled_b",
 ]);
 
+const unsettled = () => "先谈到这里，还有没定的。";
+
 /** Each line's sentence, as the service stores it (conversations/system.ts `ERRAND_LINES`; tests/errand-copy.test.js compares the two). */
 const LINES = Object.freeze({
   done: () => "已办完",
   withdrawn: () => "已撤回，没有发出。",
   ended_self: () => "已结束。",
-  ended_other: () => "对方结束了这次对话。",
+  ended_other: () => RECEIVED_ENDED_OTHER,
   private: (n) => `没有发出：内容里有保险箱里的事。想让 ${n.y} 知道的话，再跟 ${n.x} 说一次，写明哪些可以说。`,
   expired: () => "等了 3 天没有新的回复，这次已结束。",
   declined: (n) => `发不出去：现在不能和 ${n.y} 往来。`,
@@ -61,7 +63,7 @@ const LINES = Object.freeze({
   unavailable_self: (n) => `${n.x} 现在没法继续，这次已结束。`,
   too_long: (n) => `要转达的话太长，${n.x} 没法完整带过去，这次已结束。`,
   said: (n) => `${n.x} 补充了一句`,
-  asks_you: (n) => `${n.y} 说要先问问你。`,
+  asks_you: (n) => waitsText(n),
   provisional: (n) => `先谈到这里，还有没定的，${n.x} 在总结里写了。`,
   provisional_b: (n) => `先谈到这里，还有没定的，${n.y} 在总结里写了。`,
   fuse_turns: () => "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
@@ -81,8 +83,8 @@ const LINES = Object.freeze({
   no_reply: (n) => `${n.y} 还没回复，这次已结束。`,
   supplement_unsent: (n) => `${n.x} 还没发出的补充没有发给 ${n.y}。`,
   ended_operator: () => "这次托办已被管理员结束。",
-  unsettled: () => "先谈到这里，还有没定的。",
-  unsettled_b: () => "先谈到这里，还有没定的。",
+  unsettled,
+  unsettled_b: unsettled,
 });
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";
@@ -150,9 +152,10 @@ export const RECEIVED_ENDED_SELF = "已结束。";
 export const RECEIVED_ENDED_OTHER = "对方结束了这次对话。";
 /** When Y could not answer: the lead, and the cause (`receivedCause`). */
 export const receivedStopped = (n) => `${n.y} 没能继续回复：`;
+const askerLimit = (n) => `${n.a} 今天托办能用的份额用完了`;
 const CAUSES = Object.freeze({
-  asker_share: (n) => `${n.a} 今天托办能用的份额用完了`,
-  asker_turns: (n) => `${n.a} 今天托办能用的份额用完了`,
+  asker_share: askerLimit,
+  asker_turns: askerLimit,
   others_limit: () => "今天别人能用的额度用完了",
   paused: (n) => `${n.y} 已暂停`,
   model: () => "模型用不了",

@@ -1363,6 +1363,8 @@ describe("the models of a provider", () => {
   });
 });
 
+const NO_LIST = (status) => `供应商有回应，但这个地址没有模型列表（${status}）。可以手动添加模型。`;
+
 describe("同步模型", () => {
   const entry = (name, fields = {}) => ({ name, vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false, ...fields });
   const ALL = ["low", "medium", "high", "xhigh", "max"];
@@ -1674,10 +1676,9 @@ describe("同步模型", () => {
 
   it("says why it has no list: no model list at the provider, a refused key, unreachable, too many tries, an empty list", async () => {
     const listProviderModels = vi.fn();
-    const NO_LIST_HERE = (status) => `供应商有回应，但这个地址没有模型列表（${status}）。可以手动添加模型。`;
     const cases = [
-      [async () => ({ ok: false, error: "provider_unavailable", upstreamStatus: "404" }), NO_LIST_HERE("404"), "status"],
-      [async () => ({ ok: false, error: "provider_unavailable", upstreamStatus: "405" }), NO_LIST_HERE("405"), "status"],
+      [async () => ({ ok: false, error: "provider_unavailable", upstreamStatus: "404" }), NO_LIST("404"), "status"],
+      [async () => ({ ok: false, error: "provider_unavailable", upstreamStatus: "405" }), NO_LIST("405"), "status"],
       [async () => ({ ok: false, error: "provider_unavailable", upstreamStatus: "200" }), "供应商有回应，但回应里没有模型列表。可以手动添加模型。", "status"],
       [async () => ({ ok: false, error: "provider_unavailable", upstreamStatus: "503" }), "供应商那边出了问题（503），请稍后再试。", "alert"],
       [async () => ({ ok: false, error: "provider_rejected", upstreamStatus: "401" }), "供应商拒绝了这个密钥，或已保存的密钥无法再使用。请重新填写密钥并保存，然后再试。（供应商返回的状态码：401）", "alert"],
@@ -1758,7 +1759,6 @@ describe("同步模型", () => {
 });
 
 describe("测试连接", () => {
-  const NO_LIST = (status) => `供应商有回应，但这个地址没有模型列表（${status}）。可以手动添加模型。`;
   const REJECTED = "供应商拒绝了这个密钥，或已保存的密钥无法再使用。请重新填写密钥并保存，然后再试。";
   const UNAVAILABLE = "没能从供应商得到回答。请检查接口地址，稍后再试。";
   const SERVER = (status) => `供应商那边出了问题（${status}），请稍后再试。`;

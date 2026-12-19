@@ -9,7 +9,7 @@ import { untilText } from "./untilText.js";
 import { lastPreview, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendIds, isObserved, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
-import { useAction, useNow } from "./useAction.js";
+import { socialAction, useAction, useNow } from "./useAction.js";
 import { MemoryDisclosure } from "./ShownNotes.jsx";
 import { groupMentionsQuestion } from "./AgentForm.jsx";
 import { copyText } from "./messageActions.js";
@@ -116,11 +116,7 @@ export function AgentOthersTab({ agent }) {
     if ((dry.value?.ends ?? 0) > 0) setAsk(dry.value.ends);
     else await put();
   };
-  const act = async (key, work, done) => {
-    const res = await run(key, work, (e) => socialErrorText(e));
-    if (res.ok && done) dispatch({ type: "toast", text: done });
-    if (res.ok) await reload();
-  };
+  const act = socialAction(run, dispatch, reload);
   const pick = (id) => setForm({ ...form, picks: form.picks.includes(id) ? form.picks.filter((x) => x !== id) : [...form.picks, id] });
   const copyLink = async () => dispatch({ type: "toast", text: (await copyText(shareLinkFor(agent.id))) ? "已复制" : "没能复制，请再试一次" });
 

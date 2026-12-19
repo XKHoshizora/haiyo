@@ -1,3 +1,4 @@
+import { AGENT_PAUSED_TEXT } from "./AgentChatBits.jsx";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
@@ -6,7 +7,7 @@ import * as api from "../api/routes.js";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
 import { connectedByUrl, EXTERNAL_COPY, formatAt, formatPoints, ownerOnlyLine, proactiveLevelLabel } from "../data/viewmodel.js";
 import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
-import { useOthersUse } from "./useOthersUse.js";
+import { openOthersSettings, useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink, Field } from "../ui/primitives.jsx";
 import { ListHeader, Pills } from "./ChatList.jsx";
 import { AgentForm, CHAIN_BUDGET_DEFAULT, GROUP_MENTIONS, groupMentionsQuestion, openAgentChat } from "./AgentForm.jsx";
@@ -571,10 +572,7 @@ function OthersNotice({ use, settle, reload }) {
       setPending(false);
     }
   };
-  const open = (event) => {
-    event.preventDefault();
-    dispatch({ type: "nav", patch: { section: "settings", settingsPage: "others", pane: "main" } });
-  };
+  const open = openOthersSettings(dispatch);
   return (
     <div className="others-notice">
       <Notice tone="info" action={<Btn small disabled={pending} onClick={seen}>{OTHERS_NOTICE_BUTTON}</Btn>}>
@@ -905,7 +903,7 @@ function AgentDetail({ agent }) {
             {agent.deleted && <Notice tone="info">{`${agent.name}已删除：不再回复，聊天记录会保留，只能查看。`}</Notice>}
             {!agent.deleted && agent.operatorDisabled && <Notice tone="warn">{`管理员停用了${agent.name}：现在只回复你，不回复别人。`}</Notice>}
             {!agent.deleted && agent.paused && (
-              <Notice tone="pause">已暂停全部会话：不会有新回复。与「停止生成」不同，这不是只中断一次回复。恢复后，暂停期间收到的消息不会补上回复。</Notice>
+              <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>
             )}
             {tab === "profile" && (
               <>

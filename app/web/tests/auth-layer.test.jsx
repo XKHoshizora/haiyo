@@ -2,52 +2,29 @@
 // The sign-in layer over exactly what is visible: AuthPage follows window.visualViewport by writing the layer's style directly (no React state per
 // event), for the keyboard (a visual viewport shorter than the window, panned by the browser) and for a pinch-zoomed page; every screen that uses
 // `.auth-page` (the cards, Loading, the crash fallback) has the same layer.
+import { setupViewport } from "./viewport.js";
 import React from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { AuthPage } from "../src/ui/AuthPage.jsx";
 import { ChunkBoundary } from "../src/ui/ChunkBoundary.jsx";
 import { Loading } from "../src/auth/screens.jsx";
 import { layerStyleFor } from "../src/ui/visualViewport.js";
 
-let vv;
-const listeners = {};
-beforeEach(() => {
-  for (const key of Object.keys(listeners)) delete listeners[key];
-  vv = {
-    scale: 1,
-    offsetLeft: 0,
-    offsetTop: 0,
-    width: 402,
-    height: 874,
-    addEventListener: (type, fn) => (listeners[type] ??= new Set()).add(fn),
-    removeEventListener: (type, fn) => listeners[type]?.delete(fn),
-  };
-  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 874 });
-});
-afterEach(() => {
-  cleanup();
-  delete window.visualViewport;
-});
-// (The events of a frame are written once, just before the next paint: each event here is followed by that frame.)
-const frame = () => act(() => new Promise((done) => requestAnimationFrame(() => done())));
-const fire = async (type) => {
-  listeners[type]?.forEach((fn) => fn());
-  await frame();
-};
+const viewport = setupViewport();
+const { listeners, frame, fire } = viewport;
 const layer = () => document.querySelector(".auth-page");
 
 describe("layerStyleFor", () => {
   it("is nothing when the visible part is the whole window (the stylesheet's inset 0)", () => {
-    expect(layerStyleFor(vv, 874)).toBeNull();
+    expect(layerStyleFor(viewport.vv, 874)).toBeNull();
   });
   it("the keyboard: as high as what is left, where the visible part starts", () => {
-    expect(layerStyleFor({ ...vv, height: 420 }, 874)).toMatchObject({ position: "fixed", top: 0, height: 420 });
-    expect(layerStyleFor({ ...vv, height: 420, offsetTop: 120 }, 874)).toMatchObject({ top: 120, height: 420 });
+    expect(layerStyleFor({ ...viewport.vv, height: 420 }, 874)).toMatchObject({ position: "fixed", top: 0, height: 420 });
+    expect(layerStyleFor({ ...viewport.vv, height: 420, offsetTop: 120 }, 874)).toMatchObject({ top: 120, height: 420 });
   });
   it("a pinch-zoomed page: the zoom-aware box (shrunk back by the scale), never the keyboard's frame", () => {
-    const zoomed = layerStyleFor({ ...vv, scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 }, 874);
+    const zoomed = layerStyleFor({ ...viewport.vv, scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 }, 874);
     expect(zoomed).toMatchObject({ left: 100, top: 200, transform: "scale(0.5)" });
   });
 });
@@ -66,17 +43,17 @@ describe("AuthPage on a faked visualViewport", () => {
     );
     expect(layer().style.height).toBe("");
     const before = renders;
-    vv.height = 420;
+    viewport.vv.height = 420;
     await fire("resize");
     expect(layer().style.position).toBe("fixed");
     expect(layer().style.height).toBe("420px");
     expect(layer().style.top).toBe("0px");
     expect(layer().hasAttribute("data-frame")).toBe(true);
-    vv.offsetTop = 120;
+    viewport.vv.offsetTop = 120;
     await fire("scroll");
     expect(layer().style.top).toBe("120px");
-    vv.height = 874;
-    vv.offsetTop = 0;
+    viewport.vv.height = 874;
+    viewport.vv.offsetTop = 0;
     await fire("resize");
     expect(layer().style.height).toBe("");
     expect(layer().style.top).toBe("");
@@ -87,17 +64,17 @@ describe("AuthPage on a faked visualViewport", () => {
 
   it("a rotation (window resize, orientationchange) recomputes it: a stale frame cannot survive it", async () => {
     render(<AuthPage>x</AuthPage>);
-    vv.height = 300;
+    viewport.vv.height = 300;
     await fire("resize");
     expect(layer().style.height).toBe("300px");
     // Rotated: the window's own size changes and the visual viewport is the whole window again — its events may not come before the window's.
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 402 });
-    Object.assign(vv, { width: 874, height: 402 });
+    Object.assign(viewport.vv, { width: 874, height: 402 });
     window.dispatchEvent(new Event("orientationchange"));
     await frame();
     expect(layer().style.height).toBe("");
     expect(layer().hasAttribute("data-frame")).toBe(false);
-    vv.height = 200;
+    viewport.vv.height = 200;
     window.dispatchEvent(new Event("resize"));
     await frame();
     expect(layer().style.height).toBe("200px");
@@ -105,7 +82,7 @@ describe("AuthPage on a faked visualViewport", () => {
 
   it("a pinch-zoomed page gets the zoom-aware box; the listeners go with the page", async () => {
     render(<AuthPage>x</AuthPage>);
-    Object.assign(vv, { scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 });
+    Object.assign(viewport.vv, { scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 });
     await fire("resize");
     expect(layer().style.transform).toBe("scale(0.5)");
     expect(layer().style.left).toBe("100px");

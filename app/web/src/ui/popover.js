@@ -126,12 +126,7 @@ export function usePopover({ disabled = false, busy = false, widthOf, focus, onO
       event.preventDefault();
       close(true);
     };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
+    return listenForDismissal(outside, escape);
   }, [open]);
 
   useEffect(() => {
@@ -142,4 +137,13 @@ export function usePopover({ disabled = false, busy = false, widthOf, focus, onO
     ? { "--pop-left": `${place.left}px`, "--pop-w": `${place.width}px`, "--pop-h": `${place.height}px`, ...(place.up ? { "--pop-bottom": `${place.bottom}px` } : { "--pop-top": `${place.top}px` }) }
     : undefined;
   return { open, sheet: open && sheet, show, close, triggerRef, popRef, popStyle, up: Boolean(place?.up) };
+}
+
+export function listenForDismissal(outside, escape) {
+  document.addEventListener("pointerdown", outside);
+  document.addEventListener("keydown", escape);
+  return () => {
+    document.removeEventListener("pointerdown", outside);
+    document.removeEventListener("keydown", escape);
+  };
 }

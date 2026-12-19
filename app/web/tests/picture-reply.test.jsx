@@ -4,10 +4,11 @@
 // inline still) is drawn inside the normal reply — the picture, its words under it —, steps with the conversation's other pictures in
 // the viewer, keeps both 复制 (the words) and 保存图片 (the picture), and reads 「[图片] {words}」 in the list, a quote and a search hit.
 import "./markdown-ready.js";
+import { openReplyChat as openChat, row } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, installBrowser, openApp, toastText } from "./harness.jsx";
+import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
+import { click, elapse, flush, installBrowser, toastText } from "./harness.jsx";
 import { createHash } from "node:crypto";
 import { PICK_HELLO, installShell } from "./shell-fake.js";
 import { refreshHello, startShell, stopShell } from "../src/shell/bridge.js";
@@ -28,20 +29,6 @@ const still = (n) => ({ id: idOf(n), name: "图片.webp", size: 900, inline: tru
 /** An Agent's reply with a picture, as the service sends it: kind `text`, its words, its `attachment`. */
 const drawn = (seq, text, n, extra = {}) => wire(A1, seq, AG1, text, { attachment: still(n), ...extra });
 const VIA = { model: { source: "site", id: "free-1", label: "小模型" }, reasoning: "none", points: "1.2" };
-
-async function openChat(messages) {
-  const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
-  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq });
-  const app = await openApp({
-    sync: () => syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]),
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, models: () => MODELS },
-    api: { listProviders: vi.fn(async () => ({ providers: [] })) },
-  });
-  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-  return app;
-}
-const row = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
 
 describe("the reply's bubble", () => {
   it("draws the picture inside the reply with its words under it, and keeps what an owner is shown of a reply", async () => {

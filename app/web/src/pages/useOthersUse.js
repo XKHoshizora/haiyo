@@ -32,3 +32,8 @@ export function useOthersUse({ maxAge = 0 } = {}) {
   const settle = useCallback((next) => settleOthersUse(store, next), [store]);
   return { use: store.use, failed: store.failed, reload, settle };
 }
+
+export const openOthersSettings = (dispatch) => (event) => {
+  event.preventDefault();
+  dispatch({ type: "nav", patch: { section: "settings", settingsPage: "others", pane: "main" } });
+};

@@ -4,11 +4,11 @@
 // here, and only once the mark was proved (the reply's run carried that note); it appears after the Agent's next review, some minutes
 // after the reply — nothing here says "now". Unlike a social reply's 「能参考」 line, this one does say used: there the claim could not be
 // tied to anything, here it is one note, checked against what the reply was given.
-import React, { useEffect, useId, useState } from "react";
+import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { Btn } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
-import { isEscape } from "../ui/keys.js";
+import { useConfirmClick } from "../ui/useConfirmClick.js";
 
 /** The collapsed line: the note itself when it is one, else how many. */
 export const usedLine = (notes) => (notes.length === 1 ? `用上了刚记下的：${notes[0].text}` : `用上了刚记下的 ${notes.length} 条记忆`);
@@ -19,24 +19,9 @@ export const FORGOTTEN = "已忘掉";
 
 /** 忘掉 in two steps, in place (as the memory page's 删除): it turns back by itself after four seconds, on blur and on Escape. */
 function ForgetButton({ disabled, onForget }) {
-  const [sure, setSure] = useState(false);
-  useEffect(() => {
-    if (!sure) return undefined;
-    const timer = setTimeout(() => setSure(false), 4000);
-    return () => clearTimeout(timer);
-  }, [sure]);
-  const click = () => {
-    if (!sure) return setSure(true);
-    setSure(false);
-    onForget();
-  };
-  const keyDown = (e) => {
-    if (!sure || !isEscape(e)) return;
-    e.preventDefault();
-    setSure(false);
-  };
+  const { sure, handlers } = useConfirmClick(onForget);
   return (
-    <button type="button" className={sure ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"} disabled={disabled} onClick={click} onBlur={() => setSure(false)} onKeyDown={keyDown}>
+    <button type="button" className={sure ? "btn btn-danger btn-sm" : "btn btn-ghost btn-sm"} disabled={disabled} {...handlers}>
       {sure ? FORGET_SURE : FORGET}
     </button>
   );

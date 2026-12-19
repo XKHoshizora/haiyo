@@ -5,9 +5,10 @@
 // R3 — P is never told a relationship changed when one question ended; R6 — a fresh card reads 「3 天内可以回答」.
 // Fixtures stand in for the wire, as in errand-person.test.jsx; the canSend a person-card-only S really has is `no_access`.
 import "./markdown-ready.js";
+import { H, AGB, S, SA, E1, QUESTION, PEOPLE, personFixtures, opening, baseApi } from "./person-errand.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
 import { NOW, click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 import { answerWithin } from "../src/data/errandCopy.js";
@@ -23,67 +24,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const H = 3600_000;
-const AGB = "00000000-0000-4000-8000-0000000000b6";
-const S = "00000000-0000-4000-8000-000000006001";
-const SA = "00000000-0000-4000-8000-000000006002";
-const E1 = "00000000-0000-4000-8000-00000000e601";
-const QUESTION = "小周你好，阿波想问你这周末要不要一起去旅行？";
 /** What a person-card-only S's write rule answers (no contact row between P and X: sync/read.ts `socialCanSendMany`). */
 const NO_ACCESS = { ok: false, reason: "no_access" };
 
-const personErrand = (fields = {}) => ({
-  id: E1,
-  state: "open",
-  initiatorId: AGB,
-  targetId: ME_ID,
-  nextSide: null,
-  idle: false,
-  listening: false,
-  close: null,
-  targetKind: "person",
-  ownerId: BO,
-  ownerName: "阿波",
-  agentName: "小帮手",
-  expiresAt: new Date(NOW + 72 * H).toISOString(),
-  ...fields,
-});
-const PEOPLE = [...PRINCIPALS, { ...agentPrincipal(AGB, "bo.helper", "小帮手"), ownerId: BO }, { ...agentPrincipal(AG1), ownerId: ME_ID }];
-const sOf = (fields = {}) => ({
-  id: S,
-  type: "agent_social",
-  title: null,
-  myRole: "speaker",
-  closed: false,
-  canSend: NO_ACCESS,
-  social: { participants: [ME_ID, AGB], agents: [{ id: AGB, ownerId: BO }] },
-  members: [
-    { id: ME_ID, role: "speaker", isCreator: false },
-    { id: AGB, role: "speaker", isCreator: false },
-    { id: BO, role: "observer", isCreator: false },
-  ],
-  lastSeq: 1,
-  readSeq: 1,
-  unread: 0,
-  errand: personErrand(),
-  ...fields,
-});
-const opening = () => wire(S, 1, AGB, QUESTION, { errand: { id: E1 }, errandReplyOf: E1 });
-
-function baseApi(over = {}) {
-  return {
-    getModels: vi.fn(async () => MODELS),
-    listProviders: vi.fn(async () => ({ providers: [] })),
-    getUsage: vi.fn(async () => usageOf()),
-    listAgents: vi.fn(() => new Promise(() => {})),
-    getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })),
-    declineErrand: vi.fn(async () => ({ ok: true })),
-    endErrand: vi.fn(async () => ({ ok: true })),
-    withdrawErrand: vi.fn(async () => ({ ok: true })),
-    sendErrandNow: vi.fn(async () => ({ outcome: "posted", card: null })),
-    ...over,
-  };
-}
+const { personErrand, sOf } = personFixtures({ canSend: NO_ACCESS });
 
 async function openAsP(conv = sOf(), messages = [opening()]) {
   const app = await openApp({

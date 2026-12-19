@@ -4,11 +4,12 @@
 // being written (never streamed), my Agent's status line, someone else's Agent's 暂时无法回复, and 让 Agent 停下. Each
 // shows what the view model says (`conv.run`, `conv.stream`, `conv.agentRuns`, `msg.proposal`…); none of them derives it
 // again from the model.
+import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, runFailureText } from "../data/errorTexts.js";
 import { providerAbilities } from "../data/model.js";
-import { externalFailureText, retryOffered } from "../data/viewmodel.js";
+import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
@@ -502,18 +503,6 @@ export function HaltBar({ conv }) {
   );
 }
 
-/** Keeps answers that arrive after the component has gone (its run moved on) from being applied. */
-function useMounted() {
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  return mounted;
-}
-
 /**
  * One decision at a time on a card or notice (`busy` names it) and the sentence of a refusal (`refusal`, until the next
  * decision). `pending(key, request)` resolves with the answer; `decide(key, request)` also keeps a refusal's text. A
@@ -551,9 +540,6 @@ export const greetingLine = (name) => `已创建。${name} 正在向你打招呼
  */
 export const greetingFailedNext = (name, mentionOnly = false) => (mentionOnly ? `在消息里 @${name}，就会开始设定。` : `给 ${name} 发一条消息，就会开始设定。`);
 
-/** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
-const NOT_RETRIED = new Set(["halted", "agent_removed"]);
-
 /**
  * A failed reply, at the end of the list: not a message (no seq, no avatar, no time, nothing to quote or find). Its
  * sentence, 重试 when trying again may work, where to fix it (usage and balance, the Agent's edit page), and a close
@@ -581,7 +567,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
     if (!res.ok && !quiet(res.error)) setNote(res.text);
   };
   // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet.
-  const offered = retryOffered(conv, state.agents[agent], run) && !NOT_RETRIED.has(run.error);
+  const offered = retryOffered(conv, state.agents[agent], run) && !ENDED_IN_GROUP.has(run.error);
   const retry = () =>
     act("retry", () => actions.retryRun(conv.id, agentId, run.id), (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
   const dismiss = () => act("dismiss", () => (agentId ? actions.dismissRun(conv.id, agentId) : actions.dismissRun(conv.id)));

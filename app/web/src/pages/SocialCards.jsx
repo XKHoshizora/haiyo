@@ -2,7 +2,7 @@
 // UI text, in the third person: never the Agent's voice: the `persona_fact` card (the persona aid, A8b; ring 1b adds no card). Following MemoryNotice (MemoryChip.jsx): one decision at a time, a refusal said on the card.
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { socialErrorText } from "../data/errorTexts.js";
+import { CARD_EXPIRED, socialErrorText } from "../data/errorTexts.js";
 import { publishBlock } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Btn } from "../ui/primitives.jsx";
@@ -14,7 +14,6 @@ export const personaFactQuestion = (sentence) => `人格里这句话像是关于
 /** The card's end: answered (what the answer did), or over. */
 const MOVED = "已移到“关于我”。";
 const KEPT = "已保留在人格里。";
-const OVER = "这张卡片已经过期了。";
 
 /** Refusals of this card that the screen can say better than the shared sentences. */
 const refusalText = (err) => (err?.code === "room_full" ? "“关于我”装不下了，先删掉或合并几条再试。" : socialErrorText(err));
@@ -53,7 +52,7 @@ export function PersonaFactCard({ msg, conv }) {
   // While the site's switch is off the route answers 404: no card, so no button that cannot work (Global Constraint 7; review m8).
   if (!socialOn(state)) return null;
   const ended = card.answer ?? done;
-  const note = ended === "moved" ? MOVED : ended === "kept" ? KEPT : ended === "over" || card.expired ? OVER : null;
+  const note = ended === "moved" ? MOVED : ended === "kept" ? KEPT : ended === "over" || card.expired ? CARD_EXPIRED : null;
   return (
     <li className="msg-memory" data-msg={msg.id}>
       <div className="card memory-card persona-card">

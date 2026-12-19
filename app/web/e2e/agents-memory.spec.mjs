@@ -8,6 +8,7 @@
 //   B. the vault: a note locked in the palace, and one the judgement locked by itself, never reach a group's reply
 //   C. 撤销 on the chip removes the note
 //   D. hearsay: what a member says about the owner in a group reaches the owner's own conversation and palace, and nobody else
+import { recordTraffic } from "./support/tools.mjs";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, createAgentUi, goTo, listRow, messageList, newTopicUi, openAgentDetail, openChat, sendText } from "./support/app.mjs";
@@ -96,34 +97,6 @@ async function groupWithAgent(people, ann, bo, agent) {
   const added = await ann.request.post(`/api/conversations/${groupId}/members`, { data: { principalId: agent.id } });
   expect(added.status(), await added.text()).toBe(201);
   return title;
-}
-
-/** Everything `context`'s pages receive from now on that comes from the service: WebSocket frames and `/api/` answers. */
-function recordTraffic(context) {
-  const bodies = [];
-  const frames = [];
-  const reading = [];
-  const watch = (page) => {
-    page.on("response", (response) => {
-      if (!new URL(response.url()).pathname.startsWith("/api/")) return;
-      reading.push(
-        response.body().then(
-          (body) => bodies.push(`${response.url()}\n${body.toString("utf8")}`),
-          () => {},
-        ),
-      );
-    });
-    page.on("websocket", (ws) => ws.on("framereceived", (frame) => frames.push(typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8"))));
-  };
-  context.on("page", watch);
-  for (const page of context.pages()) watch(page);
-  return {
-    frames,
-    async api() {
-      await Promise.all(reading);
-      return bodies;
-    },
-  };
 }
 
 // --- A ------------------------------------------------------------------------------------------------------------------
@@ -246,7 +219,7 @@ test("D. hearsay: a member's remark about the owner reaches the owner's conversa
   // Bo's browser is watched from its first request.
   const bo = await people.member("Bo", { open: false });
   await befriend(ann, bo);
-  const traffic = recordTraffic(bo.context);
+  const traffic = recordTraffic(bo.context, { apiOnly: true });
   bo.page = await people.openApp(bo);
 
   const name = `小记${uniq(4)}`;
