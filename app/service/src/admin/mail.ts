@@ -161,6 +161,10 @@ const pointsLine = (action: string): ActionLine => ({ fields, reasonCategory }) 
 
 const numberLine: ActionLine = ({ fields }, result) => {
   if (result.unchanged || fields.before === fields.after || !isSiteNumberName(result.name)) return null;
+  // A withdrawn change never took effect: say what was called off and what stays, not a change from one to the other.
+  if (result.kind === "withdraw") {
+    return `「${NUMBERS[result.name].label}」原定改成 ${formatPoints(BigInt(String(fields.before)))} 点的改动已撤回，仍是 ${formatPoints(BigInt(String(fields.after)))} 点。`;
+  }
   return `「${NUMBERS[result.name].label}」从 ${fields.from} 起生效：${formatPoints(BigInt(String(fields.before)))} → ${formatPoints(BigInt(String(fields.after)))} 点。`;
 };
 
@@ -183,6 +187,9 @@ export const ACTION_LINES: Readonly<Record<string, ActionLine>> = {
   "siteNumber.clear": numberLine,
 };
 
+/** The subject says which kind of thing was done, by the command's family; the line in the body says exactly what. */
+const ACTION_SUBJECTS: Readonly<Record<string, string>> = { secret: "有密钥被更换", connection: "有密钥被更换", account: "有点数变动", siteNumber: "每日额度或价格有改动" };
+
 export function actionMail(line: string, actor: string, receipt: Receipt) {
   const details = [
     line,
@@ -191,5 +198,5 @@ export function actionMail(line: string, actor: string, receipt: Receipt) {
     `操作编号：${receipt.auditId}`,
     "如果不是你们中的某一位做的，请立刻登录运营后台查看，并按运营手册重设密码（operator:recover）。",
   ].join("\n");
-  return { subject: `${PRODUCT_NAME} 运营后台：有一项新操作`, body: `你好，\n${details}`, details };
+  return { subject: `${PRODUCT_NAME} 运营后台：${ACTION_SUBJECTS[receipt.command.split(".")[0]!] ?? "有一项新操作"}`, body: `你好，\n${details}`, details };
 }

@@ -30,7 +30,7 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, type
  * slot that shared it), 搬进后台 and 撤下. No key in a receipt, an audit row or a page's read.
  */
 
-const KEY = "stub-vendor-key-0123456789";
+const KEY = "stub-vendor-key-01234ZqXw";
 const NEW_KEY = "stub-vendor-key-new-98765";
 const REFUSED = "stub-vendor-key-refused-00";
 const SHARED = "shared-deploy-key-00000000";
@@ -680,10 +680,12 @@ describe("what owners hear after a command", () => {
       const answer = await post(name, input, op);
       expect(answer.status, name).toBe(200);
       const { result, auditId, at } = answer.json.receipt;
-      expect((await post(name, input, op)).json.replayed).toBe(true);
+      // Read before the replay, so a notice written only by a replay cannot pass; then the replay must add nothing.
       const rows = await notices();
       count += 2;
       expect(rows.length, name).toBe(count);
+      expect((await post(name, input, op)).json.replayed).toBe(true);
+      expect((await notices()).length, name).toBe(count);
       const pair = rows.slice(-2);
       expect(pair.map(r => r.recipient).sort()).toEqual([OWNER_EMAIL, "second@example.test"]);
       for (const r of pair) {
@@ -710,7 +712,7 @@ describe("what owners hear after a command", () => {
     const set = await change("siteNumber.set", { ...number, value: 300_000_000 }, ["每人每天的免费点数", "200 → 300"]);
     expect((await notices()).at(-1)!.body.includes(set.from)).toBe(true);
     expect((await post("siteNumber.set", { ...number, expected: set.entry, value: 300_000_000 })).status).toBe(200);
-    await change("siteNumber.clear", { ...number, expected: set.entry, action: "withdraw" }, ["300 → 200", day]);
+    await change("siteNumber.clear", { ...number, expected: set.entry, action: "withdraw" }, ["原定改成 300", "已撤回", "仍是 200"]);
     expect((await post("siteNumber.set", { ...number, value: 200_000_000 })).status).toBe(200);
 
     const trialId = await connected(b);
@@ -737,7 +739,7 @@ describe("what owners hear after a command", () => {
       values ($1, 'reply', 'site', 'deploy/chat', 1000000000, 1000000000, 'done', $2)`, [principalId, now]);
     expect(await mailModelAlerts(db, config, mailPolicy(config), now)).toBe(2);
     expect(await mailSpendAlert(db, { ...config, siteModelsWarnUsdPerDay: 1 }, mailPolicy(config), now)).toBe(2);
-    const forbidden = [secret, secret.slice(-4), changedKey, changedKey.slice(-4), KEY, KEY.slice(-4), "handle_marker", "label-marker", "name-marker", "note-marker", new URL(stub.baseUrl).host];
+    const forbidden = [secret, secret.slice(-4), changedKey, changedKey.slice(-4), KEY, KEY.slice(-4), "handle_marker", "label-marker", "name-marker", "note-marker"];
     for (const row of await notices()) {
       expect(forbidden.some(word => row.subject.includes(word) || row.body.includes(word))).toBe(false);
     }

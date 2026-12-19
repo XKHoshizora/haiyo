@@ -67,7 +67,7 @@ it("address and model failures count, while a done run on another model cannot h
   expect(await models()).toBe(1);
 });
 
-it("a missing key can end a reply before admission, but a missing personal model never counts", async () => {
+it("a reply that never reached a model (no key) is not counted for any model", async () => {
   const agent = (await db.query("insert into principals (kind, handle, display_name, owner_id) values ('agent', 'alert_bot', 'A', $1) returning id", [ownerId])).rows[0].id;
   const group = (await db.query("insert into conversations (type, creator_id, title) values ('group', $1, 'G') returning id", [ownerId])).rows[0].id;
   await db.query("insert into agents (principal_id, model_source, site_model_id) values ($1, 'site', 'fast')", [agent]);
@@ -76,17 +76,27 @@ it("a missing key can end a reply before admission, but a missing personal model
      select 'reply', $1, $2, $3, 'failed', 'model_gone', n, $4 from generate_series(1, 3) n`,
     [ownerId, agent, group, now],
   );
-  await run("fast", "model_gone", 3, now, "provider");
   expect(await models()).toBe(0);
-  const key = vi.spyOn(app.deps.siteKeys, "siteKey").mockReturnValue(null);
-  try {
-    expect(await models()).toBe(1);
-    const rows = await alerts();
-    expect(rows.map(r => r.notice_key)).toEqual(["model:fast:2026-12-18"]);
-    expect(rows[0]!.body.includes("还没有密钥")).toBe(true);
-  } finally {
-    key.mockRestore();
-  }
+  expect(await alerts()).toEqual([]);
+});
+
+it("a failed reply whose automatic retry was answered, or is still on its way, failed nobody", async () => {
+  await run("fast", "provider_unavailable", 3);
+  const failed = (await db.query<{ id: string }>("select id from agent_runs where model = 'fast' order by id")).rows.map(r => r.id);
+  const retry = (of: string, status: string, model: string) =>
+    db.query(
+      `insert into agent_runs (purpose, owner_id, status, source, model, charge_to, error, finished_at, retry_of, auto_attempt)
+       values ('draft', $1, $2, 'site', $3, 'balance', $4, $5, $6, 1)`,
+      [ownerId, status, model, status === "failed" ? "provider_unavailable" : null, status === "queued" ? null : now, of],
+    );
+  // One answered by the stand-in, one still queued: only one failure is left standing.
+  await retry(failed[0]!, "done", "thinker");
+  await retry(failed[1]!, "queued", "fast");
+  expect(await models()).toBe(0);
+  // The queued one fails too, and a third retry fails: now three replies really failed on the model (two originals and their failed retries count as failures of it).
+  await db.query("update agent_runs set status = 'failed', error = 'provider_unavailable', finished_at = $1 where status = 'queued'", [now]);
+  expect(await models()).toBe(1);
+  expect((await alerts()).map(r => r.notice_key)).toEqual(["model:fast:2026-12-18"]);
 });
 
 it("spending warns first at 80 then at 100, with an estimate only when the reader reports one", async () => {
@@ -101,6 +111,7 @@ it("spending warns first at 80 then at 100, with an estimate only when the reade
   const rows = await alerts();
   expect(rows.map(r => r.notice_key)).toEqual(["spend:2026-12-18:80", "spend:2026-12-18:100"]);
   expect(rows[0]!.body.includes("估算")).toBe(false);
+  expect(rows[0]!.body.includes("80%")).toBe(true);
   expect(["100%", "1 美元", "1.03 美元", "估算", "不会因此拒绝任何人"].every(word => rows[1]!.body.includes(word))).toBe(true);
 });
 
@@ -108,7 +119,9 @@ it("crossing both lines at once writes just the higher one, and an unset amount 
   await spent(1000);
   expect(await spend()).toBe(1);
   expect(await spend()).toBe(0);
-  expect((await alerts()).map(r => r.notice_key)).toEqual(["spend:2026-12-18:100"]);
+  const both = await alerts();
+  expect(both.map(r => r.notice_key)).toEqual(["spend:2026-12-18:100"]);
+  expect([both[0]!.body.includes("100%"), both[0]!.body.includes("80%")]).toEqual([true, false]);
   const query = vi.fn(() => { throw new Error("unexpected read"); });
   expect(await mailSpendAlert({ query }, { ...app.deps.config, siteModelsWarnUsdPerDay: null }, policy(), now)).toBe(0);
   expect(query).not.toHaveBeenCalled();

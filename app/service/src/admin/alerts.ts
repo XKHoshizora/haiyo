@@ -5,14 +5,13 @@ import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { siteModelSpend, spendWarnings } from "../metering/site-spend.ts";
 import type { ModelErrorCode } from "../models/gateway.ts";
-import { siteKey, siteModelSlot } from "../site-keys.ts";
-import { destination } from "../site-takeovers.ts";
 import { modelAlertMail, spendAlertMail } from "./mail.ts";
 import { mailOwners } from "./owners.ts";
 
 /**
- * The gateway's complete ModelErrorCode set, plus model_gone for a missing site key before admission.
- * A stop, a person's limits and the worker's own deadline are not evidence against the provider.
+ * The gateway's ModelErrorCode set: the failures that are the model's side. A stop, a person's limits and the worker's own deadline are
+ * not evidence against the provider. A reply that never reached a model (no key: `model_gone`, with no model recorded on the run) is not
+ * counted: the page shows a missing key, and clearing one mails its own notice.
  */
 export const MODEL_FAILURES = {
   provider_rejected: TRIAL_LINES.key_refused,
@@ -20,29 +19,20 @@ export const MODEL_FAILURES = {
   address_not_allowed: TRIAL_LINES.address_refused,
   model_refused: TRIAL_LINES.model_refused,
   thinking_exhausted: "模型把可用的篇幅都用在了思考上，没能给出回答",
-  model_gone: TRIAL_LINES.no_key,
-} satisfies Record<ModelErrorCode | "model_gone", string>;
+} satisfies Record<ModelErrorCode, string>;
 
 export async function mailModelAlerts(q: Queryable, config: Config, policy: MailPolicy, now?: Date): Promise<number> {
-  // admitRun stores the called site id in model. With no key, resolution ends earlier (model_gone, no
-  // source or model). Use the Agent's current choice only if its permanent destination still lacks a key.
-  const missing: Record<string, string> = {};
-  for (const choice of config.siteModels) {
-    const site = destination(config.siteModels, choice, choice.instead) ?? choice;
-    if (siteKey(config, siteModelSlot(site)) === null) missing[choice.id] = site.id;
-  }
-  // Use the clock that writes finished_at for both ends of the window and for the notice's day.
+  // Use the clock that writes finished_at for both ends of the window and for the notice's day. A failed reply whose automatic retry
+  // was answered (by a stand-in, or by the model itself a moment later) or is still on its way failed nobody, and is not counted.
   const { rows } = await q.query<{ id: string; observed_at: Date; failed: number; reason: keyof typeof MODEL_FAILURES }>(
-    `select coalesce(r.model, $3::jsonb ->> a.site_model_id) as id, observed_at, count(*)::int as failed,
-            mode() within group (order by r.error) as reason
-       from agent_runs r left join agents a on r.source is null and a.principal_id = r.agent_id
-      cross join (select coalesce($1::timestamptz, now()) as observed_at) sweep
+    `select r.model as id, observed_at, count(*)::int as failed, mode() within group (order by r.error) as reason
+       from agent_runs r cross join (select coalesce($1::timestamptz, now()) as observed_at) sweep
       where r.finished_at > observed_at - interval '15 minutes' and r.finished_at <= observed_at
-        and (r.source = 'site' or (r.source is null and r.error = 'model_gone'
-             and a.model_source = 'site' and $3::jsonb ? a.site_model_id))
-        and (r.status = 'done' or (r.status = 'failed' and r.error = any($2::text[])))
+        and r.source = 'site' and r.model is not null
+        and (r.status = 'done' or (r.status = 'failed' and r.error = any($2::text[])
+             and not exists (select 1 from agent_runs n where n.retry_of = r.id and n.status <> 'failed')))
       group by 1, observed_at having count(*) >= 3 and not bool_or(r.status = 'done')`,
-    [now ?? null, Object.keys(MODEL_FAILURES), missing],
+    [now ?? null, Object.keys(MODEL_FAILURES)],
   );
   let written = 0;
   for (const { id, failed, reason, observed_at } of rows) {

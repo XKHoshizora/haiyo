@@ -101,12 +101,19 @@ export async function sendMail(
         return false;
       }
     }
-    const inserted = await t.query(
-      `insert into mail_outbox (recipient, kind, subject, body, html, deliver, status, expires_at, notice_key)
-       values ($1, $2, $3, $4, $5, $6, 'queued', now() + make_interval(secs => $7), $8)
-       ${noticeKey === undefined ? "" : "on conflict do nothing"}`,
-      [recipient, kind, subject, body, html ?? null, policy.deliver, EXPIRES_AFTER_SECONDS[kind], noticeKey ?? null],
-    );
+    // (A mail without a key is written as it always was, so it also works on a schema from before migration 164.)
+    const values = [recipient, kind, subject, body, html ?? null, policy.deliver, EXPIRES_AFTER_SECONDS[kind]];
+    const inserted = noticeKey === undefined
+      ? await t.query(
+          `insert into mail_outbox (recipient, kind, subject, body, html, deliver, status, expires_at)
+           values ($1, $2, $3, $4, $5, $6, 'queued', now() + make_interval(secs => $7))`,
+          values,
+        )
+      : await t.query(
+          `insert into mail_outbox (recipient, kind, subject, body, html, deliver, status, expires_at, notice_key)
+           values ($1, $2, $3, $4, $5, $6, 'queued', now() + make_interval(secs => $7), $8) on conflict do nothing`,
+          [...values, noticeKey],
+        );
     return inserted.rowCount === 1;
   };
   const pool = q as Partial<Db>;

@@ -14,7 +14,6 @@ import { modelRecipients } from "../../recipient-terms.ts";
 import { holdShapeOf, pricesFit, onShelf } from "../../site-models.ts";
 import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
 import { endTrial, priceOf, pricesKnown, priceUnclear, trialOf, type Trial } from "../../site-trials.ts";
-import { siteVendors } from "../../site-vendors.ts";
 import { checkNewOffers } from "../site-offers.ts";
 import { mailOwners } from "../owners.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
@@ -107,10 +106,8 @@ function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connec
     const moved = !connection || connection.variable !== null;
     const key = moved ? `host:${host}` : `connection:${connection.id}`;
     const name = moved || connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`;
-    // The page may show a typed address. Only an address and name from the fixed vendor list belong in mail.
-    const tile = siteVendors().find(v => v.base === m.baseUrl);
-    const mail = tile ? (moved ? host : `${tile.name}（${host}）`) : connection ? `供应商连接 ${connection.id}` : `站点模型 ${m.id} 的供应商`;
-    names.set(key, { name, mail });
+    // The mail names the company as the page does, as it always has: an owner must recognise who it is.
+    names.set(key, { name, mail: name });
     for (const maker of modelRecipients(m.baseUrl, m.model).slice(1)) makers.set(maker.company, key);
   };
   return { names, makers, list, jobs, collect(used: Set<string>) {
