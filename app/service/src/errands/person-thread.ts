@@ -123,10 +123,9 @@ export interface PersonSendDeps {
  * (no statement for anyone but an observer of a social conversation).
  *
  * `after`:
- *  - P's reply: thread bookkeeping as an Agent thread's incoming turn has (`countMessage`), X owes a `step` (initiator side, beside what it
- *    owes) and it is taken (`takeOwed`: lane `own`, owner and payer A, covering S's last seq). When X already has a run in S, a queued step
- *    of this errand covers the later reply instead (its `covers_seq` moved; a running one is P4's staleness). Never the visitor path.
- *  - A's message: an owner's interjection (N6) — counted on X's side and the turn passed to P (`next_side` target, so X's interrupted step
+ *  - P's reply: X's queued or unadmitted step can still read it. Otherwise the first reply owes one counted step in S
+ *    (lane `own`, owner and payer A). Later replies share that step until its input is fixed at admission.
+ *  - A's message: an owner's interjection (N6) passes the turn to P (`next_side` target, so X's interrupted step
  *    is not owed again at its end), X's owed step removed; this card's queued step cancelled, a running one interrupted. X does not answer it.
  */
 export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationId: string; senderId: string; errandReplyOf?: string }): Promise<PersonSend | null> {
@@ -215,29 +214,25 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
           changed: true,
         };
       }
-      // Task R1a: a card that is consulting A holds nothing — P's reply gets X's step exactly as on a card that is not consulting.
-      // One life, the fuse (§3): P's reply itself counts nothing (`touchPerson`); the STEP it causes counts — below, once.
       await touchPerson(t, e.id, "initiator");
       const clamp = queueClamp(E.turnsPerSide, E.lifetimeHours);
-      // C (review 3): replies of P's before X starts are ONE step — a queued step of this errand covers the later reply, and nothing more
-      // is owed. Only when none is queued is the step owed (inserted here, beside what X owes) and taken (`takeOwed`; X busy in S: left
-      // owed for that run's end).
+      // Claiming the ticket does not freeze its input. Admission records the last reply read in errand_wrote_on
+      // under these same locks. Until then the step can cover this reply without owing another one.
       const moved = await t.query(
         `update agent_runs set covers_seq = greatest(covers_seq, $3)
-          where errand_id = $1 and agent_id = $2 and conversation_id = $4 and errand_step = 'step' and status = 'queued'`,
+          where errand_id = $1 and agent_id = $2 and conversation_id = $4 and errand_step = 'step'
+            and (status = 'queued' or (status = 'running' and errand_wrote_on is null))`,
         [e.id, e.initiatorId, message.seq, message.conversationId],
       );
       let queued: QueuedTurn | null = null;
       if ((moved.rowCount ?? 0) === 0) {
-        // ⚠ MONEY (§3): `target_fuse` rises only where this reply INSERTS the step while no step run of the errand is queued or running —
-        // a burst before X starts, replies while X writes (its end regenerates it once, free) and replies while the step is owed already
-        // are one step. One statement: the insertion and the count together.
+        // Once X's input is fixed, a newer reply needs a new paid step even if the old draft never posts.
+        // Count only the insert. All replies before the next step share the same obligation, whoever takes it.
         const counted = await t.query<{ fuse: number }>(
           `with ins as (insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', 'step', revision from errands where id = $1 and state = 'open'
                         on conflict do nothing returning errand_id)
            update errands e set target_turns = e.target_turns + 1, target_fuse = e.target_fuse + 1
             where e.id = $1 and exists (select 1 from ins)
-              and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.errand_step = 'step' and r.status in ('queued', 'running'))
            returning e.target_fuse as fuse`,
           [e.id],
         );

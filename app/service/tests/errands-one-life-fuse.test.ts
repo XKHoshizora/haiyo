@@ -5,8 +5,8 @@ import { oneLife } from "./errands-one-life-harness.ts";
 /**
  * A person card has one life — the fuse (docs/design/2026-12-08-person-card-one-life.md §3 "The fuse", §10 task 4), with
  * `ERRANDS.turnsPerSide` 2 to reach it quickly (the code path is the one at 20). `initiator_fuse` counts X's POSTS to P after the opening
- * (a step's answer, a posted supplement); `target_fuse` counts the steps P causes — + 1 only where P's reply INSERTS the step while no step
- * run of the errand is queued or running. The opening, A's words and an interim count nothing. Either side at the cap → closed `fuse_turns`
+ * (a step's answer, a posted supplement); `target_fuse` counts the steps P causes — + 1 on the first reply that needs a new step.
+ * The opening, A's words and an interim count nothing. Either side at the cap → closed `fuse_turns`
  * in the transaction that reached it. B3 (the cap really closes; a burst counted once; replies while X writes counted once; the opening
  * and A's words nothing), H3 (the deadline after an answer: no line, `answered`), H4 (the sweep leaves an idle open card; X's lost step
  * requeued once, then closed). ⚠ MONEY: the counters asserted after every act. Synthetic data.
@@ -36,24 +36,22 @@ describe("B3: the turns' fuse closes the card — and counts only what it says",
     expect((await h.queuedOf(id)).filter((r) => r.step === "step")).toHaveLength(1);
   });
 
-  test("ten replies while X's step is being written count nothing (X answers them once more, free)", async () => {
+  test("a reply reaching the cap while X writes closes the card and queues no further step", async () => {
     const { id, s } = await h.openCard();
     await h.reply(id, s, "好啊");
     expect(await counters(id)).toEqual({ it: 0, if: 0, tt: 1, tf: 1 });
     const hold = w.gateway.hang();
     const running = w.app.agentWorker.runOnce();
     await hold.reached;
-    for (let i = 0; i < 10; i++) {
-      await h.reply(id, s, `第${i}句`);
-      expect(await counters(id)).toEqual({ it: 0, if: 0, tt: 1, tf: 1 });
-    }
-    // (One step owed for them all — what X answers once its running step ends; never counted: P's step was counted once.)
-    expect((await h.owedOf(id)).filter((o) => o.kind === "step")).toHaveLength(1);
+    await h.reply(id, s, "几点？");
     hold.release("上午九点见");
     await running;
     await h.idle();
-    expect((await counters(id)).tf).toBe(1);
-    expect((await h.errandRow(id)).state).toBe("open");
+    expect(await counters(id)).toEqual({ it: 0, if: 0, tt: 2, tf: 2 });
+    expect(await h.errandRow(id)).toMatchObject({ state: "ended", fuse: "turns" });
+    expect((await h.xPosts(s)).length).toBe(1);
+    expect((await h.runsOf(id)).filter((r) => r.step === "step")).toHaveLength(1);
+    expect(await finalsOf(id)).toHaveLength(1);
   });
 
   test("P at the cap: P's cap-making reply is stored (201) and closes the card fuse_turns — X does not answer it; P's next reply is errand_closed", async () => {

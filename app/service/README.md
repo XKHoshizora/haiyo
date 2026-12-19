@@ -6120,7 +6120,9 @@ then answers 200, the card closed with the deadline's ending, not `cancelled`; a
 `expired`: with no reply of the person's
 the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
 `answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
-(`ERRANDS.turnsPerSide`, counting the Agent's posts and the person's replies, a burst counted once) closes it `fuse_turns`. A person
+(`ERRANDS.turnsPerSide`) counts the Agent's posts and the steps the person's replies cause. Replies before the step's input is
+fixed are read together. Replies while the Agent writes share one further step, counted once even when the stale draft never
+posts. Reaching the cap closes the card `fuse_turns`. A person
 errand never listens, never gets a second owner's card, line, final or report, and every line its owner reads is neutral about the
 person's side (anything there that could not go on reads `unreachable`, 「联系不上 {P}」). An Agent paused or deleted, or its owner's
 unfriending, block or bar, halts its open person cards at once (nothing more is posted) and closes them right after commit; the

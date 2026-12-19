@@ -1,14 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { oneLife } from "./errands-one-life-harness.ts";
 
-/**
- * ONELIFE-4 (hardening before the trial, money; hardening.md "One life review 2026-12-07"): the person card's bound — "one step per counted
- * reply (plus one free regeneration when P writes again while X writes)" (docs/design/2026-12-08-person-card-one-life.md §3) — whatever
- * the timing of P's messages against X's step runs. The invariant every test asserts after its acts: the step runs of the card (any
- * status) are at most twice `target_fuse` — each counted step's run and its one free regeneration — so what P can make A pay for is
- * bounded by `ERRANDS.turnsPerSide` (3 here, to reach it quickly). Synthetic data.
- */
-const h = oneLife({ tag: "olm", turnsPerSide: 3 });
+// Each burst that needs another model call spends one turn, even when the previous draft never posted.
+const h = oneLife({ tag: "olm", turnsPerSide: 4 });
 const { w } = h;
 const db = w.db;
 
@@ -17,11 +11,19 @@ const counters = async (id: string) => {
   return { if: r.initiator_fuse as number, tf: r.target_fuse as number };
 };
 const stepRuns = async (id: string) => (await h.runsOf(id)).filter((r) => r.step === "step");
-/** The money bound: every step run is a counted step's or its one free regeneration. */
+const usage = { inputTokens: 100, outputTokens: 20 };
+const charges = async (id: string) =>
+  (await db.query<{ paid: number; micro: number }>(
+    `select count(*)::int as paid, sum(u.free_micro + u.balance_micro)::int as micro
+       from usage_records u join agent_runs r on r.id = u.run_id
+      where r.errand_id = $1 and r.errand_step = 'step' and u.owner_id = $2 and u.free_micro + u.balance_micro > 0`,
+    [id, w.a.id],
+  )).rows[0]!;
+/** These runs are caused only by P's replies. A stale draft also uses A's points. */
 const bounded = async (id: string) => {
   const runs = (await stepRuns(id)).length;
   const { tf } = await counters(id);
-  expect(runs).toBeLessThanOrEqual(2 * tf);
+  expect(runs).toBeLessThanOrEqual(tf);
   return { runs, tf };
 };
 /** What a test leaves queued is not the next test's to run. */
@@ -32,7 +34,7 @@ async function writeWhileX(id: string, s: string, text: string): Promise<void> {
   const running = w.app.agentWorker.runOnce();
   await hold.reached;
   await h.reply(id, s, text);
-  hold.release("上午九点见，可以吗？");
+  hold.release("上午九点见，可以吗？", { usage });
   await running;
   await h.idle();
 }
@@ -49,39 +51,72 @@ async function patched(name: "post" | "begin", wrap: (original: Method) => Metho
   }
 }
 
-describe("ONELIFE-4: P's messages while X writes buy no run beyond the one free regeneration", () => {
-  test("the regeneration refused again (an even chain): the step P's newer words left owed is counted — the sweep's run of it is paid for; at the cap the card closes fuse_turns, X answering nothing", async () => {
+describe("ONELIFE-4: the fuse counts each step P's replies cause", () => {
+  test("ten replies during one step buy one more counted step that reads all ten and answers once", async () => {
     const { id, s } = await h.openCard();
     await h.reply(id, s, "好啊");
-    expect(await counters(id)).toEqual({ if: 0, tf: 1 });
-    // X's first attempt; P writes again → refused at its post, regenerated once, free.
+    const hold = w.gateway.hang();
+    const running = w.app.agentWorker.runOnce();
+    await hold.reached;
+    const burst = Array.from({ length: 10 }, (_, i) => `part-${i}-end`);
+    try {
+      for (const part of burst) {
+        await h.reply(id, s, part);
+        expect(await counters(id)).toEqual({ if: 0, tf: 2 });
+      }
+      expect((await h.owedOf(id)).map((o) => o.kind)).toEqual(["step"]);
+    } finally {
+      hold.release("上午九点见", { usage });
+      await running;
+    }
+    await h.idle();
+    expect((await h.queuedOf(id)).map((r) => r.step)).toEqual(["step"]);
+    expect(await h.xPosts(s)).toHaveLength(1);
+    expect(await charges(id)).toEqual({ paid: 1, micro: 140 });
+    w.gateway.reply("下午两点见", { usage });
+    expect(await w.app.agentWorker.runOnce()).toBe(true);
+    await h.idle();
+    await h.sweepNow();
+    const call = w.gateway.calls.at(-1)!;
+    const input = JSON.stringify([call.system, call.messages]);
+    expect(burst.every((part) => input.includes(part))).toBe(true);
+    expect(w.gateway.calls).toHaveLength(2);
+    expect(await stepRuns(id)).toHaveLength(2);
+    expect(await charges(id)).toEqual({ paid: 2, micro: 280 });
+    expect(await h.xPosts(s)).toHaveLength(2);
+    expect(await h.errandRow(id)).toMatchObject({ initiator_fuse: 1, target_turns: 2, target_fuse: 2 });
+    expect(await h.queuedOf(id)).toEqual([]);
+    expect(await h.owedOf(id)).toEqual([]);
+  });
+
+  test("after two stale drafts the sweep takes the counted step once and X answers without another message from P", async () => {
+    const { id, s } = await h.openCard();
+    await h.reply(id, s, "好啊");
     await writeWhileX(id, s, "几点？");
-    expect(await counters(id)).toEqual({ if: 0, tf: 1 });
-    expect((await h.queuedOf(id)).filter((r) => r.step === "step")).toHaveLength(1);
-    await bounded(id);
-    // The regeneration; P writes again → refused again: no free run is left, so what P's words owe is a step of P's, counted.
+    expect(await bounded(id)).toEqual({ runs: 2, tf: 2 });
     await writeWhileX(id, s, "在哪？");
-    expect(await counters(id)).toEqual({ if: 0, tf: 2 });
+    expect(await bounded(id)).toEqual({ runs: 2, tf: 3 });
     expect((await h.owedOf(id)).map((o) => o.kind)).toEqual(["step"]);
     expect(await h.queuedOf(id)).toEqual([]);
-    // Whoever takes it (here the sweep) runs a step that was paid for.
-    await h.sweepNow();
-    expect((await h.queuedOf(id)).filter((r) => r.step === "step")).toHaveLength(1);
-    expect(await bounded(id)).toEqual({ runs: 3, tf: 2 });
-    // That attempt has its own one free regeneration …
-    await writeWhileX(id, s, "带水吗？");
-    expect(await bounded(id)).toEqual({ runs: 4, tf: 2 });
-    // … and the one after it is P's third step: the cap — closed in that run's end, X answers nothing, A gets the final.
-    const before = (await h.xPosts(s)).length;
-    await writeWhileX(id, s, "好的");
+    expect((await h.sweepNow()).owed).toBe(1);
+    expect((await h.sweepNow()).owed).toBe(0);
+    expect(await bounded(id)).toEqual({ runs: 3, tf: 3 });
+    w.gateway.reply("上午九点见，可以吗？", { usage });
+    expect(await w.app.agentWorker.runOnce()).toBe(true);
+    await h.idle();
+    expect(await charges(id)).toEqual({ paid: 3, micro: 420 });
+    expect((await h.xPosts(s)).length).toBe(2);
+    expect(await h.owedOf(id)).toEqual([]);
+    expect(await h.queuedOf(id)).toEqual([]);
+    expect(await counters(id)).toEqual({ if: 1, tf: 3 });
+
+    // The next reply reaches the existing cap. There is no fourth step.
+    await h.reply(id, s, "好的");
     expect(await h.errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", fuse: "turns" });
-    expect((await counters(id)).tf).toBe(3);
+    expect(await bounded(id)).toEqual({ runs: 3, tf: 4 });
     expect(await h.linesOf(id)).toEqual(["fuse_turns"]);
     expect((await h.owedOf(id)).filter((o) => o.kind === "final")).toHaveLength(1);
-    expect((await stepRuns(id)).filter((r) => r.status === "queued")).toEqual([]);
-    expect((await h.xPosts(s)).length).toBe(before);
     expect((await h.send(id, s, "还在吗")).status).toBe(409);
-    await bounded(id);
     await dropQueued(id);
   });
 
