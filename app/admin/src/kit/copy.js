@@ -6,6 +6,36 @@ import { NUMBERS, REASONS, TRIAL_LINES } from "../../../shared/admin-copy.mjs";
  * (`message`, app/service/src/admin/copy.ts) is shown as the service sends it, and these lines cover the codes it leaves unworded.
  */
 
+export const OPERATOR_ROLE = "目前只有所有者可以使用后台功能";
+export const OPERATOR_STATES = { active: "正常", pending: "还没设置密码", disabled: "已停用" };
+export const OPERATOR_ACTIONS = {
+  add: {
+    label: "添加管理员",
+    consequence: "新管理员和你一样，可以发放点数、更换密钥、处理举报、添加和停用管理员。添加后会给这个邮箱发一封设置密码的邮件，每一步操作都会记录，并发邮件通知所有管理员。",
+    done: "已添加管理员，设置密码的邮件已排队发送",
+  },
+  disable: {
+    label: "停用",
+    consequence: "停用后，这位管理员会立即退出所有设备，之前的设置密码链接也会失效。",
+    done: "已停用管理员",
+  },
+  restore: {
+    label: "恢复",
+    consequence: "恢复后可以继续用原来的密码和验证器登录。如果还没有设置密码，请在恢复后重新发送设置邮件。",
+    done: "已恢复管理员",
+  },
+  reset: {
+    label: "重置",
+    consequence: "这位管理员会立即退出所有设备，原来的密码、验证器和备用码都会失效。请对方通过新邮件设置密码，再绑定验证器。",
+    done: "已重置管理员，设置密码的邮件已排队发送",
+  },
+  resend: {
+    label: "重新发送设置邮件",
+    consequence: "之前的链接会失效。请对方在一小时内打开新邮件里的链接设置密码。",
+    done: "设置密码的邮件已重新排队发送",
+  },
+};
+
 /** §2g: the answer to a command was lost on the way. */
 export const UNCERTAIN = "发出去了没有还不确定";
 /** §2g: … while the operator's check is running. */

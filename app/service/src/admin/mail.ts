@@ -174,6 +174,10 @@ const addedKey: ActionLine = (_, result) => result.keyStored ? `${vendor(result)
 
 /** Only these effects are mailed. Never interpolate a receipt message, key suffix, display name or case reference. */
 export const ACTION_LINES: Readonly<Record<string, ActionLine>> = {
+  "operator.add": () => "新增了一位管理员。",
+  "operator.disable": (_, result) => result.unchanged ? null : "一位管理员被停用。",
+  "operator.restore": (_, result) => result.unchanged ? null : "一位管理员被恢复。",
+  "operator.reset": () => "一位管理员被重置。",
   "secret.set": ({ fields }) => `服务 ${fields.slot} 的密钥已更换。`,
   "secret.clear": ({ fields }) => fields.wasSet ? `服务 ${fields.slot} 的密钥已清除。` : null,
   "connection.key": (_, result) => `${vendor(result)} 的密钥已更换。`,
@@ -188,7 +192,7 @@ export const ACTION_LINES: Readonly<Record<string, ActionLine>> = {
 };
 
 /** The subject says which kind of thing was done, by the command's family; the line in the body says exactly what. */
-const ACTION_SUBJECTS: Readonly<Record<string, string>> = { secret: "有密钥被更换", connection: "有密钥被更换", account: "有点数变动", siteNumber: "每日额度或价格有改动" };
+const ACTION_SUBJECTS: Readonly<Record<string, string>> = { operator: "管理员有变动", secret: "有密钥被更换", connection: "有密钥被更换", account: "有点数变动", siteNumber: "每日额度或价格有改动" };
 
 export function actionMail(line: string, actor: string, receipt: Receipt) {
   const details = [

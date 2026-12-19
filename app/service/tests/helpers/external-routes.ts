@@ -48,10 +48,10 @@ export const WHEN_CLOUD = [
 ] as const;
 
 /**
- * A separate switch: the reply reads belong to the back office's table in the README. They are absent from the
- * default app too, but wiring the external worker alone must never make a person's usage visible.
+ * A separate switch: wiring the external worker alone must never expose the operator list or a person's usage.
  */
 export const WHEN_ADMIN_WIRED = [
+  "GET /api/admin/operators",
   "GET /api/admin/people/:id/usage/runs",
   "GET /api/admin/runs/:id/diagnostics",
 ] as const;

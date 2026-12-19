@@ -3,7 +3,7 @@ import { bootstrapOwner } from "../src/admin/operators.ts";
 import { mailModelAlerts, mailSpendAlert } from "../src/admin/alerts.ts";
 import { mailPolicy } from "../src/auth/mailer.ts";
 import { useApp } from "./helpers/harness.ts";
-import { ADMIN_ENV, clearOperators, makePerson, OWNER_EMAIL } from "./helpers/operators.ts";
+import { ADMIN_ENV, clearOperators, makePerson, OWNER_EMAIL, setOperatorPassword } from "./helpers/operators.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 
 const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, SITE_TIMEZONE: "Asia/Tokyo", SITE_MODELS_WARN_USD_PER_DAY: "1" }, agentWorker: false });
@@ -19,6 +19,7 @@ let ownerId: string;
 beforeEach(async () => {
   await clearOperators(db);
   await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "owner-sentinel" });
+  await setOperatorPassword(app, db, OWNER_EMAIL);
   ownerId = (await makePerson(db, "handle_sentinel")).id;
   warn.mockClear();
 });

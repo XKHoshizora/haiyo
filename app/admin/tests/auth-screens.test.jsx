@@ -309,7 +309,10 @@ describe("first enrolment", () => {
 
 describe("a setup link", () => {
   it("takes the token out of the address bar at once, sets the password with it, and sends the operator to sign in", async () => {
-    const server = fakeServer({ "POST /api/admin/auth/reset-password": () => ({ json: { status: true } }) });
+    const server = fakeServer({
+      "GET /api/admin/session": () => ({ status: 401, json: { error: "unauthenticated" } }),
+      "POST /api/admin/auth/reset-password": () => ({ json: { status: true } }),
+    });
     renderApp(server, "/setup-password?token=synthetic-token-123");
     expect(window.location.search).toBe("");
     type("新密码", "a-new-password-01");
@@ -333,6 +336,7 @@ describe("a setup link", () => {
     click("去登录");
     expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
     expect(window.location.pathname).toBe("/");
+    expect(server.to("POST", "/api/admin/auth/sign-out")).toHaveLength(0);
     expect(screen.getByText("用这个邮箱登录：owner@example.test")).toBeTruthy();
     expect(screen.getByLabelText("邮箱").value).toBe("owner@example.test");
     expect(document.activeElement).toBe(screen.getByLabelText("密码"));

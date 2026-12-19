@@ -65,6 +65,7 @@ describe("README route reference", () => {
     // External Agents: documented, and served only by a wired app (helpers/external-routes.ts; tests/external/wired.test.ts serves
     // every one) — this app has no external row and no switch, so none of them.
     // The admin host has a table of its own (admin-host.test.ts compares the entire table with that app).
+    expect(WHEN_ADMIN_WIRED).toContain("GET /api/admin/operators");
     for (const r of WHEN_ADMIN_WIRED) expect([r, README.includes(`| \`${r}\` |`), served.includes(r)]).toEqual([r, true, false]);
     expect(WHEN_WIRED.filter((r) => r.includes("/desk"))).toHaveLength(4);
     // And those of an assistant in a vendor's cloud only with a gate of their own open besides (tests/external/cloud-gate.test.ts).

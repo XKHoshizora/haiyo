@@ -10,6 +10,7 @@ import type { ErrandsDeps } from "../errands/seams.ts";
 import type { SiteKeyTester } from "../site-key-test.ts";
 import type { SiteKeys } from "../site-keys.ts";
 import type { FieldValue, ReasonCategory } from "./audit.ts";
+import type { OperatorAuth } from "./auth.ts";
 import type { Permission, Role } from "./permissions.ts";
 
 /**
@@ -65,6 +66,8 @@ export type Danger = "normal" | "money" | "stops-someone" | "site-key";
 export type AuditFieldKind = "int" | "id" | "micro" | "day" | "bool";
 
 export interface CommandContext {
+  /** Only for operator management, inside this instance's transaction. */
+  op?: OperatorAuth;
   /** The actor, from the session (never from the request). */
   operatorId: string;
   role: Role;

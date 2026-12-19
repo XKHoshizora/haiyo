@@ -64,6 +64,23 @@ function recordMaintenance(t: Queryable, command: "operator.bootstrap" | "operat
   return writeAudit(t, { operationId: null, actor: "maintenance", role: null, command, outcome: "ok", targetIds: [`operator:${operatorId}`], reasonCategory: null, caseRef: null, fields: {} });
 }
 
+/** The login, operator and only way in must commit together, including Better Auth's verification. */
+export async function createOperator(t: Tx, op: OperatorAuth, input: { email: string; name: string }): Promise<string> {
+  const email = input.email.trim().toLowerCase();
+  const existing = await t.query('select 1 from operator_auth."user" where lower(email) = $1', [email]);
+  if (existing.rowCount) throw new OperatorRefused("operator_exists");
+  const ctx = await op.auth.$context;
+  const login = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true }, { method: "admin" });
+  const { rows } = await t.query<{ id: string }>("insert into public.operators (login_id, name, role) values ($1, $2, 'owner') returning id", [login.id, input.name]);
+  await queueSetup(t, op, email);
+  return rows[0]!.id;
+}
+
+async function queueSetup(t: Tx, op: OperatorAuth, email: string) {
+  await op.auth.api.requestPasswordReset({ body: { email } });
+  await requireSetupMailQueued(t, email);
+}
+
 /**
  * `operator:bootstrap` (maintenance, §2d): makes the owner — a login without a password, the `operators` row with its own stable id, and a
  * single-use setup link (a reset link of the operators' instance: `RESET_PASSWORD_TTL_SECONDS`) mailed to `email` — only when no operator
@@ -71,18 +88,12 @@ function recordMaintenance(t: Queryable, command: "operator.bootstrap" | "operat
  * one owner. Refused, with nothing made, when the setup mail cannot be queued for delivery.
  */
 export async function bootstrapOwner(op: OperatorAuth, input: { email: string; name: string }): Promise<{ operatorId: string; audit: AuditRow }> {
-  const email = input.email.trim().toLowerCase();
   return op.inTransaction(async (t) => {
     await t.query("lock table public.operators in share row exclusive mode");
     const { rows: any } = await t.query("select 1 from public.operators limit 1");
     if (any.length > 0) throw new OperatorRefused("operator_exists");
-    const ctx = await op.auth.$context;
-    const login = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true }, { method: "admin" });
-    const { rows } = await t.query<{ id: string }>("insert into public.operators (login_id, name, role) values ($1, $2, 'owner') returning id", [login.id, input.name]);
-    // The setup link (mailed by the instance's `sendResetPassword`, into this transaction's mail_outbox row).
-    await op.auth.api.requestPasswordReset({ body: { email } });
-    await requireSetupMailQueued(t, email);
-    return { operatorId: rows[0]!.id, audit: await recordMaintenance(t, "operator.bootstrap", rows[0]!.id) };
+    const operatorId = await createOperator(t, op, input);
+    return { operatorId, audit: await recordMaintenance(t, "operator.bootstrap", operatorId) };
   });
 }
 
@@ -96,8 +107,8 @@ export async function bootstrapOwner(op: OperatorAuth, input: { email: string; n
 export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<{ operatorId: string; audit: AuditRow }> {
   const email = rawEmail.trim().toLowerCase();
   return op.inTransaction(async (t) => {
-    const { rows } = await t.query<{ id: string; role: Role; disabled: boolean; login_id: string }>(
-      `select o.id, o.role, o.disabled_at is not null as disabled, o.login_id
+    const { rows } = await t.query<{ id: string; role: Role; disabled: boolean }>(
+      `select o.id, o.role, o.disabled_at is not null as disabled
          from public.operators o join operator_auth."user" u on u.id = o.login_id
         where lower(u.email) = $1
           for update of o`,
@@ -107,25 +118,58 @@ export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<
     if (!found) throw new OperatorRefused("no_such_operator");
     if (found.role !== "owner") throw new OperatorRefused("not_an_owner");
     if (found.disabled) throw new OperatorRefused("operator_disabled");
-    await t.query(`delete from operator_auth.session where "userId" = $1`, [found.login_id]);
-    await voidFactors(t, found.login_id);
-    await t.query(`update operator_auth.account set password = null, "updatedAt" = now() where "userId" = $1 and "providerId" = 'credential'`, [found.login_id]);
-    await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [found.login_id]);
-    await op.auth.api.requestPasswordReset({ body: { email } });
-    await requireSetupMailQueued(t, email);
-    const notice = operatorNoticeMail("recovered");
-    await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+    await voidCredentials(t, op, found.id);
     return { operatorId: found.id, audit: await recordMaintenance(t, "operator.recover", found.id) };
   });
+}
+
+export async function voidSetupLinks(t: Tx, loginId: string) {
+  await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [loginId]);
+}
+
+/** A failed informational mail must not undo a password change or a recovery. */
+export async function tellOperator(t: Tx, op: OperatorAuth, email: string, what: "recovered" | "password_set") {
+  await t.query("savepoint operator_notice");
+  try {
+    const notice = operatorNoticeMail(what);
+    await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+  } catch {
+    await t.query("rollback to savepoint operator_notice");
+    op.mailPolicy.log?.warn({ metric: "operator_notice_failed" }, "an operator notice could not be queued");
+  }
+  await t.query("release savepoint operator_notice");
+}
+
+/** Both kinds of recovery replace every way in with the newly mailed link. */
+export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: string, actor = "maintenance"): Promise<void> {
+  if (operatorId.toLowerCase() === actor.toLowerCase()) throw new OperatorRefused("own_account");
+  const { rows } = await t.query<{ login_id: string; email: string; disabled: boolean }>(
+    `select o.login_id, u.email, o.disabled_at is not null as disabled
+       from public.operators o join operator_auth."user" u on u.id = o.login_id where o.id = $1 for update of o`,
+    [operatorId],
+  );
+  const found = rows[0];
+  if (!found) throw new OperatorRefused("no_such_operator");
+  if (found.disabled) throw new OperatorRefused("operator_disabled");
+  await t.query(`delete from operator_auth.session where "userId" = $1`, [found.login_id]);
+  await voidFactors(t, found.login_id);
+  const cleared = await t.query(
+    `update operator_auth.account set password = null, "updatedAt" = now()
+      where "userId" = $1 and "providerId" = 'credential' and password <> ''`, [found.login_id],
+  );
+  await voidSetupLinks(t, found.login_id);
+  await queueSetup(t, op, found.email);
+  // Resending an unfinished invitation must send only the setup link. Maintenance always announces recovery.
+  if (actor === "maintenance" || cleared.rowCount) await tellOperator(t, op, found.email, "recovered");
 }
 
 /**
  * Changes an operator's role or disables / restores them, inside the caller's transaction (`t`: the dispatcher's, A3; or maintenance's).
  * The active owners' rows are all locked first, in id order, so two changes at once are decided one after the other: a change that would
  * leave no active owner is refused (`last_owner`). Nobody changes themselves (`own_account`; `actor` is an operator id or `maintenance`).
- * Disabling ends every session of that operator in the same transaction.
+ * Disabling ends every session and cancels unused setup links. Returns whether anything changed.
  */
-export async function changeOperator(t: Tx, operatorId: string, change: { role?: Role; disabled?: boolean }, actor: string): Promise<void> {
+export async function changeOperator(t: Tx, operatorId: string, change: { role?: Role; disabled?: boolean }, actor: string): Promise<boolean> {
   const owners = (await t.query<{ id: string }>("select id from public.operators where role = 'owner' and disabled_at is null order by id for update")).rows.map((r) => r.id);
   const { rows } = await t.query<{ id: string; role: Role; disabled: boolean; login_id: string }>(
     "select id, role, disabled_at is not null as disabled, login_id from public.operators where id = $1 for update",
@@ -137,11 +181,16 @@ export async function changeOperator(t: Tx, operatorId: string, change: { role?:
   if (actor.toLowerCase() === target.id) throw new OperatorRefused("own_account");
   const role = change.role ?? target.role;
   const disabled = change.disabled ?? target.disabled;
+  if (role === target.role && disabled === target.disabled) return false;
   const stillOwner = role === "owner" && !disabled;
   if (owners.includes(target.id) && !stillOwner && owners.length <= 1) throw new OperatorRefused("last_owner");
   await t.query(
     `update public.operators set role = $2, disabled_at = case when $3::boolean then coalesce(disabled_at, now()) end where id = $1`,
     [target.id, role, disabled],
   );
-  if (disabled) await t.query(`delete from operator_auth.session where "userId" = $1`, [target.login_id]);
+  if (disabled) {
+    await t.query(`delete from operator_auth.session where "userId" = $1`, [target.login_id]);
+    await voidSetupLinks(t, target.login_id);
+  }
+  return true;
 }

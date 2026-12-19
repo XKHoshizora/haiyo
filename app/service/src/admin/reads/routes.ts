@@ -26,6 +26,7 @@ import {
 import { createSlots, withSlot } from "../../slots.ts";
 import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
+import { HAS_OPERATOR_PASSWORD } from "../owners.ts";
 import { can, type Permission } from "../permissions.ts";
 import { requireOperator, type OperatorSession } from "../sessions.ts";
 import { lookupPeople, personAudit, personLedger, personReplies, personSummary, personUsage, replyDiagnostics, type LookupBy } from "./people.ts";
@@ -80,6 +81,31 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
 
   const typed = app.withTypeProvider<ZodTypeProvider>();
   const personParams = z.object({ id: z.uuid() });
+
+  const operator = z.strictObject({
+    id: z.uuid(), name: z.string(), email: z.string(), state: z.enum(["active", "disabled", "pending"]), addedAt: z.iso.datetime(), me: z.boolean(),
+  });
+  typed.get(
+    "/api/admin/operators",
+    {
+      config: surface,
+      schema: { params: z.object({}), querystring: z.strictObject({}), response: { 200: z.object({ operators: z.array(operator) }) } },
+    },
+    async (req, reply) => {
+      const s = await allowed(req, "operators.manage");
+      void reply.header("cache-control", "no-store");
+      return read(s, async (t) => {
+        const { rows } = await t.query<Omit<z.infer<typeof operator>, "addedAt"> & { addedAt: Date }>(
+          `select o.id, o.name, u.email, o.id = $1 as me, o.created_at as "addedAt",
+                  case when o.disabled_at is not null then 'disabled'
+                       when ${HAS_OPERATOR_PASSWORD} then 'active' else 'pending' end as state
+             from operators o join operator_auth."user" u on u.id = o.login_id order by o.created_at, o.id`,
+          [s.operatorId],
+        );
+        return { operators: rows.map(row => ({ ...row, addedAt: row.addedAt.toISOString() })) };
+      });
+    },
+  );
 
   // 举报: the list alone. Even the owner opens the material separately, after report.material commits (commands.ts). Who is involved (the
   // Agent, its owner, the reporter: names and handles) only to an operator who also holds `people.read` (reads/reports.ts); not audited.

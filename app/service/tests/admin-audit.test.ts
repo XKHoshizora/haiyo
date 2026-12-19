@@ -7,7 +7,7 @@ import { auditHash, browserFamily, checkpointClosedDays, reconcile, sweepSecurit
 import { applyLedger, ensureAccount, lockAccount } from "../src/accounts/store.ts";
 import { useApp } from "./helpers/harness.ts";
 import { bootstrapOwner } from "../src/admin/operators.ts";
-import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner } from "./helpers/operators.ts";
+import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, setOperatorPassword } from "./helpers/operators.ts";
 
 /**
  * The audit's own guarantees (docs/design/2026-12-07-admin-foundation.md §2e): insert-only for the service by a trigger (the page's named
@@ -87,6 +87,7 @@ describe("the daily checkpoint (after each UTC day closes, mailed to the owners 
   it("a day with rows: their count and one hash over their hashes, in id order; mailed once to every active owner; a later run adds only new days", async () => {
     // Three rows today: the owner's bootstrap (maintenance's own audit row) and two more.
     const { audit: bootstrap } = await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    await setOperatorPassword(app, db, OWNER_EMAIL);
     const rows = [bootstrap, await db.tx((t) => writeAudit(t, entry())), await db.tx((t) => writeAudit(t, entry({ outcome: "forbidden", targetIds: [], fields: {}, reasonCategory: null })))];
     const today = dayOf(new Date());
     const tomorrow = new Date(Date.now() + 24 * 3600_000);

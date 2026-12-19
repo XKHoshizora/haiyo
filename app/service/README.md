@@ -436,11 +436,12 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
 | `POST /api/admin/auth/two-factor/verify-totp` `{code}` | Finishes enrolment or answers the sign-in challenge. A new session replaces the same operator's valid session and keeps its original login time. |
 | `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
-| `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
+| `POST /api/admin/auth/reset-password` `{token, newPassword}` | An enabled operator uses a setup link once within an hour. Setting the password ends their sessions, voids their authenticator and backup codes, and requests a notice. |
 | `POST /api/admin/auth/sign-out` | Ends the session |
 | `GET /api/admin/session` | Any operator session, enrolment-only included. Returns `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}`. |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
+| `GET /api/admin/operators` | `operators.manage` lists administrators by date added → `{operators: [{id, name, email, state, addedAt, me}]}`. State is `active`, `pending` (no password yet) or `disabled`. This response is `no-store`. |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
@@ -461,9 +462,17 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
-- **Operators** (`operators`): a stable id of our own, separate from the login's id; name; role (`owner` only in the first
-  release; 客服, 审核, 财务 and 只读 hold no permission until operator management). No e-mail there: that lives in
-  `operator_auth` alone. No content of people's conversations anywhere in it.
+- **Operators** have a stable id in `operators`, separate from the login id. This table holds the name and role.
+  The login address lives in `operator_auth`. Only the owner role has permissions. 客服, 审核, 财务 and 只读 have none.
+- **管理员** at `/operators` requires `operators.manage`. Each command uses reason `other`.
+  - `operator.add` takes `{email, name}` and invites another owner with the same permissions. The login address is trimmed and lowercased.
+  - `operator.disable`, `operator.restore` and `operator.reset` take `{operatorId}`. Disabling ends sessions and voids setup links.
+    Restoring keeps any existing credentials. For a pending login, use 重新发送设置邮件 (`operator.reset`) to send a fresh link.
+    Reset ends sessions and voids the password, authenticator, backup codes and old links. Nobody can target themselves.
+  - The operators' auth transaction takes an advisory lock before rechecking the session. Adding and resetting require a queued setup mail.
+    Enabled owners with a password receive action notices with the actor's and affected operator's addresses.
+    These notices and the personal notice when a password is cleared are best effort. An unfinished invitation receives only setup mail.
+    A replay or an unchanged state queues no new mail.
 - **Bootstrap**: `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, in one transaction that
   first locks `operators` against every insert: the owner, a login without a password, and a setup link mailed (kind
   `operator_setup`, `mail_outbox`). It prints the operator's id, never the address. Like `operator:recover` it writes one
@@ -476,10 +485,9 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   Password-only setup and backup-code recovery sessions can only finish enrolment.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
   credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
-  are mailed. Only for an active owner (an owner resets other operators, later).
+  are mailed. Only for an active owner.
 - **The last active owner** can never be disabled or demoted (`changeOperator`: the owners' rows are locked in the
-  same transaction, so two changes at once leave one owner). Nobody changes their own role. Disabling ends the
-  operator's sessions.
+  same transaction, so two changes at once leave one owner). Nobody changes their own role.
 - **Throttles**: the people's limiter (10 a minute per address + account, 60 per address) and 10 a minute per operator
   account alone, for passwords and codes, whatever address they come from. Better Auth's own lockout (10 failed codes,
   15 minutes) stays on. Every refusal is one log line with its code only and one `security_log` row (below); no line

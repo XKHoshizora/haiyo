@@ -11,7 +11,6 @@ import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
-import { bootstrapOwner } from "../src/admin/operators.ts";
 import { mailNewReport } from "../src/admin/report-notice.ts";
 import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
@@ -376,7 +375,7 @@ describe("a new report is mailed to the site's owners", () => {
   };
 
   it("an Agent report: one mail to the owner, with the queue's address and no word of the report; the open report again, none", async () => {
-    await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    await enrolledOwner(app, db);
     const w = await world();
     const id = await report(w.visitor, w.agent.id, NOTE);
     const mails = await notices();
@@ -394,7 +393,7 @@ describe("a new report is mailed to the site's owners", () => {
   }, 120_000);
 
   it("a look report: one mail that says it is a look; again while open, none; an owner disabled since is not told", async () => {
-    const { operatorId } = await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const { operatorId } = await enrolledOwner(app, db);
     const w = await world();
     const revision = await lookOf(w);
     const first = await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision, note: NOTE });
@@ -410,7 +409,7 @@ describe("a new report is mailed to the site's owners", () => {
   }, 120_000);
 
   it("when the hour's cap is reached, the last mail says that more may come without a mail", async () => {
-    await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    await enrolledOwner(app, db);
     const policy = { deliver: true, perAddressHour: 2 };
     expect(await db.tx((t) => mailNewReport(t, "agent", app.deps.config, policy))).toBe(1);
     expect(await db.tx((t) => mailNewReport(t, "look", app.deps.config, policy))).toBe(1);

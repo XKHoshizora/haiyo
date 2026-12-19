@@ -11,6 +11,7 @@ import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, takeAuditId, witnes
 import type { OperatorAuth } from "./auth.ts";
 import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, operatorLinkAccount } from "./commands/accounts.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
+import { operatorAdd, operatorDisable, operatorReset, operatorRestore } from "./commands/operators.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, agentEnable, materialGrant, messageHide, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
@@ -21,6 +22,7 @@ import { republishSiteNumbers } from "../site-numbers.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { ACTION_LINES, actionMail } from "./mail.ts";
+import { OperatorRefused } from "./operators.ts";
 import { mailOwners } from "./owners.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
@@ -58,6 +60,10 @@ export const COMMANDS: Registry = {
   [accountGrant.name]: accountGrant,
   [accountTakeBack.name]: accountTakeBack,
   [accountReverse.name]: accountReverse,
+  [operatorAdd.name]: operatorAdd,
+  [operatorDisable.name]: operatorDisable,
+  [operatorReset.name]: operatorReset,
+  [operatorRestore.name]: operatorRestore,
   [operatorLinkAccount.name]: operatorLinkAccount,
   [operatorConfirmLink.name]: operatorConfirmLink,
   [secretSet.name]: secretSet,
@@ -82,6 +88,7 @@ const ENVELOPE = z.strictObject({
 });
 
 export interface DispatchEnv {
+  op?: OperatorAuth;
   db: Db;
   log: AuditLog & { error(details: Record<string, unknown>, msg: string): void };
   mailPolicy: MailPolicy;
@@ -129,13 +136,20 @@ async function tellOwners(t: Tx, env: DispatchEnv, row: AuditRow, receipt: Recei
   await t.query("savepoint owner_notice");
   try {
     const policy = { ...env.mailPolicy, log: env.log, day: siteDay(row.at, env.config.siteTimezone) };
-    const line = template?.(row, receipt.result);
+    let line = template?.(row, receipt.result);
     let action: ReturnType<typeof actionMail> | undefined;
     if (line) {
-      const { rows } = await t.query<{ email: string }>(
-        `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.id = $1`, [row.actor],
-      );
-      action = actionMail(line, rows[0]!.email, receipt);
+      // Resolve both mailboxes here. The audit and receipt only need the stable ids.
+      const address = async (id: string) => {
+        const { rows } = await t.query<{ email: string }>(
+          `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.id = $1`, [id],
+        );
+        return rows[0]!.email;
+      };
+      if (row.command.startsWith("operator.") && typeof receipt.result.operatorId === "string") {
+        line += `\n管理员邮箱：${await address(receipt.result.operatorId)}`;
+      }
+      action = actionMail(line, await address(row.actor), receipt);
     }
     if (companies.length) await mailNewCompanies(t, companies, policy, action?.details);
     else if (action) await mailOwners(t, "operator_action", action, policy);
@@ -171,7 +185,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       return r;
     });
     witness(env.log, row);
-    const message = refusalMessage(code, values);
+    const message = refusalMessage(code, values, command.permission);
     return { status, body: { ...values, error: code, ...(message === undefined ? {} : { message }) } };
   };
 
@@ -191,7 +205,11 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
   const after: Array<() => void | Promise<void>> = [];
   let done: { row: AuditRow; receipt: Receipt; replayed: boolean; once?: Record<string, string> };
   try {
-    done = await env.db.tx(async (t) => {
+    const op = command.permission === "operators.manage" ? env.op : undefined;
+    if (command.permission === "operators.manage" && !op) throw new Error("operator management requires operator auth");
+    const run = async (t: Tx) => {
+      // Before holding either session: each of two owners could otherwise wait for the other's session to end.
+      if (op) await t.query("select pg_advisory_xact_lock(hashtextextended('admin:operators', 0))");
       // Authority, read again INSIDE the transaction of the effect: the session must still exist (its row is held against a concurrent
       // end — a recovery, a reset, a disabling, a sign-out — until this commits), its operator must not be disabled, and the role as it
       // is NOW must hold the permission. What `requireOperator` saw when the request came in decides nothing here.
@@ -219,6 +237,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         mailPolicy: env.mailPolicy,
         auditId: async () => (auditId ??= await takeAuditId(t)),
         afterCommit: (fn) => void after.push(fn),
+        ...(op ? { op } : {}),
         ...(env.services ? { services: env.services } : {}),
       };
       // (The fingerprint covers what the command says it may — `digest`: never a key typed into `secret.set`.)
@@ -229,7 +248,11 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         await logSecurity(t, { event: "command", code: "replayed", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
         return { row, receipt: bound.receipt, replayed: true };
       }
-      const out = await command.run(t, ctx, input);
+      const out = await command.run(t, ctx, input).catch(err => {
+        if (!(err instanceof OperatorRefused)) throw err;
+        const status = err.code === "no_such_operator" ? 404 : err.code === "setup_mail_not_queued" ? 429 : 409;
+        throw new CommandRefused(status, err.code);
+      });
       checkResult(command, out);
       const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields }, auditId === null ? {} : { id: auditId });
       const receipt: Receipt = { operationId: opId, command: command.name, at: row.at.toISOString(), auditId: row.id, result: out.result };
@@ -237,7 +260,8 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       await logSecurity(t, { event: "command", code: "ok", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
       await tellOwners(t, env, row, receipt, out.newCompanies);
       return { row, receipt, replayed: false, ...(out.once === undefined ? {} : { once: out.once }) };
-    });
+    };
+    done = op ? await op.inTransaction(run) : await env.db.tx(run);
   } catch (err) {
     if (err instanceof CommandRefused) return refuse(err.status, err.code, err.values);
     await refuse(500, "failed").catch(() => {});
@@ -277,7 +301,7 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   const services: CommandServices = {
     config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
   };
-  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
+  const env: DispatchEnv = { db, op, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();
   const perOperator = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op-command|${operators.get(req) ?? ""}` });

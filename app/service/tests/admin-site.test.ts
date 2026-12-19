@@ -20,7 +20,7 @@ import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { cannedStream, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
-import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, type Browser } from "./helpers/operators.ts";
+import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, setOperatorPassword, type Browser } from "./helpers/operators.ts";
 
 /**
  * 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1, with "After review"), end to end through the admin
@@ -336,6 +336,8 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] };
     await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified") values ('second', 'second', 'second@example.test', true)`);
     await db.query("insert into operators (login_id, name, role) values ('second', 'second', 'owner')");
+    await app.operatorAuth!.auth.api.requestPasswordReset({ body: { email: "second@example.test" } });
+    await setOperatorPassword(app, db, "second@example.test");
     const operationId = randomUUID();
     const saved = await command(owner.b, "connection.save", input, operationId);
     expect(saved.status).toBe(200);
@@ -669,6 +671,8 @@ describe("what owners hear after a command", () => {
     await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified")
       values ('second', 'second', 'second@example.test', true), ('off', 'off', 'off@example.test', true)`);
     await db.query("insert into operators (login_id, name, role, disabled_at) values ('second', 'second', 'owner', null), ('off', 'off', 'owner', now())");
+    await app.operatorAuth!.auth.api.requestPasswordReset({ body: { email: "second@example.test" } });
+    await setOperatorPassword(app, db, "second@example.test");
     await setCeiling(db, "owner", 1000_000_000n);
     const secret = "secret-marker-wQ7Z";
     const changedKey = "replacement-marker-Q8rT";

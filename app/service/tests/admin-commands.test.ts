@@ -56,6 +56,10 @@ describe("the registry: one entry per named command", () => {
     "account.reverse": { principalId: randomUUID(), entryId: "12" },
     "operator.linkAccount": { principalId: randomUUID() },
     "operator.confirmLink": { token: "x".repeat(43) },
+    "operator.add": { email: "another@example.test", name: "Another" },
+    "operator.disable": { operatorId: randomUUID() },
+    "operator.restore": { operatorId: randomUUID() },
+    "operator.reset": { operatorId: randomUUID() },
     // (外部服务: the site's keys for outside services, tests/admin-secrets.test.ts.)
     "secret.set": { slot: "chat_models:SITE_MODEL_KEY", value: "not-a-real-key" },
     "secret.clear": { slot: "judge:judge.example.test" },

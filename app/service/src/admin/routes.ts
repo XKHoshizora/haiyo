@@ -2,16 +2,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type pg from "pg";
 import { z } from "zod";
-import { sendMail } from "../auth/mailer.ts";
 import { AppError } from "../errors.ts";
 import { addressKey, clientIp } from "../limits.ts";
 import { logSecurity } from "./audit.ts";
 import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
 import { registerCommandRoutes } from "./commands.ts";
-import { operatorNoticeMail } from "./mail.ts";
 import { registerReadRoutes } from "./reads/routes.ts";
 import { registerSiteRoutes } from "./site-routes.ts";
-import { voidFactors } from "./operators.ts";
+import { tellOperator, voidFactors, voidSetupLinks } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
 import { IDLE_SECONDS, betterAuthSession, endSession, recordSession, requireOperator } from "./sessions.ts";
 
@@ -278,10 +276,13 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
       let resetOwner: string | null = null;
       if (endpoint === "POST /reset-password") {
         const { rows } = await t.query<{ id: string }>(
-          `select u.id from operator_auth.verification v join operator_auth."user" u on u.id = v.value where v.identifier = $1 for no key update of u`,
+          // Hold the same row as disable and reset through consumption of the link.
+          `select o.login_id as id from operator_auth.verification v join public.operators o on o.login_id = v.value
+            where v.identifier = $1 and o.disabled_at is null for update of o`,
           [`reset-password:${(req.body as { token: string }).token}`],
         );
-        resetOwner = rows[0]?.id ?? null;
+        if (!rows[0]) return new Refusal(400, "invalid_token");
+        resetOwner = rows[0].id;
       }
       // A RECOVERY's enrolment (§2d "Lost phone"): an enrolment-only session of a login that still has its factor — made by a backup
       // code. The login keeps asking everyone for a code throughout (`twoFactorEnabled` stays true: the password alone never gets a
@@ -349,11 +350,10 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
           // Every reset (a setup link): Better Auth ended the sessions; the factors and the other links are void too, and the operator is told.
           if (resetOwner !== null) {
             await voidFactors(t, resetOwner);
-            await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [resetOwner]);
+            await voidSetupLinks(t, resetOwner);
             const email = (await t.query<{ email: string }>(`select email from operator_auth."user" where id = $1`, [resetOwner])).rows[0]?.email;
-            const notice = operatorNoticeMail("password_set");
             if (email !== undefined) {
-              await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+              await tellOperator(t, op, email, "password_set");
               // The answer names the account's address, so the page can fill the sign-in field with it (the owner set a password from
               // the link and then typed another address at the sign-in). It tells the link's holder nothing new: the link was mailed there.
               return new Response(JSON.stringify({ status: true, email }), { status: 200, headers: { "content-type": "application/json" } });

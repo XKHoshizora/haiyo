@@ -2,13 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { bootstrapOwner } from "../src/admin/operators.ts";
 import { forgetHealthCheck, healthMail, mailSiteHealth, readHealth, troubles, type SiteHealth } from "../src/admin/health.ts";
 import type { MailPolicy } from "../src/auth/mailer.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
-import { ADMIN_ENV, OWNER_EMAIL, clearOperators } from "./helpers/operators.ts";
+import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner } from "./helpers/operators.ts";
 
 /**
  * The daily health mail (src/admin/health.ts; the owner's ruling of 2026-12-16): to the active owners, only when something is wrong or on
@@ -36,7 +35,7 @@ beforeEach(async () => {
   await db.query("delete from judge_usage");
   forgetHealthCheck();
 });
-const owner = () => bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+const owner = () => enrolledOwner(app, db);
 
 describe("when it is sent", () => {
   it("a quiet Tuesday: nothing; a quiet Monday: the weekly one, once that day, to the owner", async () => {

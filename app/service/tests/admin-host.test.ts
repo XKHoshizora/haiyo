@@ -411,7 +411,7 @@ describe("README: the back office's route table is what the app serves with ADMI
     const plain = await buildWith({ admin: null });
     try {
       const rows = documented();
-      expect(rows).toEqual(expect.arrayContaining(["GET /api/admin/reports", "GET /api/admin/reports/:id/material", "GET /api/admin/reports/:id/picture"]));
+      expect(rows).toEqual(expect.arrayContaining(["GET /api/admin/operators", "GET /api/admin/reports", "GET /api/admin/reports/:id/material", "GET /api/admin/reports/:id/picture"]));
       expect(declared(plain).filter((r) => r.includes("/api/admin"))).toEqual([]);
       expect(rows.filter((r) => declared(plain).includes(r))).toEqual([]);
     } finally {

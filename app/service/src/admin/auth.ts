@@ -15,8 +15,7 @@ import { SETUP_PATH, operatorSetupMail } from "./mail.ts";
  *   every unqualified table it names is an operator one; it never joins the people's switchable pool;
  * - its own secret (`ADMIN_AUTH_SECRET`), base URL (`ADMIN_ORIGIN`), base path (`ADMIN_AUTH_BASE_PATH`), trusted origin (that one alone)
  *   and cookie names (`OPERATOR_COOKIE_PREFIX`), host-only, HttpOnly, SameSite=Strict, Secure on https;
- * - the two-factor plugin (TOTP with offline backup codes); no sign-up (operators come from `operator:bootstrap`, later from operator
- *   management), and no own rate limiter (src/admin/routes.ts throttles, as app.ts does for the people).
+ * - the two-factor plugin (TOTP with offline backup codes); no sign-up (operators come from `operator:bootstrap` or `operator.add`), and no own rate limiter (src/admin/routes.ts throttles, as app.ts does for the people).
  * Proven in tests/admin-auth-proof.test.ts (step 0).
  */
 

@@ -1,3 +1,4 @@
+import type { Permission } from "./permissions.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 
 /**
@@ -32,7 +33,7 @@ export const linkRequestReceipt = (o: { handle: string; hours: number }): string
 export const linkConfirmedReceipt = (handle: string): string => `已关联你的个人账号 @${handle}`;
 
 /** A refusal's sentence, by its code and the values the refusal carries (strings); undefined for a code that has none here. */
-export function refusalMessage(code: string, v: Readonly<Record<string, string>> = {}): string | undefined {
+export function refusalMessage(code: string, v: Readonly<Record<string, string>> = {}, permission?: Permission): string | undefined {
   switch (code) {
     // §3, word for word.
     case "invalid_points":
@@ -40,7 +41,17 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     case "over_ceiling":
       return `这个数超过了今天还能发放的 ${v.left ?? "0"} 点`;
     case "own_account":
-      return "不能给你自己的账号发放点数";
+      return permission === "operators.manage" ? "不能停用或重置你自己" : "不能给你自己的账号发放点数";
+    case "operator_exists":
+      return "这个邮箱已经是管理员的登录邮箱，请在列表里查看";
+    case "last_owner":
+      return "至少要保留一位可以登录的所有者";
+    case "no_such_operator":
+      return "找不到这位管理员，请刷新列表";
+    case "operator_disabled":
+      return "这位管理员已停用，请先恢复";
+    case "setup_mail_not_queued":
+      return "设置密码的邮件没能发出，没有改动，请稍后再试";
     case "not_a_person":
       return "这是一个 Agent，点数只能发给人";
     case "account_disabled":

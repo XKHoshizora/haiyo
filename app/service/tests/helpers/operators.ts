@@ -58,7 +58,7 @@ export class Browser {
 }
 
 /** The token of the newest setup link mailed to `email`. */
-async function setupToken(db: Pick<Db, "query">, email: string): Promise<string> {
+export async function setupToken(db: Pick<Db, "query">, email: string): Promise<string> {
   const { rows } = await db.query<{ body: string }>("select body from mail_outbox where recipient = $1 and kind = 'operator_setup' order by id desc limit 1", [email]);
   const link = /https?:\/\/\S+/.exec(rows[0]?.body ?? "")?.[0];
   if (!link) throw new Error("no setup mail");
@@ -74,9 +74,20 @@ export interface Owner {
 /** Bootstrap, setup link, password, enrolment: a fully enrolled owner, signed in. */
 export async function enrolledOwner(app: FastifyInstance, db: Pick<Db, "query">, origin: string = ADMIN_ORIGIN): Promise<Owner> {
   const { operatorId } = await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+  return enrolOperator(app, db, operatorId, OWNER_EMAIL, origin);
+}
+
+/** Completing setup also makes an enabled owner eligible for site mail. */
+export async function setOperatorPassword(app: FastifyInstance, db: Pick<Db, "query">, email: string, origin: string = ADMIN_ORIGIN) {
   const b = new Browser(() => app, origin);
-  expect((await b.call("POST", "/api/admin/auth/reset-password", { token: await setupToken(db, OWNER_EMAIL), newPassword: OWNER_PASSWORD })).status).toBe(200);
-  expect((await b.call("POST", "/api/admin/auth/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })).status).toBe(200);
+  expect((await b.call("POST", "/api/admin/auth/reset-password", { token: await setupToken(db, email), newPassword: OWNER_PASSWORD })).status).toBe(200);
+  return b;
+}
+
+/** Finish a mailed invitation, whether from bootstrap or the operators page. */
+export async function enrolOperator(app: FastifyInstance, db: Pick<Db, "query">, operatorId: string, email: string, origin: string = ADMIN_ORIGIN): Promise<Owner> {
+  const b = await setOperatorPassword(app, db, email, origin);
+  expect((await b.call("POST", "/api/admin/auth/sign-in/email", { email, password: OWNER_PASSWORD })).status).toBe(200);
   const enabled = await b.call("POST", "/api/admin/auth/two-factor/enable", { password: OWNER_PASSWORD });
   expect(enabled.status).toBe(200);
   const uri: string = enabled.json.totpURI;

@@ -9,6 +9,7 @@ import { SessionContext, signOut, signedOutLocally, useOperatorSession, useSessi
 import { SignInScreen } from "./screens/SignIn.jsx";
 import { EnrolScreen } from "./screens/Enrol.jsx";
 import { SetupPasswordScreen } from "./screens/SetupPassword.jsx";
+import { OperatorsScreen } from "./screens/Operators.jsx";
 import { InvitesScreen } from "./screens/Invites.jsx";
 import { LookupScreen } from "./screens/Lookup.jsx";
 import { PersonScreen } from "./screens/Person.jsx";
@@ -40,6 +41,7 @@ const MENU = [
   { key: "/vendors", label: "供应商", permission: "site.models" },
   { key: "/services", label: "外部服务", permission: "site.secrets" },
   { key: "/site-numbers", label: "每日额度", permission: "site.numbers" },
+  { key: "/operators", label: "管理员", permission: "operators.manage" },
 ];
 
 function Shell({ linkToken }) {
@@ -84,6 +86,7 @@ function SignedIn({ path, linkToken }) {
   else if (personId && permissions.includes("people.read")) screen = <PersonScreen key={personId} id={personId} />;
   else if (path === "/people" && permissions.includes("people.read")) screen = <LookupScreen />;
   else if (path === "/reports" && permissions.includes("reports.read")) screen = <ReportsScreen />;
+  else if (path === "/operators" && permissions.includes("operators.manage")) screen = <OperatorsScreen />;
   else if (path === "/invites" && permissions.includes("invites.manage")) screen = <InvitesScreen />;
   else if (path === "/services" && permissions.includes("site.secrets")) screen = <ServicesScreen />;
   else if (path === "/models" && permissions.includes("site.models")) screen = <ModelsScreen />;
