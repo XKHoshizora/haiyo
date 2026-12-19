@@ -331,7 +331,7 @@ export const beginMethods = {
           if (signal.aborted) return;
           working = upto;
           announce("gist", upto);
-        }, loaded.history.lower), signal);
+        }, loaded.history.lower, run.id), signal);
       } catch {
         mine.gist = deadline.aborted ? "timeout" : "failed";
         log.warn({ code: "summary_failed" }, "the reply continues with the earlier summary");
@@ -614,6 +614,9 @@ export const beginMethods = {
       // A newer, unaddressed line does not change the assignment. Rebuild the offer without
       // M if it ceased to be the author's latest while the context was being prepared.
       if (first.continuedSeq !== undefined && (await choiceCalls(t, run.id))[0]?.seq !== first.continuedSeq) return { stale: true };
+      // Before admission a person's next reply extends this same step (person-thread.ts). Rebuild its
+      // input on the same ticket before the thread-position check can spend the lost-turn retry.
+      if (state.errand_step === "step" && first.step?.wroteOn !== undefined && Number(state.covers_seq) > covers) return { stale: true };
       // THE admission checks every run meets before it is admitted (`admissionChecks`, shared with an external run's, S1).
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, this.flags.get(run.id)?.place, closing, first.friend);
       if (unadmissible) return unadmissible;

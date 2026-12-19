@@ -46,7 +46,7 @@ async function writeWhileX(id: string, s: string, text: string): Promise<void> {
 }
 type Method = (...a: unknown[]) => Promise<unknown>;
 /** The port's `name` replaced for one act by `wrap` of the original (the worker calls the port's methods on that same object). */
-async function patched(name: "post" | "begin", wrap: (original: Method) => Method, act: () => Promise<void>): Promise<void> {
+async function patched(name: "post" | "begin" | "stepSnapshot", wrap: (original: Method) => Method, act: () => Promise<void>): Promise<void> {
   const port = w.app.agentPort as unknown as Record<string, unknown>;
   const original = (port[name] as Method).bind(w.app.agentPort);
   port[name] = wrap(original);
@@ -58,6 +58,39 @@ async function patched(name: "post" | "begin", wrap: (original: Method) => Metho
 }
 
 describe("ONELIFE-4: the fuse counts each step P's replies cause", () => {
+  test("a reply between planning and admission leaves the lost step retry for a real failure", async () => {
+    const { id, s } = await h.openCard();
+    await h.reply(id, s, "part-1-end");
+    let plans = 0;
+    await patched(
+      "stepSnapshot",
+      (snapshot) => async (...args) => {
+        const plan = await snapshot(...args);
+        if (++plans === 1) await h.reply(id, s, "part-2-end");
+        return plan;
+      },
+      async () => {
+        w.gateway.fail("provider_unavailable");
+        expect(await w.app.agentWorker.runOnce()).toBe(true);
+        await h.idle();
+      },
+    );
+    expect(plans).toBe(2);
+    expect(w.gateway.calls.length).toBe(1);
+    const call = w.gateway.calls[0]!;
+    expect(JSON.stringify([call.system, call.messages]).includes("part-2-end")).toBe(true);
+    expect(await charges(id)).toEqual({ paid: 0, micro: 0 });
+    expect(await counters(id)).toEqual({ if: 0, tf: 1 });
+    expect(await h.errandRow(id)).toMatchObject({ state: "open" });
+    expect((await stepRuns(id)).map((r) => r.status)).toEqual(["failed", "queued"]);
+    await runPaid("好");
+    expect(await charges(id)).toEqual({ paid: 1, micro: 140 });
+    expect(await counters(id)).toEqual({ if: 1, tf: 1 });
+    expect((await h.xPosts(s)).length).toBe(2);
+    expect(await h.queuedOf(id)).toEqual([]);
+    expect(await h.owedOf(id)).toEqual([]);
+  });
+
   test("ten replies during one step buy one more counted step that reads all ten and answers once", async () => {
     const { id, s } = await h.openCard();
     await h.reply(id, s, "好啊");

@@ -18,6 +18,7 @@ import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { providerBody } from "./helpers/providers.ts";
 
 /**
  * The rolling summary (Task 9; design rule 21, D5; README "The rolling summary"): per conversation and Agent, what no
@@ -791,6 +792,26 @@ async function groupWorld(name: string, before: number): Promise<GroupWorld> {
 }
 
 describe("in a group", () => {
+  it("only the owner can start a summary on their own provider in a group", async () => {
+    const w = await groupWorld("byo", 0);
+    const model = "own-model";
+    const created = await api(app, w.v, "POST", "/api/providers", providerBody({ models: [{ name: model, contextTokens: 50_000 }] }));
+    expect(created.status).toBe(201);
+    expect((await api(app, w.v, "PATCH", "/api/me", { memoryModel: { source: "provider", providerId: created.json.id, model } })).status).toBe(200);
+    await seed(w.g, [w.v.id, w.m.id], Array.from({ length: 100 }, (_, i) => long(i)));
+    const ask = `@${w.agent.handle} 好`;
+    await say(w.m, w.g, ask);
+    await reply("好");
+    expect(summaryCalls().length).toBe(0);
+    expect(callsHere().length).toBe(1);
+    expect(await attemptOf(w.g, w.agent.id)).toBeNull();
+
+    await say(w.v, w.g, ask);
+    await reply("好", ANSWER);
+    expect(summaryCalls().length).toBe(1);
+    expect(summaryCalls()[0]!.model).toBe(model);
+  });
+
   it("a summary covers only messages after the Agent joined, and keeps who said what by account", async () => {
     const w = await groupWorld("ga", 30);
     const joined = await joinedSeq(w.g, w.agent.id);
