@@ -9,7 +9,8 @@
 // shown at an animation frame, a few per frame (markdownView.jsx `inFrame`). Bidirectional controls are taken out of
 // the text before it is shown either way.
 import React, { Suspense, memo, use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CardMotion } from "./DisplayCards.jsx";
+import { displayFences } from "../../../shared/display-fences.mjs";
+import { CardMotion, CardPlaceholder } from "./DisplayCards.jsx";
 import { ChunkBoundary } from "./ChunkBoundary.jsx";
 import { CitesContext, numberedCites } from "./cites.jsx";
 import { addressRanges, mentionsIn, outsideAddresses } from "../data/mentions.js";
@@ -212,11 +213,22 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   }, [client, view, asked, near, result]);
 
   const granted = useBudget(view, host, prior?.result ?? result, epoch, !streamMotion);
-  let body = plain;
+  // A stored card or diagram is plain text until the worker has answered (a chat just opened, a message scrolled near).
+  // Its source would flash where the card is about to be: hold the card's place instead, as while it streamed.
+  const fenced = useMemo(() => displayFences(shown).next().done !== true, [shown]);
+  let body = fenced && !result?.plain ? <StreamTail source={shown} /> : plain;
   let kind = "plain";
   if (prior && granted) {
-    body = <><Rich tree={prior.result.tree} plain={plain} view={view} />{shown.trimStart().slice(prior.text.trimStart().length)}</>;
+    body = (
+      <>
+        <Rich tree={prior.result.tree} plain={<StreamTail source={prior.prefix} />} view={view} />
+        <StreamTail source={shown.trimStart()} from={prior.prefix.trimStart().length} />
+      </>
+    );
     kind = "rich";
+  } else if (prior) {
+    // A short reply can be posted before the first card has even reached the worker.
+    body = <StreamTail source={shown} />;
   } else if (result?.plain) {
     body = plainOf(plain, result);
     kind = withNote(result) ? "note" : "plain";
@@ -270,6 +282,22 @@ function PlainTail({ source, from, to, epoch }) {
   return <span ref={host} />;
 }
 
+// A fence can open and close entirely between two worker answers. Cover it from the first
+// visible piece until the checked tree takes its place, including during the handover to history.
+function StreamTail({ source, from = 0, to = source.length, epoch = 0, fences = displayFences(source, { includeOpen: true }) }) {
+  const parts = [];
+  let at = from;
+  for (const { start, end, label } of fences) {
+    if (start >= to) break;
+    if (end !== null && end <= at) continue;
+    if (at < start) parts.push(<PlainTail key={at} source={source} from={at} to={start} epoch={epoch} />);
+    parts.push(<CardPlaceholder key={`card-${start}`} label={label} />);
+    at = end ?? to;
+  }
+  if (at < to) parts.push(<PlainTail key={at} source={source} from={at} to={to} epoch={epoch} />);
+  return parts;
+}
+
 /**
  * A text that grows by its pieces (the thinking of a reply being written), shown as PlainTail shows the end of a
  * reply: what was added is appended to its one text node; any other change sets it once.
@@ -280,7 +308,9 @@ export function GrowingText({ text }) {
 }
 
 /** A taken tree, shown again only when it changes (not at every frame of a reply being revealed). */
-const StreamRich = memo(Rich);
+const StreamRich = memo(function StreamRich({ current, view }) {
+  return <Rich tree={current.result.tree} plain={<StreamTail source={current.text} />} view={view} />;
+});
 
 /**
  * The text of a reply being written. Without `paced` every piece is shown at once; with it, a prefix of the text
@@ -299,7 +329,12 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
   const received = useMemo(() => withoutMarks(withoutBidiControls(text)), [text]);
   const epoch = useEpoch(received);
   const upTo = useReveal(received, epoch, { paced, ended, endWithin, all, resumeAt });
-  const shown = upTo === received.length ? received : received.slice(0, upTo);
+  // Scan once per arrival, not on every reveal frame. The worker strips the language of open
+  // fences, so only ask it for the prefix before the one still being revealed.
+  const finished = (ended || all) && upTo === received.length;
+  const fences = useMemo(() => [...displayFences(received, { includeOpen: !finished })], [received, finished]);
+  const pending = fences.find(({ start, end }) => start < upTo && (end === null || end > upTo));
+  const shown = received.slice(0, pending?.start ?? upTo);
   const client = markdownClient();
   const view = useMarkdownView();
   const host = useRef(null);
@@ -401,17 +436,20 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
     note = withNote(current.result);
     kind = note ? "note" : "plain";
   } else if (current?.result.tree && granted) {
-    rich = <StreamRich key="rich" tree={current.result.tree} plain={current.text} view={view} />;
+    rich = <StreamRich key="rich" current={current} view={view} />;
     from = current.text.length;
     kind = "rich";
   }
   useShownKind(view, kind);
+  // If the worker has given up, closed blocks get the same plain fallback as the rest of the text.
+  const previews = plainRest || current?.result.plain ? (pending ? [pending] : []) : fences;
+  const showingCards = previews[0]?.start < upTo;
   // This belongs only to the active stream in this view. Leaving it removes the handover immediately.
   useLayoutEffect(() => {
-    if (!granted || !host.current.querySelector(".display-card")) return undefined;
-    view.streamingCards = { text: current.text, result: current.result, motion };
+    if (!showingCards) return undefined;
+    view.streamingCards = { text: received, prefix: granted ? current.text : "", result: granted ? current.result : null, motion };
     return () => { delete view.streamingCards; };
-  }, [view, current, granted, motion]);
+  }, [view, current, granted, motion, received, showingCards]);
   const waiting = upTo === 0 && placeholder !== null;
   return (
     <div className="md-text" ref={host}>
@@ -419,7 +457,7 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
         ? placeholder
         : [
             <CardMotion.Provider key="cards" value={motion}>{rich}</CardMotion.Provider>,
-            <PlainTail key="tail" source={received} from={from} to={upTo} epoch={epoch} />,
+            <StreamTail key="tail" source={received} from={from} to={upTo} epoch={epoch} fences={previews} />,
             note ? (
               <span key="note" className="md-note">
                 {SLOW_TEXT_NOTE}

@@ -1,9 +1,9 @@
-// A display fence is a whole block. Ignore openings inside other code and never replace a block still being written.
+// A display fence is a whole block. Only the streaming view asks for the unfinished one (end and close are null).
 // Offsets refer to the original text so the web can draw its source and the service can move mentions in quotes.
 const labels = { ratings: "[评分]", layers: "[分层图]", mermaid: "[图]", svg: "[图]" };
 export const DIAGRAM_KINDS = Object.freeze(Object.keys(labels));
 
-export function* displayFences(text) {
+export function* displayFences(text, { includeOpen = false } = {}) {
   if (typeof text !== "string" || (!text.includes("```") && !text.includes("~~~"))) return;
   let open = null;
   for (let start = 0; start < text.length; ) {
@@ -26,6 +26,7 @@ export function* displayFences(text) {
     }
     start = stop + 1;
   }
+  if (includeOpen && open && DIAGRAM_KINDS.includes(open.kind)) yield { ...open, close: null, end: null, label: labels[open.kind] };
 }
 
 /** Keep every character outside a closed fence. Quotes also need the ranges that survived the substitution. */

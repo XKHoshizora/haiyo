@@ -30,10 +30,23 @@ function deep(depth, tag = "span") {
 
 describe("validateTree", () => {
   it("charges the elements of display cards to the same budget as the rest of the tree", () => {
-    const { tree } = renderToTree("```ratings\n甲|很高|近\n乙|较低\n```\n\n```layers\n甲|乙\n*厨房:出菜[备菜,炒菜]\n注：示意\n```", { now: () => 0 });
+    const text = [
+      "```ratings\n甲|很高|近\n乙|较低\n```",
+      "```layers\n甲|乙\n*厨房:出菜[备菜,炒菜]\n注：示意\n```",
+      "```ratings\n甲:快|较高|近\n乙:快|较低\n乙:省|中等\n甲:省|很高\n```",
+      "```ratings\n甲|6\n```",
+    ].join("\n\n");
+    const { tree } = renderToTree(text, { now: () => 0 });
     const checked = validateTree(tree);
     const { container } = render(<RichTree tree={tree} />);
+    expect(container.querySelectorAll("table")).toHaveLength(1);
     expect(checked.rendered).toBe(container.querySelectorAll("*").length);
+  });
+
+  it("reserves the diagram scroller, picture and controls before the image loads", () => {
+    const { tree } = renderToTree("```mermaid\ngraph TD\nA --> B\n```", { now: () => 0 });
+    // The Markdown root, figure, scroll area, button, image, tools and two controls.
+    expect(validateTree(tree).rendered).toBe(8);
   });
 
   it("accepts what the pipeline makes, and counts what the page will have", () => {

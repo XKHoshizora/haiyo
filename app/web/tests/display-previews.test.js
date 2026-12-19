@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest";
+import { DIAGRAM_KINDS, displayFences } from "../../shared/display-fences.mjs";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { copiedTextOf, drawnTextOf, lastPreview } from "../src/state/selectors.js";
 
 const state = { agents: { agent: {} }, people: {} };
 const preview = (from, text) => lastPreview(state, { rowMessage: { kind: "text", from, text } });
+
+describe("display fences in a stream", () => {
+  it.each(DIAGRAM_KINDS)("reports the open %s only on request and uses its usual preview label", (kind) => {
+    const before = "````text\n```svg\n```\n````\n";
+    const open = before + ` ~~~~${kind.toUpperCase()}\r\nabc\r\n~~~`;
+    expect([...displayFences(open)]).toEqual([]);
+    const [closed] = displayFences(open + "~");
+    expect([...displayFences(open, { includeOpen: true })]).toEqual([
+      expect.objectContaining({ kind, start: before.length, end: null, label: closed.label }),
+    ]);
+    expect([...displayFences(open + "~", { includeOpen: true })]).toEqual([closed]);
+  });
+});
 
 describe("closed display fences in plain text", () => {
   it("labels search hits before a file name or choices are joined to their lines", () => {
