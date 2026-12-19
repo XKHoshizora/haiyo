@@ -1762,6 +1762,7 @@ describe("the proposal card", () => {
     await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "", { proposal: { id: PID, status: "open", persona: "你是一位耐心的旅行规划师。" } })] });
     expect(card().textContent).toContain("你是一位耐心的旅行规划师。");
     expect(storedLi(3).querySelector(".bubble")).toBeNull();
+    expect(card().querySelector(".card-head strong").textContent).toBe("设定提议（确认后生效）");
     expect(cardButton("确认")).not.toBeNull();
   });
 

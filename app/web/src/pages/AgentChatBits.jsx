@@ -859,7 +859,7 @@ export function ProposalCard({ msg, conv }) {
     <div className="card proposal-card">
       <div className="card-head">
         <Sparkles size={18} aria-hidden="true" />
-        <strong>配置提议</strong>
+        <strong>{decidable && !msg.text ? "设定提议（确认后生效）" : "配置提议"}</strong>
         <Tag tone={tone}>{label}</Tag>
       </div>
       <dl className="mini-kv">
