@@ -54,6 +54,8 @@ import {
 export type GistOutcome = import("../diagnostics.ts").RunDiagnostics["gist_outcome"];
 
 export interface SummaryJob {
+  /** The reply whose lane decides whether a group summary can use the owner's provider. */
+  replyId?: string;
   /** Present only while a reply is waiting. The reviewer resolves it once it has given the slot back. */
   waiting?: { after: number; stop: AbortSignal; started: (upto: number) => void; outcome: GistOutcome; done: (outcome: GistOutcome) => void };
   kind: "summary";
@@ -427,6 +429,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     deps,
     agent.ownerId,
     {
+      groupReply: reader.group ? job.replyId ?? null : undefined,
       ...(waiting ? { stop: waiting.stop, onStart: () => waiting.started(upto) } : {}),
       system: summarySystem(reader.group, memory.summaryMaxWeight, itemMax),
       user: summaryInput(
@@ -443,7 +446,8 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   );
   // The service is stopping: nothing is written; the claim lapses by itself.
   if (ctx.closing.aborted) return;
-  if (waiting?.stop.aborted) {
+  if (report.skippedProvider || waiting?.stop.aborted) {
+    if (report.skippedProvider) outcomeOfJob(null);
     await settleAttempt(db, job.conversationId, agent.id, lease, claim.before);
     count(db, "summary_dropped");
     return;

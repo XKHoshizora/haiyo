@@ -18,10 +18,10 @@ const signal = new AbortController().signal;
 it("a reply never waits behind another job and the queued job takes the furthest place", async () => {
   let release!: () => void;
   const gate = new Promise<void>((done) => { release = done; });
-  const places: number[] = [];
+  const places: [number, string | undefined][] = [];
   const jobs = reviewer(async (job) => {
     if (job.kind !== "summary") throw new Error();
-    places.push(job.upTo);
+    places.push([job.upTo, job.replyId]);
     if (job.waiting) {
       job.waiting.started(job.upTo);
       await gate;
@@ -31,12 +31,13 @@ it("a reply never waits behind another job and the queued job takes the furthest
   const started = vi.fn();
   const working = jobs.tidy("a", "c", 12, signal, started);
   expect(await jobs.tidy("a", "c", 13, signal, started)).toBe("busy");
-  jobs.summarise("a", "d", 10);
-  expect(await jobs.tidy("a", "d", 21, signal, started)).toBe("busy");
+  jobs.summarise("a", "d", 10, "earlier");
+  expect(await jobs.tidy("a", "d", 21, signal, started, 0, "later")).toBe("busy");
+  jobs.summarise("a", "d", 15, "shorter");
   release();
   expect(await working).toBe("made");
   await jobs.idle();
-  expect(places).toEqual([12, 21]);
+  expect(places).toEqual([[12, undefined], [21, "later"]]);
   expect(started.mock.calls).toEqual([[12]]);
   jobs.close();
 });

@@ -90,8 +90,8 @@ export interface Reviewer {
    * at `upTo` (agents/port-impl.ts `finish`): a `summary` job is queued for the pair (it makes a call only when what waits is
    * worth it, agents/summary/job.ts).
    */
-  summarise(agentId: string, conversationId: string, upTo: number): void;
-  tidy(agentId: string, conversationId: string, upTo: number, stop: AbortSignal, started: (upto: number) => void, after?: number): Promise<GistOutcome>;
+  summarise(agentId: string, conversationId: string, upTo: number, replyId?: string): void;
+  tidy(agentId: string, conversationId: string, upTo: number, stop: AbortSignal, started: (upto: number) => void, after?: number, replyId?: string): Promise<GistOutcome>;
   /** After the row is written: a message of `conversationId` was flagged for the Agent (hearsay, or the owner's own remark). */
   flagged(agentId: string, conversationId: string, kind: "hearsay" | "own"): void;
   /** After commit: a change was applied (or confirmed) in the notes of this Agent's owner, which may have left a room nearly full. */
@@ -232,12 +232,19 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
   const sameJob = (a: Job, b: Job): boolean =>
     a.kind === b.kind && a.agentId === b.agentId && a.conversationId === b.conversationId && (a.kind !== "dream" || (b.kind === "dream" && a.scope === b.scope));
 
+  // A larger window belongs to the reply that asked for it. It cannot inherit a previous caller's spending decision.
+  const extend = (queued: SummaryJob, upTo: number, replyId?: string) => {
+    if (upTo <= queued.upTo) return;
+    queued.upTo = upTo;
+    queued.replyId = replyId;
+  };
+
   const enqueue = (job: Job): void => {
     if (closed) return;
     const queued = waiting.find((j) => sameJob(j, job));
     // A summary waiting already covers up to the later of the two places.
     if (queued === undefined) waiting.push(job);
-    else if (queued.kind === "summary" && job.kind === "summary") queued.upTo = Math.max(queued.upTo, job.upTo);
+    else if (queued.kind === "summary" && job.kind === "summary") extend(queued, job.upTo, job.replyId);
     pump();
   };
 
@@ -398,16 +405,16 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       disarm(job);
       void enqueueIfNew(job);
     },
-    tidy(agentId, conversationId, upTo, signal, started, after = 0) {
+    tidy(agentId, conversationId, upTo, signal, started, after = 0, replyId) {
       // Use the very same queue and slot. pump claims synchronously, so a reply never queues behind another job
       // or waits for a slot to open. A job waiting already can still take in the later place when its turn comes.
       const queued = waiting.find((j) => j.kind === "summary" && j.agentId === agentId && j.conversationId === conversationId);
-      if (queued?.kind === "summary") queued.upTo = Math.max(queued.upTo, upTo);
+      if (queued?.kind === "summary") extend(queued, upTo, replyId);
       if (closed || queued || running.has(agentId) || running.size >= MAX_REVIEWS_AT_ONCE) return Promise.resolve("busy");
-      return new Promise((done) => enqueue({ kind: "summary", agentId, conversationId, upTo, waiting: { after, stop: signal, started, outcome: null, done } }));
+      return new Promise((done) => enqueue({ kind: "summary", agentId, conversationId, upTo, replyId, waiting: { after, stop: signal, started, outcome: null, done } }));
     },
-    summarise(agentId, conversationId, upTo) {
-      enqueue({ kind: "summary", agentId, conversationId, upTo });
+    summarise(agentId, conversationId, upTo, replyId) {
+      enqueue({ kind: "summary", agentId, conversationId, upTo, replyId });
     },
     flagged(agentId, conversationId) {
       armFlags({ kind: "flags", agentId, conversationId });

@@ -267,7 +267,7 @@ export const settlementMethods = {
     // remember (memory/review.ts `UNSPOKEN`).
     if (result.reply !== null && !social) {
       this.deps.memory?.noted(run.agentId, run.conversationId);
-      if (leftOut !== null) this.deps.memory?.summarise(run.agentId, run.conversationId, leftOut.to);
+      if (leftOut !== null) this.deps.memory?.summarise(run.agentId, run.conversationId, leftOut.to, run.id);
     }
     // Errands: what its end queued or ended goes through the errands' one door (B2b), before the next reply.
     await this.afterErrand(result.errand);

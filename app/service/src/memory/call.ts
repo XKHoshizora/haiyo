@@ -142,6 +142,7 @@ export interface MemoryCallDeps {
 }
 
 export interface MemoryCallInput {
+  groupReply?: string | null;
   stop?: AbortSignal;
   onStart?: () => void;
   system: string;
@@ -198,6 +199,7 @@ export async function memoryCall(
  * was abandoned leaves it false.
  */
 export interface MemoryCallReport {
+  skippedProvider?: boolean;
   timedOut?: boolean;
   answered: boolean;
   /** Set when no call was started because the owner's memory allowance was empty (counted as `memory_refused_allowance`, no failure). */
@@ -239,7 +241,19 @@ async function callOnce(deps: MemoryCallDeps, ownerId: string, input: MemoryCall
       ownerId,
       system: input.system,
       user: input.user,
-      choose: async (t) => modelFor(t, config, ownerId, await getMemoryModel(t, ownerId)),
+      choose: async (t) => {
+        const own = await getMemoryModel(t, ownerId);
+        // A separate memory call never reserves others' use. Check the actual choice under the account lock
+        // before opening a provider key, even if the owner changed models while the summary was waiting.
+        if (own?.source === "provider" && input.groupReply !== undefined) {
+          const asked = await t.query("select 1 from agent_runs where id = $1 and owner_id = $2 and lane = 'own'", [input.groupReply, ownerId]);
+          if (!asked.rowCount) {
+            if (report) report.skippedProvider = true;
+            return null;
+          }
+        }
+        return modelFor(t, config, ownerId, own);
+      },
       keyUnreadableMessage: "memory call: the model's saved key cannot be opened",
       maxOutputTokens: input.maxOutputTokens,
       deadlineMs: config.agentRunTimeoutMs,
@@ -253,6 +267,7 @@ async function callOnce(deps: MemoryCallDeps, ownerId: string, input: MemoryCall
   if (outcome.kind === "not_started") {
     // No model, no quota, too many calls running: nothing is recorded (the transaction rolled back).
     const err = outcome.error;
+    if (report?.skippedProvider) return null;
     if (err instanceof AppError && err.status === 402) {
       count(deps.db, "memory_refused_allowance");
       if (report) report.refused = true;
