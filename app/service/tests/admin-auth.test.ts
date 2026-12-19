@@ -7,11 +7,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { auditHash } from "../src/admin/audit.ts";
 import { OPERATOR_COOKIE_PREFIX, createOperatorAuth } from "../src/admin/auth.ts";
-import { OperatorRefused, bootstrapOwner, changeOperator, recoverOwner } from "../src/admin/operators.ts";
+import { OperatorRefused, bootstrapOwner, changeOperator, createOperator, recoverOwner } from "../src/admin/operators.ts";
 import { COMMANDS } from "../src/admin/commands.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { someoneWaits } from "./helpers/locks.ts";
 import { totpCode } from "./helpers/totp.ts";
 
 /**
@@ -364,6 +365,7 @@ describe("recovery", () => {
   it("operator:recover (the sole owner who lost everything): sessions revoked, authenticator, codes and password void, a new setup link and a notice mailed", async () => {
     const { operatorId, b } = await enrolledOwner();
     const r = await recoverOwner(app.operatorAuth!, EMAIL);
+    expect(r.noticeQueued).toBe(true);
     expect(r.operatorId).toBe(operatorId);
     expect((await b.call("GET", "/api/admin/me")).status).toBe(401);
     expect((await db.query(`select count(*)::int as n from operator_auth."twoFactor"`)).rows[0].n).toBe(0);
@@ -409,6 +411,21 @@ describe("recovery", () => {
     expect((await db.query("select count(*)::int as n from admin_audit where command = 'operator.recover'")).rows[0].n).toBe(0);
   });
 
+  it("recovery reports a queued setup link alone when the notice is capped or rejected", async () => {
+    await enrolledOwner();
+    const op = app.operatorAuth!;
+    await db.query("delete from mail_outbox where kind = 'operator_setup'");
+    const capped = { ...op, mailPolicy: { deliver: true, perAddressHour: 1 } };
+    expect((await recoverOwner(capped, EMAIL)).noticeQueued).toBe(false);
+    await db.query("alter table mail_outbox add constraint reject_notice check (kind <> 'operator_notice') not valid");
+    try {
+      expect((await recoverOwner(op, EMAIL)).noticeQueued).toBe(false);
+      expect((await db.query("select 1 from mail_outbox where kind = 'operator_setup' and status = 'queued'")).rowCount).toBe(2);
+    } finally {
+      await db.query("alter table mail_outbox drop constraint reject_notice");
+    }
+  });
+
   it("operator:recover refuses an unknown address and an operator who is not an owner", async () => {
     await expect(recoverOwner(app.operatorAuth!, "nobody@example.test")).rejects.toMatchObject({ code: "no_such_operator" });
     const { operatorId } = await ownerWithPassword();
@@ -436,11 +453,18 @@ describe("the last owner", () => {
     await expect(db.tx((t) => changeOperator(t, first, { disabled: true }, "maintenance"))).rejects.toMatchObject({ code: "last_owner" });
     await expect(db.tx((t) => changeOperator(t, first, { role: "support" }, first))).rejects.toMatchObject({ code: "own_account" });
 
-    const ctx = await app.operatorAuth!.auth.$context;
-    const login = await ctx.internalAdapter.createUser({ email: "second-owner@example.test", name: "二号", emailVerified: true }, { method: "admin" });
-    const second = (await db.query<{ id: string }>("insert into operators (login_id, name, role) values ($1, '二号', 'owner') returning id", [login.id])).rows[0]!.id;
-    const both = await Promise.allSettled([db.tx((t) => changeOperator(t, first, { role: "support" }, "maintenance")), db.tx((t) => changeOperator(t, second, { disabled: true }, "maintenance"))]);
-    expect(both.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const op = app.operatorAuth!;
+    const second = await op.inTransaction(t => createOperator(t, op, { email: "second-owner@example.test", name: "二号" }));
+    const attempts = await db.tx(async t => {
+      await t.query("select id from operators order by id for update");
+      const demote = db.tx(t => changeOperator(t, first, { role: "support" }, "maintenance"));
+      const disable = db.tx(t => changeOperator(t, second, { disabled: true }, "maintenance"));
+      await someoneWaits(db, ["%from public.operators where role = 'owner'%order by id for update%"], 2);
+      return [demote, disable];
+    });
+    const both = await Promise.allSettled(attempts);
+    expect(both.filter(x => x.status === "fulfilled")).toHaveLength(1);
+    expect(both.find(x => x.status === "rejected")?.reason).toMatchObject({ code: "last_owner" });
     expect((await db.query("select count(*)::int as n from operators where role = 'owner' and disabled_at is null")).rows[0].n).toBe(1);
 
     // Disabling ends the operator's sessions and refuses their sign-ins.
@@ -468,9 +492,8 @@ describe("the last owner", () => {
 
   it("a disabled operator's code sign-in makes no session", async () => {
     const { operatorId, uri } = await enrolledOwner();
-    const ctx = await app.operatorAuth!.auth.$context;
-    const login = await ctx.internalAdapter.createUser({ email: "keeper@example.test", name: "Keeper", emailVerified: true }, { method: "admin" });
-    await db.query("insert into operators (login_id, name, role) values ($1, 'Keeper', 'owner')", [login.id]);
+    const op = app.operatorAuth!;
+    await op.inTransaction(t => createOperator(t, op, { email: "keeper@example.test", name: "Keeper" }));
     await db.tx((t) => changeOperator(t, operatorId, { disabled: true }, "maintenance"));
     const b = new Browser();
     expect(await signIn(b, { uri })).toMatchObject({ status: 401, json: { error: "unauthenticated" } });

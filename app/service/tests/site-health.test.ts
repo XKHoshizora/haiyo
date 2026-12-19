@@ -101,10 +101,12 @@ describe("when it is sent", () => {
 
   it("the judgement model near its day's limit is something wrong", async () => {
     await owner();
-    const limit = app.deps.config.judge?.dailyLimit;
-    if (!limit) return; // (No judgement model configured here: nothing to be near.)
-    await db.query("insert into judge_usage (day, calls) values ('2026-12-14', $1)", [Math.ceil(limit * 0.9)]);
-    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-15"))).toBe(1);
+    const judge = { model: "test", channels: [], timeoutMs: 1000, dailyLimit: 100 };
+    await db.query("insert into judge_usage (day, calls) values ('2026-12-14', 90)");
+    const now = at("2026-12-15");
+    expect(await mailSiteHealth(db, { ...withoutDisk(), judge: null }, policy, log, now)).toBe(0);
+    forgetHealthCheck();
+    expect(await mailSiteHealth(db, { ...withoutDisk(), judge }, policy, log, now)).toBe(1);
     expect((await healthMails())[0]!.body).toContain("判断模型的每日次数快用完了");
   }, 60_000);
 

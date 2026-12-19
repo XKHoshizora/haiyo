@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ALL_PERMISSIONS, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
+import { ALL_PERMISSIONS, OWNER, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
 import { click, renderApp, type } from "./render.jsx";
 
 /** 找人 → the person page (§3 B): summary, 点数流水, 用量, 操作记录; 发放点数 / 收回点数 / 撤销这笔 with §3's strings. Synthetic people only. */
@@ -253,7 +253,7 @@ describe("停用账号 and 恢复账号", () => {
   });
 
   it("a disable whose answer was lost and that went through: once the preview says the account is disabled, the kept request is forgotten, so no later 停用账号 replays it", async () => {
-    const key = `haiyo-admin.operation.person.disable.${MIKA}`;
+    const key = `haiyo-admin.operation.${OWNER.operatorId}.person.disable.${MIKA}`;
     window.sessionStorage.setItem(key, JSON.stringify({ operationId: "55555555-5555-4555-8555-555555555555", input: { personId: MIKA }, reasonCategory: "other" }));
     const server = peopleServer({ [`GET /api/admin/people/${MIKA}/disable-preview`]: () => ({ json: { personId: MIKA, disabled: true } }) });
     await openMika(server);

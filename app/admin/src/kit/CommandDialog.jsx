@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Alert, Button, Form, Input, Modal, Radio, Result, Spin, Typography } from "antd";
 import { newOperationId, useApi } from "./api.js";
+import { useSession } from "./session.js";
 import { CASE_REF, CASE_REF_HINT, CHECKING, REASONS, RETYPE_SECRET, UNCERTAIN, operationShort } from "./copy.js";
 
 /**
@@ -24,7 +25,7 @@ import { CASE_REF, CASE_REF_HINT, CHECKING, REASONS, RETYPE_SECRET, UNCERTAIN, o
 
 const STORE_PREFIX = "haiyo-admin.operation.";
 
-const storeKey = (command, target) => `${STORE_PREFIX}${command}.${target ?? "-"}`;
+const storeKey = (operatorId, command, target) => `${STORE_PREFIX}${operatorId}.${command}.${target ?? "-"}`;
 function readStored(key) {
   try {
     const raw = window.sessionStorage.getItem(key);
@@ -52,7 +53,7 @@ function clearStored(key) {
  * Forgets the request of `command` on `target` kept while its answer was awaited, when the screen knows that what it asked has been
  * done (an account found disabled already): a later dialog then starts afresh instead of offering to check — and replay — it.
  */
-export const forgetKept = (command, target) => clearStored(storeKey(command, target));
+export const forgetKept = (operatorId, command, target) => clearStored(storeKey(operatorId, command, target));
 
 /** Only nonsecret fields may survive a reload. */
 function withoutSecrets(body, secretFields) {
@@ -73,11 +74,18 @@ function requestOf(values, operationId, toInput, fixedReason) {
   return { operationId, input, reasonCategory: fixedReason ?? values.reasonCategory, ...(caseRef === "" ? {} : { caseRef }) };
 }
 
-export function CommandDialog({
+export function CommandDialog(props) {
+  const { operatorId } = useSession();
+  const key = storeKey(operatorId, props.command, props.target);
+  // A change of operator in the same tab must also discard the previous form and any pending request in memory.
+  return <CommandForm key={key} storageKey={key} {...props} />;
+}
+
+function CommandForm({
+  storageKey: key,
   command,
   danger = "normal",
   reasons = REASONS,
-  target = null,
   title,
   initialValues = {},
   fields = null,
@@ -95,7 +103,6 @@ export function CommandDialog({
 }) {
   const api = useApi();
   const [form] = Form.useForm();
-  const key = storeKey(command, target);
   // The form's first values, fixed for the dialog's life (a new dialog is a new operation).
   const [start] = useState(() => ({ reasonCategory: "trial", caseRef: "", ...initialValues }));
   const [values, setValues] = useState(start);

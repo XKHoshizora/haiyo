@@ -26,7 +26,7 @@ import { DELETION_GRACE_DAYS } from "./withdraw.ts";
  * names they held are nobody's ever again (only their hashes are kept, `erased_handles`). What others can still read references it — the messages they or their Agents wrote where other
  * people are, the errands and pair chats with another owner — and so do the site's own records of cost and points (`usage_records`,
  * `balance_ledger`), the reports made against them and the audit. Everything only they could see goes: their login and sessions, their
- * e-mail (and every mail row to it), settings and balance, their Agents' personas, memory, vault, looks and pictures, the content of every
+ * e-mail and personal mail, settings and balance, their Agents' personas, memory, vault, looks and pictures, the content of every
  * conversation only they and their Agents were in (notices included), provider keys, push tokens, friends, requests, blocks, remarks,
  * external connections; the back office's receipts keep their ids but not their handles, names or e-mail.
  *
@@ -396,7 +396,8 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   if (row.auth_user_id) {
     const user = await t.query<{ email: string }>(`select email from "user" where id = $1`, [row.auth_user_id]);
     const email = user.rows[0]?.email ?? null;
-    if (email !== null) await t.query("delete from mail_outbox where lower(recipient) = lower($1)", [email]);
+    // An operator can share this address. Their action notices and daily alert keys belong to the site.
+    if (email !== null) await t.query("delete from mail_outbox where lower(recipient) = lower($1) and kind not in ('site_alert', 'operator_action')", [email]);
     await t.query("delete from verification where value = $1 or identifier = $2", [row.auth_user_id, email ?? ""]);
     // (Erased in the same statement: a person without a login must be an erased one, `principals_person_login`.)
     await t.query("update principals set auth_user_id = null, erased_at = coalesce(erased_at, now()) where id = $1", [personId]);

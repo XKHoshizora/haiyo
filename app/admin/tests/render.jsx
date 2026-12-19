@@ -3,7 +3,7 @@ import { AdminApp } from "../src/App.jsx";
 import { createApi } from "../src/kit/api.js";
 import { AdminProviders, makeQueryClient } from "../src/kit/providers.jsx";
 import { SessionContext } from "../src/kit/session.js";
-import { ALL_PERMISSIONS } from "./fake-server.js";
+import { ALL_PERMISSIONS, OWNER } from "./fake-server.js";
 
 /** The whole app at `path`, talking to `server`. */
 export function renderApp(server, path = "/") {
@@ -12,10 +12,10 @@ export function renderApp(server, path = "/") {
 }
 
 /** One element inside the providers, as a signed-in operator. */
-export function renderSignedIn(server, element, { permissions = ALL_PERMISSIONS } = {}) {
+export function renderSignedIn(server, element, { permissions = ALL_PERMISSIONS, operatorId = OWNER.operatorId } = {}) {
   const queryClient = makeQueryClient();
   const api = createApi({ fetchImpl: server.fetchImpl });
-  const session = { state: "signedIn", name: "所有者", role: "owner", permissions };
+  const session = { ...OWNER, state: "signedIn", operatorId, permissions };
   return render(
     <AdminProviders api={api} queryClient={queryClient}>
       <SessionContext.Provider value={session}>{element}</SessionContext.Provider>

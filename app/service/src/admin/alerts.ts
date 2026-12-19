@@ -1,5 +1,5 @@
 import { TRIAL_LINES } from "../../../shared/admin-copy.mjs";
-import { siteDay } from "../accounts/store.ts";
+import { addDays, siteDay } from "../accounts/store.ts";
 import type { MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
@@ -42,14 +42,25 @@ export async function mailModelAlerts(q: Queryable, config: Config, policy: Mail
   return written;
 }
 
-/** The log's watcher can stop at 100%. Mail still retries a failed write on the next sweep. */
+// Read the closed day on the first sweep after midnight or a restart. Only a successful sweep can skip it next time.
+// Notice keys still decide whether to mail, even when two processes check the same day.
+const checkedThrough = new WeakMap<Queryable, string>();
+
 export async function mailSpendAlert(q: Queryable, config: Config, policy: MailPolicy, now = new Date()): Promise<number> {
   const amount = config.siteModelsWarnUsdPerDay;
   if (amount === null) return 0;
   const day = siteDay(now, config.siteTimezone);
-  const spent = (await siteModelSpend(q, config, now)).find(d => d.day === day);
-  if (!spent) return 0;
-  const share = spendWarnings(spent.microUsd, amount).at(-1);
-  if (share === undefined) return 0;
-  return mailOwners(q, "site_alert", spendAlertMail(share, amount, spent), { ...policy, day }, `spend:${day}:${share}`);
+  const yesterday = addDays(day, -1);
+  const days = checkedThrough.get(q) === yesterday ? 1 : 2;
+  const totals = await siteModelSpend(q, config, now, days);
+  let written = 0;
+  for (const spent of totals) {
+    if (spent.day !== day && spent.day !== yesterday) continue;
+    const share = spendWarnings(spent.microUsd, amount).at(-1);
+    if (share === undefined) continue;
+    const mail = spendAlertMail(share, amount, spent, spent.day === day ? undefined : spent.day);
+    written += await mailOwners(q, "site_alert", mail, { ...policy, day }, `spend:${spent.day}:${share}`);
+  }
+  checkedThrough.set(q, yesterday);
+  return written;
 }

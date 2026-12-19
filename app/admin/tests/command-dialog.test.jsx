@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { Form, Input } from "antd";
 import { CommandDialog } from "../src/kit/CommandDialog.jsx";
-import { LOST, fakeServer, receipt } from "./fake-server.js";
+import { LOST, OWNER, fakeServer, receipt } from "./fake-server.js";
 import { click, renderSignedIn, type } from "./render.jsx";
 
 /**
@@ -73,6 +73,20 @@ describe("a normal command", () => {
 });
 
 describe("a lost answer", () => {
+  it("only the operator who sent the request can check it in this tab", async () => {
+    const server = fakeServer({ "POST /api/admin/commands/invite.create": () => LOST });
+    const first = renderSignedIn(server, <Create />);
+    click("生成");
+    expect(await screen.findByText("发出去了没有还不确定")).toBeTruthy();
+    first.unmount();
+    const second = renderSignedIn(server, <Create />, { operatorId: "other" });
+    expect(screen.queryByText("发出去了没有还不确定")).toBeNull();
+    second.unmount();
+    renderSignedIn(server, <Create />);
+    expect(screen.getByText("发出去了没有还不确定")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/invite.create")).toHaveLength(1);
+  });
+
   it("shows 「发出去了没有还不确定」, sends nothing by itself, and 核对 sends the SAME request (same operation id and body)", async () => {
     let n = 0;
     const server = fakeServer({ "POST /api/admin/commands/invite.create": ({ body }) => (++n === 1 ? LOST : { json: { ...receipt(body, "invite.create", {}).json, replayed: true } }) });
@@ -84,7 +98,7 @@ describe("a lost answer", () => {
     expect(server.to("POST", "/api/admin/commands/invite.create")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "生成" })).toBeNull();
     const first = server.to("POST", "/api/admin/commands/invite.create")[0].body;
-    expect(JSON.parse(window.sessionStorage.getItem("haiyo-admin.operation.invite.create.-"))).toEqual(first);
+    expect(JSON.parse(window.sessionStorage.getItem(`haiyo-admin.operation.${OWNER.operatorId}.invite.create.-`))).toEqual(first);
 
     click("核对这次操作");
     expect(await screen.findByText(/这次操作之前已经完成/)).toBeTruthy();
@@ -103,7 +117,7 @@ describe("a lost answer", () => {
 
   it("after a reload during the wait, the dialog opens on 「发出去了没有还不确定」 and checks exactly what was sent", async () => {
     const kept = { operationId: "33333333-3333-4333-8333-333333333333", input: { uses: 2, ttlHours: 24 }, reasonCategory: "other" };
-    window.sessionStorage.setItem("haiyo-admin.operation.invite.create.-", JSON.stringify(kept));
+    window.sessionStorage.setItem(`haiyo-admin.operation.${OWNER.operatorId}.invite.create.-`, JSON.stringify(kept));
     const server = fakeServer({ "POST /api/admin/commands/invite.create": ({ body }) => receipt(body, "invite.create", {}) });
     renderSignedIn(server, <Create />);
     expect(screen.getByText("发出去了没有还不确定")).toBeTruthy();

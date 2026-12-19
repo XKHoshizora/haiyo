@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { siteDay } from "../src/accounts/store.ts";
 import { mailModelAlerts, mailSpendAlert } from "../src/admin/alerts.ts";
 import { setCeiling } from "../src/admin/ceilings.ts";
+import { changeOperator, createOperator } from "../src/admin/operators.ts";
 import { mailTime } from "../src/admin/mail.ts";
 import { mailPolicy } from "../src/auth/mailer.ts";
 import { lookWriterModel } from "../src/agents/look-writer.ts";
@@ -39,6 +40,13 @@ const SHARED = "shared-deploy-key-00000000";
 const LISTED = ["gpt-4.1-mini", "glm-4.7-flash", "mystery-1"];
 
 let stub: ProtocolStub;
+async function secondOwner() {
+  const email = "second@example.test";
+  const op = app.operatorAuth!;
+  await op.inTransaction(t => createOperator(t, op, { email, name: "second" }));
+  await setOperatorPassword(app, db, email);
+}
+
 /** The deployment: one model at the stub, its key in a variable a judgement channel reads too (to be moved in, then given a new key). */
 const configured: { siteModels: Array<Record<string, unknown>> } = { siteModels: [] };
 const env = { ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000", FREE_DAILY_POINTS: "200", SHARED_DEPLOY_KEY: SHARED, JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/ask", apiKeyEnv: "SHARED_DEPLOY_KEY" }] }) };
@@ -335,10 +343,7 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "mystery-1", tier: "free", audience: "all" }] })).json.error).toBe("price_unknown");
     expect((await command(owner.b, "connection.save", { trialId: id, expected: null, models: [{ model: "glm-4.7-flash", tier: "free", audience: "all" }] })).json.error).toBe("model_not_tried");
     const input = { trialId: id, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] };
-    await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified") values ('second', 'second', 'second@example.test', true)`);
-    await db.query("insert into operators (login_id, name, role) values ('second', 'second', 'owner')");
-    await app.operatorAuth!.auth.api.requestPasswordReset({ body: { email: "second@example.test" } });
-    await setOperatorPassword(app, db, "second@example.test");
+    await secondOwner();
     const operationId = randomUUID();
     const saved = await command(owner.b, "connection.save", input, operationId);
     expect(saved.status).toBe(200);
@@ -669,11 +674,10 @@ describe("what owners hear after a command", () => {
     const me = await makePerson(db, "owner_handle_marker");
     const { id: principalId } = await makePerson(db, "handle_marker");
     await db.query("update operators set name = 'name-marker', linked_principal_id = $2, link_confirmed_at = now() where id = $1", [operatorId, me.id]);
-    await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified")
-      values ('second', 'second', 'second@example.test', true), ('off', 'off', 'off@example.test', true)`);
-    await db.query("insert into operators (login_id, name, role, disabled_at) values ('second', 'second', 'owner', null), ('off', 'off', 'owner', now())");
-    await app.operatorAuth!.auth.api.requestPasswordReset({ body: { email: "second@example.test" } });
-    await setOperatorPassword(app, db, "second@example.test");
+    await secondOwner();
+    const off = await app.operatorAuth!.inTransaction(t => createOperator(t, app.operatorAuth!, { email: "off@example.test", name: "off" }));
+    await setOperatorPassword(app, db, "off@example.test");
+    await db.tx(t => changeOperator(t, off, { disabled: true }, operatorId));
     await setCeiling(db, "owner", 1000_000_000n);
     const secret = "secret-marker-wQ7Z";
     const changedKey = "replacement-marker-Q8rT";

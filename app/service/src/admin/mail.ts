@@ -139,13 +139,14 @@ export function modelAlertMail(id: string, failed: number, reason: string) {
   };
 }
 
-export function spendAlertMail(share: number, amount: number, spent: { microUsd: bigint; estimated: boolean }) {
+export function spendAlertMail(share: number, amount: number, spent: { microUsd: bigint; estimated: boolean }, closedDay?: string) {
+  const when = closedDay ? closedDay + " " : "今天";
   return {
-    subject: `${PRODUCT_NAME} 运营后台：今天站点模型的花费已达到提醒金额的 ${share}%`,
+    subject: `${PRODUCT_NAME} 运营后台：${when}站点模型的花费已达到提醒金额的 ${share}%`,
     body: [
       "你好，",
-      `站点模型每天的提醒金额是 ${amount} 美元，今天已达到这个金额的 ${share}%。`,
-      `今天到目前为止花了 ${formatPoints(spent.microUsd)} 美元${spent.estimated ? "（估算）" : ""}。`,
+      `站点模型每天的提醒金额是 ${amount} 美元，${when}已达到这个金额的 ${share}%。`,
+      `${closedDay ? "当天" : "今天到目前为止"}花了 ${formatPoints(spent.microUsd)} 美元${spent.estimated ? "（估算）" : ""}。`,
       "这只是提醒，站点不会因此拒绝任何人。",
     ].join("\n"),
   };
