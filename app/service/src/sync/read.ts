@@ -431,7 +431,7 @@ const REMOVED_REPLAY_DAYS = 7;
 const REMOVED_REPLAY_MAX = 500;
 
 export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView> {
-  return onSnapshot(db, async (t) => {
+  const view = await onSnapshot(db, async (t) => {
     const counts = await unreadTotal(t, me, config, true);
     const out = await conversationEntries(t, me, config, null, counts.byConversation);
 
@@ -467,15 +467,6 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       config.whispers.elsewhereTtlHours,
     );
 
-    const removed = await t.query<{ conversation_id: string; seq: string; recalled: boolean | null }>(
-      `select m.conversation_id, m.seq::text as seq, m.body -> 'recalled' = 'true'::jsonb as recalled
-         from memberships me join messages m on m.conversation_id = me.conversation_id
-        where me.principal_id = $1 and me.left_seq is null and m.seq > me.joined_seq
-          and m.removed_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
-        order by m.removed_at desc limit ${REMOVED_REPLAY_MAX}`,
-      [me],
-    );
-
     const mentioned = new Set<string>([me.toLowerCase()]);
     for (const c of out) for (const m of c.members) mentioned.add(m.id);
     for (const m of messages) for (const id of mentionedIn(m)) mentioned.add(id);
@@ -488,11 +479,31 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       principals,
       messages,
       ...(whispers.length > 0 ? { whispers: await wireWhispers(t, whispers, wireOptions(config)) } : {}),
-      ...(removed.rows.length > 0
-        ? { removed: removed.rows.map((r) => ({ conversationId: r.conversation_id, seq: Number(r.seq), ...(r.recalled ? { recalled: true as const } : {}) })) }
-        : {}),
     };
   });
+  const removed = await recentRemovals(db, me);
+  return removed.length > 0 ? { ...view, removed } : view;
+}
+
+/**
+ * The replay list, read by itself after the snapshot: it tells a client what to drop and decides nothing else, and on a schema from
+ * before removals (below migration 150, during a rollback) there is simply nothing to replay.
+ */
+async function recentRemovals(db: Db, me: string): Promise<NonNullable<SyncView["removed"]>> {
+  try {
+    const { rows } = await db.query<{ conversation_id: string; seq: string; recalled: boolean | null }>(
+      `select m.conversation_id, m.seq::text as seq, m.body -> 'recalled' = 'true'::jsonb as recalled
+         from memberships me join messages m on m.conversation_id = me.conversation_id
+        where me.principal_id = $1 and me.left_seq is null and m.seq > me.joined_seq
+          and m.removed_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
+        order by m.removed_at desc limit ${REMOVED_REPLAY_MAX}`,
+      [me],
+    );
+    return rows.map((r) => ({ conversationId: r.conversation_id, seq: Number(r.seq), ...(r.recalled ? { recalled: true as const } : {}) }));
+  } catch (err) {
+    if ((err as { code?: string }).code === "42703") return [];
+    throw err;
+  }
 }
 
 /**
