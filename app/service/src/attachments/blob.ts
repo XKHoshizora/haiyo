@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import type { Config } from "../config.ts";
+import { untilAborted } from "../until-aborted.ts";
 
 /** An inclusive byte range of a blob (the HTTP kind: both ends are bytes of the file). */
 export interface ByteRange {
@@ -43,22 +44,8 @@ export interface BlobStore {
  * its own: it is only not waited for.)
  */
 export function blobsUntil(blobs: BlobStore, signal: AbortSignal): BlobStore {
-  const cut = <T>(call: () => Promise<T>): Promise<T> => {
-    if (signal.aborted) return Promise.reject(signal.reason);
-    const work = call();
-    // (A rejection after the abort is nobody's.)
-    work.catch(() => {});
-    return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(signal.reason);
-      signal.addEventListener("abort", onAbort, { once: true });
-      // (Aborted while the call was being made: a listener added now would never hear it.)
-      if (signal.aborted) onAbort();
-      work.then(
-        (v) => (signal.removeEventListener("abort", onAbort), resolve(v)),
-        (e: unknown) => (signal.removeEventListener("abort", onAbort), reject(e)),
-      );
-    });
-  };
+  const cut = <T>(call: () => Promise<T>): Promise<T> =>
+    signal.aborted ? Promise.reject(signal.reason) : untilAborted(call(), signal);
   return {
     put: (key, body) => cut(() => blobs.put(key, body, { signal })),
     get: (key, range) => cut(() => blobs.get(key, range)),

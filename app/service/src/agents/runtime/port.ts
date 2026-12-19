@@ -73,6 +73,9 @@ export interface ToolRun {
    * This records names in memory only.
    */
   readonly checkEnding?: (used: readonly string[]) => void;
+  /** After the last drawing call, check what the post can deliver even if the tool's answer
+   * was lost. A stopped reply without a picture or file needs no message of its own. */
+  readonly settlePicture?: (stopped: boolean) => Promise<boolean | "note">;
   /** Only an enabled card repair needs the shared decision before posting. */
   readonly checkCard?: (text: string, shutdown: AbortSignal, deadline: number) => Promise<string | null>;
   /** At most how many calls of each tool, by name, one reply runs (loop.ts `LoopGuard`); a tool not named has only the round cap. */
@@ -158,7 +161,7 @@ export interface ToolOutcome {
    * §5: a stored picture is a reply by itself): from here on a reply that ends with no words — stopped, out of time, its last call
    * failed or cut — is still posted (`AgentPort.post` with what it said, maybe nothing) and ends `done` or `stopped`, never dropped.
    * `"note"`: what it carries is only the owner's note of a picture that was not made (image fix round, finding 14a) — posted alone
-   * where the post may carry it (the owner's own conversation) when the reply ends with an answer that has no words or is stopped; a
+   * where the post may carry it when the reply ends with an answer that has no words. A
    * reply that FAILS (its last call failed, was cut off or ran out of time) still fails, and keeps its 重试. So, too, a reply that holds a
    * file it wrote (`send_file`, design 2026-12-10): posted with the file when it ends with no words or is stopped; one that fails
    * still fails, and the file is retired with it.

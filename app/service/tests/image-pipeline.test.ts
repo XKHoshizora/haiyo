@@ -7,8 +7,8 @@ import type { BlobStore } from "../src/attachments/blob.ts";
 import { sweepPendingBlobs } from "../src/attachments/pending.ts";
 import { createBreaker } from "../src/images/breaker.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
-import { SHUTDOWN_GRACE_MS } from "../src/agents/runtime/worker.ts";
-import { drawPicture, picturesOf, PICTURE_NAME, STORE_AFTER_ABORT_MS, type DrawRequest, type Pictures } from "../src/images/pipeline.ts";
+import { IMAGE_SETTLE_MS, STORE_AFTER_ABORT_MS } from "../src/config.ts";
+import { drawPicture, picturesOf, PICTURE_NAME, type DrawRequest, type Pictures } from "../src/images/pipeline.ts";
 import { capture, recordFor } from "../src/images/records.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -291,6 +291,35 @@ describe("no picture: the record is closed, the reservation released, nothing le
     }
   });
 
+  it("a connection lost while COMMIT is in flight cannot delete the file of a picture that commits", async () => {
+    const w = await world("ip_committing");
+    const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+    const base = request(w);
+    let calls = 0;
+    let committing: Promise<unknown> | undefined;
+    const locked: DrawRequest["locked"] = async fn => {
+      if (++calls !== 2) return base.locked(fn);
+      // The client hears the connection break after the update, while another
+      // connection's ordinary read can still see the old dispatched row.
+      let updated!: () => void;
+      const ready = new Promise<void>(resolve => { updated = resolve; });
+      committing = base.locked(async (t, state) => {
+        const ref = await fn(t, state);
+        updated();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        return ref;
+      });
+      await Promise.race([ready, committing]);
+      throw new Error("Connection terminated unexpectedly");
+    };
+    const result = await drawPicture(p, { ...base, locked });
+    await committing;
+    expect((await recordOf(w))?.state).toBe("stored");
+    expect(result.kind).toBe("made");
+    const [file] = await attachmentsOf(w);
+    expect((await bytesOf(file.blob_key)).length).toBe(file.size);
+  });
+
   it("the storing transaction committed but its answer was lost (the connection dropped at COMMIT): the files are NOT deleted under the stored record — nor once recovery has already posted it (`captured`) — the picture is the one made", async () => {
     for (const meanwhile of ["stored", "captured"] as const) {
       const w = await world(`ip_lost_ack_${meanwhile}`);
@@ -383,7 +412,7 @@ describe("a blob store that does not answer holds the call no longer than its ow
     const after = Date.now() - abortedAt;
     expect(after).toBeGreaterThanOrEqual(STORE_AFTER_ABORT_MS - 50);
     // Settled, its note included, inside the worker's wait for a call it abandoned.
-    expect(after).toBeLessThan(SHUTDOWN_GRACE_MS);
+    expect(after).toBeLessThan(IMAGE_SETTLE_MS);
     expect(signals.every((s) => s.aborted)).toBe(true);
     expect(await recordOf(w)).toMatchObject({ state: "unknown", attachmentId: null });
     expect(await attachmentsOf(w)).toEqual([]);

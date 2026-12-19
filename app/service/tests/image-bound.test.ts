@@ -2,9 +2,9 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { afterEach, describe, expect, it } from "vitest";
 import { s3BlobStore, type BlobStore } from "../src/attachments/blob.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
-import { SHUTDOWN_GRACE_MS } from "../src/agents/runtime/worker.ts";
+import { createAgentWorker } from "../src/agents/runtime/worker.ts";
+import { IMAGE_SETTLE_MS, IMAGE_STORE_MS, STORE_AFTER_ABORT_MS } from "../src/config.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
-import { STORE_AFTER_ABORT_MS } from "../src/images/pipeline.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -52,6 +52,7 @@ const records = async (conv: string) => (await db.query("select n, state, (free_
 const runOf = async (conv: string) => (await db.query("select status, error from agent_runs where conversation_id = $1 order by created_at desc limit 1", [conv])).rows[0];
 /** What the owner has been charged for pictures, and how many of the Agent's messages carry one. */
 const pictureCharges = async (ownerId: string) => (await db.query<{ total: string }>("select coalesce(sum(free_micro + balance_micro), 0)::text as total from image_generations where owner_id = $1", [ownerId])).rows[0]!.total;
+const freeUsed = async (ownerId: string) => (await db.query<{ used: string }>("select coalesce(sum(used_micro), 0)::text as used from free_usage where owner_id = $1", [ownerId])).rows[0]!.used;
 const withPicture = async (owner: Actor, conv: string, agentId: string) => (await fromAgent(owner, conv, agentId)).filter((m) => m.attachment).length;
 const draw = (text = "好的，我来画。") => gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: PROMPT } }], { text });
 /** `promise`, or a rejection once `ms` have passed (a test that would otherwise hang says so). */
@@ -101,8 +102,6 @@ describe("the S3 store hands its request the call's signal (H1: the abort reache
 });
 
 describe("a reply carrying a picture whose post fails (H4)", () => {
-  const freeUsed = async (ownerId: string) => (await db.query<{ used: string }>("select coalesce(sum(used_micro), 0)::text as used from free_usage where owner_id = $1", [ownerId])).rows[0]!.used;
-
   it("for a reason that repeats in recovery too: the run ends busy (as the post's failure ended it before) — the picture discarded, nothing posted, nothing charged — and a later recovery changes nothing", async () => {
     const { owner, agentId, conv } = await asked("ib_post_refused");
     draw();
@@ -220,10 +219,114 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
   });
 });
 
-describe("a picture call the reply leaves after the grace (H-A)", () => {
-  it("its owner's stop, the call never settling: the stopped reply shows the owner the failed card (not made, nothing charged)", async () => {
-    const { owner, agentId, conv, seq } = await asked("ib_left");
-    draw();
+describe("the picture transaction decides what the reply carries", () => {
+  it.each(["stop", "timeout"])("a %s during commit delivers the picture once even when the tool has no answer by the end of the wait", async (ending) => {
+    const { owner, agentId, conv, seq } = await asked("ib_commit");
+    const id = await latestRunId(db, conv);
+    draw("");
+    const stopped = ending === "stop";
+    const worker = stopped ? app.agentWorker : createAgentWorker({
+      port: app.agentPort, models, log: app.log, runTimeoutMs: 2000, maxRunsInFlight: 1, background: false,
+    });
+    if (!stopped) gateway.empty();
+    // Start the stop under the store's locks. It can take them as soon as COMMIT
+    // succeeds, while the transaction's answer is still on its way to the tool.
+    const real = app.deps.db.tx;
+    let answer!: () => void;
+    const gate = new Promise<void>(resolve => { answer = resolve; });
+    let returned!: () => void;
+    const late = new Promise<void>(resolve => { returned = resolve; });
+    let held = false;
+    let stop: Promise<number> | undefined;
+    app.deps.db.tx = async fn => {
+      let storing = false;
+      const result = await real(async t => {
+        const value = await fn(t);
+        if (!held && value && typeof value === "object" && "inline" in value && value.inline === true) {
+          held = storing = true;
+          if (stopped) stop = api(app, owner, "POST", `/api/conversations/${conv}/runs/${id}/stop`).then(r => r.status);
+        }
+        return value;
+      });
+      if (storing) await gate;
+      return result;
+    };
+    const port = app.agentPort;
+    const tool = port.tool.bind(port);
+    port.tool = (...args) => tool(...args).finally(returned);
+    try {
+      await within(worker.runOnce(), IMAGE_SETTLE_MS + 6000, "the reply");
+      expect(held).toBe(true);
+      if (stopped) expect(await stop).toBe(200);
+      expect(await records(conv)).toEqual([{ n: 1, state: "captured", charged: "6000000" }]);
+    } finally {
+      app.deps.db.tx = real;
+      delete (port as { tool?: unknown }).tool;
+      answer();
+      if (held) await within(late, 2000, "the late tool result");
+    }
+    expect(await port.releaseRun(id)).toBe(false);
+    expect(await runOf(conv)).toEqual({ status: stopped ? "stopped" : "done", error: null });
+    const messages = await fromAgent(owner, conv, agentId);
+    expect(messages.map(m => [!!m.attachment, !!m.stopped, m.pictureFor, !!m.pictureFailed])).toEqual([[true, stopped, seq, false]]);
+    expect(await pictureCharges(owner.id)).toBe("6000000");
+  });
+
+  it("a stop winning the final post lock still delivers just the stored picture as stopped", async () => {
+    const { owner, agentId, conv } = await asked("ib_post_stop");
+    const port = app.agentPort;
+    const post = port.post.bind(port);
+    let status: number | undefined;
+    port.post = async (run, reply) => {
+      status = (await api(app, owner, "POST", `/api/conversations/${conv}/runs/${run.id}/stop`)).status;
+      return post(run, reply);
+    };
+    try {
+      draw("");
+      gateway.empty();
+      await app.agentWorker.runOnce();
+    } finally {
+      delete (port as { post?: unknown }).post;
+    }
+    expect(status).toBe(200);
+    expect(await runOf(conv)).toEqual({ status: "stopped", error: null });
+    expect((await fromAgent(owner, conv, agentId)).map(m => [!!m.attachment, m.stopped])).toEqual([[true, true]]);
+    expect(await records(conv)).toEqual([{ n: 1, state: "captured", charged: "6000000" }]);
+  });
+
+  for (const committed of [false, true]) {
+    it(`a lost tool answer and a failed post ${committed ? "after" : "before"} commit leave one picture and one charge after recovery`, async () => {
+      const { owner, agentId, conv } = await asked(`ib_post_${committed}`);
+      const port = app.agentPort;
+      const tool = port.tool.bind(port);
+      const post = port.post.bind(port);
+      const lost = () => { throw new Error("Connection terminated unexpectedly"); };
+      port.tool = (...args) => tool(...args).then(lost);
+      port.post = async (run, reply) => {
+        if (committed) await post(run, reply);
+        return lost();
+      };
+      try {
+        draw("");
+        gateway.reply("1");
+        await app.agentWorker.runOnce();
+      } finally {
+        delete (port as { tool?: unknown }).tool;
+        delete (port as { post?: unknown }).post;
+      }
+      expect(await port.releaseRun(await latestRunId(db, conv))).toBe(false);
+      expect(await runOf(conv)).toEqual({ status: "done", error: null });
+      expect(await records(conv)).toEqual([{ n: 1, state: "captured", charged: "6000000" }]);
+      expect(await withPicture(owner, conv, agentId)).toBe(1);
+      expect(await pictureCharges(owner.id)).toBe("6000000");
+    });
+  }
+});
+
+describe("a picture call the reply leaves after the grace", () => {
+  it("a stop before the vendor answers posts nothing and releases the reservation even if the call ignores its abort", async () => {
+    const { owner, agentId, conv } = await asked("ib_left");
+    draw("");
     const pictures = app.deps.pictures!;
     const real = pictures.engine;
     let asking!: () => void;
@@ -233,50 +336,74 @@ describe("a picture call the reply leaves after the grace (H-A)", () => {
     try {
       const running = app.agentWorker.runOnce();
       await within(asked_, 5000, "the vendor's request");
-      app.agentPort.stopAsked(await latestRunId(db, conv));
-      await within(running, SHUTDOWN_GRACE_MS + 3000, "the stopped reply");
+      const id = await latestRunId(db, conv);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/${id}/stop`)).status).toBe(200);
+      await within(running, IMAGE_SETTLE_MS + 3000, "the stopped reply");
+      expect(app.agentWorker.isWorking(id)).toBe(false);
     } finally {
       pictures.engine = real;
     }
     expect(await runOf(conv)).toEqual({ status: "stopped", error: null });
-    const said = await fromAgent(owner, conv, agentId);
-    expect(said.map((m) => [m.text, Boolean(m.attachment), m.stopped === true])).toEqual([
-      ["好的，我来画。", false, false],
-      ["", false, true],
-    ]);
-    expect(said[1]).toMatchObject({ pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: seq });
+    expect((await fromAgent(owner, conv, agentId)).length).toBe(0);
+    expect(await freeUsed(owner.id)).toBe("0");
     expect(await records(conv)).toEqual([{ n: 1, state: "unknown", charged: "0" }]);
     expect(await pictureCharges(owner.id)).toBe("0");
   });
 });
 
 describe("a reply whose picture's bytes go to a store that never answers (H1)", () => {
-  it("its owner's stop reaches the write within the worker's grace: the run ends stopped with the failed card (not made, nothing charged), and 重新生成 draws it — charged once", async () => {
-    const { owner, agentId, conv, seq } = await asked("ib_stop_stalled");
-    draw();
+  it("a stalled store loses both PUTs at the bound and frees the worker slot without a message or picture charge", async () => {
+    const { owner, agentId, conv } = await asked("ib_stop_stalled");
+    draw("");
     const pictures = app.deps.pictures!;
     const real = pictures.blobs;
     let writing!: () => void;
     const reached = new Promise<void>((r) => (writing = r));
     // Never answers, whatever it is handed (a half-open connection).
-    pictures.blobs = { put: () => (writing(), new Promise(() => {})), get: real.get.bind(real), delete: real.delete.bind(real) };
-    const port = app.agentPort;
+    const signals: AbortSignal[] = [];
+    pictures.blobs = { ...real, put: (_key, _body, call) => {
+      if (call?.signal) signals.push(call.signal);
+      writing();
+      return new Promise(() => {});
+    } };
     try {
       const running = app.agentWorker.runOnce();
       await within(reached, 5000, "the picture's write");
-      port.stopAsked(await latestRunId(db, conv));
-      // The write is given part of the grace after the stop (images/pipeline.ts STORE_AFTER_ABORT_MS), then the call settles with its note.
+      const id = await latestRunId(db, conv);
+      expect(app.agentWorker.isWorking(id)).toBe(true);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/${id}/stop`)).status).toBe(200);
       const stoppedAt = Date.now();
-      await within(running, SHUTDOWN_GRACE_MS + 2000, "the stopped reply");
+      await within(running, IMAGE_SETTLE_MS + 2000, "the stopped reply");
       expect(Date.now() - stoppedAt).toBeGreaterThanOrEqual(STORE_AFTER_ABORT_MS - 50);
+      expect(signals.map(s => s.aborted)).toEqual([true, true]);
+      expect(app.agentWorker.isWorking(id)).toBe(false);
+      await within(app.agentWorker.idle(), 1000, "the worker slot");
     } finally {
       pictures.blobs = real;
     }
     expect(await runOf(conv)).toEqual({ status: "stopped", error: null });
+    expect((await fromAgent(owner, conv, agentId)).length).toBe(0);
+    expect(await freeUsed(owner.id)).toBe("0");
+    expect(await records(conv)).toEqual([{ n: 1, state: "unknown", charged: "0" }]);
+    expect(await pictureCharges(owner.id)).toBe("0");
+  });
+
+  it("a store that times out without a stop still offers a redraw and only the successful retry is charged", async () => {
+    const { owner, agentId, conv, seq } = await asked("ib_redraw_stalled");
+    draw();
+    gateway.empty();
+    const pictures = app.deps.pictures!;
+    const real = pictures.blobs;
+    pictures.blobs = { ...real, put: () => new Promise(() => {}) };
+    try {
+      await within(app.agentWorker.runOnce(), IMAGE_STORE_MS + 5000, "the reply");
+    } finally {
+      pictures.blobs = real;
+    }
     const said = await fromAgent(owner, conv, agentId);
     expect(said.map((m) => [m.text, Boolean(m.attachment), m.stopped === true])).toEqual([
       ["好的，我来画。", false, false],
-      ["", false, true],
+      ["", false, false],
     ]);
     expect(said[1]).toMatchObject({ pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: seq });
     expect(await records(conv)).toEqual([{ n: 1, state: "unknown", charged: "0" }]);
@@ -294,5 +421,5 @@ describe("a reply whose picture's bytes go to a store that never answers (H1)", 
     ]);
     expect(await pictureCharges(owner.id)).toBe("6000000");
     expect(await withPicture(owner, conv, agentId)).toBe(1);
-  });
+  }, IMAGE_STORE_MS + 15_000);
 });

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { LONGEST_FINAL_LINE, LoopGuard } from "../src/agents/runtime/loop.ts";
 import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
-import { createAgentWorker, SHUTDOWN_GRACE_MS, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
+import { createAgentWorker, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
+import { IMAGE_SETTLE_MS } from "../src/config.ts";
 import { partText } from "../src/agents/runtime/context.ts";
 import { ReplyStream } from "../src/agents/runtime/stream.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens.ts";
@@ -1789,7 +1790,7 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     expect(fake.finished.map((f) => f.end)).toEqual([{ status: "done" }]);
   });
 
-  it("a call that never settles, even abandoned (it ignores its abort), holds the reply's end no longer than SHUTDOWN_GRACE_MS (H1): the run ends as one whose picture was not made — the stopped reply posted for the owner's note (H-A)", async () => {
+  it("a call that ignores its abort holds a stopped reply only for the grace and posts nothing", async () => {
     const log = recordingLog();
     const fake = drawing(async (_call, _signal, f) => {
       f.stop();
@@ -1798,10 +1799,10 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     const started = Date.now();
     await runOn(fake, draw(), { log });
     const took = Date.now() - started;
-    expect(took).toBeGreaterThanOrEqual(SHUTDOWN_GRACE_MS - 50);
-    expect(took).toBeLessThan(SHUTDOWN_GRACE_MS + 3000);
-    expect(fake.order).toEqual(["ack", "tool", "post"]);
-    expect(fake.posted).toEqual([expect.objectContaining({ text: "", stopped: true })]);
+    expect(took).toBeGreaterThanOrEqual(IMAGE_SETTLE_MS - 50);
+    expect(took).toBeLessThan(IMAGE_SETTLE_MS + 3000);
+    expect(fake.order).toEqual(["ack", "tool"]);
+    expect(fake.posted).toEqual([]);
     expect(fake.finished.map((f) => f.end)).toEqual([{ status: "stopped" }]);
     // One line, a metric and the tool's name: nothing of its input.
     expect(log.lines.filter((l) => (l as { details: { metric?: string } }).details.metric === "tool_left_unsettled")).toEqual([
