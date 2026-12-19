@@ -165,15 +165,15 @@ describe("picking files", () => {
     expect(chipName(0)).toBe("文件 a.txt，5 B，上传中 50%");
   });
 
-  it("a file over 1 GB is a failed chip before any request (超过 1 GB, no 重试) and no message; 1 GB itself goes", async () => {
+  it("a file over 100 MB is a failed chip before any request (超过 100 MB, no 重试) and no message; 100 MB itself goes", async () => {
     await openApp();
     await openChat("小安");
-    await pickFiles([fakeFile("巨大.iso", 1024 * 1024 * 1024 + 1)]);
+    await pickFiles([fakeFile("巨大.iso", 100 * 1024 ** 2 + 1)]);
     expect(uploads.uploadAttachment).not.toHaveBeenCalled();
-    expect(chipName(0)).toBe("文件 巨大.iso，1 GB，上传失败：超过 1 GB");
+    expect(chipName(0)).toBe("文件 巨大.iso，100 MB，上传失败：超过 100 MB");
     expect(within(chips()[0]).queryByRole("button", { name: /重试/ })).toBeNull();
     expect(mine()).toHaveLength(0);
-    await pickFiles([fakeFile("刚好.bin", 1024 * 1024 * 1024)]);
+    await pickFiles([fakeFile("刚好.bin", 100 * 1024 ** 2)]);
     expect(uploads.uploadAttachment).toHaveBeenCalledTimes(1);
   });
 
@@ -285,9 +285,9 @@ describe("failures", () => {
     return chips()[0];
   };
 
-  it("too_large: 超过 1 GB, in the chip's error colour; no retry (it would fail the same way), × stays", async () => {
+  it("too_large: 超过 100 MB, in the chip's error colour; no retry (it would fail the same way), × stays", async () => {
     const li = await failWith(apiError(413, "too_large"));
-    expect(chipName(0)).toBe("文件 a.txt，5 B，上传失败：超过 1 GB");
+    expect(chipName(0)).toBe("文件 a.txt，5 B，上传失败：超过 100 MB");
     expect(li.classList.contains("failed")).toBe(true);
     expect(within(li).queryByRole("button", { name: /重试/ })).toBeNull();
     expect(within(li).getByRole("button", { name: "移除 a.txt" })).toBeTruthy();
@@ -295,7 +295,7 @@ describe("failures", () => {
 
   it("too_large with reason quota: the storage is full (重试 once there is room again)", async () => {
     const li = await failWith(apiError(413, "too_large", "quota"));
-    expect(within(li).getByText("你的附件空间已用完，无法再发送文件")).toBeTruthy();
+    expect(within(li).getByText("附件空间不足，请稍后重试")).toBeTruthy();
     expect(within(li).getByRole("button", { name: "重试 a.txt" })).toBeTruthy();
   });
 

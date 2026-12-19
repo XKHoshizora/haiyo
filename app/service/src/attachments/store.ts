@@ -8,13 +8,7 @@ import type { BlobStore } from "./blob.ts";
 import { discardBlob, holdBlob, releaseBlob, type BlobOutcome } from "./pending.ts";
 import { detailsLine } from "../log-errors.ts";
 
-/**
- * Class of the per-uploader quota lock. Two-key advisory locks live in a key space of their own, so this
- * can never collide with the pair locks (single bigint keys, `src/social/pair.ts`).
- */
-const QUOTA_LOCK_CLASS = 0x617474; // "att"
-
-export const quotaExceeded = (): AppError => new AppError(413, "too_large", { reason: "quota" });
+export type AttachmentQuotas = Pick<Config, "attachmentQuotaBytes" | "attachmentSiteQuotaBytes">;
 
 export interface NewAttachment {
   conversationId: string;
@@ -28,29 +22,52 @@ export interface NewAttachment {
   inline: boolean;
 }
 
-/** Bytes `uploaderId` stores in attachments, sent or not. */
-export async function usedBytes(q: Queryable, uploaderId: string): Promise<number> {
-  const { rows } = await q.query<{ used: string }>(
-    "select coalesce(sum(size), 0) as used from attachments where uploader_id = $1",
+/** Sent and unsent together, in one scan. Downloadable originals take site space but do not use the Agent's allowance. */
+export async function usedBytes(q: Queryable, uploaderId: string | null = null): Promise<{ site: number; uploader: number }> {
+  const { rows } = await q.query<{ site: string; uploader: string }>(
+    `select coalesce(sum(size + coalesce(original_size, 0)), 0) as site,
+            coalesce(sum(size) filter (where uploader_id = $1), 0) as uploader
+       from attachments`,
     [uploaderId],
   );
-  return Number(rows[0]!.used);
+  return { site: Number(rows[0]!.site), uploader: Number(rows[0]!.uploader) };
+}
+
+/** Before streaming we only know to ask whether one more byte fits. At commit we know the exact stored size. */
+export async function assertAttachmentSpace(q: Queryable, config: AttachmentQuotas, uploaderId: string | null, bytes = 1): Promise<void> {
+  const used = await usedBytes(q, uploaderId);
+  if (used.site + bytes > config.attachmentSiteQuotaBytes || (uploaderId !== null && used.uploader + bytes > config.attachmentQuotaBytes)) {
+    throw new AppError(413, "too_large", { reason: "quota" });
+  }
+}
+
+/**
+ * A single transaction lock covers every increase, including simultaneous writes by different uploaders.
+ * Count in a separate statement after the wait so READ COMMITTED sees the preceding writer's commit.
+ * The two-key lock has its own namespace, separate from conversation pair locks.
+ */
+async function lockSpace(t: Tx, config: AttachmentQuotas, uploaderId: string | null, bytes: number): Promise<void> {
+  await t.query("select pg_advisory_xact_lock($1::int, 0)", [0x617474]); // "att"
+  await assertAttachmentSpace(t, config, uploaderId, bytes);
 }
 
 /**
  * The last step of an upload, once its bytes are in the blob store. Takes the locks a send takes (pair
  * lock for a direct chat, then the conversation row) and re-checks, as a send would, that the uploader is
  * still a current member (404 `not_found`) who may send (403 `cannot_send` with the reason). Then, under
- * a per-uploader lock so concurrent uploads are counted one after another, the quota (413 `too_large`
+ * the site lock so concurrent uploads are counted one after another, both quotas (413 `too_large`
  * `{reason: "quota"}`), and inserts the row, releasing the blob's pending record in the same
  * transaction (see pending.ts). The caller discards the blob if this throws.
  */
-export async function insertAttachment(t: Tx, a: NewAttachment, quotaBytes: number, config: Pick<Config, "social">): Promise<AttachmentRef> {
+export async function insertAttachment(t: Tx, a: NewAttachment, config: Pick<Config, "social"> & AttachmentQuotas): Promise<AttachmentRef> {
   const lock = await lockForWrite(t, a.conversationId, a.uploaderId);
   await assertCanSend(t, lock, config);
   if (lock.conversation.type === "agent_social" && groupsOn(config) && await isAgentGroup(t, a.conversationId)) throw new AppError(403, "forbidden");
-  await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
-  if ((await usedBytes(t, a.uploaderId)) + a.size > quotaBytes) throw quotaExceeded();
+  return storeAttachment(t, a, config);
+}
+
+async function storeAttachment(t: Tx, a: NewAttachment, config: AttachmentQuotas): Promise<AttachmentRef> {
+  await lockSpace(t, config, a.uploaderId, a.size);
   await releaseBlob(t, a.blobKey);
   const { rows } = await t.query<{ id: string }>(
     `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
@@ -302,23 +319,16 @@ export async function sweepOrphans(
  * The last step of storing a picture the service itself made (pictures in chat, design 2026-12-07 §8): its bytes are in the blob store
  * under a held key (pending.ts `holdBlob`), and the caller's transaction holds the run's locks (its conversation row, its Agent's,
  * its own: so the Agent is where the run left it, and nothing of a person's write rule is asked — the reply's post asks its own).
- * Under the per-uploader lock the quota is checked for the uploader — the Agent (413 `too_large` `{reason: "quota"}`) — then the row
+ * Under the site lock the quotas are checked for the site and the Agent (413 `too_large` `{reason: "quota"}`) — then the row
  * is inserted, unlinked, an inline still, and the blob's pending record released in the same transaction. The caller discards the
  * blob if this throws. The picture's original is not named here (`nameOriginal`, in a transaction of its own afterwards): nothing
  * of the original can abort the picture's step.
  * `inline` false: a text file the Agent wrote (`send_file`, agents/tools/send-file.ts; design 2026-12-10) — the same step, the same
  * uploader and quota, a document instead of a still (a download, never shown in the page).
  */
-export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, quotaBytes: number, inline = true): Promise<AttachmentRef> {
-  await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
-  if ((await usedBytes(t, a.uploaderId)) + a.size > quotaBytes) throw quotaExceeded();
-  await releaseBlob(t, a.blobKey);
-  const { rows } = await t.query<{ id: string }>(
-    `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
-     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime, inline],
-  );
-  return { id: rows[0]!.id, name: a.name, size: a.size, inline, mime: a.mime };
+export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, config: AttachmentQuotas, inline = true): Promise<AttachmentRef> {
+  const ref = await storeAttachment(t, { ...a, inline }, config);
+  return { ...ref, mime: a.mime };
 }
 
 /** `nameOriginal` found the original's journal record gone (the sweep took it after its deadline): the row must not name it. */
@@ -329,10 +339,10 @@ export class OriginalUnheld extends Error {}
  * under a held key of its own, AFTER the picture's own transaction committed. In the caller's transaction (its own, small): the
  * picture's row `attachmentId` — still there, naming no original yet — gets `original_key`, `original_size`, `original_mime`, and the
  * original's journal record is released. Throws, changing nothing, when the row is gone or already names one (`Error`) or the record
- * is gone (`OriginalUnheld`): the caller then discards the file. Not counted in the quota (a full quota must not cost the picture;
- * its only bound is the engine's on the vendor's answer).
+ * is gone (`OriginalUnheld`), or the site is full. The caller discards the extra file and keeps the picture.
  */
-export async function nameOriginal(t: Tx, attachmentId: string, original: GeneratedOriginal): Promise<void> {
+export async function nameOriginal(t: Tx, attachmentId: string, original: GeneratedOriginal, config: AttachmentQuotas): Promise<void> {
+  await lockSpace(t, config, null, original.size);
   const named = await t.query(
     "update attachments set original_key = $2, original_size = $3, original_mime = $4 where id = $1 and original_key is null",
     [attachmentId, original.key, original.size, original.mime],

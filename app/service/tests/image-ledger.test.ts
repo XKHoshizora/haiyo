@@ -74,7 +74,7 @@ async function store(w: World, record: PictureRecord): Promise<AttachmentRef> {
   await db.query("insert into pending_blobs (key) values ($1)", [blobKey]);
   await app.deps.blobs.put(blobKey, PNG);
   return db.tx(async (t) => {
-    const ref = await storeGenerated(t, { conversationId: w.conv, uploaderId: w.agentId, blobKey, name: "图片.webp", size: PNG.length, mime: "image/webp" }, app.deps.config.attachmentQuotaBytes);
+    const ref = await storeGenerated(t, { conversationId: w.conv, uploaderId: w.agentId, blobKey, name: "图片.webp", size: PNG.length, mime: "image/webp" }, app.deps.config);
     expect(await markStored(t, record.id, ref.id)).toBe(true);
     return ref;
   });

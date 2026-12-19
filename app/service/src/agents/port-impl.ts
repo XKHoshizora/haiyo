@@ -5098,11 +5098,11 @@ export class DbAgentPort implements AgentPort {
     }
     if (call.name === SEND_FILE) {
       if (flags.errand !== null || flags.friend !== undefined) return Promise.resolve({ output: { error: UNUSABLE } });
-      const { attachmentsPerMessage, attachmentQuotaBytes } = this.deps.config;
+      const { attachmentsPerMessage, attachmentQuotaBytes, attachmentSiteQuotaBytes } = this.deps.config;
       const office = this.deps.config.siteModelOffice === "on" ? flags.model?.source : undefined;
       const send: SendScope = {
         perMessage: attachmentsPerMessage,
-        quotaBytes: attachmentQuotaBytes,
+        quotas: { attachmentQuotaBytes, attachmentSiteQuotaBytes },
         maxBytes: this.deps.config.attachmentMaxBytes,
         ...(office === undefined ? {} : { office }),
         held: () => flags.files?.length ?? 0,
@@ -5130,7 +5130,7 @@ export class DbAgentPort implements AgentPort {
       // A reply whose files already take every place one message has (`ATTACHMENTS_PER_MESSAGE`: its one, or an album's 10) has none for
       // a picture: said before anything is reserved or sent — as `send_file` counts a picture the reply holds (tools/send-file.ts), so
       // neither ever stores what its post could not carry.
-      const { attachmentsPerMessage } = this.deps.config;
+      const { attachmentsPerMessage, attachmentQuotaBytes, attachmentSiteQuotaBytes } = this.deps.config;
       if ((flags.files?.length ?? 0) >= attachmentsPerMessage) {
         return Promise.resolve({ output: { error: attachmentsPerMessage < ALBUM_MIN ? IMAGE_AFTER_FILE : imageMessageFull(attachmentsPerMessage) } });
       }

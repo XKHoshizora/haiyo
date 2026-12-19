@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createToolbox, CURRENT_TIME, READ_FILE, SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
 import { contentPlaceholder } from "../src/agents/tools/send-file-words.ts";
-import { FILE_ATTACHED, FILE_BAD_NAME, FILE_EMPTY, FILE_NOT_HERE, FILE_ONE_ONLY, fileBadKind, fileMessageFull, mimeOf, SEND_FILE, SEND_FILE_EXTENSIONS, sendFileSpec } from "../src/agents/tools/send-file.ts";
+import { FILE_ATTACHED, FILE_BAD_NAME, FILE_EMPTY, FILE_NO_ROOM, FILE_NOT_HERE, FILE_ONE_ONLY, fileBadKind, fileMessageFull, mimeOf, SEND_FILE, SEND_FILE_EXTENSIONS, sendFileSpec } from "../src/agents/tools/send-file.ts";
 import { sweepOrphans } from "../src/attachments/store.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -139,6 +139,24 @@ describe("the tool as it is offered", () => {
 });
 
 describe("a reply that writes a file carries it", () => {
+  it("a full site refuses the file and the reply can finish", async () => {
+    const w = await owned("sf_quota");
+    await say(w.owner, w.conv, "发个文件");
+    const config = app.deps.config;
+    const before = config.attachmentSiteQuotaBytes;
+    config.attachmentSiteQuotaBytes = 1;
+    try {
+      gateway.callTools([send("a.txt", REPORT)]).reply("没发成。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: FILE_NO_ROOM }]);
+      expect(await filesOf(w.agent.id, w.conv)).toHaveLength(0);
+      expect((await db.query("select 1 from pending_blobs")).rowCount).toBe(0);
+      expect((await db.query("select status from agent_runs where agent_id = $1", [w.agent.id])).rows).toEqual([{ status: "done" }]);
+    } finally {
+      config.attachmentSiteQuotaBytes = before;
+    }
+  });
+
   it("a typed file label gets one redraft with the file tool still offered and the actual file is posted", async () => {
     const w = await owned("sf_redraft");
     await say(w.owner, w.conv, "写一份周报");

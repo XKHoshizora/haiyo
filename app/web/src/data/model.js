@@ -1537,9 +1537,13 @@ export function albumOffers(error) {
   return revise ? ["revise", "discard"] : ["retry", "discard"];
 }
 
-/** How many files one message may carry here now, as a refusal of the album route just showed (sync.js reads the site on connect). */
-export function setSiteLimit(state, attachmentsPerMessage) {
-  return (state.site?.attachmentsPerMessage ?? 1) === attachmentsPerMessage ? state : { ...state, site: { attachmentsPerMessage } };
+/** The same site limits are read on connect and when the album route refuses a send. */
+export function setSiteLimits(state, answer) {
+  const attachmentsPerMessage = answer?.attachmentsPerMessage === 10 ? 10 : 1;
+  const max = answer?.attachmentMaxBytes;
+  const attachmentMaxBytes = Number.isSafeInteger(max) && max > 0 ? max : undefined;
+  if ((state.site?.attachmentsPerMessage ?? 1) === attachmentsPerMessage && state.site?.attachmentMaxBytes === attachmentMaxBytes) return state;
+  return { ...state, site: { attachmentsPerMessage, attachmentMaxBytes } };
 }
 
 /** The service's verdict on sending here, e.g. from a `cannot_send` refusal. */

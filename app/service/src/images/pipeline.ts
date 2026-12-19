@@ -5,7 +5,7 @@ import { SHUTDOWN_GRACE_MS } from "../agents/runtime/worker.ts";
 import { blobsUntil, newBlobKey, type BlobStore } from "../attachments/blob.ts";
 import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
 import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
-import { nameOriginal, OriginalUnheld, type GeneratedOriginal } from "../attachments/store.ts";
+import { nameOriginal, OriginalUnheld, type AttachmentQuotas, type GeneratedOriginal } from "../attachments/store.ts";
 import type { Config } from "../config.ts";
 import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
@@ -81,7 +81,7 @@ export interface Pictures {
   quote: Quote;
   /** The site's money fuse a day, in micro-USD. */
   fuseMicroUsd: bigint;
-  config: Pick<Config, "images" | "freeDailyMicro" | "siteTimezone" | "agentRunTimeoutMs" | "attachmentQuotaBytes" | "authSecret"> & Partial<Pick<Config, "siteNumbers">>;
+  config: Pick<Config, "images" | "freeDailyMicro" | "siteTimezone" | "agentRunTimeoutMs" | "authSecret"> & AttachmentQuotas & Partial<Pick<Config, "siteNumbers">>;
   log: PictureLog;
   now: () => Date;
 }
@@ -432,7 +432,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   try {
     attachment = await req.locked(async (t, state) => {
       if (state.interrupted !== null) throw new NotStorable();
-      const ref = await storeGenerated(t, { conversationId: req.run.conversationId, uploaderId: req.run.agentId, blobKey, name: PICTURE_NAME, size: still.data.length, mime: still.mime }, p.config.attachmentQuotaBytes);
+      const ref = await storeGenerated(t, { conversationId: req.run.conversationId, uploaderId: req.run.agentId, blobKey, name: PICTURE_NAME, size: still.data.length, mime: still.mime }, p.config);
       if (!(await markStored(t, record.id, ref.id, outcome.usage?.outputTokens ?? null))) throw new NotStorable();
       return ref;
     });
@@ -504,7 +504,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     }
     const original: GeneratedOriginal = { key: originalKey, size: vendorBytes.length, mime: still.inputMime };
     try {
-      await p.db.tx((t) => nameOriginal(t, attachmentId, original));
+      await p.db.tx((t) => nameOriginal(t, attachmentId, original, p.config));
       return original.size;
     } catch (err) {
       // Its COMMIT's answer may be what was lost: the row is asked once. Naming it, it is kept. Not naming it, the file is discarded.

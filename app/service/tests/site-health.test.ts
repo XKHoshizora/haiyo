@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetHealthCheck, healthMail, mailSiteHealth, readHealth, troubles, type SiteHealth } from "../src/admin/health.ts";
 import type { MailPolicy } from "../src/auth/mailer.ts";
-import { signUp } from "./helpers/actors.ts";
+import { befriend, signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner } from "./helpers/operators.ts";
@@ -36,21 +36,40 @@ beforeEach(async () => {
   forgetHealthCheck();
 });
 const owner = () => enrolledOwner(app, db);
+// A low disk on the test host must not trigger a mail in tests of other warnings. The disk itself is tested below.
+const withoutDisk = () => ({ ...app.deps.config, blobDir: path.join(dir, "missing") });
 
 describe("when it is sent", () => {
   it("a quiet Tuesday: nothing; a quiet Monday: the weekly one, once that day, to the owner", async () => {
     await owner();
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-15"))).toBe(0);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-15"))).toBe(0);
     expect(await healthMails()).toEqual([]);
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-14"))).toBe(1);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-14"))).toBe(1);
     // Asked again the same day — in this process, or in a new one — nothing more.
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-14"))).toBe(0);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-14"))).toBe(0);
     forgetHealthCheck();
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-14"))).toBe(0);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-14"))).toBe(0);
     const mails = await healthMails();
     expect(mails.map((m) => m.recipient)).toEqual([OWNER_EMAIL]);
     expect(mails[0]!.subject).toContain("2026-12-13");
     expect(mails[0]!.body).toContain("一切正常，这是每周一的例行汇报。");
+  }, 60_000);
+
+  it("full attachment storage triggers the daily mail and counts originals even without disk statistics", async () => {
+    await owner();
+    const a = await signUp(people, "storagea");
+    const b = await signUp(people, "storageb");
+    const { conversationId } = await befriend(people, a, b);
+    const gib = 1024 ** 3;
+    await db.query(
+      `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline, original_key, original_size, original_mime)
+       values ($1, $2, 'att-preview', 'a.webp', $3, 'image/webp', true, 'att-original', $3, 'image/png')`,
+      [conversationId, a.id, gib / 2],
+    );
+    const config = { ...withoutDisk(), attachmentSiteQuotaBytes: gib };
+    expect(await mailSiteHealth(db, config, policy, log, at("2026-12-15"))).toBe(1);
+    const [mail] = await healthMails();
+    expect(mail?.body.includes("已用存储 1.0 GB / 上限 1.0 GB")).toBe(true);
   }, 60_000);
 
   it("a Tuesday with a mail that failed the day before: sent, saying what to look at", async () => {
@@ -58,7 +77,7 @@ describe("when it is sent", () => {
     await db.query(
       "insert into mail_outbox (recipient, kind, subject, body, deliver, status, created_at) values ('x@example.test', 'verify_email', 's', 'b', true, 'failed', '2026-12-14T08:00:00Z')",
     );
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-15"))).toBe(1);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-15"))).toBe(1);
     const [mail] = await healthMails();
     expect(mail!.subject).toContain("有需要注意的地方");
     expect(mail!.body).toContain("需要注意：有邮件发送失败。");
@@ -85,12 +104,12 @@ describe("when it is sent", () => {
     const limit = app.deps.config.judge?.dailyLimit;
     if (!limit) return; // (No judgement model configured here: nothing to be near.)
     await db.query("insert into judge_usage (day, calls) values ('2026-12-14', $1)", [Math.ceil(limit * 0.9)]);
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-15"))).toBe(1);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-15"))).toBe(1);
     expect((await healthMails())[0]!.body).toContain("判断模型的每日次数快用完了");
   }, 60_000);
 
   it("no active owner: nothing is written, even on a Monday", async () => {
-    expect(await mailSiteHealth(db, app.deps.config, policy, log, at("2026-12-14"))).toBe(0);
+    expect(await mailSiteHealth(db, withoutDisk(), policy, log, at("2026-12-14"))).toBe(0);
     expect(await healthMails()).toEqual([]);
   }, 60_000);
 });
@@ -117,12 +136,16 @@ describe("what it says", () => {
       day: "2026-12-13", monday: false, replies: { ended: 100, failed: 4, byReason: [["rate_limited", 4]] }, waiting: { replies: 0, mails: 0 },
       judge: { calls: 10, limit: 100 }, search: { searches: 3, spentMicroUsd: 100_000n, fuseMicroUsd: 1_000_000n }, mailFailed: 0,
       models: { microUsd: 0n, estimated: false, warning: undefined },
-      databaseBytes: 1, disk: { freeBytes: 50, totalBytes: 100 }, newAccounts: 0, freeMicro: 0n,
+      databaseBytes: 1, storage: { used: 0, limit: 100 }, disk: { freeBytes: 50, totalBytes: 100 }, newAccounts: 0, freeMicro: 0n,
     };
     expect(troubles(quiet)).toEqual([]);
+    const small = healthMail({ ...quiet, storage: { used: 1024 ** 2, limit: 2 * 1024 ** 2 }, disk: null });
+    expect(small.body.includes("已用存储 1 MB / 上限 2 MB")).toBe(true);
+    expect(small.body.includes("看不到用量")).toBe(false);
     expect(troubles({ ...quiet, replies: { ended: 20, failed: 5, byReason: [] } })).toEqual(["失败的回复偏多"]);
     expect(troubles({ ...quiet, waiting: { replies: 1, mails: 0 } })).toEqual(["有回复排队超过 10 分钟还没开始"]);
     expect(troubles({ ...quiet, search: { searches: 1, spentMicroUsd: 800_000n, fuseMicroUsd: 1_000_000n } })).toEqual(["联网搜索的每日花费快到上限了"]);
+    expect(troubles({ ...quiet, storage: { used: 101, limit: 100 } })).toEqual(["附件空间已满"]);
     expect(troubles({ ...quiet, disk: { freeBytes: 5, totalBytes: 100 } })).toEqual(["存文件的磁盘快满了"]);
     expect(healthMail({ ...quiet, replies: { ended: 100, failed: 4, byReason: [["rate_limited", 3], ["busy", 1]] } }).body).toContain("失败 4 条（rate_limited 3、busy 1）");
   });

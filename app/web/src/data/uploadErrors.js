@@ -1,14 +1,13 @@
 // Why a file could not be sent, in the words the timeline and the toasts use. Input: {code, reason, status}
 // as `ApiError`s and the unsent entries carry them.
 
-/** The most a file may weigh, as people read it (the limit itself is `MAX_FILE_BYTES` in actions.js). */
-export const FILE_LIMIT_TEXT = "1 GB";
+const NO_SPACE = "附件空间不足，请稍后重试";
 
 export function failureText(error) {
   const code = error?.code;
-  if (code === "too_large" && error?.reason === "quota") return "你的附件空间已用完，无法再发送文件";
+  if (code === "too_large" && error?.reason === "quota") return NO_SPACE;
   // A proxy in front of the service may refuse a big body with its own plain 413.
-  if (code === "too_large" || error?.status === 413) return `文件超过 ${FILE_LIMIT_TEXT}，无法发送`;
+  if (code === "too_large" || error?.status === 413) return "文件太大，请换个小一点的文件";
   switch (code) {
     case "rate_limited":
       return "上传太频繁，请稍后再试";
@@ -31,10 +30,10 @@ export const retryHopeless = (error) => error?.code === "too_large" || error?.st
 // ───────── staged files and albums (design 2026-12-01 §5)
 
 /** Why a staged file's chip failed, short, under its name. */
-export function chipFailureText(error) {
+export function chipFailureText(error, limit = "100 MB") {
   const code = error?.code;
-  if (code === "too_large" && error?.reason === "quota") return "你的附件空间已用完，无法再发送文件";
-  if (code === "too_large" || error?.status === 413) return `超过 ${FILE_LIMIT_TEXT}`;
+  if (code === "too_large" && error?.reason === "quota") return NO_SPACE;
+  if (code === "too_large" || error?.status === 413) return `超过 ${limit}`;
   if (code === "unreadable") return "读不出这个文件（是文件夹吗？）";
   // Another tab of mine holds the three upload places (`busy`): tried again by itself; this is said once that has not helped.
   if (code === "rate_limited" && error?.reason === "busy") return "同时上传的文件太多，稍后重试";

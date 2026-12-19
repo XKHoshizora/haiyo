@@ -32,12 +32,12 @@ describe("site: mail delivered (MAIL_MODE=resend)", () => {
 });
 
 describe("site: step 1 with the switch on (ATTACHMENTS_PER_MESSAGE=10)", () => {
-  const { app } = useApp({ env: { ATTACHMENTS_PER_MESSAGE: "10" } });
+  const { app } = useApp({ env: { ATTACHMENTS_PER_MESSAGE: "10", ATTACHMENT_MAX_BYTES: "209715200" } });
 
-  test("advertises ten attachments a message", async () => {
+  test("advertises ten attachments a message and the configured file size", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 10 });
+    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 10, attachmentMaxBytes: 209715200 });
   });
 });
 

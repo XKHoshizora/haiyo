@@ -1939,7 +1939,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   // The files staged for each conversation's next message, and what it replies to (§5), for its composer.
   const perMessage = attachmentsPerMessage(model);
   const staged = {};
-  for (const [id, s] of Object.entries(model.staged ?? {})) if (convs[id]) staged[id] = stagedView(s, convs[id], perMessage);
+  for (const [id, s] of Object.entries(model.staged ?? {})) if (convs[id]) staged[id] = stagedView(s, convs[id], perMessage, model.site?.attachmentMaxBytes);
   const order = ranking.sort((a, b) => b.activity - a.activity || b.index - a.index || (a.id < b.id ? -1 : 1)).map((r) => r.id);
 
   const relations = {};
@@ -2017,7 +2017,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
  * wait for the chips (still uploading, failed, or 2+ where the site allows 1; null when nothing stops it), `ready` whether the chips
  * may go now (at least one, none in the way), `notice` a line to show and say once (`{n, text}`) or null. The text box is the composer's.
  */
-function stagedView(s, conv, perMessage) {
+function stagedView(s, conv, perMessage, maxBytes) {
   const items = s.items.map((i) => ({
     key: i.key,
     name: i.name,
@@ -2029,7 +2029,7 @@ function stagedView(s, conv, perMessage) {
     id: i.id ?? null,
     inline: Boolean(i.inline),
     error: i.error ?? null,
-    text: i.status === "failed" ? chipFailureText(i.error) : null,
+    text: i.status === "failed" ? chipFailureText(i.error, maxBytes ? formatSize(maxBytes) : undefined) : null,
   }));
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;
