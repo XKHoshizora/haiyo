@@ -201,7 +201,6 @@ export function start(
       agentIds: new Set(),
       cards: new Set(),
       polls: new Map(),
-      pollsWaiting: false,
       // Once this connection's /api/sync is in: the run of every Agent conversation (`runAll`), and on a reconnect
       // the open cards of every Agent (`cardsAll`). `runs`: the conversations whose run to fetch; `runTries`: how
       // often a conversation's run fetch failed on this connection.
@@ -458,7 +457,7 @@ export function start(
     const lane = lanes;
     if (!alive || !lane || !lane.live || lane.conn !== conn) return;
     const n = agentNeed;
-    if (!lane.agents && (n.agents || n.agentIds.size > 0 || n.cards.size > 0 || (!n.pollsWaiting && n.polls.size > 0))) agentLane(lane);
+    if (!lane.agents && (n.agents || n.agentIds.size > 0 || n.cards.size > 0 || n.polls.size > 0)) agentLane(lane);
     // (A group already being fetched is not asked again meanwhile: its answer is on its way.)
     for (const id of n.groupRuns) if (n.groupRunsFetching.has(id)) n.groupRuns.delete(id);
     while (lane.runs < RUN_FETCHES && (n.runs.size > 0 || n.groupRuns.size > 0)) runLane(lane);
@@ -476,10 +475,10 @@ export function start(
     try {
       for (;;) {
         if (my !== conn) return;
-        if (!agentNeed.pollsWaiting && agentNeed.polls.size > 0) {
+        if (agentNeed.polls.size > 0) {
           const [[id, seqs]] = agentNeed.polls;
+          agentNeed.polls.delete(id);
           await refreshMessages(my, id, seqs, true);
-          if (my === conn && !agentNeed.pollsWaiting) agentNeed.polls.delete(id);
         } else if (agentNeed.agents) await agents(my);
         else if (agentNeed.agentIds.size > 0) await refreshAgent(my);
         else if (agentNeed.cards.size > 0) await refreshCards(my);
@@ -595,11 +594,9 @@ export function start(
       } catch (err) {
         if (my !== conn) return;
         if (isSignedOut(err)) throw err;
-        // A large reconnect can exhaust the per-minute allowance for one
-        // message. Leave the remaining polls queued while other work proceeds.
+        // Only this conversation's remaining polls have to wait. Other groups can refresh now.
         if (polls && (!err?.status || err.status === 429 || err.status >= 500)) {
-          agentNeed.pollsWaiting = true;
-          retryLater(my, () => { agentNeed.pollsWaiting = false; }, err?.status === 429 ? 60_000 : RUN_RETRY_MS);
+          retryLater(my, () => agentNeed.polls.set(conversationId, seqs), err?.status === 429 ? 60_000 : RUN_RETRY_MS);
           return;
         }
         if (polls) seqs.delete(seq);

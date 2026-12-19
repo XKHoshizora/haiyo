@@ -135,7 +135,7 @@ export function UsagePage({ back }) {
     return agent && !agent.deleted ? agent.name : "已删除的 Agent";
   };
   const modelName = (row) => {
-    if (row.source === "site") return `${siteModelOf(state, row.model)?.label ?? row.model}（本站）`;
+    if (row.source === "site") return `${siteModelOf(state, row.model)?.label ?? row.label ?? row.model}（本站）`;
     if (row.source === "provider") return `${row.model}（我的供应商）`;
     return row.model;
   };

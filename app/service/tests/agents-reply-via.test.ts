@@ -284,6 +284,26 @@ describe("which model and thinking level a reply used: its Agent's owner's only"
     expect(await via()).toEqual({ model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "high", points: "0.02" });
   });
 
+  it("recovers the latest public label of a withdrawn site model for its owner's reply and usage", async () => {
+    const w = await viaWorld();
+    const config = app.deps.config as { siteModels: typeof app.deps.config.siteModels };
+    const kept = config.siteModels;
+    for (const models of [[{ id: SOL.id, label: "A" }], [{ id: SOL.id, label: SOL.label }], []]) {
+      await db.query("insert into site_versions (body, audit_id) values ($1::jsonb, 1)", [{ models, jobs: {} }]);
+    }
+    config.siteModels = kept.filter((m) => m.id !== SOL.id);
+    try {
+      const path = `/api/conversations/${w.g}/messages/${w.mine}`;
+      const via = (await api(app, w.owen, "GET", path)).json.message.via;
+      expect.soft(via.model.label === SOL.label).toBe(true);
+      const recent = (await api(app, w.owen, "GET", "/api/usage")).json.recent;
+      expect(recent[0].model === SOL.id && recent[0].label === SOL.label).toBe(true);
+      expect((await api(app, w.mia, "GET", path)).json.message.via === undefined).toBe(true);
+    } finally {
+      config.siteModels = kept;
+    }
+  });
+
   it("a site model taken out of the configuration since is named by its id; a run without its level recorded, or without its usage record, gives no via", async () => {
     const w = await viaWorld();
     const config = app.deps.config as { siteModels: typeof app.deps.config.siteModels };

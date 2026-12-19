@@ -409,6 +409,23 @@ describe("a stand-in and a replacement", () => {
     expect((await db.query("select site_model_id from agents where principal_id = $1", [agent.id])).rows[0].site_model_id).toBe(id);
   });
 
+  it("omits an internal-only stand-in even when the original route has the same restriction", async () => {
+    const { b } = await enrolledOwner(app, db);
+    const config = app.deps.config;
+    const saved = config.siteModels;
+    try {
+      const internal = { ...saved[0]!, baseUrl: "https://api.siliconflow.cn/v1", model: "local-name" };
+      config.siteModels = [{ ...internal, id: "a" }, { ...internal, id: "b" }, { ...saved[0]!, id: "c" }];
+      const page = await site(b);
+      const result = await command(b, "site.publish", { expected: page.version, takeovers: [{ id: "a", standIn: "b" }] });
+      expect(result.json.error).toBe("vendor_internal_only");
+      expect(page.models[1].offer.blocked).toBe(true);
+      expect(page.models[0].candidates.map((c: { id: string }) => c.id)).toEqual(["c"]);
+    } finally {
+      config.siteModels = saved;
+    }
+  });
+
   it("can publish a chain together, undo the last link alone and refuses a cycle", async () => {
     const { b } = await enrolledOwner(app, db);
     const config = app.deps.config;

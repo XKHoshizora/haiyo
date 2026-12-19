@@ -111,6 +111,23 @@ it("a poll shows names, counts and at most five faces, announces a vote and expl
   expect(screen.getAllByText(/我带/).length).toBeGreaterThan(0);
 });
 
+it.each([true, false])("clears the retry only when a refresh confirms the requested selection (%s)", async chosen => {
+  const pick = vi.fn().mockResolvedValue({ ok: false });
+  const initial = chosen ? [] : [0];
+  const draw = (picks, version) => <StoreProvider initialState={{ people: {}, agents: {} }}>
+    <ChoiceCard card={{ ...poll, picks, version }} onPick={pick} onNames={vi.fn()} />
+  </StoreProvider>;
+  const { rerender } = render(draw(initial, 2));
+  fireEvent.click(screen.getAllByRole("button", { pressed: !chosen })[0]);
+  await screen.findByText(/请再试一次/);
+  rerender(draw(initial, 3));
+  expect(Boolean(screen.queryByText(/请再试一次/))).toBe(true);
+  rerender(draw(chosen ? [0] : [], 4));
+  expect(Boolean(screen.queryByText(/请再试一次/))).toBe(false);
+  rerender(draw(initial, 5));
+  expect(Boolean(screen.queryByText(/请再试一次/))).toBe(false);
+});
+
 it("every row of an open poll keeps its place for faces, so a first vote moves nothing under a finger", () => {
   const draw = (extras) => <StoreProvider initialState={{ people: {}, agents: {} }}>
     <ChoiceCard card={{ ...poll, voters: [], counts: [0, 0], participants: 0, picks: [], ...extras }} maker="向导" onPick={vi.fn()} onNames={vi.fn()} />

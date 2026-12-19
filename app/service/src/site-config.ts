@@ -307,6 +307,31 @@ const toConnection = (r: ConnectionRow): SiteConnection => ({
 /** Whether `err` is PostgreSQL's undefined_table: a schema from before migration 155 (a test of an older migration; a Down). */
 const noTable = (err: unknown): boolean => (err as { code?: string }).code === "42P01";
 
+/** A withdrawal can leave replies and charges behind. Look up only the missing ids on this page,
+ * in one read, without bringing a route back into the catalogue. */
+export async function withdrawnLabels(q: Queryable, config: Pick<Config, "siteModels">, ids: string[]) {
+  const missing = new Set(ids);
+  for (const m of config.siteModels) missing.delete(m.id);
+  const labels = new Map<string, string>();
+  if (!missing.size) return labels;
+  try {
+    const { rows } = await q.query<{ id: string; label: unknown }>(
+      `select distinct on (m->>'id') m->>'id' as id, m->'label' as label
+         from site_versions v
+         cross join lateral jsonb_array_elements(case when jsonb_typeof(v.body->'models') = 'array' then v.body->'models' else '[]'::jsonb end) m
+        where m->>'id' = any($1::text[]) and jsonb_typeof(m->'label') = 'string'
+        order by m->>'id', v.id desc`, [[...missing]],
+    );
+    for (const row of rows) {
+      const label = entrySchema.shape.label.safeParse(row.label);
+      if (label.success && label.data) labels.set(row.id, label.data);
+    }
+  } catch (err) {
+    if (!noTable(err)) throw err;
+  }
+  return labels;
+}
+
 /** The connections not taken back, oldest first; none before migration 155. */
 export async function readConnections(q: Queryable): Promise<SiteConnection[]> {
   try {

@@ -38,17 +38,21 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
 
   const choose = async (index) => {
     setPending(true);
-    const result = card.mode ? await onPick(index, !card.picks.includes(index)) : await onPick(index);
+    const chosen = card.mode && !card.picks.includes(index);
+    const result = card.mode ? await onPick(index, chosen) : await onPick(index);
     if (result?.ok) {
       const action = !card.mode ? "已选" : !result.picks.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
       setNotice(action + card.options[index]);
     } else if (result?.code === "closed") {
       setExpired(true);
       setNotice("刚刚结束了");
-    } else setNotice(card.mode ? "没能提交，请再试一次" : "没能选上，可以直接打字回复");
+    } else setNotice(card.mode ? { index, chosen } : "没能选上，可以直接打字回复");
     setPending(false);
   };
   if (card.mode) {
+    // A lost response can still mean the vote went through. Another person's vote proves nothing.
+    const retry = typeof notice === "object";
+    if (retry && card.picks.includes(notice.index) === notice.chosen) setNotice("");
     const signup = card.mode === "signup";
     const closed = Boolean(ended || expired);
     const deadline = new Date(card.closesAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -92,7 +96,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           {!closed && <span>{status}</span>}
         </div>
         <div className="errand-who-2" aria-live="polite">
-          {closed ? notice === "刚刚结束了" ? notice : status : notice || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
+          {closed ? notice === "刚刚结束了" ? notice : status : retry ? "没能提交，请再试一次" : notice || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
         </div>
       </div>
     );

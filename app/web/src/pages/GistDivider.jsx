@@ -9,9 +9,7 @@ import { useMediaQuery } from "../ui/pointer.js";
 export function GistDivider({ state, agentName, ref }) {
   const working = state === "working";
   const own = useRef(null);
-  // The line takes room of its own (styles.css). What the person is reading — the messages after it, down to the newest —
-  // stays where it is: the room opens upwards, by moving the scroll as much as the line added, before the first paint with
-  // it, and back when it goes away. Nothing moves when the list is too short to scroll.
+  // The line takes room of its own (styles.css). Keep the reader's place before the first paint with it.
   useLayoutEffect(() => openRoom(own.current), []);
   const both = (node) => {
     own.current = node;
@@ -141,8 +139,8 @@ export function useGistFold(list, divider, state) {
 }
 
 /**
- * Moves the scroll by the room `line` (just put into the list) added, so the rows after it stay where they are; gives
- * back the way to undo it for when the line is taken away. Nothing when no ancestor scrolls or the line added no room.
+ * Keep the newest reply in place at the bottom. Elsewhere only move the scroll if the preceding rows
+ * are already above the reader. Check again on removal as the reader may have moved in the meantime.
  */
 function openRoom(line) {
   const scroller = scrollerOf(line);
@@ -152,9 +150,11 @@ function openRoom(line) {
   // What it added: from the end of the row before it to the start of the row after it, less the gap they had alone.
   const added = before && after ? after.getBoundingClientRect().top - before.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(line.parentElement).rowGap) || 0) : 0;
   if (added <= 0) return undefined;
-  scroller.scrollTop += added;
+  const above = () => before.getBoundingClientRect().bottom <= Math.max(0, scroller.getBoundingClientRect().top);
+  const end = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+  if (above() || end() <= added + 1) scroller.scrollTop += added;
   return () => {
-    scroller.scrollTop -= added;
+    if (above() || end() <= 1) scroller.scrollTop -= added;
   };
 }
 
