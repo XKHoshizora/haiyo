@@ -1224,7 +1224,7 @@ function pendingAlbumView(p, { held, alias, now, model }) {
 function pendingView(p, { held, alias, now, model }) {
   const view = pendingBaseView(p, { held, alias, now });
   // A failed staged file (fix round 1, F5-F6): 编辑 or 重试, and 删除, as a failed album offers them; any other entry as before.
-  if (p.staged && p.status === "failed") {
+  if (p.file && p.status === "failed") {
     view.offers = stagedFileOffers(p.error);
     view.reviseReady = composerEmpty(model, p.conversationId);
   }
@@ -1448,7 +1448,7 @@ const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
 /**
  * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
  * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `keyRefused`, `ownerChat`, `processor`
- * (null: unreadable), `version`, `machine`, `schedule`, `doorbell` (set or not), `doorbellRotatedAt` that has its shape — anything else is left out, never defaulted.
+ * (null: unreadable), `version`, `machine`, `doorbell` (set or not) that has its shape — anything else is left out, never defaulted.
  */
 export function externalView(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -1475,10 +1475,8 @@ export function externalView(raw) {
   keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
   keep("version", (v) => typeof v === "string" && v !== "");
   keep("machine", (v) => typeof v === "string" && v !== "");
-  keep("schedule", (v) => Array.isArray(v) && v.every((t) => typeof t === "string" && /^\d{2}:\d{2}$/.test(t)));
-  // A hosted doorbell (§5.1, Grok): whether one is set and when it was last changed — never the key (W1 carried K8).
+  // The Grok form only needs to know whether a key is set.
   keep("doorbell", (v) => typeof v === "boolean");
-  keep("doorbellRotatedAt", (v) => typeof v === "string" && v !== "");
   return out;
 }
 
@@ -1935,7 +1933,6 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       detached: Boolean(win),
       rowMessage: last,
       at: formatAt(activity || null, now),
-      cutoffs: {},
       messages,
     };
   }

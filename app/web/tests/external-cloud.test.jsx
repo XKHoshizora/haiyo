@@ -37,7 +37,7 @@ const HANDLE = `hyq_${"a".repeat(43)}`;
 const AG = "00000000-0000-4000-8000-00000000ab01";
 const BACK = "https://claude.ai/api/mcp/auth_callback?code=x&state=y";
 /** The service's record of such an Agent (`GET /api/agents` `external`). */
-const external = (over = {}) => ({ product: "claude_app", mark: "外接 · Claude", family: "hosted", route: "mcp", form: "owner_only", formWhy: null, billing: "subscription", billingSeen: "unknown", bound: true, online: false, processor: "Anthropic", version: null, machine: null, schedule: [], checkFailed: false, keyRefused: false, ownerChat: false, ...over });
+const external = (over = {}) => ({ product: "claude_app", mark: "外接 · Claude", family: "hosted", route: "mcp", form: "owner_only", formWhy: null, billing: "subscription", billingSeen: "unknown", bound: true, online: false, processor: "Anthropic", version: null, machine: null, checkFailed: false, keyRefused: false, ownerChat: false, ...over });
 
 describe("the connect card", () => {
   beforeEach(installBrowser);

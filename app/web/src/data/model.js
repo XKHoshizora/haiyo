@@ -1268,10 +1268,10 @@ export function markFailed(state, clientTxn, error) {
 }
 
 /**
- * A file picked for sending, not uploaded yet (or an upload being retried: the entry keeps its clientTxn, time and
- * place). `file` is {name, size}; `upload` is {phase: "queued" | "uploading", progress: 0..1} while the upload lasts.
+ * A staged file becomes a pending message. A retry that needs a new upload keeps its clientTxn, time and place.
+ * `file` is {name, size}; `upload` is {phase: "queued" | "uploading", progress: 0..1} until `setUploaded`.
  */
-export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at, mentions = [], staged = false }) {
+export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at, mentions = [] }) {
   const conv = state.conversations[conversationId];
   const old = state.pending[clientTxn];
   const upload = { phase: "queued", progress: 0 };
@@ -1289,10 +1289,7 @@ export function markUploading(state, { clientTxn, conversationId, text = "", rep
         status: "sending",
         error: null,
         upload,
-        // (A staged file's caption may carry picked mentions; a file sent as before never has the key.)
         ...(Array.isArray(mentions) && mentions.length > 0 ? { mentions } : {}),
-        // (A staged file's entry: a refusal its retry would meet again gives it back to the composer, `refillFile`; fix round 1, F5-F6.)
-        ...(staged ? { staged: true } : {}),
       };
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
@@ -1521,7 +1518,7 @@ export function stagedFileOffers(error) {
  */
 export function refillFile(state, clientTxn, { key, mime = null, thumb = null }) {
   const p = state.pending[clientTxn];
-  if (!p?.staged || !p.attachment || p.status !== "failed") return state;
+  if (!p?.file || !p.attachment || p.status !== "failed") return state;
   const { name, size } = p.attachment;
   const item =
     p.error?.code === "invalid_request"

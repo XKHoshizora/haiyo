@@ -60,7 +60,7 @@ describe("conversations", () => {
   it("maps a direct chat to type human with me and the peer as members, no title, no admin", () => {
     const v = toView(model({ conversations: [direct(D1, ANN, { lastSeq: 2, unread: 1 })], messages: range(D1, 1, 2) }), { now: NOW });
     const c = v.convs[D1];
-    expect(c).toMatchObject({ id: D1, type: "human", title: null, admin: null, unread: 1, cutoffs: {}, hold: null });
+    expect(c).toMatchObject({ id: D1, type: "human", title: null, admin: null, unread: 1, hold: null });
     expect(c.members).toEqual([ME, ANN]);
     expect(convTitle(v, c)).toBe("小安");
   });
