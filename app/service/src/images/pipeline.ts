@@ -478,9 +478,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       await p.db.tx((t) => nameOriginal(t, attachmentId, original));
       return original.size;
     } catch (err) {
-      // Its COMMIT's answer may be what was lost: the row is asked once. Naming it, it is kept. Not naming it, the file is discarded.
+      // Wait for a possible COMMIT before discarding the file. A plain read can still see the old null key.
       // Not known, it is left: committed, the row names it (the sweep never deletes a named key); not, its hold stands (the sweep's).
-      const names = await p.db.query<{ original_key: string | null }>("select original_key from attachments where id = $1", [attachmentId]).then(
+      const names = await p.db.query<{ original_key: string | null }>("select original_key from attachments where id = $1 for update", [attachmentId]).then(
         (r) => r.rows[0]?.original_key === originalKey,
         () => undefined,
       );

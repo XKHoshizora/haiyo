@@ -991,6 +991,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let rewriting = false;
     let watching = true;
     const drawn = (outcome: ToolOutcome | null): void => {
+      // A missing receipt leaves this drawing pending until the port checks what committed.
+      if (outcome === null && bounds.settlePicture) return;
       drawing--;
       if (!watching || shown === "picture") return;
       rewriting = outcome?.carries !== true && (rewriting || outcome?.retryDrawing === true);
@@ -1437,8 +1439,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         out.discard();
         return release(run, true);
       }
-    }
-    if (rewriting && drawing === 0) port.activity(run, "picture_failed");
+      if (shown === "image") port.activity(run, carrying === true ? "picture" : "picture_failed");
+    } else if (rewriting && drawing === 0) port.activity(run, "picture_failed");
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     const settle = () => {

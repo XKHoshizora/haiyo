@@ -1,5 +1,5 @@
 import { S3Client } from "@aws-sdk/client-s3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { s3BlobStore, type BlobStore } from "../src/attachments/blob.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
@@ -220,7 +220,7 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
 });
 
 describe("the picture transaction decides what the reply carries", () => {
-  it.each(["stop", "timeout"])("a %s during commit delivers the picture once even when the tool has no answer by the end of the wait", async (ending) => {
+  it.each(["stop", "timeout"])("a %s with the receipt delayed past the grace delivers the committed picture once", async (ending) => {
     const { owner, agentId, conv, seq } = await asked("ib_commit");
     const id = await latestRunId(db, conv);
     draw("");
@@ -272,6 +272,42 @@ describe("the picture transaction decides what the reply carries", () => {
     expect(await pictureCharges(owner.id)).toBe("6000000");
   });
 
+  it("a tool timeout while the store transaction is open delivers and captures the picture once after commit", async () => {
+    const { owner, agentId, conv, seq } = await asked("ib_open_commit");
+    const id = await latestRunId(db, conv);
+    draw("").empty();
+    const port = app.agentPort;
+    const worker = createAgentWorker({
+      port, models, log: app.log, runTimeoutMs: 2000, maxRunsInFlight: 1, background: false,
+    });
+    const tool = vi.spyOn(port, "tool");
+    const real = app.deps.db.tx;
+    let stateAtAbort: string | undefined;
+    app.deps.db.tx = fn => real(async t => {
+      const value = await fn(t);
+      if (value && typeof value === "object" && "inline" in value && value.inline === true) {
+        // Keep the store's locks through the timeout. Another connection must still see the old state.
+        const signal = tool.mock.calls[0]![2];
+        signal.throwIfAborted();
+        await within(new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true })), 5000, "the tool timeout");
+        stateAtAbort = (await records(conv))[0]?.state;
+      }
+      return value;
+    });
+    try {
+      await within(worker.runOnce(), IMAGE_SETTLE_MS + 6000, "the reply");
+    } finally {
+      app.deps.db.tx = real;
+      tool.mockRestore();
+    }
+    expect(stateAtAbort).toBe("dispatched");
+    expect(await port.releaseRun(id)).toBe(false);
+    expect(await runOf(conv)).toEqual({ status: "done", error: null });
+    expect((await fromAgent(owner, conv, agentId)).map(m => [!!m.attachment, m.pictureFor])).toEqual([[true, seq]]);
+    expect(await records(conv)).toEqual([{ n: 1, state: "captured", charged: "6000000" }]);
+    expect(await pictureCharges(owner.id)).toBe("6000000");
+  });
+
   it("a stop winning the final post lock still delivers just the stored picture as stopped", async () => {
     const { owner, agentId, conv } = await asked("ib_post_stop");
     const port = app.agentPort;
@@ -300,6 +336,7 @@ describe("the picture transaction decides what the reply carries", () => {
       const port = app.agentPort;
       const tool = port.tool.bind(port);
       const post = port.post.bind(port);
+      const activity = vi.spyOn(port, "activity");
       const lost = () => { throw new Error("Connection terminated unexpectedly"); };
       port.tool = (...args) => tool(...args).then(lost);
       port.post = async (run, reply) => {
@@ -310,7 +347,9 @@ describe("the picture transaction decides what the reply carries", () => {
         draw("");
         gateway.reply("1");
         await app.agentWorker.runOnce();
+        expect(activity.mock.calls.map(([, kind]) => kind)).toEqual(["image", "picture"]);
       } finally {
+        activity.mockRestore();
         delete (port as { tool?: unknown }).tool;
         delete (port as { post?: unknown }).post;
       }
@@ -324,9 +363,12 @@ describe("the picture transaction decides what the reply carries", () => {
 });
 
 describe("a picture call the reply leaves after the grace", () => {
-  it("a stop before the vendor answers posts nothing and releases the reservation even if the call ignores its abort", async () => {
+  it.each(["the first draft", "a correction after a discarded picture label"])("a stop before storage on %s posts and charges nothing even if the call ignores its abort", async (draft) => {
     const { owner, agentId, conv } = await asked("ib_left");
+    const corrected = draft !== "the first draft";
+    if (corrected) gateway.reply("[图片：按主人的话「画一只猫」画的]");
     draw("");
+    const emitted = vi.spyOn(app.agentPort, "emit");
     const pictures = app.deps.pictures!;
     const real = pictures.engine;
     let asking!: () => void;
@@ -340,7 +382,10 @@ describe("a picture call the reply leaves after the grace", () => {
       expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/${id}/stop`)).status).toBe(200);
       await within(running, IMAGE_SETTLE_MS + 3000, "the stopped reply");
       expect(app.agentWorker.isWorking(id)).toBe(false);
+      expect(gateway.calls.length).toBe(corrected ? 2 : 1);
+      expect(emitted.mock.calls.map(([, delta]) => delta)).toEqual(corrected ? [{ reset: true }] : []);
     } finally {
+      emitted.mockRestore();
       pictures.engine = real;
     }
     expect(await runOf(conv)).toEqual({ status: "stopped", error: null });
