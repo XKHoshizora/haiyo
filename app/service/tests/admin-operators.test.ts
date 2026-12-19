@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it } from "vitest";
 import { changeOperator } from "../src/admin/operators.ts";
 import { useApp } from "./helpers/harness.ts";
+import { someoneWaits } from "./helpers/locks.ts";
 import { ADMIN_ENV, ADMIN_ORIGIN, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolOperator, enrolledOwner, setupToken } from "./helpers/operators.ts";
 import { totpCode } from "./helpers/totp.ts";
 
@@ -29,6 +30,49 @@ async function pair() {
   const second = await enrolOperator(app, db, added.json.receipt.result.operatorId, email);
   return { first, second };
 }
+
+it("setting up another operator ends this browser's session only on success", async () => {
+  const { b } = await enrolledOwner(app, db);
+  expect((await post(b, "add", invite)).status).toBe(200);
+  const reset = (token: string) => b.call("POST", "/api/admin/auth/reset-password", { token, newPassword: OWNER_PASSWORD });
+  expect((await reset("expired")).status).toBe(400);
+  expect((await b.call("GET", url)).status).toBe(200);
+  const token = await setupToken(db, email);
+  // A failed sign-out must roll back the password and leave the same link usable.
+  await db.query("create table hold_session (id text references operator_auth.session(id))");
+  try {
+    await db.query("insert into hold_session select id from operator_auth.session");
+    expect((await reset(token)).status).toBe(500);
+    expect((await b.call("GET", url)).status).toBe(200);
+    expect(await state(b)).toBe("pending");
+  } finally {
+    await db.query("drop table hold_session");
+  }
+  expect((await reset(token)).status).toBe(200);
+  expect((await db.query("select 1 from operator_auth.session")).rowCount).toBe(0);
+  expect((await b.call("GET", url)).status).toBe(401);
+});
+
+it("an outbox rejection refuses the setup and leaves the old credentials intact", async () => {
+  const { first, second } = await pair();
+  const before = await countMail();
+  await db.query("alter table mail_outbox add constraint reject_setup check (kind <> 'operator_setup') not valid");
+  try {
+    for (const result of [
+      await post(first.b, "reset", { operatorId: second.operatorId }),
+      await post(first.b, "add", { email: "third@example.test", name }),
+    ]) {
+      expect(result.status).toBe(429);
+      expect(result.json.error).toBe("setup_mail_not_queued");
+    }
+    expect((await second.b.call("GET", url)).status).toBe(200);
+    expect((await db.query("select 1 from operators")).rowCount).toBe(2);
+    expect((await db.query("select 1 from operator_auth.verification where identifier like 'reset-password:%'")).rowCount).toBe(0);
+    expect(await countMail()).toBe(before);
+  } finally {
+    await db.query("alter table mail_outbox drop constraint reject_setup");
+  }
+});
 
 it("lists only the declared fields and mails each committed change once, with the two addresses only in the notice", async () => {
   const { b, operatorId: me } = await enrolledOwner(app, db);
@@ -161,12 +205,31 @@ it("serializes duplicate adds, refuses self changes even with uppercase ids and 
   for (const action of ["disable", "restore", "reset", "add"]) expect((await post(b, action, action === "add" ? invite : { operatorId })).status).toBe(403);
 });
 
+// Hold the dispatcher's lock until both requests have passed HTTP authentication. PostgreSQL queues the exclusive writer first.
+async function race(first: () => ReturnType<typeof post>, second: () => ReturnType<typeof post>, mixed = false) {
+  const exclusive = "%pg_advisory_xact_lock(%admin:operators%";
+  const shared = "%pg_advisory_xact_lock_shared(%admin:operators%";
+  const requests = await db.tx(async t => {
+    await t.query("select pg_advisory_xact_lock(hashtextextended('admin:operators', 0))");
+    const a = first();
+    await someoneWaits(db, [exclusive]);
+    const b = second();
+    await someoneWaits(db, [mixed ? shared : exclusive], mixed ? 1 : 2);
+    return [a, b] as const;
+  });
+  return Promise.all(requests);
+}
+
 for (const action of ["disable", "reset"]) {
   it("leaves one signed-in owner after two owners try to " + action + " each other", async () => {
     const { first, second } = await pair();
-    const responses = await Promise.all([post(first.b, action, { operatorId: second.operatorId }), post(second.b, action, { operatorId: first.operatorId })]);
-    expect(responses.filter(r => r.status === 200)).toHaveLength(1);
-    expect(["unauthenticated", "last_owner"]).toContain(responses.find(r => r.status !== 200)?.json.error);
+    const [winner, loser] = await race(
+      () => post(first.b, action, { operatorId: second.operatorId }),
+      () => post(second.b, action, { operatorId: first.operatorId }),
+    );
+    expect(winner.status).toBe(200);
+    expect(loser.status).toBe(401);
+    expect(loser.json.error).toBe("unauthenticated");
     const sessions = await Promise.all([first.b.call("GET", url), second.b.call("GET", url)]);
     expect(sessions.map(r => r.status).sort()).toEqual([200, 401]);
     const active = sessions.find(r => r.status === 200)?.json.operators.filter((o: { state: string }) => o.state === "active");
@@ -174,6 +237,21 @@ for (const action of ["disable", "reset"]) {
     if (action === "disable") await expect(db.tx(t => changeOperator(t, active[0].id, { disabled: true }, "maintenance"))).rejects.toMatchObject({ code: "last_owner" });
   });
 }
+
+it("a command waiting behind a disable rechecks the session before creating an invite", async () => {
+  const { first, second } = await pair();
+  const [disable, create] = await race(
+    () => post(first.b, "disable", { operatorId: second.operatorId }),
+    () => second.b.call("POST", "/api/admin/commands/invite.create", {
+      operationId: randomUUID(), input: { uses: 1, ttlHours: 1 }, reasonCategory: "trial",
+    }),
+    true,
+  );
+  expect(disable.status).toBe(200);
+  expect(create.status).toBe(401);
+  expect(create.json.error).toBe("unauthenticated");
+  expect((await db.query("select 1 from invites")).rowCount).toBe(0);
+});
 
 it("rolls back the login and setup mail with a failed receipt, then accepts the same request", async () => {
   const { b } = await enrolledOwner(app, db);

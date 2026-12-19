@@ -100,6 +100,42 @@ it("a failed reply whose automatic retry was answered, or is still on its way, f
   expect((await alerts()).map(r => r.notice_key)).toEqual(["model:fast:2026-12-18"]);
 });
 
+it("the first sweep after site midnight catches a last-minute crossing under the closed day's key", async () => {
+  await spent(800);
+  expect(await spend()).toBe(1);
+  await spent(200, new Date(midnight.getTime() - 1000), true);
+  await spent(800, midnight);
+  const after = new Date(midnight.getTime() + 30_000);
+  const query = vi.spyOn(app.deps.db, "query");
+  try {
+    expect(await spend(after)).toBe(2);
+    expect(query.mock.calls.filter(([sql]) => String(sql).includes("sum(micro)")).length).toBe(1);
+  } finally {
+    query.mockRestore();
+  }
+  expect(await spend(after)).toBe(0);
+  const rows = await alerts();
+  expect(rows.map(r => r.notice_key).sort()).toEqual(["spend:2026-12-18:100", "spend:2026-12-18:80", "spend:2026-12-19:80"]);
+  const closed = rows.find(r => r.notice_key === "spend:2026-12-18:100")!;
+  expect(["2026-12-18", "100%", "估算"].every(word => closed.body.includes(word)) && !closed.body.includes("今天")).toBe(true);
+  expect(await spend(new Date(midnight.getTime() + 86_400_000 * 2))).toBe(0);
+});
+
+it("a failed insert for the closed day is retried without another crossing", async () => {
+  await spent(1000, new Date(midnight.getTime() - 1000));
+  const reader = { query: db.query.bind(db) };
+  const sweep = () => mailSpendAlert(reader, app.deps.config, policy(), midnight);
+  await db.query("alter table mail_outbox add constraint reject_spend check (notice_key not like 'spend:%')");
+  try {
+    await expect(sweep()).rejects.toMatchObject({ code: "23514" });
+  } finally {
+    await db.query("alter table mail_outbox drop constraint reject_spend");
+  }
+  expect(await sweep()).toBe(1);
+  expect(await sweep()).toBe(0);
+  expect((await alerts()).map(r => r.notice_key)).toEqual(["spend:2026-12-18:100"]);
+});
+
 it("spending warns first at 80 then at 100, with an estimate only when the reader reports one", async () => {
   await spent(799);
   expect(await spend()).toBe(0);

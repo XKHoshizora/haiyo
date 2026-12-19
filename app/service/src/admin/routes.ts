@@ -349,6 +349,8 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
         case "POST /reset-password": {
           // Every reset (a setup link): Better Auth ended the sessions; the factors and the other links are void too, and the operator is told.
           if (resetOwner !== null) {
+            // The link may have been opened in another operator's browser. End that session in the password transaction too.
+            if (current && current.loginId !== resetOwner) await endSession(t, current.sessionId);
             await voidFactors(t, resetOwner);
             await voidSetupLinks(t, resetOwner);
             const email = (await t.query<{ email: string }>(`select email from operator_auth."user" where id = $1`, [resetOwner])).rows[0]?.email;

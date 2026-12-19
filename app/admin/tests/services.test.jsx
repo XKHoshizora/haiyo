@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { rowsOf } from "../src/screens/Services.jsx";
-import { ALL_PERMISSIONS, LOST, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
+import { ALL_PERMISSIONS, LOST, OWNER, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
 import { click, renderApp, type } from "./render.jsx";
 
 /**
@@ -13,7 +13,7 @@ import { click, renderApp, type } from "./render.jsx";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const KEY = "synthetic-key-0123456789-abcdef";
-const STORED = (slot) => `haiyo-admin.operation.secret.set.${slot}`;
+const STORED = (slot) => `haiyo-admin.operation.${OWNER.operatorId}.secret.set.${slot}`;
 const JUDGE_COST = "测试判断模型用的密钥时，会真的问它一个很短的问题，花一点点费用。";
 
 const row = (slot, purpose, ordinal, source, sharedWith = [], extra = {}) => ({ slot, purpose, ordinal, source, last4: null, updatedAt: null, sharedWith, ...extra });

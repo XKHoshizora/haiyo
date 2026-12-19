@@ -471,6 +471,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
     Reset ends sessions and voids the password, authenticator, backup codes and old links. Nobody can target themselves.
   - The operators' auth transaction takes an advisory lock before rechecking the session. Adding and resetting require a queued setup mail.
     Enabled owners with a password receive action notices with the actor's and affected operator's addresses.
+    Erasing a personal account keeps `site_alert` and `operator_action` rows at the same address.
     These notices and the personal notice when a password is cleared are best effort. An unfinished invitation receives only setup mail.
     A replay or an unchanged state queues no new mail.
 - **Bootstrap**: `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, in one transaction that
@@ -478,14 +479,15 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   `operator_setup`, `mail_outbox`). It prints the operator's id, never the address. Like `operator:recover` it writes one
   audit row in that transaction (actor `maintenance`, command `operator.bootstrap` / `operator.recover`, the operator's id)
   and prints the row's witness line; and it is refused, with nothing made or changed, when the setup mail cannot be queued
-  for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
+  for delivery (`setup_mail_not_queued` on a cap or a rejected insert). That link is the only way in.
 - **Session limits** use database time (`src/admin/sessions.ts`). A session ends 30 days after the original login or after
   7 days without deliberate activity. Requests with `x-admin-background` leave activity unchanged. Password and authenticator
   code are checked at sign-in. Commands require a full session and the appropriate permission, with no further sign-in.
-  Password-only setup and backup-code recovery sessions can only finish enrolment.
+  Password-only setup and backup-code recovery sessions can only finish enrolment. Setting a password from a link also ends
+  the browser's current operator session in the same transaction, even if it belongs to a different operator.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
-  credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
-  are mailed. Only for an active owner.
+  credential. Every session ends, the authenticator, backup codes and password are void, and a new setup link is queued.
+  The separate recovery notice is best effort. Only an active owner can recover.
 - **The last active owner** can never be disabled or demoted (`changeOperator`: the owners' rows are locked in the
   same transaction, so two changes at once leave one owner). Nobody changes their own role.
 - **Throttles**: the people's limiter (10 a minute per address + account, 60 per address) and 10 a minute per operator
@@ -821,6 +823,9 @@ at, command, outcome, operator, reasonCategory, caseRef, fields}`.
 ## Deployment
 
 **Build and start.** See Commands: `npm run build`, `npm run migrate:prod`, `npm start`.
+
+**Migration 166 (`166_site_run_alerts.sql`).** The minute sweep uses a partial index on `agent_runs.finished_at` for site
+runs with a model. Creating the index holds up writes to the table while it builds. Down drops just that index.
 
 **Migration 165 (`165_drop_unused_columns.sql`).** Back up the database before deploying. Up permanently drops
 `agent_runs.pending_seq`, `owner_call_seqs` and `withheld_notes`, both Agent budgets retired by 077, `others_answers`
@@ -9591,8 +9596,9 @@ and says so (`estimated`; 模型与功能 writes 约). Searches, pictures and th
 figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`), and
 with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
 "usdPerDay" }` (WARN), each once a site day (and again after a restart; both passed between two reads: one line, `"passed": [80, 100]`), read once a minute with the stale-run sweep — one indexed read of
-the day's records, none without the number. It is no fuse: nobody is ever refused because of it, since that would stop people who still
-have some of their own free amount (the product owner, 2026-12-16).
+the day's records for the log, none without the number. With the back office enabled, the spending mail also checks the
+previous site day on the first sweep after midnight or a restart. Its notice key uses the day the spending occurred.
+Reaching the warning amount never stops a reply (the product owner, 2026-12-16).
 
 **The memory allowance** (`MEMORY.freeDailyPoints`, default 20 whole points per owner and site day, 0: none; migration
 `038_memory_allowance.sql`). What an owner's Agents' memory does in the background (reviews, hearsay, dreams, language

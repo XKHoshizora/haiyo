@@ -24,7 +24,7 @@ export class OperatorRefused extends Error {
         last_owner: "that would leave no active owner: the last owner can never be disabled or demoted",
         own_account: "nobody changes their own role or disables themselves",
         operator_changed: "that operator has set a password since the page was read",
-        setup_mail_not_queued: "the setup link could not be queued for delivery (this address has had its mails for the hour): nothing was changed — try again later",
+        setup_mail_not_queued: "the setup link could not be queued for delivery: nothing was changed — try again later",
       }[code],
     );
   }
@@ -105,7 +105,7 @@ export async function bootstrapOwner(op: OperatorAuth, input: { email: string; n
  * for an active owner: other operators are reset by an owner. Refused, with NOTHING changed (the old password, authenticator and
  * sessions stay), when the new setup mail cannot be queued for delivery.
  */
-export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<{ operatorId: string; audit: AuditRow }> {
+export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<{ operatorId: string; noticeQueued: boolean; audit: AuditRow }> {
   const email = rawEmail.trim().toLowerCase();
   return op.inTransaction(async (t) => {
     const { rows } = await t.query<{ id: string; role: Role; disabled: boolean }>(
@@ -119,8 +119,8 @@ export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<
     if (!found) throw new OperatorRefused("no_such_operator");
     if (found.role !== "owner") throw new OperatorRefused("not_an_owner");
     if (found.disabled) throw new OperatorRefused("operator_disabled");
-    await voidCredentials(t, op, found.id);
-    return { operatorId: found.id, audit: await recordMaintenance(t, "operator.recover", found.id) };
+    const noticeQueued = await voidCredentials(t, op, found.id);
+    return { operatorId: found.id, noticeQueued, audit: await recordMaintenance(t, "operator.recover", found.id) };
   });
 }
 
@@ -130,19 +130,21 @@ export async function voidSetupLinks(t: Tx, loginId: string) {
 
 /** A failed informational mail must not undo a password change or a recovery. */
 export async function tellOperator(t: Tx, op: OperatorAuth, email: string, what: "recovered" | "password_set") {
+  let queued = false;
   await t.query("savepoint operator_notice");
   try {
     const notice = operatorNoticeMail(what);
-    await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+    queued = await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
   } catch {
     await t.query("rollback to savepoint operator_notice");
     op.mailPolicy.log?.warn({ metric: "operator_notice_failed" }, "an operator notice could not be queued");
   }
   await t.query("release savepoint operator_notice");
+  return queued;
 }
 
 /** Both kinds of recovery replace every way in with the newly mailed link. */
-export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: string, actor = "maintenance", expectPending = false): Promise<void> {
+export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: string, actor = "maintenance", expectPending = false): Promise<boolean> {
   if (operatorId.toLowerCase() === actor.toLowerCase()) throw new OperatorRefused("own_account");
   const { rows } = await t.query<{ login_id: string; email: string; disabled: boolean }>(
     `select o.login_id, u.email, o.disabled_at is not null as disabled
@@ -167,7 +169,8 @@ export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: strin
   await voidSetupLinks(t, found.login_id);
   await queueSetup(t, op, found.email);
   // Resending an unfinished invitation must send only the setup link. Maintenance always announces recovery.
-  if (actor === "maintenance" || cleared.rowCount) await tellOperator(t, op, found.email, "recovered");
+  if (actor === "maintenance" || cleared.rowCount) return tellOperator(t, op, found.email, "recovered");
+  return false;
 }
 
 /**

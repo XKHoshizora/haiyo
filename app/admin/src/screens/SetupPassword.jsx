@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { SETUP_EMAIL_HINT, signInAs } from "../kit/copy.js";
 import { navigate } from "../kit/router.js";
-import { SESSION_KEY, setPassword, signOut } from "../kit/session.js";
+import { SESSION_KEY, setPassword, signedOutLocally } from "../kit/session.js";
 
 /**
  * 设置密码: where a setup link lands (`/setup-password?token=…`, app/service/src/admin/mail.ts SETUP_PATH) — the bootstrap's, a
@@ -22,24 +22,8 @@ export function SetupPasswordScreen({ token, onDone = () => {} }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  // A setup link can be opened in a tab belonging to another operator. Their session survives the password change.
-  async function leaveSession() {
-    setBusy(true);
-    try {
-      await signOut(api, client);
-      setError(null);
-    } catch (err) {
-      setError(err.status === 401 ? null : "密码已设置，但还没能退出之前的登录。请重试。");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!token) {
     return <Result status="warning" title="这个链接不完整" subTitle="请重新打开邮件里的链接；链接失效的话，请联系站点所有者重新发送。" />;
-  }
-  if (done && error) {
-    return <Result status="warning" title={error} extra={<Button loading={busy} onClick={leaveSession}>重试退出登录</Button>} />;
   }
   if (done) {
     return (
@@ -63,7 +47,7 @@ export function SetupPasswordScreen({ token, onDone = () => {} }) {
     try {
       const { email } = await setPassword(api, { token, newPassword: password });
       await client.cancelQueries({ queryKey: SESSION_KEY });
-      if (client.getQueryData(SESSION_KEY)?.state !== "signedOut") await leaveSession();
+      signedOutLocally(client);
       setDone({ email });
       onDone(email);
     } catch (err) {

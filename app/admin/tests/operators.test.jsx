@@ -78,39 +78,18 @@ it("hides the menu and never reads operators on direct navigation without permis
   expect(server.to("GET", "/api/admin/operators")).toHaveLength(0);
 });
 
-it("retries a failed sign-out without submitting the setup link again", async () => {
-  let failed = false;
+it("one reset request ends the current session and shows sign-in for the new operator", async () => {
   const server = fakeServer({
     ...signedInRoutes(),
     "POST /api/admin/auth/reset-password": () => ({ json: { status: true, email: operators[1].email } }),
-    "POST /api/admin/auth/sign-out": () => {
-      if (failed) return { json: { success: true } };
-      failed = true;
-      return { status: 503, json: { error: "unavailable" } };
-    },
   });
   renderApp(server, "/setup-password?token=synthetic");
-  type("新密码", "new-password-01");
-  type("再输入一次", "new-password-01");
-  click("设置密码");
-  fireEvent.click(await screen.findByRole("button", { name: "重试退出登录" }));
-  await screen.findByText("密码已设置");
-  expect(server.to("POST", "/api/admin/auth/reset-password")).toHaveLength(1);
-  expect(server.to("POST", "/api/admin/auth/sign-out")).toHaveLength(2);
-});
-
-it("signs the existing browser session out after setup and shows sign-in for the new operator", async () => {
-  const server = fakeServer({
-    ...signedInRoutes(),
-    "POST /api/admin/auth/reset-password": () => ({ json: { status: true, email: operators[1].email } }),
-    "POST /api/admin/auth/sign-out": () => ({ json: { success: true } }),
-  });
-  renderApp(server, "/setup-password?token=synthetic");
+  await waitFor(() => expect(server.to("GET", "/api/admin/me")).toHaveLength(1));
   type("新密码", "new-password-01");
   type("再输入一次", "new-password-01");
   click("设置密码");
   await screen.findByText("密码已设置");
-  expect(server.calls.filter(c => c.method === "POST").map(c => c.path)).toEqual(["/api/admin/auth/reset-password", "/api/admin/auth/sign-out"]);
+  expect(server.calls.filter(c => c.method === "POST").map(c => c.path)).toEqual(["/api/admin/auth/reset-password"]);
   click("去登录");
   await screen.findByText("Haiyo 运营后台 · 登录");
   expect(screen.getByLabelText("邮箱").value).toBe(operators[1].email);

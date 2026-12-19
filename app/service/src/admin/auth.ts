@@ -135,7 +135,17 @@ function buildAuth(o: OperatorAuthOptions, pool: pg.Pool, outer: AsyncLocalStora
       resetPasswordTokenExpiresIn: RESET_PASSWORD_TTL_SECONDS,
       sendResetPassword: async ({ user, token }) => {
         const mail = operatorSetupMail(`${origin}${SETUP_PATH}?token=${encodeURIComponent(token)}`);
-        await sendMail(mailDb(), "operator_setup", user.email, mail.subject, mail.body, o.mailPolicy);
+        const db = mailDb();
+        // Better Auth catches delivery errors. Keep the transaction usable so requireSetupMailQueued can refuse the whole command.
+        const joined = outer.getStore();
+        if (joined) await db.query("savepoint operator_setup");
+        try {
+          await sendMail(db, "operator_setup", user.email, mail.subject, mail.body, o.mailPolicy);
+        } catch (err) {
+          if (!joined) throw err;
+          await db.query("rollback to savepoint operator_setup");
+        }
+        if (joined) await db.query("release savepoint operator_setup");
       },
     },
     plugins: [twoFactor({ issuer: `${PRODUCT_NAME} 运营后台` })],

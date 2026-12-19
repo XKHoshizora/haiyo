@@ -60,6 +60,25 @@ async function put(conversationId: string, senderId: string | null, kind: "text"
 }
 
 describe("the erasure completes whatever the person did", () => {
+  it("erasing a personal account leaves operator actions and alert keys at the same address", async () => {
+    const p = await person();
+    await db.query(
+      `insert into mail_outbox (recipient, kind, subject, body, deliver, status, notice_key)
+       values (upper($1), 'site_alert', 's', 'b', false, 'queued', 'spend:2026-12-18:80'),
+              ($1, 'operator_action', 's', 'b', false, 'queued', null),
+              ($1, 'verify_email', 's', 'b', false, 'queued', null)`,
+      [p.email],
+    );
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    await eraseDue(deps());
+    expect(await erased(p.id)).toBe(true);
+    expect((await db.query("select kind, notice_key from mail_outbox where lower(recipient) = lower($1) order by kind", [p.email])).rows).toEqual([
+      { kind: "operator_action", notice_key: null },
+      { kind: "site_alert", notice_key: "spend:2026-12-18:80" },
+    ]);
+  });
+
   it("an errand report of their Agent on record (BLOCK 1): erased, the report's record kept as it was", async () => {
     const p = await person();
     const s = await seedErrand(people as never, { a: p, state: "ended" });
