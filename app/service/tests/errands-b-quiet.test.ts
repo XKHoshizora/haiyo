@@ -126,11 +126,16 @@ const BEFORE_SHAPES: Record<string, string> = {
   // conversation lock) and `messages/read.ts` `markRead`'s CTE and `returning` clause (also selecting and
   // returning `prev.role, prev.attention_after_seq` so badge corrections key on the seat, not conversation
   // type). `pause` and `socialOff` run neither statement and keep their fingerprints unchanged.
-  own: "97e1e285765120a7",
-  ownTool: "4f8f2e070d1332a9",
-  ownAsk: "97e1e285765120a7",
-  group: "59b38381fd511997",
-  social: "8d5ec7dd3a591b80",
+  // 2026-12-20 (recall, others' use, group mentions): measured before and after on the same day — statement and lock counts are
+  // unchanged in every scenario; only TEXT changed: agents/context.ts reads skip removed messages (`m.removed_at is null`, three
+  // statements), metering/others.ts `othersUsage` returns the charged part beside the total (one statement, as two columns), and
+  // agents/runs.ts' group mention read selects the refusal instead of filtering on it (one statement). `pause`, `interjection` and
+  // `socialOff` keep their fingerprints.
+  own: "cfa50b7399cbf4e6",
+  ownTool: "548c5168a6de19bc",
+  ownAsk: "cfa50b7399cbf4e6",
+  group: "860aeaafb9b743cb",
+  social: "5a4fca4e495ba5c4",
   pause: "cc2fe76c00b69a49",
   interjection: "63b978f6f3cedcde",
   socialOff: "64031ddbc4b8d7c7",
