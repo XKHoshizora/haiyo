@@ -590,6 +590,24 @@ describe("a per-address cap on mail", () => {
   const counts = async (email: string, kind: string) =>
     (await db.query<{ deliver: boolean; status: string; last_error: string | null }>("select deliver, status, last_error from mail_outbox where recipient = $1 and kind = $2 order by id", [email, kind])).rows;
 
+  test("only a queued verification mail extends the pending sign-up", async () => {
+    const inviteCode = await createInvite(db, { ttlHours: 48 });
+    const credentials = { email: "pending@example.test", password: "correct horse battery" };
+    const registration = { inviteCode, ...credentials, displayName: "Guest", handle: "pending", ...TERMS };
+    expect((await api(app, null, "POST", "/api/register", registration)).status).toBe(201);
+    const resend = () => api(app, null, "POST", "/api/auth/sign-in/email", credentials);
+    const age = () => db.query("update pending_invites set created_at = now() - interval '23 hours'");
+    const fresh = async () => (await db.query("select 1 from pending_invites where created_at > now() - interval '1 hour'")).rowCount;
+    await age();
+    expect((await resend()).status).toBe(403);
+    expect(await fresh()).toBe(1);
+    expect((await resend()).status).toBe(403);
+    await age();
+    expect((await resend()).status).toBe(403);
+    expect(await counts(credentials.email, "verify_email")).toHaveLength(3);
+    expect(await fresh()).toBe(0);
+  });
+
   test("a fourth reset mail within the hour to one address is not written at all (no row: a flood fills no table), and the caller cannot tell", async () => {
     const a = await signUp(app, "capped");
     const answers = [];

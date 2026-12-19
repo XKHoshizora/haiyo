@@ -9,7 +9,7 @@ const MESSAGES = {
   account_disabled: "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。",
   // An account whose 14 days after its person asked to delete it are over (the service's 401 `account_deleted`): the request is final.
   account_deleted: "这个账号已经删除，不能再登录了。",
-  email_not_verified: "这个邮箱还没有验证。我们刚刚又发了一封验证邮件，请查收后再登录。",
+  email_not_verified: "请用最近收到的验证邮件完成验证。没收到？请 1 小时后再登录。",
   invalid_invite: "邀请码无效、已过期或已用完，请向邀请你的人确认。",
   handle_taken: "这个账号名已被占用，换一个试试。",
   // The page is older than the terms or the privacy policy in force (POST /api/register, POST /api/me/terms).
@@ -26,7 +26,7 @@ export const FALLBACK_MESSAGE = "出了点问题，请稍后再试。";
 
 /** On a site that sends no mail (`GET /api/site`): what would promise a mail says the truth instead. */
 const NO_MAIL_MESSAGES = {
-  email_not_verified: "这个邮箱还没有验证。这个站点不发送邮件，请向管理员索取验证链接。",
+  email_not_verified: "这个站点不发送邮件，请向管理员索取验证链接。",
 };
 
 /**
@@ -63,12 +63,14 @@ const FIELDS = {
 export const fieldOf = (code) => FIELDS[code] ?? null;
 
 const VERIFY_MESSAGES = {
-  TOKEN_EXPIRED: "验证链接已过期。请直接登录，我们会重新发送一封验证邮件。",
-  INVITE_USED_UP: "这个邀请码的名额已经用完。",
+  TOKEN_EXPIRED: "验证链接已过期。登录不了？请在登录页重新注册。",
+  USER_NOT_FOUND: "这次注册已失效，请重新注册。",
+  INVITE_USED_UP: "邀请码已失效，请用新邀请码重新注册。",
 };
-export const VERIFY_FALLBACK = "验证链接无效或已被使用。如果还没验证，请直接登录，我们会重新发送一封验证邮件。";
+export const VERIFY_FALLBACK = "验证链接无效或已被使用。请尝试登录。";
 
 /** On a site that sends no mail, whatever went wrong with a verification link. */
 export const VERIFY_NO_MAIL = "验证链接已过期或无效。这个站点不发送邮件，请向管理员索取新的验证链接。";
 
-export const verifyMessage = (code, noMail = false) => (noMail ? VERIFY_NO_MAIL : VERIFY_MESSAGES[code] ?? VERIFY_FALLBACK);
+export const needsRegistration = (code) => code === "INVITE_USED_UP" || code === "USER_NOT_FOUND";
+export const verifyMessage = (code, noMail = false) => (noMail && !needsRegistration(code) ? VERIFY_NO_MAIL : VERIFY_MESSAGES[code] ?? VERIFY_FALLBACK);

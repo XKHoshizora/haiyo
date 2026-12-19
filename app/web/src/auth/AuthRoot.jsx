@@ -208,6 +208,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     heading.focus({ preventScroll: true });
   }, [decision.view]);
 
+  const signedIn = session.status === "in" || session.status === "terms";
   switch (decision.view) {
     case "app":
       return <SessionContext.Provider value={sessionApi}>{children(box.layer, box.id)}</SessionContext.Provider>;
@@ -234,11 +235,11 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     case "signin":
       return <SignIn api={api} expired={session.expired} onSignedIn={confirm} />;
     case "register":
-      return <Register api={api} />;
+      return <Register api={api} signedIn={signedIn} />;
     case "verify":
-      return <Verify api={api} error={route.error} signedIn={session.status === "in" || session.status === "terms"} />;
+      return <Verify api={api} error={route.error} verified={route.verified} signedIn={signedIn} />;
     case "forgot":
-      return <Forgot api={api} />;
+      return <Forgot api={api} signedIn={signedIn} />;
     case "reset":
       return <ResetPassword api={api} />;
     case "failed":

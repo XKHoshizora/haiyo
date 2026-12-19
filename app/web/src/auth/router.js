@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { shareLinkOf } from "../state/location.js";
 
 /** Failure codes Better Auth puts in `?error=` when the verification link redirects back. */
-export const VERIFY_ERRORS = ["INVALID_TOKEN", "TOKEN_EXPIRED", "USER_NOT_FOUND", "INVALID_USER"];
+export const VERIFY_ERRORS = ["INVALID_TOKEN", "TOKEN_EXPIRED", "USER_NOT_FOUND", "INVALID_USER", "INVITE_USED_UP"];
 
 const SCREENS = { "/signin": "signin", "/register": "register", "/verify": "verify", "/forgot": "forgot", "/reset-password": "reset" };
 /** The public pages (src/legal/): open to anyone, signed in or not, whatever the session is doing. */
@@ -15,19 +15,21 @@ const CONNECT_PATH = "/connect";
 const cleanPath = (pathname) => pathname.replace(/\/+$/, "") || "/";
 
 /**
- * @returns {{name: "signin"|"register"|"verify"|"forgot"|"reset"|"legal"|"connect"|"app", error?: string|null, doc?: "terms"|"privacy"|"contact"}}
- * The service's verification link redirects to `<origin>/` on success and `<origin>/?error=CODE` on failure
- * (the callbackURL given when the mail was made), so `/` with a known code is the failure landing; the sign-in
- * resend asks for `/verify` itself.
+ * @returns {{name: "signin"|"register"|"verify"|"forgot"|"reset"|"legal"|"connect"|"app", error?: string|null, verified?: boolean, doc?: "terms"|"privacy"|"contact"}}
+ * Verification links return to /verify. A resend without a callback returns to / with a known code on failure.
  */
 export function parseRoute({ pathname, search = "" }) {
   const path = cleanPath(pathname);
-  const error = new URLSearchParams(search).get("error");
+  const params = new URLSearchParams(search);
+  const error = params.get("error");
   if (path === "/" && VERIFY_ERRORS.includes(error)) return { name: "verify", error };
   if (LEGAL[path]) return { name: "legal", doc: LEGAL[path] };
   if (path === CONNECT_PATH) return { name: "connect" };
   const name = SCREENS[path];
-  if (name === "verify") return { name, error };
+  if (name === "verify") {
+    if (error !== null) return { name, error: VERIFY_ERRORS.includes(error) ? error : "INVALID_TOKEN" };
+    return params.get("verified") === "1" ? { name, verified: true } : { name, error: null };
+  }
   return { name: name ?? "app" };
 }
 
@@ -44,9 +46,11 @@ export function decide(route, status) {
   if (status === "terms" && (route.name === "app" || route.name === "connect")) return { view: "accept" };
   switch (route.name) {
     case "signin":
+      return signedIn ? { redirect: "/" } : { view: route.name };
+    // A mail link may need a new invitation or reset even in a browser signed in to another account.
     case "register":
     case "forgot":
-      return signedIn ? { redirect: "/" } : { view: route.name };
+      return { view: route.name };
     case "verify":
       // Without an error a signed-in visitor has nothing to read here.
       return signedIn && !route.error ? { redirect: "/" } : { view: "verify" };

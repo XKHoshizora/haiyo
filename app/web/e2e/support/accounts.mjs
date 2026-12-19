@@ -127,7 +127,7 @@ export async function registerVerified(request, identity) {
   const link = await mailLink(email, "verify_email");
   const res = await request.get(link, { maxRedirects: 0 });
   expect(res.status(), "the verification link redirects to the client").toBe(302);
-  expect(res.headers().location).toMatch(/\/verify$/);
+  expect(res.headers().location).toMatch(/\/verify\?verified=1$/);
 }
 
 /** Signs `request` (a browser context's, so the page shares the cookie) in; returns the principal (`/api/me`). */
