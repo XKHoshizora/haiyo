@@ -137,6 +137,24 @@ async function friendNamed(handle: string, name: string): Promise<Actor> {
   return p;
 }
 
+test("A reply to a retried question picks the friend shown under that name on the retry", async () => {
+  const first = "岚笺";
+  const second = "栖禾";
+  const left = await friendNamed("lanjian", first);
+  const right = await friendNamed("qihews", second);
+  const { runId, got, seq } = await turn(`问问${first}和${second}明天能来吗`);
+  expect(got.state).toBe("ambiguous");
+  await db.query("update principals set display_name = case when id = $1 then $3 else $4 end where id in ($1, $2)", [left.id, right.id, second, first]);
+  const again = await run([seq]);
+  await db.query("update agent_runs set retry_of = $2 where id = $1", [again, runId]);
+  const answer = await tool()({ runId: again, agentId: x.id, ownerId: a.id, conversationId: x.own });
+  const choices = (answer as { named?: { name: string; handle: string }[] }).named;
+  expect(choices?.some((c) => c.name === first && c.handle === `@${right.handle}`)).toBe(true);
+  await delivered(again);
+  expect((await turn(first)).got.state).toBe("started");
+  expect(calls.map((c) => c.personId)).toEqual([right.id]);
+});
+
 beforeEach(async () => {
   current = config();
   judge.calls.splice(0);

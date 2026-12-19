@@ -557,8 +557,7 @@ function withoutNestedNames(f: Folded, keys: KeyRead[], from = 0, to = f.chars.l
  */
 export function judged(r: Reading, c?: Clarify): KeyRead[] {
   if (c === undefined) return withoutNestedNames(r.folded, r.keys);
-  // P1 fix round 1, D (i): in the reply, a person's key equal to an owner key (name or handle) of an Agent the ask-back holds names that
-  // owner — the answer the ask-back invited ("小林的") — and no person candidate; the key keeps only what else it denotes.
+  // A person-only key that names an owner of an offered Agent answers whose Agent was meant.
   const ownerKeys = new Set<string>();
   for (const id of c.asked) {
     const k = r.keysById.get(id);
@@ -569,8 +568,8 @@ export function judged(r: Reading, c?: Clarify): KeyRead[] {
   const isPerson = (id: string): boolean => r.rows.get(id)?.person === true;
   const reply = r.keys
     .filter((k) => k.occ.some((o) => o.at >= c.replyAt))
-    .map((k) => (ownerKeys.has(k.key) ? { ...k, ids: k.ids.filter((id) => !isPerson(id)), mapped: k.mapped.filter((id) => !isPerson(id)) } : k))
-    .filter((k) => k.ids.length > 0)
+    // If the owner and an Agent share this key, dropping the person would choose the Agent before the reply's type word is read.
+    .filter((k) => !ownerKeys.has(k.key) || !k.ids.every(isPerson))
     .map((k) => ({ ...k, who: k.first }));
   if (reply.length > 0) return withoutNestedNames(r.folded, reply, c.replyAt);
   const earlier = r.keys
@@ -730,16 +729,15 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   const denoted = new Map<string, Set<string>>();
   for (const k of passed) {
     let n = k.ids;
-    if (k.kind === "name" && k.ids.length > 1 && !undecidable(r, k)) {
-      const narrowed = k.ids.filter((id) => coOf(r.rows.get(id)!, k));
-      if (narrowed.length === 1) n = narrowed;
-    }
     if (typeWord !== null && k.kind === "name" && n.length > 1) {
       const ofType = n.filter((id) => (r.rows.get(id)?.person === true) === (typeWord === "person"));
-      if (ofType.length === 1) {
-        n = ofType;
-        byType.add(ofType[0]!);
-      }
+      if (ofType.length > 0) n = ofType;
+      if (n.length === 1) byType.add(n[0]!);
+    }
+    // An owner can distinguish Agents, but may also be the subject of a question to a same-named friend.
+    if (k.kind === "name" && n.length > 1 && !n.some((id) => r.rows.get(id)?.person) && !undecidable(r, k)) {
+      const narrowed = n.filter((id) => coOf(r.rows.get(id)!, k));
+      if (narrowed.length === 1) n = narrowed;
     }
     denoted.set(keyId(k), new Set(n));
   }

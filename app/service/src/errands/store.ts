@@ -3,7 +3,7 @@ import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/r
 import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
-import { saidOutward } from "../principals/remarks.ts";
+import { outwardSql, type OutwardWords, saidOutward } from "../principals/remarks.ts";
 import { closedBySubject } from "../social/reach.ts";
 import { clampParams, heldBackSql, type QueueClamp } from "./basis.ts";
 import { CLOSING, closeOpenedErrand, summarySql, type TargetLineCode } from "./deliver.ts";
@@ -1241,8 +1241,8 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
   const h = head.rows[0];
   if (!h) throw new Error("errands: no such errand");
   const revision = o.revision ?? h.revision;
-  const instructions = await q.query<{ text: string | null }>(
-    `select ${saidOutward("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+  const instructions = await q.query<{ text: OutwardWords }>(
+    `select ${outwardSql("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id
                 and m.kind = 'text')`)} as text
@@ -1275,7 +1275,7 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
   return {
     revision,
     opening: h.opening_text,
-    instructions: instructions.rows.map((r) => r.text ?? ""),
+    instructions: instructions.rows.map((r) => saidOutward(r.text)),
     notes: notes.rows.map((r) => ({ kind: r.kind, id: r.id, version: r.version, vault: r.vault, how: r.how, text: r.text })),
     names: { a: h.a, x: h.x, y: h.y, b: h.b, xHandle: h.x_handle, yHandle: h.y_handle },
   };
