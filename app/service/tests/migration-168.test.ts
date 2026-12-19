@@ -7,8 +7,8 @@ import { useApp } from "./helpers/harness.ts";
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
 const down = readFileSync(new URL("../migrations/168_report_additions.sql", import.meta.url), "utf8").split("-- Down Migration")[1]!;
 
-it.each(["agent_reports", "look_reports"])("169 refuses to truncate combined evidence in %s on rollback", async (table) => {
-  const owner = await signUp(app, "rollback169");
+it.each(["agent_reports", "look_reports"])("168 refuses to truncate combined evidence in %s on rollback", async (table) => {
+  const owner = await signUp(app, "rollback168");
   const agent = await mustCreateAgent(app, owner);
   const note = "x".repeat(501);
   await db.query(table === "agent_reports"
