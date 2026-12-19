@@ -105,15 +105,9 @@ const SEEN_LABELS = { subscription: "订阅", key: "API key", unknown: "还没�
 
 const encId = encodeURIComponent;
 /**
- * The connection's own routes:
- * - `disconnect(agentId)`: contracts.ts `DISCONNECT_PATH` → 204 — 断开 (wiring §1: the Agent detached, its runs cancelled; the connection
- *   revoked when it serves no other Agent);
- * - `doorbell(agentId, key)`: PUT /api/agents/:id/external/doorbell `{key}` → `{rotatedAt}` — Grok's doorbell key, 更换 (§5.1), never sent
- *   back (a hosted assistant's: not offered in this pass, no route yet);
- * - 重新连接 is the pairing again for this Agent (ConnectAgent.jsx `CONNECT_ROUTES`, `pair(agentId)`).
- * (定时处理 is hidden in this pass — wiring §4 W1 — because nothing behind it is built: no route sets an Agent's times and nothing ticks them
- * (the service's `releaseAllNow` is that tick, called by nobody yet), so a time set here would release nothing. Until 2026-12-07 it was
- * moot as well: v1's Claude Code was `owner_only`, whose 留言 are never released; it is `full` now, and its owner releases them by hand.)
+ * 断开 detaches the Agent and cancels its runs. 重新连接 uses the URL or pairs the computer again.
+ * The Grok key form is limited to hosted connections without a URL. The service has no doorbell route yet.
+ * The owner releases 留言 by hand, so the card offers no schedule.
  */
 export const CONNECTION_ROUTES = {
   disconnect: api.disconnectExternal,
@@ -242,14 +236,13 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   const reread = () => reading(store.loadAgents());
   /** What a confirmed answer changed (`patch`), written into the Agent's record, then the records read again. */
   const confirmed = (patch) => reading(store.confirmExternal(agent.id, patch));
-  /** One press: its route, what came of it said (or why not), what its answer confirmed (`change(answer)`) held, the records read again. */
+  /** After a successful request, keep the confirmed change while the records are read again. */
   const press = async (work, done, change) => {
     if (busy) return;
     setBusy(true);
     setSaid(null);
-    let answer;
     try {
-      answer = await work();
+      await work();
     } catch (err) {
       if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(agent.name, err) });
       return;
@@ -257,12 +250,12 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       if (alive.current) setBusy(false);
     }
     if (alive.current) {
-      setSaid({ tone: "status", text: done(answer) });
+      setSaid({ tone: "status", text: done() });
       setOpen(null);
     }
     // Even if this card unmounted (another Agent selected before the answer came), keep the confirmed change in the shared record
     // and refresh the store (W1/W2 finishing, C / #3).
-    await confirmed(change(answer));
+    await confirmed(change());
   };
   // 断开 at once (it asks nothing twice: 重新连接 undoes it, and is offered right there); not offered while nothing is connected.
   const disconnect = () => {
@@ -316,10 +309,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
                     setKey("");
                     return CONNECTION_COPY.doorbellRotated;
                   },
-                  (answer) => ({
-                    doorbell: true,
-                    ...(typeof answer?.rotatedAt === "string" && answer.rotatedAt !== "" ? { doorbellRotatedAt: answer.rotatedAt } : {}),
-                  }),
+                  () => ({ doorbell: true }),
                 )
               }
             >

@@ -22,7 +22,6 @@ function stateWithChats() {
     admin: null,
     unread: 0,
     at: "10:02",
-    cutoffs: {},
     messages: [text("m1", "ann", "早上好"), text("m2", "me", "早", quoting("m1", "ann", "早上好")), text("m3", "ann", "今天见面吗")],
   };
   s.convs.g1 = {
@@ -33,7 +32,6 @@ function stateWithChats() {
     admin: "me",
     unread: 0,
     at: "10:05",
-    cutoffs: {},
     messages: [text("m1", "bo", "周六可以吗"), text("m2", "ann", "可以", quoting("m1", "bo", "周六可以吗")), text("m3", "me", "好的")],
   };
   s.order = ["g1", "d1"];

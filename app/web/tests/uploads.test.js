@@ -1,7 +1,6 @@
-// File messages in the data layer: upload (3 at a time), then send with one clientTxn; cancel, retry, stay and stop.
+// A staged file can need another upload if the sender leaves and rejoins before the send answers.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDataLayer } from "../src/data/store.jsx";
-import { MAX_FILE_BYTES } from "../src/data/actions.js";
 import { toView, formatSize } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import { ANN, ATT, D1, G1, ME_ID, apiError, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, notice, range, settle, syncOf, wire } from "./fixtures.js";
@@ -14,7 +13,8 @@ afterEach(() => {
   layers = [];
 });
 
-async function loaded({ sendMessage = vi.fn(() => new Promise(() => {})), transport = fakeTransport({ sync: loadedSync }) } = {}) {
+async function loaded({ sendMessage = vi.fn(() => new Promise(() => {})) } = {}) {
+  const transport = fakeTransport({ sync: loadedSync });
   const up = fakeUploads();
   const api = { uploadAttachment: up.uploadAttachment, sendMessage, markRead: vi.fn(), listMessages: vi.fn() };
   let n = 0;
@@ -23,54 +23,52 @@ async function loaded({ sendMessage = vi.fn(() => new Promise(() => {})), transp
   layers.push(layer);
   layer.start();
   await settle();
-  const messages = (id) => toView(layer.getSnapshot().model, { now: 1_700_000_000_000 }).convs[id].messages;
+  const view = () => toView(layer.getSnapshot().model, { now: 1_700_000_000_000 });
+  const staged = (id) => view().staged[id] ?? null;
+  const messages = (id) => view().convs[id].messages;
   const last = (id) => messages(id).at(-1);
-  return { layer, api, up, transport, timers, messages, last, actions: layer.actions };
+  return { layer, api, up, transport, timers, staged, messages, last, actions: layer.actions };
 }
 
-describe("sendFile", () => {
-  it("shows the file at once as uploading with progress, then uploads, then sends with the same clientTxn", async () => {
-    const sendMessage = vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment: ATT(1, { name: "报告.pdf", size: 2048 }) }), duplicate: false }));
-    const { actions, up, last, messages } = await loaded({ sendMessage });
-    const done = actions.sendFile(D1, fakeFile("报告.pdf", 2048), { text: " 请看 " });
-    expect(up.uploadAttachment).toHaveBeenCalledWith(D1, expect.any(File), expect.objectContaining({ onProgress: expect.any(Function), signal: expect.any(AbortSignal) }));
-    expect(last(D1)).toMatchObject({ id: "tx:tx-1", kind: "file", status: "sending", text: "报告.pdf", caption: "请看", upload: { phase: "uploading", progress: 0 }, attachment: { name: "报告.pdf", size: 2048, url: null } });
+describe("staging and sending a file", () => {
+  it("shows upload progress on the chip and sends its file and caption under one clientTxn", async () => {
+    const file = fakeFile("报告.pdf", 2048);
+    const attachment = ATT(1, { name: file.name, size: file.size });
+    const sendMessage = vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment }), duplicate: false }));
+    const { actions, up, staged, last, messages } = await loaded({ sendMessage });
+    actions.stage(D1, [file]);
+    expect(up.uploadAttachment).toHaveBeenCalledWith(D1, file, expect.objectContaining({ onProgress: expect.any(Function), signal: expect.any(AbortSignal) }));
+    expect(staged(D1).items[0]).toMatchObject({ name: file.name, size: 2048, status: "uploading", progress: 0 });
     up.progress(0, 0.456);
-    expect(last(D1).upload).toEqual({ phase: "uploading", progress: 0.45 });
+    expect(staged(D1).items[0].progress).toBe(0.45);
+    expect(messages(D1)).toHaveLength(3);
     expect(sendMessage).not.toHaveBeenCalled();
-    up.finish(0, ATT(1, { name: "报告.pdf", size: 2048 }));
+    up.finish(0, attachment);
+    await settle();
+    expect(sendMessage).not.toHaveBeenCalled();
+    const done = actions.sendStaged(D1, " 请看 ");
+    expect(last(D1)).toMatchObject({ id: "tx:tx-1", kind: "file", status: "sending", text: file.name, caption: "请看", attachment: { id: attachment.id, size: 2048, url: null } });
     await expect(done).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
-    expect(sendMessage).toHaveBeenCalledWith(D1, { clientTxn: "tx-1", attachmentId: ATT(1).id, text: "请看" });
-    expect(messages(D1).at(-1)).toMatchObject({ id: "m4", kind: "file", status: "sent", text: "报告.pdf" });
+    expect(sendMessage).toHaveBeenCalledWith(D1, { clientTxn: "tx-1", attachmentId: attachment.id, text: "请看" });
+    expect(last(D1)).toMatchObject({ id: "m4", kind: "file", status: "sent", text: file.name });
   });
 
-  it("an unsent image is shown as a file card (its bytes are served only once a message carries it)", async () => {
+  it("an uploaded image stays a file card and cannot be cancelled while its message is sending", async () => {
     const { actions, up, last } = await loaded();
-    actions.sendFile(D1, fakeFile("a.png", 5, "image/png"));
+    actions.stage(D1, [fakeFile("a.png", 5, "image/png")]);
     up.finish(0, ATT(1, { name: "a.png", inline: true }));
     await settle();
+    actions.sendStaged(D1);
+    expect(actions.cancelUpload("tx-1")).toMatchObject({ ok: false });
     expect(last(D1)).toMatchObject({ kind: "file", status: "sending", upload: null, attachment: { id: ATT(1).id, url: null } });
     expect(last(D1).src).toBeUndefined();
   });
 
-  it("refuses a file over 1 GB without a request or an entry; exactly 1 GB is accepted", async () => {
-    const { actions, up, messages } = await loaded();
-    await expect(actions.sendFile(D1, fakeFile("big.bin", MAX_FILE_BYTES + 1))).resolves.toMatchObject({ ok: false, clientTxn: null, error: { code: "too_large" } });
-    expect(up.uploadAttachment).not.toHaveBeenCalled();
-    expect(messages(D1)).toHaveLength(3);
-    actions.sendFile(D1, fakeFile("edge.bin", MAX_FILE_BYTES));
-    expect(up.uploadAttachment).toHaveBeenCalledTimes(1);
-  });
-
-  it("at most 3 uploads run at once across conversations; the rest start in order as slots free up", async () => {
-    const { actions, up, last } = await loaded();
-    actions.sendFile(D1, fakeFile("a"));
-    actions.sendFile(G1, fakeFile("b"));
-    actions.sendFile(D1, fakeFile("c"));
-    actions.sendFile(G1, fakeFile("d"));
-    actions.sendFile(D1, fakeFile("e"));
+  it("three slots serve both conversations in order after an upload succeeds or fails", async () => {
+    const { actions, up, staged } = await loaded();
+    for (const [id, name] of [[D1, "a"], [G1, "b"], [D1, "c"], [G1, "d"], [D1, "e"]]) actions.stage(id, [fakeFile(name)]);
     expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c"]);
-    expect(last(G1).upload).toMatchObject({ phase: "queued" });
+    expect(staged(G1).items[1].status).toBe("queued");
     up.finish(1);
     await settle();
     expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "d"]);
@@ -79,198 +77,207 @@ describe("sendFile", () => {
     expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "d", "e"]);
   });
 
-  it("the slot is free once the file is uploaded, not when the message is sent", async () => {
-    const { actions, up } = await loaded(); // sendMessage never answers
-    for (const name of ["a", "b", "c", "d"]) actions.sendFile(D1, fakeFile(name));
+  it("queued chips never upload after removal or leaving their conversation", async () => {
+    const { actions, up, staged, transport } = await loaded();
+    actions.stage(D1, ["a", "b", "c", "d"].map((name) => fakeFile(name)));
+    actions.stage(G1, [fakeFile("e")]);
+    const queued = staged(D1).items[3];
+    expect(queued.status).toBe("queued");
+    expect(staged(G1).items[0].status).toBe("queued");
+    actions.unstage(D1, queued.key);
+    transport.socket.emit({ type: "gone", id: G1 });
     up.finish(0);
+    await settle();
+    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c"]);
+    expect(staged(D1).items.map((i) => i.name)).toEqual(["a", "b", "c"]);
+    expect(staged(G1)).toBeNull();
+  });
+
+  it("stages nothing for a missing conversation or a non-file", async () => {
+    const { actions, up, staged } = await loaded();
+    expect(actions.stage("nope", [fakeFile("a")])).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(actions.stage(D1, [null, {}])).toMatchObject({ added: 0 });
+    expect(staged(D1)).toBeNull();
+    expect(up.uploadAttachment).not.toHaveBeenCalled();
+  });
+});
+
+// A gap in catch-up ends the stay while the send is unanswered. Retrying must upload the file into the new stay.
+async function reAdded({ transport, timers }, seq) {
+  const joined = notice(G1, seq, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
+  const messages = [joined, wire(G1, seq + 1, ANN)];
+  transport.socket.drop(1006);
+  transport.handlers.catchUp = () => ({ messages, gone: [], more: false });
+  transport.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 3 }), group(G1, { lastSeq: seq + 1 })], [...range(D1, 1, 3), ...messages]);
+  timers.advance(timers.delays()[0]);
+  await settle();
+}
+
+async function staleSends(names = ["a"], caption = "") {
+  const env = await loaded();
+  const { actions, up, last } = env;
+  for (const [i, name] of names.entries()) {
+    actions.stage(G1, [fakeFile(name)]);
+    up.finish(i);
+    await settle();
+    actions.sendStaged(G1, caption);
+  }
+  await reAdded(env, 60);
+  expect(last(G1)).toMatchObject({ status: "failed", error: { code: "stale" } });
+  return env;
+}
+
+describe("retrying a staged file after rejoining the conversation", () => {
+  it("a re-upload frees its slot before the message send answers", async () => {
+    const { actions, api, up, last } = await staleSends();
+    actions.retrySend("tx-1");
+    actions.stage(D1, ["b", "c", "d"].map((name) => fakeFile(name)));
+    expect(up.calls).toHaveLength(4);
+    up.progress(1, 0.456);
+    expect(last(G1).upload).toEqual({ phase: "uploading", progress: 0.45 });
+    up.finish(1);
+    await settle();
+    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "a", "b", "c", "d"]);
+    expect(api.sendMessage).toHaveBeenLastCalledWith(G1, { clientTxn: "tx-1", attachmentId: ATT(2).id });
+    expect(last(G1)).toMatchObject({ upload: null, status: "sending" });
+  });
+
+  it("cancelling a running re-upload removes its message and starts the next file", async () => {
+    const { actions, up, messages } = await staleSends();
+    const retry = actions.retrySend("tx-1");
+    actions.stage(D1, ["b", "c", "d"].map((name) => fakeFile(name)));
+    expect(actions.cancelUpload("tx-1")).toEqual({ ok: true });
+    expect(up.calls[1].signal.aborted).toBe(true);
+    await expect(retry).resolves.toMatchObject({ ok: false, error: { code: "cancelled" } });
+    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "a", "b", "c", "d"]);
+    await settle();
+    expect(messages(G1).map((m) => m.seq)).toEqual([60, 61]);
+  });
+
+  it("cancelling a queued re-upload removes its message without uploading it", async () => {
+    const { actions, up, messages, last } = await staleSends();
+    actions.stage(D1, ["b", "c", "d"].map((name) => fakeFile(name)));
+    const retry = actions.retrySend("tx-1");
+    expect(last(G1).upload.phase).toBe("queued");
+    expect(actions.cancelUpload("tx-1")).toEqual({ ok: true });
+    await expect(retry).resolves.toMatchObject({ ok: false, error: { code: "cancelled" } });
+    up.finish(1);
     await settle();
     expect(up.calls).toHaveLength(4);
+    expect(messages(G1).map((m) => m.seq)).toEqual([60, 61]);
   });
 
-  it("cancel aborts a running upload and removes the message; the next one starts", async () => {
-    const { actions, up, messages } = await loaded();
-    const first = actions.sendFile(D1, fakeFile("a"));
-    for (const name of ["b", "c", "d"]) actions.sendFile(D1, fakeFile(name));
-    expect(actions.cancelUpload("tx-1")).toEqual({ ok: true });
-    expect(up.calls[0].signal.aborted).toBe(true);
-    await expect(first).resolves.toMatchObject({ ok: false, error: { code: "cancelled" } });
-    expect(messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3", "tx:tx-2", "tx:tx-3", "tx:tx-4"]);
-    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "d"]);
-    await settle();
-    expect(messages(D1)).toHaveLength(6); // the aborted upload does not turn into a failed message
-  });
-
-  it("cancel removes a queued file without ever uploading it", async () => {
-    const { actions, up, messages } = await loaded();
-    for (const name of ["a", "b", "c", "d"]) actions.sendFile(D1, fakeFile(name));
-    actions.cancelUpload("tx-4");
-    up.finish(0);
-    await settle();
-    expect(up.calls).toHaveLength(3);
-    expect(messages(D1).some((m) => m.id === "tx:tx-4")).toBe(false);
-  });
-
-  it("an uploaded file can no longer be cancelled", async () => {
-    const { actions, up } = await loaded();
-    actions.sendFile(D1, fakeFile("a"));
-    up.finish(0);
-    await settle();
-    expect(actions.cancelUpload("tx-1")).toMatchObject({ ok: false });
-  });
-
-  it("a failed upload keeps its entry; retry uploads again with the same clientTxn; cancel removes a failed one", async () => {
-    const { actions, up, last, messages } = await loaded();
-    const first = actions.sendFile(D1, fakeFile("a"));
-    up.fail(0, apiError(429, "rate_limited"));
+  it("a failed re-upload keeps its clientTxn through another retry and can be removed", async () => {
+    const { actions, up, last, messages } = await staleSends();
+    const first = actions.retrySend("tx-1");
+    up.fail(1, apiError(429, "rate_limited"));
     await expect(first).resolves.toMatchObject({ ok: false, error: { code: "rate_limited" } });
-    expect(last(D1)).toMatchObject({ id: "tx:tx-1", status: "failed", clientTxn: "tx-1", upload: null, error: { code: "rate_limited" } });
+    expect(last(G1)).toMatchObject({ id: "tx:tx-1", status: "failed", clientTxn: "tx-1", upload: null, error: { code: "rate_limited" }, offers: ["retry", "discard"] });
     const again = actions.retrySend("tx-1");
-    expect(up.uploadAttachment).toHaveBeenCalledTimes(2);
-    expect(last(D1)).toMatchObject({ status: "sending", upload: { phase: "uploading" } });
-    up.fail(1, apiError(413, "too_large", "quota"));
+    expect(up.uploadAttachment).toHaveBeenCalledTimes(3);
+    expect(last(G1)).toMatchObject({ status: "sending", upload: { phase: "uploading" } });
+    up.fail(2, apiError(413, "too_large", "quota"));
     await again;
-    expect(last(D1)).toMatchObject({ status: "failed", error: { code: "too_large", reason: "quota" } });
+    expect(last(G1)).toMatchObject({ status: "failed", error: { code: "too_large", reason: "quota" } });
     expect(actions.cancelUpload("tx-1")).toEqual({ ok: true });
-    expect(messages(D1)).toHaveLength(3);
+    expect(messages(G1)).toHaveLength(2);
   });
 
-  it("upload ok but send failed: retry sends again with the same clientTxn and does not upload again", async () => {
-    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment: ATT(1) }), duplicate: false });
-    const { actions, up, last } = await loaded({ sendMessage });
-    const first = actions.sendFile(D1, fakeFile("a"));
-    up.finish(0);
-    await expect(first).resolves.toMatchObject({ ok: false, error: { code: "network_error" } });
-    expect(last(D1)).toMatchObject({ status: "failed", clientTxn: "tx-1", attachment: { id: ATT(1).id } });
-    await expect(actions.retrySend("tx-1")).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
-    expect(up.uploadAttachment).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage.mock.calls[1]).toEqual(sendMessage.mock.calls[0]);
-    expect(sendMessage.mock.calls[1][1]).toEqual({ clientTxn: "tx-1", attachmentId: ATT(1).id });
-  });
-
-  it("cannot_send on upload fails the file and shows the hold", async () => {
-    const { actions, up, last, layer, transport } = await loaded();
-    transport.handlers.conversation = (id) => direct(id, ANN, { lastSeq: 3, canSend: { ok: false, reason: "blocked" } });
-    actions.sendFile(D1, fakeFile("a"));
-    up.fail(0, apiError(403, "cannot_send", "blocked"));
+  it("cannot_send on re-upload fails the file and shows the hold", async () => {
+    const { actions, up, last, layer, transport } = await staleSends();
+    transport.handlers.conversation = (id) => group(id, { lastSeq: 61, canSend: { ok: false, reason: "blocked" } });
+    actions.retrySend("tx-1");
+    up.fail(1, apiError(403, "cannot_send", "blocked"));
     await settle();
-    expect(last(D1)).toMatchObject({ status: "failed", error: { code: "cannot_send", reason: "blocked" } });
-    expect(toView(layer.getSnapshot().model).convs[D1].hold).toMatchObject({ reason: "blocked" });
+    expect(last(G1)).toMatchObject({ status: "failed", error: { code: "cannot_send", reason: "blocked" } });
+    expect(toView(layer.getSnapshot().model).convs[G1].hold).toMatchObject({ reason: "blocked" });
   });
 
-  it("an upload that finishes after I was removed and added again is not posted into the new stay", async () => {
-    const sendMessage = vi.fn();
-    const { actions, up, transport, messages } = await loaded({ sendMessage });
-    const done = actions.sendFile(G1, fakeFile("a"));
+  it("a late re-upload is never posted after removal and rejoining", async () => {
+    const { actions, api, up, transport, messages } = await staleSends();
+    const done = actions.retrySend("tx-1");
     transport.socket.emit({ type: "gone", id: G1 });
-    transport.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 3 }), group(G1, { lastSeq: 52 })], [...range(D1, 1, 3), notice(G1, 50, "x", { event: "member_joined", actorId: ANN, principalId: ME_ID }), ...range(G1, 51, 52)]);
+    transport.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 3 }), group(G1, { lastSeq: 82 })], [...range(D1, 1, 3), notice(G1, 80, "", { event: "member_joined", actorId: ANN, principalId: ME_ID }), ...range(G1, 81, 82)]);
     transport.socket.emit({ type: "conversation", id: G1 });
     await settle();
-    up.finish(0);
+    up.finish(1);
     await expect(done).resolves.toMatchObject({ ok: false, error: { code: "stale" } });
-    expect(sendMessage).not.toHaveBeenCalled();
-    expect(messages(G1).map((m) => m.seq)).toEqual([50, 51, 52]);
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(messages(G1).map((m) => m.seq)).toEqual([80, 81, 82]);
   });
 
-  it("a queued file of an earlier stay is not uploaded", async () => {
-    const { actions, up, transport } = await loaded();
-    for (const name of ["a", "b", "c"]) actions.sendFile(D1, fakeFile(name));
-    const queued = actions.sendFile(G1, fakeFile("d"));
+  it("a queued re-upload is skipped after leaving", async () => {
+    const { actions, up, transport } = await staleSends();
+    actions.stage(D1, ["b", "c", "d"].map((name) => fakeFile(name)));
+    const queued = actions.retrySend("tx-1");
     transport.socket.emit({ type: "gone", id: G1 });
-    up.finish(0);
+    up.finish(1);
     await expect(queued).resolves.toMatchObject({ ok: false, error: { code: "stale" } });
-    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c"]);
+    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "d"]);
   });
 
-  /** While the socket is down I am removed from G1 and added again: the continuation starts a new stay, unsent entries fail as stale. */
-  async function reAdded({ transport, timers }) {
-    const joined = notice(G1, 60, "x", { event: "member_joined", actorId: ANN, principalId: ME_ID });
-    transport.socket.drop(1006);
-    transport.handlers.catchUp = () => ({ messages: [joined, wire(G1, 61, ANN)], gone: [], more: false });
-    transport.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 3 }), group(G1, { lastSeq: 61 })], [...range(D1, 1, 3), joined, wire(G1, 61, ANN)]);
-    timers.advance(timers.delays()[0]);
-    await settle();
-  }
-
-  it("retrying an entry whose stay ended while its upload ran aborts the old upload and frees its slot", async () => {
-    const env = await loaded();
+  it("another retry aborts the earlier stay's running upload and frees its slot", async () => {
+    const env = await staleSends();
     const { actions, up, last } = env;
-    actions.sendFile(G1, fakeFile("alt"));
-    actions.sendFile(D1, fakeFile("b"));
-    actions.sendFile(D1, fakeFile("c"));
-    await reAdded(env);
+    const old = actions.retrySend("tx-1");
+    actions.stage(D1, [fakeFile("b"), fakeFile("c")]);
+    await reAdded(env, 80);
     expect(last(G1)).toMatchObject({ status: "failed", error: { code: "stale" } });
     actions.retrySend("tx-1");
-    expect(up.calls[0].signal.aborted).toBe(true);
-    expect(up.calls.map((c) => c.file.name)).toEqual(["alt", "b", "c", "alt"]);
-    up.finish(0); // the old one ends late: no effect
-    await settle();
-    expect(up.calls).toHaveLength(4);
-    for (const i of [1, 2, 3]) up.finish(i);
-    await settle();
-    for (const name of ["x", "y", "z"]) actions.sendFile(D1, fakeFile(name));
-    expect(up.calls.map((c) => c.file.name).slice(4)).toEqual(["x", "y", "z"]); // no slot leaked
-  });
-
-  it("retrying an entry whose old upload still waits in the queue starts one upload, not two", async () => {
-    const env = await loaded();
-    const { actions, up } = env;
-    for (const name of ["a", "b", "c"]) actions.sendFile(D1, fakeFile(name));
-    const old = actions.sendFile(G1, fakeFile("waiting"));
-    await reAdded(env);
-    actions.retrySend("tx-4");
     await expect(old).resolves.toMatchObject({ ok: false, error: { code: "stale" } });
-    up.finish(0);
-    await settle();
-    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "waiting"]);
+    expect(up.calls[1].signal.aborted).toBe(true);
+    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "a", "b", "c", "a"]);
     up.finish(1);
-    up.finish(2);
     await settle();
-    expect(up.calls).toHaveLength(4);
+    expect(up.calls).toHaveLength(5);
+    for (const i of [2, 3, 4]) up.finish(i);
+    await settle();
+    actions.stage(D1, ["x", "y", "z"].map((name) => fakeFile(name)));
+    expect(up.calls.slice(5).map((c) => c.file.name)).toEqual(["x", "y", "z"]);
   });
 
-  it("stop() aborts uploads and settles them: failed, retryable after start", async () => {
-    const { actions, up, layer, last } = await loaded();
-    const running = actions.sendFile(D1, fakeFile("a"));
-    const queued = [1, 2, 3].map((n) => actions.sendFile(D1, fakeFile(`q${n}`)));
-    layer.stop();
-    expect(up.calls[0].signal.aborted).toBe(true);
-    await expect(running).resolves.toMatchObject({ ok: false, error: { code: "stopped" } });
-    await Promise.all(queued);
+  it("another retry replaces the earlier stay's queued upload exactly once", async () => {
+    const env = await staleSends();
+    const { actions, up } = env;
+    actions.stage(D1, ["b", "c", "d"].map((name) => fakeFile(name)));
+    const old = actions.retrySend("tx-1");
+    await reAdded(env, 80);
+    actions.retrySend("tx-1");
+    await expect(old).resolves.toMatchObject({ ok: false, error: { code: "stale" } });
+    up.finish(1);
     await settle();
-    expect(up.calls).toHaveLength(3);
+    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "d", "a"]);
+    up.finish(2);
+    up.finish(3);
+    await settle();
+    expect(up.calls).toHaveLength(5);
+  });
+
+  it("stop settles running and queued re-uploads and they can be retried after restart", async () => {
+    const { actions, up, layer, last } = await staleSends(["a", "b", "c", "d"]);
+    const retries = [1, 2, 3, 4].map((n) => actions.retrySend(`tx-${n}`));
+    expect(last(G1).upload.phase).toBe("queued");
+    layer.stop();
+    expect(up.calls.slice(4).every((c) => c.signal.aborted)).toBe(true);
+    for (const retry of retries) await expect(retry).resolves.toMatchObject({ ok: false, error: { code: "stopped" } });
+    await settle();
+    expect(up.calls).toHaveLength(7);
     expect(layer.getSnapshot().model.pending["tx-1"]).toMatchObject({ status: "failed", upload: null, error: { code: "network_error" } });
     layer.start();
     await settle();
-    expect(last(D1)).toMatchObject({ status: "failed" });
+    expect(last(G1)).toMatchObject({ status: "failed" });
     actions.retrySend("tx-1");
-    expect(up.calls).toHaveLength(4);
-    expect(up.calls[3].file.name).toBe("a");
+    expect(up.calls).toHaveLength(8);
+    expect(up.calls[7].file.name).toBe("a");
   });
 
-  it("the three slots are free again after stop()", async () => {
-    const { actions, up, layer } = await loaded();
-    for (const name of ["a", "b", "c"]) actions.sendFile(D1, fakeFile(name));
-    layer.stop();
-    layer.start();
-    await settle();
-    actions.sendFile(D1, fakeFile("d"));
-    expect(up.calls.map((c) => c.file.name)).toEqual(["a", "b", "c", "d"]);
-  });
-
-  it("refuses a conversation I am not in and a non-file", async () => {
-    const { actions, up } = await loaded();
-    await expect(actions.sendFile("nope", fakeFile("a"))).resolves.toMatchObject({ ok: false, error: { code: "not_found" } });
-    await expect(actions.sendFile(D1, null)).resolves.toMatchObject({ ok: false, error: { code: "invalid_request" } });
-    expect(up.uploadAttachment).not.toHaveBeenCalled();
-  });
-
-  it("a queued file never merges with a text message of mine that happens to read the same as its caption", async () => {
-    const { actions, transport, messages } = await loaded();
-    actions.sendFile(D1, fakeFile("a"), { text: "hi" });
-    transport.socket.emit({ type: "message", message: wire(D1, 4, ME_ID, "hi") });
-    expect(messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4", "tx:tx-1"]);
-    expect(messages(D1).at(-1).from).toBe(ME);
+  it("a queued file stays separate from my text with the same caption", async () => {
+    const { actions, transport, messages } = await staleSends(["a"], "hi");
+    actions.stage(D1, ["b", "c", "d"].map((name) => fakeFile(name)));
+    actions.retrySend("tx-1");
+    transport.socket.emit({ type: "message", message: wire(G1, 62, ME_ID, "hi") });
+    expect(messages(G1).map((m) => m.id)).toEqual(["m60", "m61", "m62", "tx:tx-1"]);
+    expect(messages(G1).at(-1)).toMatchObject({ from: ME, caption: "hi", upload: { phase: "queued" } });
   });
 });
 

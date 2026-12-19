@@ -242,11 +242,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return send(conversationId, { text: body, replyToSeq, mentions: body === cleaned.text ? cleaned.mentions : [], clientTxn });
   }
 
-  // ───────── file messages: upload (at most MAX_UPLOADS at once, the rest wait in order), then send
+  // ───────── upload slots shared by staged files, single-file retries and album re-uploads
 
   /** clientTxn → the File being sent; kept until the message is sent or discarded, so a failed upload can retry. */
   const files = new Map();
-  /** clientTxn → {resolve, token, controller, counted, cancelled}: the upload job of an entry that is queued or uploading. */
+  /** A retry after rejoining needs a new upload under the original clientTxn. */
   const jobs = new Map();
   const waiting = [];
   let uploading = 0;
@@ -351,25 +351,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   }
 
   /**
-   * Sends a picked file as a message: shown as unsent at once (with progress), uploaded when one of the
-   * MAX_UPLOADS slots is free, then sent with the same clientTxn. A file over MAX_FILE_BYTES is refused without a
-   * request or an entry. `text` is an optional caption. Resolves {ok, clientTxn, error?} when it was sent or failed.
-   */
-  function sendFile(conversationId, file, { text = "", replyToSeq = null } = {}) {
-    if (!getModel().conversations[conversationId]) return refused("not_found");
-    if (!file || !Number.isFinite(file.size)) return refused("invalid_request");
-    if (file.size > MAX_FILE_BYTES) return refused("too_large");
-    const clientTxn = uuid();
-    const caption = typeof text === "string" ? messageText(wellFormed(text.replaceAll("\u0000", ""))) : "";
-    // Forget files of entries that are gone (another account signed in, the conversation was left).
-    for (const key of files.keys()) if (!getModel().pending[key]) files.delete(key);
-    files.set(clientTxn, file);
-    toNewest(conversationId);
-    setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq, file: { name: file.name, size: file.size }, at: now() }));
-    return queueUpload(clientTxn, conversationId);
-  }
-
-  /**
    * Stops an upload that is queued or running, or removes a failed one, and removes its message. Not possible
    * once the file is uploaded (the message is being sent, or waits for a retry). Returns {ok} or {ok: false, error}.
    */
@@ -398,7 +379,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return deliverAlbum(clientTxn);
     }
     // A staged file refused so that the same id would be refused again (its upload swept): 编辑 instead (F6).
-    if (p.staged && stagedFileOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
+    if (p.file && stagedFileOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
     // (An upload of an earlier stay is not reused either: it is uploaded again into this one.)
     if (p.file && (!p.attachment || p.error?.code === "stale")) {
       if (!files.has(clientTxn)) return refused("not_found", clientTxn);
@@ -418,10 +399,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   // ───────── files staged for one message, and albums (design 2026-12-01 §5, §4.2-4.3)
   //
-  // Each conversation stages its own chips and quote (model.js `staged`); every chip uploads at once, in the same MAX_UPLOADS places
-  // as a file sent as before. 发送 sends 0 or 1 file through today's route, exactly as before (the entry is a text's or a file's, and
-  // is retried as one), and 2-10 through the album route under one clientTxn, its payload frozen. Only an album's failure asks the
-  // sender's lookup before anything returns to the composer or is said to have failed for good.
+  // Each conversation stages its own chips and quote. Chips start uploading as slots open. 发送 sends text or one file
+  // through sendMessage, and 2-10 files through sendAlbum under one clientTxn with a frozen payload.
 
   /** A slot's release: once, and never into the places of an earlier stop() (they were all freed then). */
   let slotEpoch = 0;
@@ -799,12 +778,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     toNewest(conversationId);
     const clientTxn = uuid();
     if (items.length === 1) {
-      // One file: exactly a file sent as before (its entry, its retry); its File moves to that entry.
+      // Keep the file with the pending message so it can be uploaded again after a change of stay.
       const [item] = items;
       const file = stagedFiles.get(item.key)?.file;
       releaseFile(item.key);
       if (file) files.set(clientTxn, file);
-      setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked, staged: true }));
+      setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked }));
       setModel(setUploaded(getModel(), clientTxn, { id: item.id, name: item.name, size: item.size, inline: item.inline }));
       return deliverFile(clientTxn);
     }
@@ -1939,7 +1918,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         return { ok: false, code: error.code };
       }
     },
-    sendFile,
     cancelUpload,
     retrySend,
     markRead,
@@ -1962,7 +1940,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const p = getModel().pending[clientTxn];
       if (p?.attachments) return reviseAlbum(clientTxn);
       // A staged file comes back the same way (F5-F6); a text as before.
-      if (p?.staged) return reviseFile(clientTxn);
+      if (p?.file) return reviseFile(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).

@@ -853,8 +853,8 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(inCard().getByRole("button", { name: "断开" })).toBeTruthy();
   });
 
-  it("定时处理 is hidden: neither its row nor its button, even for a full form with times set", async () => {
-    await openPage({ ...LOCAL, schedule: ["09:00"] });
+  it("定时处理 stays hidden even for a full form", async () => {
+    await openPage(LOCAL);
     expect(card().textContent).not.toContain("定时处理");
     expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
   });
@@ -889,15 +889,15 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
           releaseConfirm = () => resolve({ connectionId: "00000000-0000-4000-8000-00000000cc09" });
         }),
     });
-    const two = { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" };
+    const two = { ...agentOf(AG2, { model: null, external: LOCAL }), handle: "two", name: "二号" };
     const listAgents = async () => {
       reads += 1;
       throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
     };
     await openApp1({
-      external: { ...LOCAL, schedule: ["09:00"] },
+      external: LOCAL,
       principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }],
-      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: null, external: { ...LOCAL, schedule: ["09:00"] } }), two] }) },
+      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: null, external: LOCAL }), two] }) },
       api: { listAgents },
     });
     fireRail();

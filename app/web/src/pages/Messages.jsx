@@ -8,7 +8,7 @@ import { socialOn, supervisorLabel } from "../state/social.js";
 import { EXTERNAL_COPY, namesAgent, replyPoints, withPictureLabel } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
-import { failureText, retryHopeless } from "../data/uploadErrors.js";
+import { failureText } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
@@ -688,7 +688,6 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
               <span className="failed">
                 <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
               </span>
-              {msg.kind === "file" && <span className="muted">{failureText(msg.error)}</span>}
               {msg.error?.code === "bad_mentions" && (
                 <>
                   <span className="muted">{STALE_MENTION_TEXT}</span>
@@ -697,14 +696,9 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
                   </Btn>
                 </>
               )}
-              {!(msg.kind === "file" && retryHopeless(msg.error)) && msg.error?.code !== "bad_mentions" && (
+              {msg.error?.code !== "bad_mentions" && (
                 <Btn small onClick={retry}>
                   <RotateCw size={14} aria-hidden="true" /> 重试
-                </Btn>
-              )}
-              {msg.upload === null && msg.kind === "file" && !msg.attachment.id && (
-                <Btn small onClick={cancelUpload}>
-                  取消
                 </Btn>
               )}
             </>
