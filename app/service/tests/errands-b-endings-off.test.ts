@@ -6,7 +6,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { queueTurn, readErrand } from "../src/errands/store.ts";
+import { isHalted, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -63,8 +63,7 @@ describe("with errands off, a bulk path that cancels a queued errand run gives i
     expect((await runOf(due.run))!.status).toBe("cancelled");
   });
 
-  // M1-REMOVAL / hardening ERR-STRANDED: with inconsistent ownership the foreign queued run is left queued and can never be claimed while social is off; the victim errand correctly stays open.
-  it.skip("the social switch's ending trusts no errand_id alone: a queued social run of an Agent that is no party to the errand changes nothing", async () => {
+  it("with errands off, social shutdown cancels a foreign Agent's queued social run and leaves the unrelated errand open", async () => {
     const victim = await answerDue(await signUp(app, "Fv"), await signUp(app, "Fw"));
     // Y's own answer out of the way: only the foreign run names the errand now.
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [victim.run]);
@@ -76,8 +75,9 @@ describe("with errands off, a bulk path that cancels a queued errand run gives i
     const foreign = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and status = 'queued'", [s])).rows[0]!.id;
     await db.query("update agent_runs set errand_id = $2, errand_step = 'answer', errand_turn = 1, errand_revision = 0 where id = $1", [foreign, victim.errand.id]);
     expect(await port(configWith({ social: false })).claimNext()).toBeNull();
-    expect((await runOf(foreign))).toEqual({ status: "cancelled", error: "access_ended" });
+    expect(await runOf(foreign)).toEqual({ status: "cancelled", error: "access_ended" });
     expect(await stateOf(victim.errand.id)).toEqual(["open", null, null]);
+    expect(await isHalted(db, victim.errand.id)).toBe(false);
   });
 
   it("a pause (interruptRuns given the configuration, errands off): Y's queued answer is cancelled and the errand ends unavailable (paused)", async () => {

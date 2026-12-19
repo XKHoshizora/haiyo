@@ -178,7 +178,6 @@ import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.
 import { errandGuardCount } from "../errands/judge.ts";
 import { crossSwitchOff } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
-import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { countedJudge } from "../judge/day.ts";
@@ -1256,13 +1255,10 @@ async function errandAfterEnd(
       revision: state.errand_revision,
       threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
     };
-    // Milestone 2, R2 (D6): X's lifted step whose post found its basis moved (marked `notes_changed`: the record of the snapshot its input
-    // was read in is not the state at the post, or the text was not the one checked) regenerates ONCE from the new state, free — its turn
-    // owed again (`requeueOnce` free: the thread's one retry untouched), while its turn is still due. The second such end of the same turn
-    // is a lost turn: milestone 1's rules below (the sweep's one retry, then `unavailable (lost)`).
+    // A moved basis allows one immediate regeneration per attempt without spending the lost-turn retry.
+    // This decides when X tries again. A new reply from P already counted at the insertion of its step.
     // Fix round 1, finding 7: counted PER ATTEMPT (§5: a lost step retried "with its regeneration") — the turn's step runs in order, the
-    // unbroken run of `notes_changed` ends that closes with this one: odd, this run began its attempt (free regeneration); even, it was that
-    // attempt's regeneration (a lost turn). So a retry after a lost turn has its own regeneration, and its second difference is lost.
+    // unbroken run of `notes_changed` ends that closes with this one: odd starts an attempt, even ends its regeneration.
     if (
       state.errand_step === "step" &&
       side === "initiator" &&
@@ -1281,14 +1277,11 @@ async function errandAfterEnd(
         const again = await requeueOnce(t, errand.id, "initiator", "step", { ...clamp, free: true });
         return again === "deferred" || again === "spent" ? null : { errandId: errand.id, queued: again };
       }
-      // P4 (N7; the brief's item 4): on a PERSON thread the second miss posts nothing and leaves the step OWED — never a lost turn, never
-      // queued here. It cannot loop: a regeneration is made only on an odd chain (above), and nothing here queues a run; the owed step is
-      // taken again by what takes any owed row — P's next tagged reply, the sweep's pass, any run of X's in S ending — and that run's own
-      // misses are counted from its turn's chain again (one more free regeneration, then owed again). ONELIFE-4: that next attempt is
-      // paid for here — what P wrote during this regeneration is P's next step, counted (`personStepLeft`).
+      // A second stale draft waits for the next sweep or send. A newer reply already counted its step when
+      // it was first owed. A change to the owner's notes alone must leave the step owed too.
       if (isPerson(errand)) {
         await owe(t, errand.id, "initiator", "step", { keep: true, ...clamp });
-        return personStepLeft(t, config, run.id, errand);
+        return null;
       }
     }
     // R7x, finding 2 (D6): X's extension whose post found its basis moved (errands/extension.ts `acceptExtension`: the record of the snapshot
@@ -1321,12 +1314,6 @@ async function errandAfterEnd(
         return null;
       }
     }
-    // ONELIFE-4: X's step on a PERSON card that posted — P's reply that came after its post (the run still `running`, so its step was owed
-    // uncounted) is P's next step: counted here, before the end below takes it (`personStepLeft`; at the cap the card closes instead).
-    if (state.errand_step === "step" && side === "initiator" && end.status === "done" && isPerson(errand) && errand.state === "open") {
-      const closed = await personStepLeft(t, config, run.id, errand);
-      if (closed !== null) return closed;
-    }
     // A final or late report for a distinct owner retries by obligation. Interim reports follow the turn.
     const byObligation =
       state.errand_step === "report" &&
@@ -1346,32 +1333,6 @@ async function errandAfterEnd(
   if (!owes || !config.errands.enabled) return null;
   const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, clamp);
   return owed === null ? null : { errandId: null, queued: owed };
-}
-
-/**
- * ONELIFE-4 (hardening before the trial, money; design 2026-12-08-person-card-one-life.md §3: "one step per counted reply, plus one free
- * regeneration when P writes again while X writes"): the step a reply of P's left owed WHILE X's step run `runId` was running — counted
- * nothing then (person-thread.ts `personSend`: that run was to answer it, or be regenerated free) — settled at that run's end, under its
- * locks (S → X → the errand), once no free regeneration will take it: the run's post stood, or the run WAS the regeneration (an even
- * chain). A tagged reply of P's newer than what the run was written on (`personReplyNewer`) is P's next step: `target_turns` and
- * `target_fuse` + 1, as P's reply would have counted with no run of X's active — at the cap the card closes `fuse_turns` here
- * (`closePerson`), X answering nothing (as P's cap-making reply closes it). No newer reply (a regeneration refused for A's supplement
- * alone: A's own act) → nothing counted. Only on a card R-open finds open (`personOpen`): a card halted or due to close is closed by its
- * own ending, which runs nothing more. What the close did (for after commit), or null.
- */
-async function personStepLeft(t: Tx, config: Pick<Config, "errands" | "social">, runId: string, errand: ErrandRow): Promise<ErrandNext | null> {
-  const owed = await t.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step'", [errand.id]);
-  if ((owed.rowCount ?? 0) === 0 || !(await personReplyNewer(t, runId, errand))) return null;
-  const e = await lockErrand(t, errand.id);
-  if (e === null || (await personOpen(t, e, Date.now(), { config })) !== "ok") return null;
-  const counted = await t.query<{ fuse: number }>(
-    "update errands set target_turns = target_turns + 1, target_fuse = target_fuse + 1 where id = $1 and state = 'open' returning target_fuse as fuse",
-    [e.id],
-  );
-  const fuse = counted.rows[0]?.fuse;
-  if (fuse === undefined || fuse < config.errands.turnsPerSide) return null;
-  const closed = await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" });
-  return closed === null ? null : { errandId: e.id, ended: closed.ended, queued: closed.queued };
 }
 
 /**
@@ -1773,6 +1734,7 @@ export class DbAgentPort implements AgentPort {
     );
     if (found[0]?.found !== true) return;
     const withErrands = found[0].errand === true;
+    const participant = "x.id = r.errand_id and r.agent_id in (x.initiator_id, x.target_id)";
     const { rows, errands } = await this.deps.db.tx(async (t) => {
       // Errands (fix round 1, ruling f): an errand whose run is queued here cannot go on with the switch off — it ends `unavailable`
       // (`switch`) in this transaction, its rows locked before any run row (L2), so the run's cancelling is that ending's one outcome.
@@ -1786,8 +1748,7 @@ export class DbAgentPort implements AgentPort {
         : (
             await t.query<{ id: string }>(
               `select e.id from errands e
-                where e.id in (select r.errand_id from agent_runs r join errands x on x.id = r.errand_id
-                                where ${queuedSocial} and r.agent_id in (x.initiator_id, x.target_id))
+                where e.id in (select r.errand_id from agent_runs r join errands x on ${participant} where ${queuedSocial})
                 order by e.id for update of e`,
             )
           ).rows.map((e) => e.id);
@@ -1813,15 +1774,15 @@ export class DbAgentPort implements AgentPort {
         await endCancelled(t, cancelling.rows, "switch", { withSide: false, lateReports: this.deps.config.errands.lateReports });
         for (const id of new Set(cancelling.rows.map((c) => c.errand_id!))) errands.push({ errandId: id });
       }
-      // R1S S5: once reports go by obligation, an errand run is cancelled here only when its errand was locked above, BEFORE the run rows —
-      // one queued after that look (its errand never locked here) is left queued for the next cleanup or the sweep, never cancelled with
-      // its errand's lock taken after the run's.
+      // The run's own social conversation qualifies it for cancellation. Only a participant's run needs
+      // its errand locked first. A participant that arrived after the lookup waits for the next pass.
+      const foreign = withErrands ? ` or not exists (select 1 from errands x where ${participant})` : "";
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
-            `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
-                and (r.errand_id is null or r.errand_id = any($2::uuid[]))
-              returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
-            [ids, errandIds],
-        );
+        `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
+            and (r.errand_id is null or r.errand_id = any($2::uuid[])${foreign})
+          returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
+        [ids, errandIds],
+      );
       await dropWaiting(t, waitingSocial, []);
       return { rows: ended.rows, errands };
     });

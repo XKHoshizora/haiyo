@@ -9,6 +9,7 @@ import { clampParams, heldBackSql, type QueueClamp } from "./basis.ts";
 import { CLOSING, closeOpenedErrand, summarySql, type TargetLineCode } from "./deliver.ts";
 // (A cycle, as deliver.ts is: `closePerson` is read only when `endErrand` is called, never while the modules load.)
 import { closePerson } from "./person-close.ts";
+import { personReplyNewer } from "./person-thread.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -480,12 +481,25 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   if (!rows[0]) return null;
   const e = toErrand(rows[0]);
   const side: Side = e.initiatorId === at.agentId ? "initiator" : "target";
-  const marker = (side === "initiator" ? rows[0].take_initiator : rows[0].take_target) as Owed;
+  let marker = (side === "initiator" ? rows[0].take_initiator : rows[0].take_target) as Owed;
   const active = await t.query(
     "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
     [at.agentId, at.conversationId],
   );
   if ((active.rowCount ?? 0) > 0) return null;
+  // A fresh supplement goes first. If P invalidated its draft, take P's counted step before paying for
+  // another draft, including when the sweep takes it. A withdrawal can reuse the same revision.
+  if (marker === "extension" && isPerson(e) && e.nextSide === "initiator" && e.initiatorTurns < (clamp.turnsPerSide ?? 1)) {
+    const draft = await t.query<{ id: string }>(
+      `select r.id from agent_runs r join errand_extensions x on x.errand_id = r.errand_id and x.revision = r.errand_revision
+        where r.errand_id = $1 and r.errand_revision = $2 and r.errand_step = 'extension' and r.agent_id = $3
+          and r.created_at >= x.created_at and r.errand_wrote_on is not null
+          and exists (select 1 from errand_owed o where o.errand_id = r.errand_id and o.side = 'initiator' and o.kind = 'step')
+        order by r.created_at desc, r.id desc limit 1`,
+      [e.id, e.revision + 1, e.initiatorId],
+    );
+    if (draft.rows[0] && (await personReplyNewer(t, draft.rows[0].id, e))) marker = "step";
+  }
   const forRevision = marker === "extension" ? e.revision + 1 : e.revision;
   // R3, carried K1 (R2S review, D1; fix round 1, finding 2): once reports go by obligation, a final or a late with NO endpoint (a legacy
   // row, written from milestone 1's marker by 084's Up or by milestone 1's `owe` before the flip) is BOUND before its run is made: a final

@@ -5,7 +5,7 @@ import { NOTHING, type RunEnd } from "../src/agents/runtime/port.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, readErrand } from "../src/errands/store.ts";
+import { addReport, isHalted, queueTurn, readErrand } from "../src/errands/store.ts";
 import type { Owed, Side } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -78,9 +78,7 @@ describe("every ending of an errand run makes one outcome", () => {
     expect(await linesOf(due.errand.id)).toEqual(["unavailable_self"]);
   });
 
-  // Fix round 2, ruling 5 (the review's I2, "fixed with a new problem"): the switch's bulk ending trusted a queued run's errand_id alone.
-  // M1-REMOVAL / hardening ERR-STRANDED: with inconsistent ownership the foreign queued run is left queued and can never be claimed while social is off; the victim errand correctly stays open.
-  it.skip("the social switch off trusts no errand_id alone: a queued social run of an Agent no party to the errand leaves that errand open", async () => {
+  it("social shutdown cancels a foreign Agent's queued social run and leaves the unrelated errand open", async () => {
     const victim = await answerDue(await signUp(app, "Fv"));
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [victim.run]);
     const owner = await signUp(app, "Fo");
@@ -93,7 +91,8 @@ describe("every ending of an errand run makes one outcome", () => {
     expect(await port(configWith({ social: false })).claimNext()).toBeNull();
     expect((await db.query("select status, error from agent_runs where id = $1", [foreign])).rows).toEqual([{ status: "cancelled", error: "access_ended" }]);
     const e = (await readErrand(db, victim.errand.id))!;
-    expect([e.state, e.endReason]).toEqual(["open", null]);
+    expect([e.state, e.endReason, e.endCause]).toEqual(["open", null, null]);
+    expect(await isHalted(db, victim.errand.id)).toBe(false);
   });
 
   // Fix round 2, ruling 5 (the review's I5): the notes pass finished while a LATER ordinary reply — one that did not ask — held X's slot
