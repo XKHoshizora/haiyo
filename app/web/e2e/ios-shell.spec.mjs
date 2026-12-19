@@ -2,7 +2,7 @@
 // as the shell's WKWebView does) answers the bridge. Sign-in → the phone is registered (the service has the row) → sign-out unbinds it, in
 // order; a tapped notification opens its page; pause lets the socket go and resume catches up; in an ordinary browser none of it exists.
 import { test, expect } from "./support/fixtures.mjs";
-import { befriend, newIdentity, registerVerified, sendApi } from "./support/accounts.mjs";
+import { befriend, newIdentity, registerVerified, sendApi, signInApi } from "./support/accounts.mjs";
 import { chatPane, goTo, rail, signInUi, signOutUi } from "./support/app.mjs";
 import { pushDevicesOf } from "./support/db.mjs";
 import { REMOTE } from "./support/env.mjs";
@@ -55,6 +55,23 @@ function fakeShell({ push, token, env }) {
 
 const emit = (page, name, detail) => page.evaluate(([n, d]) => window.dispatchEvent(new CustomEvent(`haiyo:${n}`, { detail: d })), [name, detail]);
 const shellOrder = (page) => page.evaluate(() => window.__shell.order);
+
+test("the same phone follows a changed cookie even while the previous session still lives", async ({ people }) => {
+  const first = await people.member("First", { open: false });
+  const second = await people.member("Second", { open: false });
+  await first.context.addInitScript(fakeShell, { push: "granted", token: TOKEN, env: "production" });
+  const page = await people.openApp(first);
+  const counts = async () => [(await pushDevicesOf(first.id)).length, (await pushDevicesOf(second.id)).length];
+  await expect.poll(counts).toEqual([1, 0]);
+  await expect.poll(() => page.evaluate(() => window.__shell.sockets)).toContain("open");
+  await emit(page, "pause");
+  await expect.poll(() => page.evaluate(() => window.__shell.sockets)).toContain("close:1000");
+  await signInApi(first.context.request, second);
+  await emit(page, "resume");
+  await expect.poll(counts).toEqual([0, 1]);
+  await signOutUi(page);
+  await expect.poll(counts).toEqual([0, 0]);
+});
 
 test("sign in → the phone is registered at the service → sign-out unbinds it, then clears the badge, then ends the session", async ({ people }) => {
   const identity = newIdentity("Shell");

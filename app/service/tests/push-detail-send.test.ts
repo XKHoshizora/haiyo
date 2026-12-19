@@ -119,11 +119,11 @@ async function slotTaken(tag: string): Promise<{ release: () => Promise<void> }>
 /** Long enough for a push decided now to have reached the APNs client and to be waiting there for the slot. */
 const queued = () => wait(300);
 
-test("a phone signed over while the sender's avatar link is made gets nothing of the first account's alert", async () => {
+test.each(["switch", "hide", "block", "leave", "delete"])("the phone gets no stale preview when things change during avatar conversion (%s)", async (change) => {
   const a = await signUp(app, "ns_switch_a");
   const b = await signUp(app, "ns_switch_b");
   const d = await signUp(app, "ns_switch_d");
-  const { conversationId } = await befriend(app, a, b);
+  const conversationId = change === "switch" ? (await befriend(app, a, b)).conversationId : await group(app, a, a.id.slice(0, 8), [b, d]);
   await db.query("update principals set avatar_key = $2 where id = $1", [a.id, a.id]);
   await choose(b, "full");
   // Let the app finish before the phone is registered. Only this notifier sees the post with the phone present, and
@@ -133,15 +133,19 @@ test("a phone signed over while the sender's avatar link is made gets nothing of
   const token = await phone(b);
   const { rows } = await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.seq = $2`, [conversationId, seq]);
   const events = createConversationEvents();
-  let moved = false;
+  let changed = false;
   const notifier = createNotifier({
     db, conversations: events, log: app.log, missing: [], malformed: [], links: true, everyMs: 0, read: app.deps.config,
     apns: { send: (n) => real!.send(n), close: async () => {} },
     presence: { hasSocketFor: () => false, probe: async () => false },
     avatars: {
       async url() {
-        await phone(d, token);
-        moved = true;
+        if (change === "switch") await phone(d, token);
+        if (change === "hide") await choose(b, "none");
+        if (change === "block") expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
+        if (change === "leave") expect((await api(app, b, "DELETE", `/api/conversations/${conversationId}/members/${b.id}`)).status).toBe(200);
+        if (change === "delete") await db.query("delete from messages where conversation_id = $1 and seq = $2", [conversationId, seq]);
+        changed = true;
         return null;
       },
     },
@@ -149,7 +153,12 @@ test("a phone signed over while the sender's avatar link is made gets nothing of
   try {
     events.publish({ messages: rows.map(toStored), conversations: [] }, app.log);
     await notifier.idle();
-    expect(moved).toBe(true);
+    expect(changed).toBe(true);
+    if (change !== "switch") {
+      expect(to(token).map((r) => unbadged(r.body) === today(conversationId))).toEqual([true]);
+      expect(notifier.flush().unreadDetail ?? 0).toBe(0);
+      return;
+    }
     // Not even the generic alert: it would still name the first account's conversation.
     expect(to(token)).toHaveLength(0);
     const counted = notifier.flush();

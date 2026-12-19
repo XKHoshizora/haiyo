@@ -4,15 +4,16 @@ import { PRODUCT_NAME } from "../brand.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { alertSeatsSql, mutedSql } from "../conversations/attention.ts";
+import { visibleJoin } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
 import { countsForPush, type StoredMessage } from "../messages/model.ts";
 import type { ReadConfig } from "../messages/read.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { unreadTotal } from "../sync/unread.ts";
-import { acceptedAlert, errandAlert, groupAlert, namedMessage, requestAlert, waitingAlert, type Alert, type NamedAlert } from "./alert.ts";
+import { acceptedAlert, errandAlert, groupAlert, messageBlocked, namedMessage, requestAlert, waitingAlert, type Alert, type NamedAlert } from "./alert.ts";
 import { CLOSE_GRACE_MS, CONFIGURATION_FAILURES, type ApnsClient, type ApnsFailure } from "./apns.ts";
 import type { AvatarKind } from "./avatar-link.ts";
-import { getNotificationDetail, type NotificationDetail } from "./detail.ts";
+import { DEFAULT_NOTIFICATION_DETAIL, getNotificationDetail, type NotificationDetail } from "./detail.ts";
 import { removeDeadDevice, removeExpiredDevices, type PushDevice, type PushEnv } from "./devices.ts";
 import { cutText, jsonBytes, PUSH_PAYLOAD_BYTES } from "./preview.ts";
 
@@ -818,17 +819,28 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       mention: a.mention,
     };
   }
-  async function stillTheirs(t: Phone | MessageTarget): Promise<boolean> {
+  async function stillTheirs(t: Phone | MessageTarget, preview?: NotificationDetail): Promise<"current" | "generic" | null> {
     // The sender can wait for a place or retry without ever probing a socket. At both ownership
     // checks a read of this message has the same effect as a read during a probe.
-    const { rowCount } = await db.query(
-      `select 1 from push_devices d
+    // Converting a picture can wait on storage. Check the preview against the same snapshot as
+    // the phone. The original stay still earns a banner after departure, but no longer its words.
+    const params = [t.id, t.token, t.principalId, ...("membershipId" in t ? messageParams(t) : [])];
+    const allowed = preview ? `coalesce((select notification_detail from accounts where principal_id = d.principal_id),
+                                      '${DEFAULT_NOTIFICATION_DETAIL}') = $${params.length + 1}` : "true";
+    if (preview) params.push(preview);
+    const visible = preview && "membershipId" in t && !("removed" in t) ? `and exists (
+      select 1 from (select $3::uuid as reader_id) r cross join messages m ${visibleJoin("r.reader_id")}
+        join principals p on p.id = m.sender_id
+       where vis.id = $4 and m.seq = $5 and not (m.body @> '{"removed":true}') and not ${messageBlocked("r.reader_id")})` : "";
+    const { rowCount, rows } = await db.query<{ allowed: boolean }>(
+      `select ${allowed} ${visible} as allowed from push_devices d
         where d.id = $1 and d.token = $2 and d.principal_id = $3
           and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())
           ${"membershipId" in t ? `and ${notRead(4, t)}` : ""}`,
-      [t.id, t.token, t.principalId, ...("membershipId" in t ? messageParams(t) : [])],
+      params,
     );
-    return (rowCount ?? 0) > 0;
+    if (!rowCount) return null;
+    return !preview || rows[0]?.allowed ? "current" : "generic";
   }
   /** A person's number on the app icon (sync/unread.ts): one statement, outside any transaction. */
   const numberOf = deps.unreadTotal ?? (async (principalId: string): Promise<number> => (await unreadTotal(db, principalId, read)).total);
@@ -883,6 +895,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     // fallback: a failed check gives us no permission to send even the conversation id.
     if (!(await stillTheirs(t).catch(() => false))) return null;
     let payload: string;
+    let preview: NotificationDetail | undefined;
     try {
       const detail = await getNotificationDetail(db, t.principalId);
       const alert: Alert | NamedAlert | null = detail === "none" ? null : await kind.alert(db, read, t, detail);
@@ -892,6 +905,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       else if (isNamed(alert) && kind.named) {
         payload = kind.named(t, alert, await identityOf(alert), badge.value);
       } else payload = kind.withAlert(t, alert, badge.value);
+      if (alert) preview = detail;
     } catch {
       stats.unreadDetail = (stats.unreadDetail ?? 0) + 1;
       payload = kind.payload(t, undefined);
@@ -899,7 +913,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     // Even reading just the setting takes time. Another device may have read the message meanwhile,
     // or the phone changed hands. Every preview choice and every retry must pass here, badge or none.
     if (kind.checkAtSend && !(await kind.stillWanted(db, t).catch(() => false))) return null;
-    return (await stillTheirs(t).catch(() => false)) ? payload : null;
+    const phone = await stillTheirs(t, preview).catch(() => null);
+    if (!phone) return null;
+    return phone === "generic" ? kind.payload(t, badge.value) : payload;
   }
 
   /**
