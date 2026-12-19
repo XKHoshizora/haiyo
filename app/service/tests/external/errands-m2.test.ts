@@ -16,8 +16,8 @@ import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { askFromRun, createAskTool } from "../../src/errands/ask.ts";
-import type { Built, QueueClamp } from "../../src/errands/basis.ts";
-import { errandAsks, runEnded } from "../../src/errands/engine.ts";
+import type { QueueClamp } from "../../src/errands/basis.ts";
+import { errandAsks } from "../../src/errands/engine.ts";
 import { INTENT_QUESTION } from "../../src/errands/judge.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../../src/errands/store.ts";
@@ -49,8 +49,7 @@ const intentIs = (p: number): Record<string, number> =>
 const base = hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } });
 const { app, db } = useApp({ ...base, config: { ...base.config, judge: JUDGE }, judge, agentWorker: false });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const quiet = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
 type World = { hub: ExternalHub; port: DbAgentPort; config: Config };
@@ -65,13 +64,12 @@ function world(): World {
   } as Config;
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
-    runEnded,
     askerAdmissible: async () => "ok",
     afterCommit: () => {},
     routeChecks: async () => ({ outcome: "reply", consults: false }),
   };
   const { conversations, reads, blobs } = app.deps;
-  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands, built: LIFTED });
+  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
   return { port, config, hub: new ExternalHub({ db, config, port, log: quiet }) };
 }
 
@@ -268,7 +266,7 @@ describe("agent_lost (the errands page D4, slice A A2 — correcting design §4.
     );
     expect(await port.endExternalRun({ ...ticket(th), id: again[0]!.id }, LOST, "running")).toBe(true);
     expect((await errandRow(th.errand.id)).state).toBe("ended");
-    await sweep({ db, config, log: quiet, post: async () => {}, notesPass: () => {}, built: LIFTED });
+    await sweep({ db, config, log: quiet, post: async () => {}, notesPass: () => {} });
     expect((await liveRuns(th.x, th.s)).filter((r) => r.step === "step")).toEqual([]);
   });
 

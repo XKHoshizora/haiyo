@@ -7,7 +7,6 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, currentMembership, peekConversation } from "../conversations/store.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
-import type { Built } from "../errands/basis.ts";
 import { closePolls } from "../messages/polls.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { hasReceiptUpdate, toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
@@ -137,11 +136,6 @@ export interface HubDeps {
   social: SocialEvents;
   reads: ReadEvents;
   log: Pick<FastifyBaseLogger, "error">;
-  /**
-   * Errands milestone 2 (errands/basis.ts; absent: the constants): which milestone's errand cards every message it pushes carries — the
-   * same as the outbox, sync and the pages (app.ts `Deps.built`; S2 fix round 2, #7).
-   */
-  built?: Built;
 }
 
 /**
@@ -838,7 +832,7 @@ export class Hub {
       `select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.id = any($2::bigint[])`,
       [conversationId, ids],
     );
-    const byReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
+    const byReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config);
     // The card loader checked visibility at the question's sequence, including for someone who joined since.
     for (const [reader, messages] of byReader) {
       for (const message of messages) if (message.card) this.push(reader, { type: "message", message, cardUpdate: true });
@@ -860,7 +854,7 @@ export class Hub {
     );
     if (!rows[0]) return;
     const stored = toStored(rows[0]);
-    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config, this.deps.built)).get(reader) ?? [];
+    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config)).get(reader) ?? [];
     // An errand's card or line by its notice's event; a report by its stored body (`report`: the wire carries it only to its owner, as the
     // errands' read adds it) — and only once the reader may read it at all (`message`).
     const errand = message !== undefined && ((message.system !== undefined && ERRAND_EVENTS.has(message.system.event)) || (stored.body as { report?: unknown }).report === true);
@@ -940,7 +934,7 @@ export class Hub {
           where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 order by m.seq`,
         [conversationId, after, toSeq],
       );
-      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
+      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config);
       for (const [reader, messages] of perReader) for (const message of messages) this.push(reader, { type: "message", message });
     }
     this.fanned.delete(conversationId);

@@ -5,7 +5,7 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { postAsAgent, type RoutedPost, type StepPost } from "../src/agents/conversation.ts";
-import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
+import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
 import { resetsBy, runEnded, type NextAdmissible } from "../src/errands/engine.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { deliver } from "../src/errands/deliver.ts";
@@ -18,28 +18,18 @@ import { addExtension, addReport, countRoute, owe, oweds, passExtension, postExt
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
-/**
- * Errands milestone 2, R4 (docs/design/2026-12-01-errands-m2-plan.md, the task table's row R4; D10, D2's resets), and the four findings
- * carried into it from R3 (errm2-R3-rereview-codex.md 1, 4, 5, 6):
- *   K1 — the WORKER's post is routed: `RouteChecks` asked before the post's transaction, the route and the run's `consult_owner` handed to
- *        the claim, `errand_thread_turns` logged after commit;
- *   K2 — A's closing line is the recorded cause of the ending (provisional, a fuse), never `done` for those;
- *   K3 — A's pending interim is served before X's step;
- *   K4 — both fuses at queue and at admission (no paid work past one), the next turn's budget between privacy and the fuse.
- * Every rule runs only with the clamp lifted; clamped, milestone 1 is unchanged.
- */
+/** Admission, interjections and queueing at the turn, time and budget limits. */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 
 const config = (over: Partial<Config["errands"]> = {}): Config => ({
   ...app.deps.config,
@@ -90,11 +80,10 @@ async function answerQueued(tag: string, o: { set?: Record<string, number | stri
 }
 
 /** A port and a by-hand worker over the seam's double `checks`, built `built`, with the toolbox (`consult_owner` noted). */
-function rig(checks: RouteChecks, built: Built = LIFTED, over: Partial<Config["errands"]> = {}) {
+function rig(checks: RouteChecks, over: Partial<Config["errands"]> = {}) {
   const c = config(over);
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
-    runEnded,
     askerAdmissible: async () => "ok",
     afterCommit: () => {},
     routeChecks: checks,
@@ -102,7 +91,7 @@ function rig(checks: RouteChecks, built: Built = LIFTED, over: Partial<Config["e
   };
   const { blobs, conversations, reads, searches } = app.deps;
   const toolbox = createToolbox({ db, blobs, searches, config: c, log, errands });
-  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built, toolbox });
+  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, toolbox });
   const gateway = scriptedGateway();
   const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
   return { gateway, worker };
@@ -132,7 +121,7 @@ const SUMMARY = "我们谈到周六中午，地点还没定。";
 /** A's lines (codes), in order. */
 const aLines = async (th: Thread) => (await linesOf(th.errand.id)).filter((l) => l.owner_id === th.a.id).map((l) => l.code);
 
-describe("K2 (R3 finding 4): A's closing line is the recorded cause of the ending (lifted)", () => {
+describe("K2 (R3 finding 4): A's closing line is the recorded cause of the ending", () => {
   test("X's final of a thread settled provisionally closes with `provisional`, by the fuse `fuse_turns` / `fuse_hours` — never `done`; a confident settling `done`", async () => {
     const cases = [
       ["k2prov", { unsure_run: 3 }, "unsure_low", "provisional"],
@@ -174,7 +163,7 @@ describe("K2 (R3 finding 4): A's closing line is the recorded cause of the endin
   });
 });
 
-describe("K3 (R3 finding 5): A's pending interim is served before X's step (lifted)", () => {
+describe("K3 (R3 finding 5): A's pending interim is served before X's step", () => {
   /** X owes its consultation's interim AND its next step (Y answered before X's consulting run ended); X's run has just ended. */
   async function both(tag: string, clamp: QueueClamp) {
     const a = await signUp(app, `r4a_${tag}`);
@@ -210,7 +199,7 @@ describe("K3 (R3 finding 5): A's pending interim is served before X's step (lift
   });
 });
 
-describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn's budget between privacy and the fuse (lifted)", () => {
+describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn's budget between privacy and the fuse", () => {
   test("admission: a thread 72 hours from opened_at admits no turn — the model is never called; the thread settles `hours`, X's final queued, the counts logged", async () => {
     const th = await answerQueued("k4hours");
     await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [th.errand.id]);
@@ -421,7 +410,7 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
   const postStep = (st: Awaited<ReturnType<typeof stepRunning>>, next: NextAdmissible) => {
     const step: StepPost = { basis: st.basis, revision: 0, text: STEP_TEXT, verdict: "clean" };
     const routed: RoutedPost = { route: { outcome: "reply", consults: false }, asksYou: async () => {}, nextAdmissible: next };
-    return db.tx((t) => postAsAgent(t, st.e.x, st.s, st.run, { text: STEP_TEXT, reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", st.e.errand.id, LIFTED, step, routed));
+    return db.tx((t) => postAsAgent(t, st.e.x, st.s, st.run, { text: STEP_TEXT, reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", st.e.errand.id, step, routed));
   };
 
   test("budget: X's step whose next turn (Y's answer) B's share would not admit posts — it was admitted — and the thread then ends `share_self` / `stopped_b`, both finals owed, no answer queued", async () => {
@@ -469,7 +458,7 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
   });
 });
 
-describe("K1 (R3 finding 1): the worker's post is routed (lifted)", () => {
+describe("K1 (R3 finding 1): the worker's post is routed", () => {
   test("a confident `done` from the seam settles the thread at Y's post — both finals owed — and `errand_thread_turns` is logged after commit", async () => {
     const th = await answerQueued("k1done");
     const r = rig(async () => ({ outcome: "done", consults: false }));
@@ -519,27 +508,16 @@ describe("K1 (R3 finding 1): the worker's post is routed (lifted)", () => {
     expect([(await errandOf(th.errand.id)).state, (await errandOf(th.errand.id)).unsureRun]).toEqual(["open", 1]);
   });
 
-  test("clamped (milestone 1): a route the seam would give changes nothing — settled at the cap of 1, no counter, no line, no thread log", async () => {
-    const th = await answerQueued("k1m1", { queue: { built: CLAMPED, turnsPerSide: 1 } });
-    const r = rig(async () => ({ outcome: "owner", consults: true }), CLAMPED);
-    r.gateway.reply(ANSWER);
-    expect(await r.worker.runOnce()).toBe(true);
-    const e = await errandOf(th.errand.id);
-    expect([e.state, e.provisional, e.unsureRun, e.targetConsults, e.consulting]).toEqual(["done", false, 0, 0, null]);
-    expect(await linesOf(th.errand.id)).toEqual([]);
-    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
-    expect(metrics.filter((m) => m.metric === "errand_thread_turns")).toEqual([]);
-  });
 });
 
 // ---------- R4 itself: owners in S (D10) and the resets of D2
 
 /** A message of `who` in S as the send route stores and triggers it (runs.ts `triggerInSocial`), `built` lifted unless said. */
-const ownerSays = (s: string, who: Actor, text: string, txn: string, built: Built | undefined = LIFTED) =>
+const ownerSays = (s: string, who: Actor, text: string, txn: string) =>
   db.tx(async (t) => {
     const lock = await lockForWrite(t, s, who.id);
     const message = await insertMessage(t, s, who.id, "text", { text }, txn);
-    return { seq: Number(message.seq), triggered: await triggerInSocial(t, lock, message, config(), built) };
+    return { seq: Number(message.seq), triggered: await triggerInSocial(t, lock, message, config()) };
   });
 const runOf = async (id: string) =>
   (await db.query<{ status: string; error: string | null; interrupted: string | null; covers: string }>("select status, error, interrupted, covers_seq::text as covers from agent_runs where id = $1", [id])).rows[0]!;
@@ -579,7 +557,7 @@ describe("an acknowledgement while an owner is being asked", () => {
   test("Y sees the turn that called for a question even when the opening alone fills a report", async () => {
     const th = await answerQueued("asklong");
     await db.query("update messages set body = jsonb_set(body, '{text}', to_jsonb(repeat('a', 256))) where conversation_id = $1 and sender_id = $2", [th.s, th.x]);
-    const r = rig(async () => ({ outcome: "done", consults: true }), LIFTED, { stepThreadWeight: 64 });
+    const r = rig(async () => ({ outcome: "done", consults: true }), { stepThreadWeight: 64 });
     r.gateway.reply(ANSWER).reply(SUMMARY).reply(SUMMARY);
     expect(await r.worker.runOnce()).toBe(true);
     expect((await errandOf(th.errand.id)).targetConsults).toBe(1);
@@ -655,7 +633,7 @@ describe("an acknowledgement while an owner is being asked", () => {
   });
 });
 
-describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
+describe("R4 (D10): an owner's message in an open thread", () => {
   test("B answers Y's consultation in S while X's step is queued: counted once on Y's side; Y's consultations, `consulting` and unsure_run reset; X's queued step reads B's words (covers_seq refreshed) — nothing more queued", async () => {
     const th = await stepQueued("d10b", { target_consults: 1, consulting: "target", unsure_run: 2 });
     const { seq } = await ownerSays(th.s, th.b, "周六中午可以。", "d10b-b");
@@ -804,10 +782,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 19, target_fuse = 1, thread_seq = 2 where id = $1", [under.errand.id]);
     await db.tx((t) => owe(t, under.errand.id, "initiator", "step", { keep: true, ...LIFT20 }));
 
-    // Clamped (milestone 1): the catch-all reads nothing — the thread at the fuse stays as it is.
-    expect((await sweep({ db, config: config(), log, built: CLAMPED, notesPass: () => {}, post: async () => {} })).settled).toBe(0);
-    expect((await errandOf(e.errand.id)).state).toBe("open");
-    const swept = await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    const swept = await sweep({ db, config: config(), log, notesPass: () => {}, post: async () => {} });
     expect(swept.settled).toBe(1);
     const after = await errandOf(e.errand.id);
     expect(after.state).toBe("done");
@@ -855,7 +830,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     await db.query("update agents set paused = true where principal_id = $1", [e.y]);
     const step: StepPost = { basis, revision: 0, text: "那周六中午？", verdict: "clean" };
     const routed: RoutedPost = { route: { outcome: "reply", consults: false }, asksYou: async () => {} };
-    await db.tx((t) => postAsAgent(t, e.x, s, q.run.id, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", e.errand.id, LIFTED, step, routed));
+    await db.tx((t) => postAsAgent(t, e.x, s, q.run.id, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", e.errand.id, step, routed));
     // (No TURN is queued for a paused Y. I3 step 4: the ending owes Y's final too; its ticket is refused at its admission and B is told.)
     expect((await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_step <> 'report'", [e.errand.id, e.y])).rowCount).toBe(0);
     const after = await errandOf(e.errand.id);
@@ -874,15 +849,6 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     });
     expect(res).toBe("deferred");
     expect((await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2", [e2.errand.id, e2.y])).rowCount).toBe(0);
-  });
-
-  test("clamped (milestone 1): an owner's message in an open thread counts and resets nothing — the interjection as before (Y's queued answer cancelled and owed again, free)", async () => {
-    const th = await answerQueued("d10m1", { set: { unsure_run: 1, target_consults: 1 }, queue: { built: CLAMPED, turnsPerSide: 1 } });
-    await ownerSays(th.s, th.b, "我来说。", "d10m1-b", CLAMPED);
-    const e = await errandOf(th.errand.id);
-    expect(counts(e)).toEqual({ turns: [1, 0], fuse: [1, 0], next: "target", unsure: 1, consults: [0, 1], consulting: null });
-    expect((await runOf(th.run)).status).toBe("cancelled");
-    expect((await queuedRuns(th.errand.id)).map((r) => [r.step, r.turn])).toEqual([["answer", 1]]);
   });
 
   test("R4 review 5: X's interim is queued and its step owed; A speaks — the interim is preserved, the superseded step is removed, and Y's answer is queued", async () => {
@@ -963,7 +929,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
   });
 });
 
-describe("R4 (D2): the resets — what answers a consultation and ends an unsure run, and what does not (lifted)", () => {
+describe("R4 (D2): the resets — what answers a consultation and ends an unsure run, and what does not", () => {
   test("the other owner's words reset unsure_run but never answer a side's consultation: A speaks, Y's consultation stands", async () => {
     const th = await answerQueued("d2other", { set: { target_consults: 1, consulting: "target", unsure_run: 2 } });
     await ownerSays(th.s, th.a, "不急。", "d2other-a");

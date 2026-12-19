@@ -6,10 +6,9 @@ import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
+import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { createAcceptExtension, extensionRetryKey } from "../src/errands/extension.ts";
 import { loadExtension } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
@@ -21,26 +20,19 @@ import { getMessage } from "../src/messages/read.ts";
 import type { ModelGateway } from "../src/models/gateway.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-/**
- * Errands milestone 2, R7 (docs/design/2026-12-01-errands-m2-plan.md, the task table's row R7; D7, D9): X's extension RUN — its input at
- * revision R plus the extension's own instruction (nothing staged at R + 1 is usable before the post publishes it), its text guarded against
- * revision R, and its post through S3's `AcceptExtension` (the revision raised to R + 1, the card version bumped, the row `posted`, in one
- * commit). A lost extension run is owed again once, then the thread ends lost. Every rule runs with the clamp lifted through the `built`
- * dependency; with the shipped constants an extension is never begun (milestone 1 unchanged). The app here is SHIPPED.
- */
+/** An extension is posted once at the next revision. A lost extension can retry once. */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 
 const config = (): Config => ({
@@ -54,7 +46,6 @@ const log = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} }
 const cleanJudge = () => scriptedJudge().answer(() => ({ "reveals_*": 0.1 }));
 
 function rig(
-  built: Built,
   o: {
     gateway?: ScriptedGateway;
     judge?: Judge | null;
@@ -73,16 +64,15 @@ function rig(
   const engine: WebEngine = { name: "fake", searchWeb: async (q) => (queries.push(q), { results: o.results ?? [] }) };
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
-    runEnded,
     askerAdmissible: async () => "ok",
     afterCommit: () => {},
     consultOwner: async () => "noted",
-    acceptExtension: createAcceptExtension({ db, judge, config: c, log, built }),
+    acceptExtension: createAcceptExtension({ db, judge, config: c, log }),
   };
   const gateway = o.gateway ?? scriptedGateway();
   const { blobs, conversations, reads, searches } = app.deps;
   const toolbox = createToolbox({ db, blobs, searches, config: c, log, errands, webEngine: engine });
-  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built, toolbox, judge });
+  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, toolbox, judge });
   const hook = o.beforeCall;
   const models: ModelGateway =
     hook === undefined
@@ -205,7 +195,7 @@ const xMessages = async (s: string, x: string) => (await db.query<{ text: string
 const extensionRuns = async (errandId: string) =>
   (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where errand_id = $1 and errand_step = 'extension' order by created_at, id", [errandId])).rows;
 const dropQueued = (errandId: string) => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [errandId]);
-const cardNotes = async (errandId: string) => (await ownerCardOf(db, errandId, { errandsOn: true, socialOn: true, built: LIFTED }))!.notes.map((n) => n.id);
+const cardNotes = async (errandId: string) => (await ownerCardOf(db, errandId, { errandsOn: true, socialOn: true }))!.notes.map((n) => n.id);
 
 describe("R7 (D7): the extension's input — revision R's set, its own instruction, the thread; nothing staged", () => {
   test("loadExtension: revision R's listed notes and released instructions, the extension's own instruction apart, the thread", async () => {
@@ -225,7 +215,7 @@ describe("R7 (D7): the extension's input — revision R's set, its own instructi
 
   test("the request holds the opening, revision 1's instruction, the extension's instruction, the listed note and the thread — never revision 0's, the note staged at R + 1, unlisted, vault, hearsay or another conversation", async () => {
     await extensionReady("leak");
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(w.gateway.calls).toHaveLength(1);
@@ -238,7 +228,7 @@ describe("R7 (D7): the extension's input — revision R's set, its own instructi
 
   test("a 说 on the vault card (no words of A's): the request says so, and still holds nothing staged", async () => {
     const r = await extensionReady("said", { words: false });
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.reply("我主人刚补充了些情况，我们接着说。");
     expect(await w.worker.runOnce()).toBe(true);
     const request = requestOf(w.gateway, 0);
@@ -256,7 +246,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
     const r = await extensionReady(field, { web: true, stagedVault: true, stagedText: digits });
     const encoded = [...digits].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join("");
     const url = field === "url" ? `https://example.org/${encoded}` : "https://example.org/";
-    const w = rig(LIFTED, { results: [{ url, title: field === "title" ? digits : "日历", snippet: "日期" }] });
+    const w = rig({ results: [{ url, title: field === "title" ? digits : "日历", snippet: "日期" }] });
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "日历" } }]).reply("查到日期了。〔w1〕");
     expect(await w.worker.runOnce()).toBe(true);
     const e = (await readErrand(db, r.errand.id))!;
@@ -274,7 +264,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
     await deliver({ db, config: config(), log }, r.errand.id);
     const before = (await readErrand(db, r.errand.id))!;
     expect(await cardNotes(r.errand.id)).not.toContain(r.staged);
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening, "我主人补充一下：五月二号到六号他都有空。"]);
@@ -293,7 +283,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
 
   test("guarded against revision R: the staged note (a vault note A typed, released only at R + 1) quoted → nothing posted, the thread ends private, the revision stays R", async () => {
     const r = await extensionReady("guard", { stagedVault: true });
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.reply(`我主人说：${NEVER.staged}。`);
     expect(await w.worker.runOnce()).toBe(true);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
@@ -306,7 +296,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
 
   test("`reveals` fails closed (no judge): nothing posted, the thread ends", async () => {
     const r = await extensionReady("nojudge");
-    const w = rig(LIFTED, { judge: null });
+    const w = rig({ judge: null });
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
@@ -317,7 +307,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
 
   test("its search works from revision R: a query holding the staged note never leaves; offered search_web where X has it", async () => {
     const r = await extensionReady("web", { web: true });
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: NEVER.staged } }]).reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(w.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_WEB]);
@@ -330,7 +320,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
 describe("R7 (D9): a lost extension run is owed again once, then the thread ends lost", () => {
   test("lost (the provider refused the call): owed again and queued at R + 1; lost again → ended unavailable (lost) on X's side, X's final owed", async () => {
     const r = await extensionReady("lost");
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.fail("provider_rejected");
     expect(await w.worker.runOnce()).toBe(true);
     const queued = await db.query<{ errand_revision: number }>("select errand_revision from agent_runs where errand_id = $1 and errand_step = 'extension' and status = 'queued'", [r.errand.id]);
@@ -363,7 +353,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 3: a staged vault note's 4-digit code (held at revision R) never leaves in an extension's query", async () => {
     const r = await extensionReady("code", { web: true, stagedVault: true, stagedText: "家里门禁密码是四八二一 号码 4821" });
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "门禁 4821 怎么改" } }]).reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(w.queries).toEqual([]);
@@ -373,7 +363,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 6: an extension whose whole thread does not fit is never given part of it — it ends too_long, visibly, and X's final is owed at R", async () => {
     const r = await extensionReady("long", { heavy: 6 });
-    const w = rig(LIFTED, { contextTokens: 12_000 });
+    const w = rig({ contextTokens: 12_000 });
     const before = await xMessages(r.s, r.x);
     w.gateway.reply("不应发出");
     expect(await w.worker.runOnce()).toBe(true);
@@ -387,7 +377,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 7: an extension lost twice ends the thread with B told (`peer_stopped`), as the sweep's recovery does", async () => {
     const r = await extensionReady("lostb");
-    const w = rig(LIFTED);
+    const w = rig();
     w.gateway.fail("provider_rejected").fail("provider_rejected");
     expect(await w.worker.runOnce()).toBe(true);
     expect(await w.worker.runOnce()).toBe(true);
@@ -401,7 +391,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
   test("finding 2: a listed note A deletes while the extension's text is written is never posted to Y — the run is regenerated free, as a step's", async () => {
     const r = await extensionReady("moved");
     let calls = 0;
-    const w = rig(LIFTED, {
+    const w = rig({
       beforeCall: async () => {
         if (calls++ === 0) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
       },
@@ -427,7 +417,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
   test("finding 2: a moved basis comes before the privacy checks' ending, as at a step's post — regenerated, the thread still open", async () => {
     const r = await extensionReady("movedhit");
     let calls = 0;
-    const w = rig(LIFTED, {
+    const w = rig({
       beforeCall: async () => {
         if (calls++ === 0) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
       },
@@ -446,7 +436,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
   test("finding 2: the regeneration's own moved basis is a lost attempt — the one retry (`recoverExtension`), then its own free regeneration", async () => {
     const r = await extensionReady("moved2");
     let calls = 0;
-    const w = rig(LIFTED, {
+    const w = rig({
       beforeCall: async () => {
         calls++;
         // The worker has admitted revision 2 against revision 1's notes. Read what admission wrote before moving those notes:
@@ -501,7 +491,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 8: `reveals` with no judge configured is no privacy hit — the thread ends unavailable (judge), A reads `privacy_spent`, B `peer_stopped`", async () => {
     const r = await extensionReady("spent");
-    const w = rig(LIFTED, { judge: null });
+    const w = rig({ judge: null });
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     await unjudgedEnding(r);
@@ -510,7 +500,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 8: `reveals` with A's judge count used up is no privacy hit either — the same ending", async () => {
     const r = await extensionReady("spentcount");
-    const w = rig(LIFTED, { judgePerOwnerDay: 0 });
+    const w = rig({ judgePerOwnerDay: 0 });
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     await unjudgedEnding(r);
@@ -519,7 +509,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 8: a real hit stays `private` — the judge says the text reveals a vault note; A reads `private`, B `peer_stopped`", async () => {
     const r = await extensionReady("realhit");
-    const w = rig(LIFTED, { judge: scriptedJudge().answer(() => ({ "reveals_*": 0.9 })) });
+    const w = rig({ judge: scriptedJudge().answer(() => ({ "reveals_*": 0.9 })) });
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
@@ -532,7 +522,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   test("finding 9: a searched extension keeps its sources and cites in the message it posts — and its readers get `plainLinks`, as a step's", async () => {
     const r = await extensionReady("cites", { web: true });
-    const w = rig(LIFTED, { results: [{ url: "https://weather.example.test/a", title: "成都天气", snippet: "周六晴" }] });
+    const w = rig({ results: [{ url: "https://weather.example.test/a", title: "成都天气", snippet: "周六晴" }] });
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 周六 天气" } }]).reply("我主人补充：五月二号到六号都有空，那天成都晴〔w1〕。");
     expect(await w.worker.runOnce()).toBe(true);
     const row = (await db.query<{ seq: string; body: { text: string; webSources?: unknown[]; webCites?: Array<{ at: number; n: number }> } }>(
@@ -544,14 +534,14 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     expect(row.body.text).not.toContain("〔w1〕");
     expect(row.body.webCites).toEqual([{ at: row.body.text.indexOf("晴") + 1, n: 1 }]);
     // What B reads of it in S: the page, the cite, and its links shown as plain text.
-    const wire = (await getMessage(db, r.b.id, r.s, Number(row.seq), app.deps.config, LIFTED))!;
+    const wire = (await getMessage(db, r.b.id, r.s, Number(row.seq), app.deps.config))!;
     expect(wire).toMatchObject({ plainLinks: true, webSources: [{ n: 1, url: "https://weather.example.test/a", title: "成都天气" }], webCites: [{ n: 1 }] });
     await dropQueued(r.errand.id);
   });
 
   test("finding 9: an extension that searched and cites nothing still keeps the pages it was handed (`plainLinks`); one that did not search keeps none", async () => {
     const r = await extensionReady("nocite", { web: true });
-    const w = rig(LIFTED, { results: [{ url: "https://weather.example.test/b", title: "天气", snippet: "晴" }] });
+    const w = rig({ results: [{ url: "https://weather.example.test/b", title: "天气", snippet: "晴" }] });
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 天气" } }]).reply("我主人补充一下：五月二号到六号他都有空。 https://example.test/uncited");
     expect(await w.worker.runOnce()).toBe(true);
     const body = async (s: string, x: string) =>
@@ -560,31 +550,18 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     expect(searched.webSources).toEqual([{ n: 1, url: "https://weather.example.test/b", title: "天气" }]);
     expect(searched.webCites).toBeUndefined();
     const seq = (await db.query("select max(seq) as seq from messages where conversation_id = $1 and sender_id = $2", [r.s, r.x])).rows[0]!.seq;
-    const wire = (await getMessage(db, r.b.id, r.s, Number(seq), app.deps.config, LIFTED))!;
+    const wire = (await getMessage(db, r.b.id, r.s, Number(seq), app.deps.config))!;
     expect(wire.text?.includes("https://example.test/uncited")).toBe(true);
     expect(wire.plainLinks).toBe(true);
     expect(wire.webCites).toBeUndefined();
     await dropQueued(r.errand.id);
     const q = await extensionReady("noweb");
-    const v = rig(LIFTED);
+    const v = rig();
     v.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await v.worker.runOnce()).toBe(true);
     const plain = await body(q.s, q.x);
     // (No page handed: nothing beside the text — `webFields` writes nothing, as for a step's reply.)
     expect(plain).toEqual({ text: "我主人补充一下：五月二号到六号他都有空。" });
     await dropQueued(q.errand.id);
-  });
-});
-
-describe("R7: milestone 1 unchanged", () => {
-  test("clamped, a queued extension is never begun: no model call, nothing posted, the revision unchanged", async () => {
-    const r = await extensionReady("clamped");
-    const w = rig(CLAMPED);
-    w.gateway.reply("不应发出");
-    await w.worker.runOnce();
-    expect(w.gateway.calls).toHaveLength(0);
-    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
-    expect((await readErrand(db, r.errand.id))!.revision).toBe(1);
-    await dropQueued(r.errand.id);
   });
 });

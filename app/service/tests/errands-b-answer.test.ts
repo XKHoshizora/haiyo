@@ -7,20 +7,17 @@ import { CURRENT_TIME, createToolbox, SEARCH_MESSAGES, SEARCH_WEB } from "../src
 import type { WebEngine } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, B6b (T16): Y's answer — a social reply in S whose tools are S's search, the clock and (if Y has it) the web search, no
@@ -37,7 +34,7 @@ const config = (web = false): Config => ({
   // The web search on or off as the test says (never as the machine's environment file has it: block 3).
   tools: { ...app.deps.config.tools, enabled: true, web: { ...app.deps.config.tools.web, enabled: web, ...(web ? { pointsMicroPerSearch: 770_350, costMicroUsdPerSearch: 2000 } : {}) } },
 });
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 const engine: WebEngine = { name: "fake", searchWeb: async () => ({ results: [] }) };
 
 function rig(o: { web?: boolean } = {}, gateway: ScriptedGateway = scriptedGateway()): { worker: AgentWorker; gateway: ScriptedGateway } {
@@ -75,7 +72,7 @@ describe("Y's answer", () => {
     const e = await answerDue(await signUp(app, "Oa"), await signUp(app, "Ob"));
     r.gateway.reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME]);
+    expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME, "consult_owner"]);
     noActivity(r.gateway.calls[0]!);
     expect(r.gateway.calls[0]!.system).not.toContain("read_file");
     // ... nor in the tools' own descriptions (fix round 2, review finding 7: the search's said "可以用 read_file 读").
@@ -88,7 +85,7 @@ describe("Y's answer", () => {
     await db.query("update agents set web_search = true where principal_id = $1", [e2.y]);
     w.gateway.reply("周日可以。");
     expect(await w.worker.runOnce()).toBe(true);
-    expect(w.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME, SEARCH_WEB]);
+    expect(w.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME, SEARCH_WEB, "consult_owner"]);
   });
 
   it("its request holds B's non-vault notes, never the vault, and the line of whose Agent asks for whom; shown_notes recorded", async () => {

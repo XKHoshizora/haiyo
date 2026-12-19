@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { deliver, republishCards, storeAskNames } from "../src/errands/deliver.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
@@ -22,8 +22,8 @@ import { closeAllSockets, connect, type TestSocket } from "./helpers/ws.ts";
  * and closed by X's final to A, ended by A, declined by P, expired with no reply, unreachable, consulting set or cleared — tells the members
  * of S who have it open (A, the observer, and P) that S changed: S's conversation update (`{type: "conversation", id: S}`), after the
  * commit, so that their card (「2 天内可以回答」, the chip, A's bar 「对话进行中」) is drawn anew without a reload. Published where every such
- * change already passes — the cards drawn again (deliver.ts `pushCards`) — and never for an Agent errand. As shipped (`BUILT.toPerson`
- * true). Synthetic data.
+ * change already passes — the cards drawn again (deliver.ts `pushCards`) — and never for an Agent errand.
+ * Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
 const gateway = scriptedGateway();
@@ -114,7 +114,7 @@ async function ask(text: string): Promise<Record<string, unknown>> {
   await idle();
   await db.tx(async (t) => {
     await lockConversation(t, x.own);
-    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, 72));
   });
   return got;
 }

@@ -8,12 +8,11 @@ import { applyPolicy, endGrants, removeContact, setBar } from "../src/social/age
 import { blockPrincipal, unblockPrincipal } from "../src/social/blocks.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { endDeferred } from "../src/errands/deferred.ts";
+import { postFinal, owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A13a (docs/design/2026-11-28-errands-plan.md, A13a and its added sentence; T14; v2 §3.7 "`endGrants`: the Agents in id
@@ -77,7 +76,8 @@ describe("every ending of access ends the errand declined, at each state", () =>
       test(`${name}, ${state} → ended (declined), A's line once, B nothing before open; the errand's run cancelled`, async () => {
         const s = await errandIn(state, basis);
         const result = await db.tx((t) => end(t, s));
-        expect(await row(s.errand.id)).toMatchObject({ state: "ended", end_reason: "declined", initiator_owed: null, target_owed: null, listening_until: null });
+        await endDeferred({ db }, s.errand.id);
+        expect(await row(s.errand.id)).toMatchObject({ state: "ended", end_reason: "declined", initiator_owed: state === "open" ? "final" : null, target_owed: state === "open" ? "final" : null, listening_until: null });
         expect(await deliveries(s.errand.id)).toEqual([{ owner_id: a.id, kind: "line", code: "declined" }]);
         expect(await runStatus(s.runId)).toEqual({ status: "cancelled", error: "errand_ended" });
         // The ids for AfterCommit (a block's are inside its result's `ended`).
@@ -96,6 +96,7 @@ describe("the scope", () => {
     await db.tx((t) => setBar(t, c.id, a.id, "stop"));
     expect((await row(s.errand.id)).state).toBe("open");
     await db.tx((t) => endGrants(t, { agentId: s.y, subjectIds: [s.x] }, "left"));
+    await endDeferred({ db }, s.errand.id);
     await db.tx((t) => setBar(t, b.id, a.id, "stop"));
     expect(await deliveries(s.errand.id)).toEqual([{ owner_id: a.id, kind: "line", code: "declined" }]);
   });
@@ -138,6 +139,7 @@ describe("a narrowing takes no call out of a group reply (D23)", () => {
       )
     ).rows[0]!.id;
     await db.tx((t) => applyPolicy(t, b.id, s.y, { policy: "ask", picked: false, picks: [] }, { dryRun: false }));
+    await endDeferred({ db }, s.errand.id);
     expect(await row(s.errand.id)).toMatchObject({ state: "ended", end_reason: "declined" });
     expect((await db.query("select status, call_seqs::text[] as calls from agent_runs where id = $1", [reply])).rows[0]).toEqual({ status: "queued", calls: [String(seq)] });
   });
@@ -150,6 +152,8 @@ describe("through the route", () => {
     await deliver({ db, log }, s.errand.id);
     expect((await api(app, b, "PUT", `/api/bars/${a.id}`)).status).toBe(200);
     await app.deps.errands.idle();
+    await postFinal(db, s.errand.id);
+    await deliver({ db, log }, s.errand.id);
     const line = (await db.query<{ message_id: string | null }>("select message_id from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows;
     expect(line).toHaveLength(1);
     expect(line[0]!.message_id).not.toBeNull();

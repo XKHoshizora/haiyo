@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -21,7 +20,7 @@ import { scriptedGateway } from "./helpers/models.ts";
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 const config = () => ({ ...app.deps.config, errands: { ...app.deps.config.errands, enabled: true }, social: { ...app.deps.config.social, enabled: true } });
 const log = { info: () => {}, warn: () => {}, error: () => {} };
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 
 function rig() {
   const c = config();

@@ -286,7 +286,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
-  const { config, built, errands, sessions } = app.deps;
+  const { config, errands, sessions } = app.deps;
   const removed = (conversationId: string, seq: number) => {
     if (app.hasDecorator("realtime")) void app.realtime.pushRemoved(conversationId, seq);
   };
@@ -301,7 +301,7 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   // (每日额度: the app's numbers published from what is committed, tried again until that succeeds, src/site-numbers.ts.)
   const siteNumbers = { publish: () => republishSiteNumbers(db, config, app.log) };
   const services: CommandServices = {
-    config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
+    config, runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
   };
   const env: DispatchEnv = { db, op, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));

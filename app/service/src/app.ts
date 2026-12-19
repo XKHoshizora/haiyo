@@ -91,7 +91,6 @@ import { announceTimers } from "./agents/timers/announce.ts";
 import { registerTimerRoutes } from "./agents/timers/routes.ts";
 import { createTimersWorker, type TimersWorker } from "./agents/timers/worker.ts";
 import { askOfExternalRun } from "./errands/ask.ts";
-import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
 import { createErrands } from "./errands/service.ts";
@@ -209,10 +208,6 @@ export interface Deps {
    * "errands: not built", but `sweep` and `idle`, which resolve, and `afterCommit`, which does nothing); the errands lanes build it.
    */
   errands: ErrandsDeps;
-  /**
-   * One set of errand build flags keeps the service, worker and client views consistent.
-   */
-  built: Built;
 }
 
 /** One registered route (a GET also yields its HEAD), as declared: method, URL pattern and schema. */
@@ -371,10 +366,6 @@ export interface BuildOptions {
   timersTimer?: false;
   /** The clock the `timer` tool counts by (src/agents/timers/tool.ts); default the wall clock. Tests fake it. */
   timersNow?: () => Date;
-  /**
-   * Tests can override the default build flags, which enable steps, extensions and errands to people.
-   */
-  errandsBuilt?: Built;
 }
 
 /**
@@ -400,7 +391,7 @@ export interface BuildOptions {
  * `hub` null: nobody to tell yet.
  */
 export async function changeSweep(
-  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "built" | "blobs">>,
+  deps: Pick<Deps, "db"> & Partial<Pick<Deps, "conversations" | "blobs">>,
   config: Config,
   log: FastifyBaseLogger,
   hub: Pick<Hub, "pushWhisper" | "pushNoticeAgain"> | null,
@@ -432,7 +423,7 @@ export async function changeSweep(
   // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
   if (deps.conversations && deps.blobs) {
     const noticeAgain = hub ? (conversationId: string, ownerId: string, seq: number) => void hub.pushNoticeAgain(conversationId, ownerId, seq) : undefined;
-    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(deps.built ? { built: deps.built } : {}), ...(noticeAgain ? { noticeAgain } : {}) }).catch((err: unknown) =>
+    await eraseDue({ db: deps.db, blobs: deps.blobs, conversations: deps.conversations, log, config, ...(noticeAgain ? { noticeAgain } : {}) }).catch((err: unknown) =>
       log.warn({ code: (err as { code?: string }).code }, "account erasure sweep failed; trying again next interval"),
     );
   }
@@ -748,7 +739,6 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             })
           : null,
     errands: overrides.errands ?? errandsNotBuilt,
-    built: overrides.built ?? BUILT,
   };
 
   const underTest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
@@ -991,9 +981,6 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       realtime: app.realtime,
       push,
       social: deps.social,
-      // Milestone 2, S0b (errands/basis.ts): the clamp's constants — lifted by I3's flip alone (`deps.built`: the constants but in a test;
-      // `options.errandsBuilt`: the same for a test that builds the app).
-      built: options.errandsBuilt ?? deps.built,
       announce: (queued) => (queued.errand.own ? agentWorker.wake() : agentPort.announce(queued)),
       ended: (ended) => {
         announceEnded(agentPort, ended).catch((err: unknown) => app.log.error({ metric: "errand_ended_announce_failed", code: (err as { code?: string }).code }, "an errand's ended runs could not be announced"));
@@ -1107,7 +1094,6 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     proactive,
     memory,
     errands: deps.errands,
-    built: options.errandsBuilt ?? deps.built,
     // (R2 fix round 2, F3: a lifted step's privacy judgement, guard.ts `reveals` — without it every eligible note reads as a hit.)
     judge: deps.judge,
     toolbox:
@@ -1297,7 +1283,6 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // 备注名, slice 2: whether the table is there, asked once (agents/port-impl.ts `remarksOn`).
   app.addHook("onReady", async () => void (agentPort.remarksOn = await remarksThere(db)));
   app.addHook("onReady", async () => {
-    // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
     // Pictures in chat (design 2026-12-07 §5, §10): the picture ledger is read while `IMAGES.enabled` — and by a start that finds
     // records an earlier run with the switch on left open (a rollback of the switch keeps capture, recovery and reconciliation): one
     // count, which is 0 on a schema without the table (`ledgerRead`). Then recovery posts a stored picture where it still may (and
@@ -1305,7 +1290,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // gone — after which the ledger is read again, and let go when nothing is open and the switch is off.
     const pictures = await ledgerRead(deps.db, config);
     agentPort.ledger = pictures;
-    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs, deps.conversations);
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, pictures, deps.blobs, deps.conversations);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
     // External Agents: the sweep first (stored outcomes before any offer: a restart changes none), then every 30 s (hub.ts `start`).
     await externalHub?.start();

@@ -2,23 +2,21 @@ import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
 import { addDelivery, errandOfRun } from "../src/errands/store.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
-pinToPerson();
-
 /**
  * An errand to a person, P3 (docs/design/2026-12-04-errand-to-person.md, Revision 2: R2-1, R2-2, R2-7, R2-9; build notes N3, N5, N6, N10's
- * `decline`, N12's send route), against the test database with `BUILT.toPerson` pinned: who may send in S (P's tagged reply, every refusal
+ * `decline`, N12's send route), against the test database: who may send in S (P's tagged reply, every refusal
  * `errand_closed` with nothing stored, no run, no contact row, nothing counted; P untagged as today), A's own messages in S (tagged by the
  * service, an owner's interjection), the reply's obligation and queued step, 不回答 (`POST /api/errands/:id/decline`, and P's 结束), and the
  * wire (`errandReplyOf` on every tagged message, the opening's `errand: { id }`, through sync, history and the socket). Synthetic data.
@@ -104,7 +102,6 @@ afterEach(async () => {
 });
 
 describe("P's tagged reply (the send route takes errandReplyOf)", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("allowed: stored tagged, no contact row and no write rule (X's policy is none), no visitor run; X owes a step and it is queued (lane own, A pays)", async () => {
     const { id, s } = await openCard();
@@ -347,7 +344,7 @@ describe("A's own messages in S while A's person card is open", () => {
       await t.query("update agent_runs set status = 'cancelled', error = 'owner_spoke', finished_at = now() where id = $1", [run.id]);
       const of = (await errandOfRun(t, run.id))!;
       const c = config();
-      return runEnded(t, { ...of, id: run.id }, { status: "cancelled", error: "owner_spoke" }, queueClamp(c.errands.turnsPerSide, BUILT, c.errands.lifetimeHours), c);
+      return runEnded(t, { ...of, id: run.id }, { status: "cancelled", error: "owner_spoke" }, queueClamp(c.errands.turnsPerSide, c.errands.lifetimeHours), c);
     });
     expect(ended.queued).toBeNull();
     expect(await count("agent_runs where errand_id = $1 and status in ('queued', 'running')", [id])).toBe(0);

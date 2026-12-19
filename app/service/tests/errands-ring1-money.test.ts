@@ -5,7 +5,7 @@ import type { Config } from "../src/config.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
-import { CLAMPED, M1_ERRANDS, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
@@ -13,7 +13,7 @@ import { grant, METER_ENV } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 
 /**
- * Errands, integration part 2, I1c (plan "Integration"): money and the switch matrix of milestone 1, both lanes real.
+ * Payment and runtime switches across a real exchange.
  *  - Who pays: the opening and X's report are A's (lane `own`); Y's answer is B's (lane `others`, its caller A); each run that made a call
  *    is settled exactly once (one `usage_records` row), whatever ended the thread; the errand's judge calls are in both counts (the site's
  *    `judge_usage` and errands' own `errand_judge_usage`).
@@ -24,8 +24,7 @@ import { scriptedGateway } from "./helpers/models.ts";
  * (With `ERRANDS` unset the whole suite is green: the full-suite run of the integration report.)
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
-// (I3's flip: milestone 1's money — the opening, Y's one answer, X's final — pinned to the clamp with milestone 1's numbers.)
-const ERRANDS = { enabled: true, crossOwner: true, holdSeconds: 0, sweepMs: 3_600_000, intentAt: 0.5, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5, revealsAt: 0.5, ...M1_ERRANDS };
+const ERRANDS = { enabled: true, crossOwner: true, holdSeconds: 0, sweepMs: 3_600_000, intentAt: 0.5, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5, revealsAt: 0.5, threadSearchesPerSide: 3 };
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
 const { app, db } = useApp({
@@ -34,12 +33,12 @@ const { app, db } = useApp({
   judge,
   agentWorker: false,
   tools: true,
-  errandsBuilt: CLAMPED,
 });
 
 const PAID = { source: "site", id: "meter_paid" } as const;
 const intentYes = (): ScriptedAnswers => ({ intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? 0.9 : o === "mention" ? 0.1 : 0])) });
 function answers(state: string, questions: readonly { key: string }[]): ScriptedAnswers {
+  if (questions.some((q) => q.key === "next")) return { next: { circles: 0, reply: 0, owner: 0, done: 1 }, consults: 0 };
   if (!state.startsWith("{")) return {};
   const parsed = JSON.parse(state) as Record<string, unknown>;
   if ("said" in parsed) return intentYes();
@@ -93,7 +92,8 @@ describe("who pays", () => {
     gateway.reply("阿默你好，我主人想问小林周六有没有空。");
     gateway.reply("周六有空。");
     gateway.reply("阿默说周六有空。");
-    expect(await runAll()).toBe(4);
+    gateway.reply("OK");
+    expect(await runAll()).toBe(5);
     const e = (await db.query<{ id: string; state: string }>("select id, state from errands where initiator_id = $1", [x.id])).rows[0]!;
     expect(e.state).toBe("done");
     const runs = (
@@ -107,6 +107,7 @@ describe("who pays", () => {
       { step: "opening", owner_id: a.id, caller_id: a.id, lane: "own", settled: 1 },
       { step: "answer", owner_id: b.id, caller_id: a.id, lane: "others", settled: 1 },
       { step: "report", owner_id: a.id, caller_id: a.id, lane: "own", settled: 1 },
+      { step: "report", owner_id: b.id, caller_id: a.id, lane: "others", settled: 1 },
     ]);
     // The asking reply itself is an ordinary reply of A's, settled once.
     expect((await db.query("select 1 from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1 and r.errand_id is null", [x.own])).rowCount).toBe(1);

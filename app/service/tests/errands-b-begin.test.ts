@@ -8,14 +8,12 @@ import { insertMessage } from "../src/messages/model.ts";
 import type { Owed, Side } from "../src/errands/types.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { holdThen, someoneWaits } from "./helpers/locks.ts";
 import { seedSocial } from "./helpers/social.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, B2a (T14): the claim at a run's begin. A run that serves an errand (`agent_runs.errand_id`) is admitted only for
@@ -219,7 +217,7 @@ describe("the claim at begin", () => {
     const begin = port().begin(ticket);
     let free: number | null = null;
     try {
-      await someoneWaits(db, ["%from errands e where e.id = $1 for update%"]);
+      await someoneWaits(db, ["%from errands%for update%"]);
       // Begin waits on the errand and holds no run row yet: the run's row is free.
       free = await db.tx(async (t) => (await t.query("select 1 from agent_runs where id = $1 for update nowait", [due.run])).rowCount);
     } finally {

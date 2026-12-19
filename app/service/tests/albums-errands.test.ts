@@ -10,9 +10,9 @@ import { childrenStarted } from "../src/attachments/reading/launch.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { deliver } from "../src/errands/deliver.ts";
-import { runEnded, takeFinals } from "../src/errands/engine.ts";
+import { takeFinals } from "../src/errands/engine.ts";
 import { loadExtension, loadReport, loadStep, unreadInThread } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { disclosedSet, settleErrand } from "../src/errands/store.ts";
@@ -155,7 +155,7 @@ describe("ask_agent over messages with files (§7.2)", () => {
 describe("a report reads file messages (§7.2, S28)", () => {
   const OPENING = "你好，我替主人来问问周末的安排。";
   const ANSWER = "周六可以，下午三点以后。";
-  const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+  const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 
   function rig() {
     const config = configWith();
@@ -179,8 +179,8 @@ describe("a report reads file messages (§7.2, S28)", () => {
       await insertMessage(t, e.s!, e.x, "text", { text: OPENING }, `errand:${e.errand.id}:opening`);
       await insertMessage(t, e.s!, e.y, "text", { text: ANSWER }, `y-answer-${e.errand.id}`);
       await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opening_text = $2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id, OPENING]);
-      await settleErrand(t, e.errand.id, lifetimeHours, { built: BUILT });
-      await takeFinals(t, e.errand.id, queueClamp(turnsPerSide, BUILT, lifetimeHours));
+      await settleErrand(t, e.errand.id, lifetimeHours, {});
+      await takeFinals(t, e.errand.id, queueClamp(turnsPerSide, lifetimeHours));
     });
     for (let i = 0; i < 2; i++) {
       r.gateway.reply("对方说周六下午可以。");
@@ -268,7 +268,7 @@ describe("a report reads file messages (§7.2, S28)", () => {
     expect(await r.worker.runOnce()).toBe(true);
     expect(reportData(r.gateway.calls.at(-1)!).thread).toEqual([{ from: "their_owner", files: 3 }]);
     // The outbox puts that report in A's chat (its obligation is met by its message): only then is a later line something new to report.
-    await deliver({ db, log, built: BUILT }, e.errand.id);
+    await deliver({ db, log }, e.errand.id);
 
     await oneFile(b, e.s!, "map.txt");
     r.gateway.reply("对方又发来一个文件。");

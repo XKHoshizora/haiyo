@@ -15,9 +15,6 @@ import * as askTool from "../src/agents/tools/ask.ts";
 import { askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
-import { pinToPerson } from "./helpers/errands.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, task R (etp-R-prompt.md): R4 — who is who, one data block on every run of X's on a person thread (opening, step,

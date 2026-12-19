@@ -1,5 +1,4 @@
 import type { Tx } from "../../db.ts";
-import { toPersonBuilt } from "../../errands/built.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
 import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
@@ -308,7 +307,7 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   // open or closed card), as no ordinary run's context holds one (agents/context.ts `notThread`). No errand run of a person thread is
   // offered this tool: its thread is its loader's (errands/loaders.ts). Until errands to a person are built, the statement is as it was.
   // (P7b: and only with errands on, as the context's page — with errands off the statement is as it was.)
-  const withoutThreads = scope.place === "social" && deps.config.errands.enabled && toPersonBuilt() ? { withoutThreads: true } : {};
+  const withoutThreads = scope.place === "social" && deps.config.errands.enabled ? { withoutThreads: true } : {};
   const rows = await searchRows(t, scope.agentId, {
     conversationIds,
     ...o,

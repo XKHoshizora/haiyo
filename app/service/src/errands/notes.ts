@@ -6,7 +6,7 @@ import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { askNotes, askVaultNote, notePasses, reserveCalls, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
 import type { AfterCommit } from "./seams.ts";
-import { extensionsBuilt, queueClamp, type Built } from "./basis.ts";
+import { queueClamp } from "./basis.ts";
 import { addDelivery, leaseNotesPass, lockErrand, passExtension, readErrand, readExtension, setNotesRevision, takeOwed } from "./store.ts";
 import { nameWord, tieWords } from "./tie.ts";
 import type { QueuedTurn } from "./types.ts";
@@ -24,11 +24,6 @@ export interface NotesDeps extends ErrandJudgeDeps {
   config: Pick<Config, "judge" | "errands" | "siteTimezone">;
   /** After the pass's last transaction committed: the run it queued (the opening), told to the worker. */
   afterCommit?: AfterCommit;
-  /**
-   * Milestone 2 (basis.ts; absent: the constants): once extensions are built, `startNotesPass` runs a staged extension's pass
-   * (`extensionPass`, S3) and that pass queues the extension run under the clamp. As shipped every pass is milestone 1's.
-   */
-  built?: Built;
 }
 
 /** A note of A's (`owner`) or of X's own (`self`) as the pass reads it. */
@@ -495,7 +490,7 @@ export async function notesPass(
       // before the run is queued leaves an obligation the sweep's owed-run pass queues. The row no longer `staged`, or another revision's
       // extension owed → lost, and everything above rolled back with it. Then the run queued in S when X is free there, under the clamp.
       if (!(await passExtension(t, errandId, revision))) throw LOST;
-      queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.conversationId! }, queueClamp(E.turnsPerSide, deps.built, E.lifetimeHours));
+      queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.conversationId! }, queueClamp(E.turnsPerSide, E.lifetimeHours));
       return true;
     }
     queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.ownConversationId });
@@ -522,8 +517,6 @@ export async function notesPass(
  * Not staged (passed, posted, none) → `lost`, nothing done. The sweep re-runs a staged row through it (S6).
  */
 export async function extensionPass(deps: NotesDeps, errandId: string, revision: number): Promise<"done" | "leased" | "lost"> {
-  // Fix round 1, #7: nothing — not a statement, no judge call — until extensions are built, whoever calls it.
-  if (!extensionsBuilt(deps.built)) return "lost";
   const x = await readExtension(deps.db, errandId, revision);
   if (x === null || x.state !== "staged") return "lost";
   // The report as it was DELIVERED to A (its message's text: links and calls stripped; fix round 1, #4), never the raw row.
@@ -587,9 +580,8 @@ function unionNames(p: Names, q: Names): Names {
 export async function startNotesPass(deps: NotesDeps, errandId: string): Promise<"done" | "leased" | "lost"> {
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
-  // Milestone 2 (S3), once extensions are built: an extension staged at the next revision is what the ask's `started` (and the sweep, S6)
-  // asks to pass. As shipped no statement is added.
-  if (extensionsBuilt(deps.built) && (await readExtension(deps.db, errandId, e.revision + 1))?.state === "staged") {
+  // An extension stages its pass at the next revision.
+  if ((await readExtension(deps.db, errandId, e.revision + 1))?.state === "staged") {
     return extensionPass(deps, errandId, e.revision + 1);
   }
   const { rows } = await deps.db.query<{ text: string | null }>(

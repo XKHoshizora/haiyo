@@ -5,7 +5,6 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { postOpening, recordAccepted } from "../src/errands/opening.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { disclosedSet, queueTurn } from "../src/errands/store.ts";
@@ -37,7 +36,6 @@ const config = (): Config => ({
 let accepted: string[] = [];
 const errands: ErrandsDeps = {
   ...errandsNotBuilt,
-  runEnded,
   acceptOpening: async (_runId, text) => {
     accepted.push(text);
     return "held";

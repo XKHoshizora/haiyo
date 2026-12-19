@@ -89,7 +89,7 @@ describe("after the switch went off", () => {
     const record = await reserved(w);
     const picture = await stored(w, record);
     const reply = { text: "画好了。", reasoning: "", stopped: false, truncated: false, refs: null };
-    await db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply, null, app.deps.config, "reply", null, undefined, undefined, undefined, { recordId: record.id, attachment: picture, config: app.deps.config, now: () => new Date() }));
+    await db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply, null, app.deps.config, "reply", null, undefined, undefined, { recordId: record.id, attachment: picture, config: app.deps.config, now: () => new Date() }));
     const usage = await api(app, w.owner, "GET", "/api/usage");
     expect(usage.status).toBe(200);
     expect(usage.json.recentPictures).toEqual([{ agentId: w.agentId, pictures: 1, points: "6" }]);

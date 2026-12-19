@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
-import type { Built } from "../src/errands/basis.ts";
 import { createErrands } from "../src/errands/service.ts";
 
 /** `ERRANDS` (errands Step 0, Task 0.2): every key, its default and its range; a value out of range stops the start naming the group. */
@@ -234,16 +233,13 @@ describe("ERRANDS", () => {
     expect(() => loadConfig({ ...base, PROACTIVE: '{"judgeShare":0.25}' })).toThrow(over("0.3, its default", "0.2, its default", "0.2, its default", "0.25"));
   });
 
-  test("turnsPerSide 1 stops the errands' start once steps are built (X's opening is the first of X's turns: Y could never answer); milestone 1's clamp keeps 1", () => {
+  test("the opening needs a second turn for the other Agent to answer", () => {
     const one = errands({ turnsPerSide: 1 });
     const c = { ...loadConfig({ ...base }), errands: one };
     const quiet = { info: () => {}, error: () => {} };
-    const start = (built: Built, config = c) => createErrands({ db: {} as Db, judge: null, config, log: quiet as never, built });
-    expect(() => start({ steps: true, extensions: true })).toThrow(/^Invalid configuration: ERRANDS: turnsPerSide \(1\) .*at least 2/);
-    // Without `built` the service reads what is built (the constants: steps built).
-    expect(() => createErrands({ db: {} as Db, judge: null, config: c, log: quiet as never })).toThrow(/ERRANDS: turnsPerSide/);
-    expect(() => start({ steps: false, extensions: false })).not.toThrow();
-    expect(() => start({ steps: true, extensions: true }, { ...c, errands: { ...one, turnsPerSide: 2 } })).not.toThrow();
+    const start = (config = c) => createErrands({ db: {} as Db, judge: null, config, log: quiet as never });
+    expect(() => start()).toThrow(/^Invalid configuration: ERRANDS: turnsPerSide \(1\) .*at least 2/);
+    expect(() => start({ ...c, errands: { ...one, turnsPerSide: 2 } })).not.toThrow();
   });
 
   test("I3's flip removed askerTurnsPerDay: any value of it stops the start, saying so; it is no key of the result", () => {

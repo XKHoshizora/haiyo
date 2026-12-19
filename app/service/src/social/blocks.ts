@@ -2,7 +2,6 @@ import { endWaitingWhere } from "../agents/external/waiting.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { appendDirectNotice } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
-import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { endUnreachable } from "../errands/person-reach.ts";
 import { endGrants, liftBlockBar, setBar, withPersonEndings } from "./agent-contacts.ts";
@@ -35,7 +34,7 @@ const SAME_PAIR =
  * Nothing changes (and nothing is to be announced) when the block existed already: `created` is false and
  * no request is cancelled, since none can be sent while it exists.
  */
-export async function blockPrincipal(t: Tx, blocker: string, blocked: string, built?: Built, people = true): Promise<BlockResult> {
+export async function blockPrincipal(t: Tx, blocker: string, blocked: string, people = true): Promise<BlockResult> {
   await lockPair(t, blocker, blocked);
   const ins = await t.query(
     "insert into blocks (blocker_id, blocked_id) values ($1, $2) on conflict do nothing",
@@ -68,8 +67,8 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     // block between two people goes through `setBar`, which ends it the same way. `people`: whether person errands are looked for at all —
     // errands/person-reach.ts `personEndingsOn`, the route's; off, no statement of theirs.)
     // (P3 fix round 1, I: the person errands between the two are locked inside `endGrants`, before any run row — `persons` —, then ended.)
-    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}), ...(people ? { persons: [blocker, blocked] as const } : {}) }), await endUnreachable(t, blocker, blocked, people));
-    else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built, people);
+    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(people ? { persons: [blocker, blocked] as const } : {}) }), await endUnreachable(t, blocker, blocked, people));
+    else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", people);
     // Agent friends (step A §2.3): the blocker's own Agents are no longer that Agent's friends (`barred`), after its row was taken above.
     if (kind === "agent") await endFriendshipsOnBlock(t, blocker, blocked);
     // The 留言 between the two sides, wherever they wait — a group's too (the review of 2026-12-16; a social conversation's went with its

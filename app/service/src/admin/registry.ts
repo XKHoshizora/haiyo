@@ -5,7 +5,6 @@ import type { MailPolicy } from "../auth/mailer.ts";
 import type { SessionEvents } from "../auth/auth.ts";
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
-import type { Built } from "../errands/basis.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import type { SiteKeyTester } from "../site-key-test.ts";
 import type { SiteKeys } from "../site-keys.ts";
@@ -14,14 +13,13 @@ import type { OperatorAuth } from "./auth.ts";
 import type { Permission, Role } from "./permissions.ts";
 
 /**
- * What a command may reach of the running app besides its transaction (the people's configuration, what is built, and the in-process
+ * What a command may reach of the running app besides its transaction (the people's configuration, and the in-process
  * listeners its after-commit work tells): the route passes the app's own (src/admin/commands.ts `registerCommandRoutes`). Absent — a
  * test that drives `dispatch` alone —, a command decides as with the defaults and tells nobody in this process: the sockets' heartbeat
  * and the stale-run sweep find what it ended.
  */
 export interface CommandServices {
   config: Config;
-  built?: Built;
   /** The reply worker's port: running replies stopped, cancelled ones announced, what waited behind them taken (group-leave.ts `announceEnded`). */
   runs: Pick<DbAgentPort, "interruptRuns" | "announce" | "consumeIdle"> | null;
   /** Errands' one door after commit (`AfterCommit`): an ending's lines delivered, a halted errand ended now. */

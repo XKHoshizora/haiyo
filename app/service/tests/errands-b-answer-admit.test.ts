@@ -3,7 +3,6 @@ import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type AskerAdmissible, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -44,7 +43,6 @@ const log = {
 };
 const errands: ErrandsDeps = {
   ...errandsNotBuilt,
-  runEnded,
   askerAdmissible: async (_t, _config, errand) => {
     asked.push({ errandId: errand.id });
     return answer;
@@ -114,7 +112,7 @@ describe("Y's turn at admission", () => {
     expect(opening).not.toHaveProperty("refused");
     expect(JSON.stringify(page.json)).not.toContain("others_limit");
     // One line for A, the other side's.
-    expect((await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [e.errand.id])).rows).toEqual([{ code: "unavailable_other" }]);
+    expect((await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by code desc", [e.errand.id])).rows).toEqual([{ code: "unavailable_other" }, { code: "stopped_b" }]);
   });
 
   // (I3's flip removed `askerTurnsPerDay`: `asker_share` is the one cause the seam still refuses with.)
@@ -133,22 +131,19 @@ describe("Y's turn at admission", () => {
     expect(metrics.filter((m) => m.metric === "errand_per_asker_refused").map((m) => m.cause)).toEqual(["asker_share"]);
   });
 
-  it("Y paused, deleted or without a model at its begin → that cause at once, never requeued", async () => {
+  const rows: Array<[string, (e: SeededErrand) => Promise<unknown>]> = [
+    ["paused", (e) => db.query("update agents set paused = true where principal_id = $1", [e.y])],
+    ["deleted", (e) => db.query("update agents set deleted_at = now() where principal_id = $1", [e.y])],
+    ["model", (e) => db.query("update agents set site_model_id = 'no_such_model' where principal_id = $1", [e.y])],
+  ];
+  it.each(rows)("Y unavailable at begin due to %s ends at once and is never requeued", async (cause, make) => {
     const r = rig();
-    const rows: Array<[string, (e: SeededErrand) => Promise<unknown>]> = [
-      ["paused", (e) => db.query("update agents set paused = true where principal_id = $1", [e.y])],
-      ["deleted", (e) => db.query("update agents set deleted_at = now() where principal_id = $1", [e.y])],
-      ["model", (e) => db.query("update agents set site_model_id = 'no_such_model' where principal_id = $1", [e.y])],
-    ];
-    let n = 0;
-    for (const [cause, make] of rows) {
-      const e = await answerDue(await signUp(app, `Pa${++n}`), await signUp(app, `Pb${n}`));
-      await make(e);
-      expect(await r.worker.runOnce()).toBe(true);
-      const row = (await readErrand(db, e.errand.id))!;
-      expect([cause, row.state, row.endReason, row.endCause, row.endSide]).toEqual([cause, "ended", "unavailable", cause, "target"]);
-      expect((await db.query("select 1 from agent_runs where errand_id = $1", [e.errand.id])).rowCount).toBe(1);
-    }
+    const e = await answerDue(await signUp(app, "Pa"), await signUp(app, "Pb"));
+    await make(e);
+    expect(await r.worker.runOnce()).toBe(true);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([cause, row.state, row.endReason, row.endCause, row.endSide]).toEqual([cause, "ended", "unavailable", cause, "target"]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1 and errand_step <> 'report'", [e.errand.id])).rowCount).toBe(1);
     expect(r.gateway.calls.length).toBe(0);
   });
 });

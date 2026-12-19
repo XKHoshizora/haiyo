@@ -7,13 +7,11 @@ import { toWireForReaders } from "../src/messages/read.ts";
 import { toStored, MESSAGE_COLUMNS, type MessageRow } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A8a (docs/design/2026-11-28-errands-plan.md; T9, T10, T11; X17, X20): the outbox (`deliver`) and the cards' wire — what
@@ -129,6 +127,7 @@ describe("A's card says what the errand is now, to A alone", () => {
     const card = page.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand");
     const hold = (await db.query<{ h: Date }>("select hold_until as h from errands where id = $1", [id])).rows[0]!.h;
     expect(card.system.card).toEqual({
+      turns: { initiator: 0, target: 0 }, nextSide: null, consulting: null, provisional: false, fuse: null, summary: null,
       state: "holding",
       reason: null,
       target: expect.objectContaining({ id: s.y, kind: "agent", ownerId: b.id }),
@@ -212,7 +211,7 @@ describe("B's card", () => {
     expect(receivedPushes).toEqual([{ conversationId: bOwn, ownerId: b.id, seq: stored[0]!.seq }]);
     const names = (await db.query<{ a: string; x: string }>("select pa.display_name as a, px.display_name as x from principals pa, principals px where pa.id = $1 and px.id = $2", [a.id, s.x])).rows[0]!;
     const card = () => pageOf(b, bOwn).then((p) => p.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand_received").system.card);
-    expect(await card()).toEqual({ askedBy: { owner: names.a, agent: names.x }, conversationId: s.s, state: "open", cause: null, endedBy: null, version: expect.any(Number) });
+    expect(await card()).toEqual({ asking: false, endReport: false, summary: null, askedBy: { owner: names.a, agent: names.x }, conversationId: s.s, state: "open", cause: null, endedBy: null, version: expect.any(Number) });
     // Nothing of B's card for A (A is no member of B's conversation; the reader rule would refuse A anyway).
     const per = await toWireForReaders(db, [a.id, s.y], stored, app.deps.config);
     expect(per.get(a.id)).toEqual([]);
@@ -274,7 +273,7 @@ describe("reports", () => {
   test("a line waits for that errand's and owner's pending reports: delivered first, in the same transaction", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await db.tx((t) => endErrand(t, s.errand.id, "expired"));
-    await db.tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "late", text: "后来小林又说了一句" }));
+    await db.tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", uptoSeq: 0, text: "后来小林又说了一句" }));
     // The report row is younger than the line: still delivered before it.
     await db.query("update errand_deliveries set created_at = now() + interval '1 minute' where errand_id = $1 and kind = 'report'", [s.errand.id]);
     expect(await deliver(deps(), s.errand.id)).toBe(2);
@@ -334,6 +333,7 @@ describe("counters and re-publishing", () => {
     await deliver(deps(), s.errand.id);
     expect(logged.filter((o) => o.metric === "errand_ended")).toEqual([]);
     const cardSeq = (await rawMessages(s.own))[0]!.seq;
+    pushedAgain.length = 0;
     await db.tx((t) => endErrand(t, s.errand.id, "withdrawn"));
     await deliver(deps(), s.errand.id);
     expect(logged.filter((o) => o.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "withdrawn" }]);
@@ -362,9 +362,9 @@ describe("the vault card", () => {
     expect(got.open).toBe(true);
     expect([...got.notes].sort((x: { id: string }, y: { id: string }) => x.id.localeCompare(y.id))).toEqual(
       [
-        { kind: "owner", id: r1.id, text: "主人的生日是五月二号", answer: null },
-        { kind: "owner", id: r2.id, text: "主人住在三楼", answer: "said" },
-        { kind: "self", id: r3.id, text: "主人怕狗", answer: "unsaid" },
+        { kind: "owner", id: r1.id, version: r1.version, text: "主人的生日是五月二号", answer: null },
+        { kind: "owner", id: r2.id, version: r2.version, text: "主人住在三楼", answer: "said" },
+        { kind: "self", id: r3.id, version: r3.version, text: "主人怕狗", answer: "unsaid" },
       ].sort((x, y) => x.id.localeCompare(y.id)),
     );
     await db.tx((t) => endErrand(t, id, "withdrawn"));

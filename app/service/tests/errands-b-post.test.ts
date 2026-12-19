@@ -5,7 +5,6 @@ import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import type { Owed, Side } from "../src/errands/types.ts";
@@ -13,14 +12,12 @@ import { insertMessage } from "../src/messages/model.ts";
 import { endGrants } from "../src/social/agent-contacts.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { someoneWaits } from "./helpers/locks.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, B2b (T14, T16): an errand turn's post — the conversation, both Agents and the errand locked, both switches and
@@ -48,7 +45,7 @@ const log = {
   error: () => {},
 };
 // (Y's answer for another owner meets its asker's numbers at admission, B6a: admitted here.)
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, routeChecks: async () => ({ outcome: "done", consults: false }), askerAdmissible: async () => "ok" };
 
 function rig(
   config: Config = configWith(),
@@ -98,7 +95,7 @@ const runsOf = async (errandId: string) =>
   )).rows;
 
 describe("the claim at post", () => {
-  it("Y's turn posts under the claim: one message, Y's count and the thread position raised by one, nobody next at one turn a side", async () => {
+  it("Y's turn posts under the claim: one message, Y's count and the thread position raised by one, nobody next when routing says done", async () => {
     const { worker, gateway } = rig();
     const due = await answerDue(await signUp(app, "Pa"));
     gateway.reply("周六可以。");
@@ -221,14 +218,14 @@ describe("a run's end", () => {
 
   it("a marker owed while a run was running survives a crash before the run's end and is taken by recovery", async () => {
     const { port } = rig();
-    const due = await answerDue(await signUp(app, "Cr"));
+    const due = await answerDue(await signUp(app, "Cr"), await signUp(app, "Ct"));
     const ticket = (await port.claimNext())!;
     expect(ticket.id).toBe(due.run);
     const prepared = await port.begin(ticket);
     expect("status" in prepared).toBe(false);
     expect(await port.post(ticket, { text: "周六可以。", reasoning: "", stopped: false, truncated: false })).toBe("posted");
-    // Owed on Y's side while its answer ran (as a post's successor is), then the process dies before `finish`.
-    await setOwed(db, due.errand.id, "target", "final");
+    // Y’s own answer is still running, so the final created by closing must wait for recovery.
+    expect((await readErrand(db, due.errand.id))!.targetOwed).toBe("final");
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
     // (Y's answer settled the thread, which queued X's final report in its post's transaction, B7a; Y's marker is taken by recovery.)
     const runs = (await runsOf(due.errand.id)).map((r) => r.id);
@@ -242,7 +239,7 @@ describe("a run's end", () => {
       { who: "X", status: "queued", errand_step: "report", errand_report: "final" },
       { who: "Y", status: "queued", errand_step: "report", errand_report: "final" },
     ]);
-    expect((await readErrand(db, due.errand.id))!.targetOwed).toBe(null);
+    expect((await readErrand(db, due.errand.id))!.targetOwed).toBe("final");
   });
 
   it("an errand answer posts at zero with neither allowance nor balance", async () => {
@@ -265,20 +262,21 @@ describe("a run's end", () => {
     expect(await runRow(due.run)).toEqual({ status: "failed", error: "no_quota" });
     const e = (await readErrand(db, due.errand.id))!;
     expect([e.state, e.endReason, e.endCause, e.endSide, e.requeued]).toEqual(["ended", "unavailable", "money", "target", false]);
-    expect((await runsOf(due.errand.id)).length).toBe(1);
+    expect((await runsOf(due.errand.id)).length).toBe(2);
+    expect((await db.query("select errand_report from agent_runs where errand_id = $1 and status = 'queued'", [due.errand.id])).rows).toEqual([{ errand_report: "final" }]);
   });
 
-  it("B writes three lines in S before Y answers (Y's answer once queued, once running) → Y answers once, the requeue never spent", async () => {
+  it("B interrupts Y’s queued answer and then X’s running step. Only X posts once and no retry is spent", async () => {
     const { worker, gateway } = rig();
     const b = await signUp(app, "Bee");
     const due = await answerDue(await signUp(app, "Ay"), b);
     let n = 0;
     const bSays = async (text: string) => expect((await api(app, b, "POST", `/api/conversations/${due.s}/messages`, { text, clientTxn: `bp${++n}` })).status).toBe(201);
-    // Queued: each line stops it and owes it again at once, free.
+    // The first interjection interrupts the answer. Further messages update the same thread.
     for (const line of ["等等", "我先说一下", "周六上午不行"]) await bSays(line);
+    const opening = await messagesOf(due.s!, due.x);
+    expect(opening).toHaveLength(1);
     expect((await runsOf(due.errand.id)).map((r) => [r.status, r.error])).toEqual([
-      ["cancelled", "owner_spoke"],
-      ["cancelled", "owner_spoke"],
       ["cancelled", "owner_spoke"],
       ["queued", null],
     ]);
@@ -293,11 +291,14 @@ describe("a run's end", () => {
     expect((await readErrand(db, due.errand.id))!.requeued).toBe(false);
     gateway.reply("好的，那就周六下午。");
     expect(await worker.runOnce()).toBe(true);
-    expect(await messagesOf(due.s!, due.y)).toEqual(["好的，那就周六下午。"]);
+    expect(await messagesOf(due.s!, due.y)).toEqual([]);
+    expect(await messagesOf(due.s!, due.x)).toEqual([...opening, "好的，那就周六下午。"]);
     const e = (await readErrand(db, due.errand.id))!;
-    expect([e.targetTurns, e.requeued]).toEqual([1, false]);
-    // The answer read B's words.
-    expect(JSON.stringify(gateway.calls.at(-1)!.messages)).toContain("下午可以");
+    // Each of B’s four interjections counts as a turn on the target side.
+    expect([e.initiatorTurns, e.targetTurns, e.requeued]).toEqual([2, 4, false]);
+    // The retried step saw the last interjection.
+    const call = gateway.calls.at(-1)!;
+    expect(JSON.stringify([call.system, call.messages])).toContain("下午可以");
   });
 
   it("an opening run lost to a restart is run again once; lost twice → unavailable (lost)", async () => {

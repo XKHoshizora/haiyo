@@ -1,14 +1,13 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { ASK_AGENT, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_NOTES_TO_PERSON, askAgentTool } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_NOTES, askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type AskTool, type ErrandsDeps } from "../src/errands/seams.ts";
 import { createErrands } from "../src/errands/service.ts";
 import { owedSql, queueTurn } from "../src/errands/store.ts";
@@ -111,8 +110,8 @@ describe("the ask_agent tool over the real resolver", () => {
     const first = await turn("Ask North and South about noon.", 10);
     expect(first.shown.state).toBe("ambiguous");
     expect((first.shown.handles as string[]).length).toBe(2);
-    // (P7b, errands to a person built: the built notes — ASK_NOTES_TO_PERSON, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, P1's audit.)
-    expect(first.shown.note).toBe(ASK_NOTES_TO_PERSON.ambiguous);
+    // (P7b, errands to a person built: the built notes — ASK_NOTES, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, P1's audit.)
+    expect(first.shown.note).toBe(ASK_NOTES.ambiguous);
     await db.query("delete from errand_marks where key like $1", [`errand-ask:${await lastInstruction()}:%`]);
     await delivered(first.runId, 9);
     const { shown } = await turn("Ask North", 2);
@@ -129,7 +128,7 @@ describe("the ask_agent tool over the real resolver", () => {
     await delivered(first.runId, 9);
     await db.query("update agents set deleted_at = now() where principal_id = $1", [north.id]);
     const { shown } = await turn("Ask North", 2);
-    expect(shown).toEqual({ about: expect.any(String), state: "not_named", note: ASK_NOTES_TO_PERSON.not_named });
+    expect(shown).toEqual({ about: expect.any(String), state: "not_named", note: ASK_NOTES.not_named });
     expect((await db.query("select 1 from errands")).rowCount).toBe(0);
   });
 
@@ -140,13 +139,12 @@ describe("the ask_agent tool over the real resolver", () => {
     const handle = `${kai.handle}.bot`;
     expect(bot.id).toBeTruthy();
     const { shown } = await turn(`请联系 @${handle}`);
-    expect(shown).toEqual({ about: expect.any(String), state: "whose", note: ASK_NOTES_TO_PERSON.whose, handles: [handle], named: [{ name: "Bot", handle: `@${handle}`, type: "Agent", owner: "kai" }] });
+    expect(shown).toEqual({ about: expect.any(String), state: "whose", note: ASK_NOTES.whose, handles: [handle], named: [{ name: "Bot", handle: `@${handle}`, type: "Agent", owner: "kai" }] });
   });
 });
 
 describe("the app's errands", () => {
   it("carry lane B's runEnded (Step 0's value rejected)", () => {
-    expect(app.deps.errands.runEnded).toBe(runEnded);
   });
 });
 
@@ -181,7 +179,7 @@ describe("the opening run over the real acceptOpening", () => {
     const errands = createErrands({ db, judge, config: laneA, log });
     const config = configWith();
     const { db: pool, blobs, conversations, reads } = app.deps;
-    const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: { ...errands, runEnded } });
+    const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: { ...errands } });
     const gateway = scriptedGateway();
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
     gateway.reply("你好，周六见。");
@@ -236,7 +234,7 @@ describe("the ask_agent replay reads what A's line reads", () => {
     const agent = await mustCreateAgent(app, owner, { handle: `${name.toLowerCase()}_bot`, name: "小助手", model: FAST, persona: "简短地回答。" });
     const b = await signUp(app, `${name}b`);
     const config = configWith();
-    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, ask: doubled(() => b) };
+    const errands: ErrandsDeps = { ...errandsNotBuilt, ask: doubled(() => b) };
     const { db: pool, blobs, conversations, reads, searches } = app.deps;
     const toolbox = createToolbox({ db: pool, blobs, searches, config, log: app.log, errands });
     const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox, errands });

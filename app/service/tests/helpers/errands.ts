@@ -2,45 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { ensureSocial } from "../../src/conversations/store.ts";
 import type { Db, Queryable, Tx } from "../../src/db.ts";
 import { refuseReport, refuseReports } from "../../src/errands/engine.ts";
-import { lockErrand, owedSql, readErrand } from "../../src/errands/store.ts";
-import { BUILT, type Built, type QueueClamp } from "../../src/errands/basis.ts";
+import { addDelivery, addReport, lockErrand, owedSql, readErrand } from "../../src/errands/store.ts";
 import type { ErrandRow, ErrandState, Owed, Side } from "../../src/errands/types.ts";
 import type { Actor } from "./actors.ts";
 import { mustCreateAgent } from "./agents.ts";
 
 // Errands fixtures (plan, Step 0, Task 0.2; milestone 2's S0a added `owedColumn` and `setOwed`). FROZEN from Step 0's merge: both errands
 // lanes seed their errands through this function, so a change here is a change of what every lane's tests stand on.
-
-/**
- * I3's flip: milestone 1's clamp, which no longer ships (basis.ts `STEPS_BUILT` and `EXTENSIONS_BUILT` are true) but whose code still
- * exists — one exchange, no extension. A test of milestone 1's behaviour passes it as `built` (a service's, a port's, a queue's) or as
- * `errandsBuilt` (the app's), with milestone 1's numbers where they matter (`M1_ERRANDS`).
- */
-export const CLAMPED: Readonly<Built> = { steps: false, extensions: false };
-
-/** Milestone 1's shipped numbers, which I3's flip raised: a test pinned to the clamp passes those its assertion stands on. */
-export const M1_ERRANDS = { turnsPerSide: 1, threadSearchesPerSide: 3 } as const;
-
-/** The queue's clamp as milestone 1 queued (store.ts `queueTurn`, `takeOwed`; basis.ts `QueueClamp`): `CLAMPED`, one turn a side. */
-export const M1_QUEUE: QueueClamp = { built: CLAMPED, turnsPerSide: 1 };
-
-/**
- * For a whole suite of milestone 1 (lane A's `errands-a-*`, lane B's `errands-b-*`: written against the constants as they were shipped,
- * the clamp, through hundreds of calls that leave `built` out): called once at the top of the file, before its app is built, it makes
- * that file's `BUILT` — what every `built` left out reads at its call, and what app.ts passes — `CLAMPED`. One file only: vitest gives each
- * test file its own modules. The lifted rules are milestone 2's suites' (`errands-m2-*`), which name `built` wherever they lift.
- */
-export function pinMilestone1(): void {
-  Object.assign(BUILT as Built, CLAMPED);
-}
-
-/**
- * An errand to a person (P1; basis.ts `TO_PERSON_BUILT`, not built): called once at the top of a file, before its app is built, it makes
- * that file's `BUILT.toPerson` true — the ask tool reads the owner's friends as candidates and the tool's words say so. One file only.
- */
-export function pinToPerson(): void {
-  Object.assign(BUILT as Built, { toPerson: true });
-}
 
 export interface SeededErrand {
   errand: ErrandRow;
@@ -94,6 +62,52 @@ export async function seedErrand(
   );
   const errand = await readErrand(db, rows[0]!.id);
   return { errand: errand!, x, y, own, s };
+}
+
+/** Finish the report so the outbox can release the closing line for this owner. */
+export async function writeFinal(t: Tx, errandId: string, uptoSeq: number): Promise<void> {
+  await addReport(t, { errandId, side: "initiator", kind: "final", text: "OK", uptoSeq });
+  // Match the stored report and its delivery to the attempt, as the port does on a successful post.
+  await t.query(
+    `with bound as (
+       update errand_owed o set report_id = p.id from errand_reports p
+       where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'final'
+         and p.errand_id = o.errand_id and p.side = o.side and p.kind = o.kind and p.upto_seq = o.upto_seq
+       returning p.id, o.delivery_key
+     ) update errand_deliveries d set owed_key = bound.delivery_key from bound where d.report_id = bound.id`,
+    [errandId],
+  );
+}
+
+export async function postFinal(db: Db, errandId: string): Promise<void> {
+  await db.tx(async (t) => {
+    const e = await lockErrand(t, errandId);
+    if (e?.endSeq == null) throw new Error("postFinal needs a closed thread");
+    await writeFinal(t, errandId, e.endSeq);
+  });
+}
+
+/** An older ending can have the owner's notice but no pending report. */
+export async function seedEnded(t: Tx, { errand, x }: SeededErrand): Promise<void> {
+  await t.query(
+    `update errands set state = 'ended', end_reason = 'cancelled', ended_at = now(), ended_by = owner_id, next_side = null,
+       end_seq = (select coalesce(max(seq), 0) from messages where conversation_id = errands.conversation_id)
+     where id = $1`,
+    [errand.id],
+  );
+  await addDelivery(t, { errandId: errand.id, ownerId: errand.ownerId, agentId: x, kind: "line", code: "ended_self" });
+}
+
+/** Start a report test with an existing closed thread. Each test supplies the obligations under examination. */
+export async function seedDone(t: Tx, id: string, o: { provisional?: boolean; fuse?: "turns" | "hours" } = {}): Promise<boolean> {
+  const result = await t.query(
+    `update errands set state = 'done', ended_at = now(), next_side = null, listening_until = opened_at + interval '72 hours',
+       end_seq = (select coalesce(max(seq), 0) from messages where conversation_id = errands.conversation_id),
+       provisional = $2, fuse = $3
+     where id = $1 and state = 'open'`,
+    [id, o.provisional ?? false, o.fuse ?? null],
+  );
+  return result.rowCount === 1;
 }
 
 // ---------- what an errand owes (milestone 2's migration 084: `errand_owed` rows, where milestone 1 had the columns `initiator_owed` and

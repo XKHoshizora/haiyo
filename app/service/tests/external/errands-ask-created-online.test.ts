@@ -12,7 +12,6 @@ import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { createAskTool } from "../../src/errands/ask.ts";
-import { runEnded } from "../../src/errands/engine.ts";
 import { INTENT_QUESTION } from "../../src/errands/judge.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { AppError, registerErrorHandling } from "../../src/errors.ts";
@@ -66,7 +65,7 @@ afterEach(() => {
 /** The hub of the process, as wire.ts binds it: the one the ask reads and the one the create route is given. */
 function realHub(): ExternalHub {
   const config = configOf();
-  const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {} };
+  const errands: ErrandsDeps = { ...errandsNotBuilt, afterCommit: () => {} };
   const { conversations, reads, blobs } = app.deps;
   const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
   const hub = new ExternalHub({ db, config, port, log: quiet });

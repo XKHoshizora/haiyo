@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { triggerInSocial } from "../src/agents/runs.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation, lockForWrite } from "../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../src/errands/basis.ts";
+import type { QueueClamp } from "../src/errands/basis.ts";
 import { deliver, summaryState } from "../src/errands/deliver.ts";
 import { reportEnded, takeFinals } from "../src/errands/engine.ts";
 import { stopByLimit } from "../src/errands/limits.ts";
@@ -20,9 +20,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * X's final is refused for A's points, the card's summary decision (and the press reading it), and the announcement of an owner's
  * message that both queued and cancelled a replacement. Lifted (milestone 2, as shipped).
  */
-const LIFTED = { steps: true, extensions: true } as const satisfies Built;
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20, lifetimeHours: 72 };
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, agentWorker: false, config: SOCIAL_ON, built: LIFTED });
+const LIFT20: QueueClamp = { turnsPerSide: 20, lifetimeHours: 72 };
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, agentWorker: false, config: SOCIAL_ON });
 
 const quiet = { info: () => {}, error: () => {}, debug: () => {}, warn: () => {} } as unknown as FastifyBaseLogger;
 const counting = (metrics: Array<Record<string, unknown>>) => ({ ...quiet, info: (o: Record<string, unknown>) => void metrics.push(o) }) as unknown as FastifyBaseLogger;
@@ -56,8 +55,8 @@ async function closed(close: "settled" | "provisional" | "ended"): Promise<Seede
   const s = e.s!;
   await db.tx(async (t) => {
     await lockConversation(t, s);
-    if (close !== "ended") expect(await settleErrand(t, e.errand.id, 72, { built: LIFTED, provisional: close === "provisional" })).toBe(true);
-    else expect(await endErrand(t, e.errand.id, "cancelled", { by: a.id, built: LIFTED })).not.toBeNull();
+    if (close !== "ended") expect(await settleErrand(t, e.errand.id, 72, { provisional: close === "provisional" })).toBe(true);
+    else expect(await endErrand(t, e.errand.id, "cancelled", { by: a.id })).not.toBeNull();
     await takeFinals(t, e.errand.id, LIFT20);
   });
   const run = await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'final' and status = 'queued'", [e.errand.id, e.x]);
@@ -84,7 +83,7 @@ describe("a thread settled with things open whose summary will not be written: n
     const e = await closed("provisional");
     await refusedForPoints(e);
     const metrics: Array<Record<string, unknown>> = [];
-    await deliver({ db, log: counting(metrics), built: LIFTED }, e.errand.id);
+    await deliver({ db, log: counting(metrics) }, e.errand.id);
     expect(await shownTo(e.errand.id, a.id)).toEqual(["unsettled", "points_self", "no_summary"]);
     expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
     const text = (await db.query<{ t: string }>("select m.body ->> 'text' as t from errand_deliveries d join messages m on m.id = d.message_id where d.errand_id = $1 and d.code = 'unsettled'", [e.errand.id])).rows[0]!.t;
@@ -94,7 +93,7 @@ describe("a thread settled with things open whose summary will not be written: n
   test("Y's final refused for its owner's points: B reads `unsettled_b`, then no_summary_b — never `provisional_b`", async () => {
     const e = await closed("provisional");
     await refusedForPoints(e, "target");
-    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    await deliver({ db, log: quiet }, e.errand.id);
     expect(await shownTo(e.errand.id, b.id)).toEqual(["unsettled_b", "no_summary_b"]);
   });
 
@@ -102,14 +101,14 @@ describe("a thread settled with things open whose summary will not be written: n
     const e = await closed("provisional");
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [e.errand.id]);
     await refuseFinal(db, e.errand.id, ["initiator", "target"]);
-    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    await deliver({ db, log: quiet }, e.errand.id);
     expect([await shownTo(e.errand.id, a.id), await shownTo(e.errand.id, b.id)]).toEqual([["unsettled"], ["unsettled_b"]]);
   });
 
   test("a summary written keeps the line that names it", async () => {
     const e = await closed("provisional");
-    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "（总结）", byObligation: true }));
-    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "（总结）" }));
+    await deliver({ db, log: quiet }, e.errand.id);
     expect(await shownTo(e.errand.id, a.id)).toEqual(["report", "provisional"]);
   });
 });
@@ -121,7 +120,7 @@ describe("flip review / I3 step 4: X's final refused for A's points", () => {
       const e = await closed("settled");
       await refusedForPoints(e);
       const metrics: Array<Record<string, unknown>> = [];
-      await deliver({ db, log: counting(metrics), built: LIFTED }, e.errand.id);
+      await deliver({ db, log: counting(metrics) }, e.errand.id);
       expect(await shownTo(e.errand.id, a.id)).toEqual(["done", "points_self", "no_summary"]);
       expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
     }
@@ -132,7 +131,7 @@ describe("flip review / I3 step 4: X's final refused for A's points", () => {
       const e = await closed("ended");
       await refusedForPoints(e);
       const metrics: Array<Record<string, unknown>> = [];
-      await deliver({ db, log: counting(metrics), built: LIFTED }, e.errand.id);
+      await deliver({ db, log: counting(metrics) }, e.errand.id);
       const shown = await shownTo(e.errand.id, a.id);
       expect(shown.slice(-2)).toEqual(["points_self", "no_summary"]);
       expect(shown.length).toBe(3);
@@ -146,15 +145,15 @@ describe("S6 #5 (evidence: no longer reachable)", () => {
     const e = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
-      expect(await stopByLimit(t, e.errand.id, "points", LIFTED)).not.toBeNull();
+      expect(await stopByLimit(t, e.errand.id, "points")).not.toBeNull();
     });
     // The outbox runs (its cleanup first) while X's final is still to come: A's closing line is held.
-    await deliver({ db, log: quiet, built: LIFTED }, e.errand.id);
+    await deliver({ db, log: quiet }, e.errand.id);
     expect(await shownTo(e.errand.id, a.id)).toEqual([]);
     // X's final written as its post writes it once reports go by obligation (port-impl.ts `postReport`): A's closing line is there, so no `done`.
-    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "（总结）", byObligation: true }));
+    await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "（总结）" }));
     const metrics: Array<Record<string, unknown>> = [];
-    await deliver({ db, log: counting(metrics), built: LIFTED }, e.errand.id);
+    await deliver({ db, log: counting(metrics) }, e.errand.id);
     expect(await shownTo(e.errand.id, a.id)).toEqual(["report", "points_self"]);
     expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "unavailable" }]);
   });
@@ -207,7 +206,7 @@ describe("errm2 R4: an owner's message announces only the net result", () => {
     const triggered = await db.tx(async (t) => {
       const lock = await lockForWrite(t, s, a.id);
       const message = await insertMessage(t, s, a.id, "text", { text: "就这样吧。" }, "erh-r4-a");
-      return triggerInSocial(t, lock, message, config(), LIFTED);
+      return triggerInSocial(t, lock, message, config());
     });
     const e2 = (await db.query<{ state: string; fuse: string | null }>("select state, fuse from errands where id = $1", [e.errand.id])).rows[0]!;
     expect(e2).toEqual({ state: "done", fuse: "turns" });

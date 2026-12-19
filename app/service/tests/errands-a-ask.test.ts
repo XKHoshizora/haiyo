@@ -9,10 +9,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-import { pinMilestone1 } from "./helpers/errands.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A3 (docs/design/2026-11-28-errands-plan.md; "The opening run in A's own conversation", 1): `askAgent`, the one
@@ -224,13 +221,13 @@ describe("askAgent", () => {
     expect(await count("errand_instructions")).toBe(0);
   });
 
-  test("blocked either way: declined; a live thread on the pair: busy to its owner, and to the other owner unavailable until it is posted (fix round 4, A7)", async () => {
+  test("blocked either way: declined; a live thread on the pair: unavailable before the opening, and to the other owner unavailable until it is posted (fix round 4, A7)", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");
     await liveRow(y.id, x.id, a.id);
     await liveRow(x.id, y.id, b.id);
     expect((await ask(a, x, y)).state).toBe("started");
-    expect((await ask(a, x, y)).state).toBe("busy");
+    expect((await ask(a, x, y)).state).toBe("unavailable");
     const yx = await ask(b, y, x);
     expect(yx.state).toBe("unavailable");
     expect(await count("errands")).toBe(1);

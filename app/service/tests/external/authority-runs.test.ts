@@ -958,7 +958,7 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     await writeAsks(t, runId, [{ seq, rev: null, kind: "key", authorisedBy: null, caller: id.caller, via: "agent", errand: id.errand }], "new");
   }
 
-  // E1 (wiring EI-11): re-pointed from milestone 1 (the catch-up's `pinMilestone1`) to milestone 2, as shipped. B's message in the open
+  // B's message in the open
   // thread is B's side's act (D10): it passes the turn to the other side — X's step is queued — and Y's cancelled answer is NOT queued again.
   // B's act stays written on the cancelled answer against its turn (the interjection's row); no other run of any step consumes it.
   it("one errand: Y's queued answer is cancelled and carries B's row against its turn; the turn passes to X (milestone 2) — no answer of Y's replaces it, and X's step consumes nothing of B's act", async () => {

@@ -18,78 +18,30 @@ import type { ErrandRow } from "./types.ts";
  * `lockForPost`, `lockMemoryOf`, `basisHash` and `acceptedPrefix` were moved here from opening.ts unchanged, and `lockContacts` is the
  * opening's contacts lock (its post's step 4) made a function: the same statements in the same order (tests/errands-m2-s0b.test.ts, the
  * oracle measured before the move). `guardState` and `guardHit` stay in guard.ts, already exported.
- *
- * And the clamp (ruling 1, ruling 6): milestone 1 allows one exchange. Until X's step (R2) and the extension run (R7) exist, a later turn
- * and an extension are refused at every point a run passes — queued (store.ts `takeOwed`, `queueTurn`), admitted at its begin (port-impl.ts
- * `ADMITTED`), posted (conversation.ts `errandRefusal`, and the cap `postTurn` settles at) and found due by the sweep (sweep.ts `turnDue`)
- * — whatever `ERRANDS.turnsPerSide` says. Constants, not configuration: the only edit that lifts them is I3's flip commit, which sets both
- * to `true`. Lane tests lift them through the `built` dependency (`Built`; app.ts passes `BUILT`).
  */
 
-// What is built — the constants, `Built`, `BUILT` and `toPersonBuilt` — lives in built.ts, a module that imports nothing (the prompt and the
-// tool's words read `BUILT.toPerson` without this file's imports, which reach back to them); re-exported here, the same objects.
-export { BUILT, type Built, EXTENSIONS_BUILT, STEPS_BUILT, toPersonBuilt } from "./built.ts";
-import { BUILT, type Built } from "./built.ts";
+/** Without a configured turn limit the queue never goes past the first turn. */
+export type QueueClamp = { turnsPerSide?: number; lifetimeHours?: number };
 
-/**
- * THE clamp (S0b): the number of turns a side has — `turnsPerSide` (`ERRANDS.turnsPerSide`) once steps are built, else 1, whatever the
- * configuration says. Every place that admits, queues, posts or finds due a turn reads its cap here and nowhere else.
- */
-export function effectiveTurns(turnsPerSide: number, built: Pick<Built, "steps"> = BUILT): number {
-  return built.steps ? turnsPerSide : 1;
+export function queueClamp(turnsPerSide: number, lifetimeHours?: number): QueueClamp {
+  return { turnsPerSide, ...(lifetimeHours === undefined ? {} : { lifetimeHours }) };
 }
 
-/** Whether an extension may be queued, admitted or posted (S0b): only once it is built. */
-export function extensionsBuilt(built: Pick<Built, "extensions"> = BUILT): boolean {
-  return built.extensions;
+export function clampParams(c: QueueClamp): [cap: number] {
+  return [c.turnsPerSide ?? 1];
 }
 
-/**
- * What the store's queue (store.ts `owe`, `takeOwed`, `queueTurn`, `requeueOnce`) and the sweep read the clamp from: `built` (default
- * `BUILT`) and `ERRANDS.turnsPerSide`. A caller that lifts the clamp (`built` given) names the cap too (fix round 1, finding 7); without
- * `turnsPerSide` the cap is 1 whatever is built — a queue that does not know the configuration never queues past the first turn.
- */
-export type QueueClamp =
-  | { built?: undefined; turnsPerSide?: number; lifetimeHours?: number }
-  | { built: Built; turnsPerSide: number; lifetimeHours?: number };
-
-/**
- * THE override every queue site passes (fix round 2, item C): `ERRANDS.turnsPerSide` and the caller's `built` (absent: the constants).
- * The direct queue (port-impl.ts `errandAfterEnd`'s `takeOwed`), a run's end (engine.ts `runEnded`, through the port), recovery
- * (port-impl.ts `recoverRun`, `recoverRuns`, `releaseRun`), the claim (`claimNext`'s cleanup), the sweep (sweep.ts `clampOf`) and the
- * owner's interjection (runs.ts `interjection`) all build their clamp here.
- */
-export function queueClamp(turnsPerSide: number, built?: Built, lifetimeHours?: number): QueueClamp {
-  const hours = lifetimeHours === undefined ? {} : { lifetimeHours };
-  return built ? { built, turnsPerSide, ...hours } : { turnsPerSide, ...hours };
-}
-
-/** The clamp's two parameters as the SQL of `heldBackSql` takes them: the cap (`effectiveTurns`), and whether extensions run. */
-export function clampParams(c: QueueClamp): [cap: number, extensions: boolean] {
-  return [effectiveTurns(c.turnsPerSide ?? 1, c.built), extensionsBuilt(c.built)];
-}
-
-/**
- * Whether a run ticket (`errand_step`, `errand_turn`) is one the clamp forbids (fix round 2, item A): a `step` or an `answer` at a turn
- * past the cap, or an `extension` while extensions are not built. Such a ticket is never started (port-impl.ts `claimNext`).
- */
+/** A queued step or answer beyond the current limit cannot start. */
 export function clampForbids(run: { errand_step: string | null; errand_turn: number | null }, c: QueueClamp): boolean {
-  const [cap, ext] = clampParams(c);
-  return ((run.errand_step === "step" || run.errand_step === "answer") && run.errand_turn !== null && run.errand_turn > cap) || (run.errand_step === "extension" && !ext);
+  return (run.errand_step === "step" || run.errand_step === "answer") && run.errand_turn !== null && run.errand_turn > (c.turnsPerSide ?? 1);
 }
 
-/** `clampForbids` as SQL on agent_runs row `r` (`cap`, `ext`: parameter references, `clampParams`). */
-export const clampForbidsSql = (r: string, cap: string, ext: string): string =>
-  `(${r}.errand_id is not null and ((${r}.errand_step in ('step', 'answer') and ${r}.errand_turn > ${cap}) or (${r}.errand_step = 'extension' and not ${ext})))`;
+export const clampForbidsSql = (r: string, cap: string): string =>
+  `(${r}.errand_id is not null and ${r}.errand_step in ('step', 'answer') and ${r}.errand_turn > ${cap})`;
 
-/**
- * THE clamp as SQL (fix round 1, findings 1–3): whether an obligation of kind `kind` of errands row `e` is held back — a `step` while X's
- * turns are at the cap `cap`, an `answer` while Y's are, an `extension` while `ext` (extensions built) is false. A held-back obligation is
- * kept (never dropped) but is no obligation to the queue: it outranks nothing, replaces nothing, and keeps neither a due turn of the other
- * side nor the settling of a thread from happening. `cap` and `ext` are parameter references (`$3::int`, `$4::boolean`): `clampParams`.
- */
-export const heldBackSql = (kind: string, cap: string, ext: string): string =>
-  `((${kind} = 'step' and e.initiator_turns >= ${cap}) or (${kind} = 'answer' and e.target_turns >= ${cap}) or (${kind} = 'extension' and not ${ext}))`;
+/** A held obligation stays in the queue without displacing other runnable work. */
+export const heldBackSql = (kind: string, cap: string): string =>
+  `((${kind} = 'step' and e.initiator_turns >= ${cap}) or (${kind} = 'answer' and e.target_turns >= ${cap}))`;
 
 /**
  * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents'

@@ -35,17 +35,17 @@ describe("I3 step 7: one closing", () => {
 describe("flip review: the queue's clamp carries the configured lifetime", () => {
   // `takeOwed` holds counted work past a thread's lifetime (store.ts `fuseBlockedSql`); a clamp without `lifetimeHours` reads 72 there,
   // wrong once the operator changes `ERRANDS.lifetimeHours`. Every clamp these files build names it.
-  test.each(["errands/extension.ts", "errands/notes.ts", "errands/opening.ts"])("%s: every queueClamp(turns, built, lifetimeHours)", (file) => {
+  test.each(["errands/extension.ts", "errands/notes.ts", "errands/opening.ts"])("%s: every queueClamp(turns, lifetimeHours)", (file) => {
     const calls = [...code(path.join(src, file)).matchAll(/\bqueueClamp\(([^()]*)\)/g)].map((m) => m[1]!.split(",").map((a) => a.trim()));
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.filter((args) => args.length !== 3 || !/lifetimeHours$/.test(args[2]!))).toEqual([]);
+    expect(calls.filter((args) => args.length !== 2 || !/lifetimeHours$/.test(args[1]!))).toEqual([]);
   });
 
   test("an owner interjection and an unread late report pass the caller's clamp even when reports do not go by obligation", () => {
     // Both queues can take another thread's older turn. A global pin to milestone 1 hides a missing override: check the
     // two calls themselves, just as for the lifetime above, with no assumption about the constants of the running build.
     const interjection = code(path.join(src, "agents/runs.ts")).split("async function interjection(")[1]!.split("\n}")[0]!;
-    expect(interjection).toMatch(/\brequeueOnce\([^;]*queueClamp\(config\.errands\.turnsPerSide, built, config\.errands\.lifetimeHours\)/);
+    expect(interjection).toMatch(/\brequeueOnce\([^;]*queueClamp\(config\.errands\.turnsPerSide, config\.errands\.lifetimeHours\)/);
     const unread = code(path.join(src, "errands/engine.ts")).split("async function oweUnread(")[1]!.split("\n}")[0]!;
     expect(unread).toMatch(/\btakeOwed\(t, \{ agentId, conversationId: e\.conversationId \}, clamp\)/);
   });

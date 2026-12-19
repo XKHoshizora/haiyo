@@ -7,7 +7,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { lockPairs } from "../social/pair.ts";
-import { BUILT, lockForPost, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
+import { lockForPost, queueClamp } from "./basis.ts";
 import { bumpCard, republishCards } from "./deliver.ts";
 import type { PostDeps } from "./opening.ts";
 import { closePerson, personOpen, type Closed } from "./person-close.ts";
@@ -30,11 +30,11 @@ import type { ErrandRow, QueuedTurn } from "./types.ts";
 export const errandClosed = (): AppError => new AppError(409, "errand_closed");
 
 /**
- * Whether a send reads the person thread's rules at all: errands and Agent social on, and errands to a person built (`BUILT.toPerson`).
+ * Read person threads only when errands and Agent social are enabled.
  * Off, a send makes no statement of this module (an `errandReplyOf` is then refused `errand_closed`, still before anything is stored).
  */
-export const personThreadOn = (config: { errands: { enabled: boolean }; social: { enabled: boolean } }, built?: Built): boolean =>
-  config.errands.enabled && config.social.enabled && toPersonBuilt(built);
+export const personThreadOn = (config: { errands: { enabled: boolean }; social: { enabled: boolean } }): boolean =>
+  config.errands.enabled && config.social.enabled;
 
 /**
  * THE tagging of a message of a person thread (N3): `messages.errand_reply_of` = the errand's id, in the caller's transaction (which wrote
@@ -104,7 +104,6 @@ export interface PersonSend {
 
 export interface PersonSendDeps {
   config: Pick<Config, "errands" | "social">;
-  built?: Built;
   /** The service's clock (ms) for the card's deadline. Default `Date.now`. */
   now?: () => number;
 }
@@ -131,7 +130,7 @@ export interface PersonSendDeps {
  *    is not owed again at its end), X's owed step removed; this card's queued step cancelled, a running one interrupted. X does not answer it.
  */
 export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationId: string; senderId: string; errandReplyOf?: string }): Promise<PersonSend | null> {
-  const on = personThreadOn(deps.config, deps.built);
+  const on = personThreadOn(deps.config);
   if (o.errandReplyOf === undefined && !on) return null;
   const E = deps.config.errands;
   const now = deps.now ?? Date.now;
@@ -187,7 +186,6 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
     async after(t, message) {
       const e: ErrandRow | null = admitted;
       if (e === null) return null;
-      const built = deps.built ?? BUILT;
       await tagMessage(t, message.id, e.id);
       if (!reply) {
         // A's interjection (N6; P3 fix round 1, B): it ends THIS card's step and nothing else — X's queued step of this errand cancelled
@@ -207,7 +205,7 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
           [ids],
         );
         // (H: the card's turns and `next_side` changed — its version raised and its push marked, delivered after commit.)
-        await bumpCard(t, e.id, built);
+        await bumpCard(t, e.id);
         return {
           errandId: e.id,
           reply: false,
@@ -220,7 +218,7 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       // Task R1a: a card that is consulting A holds nothing — P's reply gets X's step exactly as on a card that is not consulting.
       // One life, the fuse (§3): P's reply itself counts nothing (`touchPerson`); the STEP it causes counts — below, once.
       await touchPerson(t, e.id, "initiator");
-      const clamp = queueClamp(E.turnsPerSide, built, E.lifetimeHours);
+      const clamp = queueClamp(E.turnsPerSide, E.lifetimeHours);
       // C (review 3): replies of P's before X starts are ONE step — a queued step of this errand covers the later reply, and nothing more
       // is owed. Only when none is queued is the step owed (inserted here, beside what X owes) and taken (`takeOwed`; X busy in S: left
       // owed for that run's end).
@@ -246,12 +244,12 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
         const fuse = counted.rows[0]?.fuse;
         if (fuse !== undefined && fuse >= E.turnsPerSide) {
           // P's cap-making reply: stored, tagged, 201 — it reaches A in the final; X does not answer it. Closed in this transaction.
-          const closed = await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built });
+          const closed = await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" });
           return { errandId: e.id, reply: true, queued: closed?.queued ?? null, cancelled: closed?.ended.cancelled ?? [], stopped: closed?.ended.running ?? [], changed: true };
         }
         queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: message.conversationId }, clamp);
       }
-      await bumpCard(t, e.id, built);
+      await bumpCard(t, e.id);
       return { errandId: e.id, reply: true, queued, cancelled: [], stopped: [], changed: true };
     },
     lost: () => lostId,
@@ -267,9 +265,6 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
  * closed so — still `closed` to P.
  */
 export async function declineErrand(deps: PostDeps, errandId: string, byId: string): Promise<"declined" | "closed"> {
-  // P3 fix round 1, E (review 7): nothing of a person card is answered until errands to a person are built — not even a surviving one; no
-  // statement.
-  if (!toPersonBuilt(deps.built)) return "closed";
   const head = await readErrand(deps.db, errandId);
   if (!head || !isPerson(head) || head.targetId !== byId || head.conversationId === null) return "closed";
   const s = head.conversationId;
@@ -280,13 +275,12 @@ export async function declineErrand(deps: PostDeps, errandId: string, byId: stri
     const e = await lockErrand(t, errandId);
     if (!e || e.conversationId !== s || e.targetId !== byId) return "closed";
     const open = await personOpen(t, e, (deps.now ?? Date.now)(), deps);
-    const built = deps.built ?? BUILT;
     if (open !== "ok") {
-      if ("close" in open) closed = await closePerson(t, e, open.close, { built });
+      if ("close" in open) closed = await closePerson(t, e, open.close);
       return "closed";
     }
     const replied = await personReplied(t, e.id);
-    closed = await closePerson(t, e, { reason: "declined", by: byId, cause: "declined", side: "target", ...(replied ? { line: "ended_other" as const } : {}) }, { built });
+    closed = await closePerson(t, e, { reason: "declined", by: byId, cause: "declined", side: "target", ...(replied ? { line: "ended_other" as const } : {}) });
     return closed === null ? "closed" : "declined";
   });
   const c = closed as Closed | null;

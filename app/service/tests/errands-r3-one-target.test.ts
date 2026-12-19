@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import { saidSha256 } from "../src/errands/askback.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
@@ -14,12 +13,9 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, task R3 A (the third real-model run, tester's s07): ONE reply target per friend at any moment — under one life
@@ -232,7 +228,7 @@ async function namedAsk(agent: { id: string; own: string }, text: string) {
 }
 const errandsOfA = async () => (await db.query<{ id: string }>("select id from errands where owner_id = $1 order by created_at", [a.id])).rows.map((r) => r.id);
 const extensionsOf = async (id: string) => (await db.query<{ revision: number }>("select revision from errand_extensions where errand_id = $1", [id])).rows;
-const sweepNow = () => sweep({ db, config: app.deps.config, log, post: async () => {}, notesPass: () => {}, built: BUILT });
+const sweepNow = () => sweep({ db, config: app.deps.config, log, post: async () => {}, notesPass: () => {} });
 
 describe("one life §5: the owner's reply under the report of an open card is a supplement on that card", () => {
   test("s07: X answered Saturday, 「那就改到周日」 under its report → the same open card, a supplement staged; no new card", async () => {

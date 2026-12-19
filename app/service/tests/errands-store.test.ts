@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { deliver } from "../src/errands/deliver.ts";
 import type { Tx } from "../src/db.ts";
 import {
   addDelivery,
@@ -23,11 +24,9 @@ import type { EndCause, EndReason, ErrandState, LineCode, Owed, QueuedTurn, Side
 import { exactTs } from "../src/memory/write.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
-import { seedErrand, setOwed, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { writeFinal, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /** `errands/store.ts` (errands Step 0, Task 0.2): all SQL of the errand's row, against the plan's table, column by column. */
 const { app, db } = useApp({ agentWorker: false });
@@ -138,13 +137,8 @@ const READY: Record<Owed, { side: Side; state: ErrandState; notes: number }> = {
   late: { side: "initiator", state: "done", notes: -1 },
   answer: { side: "target", state: "open", notes: -1 },
 };
-/**
- * Milestone 2, S0b: the store's queue holds the clamp (a step or answer past turn 1, an extension: never queued until built). These tests
- * of the queue's mechanics — a step at turn 5, an answer at turns 2 and 3, an extension — lift it through `built`, as the plan's lane
- * tests do, naming the cap (`turnsPerSide` 20, I3's value: a lifted queue always names it, S0b fix round 1); errands-m2-s0b shows the
- * clamped queue.
- */
-const LIFTED = { built: { steps: true, extensions: true }, turnsPerSide: 20 };
+/** Use the configured cap for tests that need more than one turn. */
+const TWENTY_TURNS = { turnsPerSide: 20 };
 const RUN_TABLE_COLUMNS =`purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq::text as covers_seq,
   call_seqs::text[] as call_seqs, asker_ids::text[] as asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision,
   errand_thread_seq, whisper_id, retry_of, greets, origin_seq, not_before`;
@@ -159,7 +153,7 @@ describe("queueTurn and takeOwed", () => {
       const own = marker === "opening" || marker === "rewrite";
       const where = own ? seeded.own : seeded.s!;
       await addMessages(where, a.id, 12);
-      const queued = await tx((t) => queueTurn(t, e.id, ready.side, marker, LIFTED));
+      const queued = await tx((t) => queueTurn(t, e.id, ready.side, marker, TWENTY_TURNS));
       expect(queued).not.toBe("deferred");
       const q = queued as QueuedTurn;
       const runs = await runsOfErrand(e.id);
@@ -273,30 +267,33 @@ describe("queueTurn and takeOwed", () => {
 
     const open = await seedErrand(app, { a, b, state: "open" });
     await set(open.errand.id, "notes_revision = 0");
-    expect(await tx((t) => queueTurn(t, open.errand.id, "initiator", "extension", LIFTED))).toBe("deferred");
+    expect(await tx((t) => queueTurn(t, open.errand.id, "initiator", "extension", TWENTY_TURNS))).toBe("deferred");
     await tx((t) => setNotesRevision(t, open.errand.id, 1));
-    const taken = await tx((t) => takeOwed(t, { agentId: open.x, conversationId: open.s! }, LIFTED));
+    const taken = await tx((t) => takeOwed(t, { agentId: open.x, conversationId: open.s! }, TWENTY_TURNS));
     expect(taken?.errand.step).toBe("extension");
   });
 
-  test("a marker whose errand has since ended is not taken (endErrand cleared it; one set on an ended row by hand is not taken either)", async () => {
+  test("a stale marker cannot be claimed (endErrand cleared it; one set on an ended row by hand is not taken either)", async () => {
     const seeded = await seedErrand(app, { a, b, state: "open" });
     await seedRun({ agentId: seeded.y, ownerId: b.id, conversationId: seeded.s!, status: "running" });
     expect(await tx((t) => queueTurn(t, seeded.errand.id, "target", "answer"))).toBe("deferred");
     await tx((t) => endErrand(t, seeded.errand.id, "withdrawn"));
     const ended = (await readErrand(db, seeded.errand.id))!;
-    expect([ended.state, ended.initiatorOwed, ended.targetOwed]).toEqual(["ended", null, null]);
+    expect([ended.state, ended.initiatorOwed, ended.targetOwed]).toEqual(["ended", "final", "final"]);
     await db.query("update agent_runs set status = 'done' where agent_id = $1", [seeded.y]);
-    await set(seeded.errand.id, "target_owed = 'answer'");
-    expect(await tx((t) => takeOwed(t, { agentId: seeded.y, conversationId: seeded.s! }))).toBeNull();
+    await tx((t) => owe(t, seeded.errand.id, "target", "answer"));
+    expect((await readErrand(db, seeded.errand.id))!.targetOwed).toBe("final");
     expect(await runsOfErrand(seeded.errand.id)).toEqual([]);
+    const old = await seedErrand(app, { a, b, state: "ended", opened: true });
+    await set(old.errand.id, "target_owed = 'answer'");
+    expect(await tx((t) => takeOwed(t, { agentId: old.y, conversationId: old.s! }))).toBeNull();
+    expect(await runsOfErrand(old.errand.id)).toEqual([]);
   });
 });
 
 describe("fix round 1: only runnable errands owe a run", () => {
   test("a dead marker on an older errand of the same pair does not stop a younger errand's run from being taken", async () => {
-    const older = await seedErrand(app, { a, b, state: "open" });
-    await tx((t) => endErrand(t, older.errand.id, "cancelled", { by: a.id }));
+    const older = await seedErrand(app, { a, b, state: "ended", opened: true });
     // A marker left on the ended row by hand (what a stray requeue wrote before this fix), and one on a done errand of the pair.
     await set(older.errand.id, "target_owed = 'answer', created_at = now() - interval '2 hours'");
     const done = await seedErrand(app, { a, b, state: "done", x: older.x, y: older.y });
@@ -346,7 +343,7 @@ describe("fix round 1: only runnable errands owe a run", () => {
     await set(e.id, "initiator_owed = 'step', target_owed = 'final'");
     expect(await tx((t) => settleErrand(t, e.id, 72))).toBe(true);
     const after = (await readErrand(db, e.id))!;
-    expect([after.state, after.initiatorOwed, after.targetOwed]).toEqual(["done", null, "final"]);
+    expect([after.state, after.initiatorOwed, after.targetOwed]).toEqual(["done", "final", "final"]);
     await tx((t) => owe(t, e.id, "initiator", "final"));
     expect((await readErrand(db, e.id))!.initiatorOwed).toBe("final");
   });
@@ -364,10 +361,10 @@ describe("fix round 1: one lost run spends one retry", () => {
     await set(e.id, "state = 'open', opened_at = now()");
     await tx((t) => countMessage(t, e.id, "initiator", "target"));
     expect((await readErrand(db, e.id))!.requeued).toBe(false);
-    expect(typeof (await tx((t) => queueTurn(t, e.id, "target", "answer")))).toBe("object");
+    expect(typeof (await tx((t) => queueTurn(t, e.id, "target", "answer", { turnsPerSide: 20 })))).toBe("object");
     await finishRuns(e.id);
     // Y's answer lost once.
-    const again = await tx((t) => requeueOnce(t, e.id, "target", "answer"));
+    const again = await tx((t) => requeueOnce(t, e.id, "target", "answer", { turnsPerSide: 20 }));
     expect(typeof again).toBe("object");
     expect((again as QueuedTurn).errand.step).toBe("answer");
   });
@@ -376,7 +373,9 @@ describe("fix round 1: one lost run spends one retry", () => {
     const { errand: e } = await seedErrand(app, { a, b, state: "open" });
     expect(typeof (await tx((t) => requeueOnce(t, e.id, "initiator", "final")))).toBe("object");
     await finishRuns(e.id);
-    expect(await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "final", text: "结论" }))).toEqual({ n: 1 });
+    const bound = await db.query<{ upto: number }>("select upto_seq::int as upto from errand_owed where errand_id = $1 and kind = 'final'", [e.id]);
+    await tx((t) => writeFinal(t, e.id, bound.rows[0]!.upto));
+    await deliver({ db, log: app.log }, e.id);
     expect((await readErrand(db, e.id))!.requeued).toBe(false);
     await tx((t) => settleErrand(t, e.id, 72));
     const late = await tx((t) => requeueOnce(t, e.id, "initiator", "late"));
@@ -403,7 +402,7 @@ describe("owe", () => {
     await tx((t) => owe(t, e.id, "initiator", "interim"));
     expect(await marker()).toBe("interim");
     await expect(tx((t) => owe(t, e.id, "initiator", "answer"))).rejects.toThrow();
-    for (const bad of ["opening", "rewrite", "extension", "step", "interim"] as Owed[]) await expect(tx((t) => owe(t, e.id, "target", bad)), bad).rejects.toThrow();
+    for (const bad of ["opening", "rewrite", "extension", "step"] as Owed[]) await expect(tx((t) => owe(t, e.id, "target", bad)), bad).rejects.toThrow();
     await tx((t) => owe(t, e.id, "target", "late"));
     await tx((t) => owe(t, e.id, "target", "answer"));
     expect((await readErrand(db, e.id))!.targetOwed).toBe("answer");
@@ -424,8 +423,8 @@ describe("requeueOnce", () => {
     expect(await runsOfErrand(e.id)).toHaveLength(1);
     await set(e.id, "next_side = 'target'");
     expect(await tx((t) => claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: 0, threadSeq: 0, next: "initiator", idle: false }))).toBe(true);
-    // (Y's turn 2 now: lifted, see `LIFTED`.)
-    expect(typeof (await tx((t) => requeueOnce(t, e.id, "target", "answer", LIFTED)))).toBe("object");
+    // (Y's turn 2 now: lifted, see `TWENTY_TURNS`.)
+    expect(typeof (await tx((t) => requeueOnce(t, e.id, "target", "answer", TWENTY_TURNS)))).toBe("object");
     expect(await runsOfErrand(e.id)).toHaveLength(2);
   });
 
@@ -476,7 +475,7 @@ describe("endErrand", () => {
     expect(ended!.idle).toEqual([{ agentId: seeded.x, conversationId: seeded.own }]);
     const after = (await readErrand(db, e.id))!;
     expect([after.state, after.endReason, after.endCause, after.endSide, after.endedBy, after.initiatorOwed, after.targetOwed, after.nextSide, after.listeningUntil]).toEqual(
-      ["ended", row.reason, row.cause ?? null, row.side ?? null, by ?? null, null, null, null, null],
+      ["ended", row.reason, row.cause ?? null, row.side ?? null, by ?? null, row.from === "open" ? "final" : null, row.from === "open" ? "final" : null, null, null],
     );
     expect(after.endedAt).toBeInstanceOf(Date);
     const runs = await db.query("select id, status, error, interrupted from agent_runs where errand_id = $1 order by status", [e.id]);
@@ -485,12 +484,16 @@ describe("endErrand", () => {
       { id: running, status: "running", error: null, interrupted: "errand_ended" },
     ]);
     const lines = async () => (await db.query("select owner_id, agent_id, kind, code, n::int as n from errand_deliveries where errand_id = $1", [e.id])).rows;
-    expect(await lines()).toEqual([{ owner_id: a.id, agent_id: seeded.x, kind: "line", code: row.line, n: 0 }]);
+    const target = row.from !== "open" ? null : row.reason === "cancelled" ? "ended_self" : row.reason === "unavailable" ? "stopped_b" : null;
+    const expected = [{ owner_id: a.id, agent_id: seeded.x, kind: "line", code: row.line, n: 0 }];
+    if (target) expected.push({ owner_id: b.id, agent_id: seeded.y, kind: "line", code: target, n: 0 });
+    expect(await lines()).toHaveLength(expected.length);
+    expect(await lines()).toEqual(expect.arrayContaining(expected));
     // A second ending: null, nothing written.
     const before = await rowJson(e.id);
     expect(await tx((t) => endErrand(t, e.id, "cancelled", { by: a.id }))).toBeNull();
     expect(await rowJson(e.id)).toEqual(before);
-    expect(await lines()).toHaveLength(1);
+    expect(await lines()).toHaveLength(expected.length);
   });
 
   test("from done: null, nothing written", async () => {

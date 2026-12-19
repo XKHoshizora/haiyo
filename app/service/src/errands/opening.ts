@@ -12,8 +12,8 @@ import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
 import { errandReach } from "./ground.ts";
-import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
-import { bumpCard, deliverCardIn, m2Wire, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
+import { acceptedPrefix, basisHash, lockContacts, lockForPost, lockMemoryOf, queueClamp } from "./basis.ts";
+import { bumpCard, deliverCardIn, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
 import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension, stageExtension, withdrawSupplement } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
@@ -75,8 +75,6 @@ export interface PostDeps {
   realtime?: DeliverDeps["realtime"];
   /** The service's clock (ms), the hold window's. Default `Date.now`. */
   now?: () => number;
-  /** Errands milestone 2 (basis.ts; absent: the constants): End's closing (`closeOpenedErrand`) only once built. */
-  built?: Built;
 }
 
 /**
@@ -142,7 +140,7 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
   const head = await readErrand(deps.db, errandId);
   if (!head || (press !== undefined && head.ownerId !== press.by)) return "not_holding";
   // The integrated fix round, C: an OPEN person errand's hold is its supplement's — the same timer, sweep and 立即发送 post it.
-  if (head.state === "open" && isPerson(head) && toPersonBuilt(deps.built)) return postHeldSupplement(deps, head, press);
+  if (head.state === "open" && isPerson(head)) return postHeldSupplement(deps, head, press);
   const E = deps.config.errands;
   const cross = head.targetOwnerId !== head.ownerId;
   let ended: EndedRuns | null = null;
@@ -266,9 +264,8 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     await stopListening(t, e.initiatorId, e.targetId);
     const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText }, `errand:${errandId}:opening`, null);
     await countMessage(t, errandId, "initiator", "target");
-    // I3's flip: under THE clamp every queue site builds (basis.ts `queueClamp`: the configured cap, what is built, the lifetime). A queue
-    // that names no cap has a cap of 1; lifted, the opening just counted on X's fuse (1) then blocks Y's first answer (`fuseBlockedSql`).
-    const turn = await queueTurn(t, errandId, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, deps.built ?? BUILT, deps.config.errands.lifetimeHours));
+    // The opening already counted against the fuse. Pass the configured cap so Y can answer.
+    const turn = await queueTurn(t, errandId, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, deps.config.errands.lifetimeHours));
     queued = turn === "deferred" ? null : turn;
     if (e.targetOwnerId !== e.ownerId) await addDelivery(t, { errandId, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "received" });
     // A conversation made here (by this post, or by the add flow above) is published whole: `social_opened`, then the opening.
@@ -368,7 +365,7 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string, h
   if (!head || head.ownerId !== byId) return "not_found";
   // The integrated fix round, C: 撤回 on an OPEN person card withdraws its held supplement (the card stays as it was) — one life, §4: only
   // the preview shown, named by its `holdUntil` (review #1). (An opening's 撤回 reads nothing more: nothing of it has gone out.)
-  if (head.state === "open" && isPerson(head) && toPersonBuilt(deps.built)) return withdrawSupplement(deps, head, byId, holdUntil);
+  if (head.state === "open" && isPerson(head)) return withdrawSupplement(deps, head, byId, holdUntil);
   let ended: EndedRuns | null = null;
   const outcome = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
     await lockForPost(t, head);
@@ -414,7 +411,7 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     if (isPerson(e)) {
       const open = await personOpen(t, e, (deps.now ?? Date.now)(), deps);
       const how = open === "ok" ? { reason: "cancelled" as const, by: byId } : "close" in open ? open.close : null;
-      const closed: Closed | null = how === null || byId !== e.ownerId ? null : await closePerson(t, e, how, { built: deps.built ?? BUILT });
+      const closed: Closed | null = how === null || byId !== e.ownerId ? null : await closePerson(t, e, how);
       if (closed !== null) {
         ended = closed.ended;
         queued = closed.queued;
@@ -423,12 +420,9 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
       return closed !== null ? "ended" : "not_found";
     }
     if (e.state !== "open") return "not_found";
-    ended = await endErrand(t, errandId, "cancelled", { by: byId, ...(deps.built ? { built: deps.built } : {}) });
-    // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built. B's line
-    // is the actor's (S4 K3): A pressed → `ended_b` (「{A} 结束了这次对话。」); B pressed → `ended_self` (「已结束。」, as A reads its own).
-    // The two finals the closing owed are queued here, under S's row (taker 1, as every other closing does): with both Agents idle —
-    // waiting on an owner, say — nothing else would queue them before the sweep. Clamped (milestone 1): null, nothing owed this way.
-    queued = await takeFinals(t, errandId, queueClamp(deps.config.errands.turnsPerSide, deps.built ?? BUILT, deps.config.errands.lifetimeHours));
+    ended = await endErrand(t, errandId, "cancelled", { by: byId });
+    // Queue the finals while the thread is locked.
+    queued = await takeFinals(t, errandId, queueClamp(deps.config.errands.turnsPerSide, deps.config.errands.lifetimeHours));
     return "ended";
   });
   if (outcome === "ended" || changed) {
@@ -454,7 +448,6 @@ export interface VaultConsent {
   revision: number;
 }
 
-// The vault answer's two statements, milestone 1's text character for character (S4 fix round 1, #8: as shipped, the same statements).
 const VAULT_ROWS = `select note_kind as kind, note_id::text as id, how, revision from errand_notes
         where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
         order by note_kind, note_id for update`;
@@ -485,7 +478,7 @@ const UNANSWERED = new Error("errands: the vault answer could not be applied");
  * an unknown errand → `not_found`. A press on an errand that is no longer live is counted `errand_vault_card {lapsed}`; an answer
  * `errand_vault_card {said | unsaid}` with how many notes it changed.
  *
- * Milestone 2, once its wire is built (`m2Wire`: the vault card carries each note's version; S4, D8 — the card's consent is EXACT):
+ * Consent refers to the exact versions on the vault card.
  *  - a 说 (one note, or 都说) must send what the card displayed (`consent`: each note with its listed version, and the card's revision);
  *    without it → `not_found`. A 不说 may send it too (then it is exact as well), or not (milestone 1's 不说);
  *  - with `consent` the answer applies to exactly the notes sent — never to a note the card did not show when it was pressed (an older card
@@ -497,7 +490,7 @@ const UNANSWERED = new Error("errands: the vault answer could not be applied");
  *    这次别说 of a released note only from a card not above the errand's revision); A's and X's memory locks are taken after the errand's
  *    (basis.ts's order) before the versions are read, so no edit commits between that read and the answer (#4); a 不说 writes `unsaid` at
  *    the card's revision, so the note stays on the card it was answered from (#5);
- *  - a 说 while the thread is `open`, once extensions are built (D7, D9: 说 while open → an extension): in the same transaction the thread's
+ *  - a 说 while the thread is open stages an extension. In the
  *    extension at R + 1 — the `errand_extensions` row staged (`stageExtension`, no call seqs, bound to the latest delivered report) and, its
  *    notes being the 说 itself (no judge pass), at once `passed` with its obligation (`passExtension`), the pass recorded for R + 1
  *    (`setNotesRevision`) and X's extension run queued in S under the clamp (`takeOwed`; X busy there → owed, as every extension) →
@@ -505,7 +498,6 @@ const UNANSWERED = new Error("errands: the vault answer could not be applied");
  *    → `{applied: true}`. The notes are usable only after that extension's post publishes them (D7: it raises the revision, and A's card then
  *    lists them); the extension's own text is still guarded against R. An extension that cannot pass → `not_found`, nothing changed;
  *  - the cards' change is made visible by `bumpCard` (the version raised once and the push marked) instead of `touchErrand`.
- * As shipped (the constants) `consent` is ignored and every statement is milestone 1's.
  */
 export async function answerVault(
   deps: PostDeps,
@@ -515,8 +507,6 @@ export async function answerVault(
   say: boolean,
   consent?: VaultConsent,
 ): Promise<VaultAnswer> {
-  const built = deps.built ?? BUILT;
-  const exact = m2Wire(built);
   const head = await readErrand(deps.db, errandId);
   if (!head || head.ownerId !== byId) return "not_found";
   const lapsed = (): "not_found" => {
@@ -525,9 +515,9 @@ export async function answerVault(
   };
   if (!(head.state === "drafting" || head.state === "holding" || head.state === "open")) return lapsed();
   // D8: what the card displayed — required for a 说 once the card carries versions; ignored as shipped.
-  const shown = exact ? consentOf(consent, note) : null;
-  if (exact && (shown === "invalid" || (say && shown === null))) return "not_found";
-  const sent = shown === "invalid" ? null : shown;
+  const shown = consentOf(consent, note);
+  if (shown === "invalid" || (say && shown === null)) return "not_found";
+  const sent = shown;
   let changed = 0;
   let redrafted = false;
   let extended = false;
@@ -587,10 +577,10 @@ export async function answerVault(
       // whose run died is owed again here, once, under the errand's lock (extension.ts `recoverExtension`; queued below); dead a second time,
       // the thread ends as A and B see it (`endLostExtension`) and the 说 is not applied — never `{applied: true}` with nothing to publish it.
       // (Fix round 1 #10: decided before anything of the answer is written, so the ending's raise is the commit's one version raise.)
-      const joins = say && e.state === "open" && e.conversationId !== null && extensionsBuilt(built);
-      const kept = joins ? await recoverExtension(t, e, built) : "none";
+      const joins = say && e.state === "open" && e.conversationId !== null;
+      const kept = joins ? await recoverExtension(t, e) : "none";
       if (kept === "spent") {
-        ended = await endLostExtension(t, e.id, built);
+        ended = await endLostExtension(t, e.id);
         return { applied: false };
       }
       redrafted = !say && targets.some(released);
@@ -599,7 +589,7 @@ export async function answerVault(
       const at = say ? e.revision + 1 : sent !== null ? sent.revision : e.revision;
       // S5 fix round 1 #10: a 不说 sent without the card's revision (milestone 2's wire, an older client) undoes a 说 on the card that offered
       // it — `unsaid` at the recorded offer, else at the revision as before.
-      const undoByOffer = exact && !say && sent === null;
+      const undoByOffer = !say && sent === null;
       await t.query(undoByOffer ? VAULT_UNDO_AT_OFFER : VAULT_ANSWER, [
         errandId,
         targets.map((r) => r.kind),
@@ -621,9 +611,8 @@ export async function answerVault(
       }
       changed = targets.length;
       // What the cards show changed (a vault note's answer; with a redraft, A's card too): their version rises — at milestone 2 with the
-      // push marked (`bumpCard`, one raise), as shipped as milestone 1 did.
-      if (exact) await bumpCard(t, errandId, built);
-      else await touchErrand(t, errandId);
+      // push marked, with one version raise.
+      await bumpCard(t, errandId);
       if (redrafted) {
         await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, requeued = false where id = $1 and state = 'holding'", [errandId]);
         await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
@@ -636,11 +625,11 @@ export async function answerVault(
           if (staged === "staged") {
             if (!(await passExtension(t, e.id, e.revision + 1))) throw UNANSWERED;
             await setNotesRevision(t, e.id, e.revision + 1);
-            queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built, deps.config.errands.lifetimeHours));
+            queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, deps.config.errands.lifetimeHours));
           }
         } else if (kept === "restored") {
           // (The dead extension owed again above: its run queued.)
-          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built, deps.config.errands.lifetimeHours));
+          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, deps.config.errands.lifetimeHours));
         }
         extended = true;
       }

@@ -87,7 +87,7 @@ export const personDisable: Command<PersonInput> = {
     const person = await lockPerson(t, input.personId);
     if (!person.disabled) await t.query("update principals set disabled_at = now() where id = $1", [person.id]);
     // Disabled already: everything is stopped again (nothing should be at work), its sessions ended again, and no second mail.
-    const stopped = await stopPersonWork(t, person.id, ctx.services?.config, ctx.services?.built);
+    const stopped = await stopPersonWork(t, person.id, ctx.services?.config);
     const sessions = await endSessions(t, person.id);
     if (!person.disabled && person.email !== null) {
       const mail = accountDisabledMail();

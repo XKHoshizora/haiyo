@@ -14,7 +14,6 @@ import { createWaitingSeam } from "../src/agents/external/waiting.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { retryable } from "../src/agents/runs.ts";
 import type { Config } from "../src/config.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -44,7 +43,7 @@ import { useApp } from "./helpers/harness.ts";
  * launch is tested against a fake `claude` in app/connector/tests).
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
+const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held", afterCommit: () => {} };
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
 /** One site process: its hub and its socket route on a port of its own. A restart is `close()` then a new `site()`. */

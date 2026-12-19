@@ -9,12 +9,10 @@ import { createNotifier, PUSH_BODY } from "../src/push/notify.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
-import { seedErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A8b (docs/design/2026-11-28-errands-plan.md; T11; X11, X13): in an own conversation B's card, a line and the vault card
@@ -230,7 +228,7 @@ describe("unread and push", () => {
 describe("the sync fields", () => {
   test("S's errand for each owner observing it (sync and GET /api/conversations/:id); listening while a done errand listens; a third account: nothing", async () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
-    const want = { id: s.errand.id, state: "open", initiatorId: s.x, targetId: s.y, nextSide: "target", idle: false, listening: false };
+    const want = { id: s.errand.id, state: "open", initiatorId: s.x, targetId: s.y, nextSide: "target", consulting: null, idle: false, listening: false };
     for (const who of [a, b]) {
       expect((await entry(who, s.s!)).errand).toEqual(want);
       expect((await api(app, who, "GET", `/api/conversations/${s.s}`)).json.errand).toEqual(want);

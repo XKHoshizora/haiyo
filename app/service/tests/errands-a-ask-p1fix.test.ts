@@ -1,14 +1,12 @@
 import type { FastifyBaseLogger } from "fastify";
 import pg from "pg";
 import { beforeEach, describe, expect, test } from "vitest";
-import { ASK_RULES, ASK_RULES_TO_PERSON } from "../src/agents/runtime/prompt.ts";
+import { ASK_RULES_TO_PERSON } from "../src/agents/runtime/prompt.ts";
 import {
-  ASK_AMBIGUOUS_UNLISTED,
   ASK_AMBIGUOUS_UNLISTED_TO_PERSON,
   ASK_MATERIAL,
   ASK_NOTES,
   ASK_NOTES_PERSON,
-  ASK_NOTES_TO_PERSON,
   ASK_NOT_NAMED_OWN,
   ASK_ONE_CHOICE,
   ASK_SEVERAL,
@@ -18,8 +16,7 @@ import type { RunScope } from "../src/agents/tools/index.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
 import type { Config } from "../src/config.ts";
 import { type AskDeps, createAskTool } from "../src/errands/ask.ts";
-import { readRecord } from "../src/errands/askback.ts";
-import { BUILT } from "../src/errands/basis.ts";
+import { readRecord, saidSha256, storeRecord } from "../src/errands/askback.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { type AskPerson, type PersonAsk, type PersonOutcome, storePersonInstruction } from "../src/errands/to-person.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -27,15 +24,13 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
-
-pinToPerson();
+import { seedErrand } from "./helpers/errands.ts";
 
 /**
- * An errand to a person, P1 fix round 1 (etp-P1-fix-prompt.md), against the test database with `BUILT.toPerson` pinned and a fake
+ * An errand to a person, P1 fix round 1 (etp-P1-fix-prompt.md), against the test database with a fake
  * `askPerson`: A — nobody who is not a current friend is named, fresh or replayed; B — the 周末 case on the real judgement path; C — a
  * friend's @handle inside an Agent's full handle in a reply; D — each form an ask-back advertises; F — the notes; G — an Agent-only ask's
- * statements with `toPerson` built. Synthetic data.
+ * friend lookups during an Agent-only ask. Synthetic data.
  */
 const JUDGE = {
   model: "jev-1",
@@ -143,7 +138,6 @@ async function friendNamed(handle: string, name: string): Promise<Actor> {
 }
 
 beforeEach(async () => {
-  Object.assign(BUILT, { toPerson: true });
   current = config();
   judge.calls.splice(0);
   judgeSays();
@@ -165,7 +159,7 @@ describe("A: nobody who is not a current friend is named", () => {
     const { runId } = await turn(ASKED);
     await db.query("delete from friendships");
     expect(await retry(runId)).toEqual({ state: "not_named" });
-    expect(await shown({ retryOf: runId })).toEqual({ about: ASK_MATERIAL, state: "not_named", note: ASK_NOTES_TO_PERSON.not_named });
+    expect(await shown({ retryOf: runId })).toEqual({ about: ASK_MATERIAL, state: "not_named", note: ASK_NOTES.not_named });
     expect(calls).toHaveLength(1);
   });
 
@@ -350,9 +344,9 @@ describe("D: an ask-back's advertised answers", () => {
     await agentOf(a, "zz", "小周");
     await settle();
     const got = await shown({ text: ASKED });
-    expect(got.note).toBe(ASK_NOTES_TO_PERSON.ambiguous);
-    for (const must of ["名字", "好友", "Agent"]) expect([must, ASK_NOTES_TO_PERSON.ambiguous!.includes(must)]).toEqual([must, true]);
-    expect(ASK_NOTES_TO_PERSON.ambiguous).not.toMatch(/账号|@/);
+    expect(got.note).toBe(ASK_NOTES.ambiguous);
+    for (const must of ["名字", "好友", "Agent"]) expect([must, ASK_NOTES.ambiguous!.includes(must)]).toEqual([must, true]);
+    expect(ASK_NOTES.ambiguous).not.toMatch(/账号|@/);
   });
   test("(ii) the tool's rules: an answer to the Agent's own question of whom is an ask", () => {
     expect(ASK_RULES_TO_PERSON.join("")).toMatch(/回答你刚才问的/);
@@ -361,18 +355,15 @@ describe("D: an ask-back's advertised answers", () => {
 
 describe("F: the notes", () => {
   const all = (): string[] => [
-    ...Object.values(ASK_NOTES).filter((n) => n !== ASK_NOTES.person),
-    ...(Object.values(ASK_NOTES_TO_PERSON) as string[]),
+    ...Object.values(ASK_NOTES),
     ...Object.values(ASK_NOTES_PERSON),
     ASK_SEVERAL,
     ASK_ONE_CHOICE,
     ASK_NOT_NAMED_OWN,
-    ASK_AMBIGUOUS_UNLISTED,
     ASK_AMBIGUOUS_UNLISTED_TO_PERSON,
   ];
   test("no note mentions 系统, 账号, a handle's syntax or the owner's name as what to say; none calls anyone 它 or exclaims", () => {
     for (const note of all()) expect([note, /系统|账号|@|主人的名字|它|！|!/.test(note)]).toEqual([note, false]);
-    expect(ASK_RULES).toHaveLength(3);
   });
 
   test("whose: asks whether the owner means that Agent — whose it is — and nothing about how to answer", async () => {
@@ -382,9 +373,9 @@ describe("F: the notes", () => {
     await settle();
     const got = await shown({ text: `请联系 @${bot.handle}，问问周六的安排` });
     expect(got.state).toBe("whose");
-    expect(got.note).toBe(ASK_NOTES_TO_PERSON.whose);
+    expect(got.note).toBe(ASK_NOTES.whose);
     expect(got.named).toEqual([{ name: "Bot", handle: `@${bot.handle}`, type: "Agent", owner: "小凯" }]);
-    for (const note of [ASK_NOTES.whose, ASK_NOTES_TO_PERSON.whose!]) expect([note, /回复|带上|账号|请主人|主人说/.test(note)]).toEqual([note, false]);
+    for (const note of [ASK_NOTES.whose]) expect([note, /回复|带上|账号|请主人|主人说/.test(note)]).toEqual([note, false]);
   });
 
   test("declined: nothing that tells of a block or a stop — it could not be reached, and what the owner can do himself", () => {
@@ -396,7 +387,7 @@ describe("F: the notes", () => {
     for (const note of [ASK_NOTES.unavailable, ASK_NOTES_PERSON.extended, ASK_NOTES.extended]) expect(note).not.toMatch(/系统/);
   });
 
-  test("not_named with cross-owner errands off (toPerson built): no promise of friends", async () => {
+  test("not_named with cross-owner errands off: no promise of friends", async () => {
     const off = config({ crossOwner: false });
     current = off;
     const got = await shown({ text: "帮我问问老王周末去不去" });
@@ -406,13 +397,15 @@ describe("F: the notes", () => {
     expect(got).not.toHaveProperty("reason");
   });
 
-  test("a stored interim `person` answer (before toPerson) replayed once toPerson is built: decided again — askPerson, not the interim", async () => {
+  test("a stored interim `person` answer (before toPerson) is replayed: decided again — askPerson, not the interim", async () => {
     await befriend(app, a, zhou);
-    Object.assign(BUILT, { toPerson: false });
-    const { runId, got } = await turn(ASKED);
-    expect(got.state).toBe("person");
-    expect(judge.calls).toHaveLength(0);
-    Object.assign(BUILT, { toPerson: true });
+    const seq = await message(x.own, a.id, ASKED);
+    const runId = await run([seq]);
+    const { rows } = await db.query<{ id: string }>(
+      "insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome) values ($1, $2, array[$2::bigint], $3, 'not_named') returning id",
+      [x.own, seq, runId],
+    );
+    await storeRecord(db, rows[0]!.id, { v: 2, reason: "person", strong: null, saidSha256: saidSha256(ASKED), turns: 1, asked: [], mapped: [], keys: [] });
     expect(await retry(runId)).toEqual({ state: "started", named: [zhouNamed()] });
     expect(whos()).toEqual(["小周"]);
     expect(calls).toHaveLength(1);
@@ -425,7 +418,7 @@ describe("F: the notes", () => {
   });
 });
 
-describe("G: an ask naming only Agents makes the same statements with toPerson built, but the friends' read", () => {
+describe("G: friend lookups when the owner names only Agents", () => {
   /** Every statement sent while `fn` runs, as its shape (literals out, white space collapsed). */
   async function statements(fn: () => Promise<unknown>): Promise<string[]> {
     const texts: string[] = [];
@@ -445,18 +438,17 @@ describe("G: an ask naming only Agents makes the same statements with toPerson b
   }
   const FRIENDS = /^select p\.id, p\.display_name as name, p\.handle::text as handle from friendships f/;
 
-  test("an own Agent by name, a friend not named: the statements of toPerson false, plus the friends' one read per reading (twice: the decision and its re-decision); one judgement each", async () => {
+  test("each Agent selection reads friends once at the decision and once at the recheck", async () => {
     await befriend(app, a, zhou);
     const one = await agentOf(a, "amo", "阿默");
     const two = await agentOf(a, "ale", "阿乐");
     await settle();
-    Object.assign(BUILT, { toPerson: false });
-    const off = await statements(() => turn("帮我问问阿默周六行吗"));
-    Object.assign(BUILT, { toPerson: true });
-    const on = await statements(() => turn("帮我问问阿乐周六行吗"));
+    const first = await statements(() => turn("帮我问问阿默周六行吗"));
+    const second = await statements(() => turn("帮我问问阿乐周六行吗"));
     expect(whos()).toEqual(["阿默", "阿乐"]);
-    expect(on.filter((s) => !FRIENDS.test(s))).toEqual(off);
-    expect(on.filter((s) => FRIENDS.test(s))).toHaveLength(2);
-    expect([one.id, two.id].length).toBe(2);
+    expect(first.filter((s) => FRIENDS.test(s))).toHaveLength(2);
+    expect(second.filter((s) => FRIENDS.test(s))).toHaveLength(2);
+    expect(second).toEqual(first);
+    expect(one.id).not.toBe(two.id);
   });
 });

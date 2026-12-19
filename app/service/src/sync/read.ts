@@ -1,7 +1,5 @@
 import { groupsOn, socialCanSendMany, VISIBLE_JOIN, type ConversationType } from "../conversations/store.ts";
 import type { Config } from "../config.ts";
-import { BUILT, type Built } from "../errands/basis.ts";
-import { m2Wire } from "../errands/deliver.ts";
 import { personCloseSql, personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, type Db, type Tx } from "../db.ts";
@@ -91,10 +89,7 @@ export interface SyncConversation {
    * that offers none only tells); only when there are any. Nobody else's are counted.
    */
   whispers?: number;
-  /**
-   * Errands (A8b): of an errand's thread S, to an owner observing it, its newest errand and where it stands (only while errands are on).
-   * `consulting` (milestone 2, S2; D4): whose owner the thread is consulting now — only once milestone 2's wire is built (deliver.ts `m2Wire`).
-   */
+  /** An open thread can be waiting for an owner’s answer. */
   errand?: {
     id: string;
     state: ErrandState;
@@ -149,7 +144,6 @@ export interface CatchUp {
   whispers?: WireWhisper[];
 }
 
-
 /**
  * What every member of a social conversation is shown of it: its two participants (lower id first) and the participating Agents
  * with their owners, for all `ids` in one statement. Nothing owner-only (no `paused`, no `deleted`: attack I12).
@@ -197,7 +191,7 @@ async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, 
  * The caller's entries for the conversations they are currently in (all of them, or only `onlyId`), in
  * `/api/sync` order: what both `GET /api/sync` and `GET /api/conversations/:id` answer.
  */
-async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null, built: Built = BUILT, counts?: Record<string, Reading>): Promise<SyncConversation[]> {
+async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null, counts?: Record<string, Reading>): Promise<SyncConversation[]> {
   const ttlHours = config.whispers.elsewhereTtlHours;
   const conversations = await t.query<{
     id: string;
@@ -295,7 +289,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
   const socialIds = conversations.rows.filter((c) => c.type === "agent_social").map((c) => c.id);
   const socialOf = await socialShapes(t, socialIds);
   const socialVerdicts = await socialCanSendMany(t, socialIds, config, me);
-  const errandsOf = config.errands.enabled ? await errandFields(t, me, conversations.rows.map((c) => c.id), m2Wire(built), config.errands.lifetimeHours) : { thread: new Map(), own: new Map() };
+  const errandsOf = config.errands.enabled ? await errandFields(t, me, conversations.rows.map((c) => c.id), config.errands.lifetimeHours) : { thread: new Map(), own: new Map() };
   return conversations.rows.map((c) => {
     const thread = errandsOf.thread.get(c.id);
     const own = errandsOf.own.get(c.id);
@@ -341,14 +335,12 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
  * Errands (托办, A8b; README "Errand fields elsewhere"), read only while `ERRANDS.enabled`: of each social conversation S among `ids` that
  * caller `me` OBSERVES as the owner of one of its errand's two sides, its newest errand and where it stands (`errand`); of each own
  * conversation of `me`'s, the errands asked from it that are still live (`errands`, oldest first). Two statements; nobody else is given
- * either. `m2` (milestone 2, S2; deliver.ts `m2Wire`): S's `errand` also says whose owner is being consulted (`consulting`, D4; only while
- * open — an End leaves the column, fix round 1, finding 4); without it the statement and the field are milestone 1's.
+ * Only open threads expose a consultation. Ending a thread leaves the stored column intact.
  */
 async function errandFields(
   t: Tx,
   me: string,
   ids: readonly string[],
-  m2 = false,
   lifetimeHours = 0,
 ): Promise<{ thread: Map<string, NonNullable<SyncConversation["errand"]>>; own: Map<string, NonNullable<SyncConversation["errands"]>> }> {
   const thread = new Map<string, NonNullable<SyncConversation["errand"]>>();
@@ -370,7 +362,7 @@ async function errandFields(
     person: { ownerId: string; ownerName: string; agentName: string; openedAt: string | null; close: string | null } | null;
   }>(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
-            (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""},
+            (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening, case when e.state = 'open' then e.consulting end as consulting,
             case when ${personSql("e")} then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
                  'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', coalesce(e.person_last_at, e.opened_at),
                  'close', ${personCloseSql("e")}) end as person
@@ -387,7 +379,7 @@ async function errandFields(
     const p = r.person;
     // (A person card reads as it is; the web reads open from `state`, `close` and `expiresAt` — one life §6.)
     const fields = { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
-    const base = m2 ? { ...fields, consulting: r.consulting ?? null } : fields;
+    const base = { ...fields, consulting: r.consulting ?? null };
     // P2: a person errand's fields (an Agent's errand: none of them — its field byte for byte as before): `targetKind`, A, X's name as
     // asked, when it expires (one life, 097: the card's last update — `person_last_at`, else the opening's post, read as `openedAt` — +
     // the lifetime). One life §6: no `consulting`; `close` — to A how it closed (errands/store.ts `personCloseSql`), to P only whether
@@ -421,18 +413,18 @@ async function errandFields(
  * One conversation as the caller's `/api/sync` shows it, or null unless they are a current member (never,
  * left, removed, unknown alike).
  */
-export async function syncConversation(db: Db, me: string, conversationId: string, config: Pick<Config, "whispers" | "social" | "errands">, built: Built = BUILT): Promise<SyncConversation | null> {
-  return onSnapshot(db, async (t) => (await conversationEntries(t, me, config, conversationId, built))[0] ?? null);
+export async function syncConversation(db: Db, me: string, conversationId: string, config: Pick<Config, "whispers" | "social" | "errands">): Promise<SyncConversation | null> {
+  return onSnapshot(db, async (t) => (await conversationEntries(t, me, config, conversationId))[0] ?? null);
 }
 
 /**
  * Everything the web client loads at start: the caller's current conversations and what they may read of them. `built` (milestone 2,
  * errands/basis.ts; absent: the constants): what of milestone 2's sync fields is sent (S's `consulting`).
  */
-export async function syncView(db: Db, me: string, config: SyncConfig, built: Built = BUILT): Promise<SyncView> {
+export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView> {
   return onSnapshot(db, async (t) => {
     const counts = await unreadTotal(t, me, config, true);
-    const out = await conversationEntries(t, me, config, null, built, counts.byConversation);
+    const out = await conversationEntries(t, me, config, null, counts.byConversation);
 
     const recent = await t.query<MessageRow>(
       `select ${MESSAGE_COLUMNS}
@@ -453,7 +445,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, built: Bu
     }
     const ordered = out.flatMap((c) => (recentOf.get(c.id) ?? []).sort((x, y) => x.seq - y.seq));
     // The messages' cards of the same milestone as the entries (S2 fix round 2, #7).
-    const messages = await toWireFor(t, me, ordered, config, built);
+    const messages = await toWireFor(t, me, ordered, config);
     // The caller's whispers: open ones, and those that follow a message returned here (of a conversation whose visible
     // messages are all here, every one).
     const whispers = await whispersFrom(
@@ -508,7 +500,7 @@ function allot(backlogs: Array<{ id: string; missed: number }>, budget: number):
  * not a current member of are only listed in `gone`, whatever the reason; conversations the caller is in
  * but sent no position for are not looked at. `built` (errands milestone 2; absent: the constants): which milestone's cards it carries.
  */
-export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string, number>, config: SyncConfig, built: Built = BUILT): Promise<CatchUp> {
+export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string, number>, config: SyncConfig): Promise<CatchUp> {
   if (positions.size === 0) return { messages: [], gone: [], more: false };
   const ids = [...positions.keys()];
 
@@ -558,6 +550,6 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
         order by p.ord, m.seq`,
       [me, wanted.map((b) => b.id), wanted.map((b) => positions.get(b.id)!), wanted.map((b) => take.get(b.id)!)],
     );
-    return { messages: await toWireFor(t, me, rows.map(toStored), config, built), gone, more, ...whispers };
+    return { messages: await toWireFor(t, me, rows.map(toStored), config), gone, more, ...whispers };
   });
 }

@@ -48,9 +48,9 @@ export type RecordReason =
   | "unreadable"
   // User test 2026-12-04 (errands/person.ts): no Agent read, the owner's friend (a person) named. Stored as a `not_named` row (079's outcome
   // check is frozen) whose record has this reason and, as S, the friend's Agents the asking Agent could be sent to: the tool answers
-  // `person`, with their handles rendered now.
+  // `person` in older builds. Current readers can recognize that decision and reconsider the instruction.
   | "person"
-  // An errand to a person, P1 (once `BUILT.toPerson`): several recipients named, a person among them (resolve.ts `several`); and a person
+  // An errand to a person, P1: several recipients named, a person among them (resolve.ts `several`); and a person
   // who cannot be reached now (to-person.ts `unreachable`) — stored as a `not_named` row (079's outcome check is frozen; P2's migration may
   // add the outcome) whose record has this reason, S the person, `matched_id` the person: the tool answers `unreachable`.
   | "several"

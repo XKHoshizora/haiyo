@@ -15,7 +15,6 @@ import { registerAgentRoutes } from "../../src/agents/routes.ts";
 import { redactUrl } from "../../src/app.ts";
 import type { Config } from "../../src/config.ts";
 import { AppError, registerErrorHandling } from "../../src/errors.ts";
-import { runEnded } from "../../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { clientIp, perPrincipalLimit } from "../../src/limits.ts";
 import { hermetic } from "../errands-b-config.ts";
@@ -401,7 +400,7 @@ describe("an external Agent", () => {
   });
 });
 
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
+const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held", afterCommit: () => {} };
 /** The real hub over a port with the external seam (as tests/external/hub.test.ts builds it). */
 function realHub(): ExternalHub {
   const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });

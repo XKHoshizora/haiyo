@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { settleAtPost } from "../src/errands/engine.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
@@ -12,15 +12,13 @@ import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import type { EndCause, EndReason, LineCode, Side } from "../src/errands/types.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-pinToPerson();
-
 /**
  * An errand to a person, P5 (docs/design/2026-12-04-errand-to-person.md, Revision 2: R2-6, R2-7, R2-8, R2-9; build notes N10's `no_reply`;
- * P2's review finding 5) against the test database with `BUILT.toPerson` pinned: a waiting card keeps its whole lifetime through any
+ * P2's review finding 5) against the test database: a waiting card keeps its whole lifetime through any
  * number of sweeps; X's own lost step is recovered as an initiator step is; past the lifetime with no reply of P's the card ends
  * `expired`/`no_reply` (A reads `no_reply`, no final, nothing to P), with replies it settles by the far fuse (X's final only); every
  * cross-owner extra is off at every ending (no card, line, final, report, run, unread or notice for P or P's own Agent); A's closing line
@@ -32,8 +30,8 @@ const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} }
 const config = (): Config => ({ ...app.deps.config, social: { ...app.deps.config.social, enabled: true }, errands: { ...app.deps.config.errands, enabled: true, crossOwner: true } });
 const T0 = Date.now();
 const postDeps = (): PostDeps => ({ db, config: config(), log, now: () => T0 + 10_000, conversations: app.deps.conversations, social: app.deps.social });
-const sweepDeps = (): SweepDeps => ({ db, config: config(), log, post: async () => {}, notesPass: () => {}, built: BUILT });
-const clamp = () => queueClamp(config().errands.turnsPerSide, BUILT, config().errands.lifetimeHours);
+const sweepDeps = (): SweepDeps => ({ db, config: config(), log, post: async () => {}, notesPass: () => {} });
+const clamp = () => queueClamp(config().errands.turnsPerSide, config().errands.lifetimeHours);
 const HOURS = () => config().errands.lifetimeHours;
 /**
  * `opened_at` placed `ms` from the lifetime's end ON THE CLOCK THE LIFETIME IS READ BY (engine.ts `pastLifetime`'s `now`, the process's
@@ -134,7 +132,6 @@ beforeEach(async () => {
 });
 
 describe("1. a waiting person card keeps its whole lifetime (P2 review, finding 5)", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("the review's scenario: P has not answered through two (and more) sweeps — the card is still open, no retry spent, nothing owed, queued or ended", async () => {
     const { id, s } = await openCard();
@@ -258,7 +255,7 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     const b = await signUp(app, "bob");
     await befriend(app, a, b);
     const seeded = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
-    await db.tx((t) => settleErrand(t, seeded.errand.id, HOURS(), { built: BUILT }));
+    await db.tx((t) => settleErrand(t, seeded.errand.id, HOURS(), {}));
     expect((await errandRow(seeded.errand.id)).listening_until).not.toBeNull();
     expect(await obligations(seeded.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
   });
@@ -267,7 +264,7 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     const { id, s } = await openCard();
     await reply(id, s);
     const inS = await count("messages where conversation_id = $1", [s]);
-    await db.tx((t) => endErrand(t, id, "private", { built: BUILT }));
+    await db.tx((t) => endErrand(t, id, "private", {}));
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
     expect((await linesOf(id)).map((l) => l.code)).toEqual(["private"]);
     await nothingForP(id, s, inS);
@@ -311,7 +308,7 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     const { id, s } = await openCard();
     await reply(id, s);
     const inS = await count("messages where conversation_id = $1", [s]);
-    await db.tx((t) => endErrand(t, id, "unavailable", { cause: "money", line: "points_self", built: BUILT }));
+    await db.tx((t) => endErrand(t, id, "unavailable", { cause: "money", line: "points_self" }));
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
     expect((await linesOf(id)).map((l) => l.code)).toEqual(["points_self"]);
     await nothingForP(id, s, inS);
@@ -349,7 +346,7 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
   test("P's summary press on a person card: no route for P (404), nothing queued", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
-    await db.tx((t) => endErrand(t, id, "private", { built: BUILT }));
+    await db.tx((t) => endErrand(t, id, "private", {}));
     const version = Number((await db.query<{ v: string }>("select version::text as v from errands where id = $1", [id])).rows[0]!.v);
     const press = await api(app, zhou, "POST", `/api/errands/${id}/summary`, { version });
     expect(press.status).toBe(404);
@@ -388,11 +385,11 @@ describe("4. A's closing line for every (reason, cause) a person errand ends wit
   for (const [what, reason, o, code] of ENDINGS) {
     test(`${what}: ${reason}/${o.cause ?? "-"}/${o.side ?? "-"} → ${code}`, async () => {
       const { id } = await openCard();
-      await db.tx((t) => endErrand(t, id, reason, { ...(o.by ? { by: a.id } : {}), ...(o.cause ? { cause: o.cause } : {}), ...(o.side ? { side: o.side } : {}), ...(o.line ? { line: o.line } : {}), built: BUILT }));
+      await db.tx((t) => endErrand(t, id, reason, { ...(o.by ? { by: a.id } : {}), ...(o.cause ? { cause: o.cause } : {}), ...(o.side ? { side: o.side } : {}), ...(o.line ? { line: o.line } : {}) }));
       expect((await linesOf(id)).map((l) => [l.owner_id, l.code])).toEqual([[a.id, code]]);
       expect(ERRAND_LINES[code]).toBeDefined();
       expect(ERRAND_LINES[code]).not.toMatch(FORBIDDEN);
-      await deliver({ db, log, built: BUILT }, id);
+      await deliver({ db, log }, id);
       const shown = (await db.query<{ body: { code: string } }>("select body from messages where conversation_id = $1 and body ->> 'event' = 'errand_line'", [x.own])).rows;
       // (Held lines — none here: no reply, so no final — are delivered at once, under the code stored.)
       expect(shown.map((l) => l.body.code)).toEqual([code]);
@@ -411,7 +408,7 @@ describe("4. A's closing line for every (reason, cause) a person errand ends wit
     await befriend(app, a, b);
     const one = await seedErrand(app, { a, b, state: "open" });
     await db.tx((t) => endErrand(t, one.errand.id, "unavailable", { cause: "lost", side: "target" }));
-    expect((await linesOf(one.errand.id)).map((l) => l.code)).toEqual(["unavailable_other"]);
+    expect((await linesOf(one.errand.id)).map((l) => l.code).sort()).toEqual(["stopped_b", "unavailable_other"]);
     const two = await seedErrand(app, { a, b, state: "open" });
     await db.tx((t) => endErrand(t, two.errand.id, "declined", {}));
     expect((await linesOf(two.errand.id)).map((l) => l.code)).toEqual(["declined"]);

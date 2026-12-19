@@ -6,36 +6,29 @@ import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { deliverPending } from "../src/errands/deliver.ts";
 import { lockAgentsOf } from "../src/agents/store.ts";
-import { closingLine, endCancelled, lateMessage, oweFinals, ownerInThread, oweTargetFinal, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
+import { closingLine, endCancelled, lateMessage, oweFinals, ownerInThread, oweTargetFinal, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
 import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { askerAdmissible, summaryPress } from "../src/errands/limits.ts";
 import { coveredSince, loadEndReport, loadReport, unreportedSpeech } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
+import { addReport, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedDone, seedEnded, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-/**
- * Errands milestone 2, task R5 (docs/design/2026-12-01-errands-m2-plan.md, revision 3): Y's reports (D12) — `loadEndReport` (persona and
- * thread only, labels reversed, never `disclosedSet`), `endReportSystemText`, final on `done` and `ended` (paged with running summary,
- * frozen at `end_seq`, B's closing lines by cause), late after `done` only (never after an End), B's share admission (`askerAdmissible`
- * `{kind: "report"}`, B's N, B's own points, refusal recorded with `no_summary_b`, B's press 「让 {Y} 总结一下」 on lane `own` caller B),
- * same-owner `own` (one final in all: X's alone), and clamped milestone-1 parity.
- */
+/** Target reports use the shared thread, the target budget and an independent delivery obligation. */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
 
-const LIFTED = { steps: true, extensions: true };
-const LIFT20 = { built: LIFTED, turnsPerSide: 20, lifetimeHours: 72 };
+const LIFT20 = { turnsPerSide: 20, lifetimeHours: 72 };
 const FREE = ["site", "fast"] as const;
 const PAID = ["site", "thinker"] as const;
 const log = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
@@ -48,15 +41,14 @@ const config = (o: Partial<Config["errands"]> = {}): Config => ({
 
 const errandsDeps = (o: Partial<ErrandsDeps> = {}): ErrandsDeps => ({
   ...errandsNotBuilt,
-  runEnded,
   askerAdmissible,
   afterCommit: () => {},
   ...o,
 });
 
-function rig(built: { steps: boolean; extensions: boolean }, cfg = config(), gateway = scriptedGateway(), errands = errandsDeps()) {
+function rig(cfg = config(), gateway = scriptedGateway(), errands = errandsDeps()) {
   const { blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db, config: cfg, blobs, realtime: app.realtime, conversations, reads, log, errands, built });
+  const port = createAgentPort({ db, config: cfg, blobs, realtime: app.realtime, conversations, reads, log, errands });
   const byHand = createAgentWorker({ port, models: gateway, runTimeoutMs: cfg.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: cfg.tools });
   const worker = {
     runOnce: async () => {
@@ -104,7 +96,7 @@ async function thread(tag: string, lines: string[] = [LINES[0]!], o: { sameOwner
 async function settledTargetFinal(t0: Thread, how: { provisional?: boolean; fuse?: "turns" | "hours" } = {}): Promise<string> {
   return db.tx(async (t) => {
     await lockConversation(t, t0.s);
-    expect(await settleErrand(t, t0.errand.id, 72, how)).toBe(true);
+    expect(await seedDone(t, t0.errand.id, how)).toBe(true);
     const q = await oweTargetFinal(t, t0.errand.id, LIFT20);
     if (q === null) throw new Error("target final not queued");
     return q.run.id;
@@ -170,7 +162,7 @@ async function seedUsageToday(t0: Thread, points: number, o: { caller?: string; 
   );
 }
 
-/** Seeds a target report run directly into `agent_runs` (for admission / refusal / clamped / same-owner tests). */
+/** Seeds a target report run directly into `agent_runs` (for admission / refusal / same-owner tests). */
 async function seedTargetReportRun(
   t0: Thread,
   kind: "interim" | "final" | "late",
@@ -245,7 +237,7 @@ describe("R5: loadEndReport and endReportSystemText (D12, v2 §3.6)", () => {
     await say(t0.s, t0.y, "固定系统提示", "r5-load-fixed", "text", { fixed: true });
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await settleErrand(t, t0.errand.id, 72);
+      await seedDone(t, t0.errand.id);
     });
     // A second errand in the same S starts after this one: its messages must not leak into this errand's report.
     const nextErrand = await seedErrand(app, { a: t0.a, b: t0.b, state: "open", x: t0.x, y: t0.y, nextSide: "target" });
@@ -318,7 +310,7 @@ describe("R5: loadEndReport and endReportSystemText (D12, v2 §3.6)", () => {
   });
 });
 
-describe("R5: Y's final on done and ended (lifted)", () => {
+describe("R5: Y's final on done and ended", () => {
   test("settled (done), paged with running summary, frozen at end_seq, delivers report then done_b to B, discharges obligation, leaks no A notes", async () => {
     const t0 = await thread("donepaged", LINES.slice(0, 5));
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, 'CANARY_SECRET_A', false)", [t0.a.id]);
@@ -326,7 +318,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
     // Speech in S after settling must never enter Y's final.
     const afterDone = await say(t0.s, t0.a.id, "结算之后才说的话。", "r5-after-done");
-    const r = rig(LIFTED, config({ stepThreadWeight: 26 }));
+    const r = rig(config({ stepThreadWeight: 26 }));
     r.gateway.reply("Y摘要一").reply("Y摘要二").reply("Y最后的转述");
     for (let i = 0; i < 3; i++) expect(await r.worker.runOnce()).toBe(true);
     expect(await r.worker.runOnce()).toBe(false);
@@ -387,7 +379,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     ] as const) {
       const t0 = await thread(tag);
       await settledTargetFinal(t0, how);
-      const r = rig(LIFTED);
+      const r = rig();
       r.gateway.reply("总结。");
       expect(await r.worker.runOnce()).toBe(true);
       expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual([expected]);
@@ -398,13 +390,13 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     const t0 = await thread("ended");
     const q = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
+      await seedEnded(t, t0);
       return oweTargetFinal(t, t0.errand.id, LIFT20);
     });
     expect(q?.errand.step).toBe("final");
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
     await say(t0.s, t0.a.id, "结束之后的话。", "r5-after-end");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("对方刚来找过，后来结束了。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(1);
@@ -421,12 +413,12 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     const t0 = await thread("pastend");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await settleErrand(t, t0.errand.id, 72);
+      await seedDone(t, t0.errand.id);
     });
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
     const after = await say(t0.s, t0.a.id, "结算后的一句。", "r5-past-a");
     await seedTargetReportRun(t0, "final", { covers: after });
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("总结到结算点。");
     // Attempt 1: refused at admission (covers > end_seq) -> 0 calls, re-owed & queued at end_seq.
     expect(await r.worker.runOnce()).toBe(true);
@@ -442,7 +434,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     const t0 = await thread("losty");
     await settledTargetFinal(t0, { provisional: true });
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.fail("provider_unavailable", { status: 503 });
     expect(await r.worker.runOnce()).toBe(true);
     expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.covers])).toEqual([
@@ -464,12 +456,12 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     const t0 = await thread("pausedend");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
+      await seedEnded(t, t0);
       await oweTargetFinal(t, t0.errand.id, LIFT20);
     });
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
     await db.query("update agents set paused = true where principal_id = $1", [t0.y]);
-    const r = rig(LIFTED);
+    const r = rig();
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
@@ -485,7 +477,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
       await lockConversation(t, t1.s);
       await queueTurn(t, t1.errand.id, "target", "answer", LIFT20);
     });
-    const r1 = rig(LIFTED, config(), scriptedGateway(), errandsDeps({ askerAdmissible: async () => "asker_share" }));
+    const r1 = rig(config(), scriptedGateway(), errandsDeps({ askerAdmissible: async () => "asker_share" }));
     expect(await r1.worker.runOnce()).toBe(true);
     const e1 = (await readErrand(db, t1.errand.id))!;
     expect([e1.state, e1.endCause]).toEqual(["ended", "asker_share"]);
@@ -502,7 +494,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
       await queueTurn(t, t2.errand.id, "initiator", "interim", LIFT20);
     });
     await withModel([t2.x], PAID);
-    const r2 = rig(LIFTED);
+    const r2 = rig();
     expect(await r2.worker.runOnce()).toBe(true);
     const e2 = (await readErrand(db, t2.errand.id))!;
     expect([e2.state, e2.endCause]).toEqual(["ended", "money"]);
@@ -514,7 +506,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
   });
 });
 
-describe("R5: Y's late reports — after done only, never after ended (lifted)", () => {
+describe("R5: Y's late reports — after done only, never after ended", () => {
   /**
    * A's message sent in S while another transaction holds the errand's row and moves where the listening ends — `by` from the send's
    * own time (its transaction's start, which is its message's `created_at`) — while the send waits for that row. What the send's
@@ -523,7 +515,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
   async function sentWhileMoved(t0: Thread, by: "- interval '1 microsecond'" | "+ interval '1 microsecond'", txn: string) {
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      expect(await settleErrand(t, t0.errand.id, 72, {})).toBe(true);
+      expect(await seedDone(t, t0.errand.id, {})).toBe(true);
     });
     let began!: (at: string) => void;
     const started = new Promise<string>((resolve) => (began = resolve));
@@ -563,7 +555,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
   test("A speaks in S while done thread listens: owes and queues Y's late report reading only words after coveredSince; capped at lateReports with no B line; B's own words owe X only", async () => {
     const t0 = await thread("late");
     await settledTargetFinal(t0);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("第一次总结。");
     expect(await r.worker.runOnce()).toBe(true);
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
@@ -627,7 +619,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     const t0 = await thread("noendlate");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
+      await seedEnded(t, t0);
     });
     const afterSeq = await say(t0.s, t0.a.id, "结束后再说一句。", "r5-noendlate");
     // lateMessage finds no listening done errand -> null, nothing owed.
@@ -639,7 +631,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     expect(await oweds(db, t0.errand.id)).toEqual([]);
     // Even a manually seeded target late run on an ended errand is refused at admission.
     await seedTargetReportRun(t0, "late", { covers: afterSeq });
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("不应该发出。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
@@ -648,7 +640,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     // Target interim on an open errand is refused at admission.
     const tOpen = await thread("nointerim");
     await seedTargetReportRun(tOpen, "interim", { covers: tOpen.seqs.at(-1)! });
-    const r2 = rig(LIFTED);
+    const r2 = rig();
     r2.gateway.reply("不应该发出。");
     expect(await r2.worker.runOnce()).toBe(true);
     expect(r2.gateway.calls).toHaveLength(0);
@@ -659,20 +651,20 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     const t0 = await thread("rewind");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await settleErrand(t, t0.errand.id, 72);
+      await seedDone(t, t0.errand.id);
       await oweFinal(t, t0.errand.id, "target");
     });
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
     const seq1 = await say(t0.s, t0.a.id, "补充一。", "r5-rw1");
-    await db.tx((t) => addReport(t, { errandId: t0.errand.id, side: "target", kind: "late", text: "转述一", uptoSeq: seq1, byObligation: true }));
-    await db.tx((t) => addReport(t, { errandId: t0.errand.id, side: "target", kind: "final", text: "补写总结", uptoSeq: endSeq, byObligation: true }));
+    await db.tx((t) => addReport(t, { errandId: t0.errand.id, side: "target", kind: "late", text: "转述一", uptoSeq: seq1 }));
+    await db.tx((t) => addReport(t, { errandId: t0.errand.id, side: "target", kind: "final", text: "补写总结", uptoSeq: endSeq }));
     expect(await coveredSince(db, t0.errand.id, "target")).toBe(seq1);
   });
 
   test("target late report ending NOTHING_NEW is refused told (stopped_b) so it never loops forever", async () => {
     const t0 = await thread("latenonew");
     await settledTargetFinal(t0);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("总结。");
     expect(await r.worker.runOnce()).toBe(true);
     // An unreadable message (empty file) past end_seq, manually owed as a target late.
@@ -680,7 +672,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq) values ($1, 'target', 'late', 0, $2)", [t0.errand.id, emptySeq]);
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await takeTargetReport(t, { agentId: t0.y, conversationId: t0.s }, LIFT20);
+      await takeTargetReport(t, { agentId: t0.y, conversationId: t0.s });
     });
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(1); // Only the final's call, 0 for the empty late.
@@ -701,7 +693,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     // Sanity check: an answer would be refused at 130, while a report is admitted.
     const ansCheck = await db.tx(async (t) => askerAdmissible(t, config(), (await lockErrand(t, t0.errand.id))!, new Date(), { kind: "answer" }));
     expect(ansCheck).toBe("asker_share");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("份额内总结。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(1);
@@ -718,7 +710,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     await settledTargetFinal(t0);
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
 
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("不应发出");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
@@ -732,13 +724,13 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
 
     const version = (await readErrand(db, t0.errand.id))!.version;
     // A pressing (no refused initiator final), stranger pressing, or stale version -> null (404).
-    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.a.id, version, now: () => new Date(), built: LIFTED }))).toBeNull();
-    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: stranger.id, version, now: () => new Date(), built: LIFTED }))).toBeNull();
-    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: version + 1, now: () => new Date(), built: LIFTED }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.a.id, version, now: () => new Date() }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: stranger.id, version, now: () => new Date() }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: version + 1, now: () => new Date() }))).toBeNull();
 
     // B's own points cannot pay (paid model, balance = 0) -> inline 402 no_quota, nothing queued, button stays!
     await withModel([t0.y], PAID);
-    await expect(db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date(), built: LIFTED }))).rejects.toMatchObject({
+    await expect(db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date() }))).rejects.toMatchObject({
       status: 402,
       code: "no_quota",
     });
@@ -746,12 +738,12 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
 
     // Once B's own points cover it (free model; note A's share and B's N are STILL spent!): B's press queues on lane `own`, caller B!
     await withModel([t0.y], FREE);
-    const pressed = await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date(), built: LIFTED }));
+    const pressed = await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version, now: () => new Date() }));
     expect(pressed).not.toBeNull();
     expect((await runsOf(t0.errand.id)).at(-1)).toMatchObject({ status: "queued", lane: "own", caller_id: t0.b.id, covers: String(endSeq) });
 
     // Worker runs B's pressed summary (bypassing A's share & B's N!) and writes Y's final + done_b!
-    const r2 = rig(LIFTED);
+    const r2 = rig();
     r2.gateway.reply("主人让我写的总结。");
     expect(await r2.worker.runOnce()).toBe(true);
     expect(r2.gateway.calls).toHaveLength(1);
@@ -760,7 +752,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     // Button gone: a second press at the card's version as it is now returns null (no refused final is left to press).
     const now = (await readErrand(db, t0.errand.id))!.version;
     expect(now).toBeGreaterThan(version);
-    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: now, now: () => new Date(), built: LIFTED }))).toBeNull();
+    expect(await db.tx((t) => summaryPress(t, config(), { errandId: t0.errand.id, by: t0.b.id, version: now, now: () => new Date() }))).toBeNull();
   });
 
   test("refused by B's N (OthersLimit, A's share 0) records refusal with no_summary_b, nothing for A", async () => {
@@ -768,7 +760,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     const stranger = await signUp(app, "r5_other_n");
     await seedUsageToday(t0, 300, { caller: stranger.id, errandId: null });
     await settledTargetFinal(t0);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("不应发出");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
@@ -780,7 +772,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     const t0 = await thread("bpoints");
     await settledTargetFinal(t0);
     await withModel([t0.y], PAID);
-    const r = rig(LIFTED);
+    const r = rig();
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
     expect(await linesOf(t0.errand.id)).toEqual([{ owner_id: t0.b.id, code: "no_summary_b", n: "0" }]);
@@ -799,7 +791,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     const t0 = await thread("bpresslost");
     await seedUsageToday(t0, 150);
     await settledTargetFinal(t0);
-    const r = rig(LIFTED);
+    const r = rig();
     expect(await r.worker.runOnce()).toBe(true); // Refused by share -> no_summary_b.
     const pressed = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
@@ -820,7 +812,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
   test("Y's late report refused by A's share records refusal with stopped_b (numbered by endpoint), never no_summary_b after a written final, nothing for A", async () => {
     const t0 = await thread("lateshare");
     await settledTargetFinal(t0);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("总结。");
     expect(await r.worker.runOnce()).toBe(true);
     await seedUsageToday(t0, 150);
@@ -859,7 +851,6 @@ describe("R5: same-owner thread — one final in all (X's, lane own), never Y's"
     ).toBeNull();
     // X's final runs on lane `own`, caller A, never calls askerAdmissible.
     const r = rig(
-      LIFTED,
       config(),
       scriptedGateway(),
       errandsDeps({
@@ -893,53 +884,16 @@ describe("R5: same-owner thread — one final in all (X's, lane own), never Y's"
   });
 });
 
-describe("R5: clamped (milestone 1 parity — shipped configuration)", () => {
-  test("clamped: oweTargetFinal/takeTargetReport do nothing, A's late message owes nothing, and a target final ticket is refused at admission", async () => {
-    const t0 = await thread("clamped");
-    await db.tx(async (t) => {
-      await lockConversation(t, t0.s);
-      await settleErrand(t, t0.errand.id, 72);
-    });
-    expect(
-      await db.tx(async (t) => {
-        await lockConversation(t, t0.s);
-        return oweTargetFinal(t, t0.errand.id, { built: CLAMPED, turnsPerSide: 1 });
-      }),
-    ).toBeNull();
-    expect(
-      await db.tx(async (t) => {
-        await lockConversation(t, t0.s);
-        return takeTargetReport(t, { agentId: t0.y, conversationId: t0.s }, { built: CLAMPED, turnsPerSide: 1 });
-      }),
-    ).toBeNull();
-    await say(t0.s, t0.a.id, "A的晚到消息。", "r5-clamped-a");
-    const late = await db.tx(async (t) => {
-      await lockConversation(t, t0.s);
-      return lateMessage(t, t0.s, t0.a.id, config(), { built: CLAMPED, turnsPerSide: 1 });
-    });
-    expect(late).toEqual({ queued: null });
-    expect(await oweds(db, t0.errand.id)).toEqual([]);
-
-    // Seeded target final ticket refused clamped with zero model calls.
-    await seedTargetReportRun(t0, "final");
-    const r = rig(CLAMPED);
-    r.gateway.reply("不应发出");
-    expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls).toHaveLength(0);
-    expect(await reportsOf(t0.errand.id)).toEqual([]);
-  });
-});
-
 describe("R5: edge cases — paging beside X's final, access ended, context_too_small, endCancelled", () => {
   test("paged Y final runs its next page even after X's final is already written", async () => {
     const t0 = await thread("besidex", LINES.slice(0, 4));
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await settleErrand(t, t0.errand.id, 72);
-      await addReport(t, { errandId: t0.errand.id, side: "initiator", kind: "final", text: "X的最终总结。", byObligation: true });
+      await seedDone(t, t0.errand.id);
+      await addReport(t, { errandId: t0.errand.id, side: "initiator", kind: "final", text: "X的最终总结。" });
       await oweTargetFinal(t, t0.errand.id, LIFT20);
     });
-    const r = rig(LIFTED, config({ stepThreadWeight: 25 }));
+    const r = rig(config({ stepThreadWeight: 25 }));
     r.gateway.reply("Y第一页草稿。");
     r.gateway.reply("Y第二页草稿。");
     r.gateway.reply("Y完整总结。");
@@ -956,7 +910,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
     const t0 = await thread("reach");
     await settledTargetFinal(t0);
     await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [t0.b.id, t0.a.id]);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("不应发出");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
@@ -972,7 +926,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
       ...config(),
       siteModels: config().siteModels.map((m) => (m.id === "fast" ? { ...m, contextTokens: 120, maxOutputTokens: 100 } : m)),
     };
-    const r = rig(LIFTED, tinyCfg);
+    const r = rig(tinyCfg);
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
@@ -987,7 +941,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
         t,
         [{ id: runDone, agent_id: tDone.y, errand_id: tDone.errand.id, errand_step: "report", errand_report: "final" }],
         "switch",
-        { withSide: false, built: LIFTED, lateReports: 2 },
+        { withSide: false, lateReports: 2 },
       );
     });
     await deliverPending({ db, config: config(), log });
@@ -997,7 +951,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
     const tEnd = await thread("ecend");
     const runEnd = await db.tx(async (t) => {
       await lockConversation(t, tEnd.s);
-      await endErrand(t, tEnd.errand.id, "cancelled", { by: tEnd.a.id });
+      await seedEnded(t, tEnd);
       const q = await oweTargetFinal(t, tEnd.errand.id, LIFT20);
       return q!.run.id;
     });
@@ -1006,7 +960,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
         t,
         [{ id: runEnd, agent_id: tEnd.y, errand_id: tEnd.errand.id, errand_step: "report", errand_report: "final" }],
         "switch",
-        { withSide: false, built: LIFTED, lateReports: 2 },
+        { withSide: false, lateReports: 2 },
       );
     });
     await deliverPending({ db, config: config(), log });
@@ -1020,7 +974,7 @@ describe("R5 fix round 1 (task review)", () => {
   async function twoFollowUps(tag: string, o: { shareSpent?: boolean } = {}) {
     const t0 = await thread(tag);
     await settledTargetFinal(t0);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("总结。");
     expect(await r.worker.runOnce()).toBe(true);
     if (o.shareSpent) await seedUsageToday(t0, 150);
@@ -1060,7 +1014,7 @@ describe("R5 fix round 1 (task review)", () => {
     // A's share: 150 of N = 300; the answer threshold 127.5. A's errands used 100 today; B's own press of Y's final settled 30.
     await seedUsageToday(t0, 100);
     await seedUsageToday(t0, 30, { caller: t0.b.id, lane: "own", step: "report" });
-    const admit = (kind: "answer" | "report") => db.tx(async (t) => askerAdmissible(t, config(), (await lockErrand(t, t0.errand.id))!, new Date(), { kind, built: LIFTED }));
+    const admit = (kind: "answer" | "report") => db.tx(async (t) => askerAdmissible(t, config(), (await lockErrand(t, t0.errand.id))!, new Date(), { kind }));
     expect(await admit("answer")).toBe("ok");
     // (The same 30 on lane `others` — Y's final paid under A's share — counts.)
     await seedUsageToday(t0, 30, { step: "report" });
@@ -1076,7 +1030,6 @@ describe("R5 fix round 1 (task review)", () => {
       db,
       config: cfg,
       log,
-      built: LIFTED,
       afterCommit: () => {},
       notesPass: () => {},
       post: () => Promise.resolve(),
@@ -1099,7 +1052,7 @@ describe("R5 fix round 1 (task review)", () => {
       await ownerInThread(t, t0.s, t0.b.id, seq, config(), LIFT20);
     });
     expect((await readErrand(db, t0.errand.id))!.state).toBe("done");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("X的总结。").reply("Y的总结。");
     await drain(r);
     expect((await reportsOf(t0.errand.id)).map((p) => [p.side, p.kind])).toEqual([
@@ -1108,12 +1061,12 @@ describe("R5 fix round 1 (task review)", () => {
     ]);
   });
 
-  test.fails("finding 2: B's End of an open thread writes both finals at the frozen endpoint (until I3: the closing owes and queues both finals)", async () => {
+  test("B's End of an open thread writes both finals at the frozen endpoint", async () => {
     const t0 = await thread("f2end");
     const ended = await endThread({ db, config: config(), log, conversations: { publish: () => {} } } as never, t0.errand.id, t0.b.id);
     expect(ended).toBe("ended");
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("X的总结。").reply("Y的总结。");
     await drain(r);
     expect((await reportsOf(t0.errand.id)).map((p) => [p.side, p.kind, p.upto])).toEqual([
@@ -1126,7 +1079,7 @@ describe("R5 fix round 1 (task review)", () => {
     const t0 = await thread("f5cap");
     await settledTargetFinal(t0);
     const cfg = config({ endReportOutputTokens: 40, reportOutputTokens: 600 });
-    const r = rig(LIFTED, cfg);
+    const r = rig(cfg);
     r.gateway.reply("Y的总结。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(1);

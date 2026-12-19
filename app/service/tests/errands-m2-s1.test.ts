@@ -3,7 +3,8 @@ import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
 import { claimTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { CONSULTS_LIMIT, createRouteChecks, logRoute, routeCounters, routeEnd, type RouteDeps } from "../src/errands/route.ts";
+import { routeCounters } from "../src/errands/engine.ts";
+import { CONSULTS_LIMIT, createRouteChecks, type RouteDeps } from "../src/errands/route.ts";
 import type { AskRoute } from "../src/errands/seams.ts";
 import { createErrands } from "../src/errands/service.ts";
 import { withoutLinksAndCalls } from "../src/errands/text.ts";
@@ -17,9 +18,7 @@ import { useApp } from "./helpers/harness.ts";
 /**
  * Errands milestone 2, S1 (docs/design/2026-12-01-errands-m2-plan.md, the task table's row S1; D2; §2 J1/J2): `route.ts` — a post's
  * routing from the judge's scores and D2's thresholds (the first rule that holds; unsure when none does, the call failed or was refused,
- * or every threshold is null), `consults` independently; the judge shown the topic, the last ≤ 4 cleaned messages and the post only; the
- * counters' change and the ending D2 gives (bounded continuation: `routeGrace` + 2; two unanswered consultations a side); `errand_route`
- * counts only. The judge is a double (J1 builds `askRoute`). Nothing of it is reached at milestone 1 (R3 calls it at post).
+ * or every threshold is null), `consults` independently; the judge shown the topic, the last ≤ 4 cleaned messages and the post only.
  */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
@@ -237,61 +236,8 @@ describe("§2 J1: the judge is shown the opening as displayed, the last ≤ 4 cl
   });
 });
 
-// ---------- the counters' change and D2's endings
-
-describe("D2: what an outcome does to the counters, and when the thread ends", () => {
-  test("a confident outcome resets unsure_run; unsure adds one; owner, consults yes or the tool add ONE consultation to the writer's side", () => {
-    expect(routeCounters({ outcome: "reply", consults: false }, "target")).toEqual({ unsure: "reset" });
-    expect(routeCounters({ outcome: "done", consults: false }, "initiator")).toEqual({ unsure: "reset" });
-    expect(routeCounters({ outcome: "unsure_low", consults: false }, "target")).toEqual({ unsure: "add" });
-    expect(routeCounters({ outcome: "unsure_spent", consults: false }, "target")).toEqual({ unsure: "add" });
-    expect(routeCounters({ outcome: "owner", consults: false }, "target")).toEqual({ unsure: "reset", consults: { target: "add" }, consulting: "target" });
-    expect(routeCounters({ outcome: "owner", consults: true }, "initiator", { consulted: true })).toEqual({ unsure: "reset", consults: { initiator: "add" }, consulting: "initiator" });
-    expect(routeCounters({ outcome: "unsure_failed", consults: true }, "target")).toEqual({ unsure: "add", consults: { target: "add" }, consulting: "target" });
-    expect(routeCounters({ outcome: "reply", consults: false }, "initiator", { consulted: true })).toEqual({ unsure: "reset", consults: { initiator: "add" }, consulting: "initiator" });
-  });
-
-  const counters = (unsureRun: number, initiatorConsults = 0, targetConsults = 0) => ({ unsureRun, initiatorConsults, targetConsults });
-  const cfg = (routeGrace = 2) => configWith({ routeGrace });
-
-  test("bounded continuation: with routeGrace 2 the fourth consecutive unsure post is the last (grace); the third is answered", () => {
-    const unsure = { outcome: "unsure_low" as const, consults: false };
-    expect(routeEnd(cfg(), unsure, counters(1))).toBeNull();
-    expect(routeEnd(cfg(), unsure, counters(3))).toBeNull();
-    expect(routeEnd(cfg(), unsure, counters(4))).toBe("grace");
-    expect(routeEnd(cfg(0), unsure, counters(2))).toBe("grace");
-    expect(routeEnd(cfg(0), unsure, counters(1))).toBeNull();
-    expect(routeEnd(cfg(5), unsure, counters(6))).toBeNull();
-    expect(routeEnd(cfg(5), unsure, counters(7))).toBe("grace");
-  });
-
-  test("two unanswered consultations on a side settle provisionally (consults), before any other ending; done and circles settle", () => {
-    expect(CONSULTS_LIMIT).toBe(2);
-    expect(routeEnd(cfg(), { outcome: "owner", consults: true }, counters(0, 0, 1))).toBeNull();
-    expect(routeEnd(cfg(), { outcome: "owner", consults: true }, counters(0, 0, 2))).toBe("consults");
-    expect(routeEnd(cfg(), { outcome: "reply", consults: false }, counters(0, 2, 0))).toBe("consults");
-    expect(routeEnd(cfg(), { outcome: "unsure_low", consults: true }, counters(4, 2, 0))).toBe("consults");
-    expect(routeEnd(cfg(), { outcome: "done", consults: true }, counters(0, 0, 2))).toBe("consults");
-    expect(routeEnd(cfg(), { outcome: "done", consults: false }, counters(0, 1, 1))).toBeNull();
-    expect(routeEnd(cfg(), { outcome: "done", consults: false }, counters(0))).toBe("settled");
-    expect(routeEnd(cfg(), { outcome: "circles", consults: false }, counters(0))).toBe("settled");
-    expect(routeEnd(cfg(), { outcome: "circles", consults: false }, counters(0, 0, 1))).toBeNull();
-    expect(routeEnd(cfg(), { outcome: "circles", consults: true }, counters(0, 2, 0))).toBe("consults");
-    expect(routeEnd(cfg(), { outcome: "reply", consults: false }, counters(0, 1, 1))).toBeNull();
-  });
-});
 
 describe("errand_route: counts only", () => {
-  test("{outcome, end?} — no text, no ids", () => {
-    const { log, lines } = logs();
-    logRoute(log, { outcome: "unsure_low", consults: false }, "grace");
-    logRoute(log, { outcome: "reply", consults: true }, null);
-    expect(lines).toEqual([
-      { metric: "errand_route", outcome: "unsure_low", end: "grace" },
-      { metric: "errand_route", outcome: "reply" },
-    ]);
-  });
-
   test("routeChecks itself logs nothing of the post, the thread or the judge's answer", async () => {
     const { e } = await openThread("logs");
     await say(e.s!, e.y, { text: "秘密的回答内容" });
@@ -344,27 +290,6 @@ const downDb = (): Db => ({
 });
 
 describe("fix round 1", () => {
-  test("an extension's post resets unsure_run and X's unanswered consultations (D2), even when its routing is unsure", async () => {
-    const { e } = await openThread("ext");
-    await db.query("update errands set unsure_run = 3, initiator_consults = 1, next_side = 'initiator' where id = $1", [e.errand.id]);
-    const route = await checks(judge("spent").askRoute)(runOf(e, "extension", "initiator"), "补充一点：主人说周日也行。");
-    expect(route).toEqual({ outcome: "unsure_spent", consults: false });
-    const change = routeCounters(route, "initiator", { step: "extension" });
-    expect(change).toEqual({ unsure: "reset", consults: { initiator: "reset" } });
-    // R3's handoff: the claim applies the change, and the counters routeEnd reads are the row's, read in the claim's transaction.
-    const after = await db.tx(async (t) => {
-      const before = (await readErrand(t, e.errand.id))!;
-      const claimed = await claimTurn(t, { errandId: e.errand.id, side: "initiator", turn: before.initiatorTurns + 1, revision: before.revision, threadSeq: before.threadSeq, next: "target", idle: false, counters: change });
-      expect(claimed).toBe(true);
-      return (await readErrand(t, e.errand.id))!;
-    });
-    expect([after.unsureRun, after.initiatorConsults, after.targetConsults]).toEqual([0, 0, 0]);
-    expect(routeEnd(configWith(), route, after)).toBeNull();
-    // An ordinary step's unsure post adds one, as before.
-    expect(routeCounters(route, "initiator", { step: "step" })).toEqual({ unsure: "add" });
-    // An extension that consults A again: reset (one change cannot reset and add), X consulted now.
-    expect(routeCounters({ outcome: "owner", consults: true }, "initiator", { step: "extension", consulted: true })).toEqual({ unsure: "reset", consults: { initiator: "reset" }, consulting: "initiator" });
-  });
 
   test("R3's handoff: one consultation claimed is one on the row (no second count), and the second one ends the thread", async () => {
     const { e } = await openThread("handoff");
@@ -372,14 +297,14 @@ describe("fix round 1", () => {
     const claim = () =>
       db.tx(async (t) => {
         const before = (await readErrand(t, e.errand.id))!;
-        expect(await claimTurn(t, { errandId: e.errand.id, side: "target", turn: before.targetTurns + 1, revision: before.revision, threadSeq: before.threadSeq, next: "initiator", idle: false, counters: routeCounters(owner, "target", { consulted: true }) })).toBe(true);
+        expect(await claimTurn(t, { errandId: e.errand.id, side: "target", turn: before.targetTurns + 1, revision: before.revision, threadSeq: before.threadSeq, next: "initiator", idle: false, counters: routeCounters({ route: owner, consulted: true, asksYou: async () => {} }, "target") })).toBe(true);
         return (await readErrand(t, e.errand.id))!;
       });
     const first = await claim();
     expect(first.targetConsults).toBe(1);
-    expect(routeEnd(configWith(), owner, first)).toBeNull();
+    expect(first.targetConsults).toBeLessThan(CONSULTS_LIMIT);
     await db.query("update errands set next_side = 'target' where id = $1", [e.errand.id]);
-    expect(routeEnd(configWith(), owner, await claim())).toBe("consults");
+    expect((await claim()).targetConsults).toBe(CONSULTS_LIMIT);
   });
 
   test("the errand and its thread are read on one snapshot: an End and an owner's message after it are never shown to the judge", async () => {
@@ -409,16 +334,6 @@ describe("fix round 1", () => {
     const j = judge(scores({ circles: 0.9 }));
     await checks(j.askRoute)(runOf(e, "step", "initiator"), OPENING);
     expect(j.shown[0]!.state.previous).toEqual([OPENING, "可以，周六走。"].map((t) => withoutLinksAndCalls(t).trim()));
-  });
-
-  test("errand_route is {outcome, end?} exactly (§2): no consults field", () => {
-    const { log, calls } = allLogs();
-    logRoute(log, { outcome: "reply", consults: true }, null);
-    logRoute(log, { outcome: "owner", consults: true }, "consults");
-    expect(calls.map((c) => c[0])).toEqual([
-      { metric: "errand_route", outcome: "reply" },
-      { metric: "errand_route", outcome: "owner", end: "consults" },
-    ]);
   });
 
   test("owner and done are read against their own thresholds (distinct values)", async () => {

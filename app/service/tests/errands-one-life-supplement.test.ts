@@ -9,7 +9,7 @@ import {
 } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { postOpening } from "../src/errands/opening.ts";
 import type { ErrandsDeps } from "../src/errands/seams.ts";
 import { haltPerson } from "../src/errands/person-close.ts";
@@ -50,7 +50,7 @@ async function askTurn(text: string): Promise<{ got: Record<string, unknown>; ag
   await h.idle();
   await db.tx(async (t) => {
     await lockConversation(t, w.x.own);
-    await takeOwed(t, { agentId: w.x.id, conversationId: w.x.own }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: w.x.id, conversationId: w.x.own }, queueClamp(20, 72));
   });
   return { got, again: call };
 }
@@ -153,7 +153,7 @@ const notBusy = (s: string) =>
   db.tx(async (t) => {
     await t.query("update agent_runs set status = 'done', finished_at = now() where conversation_id = $1 and errand_id is null and status = 'running'", [s]);
     await lockConversation(t, s);
-    await takeOwed(t, { agentId: w.x.id, conversationId: s }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: w.x.id, conversationId: s }, queueClamp(20, 72));
   });
 /**
  * P's reply, then A's supplement written AFTER it (so nothing redrafts it) while P's step still waits: X busy in S when P replies (the step

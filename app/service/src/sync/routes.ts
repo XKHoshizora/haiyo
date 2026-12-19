@@ -69,7 +69,6 @@ export const conversationEntrySchema = z.object({
       nextSide: z.enum(["initiator", "target"]).nullable(),
       idle: z.boolean(),
       listening: z.boolean(),
-      // Milestone 2 (S2; D4): whose owner the thread is consulting now; sent only once milestone 2's wire is built (sync/read.ts).
       consulting: z.enum(["initiator", "target"]).nullable().optional(),
       // An errand to a person (P2), only then: its kind, A and X's name as asked, when it expires (the post + the lifetime). Shown to A and P.
       targetKind: z.literal("person").optional(),
@@ -106,8 +105,7 @@ const positions = z
 const catchUpResponse = z.object({ messages: z.array(wireMessageSchema), gone: z.array(z.string()), more: z.boolean(), whispers: z.array(wireWhisperSchema).optional() });
 
 function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
-  // `built` (errands milestone 2, `Deps.built`): the constants but in a test that lifts a whole app (S2 fix round 2, #7).
-  const { db, config, built } = app.deps;
+  const { db, config } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
   const ticketLimit = perPrincipalLimit(app, 30);
   const syncLimit = perPrincipalLimit(app, 60);
@@ -122,7 +120,7 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
       await syncLimit(req, me.id);
       // Each (re)connection says the client's zone again (`X-Time-Zone`): a traveller's new one is kept (accounts/zone.ts).
       await noteTimeZone(db, req, me.id);
-      const view = await syncView(db, me.id, config, built);
+      const view = await syncView(db, me.id, config);
       return { me: { id: me.id, handle: me.handle, displayName: me.displayName, avatarVersion: me.avatarVersion, email: me.email }, ...view };
     },
   );
@@ -135,7 +133,7 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await conversationLimit(req, me.id);
-      const entry = await syncConversation(db, me.id, req.params.id, config, built);
+      const entry = await syncConversation(db, me.id, req.params.id, config);
       if (!entry) throw notFound();
       return entry;
     },
@@ -149,7 +147,7 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await catchUpLimit(req, me.id);
-      return catchUp(db, me.id, req.body.positions, config, built);
+      return catchUp(db, me.id, req.body.positions, config);
     },
   );
 
@@ -173,9 +171,9 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
  * the hub's heartbeat runs on its timer (app.ts `BuildOptions.heartbeat`).
  */
 export async function registerSync(app: FastifyInstance, opts: { heartbeat: boolean; otherSocket?: OtherSocket } = { heartbeat: true }): Promise<void> {
-  const { db, config, conversations, social, reads, built } = app.deps;
+  const { db, config, conversations, social, reads } = app.deps;
   const tickets = createTicketStore();
-  const hub = new Hub({ db, config, conversations, social, reads, log: app.log, built });
+  const hub = new Hub({ db, config, conversations, social, reads, log: app.log });
   hub.start(opts);
   const offSessionEnded = onSessionEnded(app, (_principalId, sessionId) => {
     tickets.revokeSession(sessionId);

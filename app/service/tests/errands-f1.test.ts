@@ -12,14 +12,12 @@ import { befriend } from "./helpers/actors.ts";
 import type { Config } from "../src/config.ts";
 import { createAskTool, type ContinuationJudge } from "../src/errands/ask.ts";
 import { readRecord } from "../src/errands/askback.ts";
-import type { Built } from "../src/errands/basis.ts";
 import { deliver } from "../src/errands/deliver.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
 import { createErrands } from "../src/errands/service.ts";
 import { addReport, queueTurn } from "../src/errands/store.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -39,7 +37,6 @@ import { siteDay } from "../src/accounts/store.ts";
  * report as its ground (`answers`, the opening's input), its card to B. And `consult_owner` answers (the real `createErrands`), and the
  * opening's prompt says who is written to and whose owner is who.
  */
-const LIFTED: Built = { steps: true, extensions: true };
 const JUDGE = {
   model: "jev-1",
   channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
@@ -67,7 +64,7 @@ const continuesDouble: ContinuationJudge = async (_ownerId, state) => {
   asked.push(state);
   return continues;
 };
-const tool = (c: Config = config(), built: Built = LIFTED) => createAskTool({ db, judge, config: c, log, started: (id) => void started.push(id), built, continues: continuesDouble });
+const tool = (c: Config = config()) => createAskTool({ db, judge, config: c, log, started: (id) => void started.push(id), continues: continuesDouble });
 
 let a: Actor;
 let b: Actor;
@@ -92,7 +89,7 @@ async function message(conversation: string, sender: string, text: string, extra
 }
 
 /** A turn of `owner`'s in `agent`'s own conversation, and the tool asked from its asking run. */
-async function turn(owner: Actor, agent: AgentOf, text: string, o: { c?: Config; extra?: Record<string, unknown>; built?: Built } = {}) {
+async function turn(owner: Actor, agent: AgentOf, text: string, o: { c?: Config; extra?: Record<string, unknown> } = {}) {
   const seq = await message(agent.own, owner.id, text, o.extra);
   await db.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')", [agent.id, agent.own]);
   const { rows } = await db.query<{ id: string }>(
@@ -101,7 +98,7 @@ async function turn(owner: Actor, agent: AgentOf, text: string, o: { c?: Config;
     [agent.own, agent.id, owner.id, seq, [seq]],
   );
   const runId = rows[0]!.id;
-  const ask = () => tool(o.c, o.built)({ runId, agentId: agent.id, ownerId: owner.id, conversationId: agent.own });
+  const ask = () => tool(o.c)({ runId, agentId: agent.id, ownerId: owner.id, conversationId: agent.own });
   return { seq, runId, ask, got: await ask() };
 }
 
@@ -182,10 +179,10 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     const made = (await errandsOf(y.id)).rows[0]!;
     await db.query("update errands set notes_revision = 0 where id = $1", [made.id]);
     const gateway = scriptedGateway();
-    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held" };
+    const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held" };
     const { db: pool, blobs, conversations, reads } = app.deps;
     const c = config();
-    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED });
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands });
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
     await db.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and status in ('queued', 'running')", [y.id]);
     const q = await db.tx((t) => queueTurn(t, made.id, "initiator", "opening"));
@@ -272,12 +269,12 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
 
   function answering(webEngine?: WebEngine, judged = false) {
     const gateway = scriptedGateway();
-    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
+    const errands: ErrandsDeps = { ...errandsNotBuilt, afterCommit: () => {}, askerAdmissible: async () => "ok", routeChecks: async () => ({ outcome: "done", consults: false }) };
     const { db: pool, blobs, conversations, reads, searches } = app.deps;
     const c = config();
     if (webEngine) c.tools = { ...c.tools, web: { ...c.tools.web, enabled: true } };
     const toolbox = webEngine ? createToolbox({ db: pool, blobs, searches, config: c, log, webEngine }) : undefined;
-    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox, ...(judged ? { judge } : {}) });
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, toolbox, ...(judged ? { judge } : {}) });
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
     return { gateway, worker };
   }
@@ -305,7 +302,7 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
   test("B answering while Y is writing replaces that turn and only the replacement can settle the thread", async () => {
     const s = await question();
     await db.query("update errands set next_side = 'target', idle_since = null, requeued = true where id = $1", [s.errand.id]);
-    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { turnsPerSide: 20 }));
     const { gateway, worker } = answering();
     const held = gateway.hang();
     const first = worker.runOnce();
@@ -366,7 +363,7 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
   test("a page Y was handed that holds what B keeps private — written to B's vault while Y wrote — is left out of what Y posts; Y's words still go (its review, block 1)", async () => {
     const s = await thread("open");
     await message(s.s!, x.id, "明天成都天气怎么样？");
-    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { turnsPerSide: 20 }));
     const secret = "87654321";
     // The number only percent-encoded in the address: the stored form holds none of it, the form a reader decodes does.
     const encoded = [...secret].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join("");
@@ -395,7 +392,7 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
   test("a queued turn reads B's answer once even if Y has spoken there outside that turn", async () => {
     const s = await question();
     await db.query("update errands set next_side = 'target', idle_since = null where id = $1", [s.errand.id]);
-    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { built: LIFTED, turnsPerSide: 20 }));
+    await db.tx((t) => queueTurn(t, s.errand.id, "target", "answer", { turnsPerSide: 20 }));
     const instruction = "可以，午饭后到。";
     const answer = await turn(b, y, instruction);
     expect(answer.got.state).toBe("extended");
@@ -573,7 +570,6 @@ describe("F1 fix round 1", () => {
       judge,
       config: c,
       log,
-      built: LIFTED,
       continues: async (owner, state, o) => {
         // After the binding read the rows, before askAgent's transaction: a newer errand of the pair opens.
         if (!injected) {
@@ -597,21 +593,8 @@ describe("F1 fix round 1", () => {
     continues = before;
   });
 
-  test("3: a turn that names a friend of the owner's (toPerson not built) takes the person path as before F1 — no binding, no judgement", async () => {
-    const s = await thread("done");
-    await yReachesX();
-    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
-    const carol = await signUp(app, "carolf");
-    await db.query("update principals set display_name = '陈卡罗' where id = $1", [carol.id]);
-    await befriend(app, b, carol);
-    // (P7b: errands to a person are built and shipped; the interim is still the code's for `toPerson: false`, passed explicitly here.)
-    const { got } = await turn(b, y, "告诉陈卡罗我能来", { built: { ...LIFTED, toPerson: false } });
-    expect(got.state).toBe("person");
-    expect(asked).toEqual([]);
-    expect((await errandsOf(y.id)).rows).toEqual([]);
-  });
 
-  test("3: toPerson built — a friend read is decided by the reading (the person path), never bound", async () => {
+  test("3: a friend read is decided by the reading (the person path), never bound", async () => {
     const s = await thread("done");
     await yReachesX();
     await report(s.errand.id, "target", "阿哲让你明天过去一趟");
@@ -624,7 +607,6 @@ describe("F1 fix round 1", () => {
       judge,
       config: config(),
       log,
-      built: { ...LIFTED, toPerson: true },
       continues: continuesDouble,
       askPerson: async (_deps, p) => {
         persons.push(p.personId);
@@ -719,19 +701,14 @@ describe("F1 fix round 1", () => {
     expect(answering.text).toContain(OPENING_ANSWERING);
   });
 
-  test("6: with extensions not built an opening's load makes no read it did not make before F1 (no answering read)", async () => {
+  test("an opening includes the report the owner answered", async () => {
     const s = await thread("done");
     await yReachesX();
     await report(s.errand.id, "target", "阿哲让你明天过去一趟");
     expect((await turn(b, y, "告诉对方我明天去")).got).toEqual({ state: "started" });
     const made = (await errandsOf(y.id)).rows[0]!;
-    const seen: string[] = [];
-    const spy = { query: (text: string, params?: unknown[]) => (seen.push(text), db.query(text, params)) } as unknown as typeof db;
     const o = { errandId: made.id, revision: 0, attempt: 1 as const, ownConversationId: y.own, ownerId: b.id, agentId: y.id, maxWeight: 4000 };
-    const off = await loadOpening(spy, { ...o, built: { extensions: false } });
-    expect(off.answering).toBeNull();
-    expect(seen.some((q) => /outcome = 'started' and revision = 0|errand-ask:|'report'\) = 'true'/.test(q))).toBe(false);
-    const on = await loadOpening(db, { ...o, built: LIFTED });
+    const on = await loadOpening(db, { ...o });
     expect(on.answering).toContain("让你明天过去一趟");
   });
 
@@ -775,7 +752,7 @@ describe("F1 fix round 1", () => {
 });
 
 describe("F1: consult_owner answers (the real createErrands, through the tool)", () => {
-  const errands = () => createErrands({ db, judge, config: config(), log, built: LIFTED });
+  const errands = () => createErrands({ db, judge, config: config(), log });
   const consult = (deps: { errands: ReturnType<typeof errands> }, scope: { id: string; agentId: string; ownerId: string; conversationId: string }) =>
     runTool({ ...deps, config: config() } as unknown as ToolDeps, scope as unknown as RunScope, { id: "c1", name: CONSULT_OWNER, input: { about: "要不要订酒店" } }, new AbortController().signal);
   /** A running run of `agent` in `conversation`, of errand `errandId`'s `step` (or none). */
@@ -802,7 +779,7 @@ describe("F1: consult_owner answers (the real createErrands, through the tool)",
     expect((await consult(deps, { id: step, agentId: x.id, ownerId: a.id, conversationId: s.s! })).output).toMatchObject({ state: "not_now" });
     await db.query("update agent_runs set interrupted = null where id = $1", [step]);
     // Errands off.
-    const off = { errands: createErrands({ db, judge, config: config({ enabled: false }), log, built: LIFTED }) };
+    const off = { errands: createErrands({ db, judge, config: config({ enabled: false }), log }) };
     expect((await consult(off, { id: step, agentId: x.id, ownerId: a.id, conversationId: s.s! })).output).toMatchObject({ state: "unavailable" });
     // A run no longer running; a report run.
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer]);

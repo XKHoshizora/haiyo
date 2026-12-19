@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
@@ -10,7 +10,6 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -29,7 +28,6 @@ const RAW = "帮我问问小周这周末要不要一起去爬山";
 type RouteKey = keyof typeof ROUTE_QUESTION.options;
 
 export function oneLife(o: { turnsPerSide?: number; tag?: string; errands?: Record<string, unknown> } = {}) {
-  pinToPerson();
   const tag = o.tag ?? "ol";
   const gateway = scriptedGateway();
   const judge = scriptedJudge();
@@ -115,7 +113,7 @@ export function oneLife(o: { turnsPerSide?: number; tag?: string; errands?: Reco
     await idle();
     await db.tx(async (t) => {
       await lockConversation(t, w.x.own);
-      await takeOwed(t, { agentId: w.x.id, conversationId: w.x.own }, queueClamp(20, BUILT, 72));
+      await takeOwed(t, { agentId: w.x.id, conversationId: w.x.own }, queueClamp(20, 72));
     });
     return got;
   }
@@ -242,7 +240,6 @@ export function oneLife(o: { turnsPerSide?: number; tag?: string; errands?: Reco
       log: app.log,
       post: async (id) => void (await postOpening(postDeps(Date.now()), id)),
       notesPass: () => {},
-      built: BUILT,
       afterCommit: (id, o) => app.deps.errands.afterCommit(id, o),
     });
     await idle();

@@ -5,14 +5,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
-import type { Built } from "../src/errands/built.ts";
+import { deliver } from "../src/errands/deliver.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
-import { CLAMPED, seedErrand, setOwed } from "./helpers/errands.ts";
+import { seedErrand, setOwed, writeFinal } from "./helpers/errands.ts";
 import { truncateAll, useApp } from "./helpers/harness.ts";
 import { migrationBefore, undoAfter } from "./helpers/migrations.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -76,9 +76,8 @@ const sweepDeps = (): SweepDeps => ({
   push: { errandReceived: () => {} },
 });
 /**
- * Start-up as `app.ts` does it (recovery before the worker), then one sweep. I3's flip: pinned to the clamp (`CLAMPED`) — this walk is
- * milestone 1's data moved by milestone 1's rules (every owed thing taken by its queueing, Down's markers written over it); lifted, a
- * queued final stays bound as its obligation until its report, which Down's markers here would have to refuse first.
+ * Recover before the worker and run one sweep. A report queued on the upgraded schema must be delivered
+ * before the rollback fixture can replace it with a late marker.
  */
 async function startUp(): Promise<void> {
   // The schema here is 084's, the code is today's: the one list every run statement returns (agents/runs.ts `RUN_COLUMNS`) reads
@@ -90,19 +89,18 @@ async function startUp(): Promise<void> {
   // what a reply read from or wrote to a prompt cache, `usage_records.cache_read_tokens` / `cache_write_tokens`, since migration 148; and what another model answering cost the site, since migration 163.)
   await db.query("alter table agent_runs add column redraw_seq bigint, add column input_micro_per_token bigint, add column output_micro_per_token bigint, add column follow_up_of uuid, add column free_daily_micro bigint, add column cached_input_micro_per_token bigint, add column site_price jsonb");
   await db.query("alter table usage_records add column cache_read_tokens integer, add column cache_write_tokens integer, add column site_cost_micro_points bigint");
+  await db.query("alter table errands add column person_last_at timestamptz");
+  await db.query("alter table errand_extensions add column held_text text, add column hold_until timestamptz");
   try {
-    await recoverRuns(db, app.deps.config, silent, undefined, M1_RULES);
-    await sweep({ ...sweepDeps(), built: M1_RULES });
+    await recoverRuns(db, app.deps.config, silent, undefined);
+    await sweep({ ...sweepDeps() });
   } finally {
+    await db.query("alter table errands drop column person_last_at");
+  await db.query("alter table errand_extensions drop column held_text, drop column hold_until");
     await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token, drop column follow_up_of, drop column free_daily_micro, drop column cached_input_micro_per_token, drop column site_price");
     await db.query("alter table usage_records drop column cache_read_tokens, drop column cache_write_tokens, drop column site_cost_micro_points");
   }
 }
-/**
- * P7b: errands to a person are built and shipped (`BUILT.toPerson`), and their sweep reads columns of migrations after 084 (086's, the held
- * supplement's) — which this walk has taken back. Milestone 1's rules on 084's schema have no errand to a person: `toPerson` false, named.
- */
-const M1_RULES: Built = { ...CLAMPED, toPerson: false };
 
 /**
  * Fix round 1, finding 8: milestone 1's OWN start-up code, for the database after Down. The last commit before 084 on this branch
@@ -256,7 +254,10 @@ describe("084 on milestone 1's data", () => {
       // The report whose row stood is ended done, never written twice.
       expect((await db.query<{ status: string }>("select status from agent_runs where id = $1", [earlyRun])).rows[0]!.status).toBe("done");
       expect((await db.query("select 1 from errand_reports where errand_id = $1", [E.early])).rowCount).toBe(1);
-      expect((await db.query("select 1 from errand_owed")).rowCount).toBe(0);
+    // A queued final remains owed until delivery.
+    expect((await db.query("select errand_id, side, kind from errand_owed")).rows).toEqual([
+      { errand_id: E.final, side: "initiator", kind: "final" },
+    ]);
       expect((await readErrand(db, E.hold))!.state).toBe("holding");
       // Again: nothing more.
       await startUp();
@@ -266,6 +267,15 @@ describe("084 on milestone 1's data", () => {
       await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/084 Down refused \(3:[^)]*\): 4 errand\(s\)/);
       expect(await last()).toBe(NAME);
       // The deploy note's order: finish or end the in-flight errands, stop the instance, then roll back. Here every run is ended.
+    await db.query(
+      `update agent_runs set status = 'done', started_at = now(), finished_at = now(), errand_thread_seq = covers_seq
+         where errand_id = $1 and status = 'queued' and errand_report = 'final'`,
+      [E.final],
+    );
+    const final = await db.query<{ upto: number }>("select upto_seq::int as upto from errand_owed where errand_id = $1", [E.final]);
+    await db.tx((t) => writeFinal(t, E.final, final.rows[0]!.upto));
+    await deliver({ db, log: app.log }, E.final);
+    expect((await db.query("select 1 from errand_owed")).rowCount).toBe(0);
       await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id is not null and status in ('queued', 'running')");
       expect(await active()).toEqual({});
 

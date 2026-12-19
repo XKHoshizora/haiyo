@@ -28,7 +28,7 @@ import {
 import type { LineCode } from "../src/errands/types.ts";
 import { insertMessage, type SystemEvent } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
-import { M1_QUEUE, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
+import { writeFinal, seedDone, seedEnded, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -62,7 +62,7 @@ const owedKinds = async (id: string) => (await oweds(db, id)).map((o) => `${o.si
 // (R2, carried C1: `refuseOwed` writes the line itself, FOR the obligation it refuses — the test names only its code.)
 const told = async (_s: SeededErrand, _side: "initiator" | "target", code: LineCode = "no_summary"): Promise<{ code: LineCode }> => ({ code });
 /** Once reports go by obligation (R1S): a ticket never takes a report obligation fixed to its endpoint (`takeOwed`'s clamp). */
-const LIFTED = { built: { steps: true, extensions: true }, turnsPerSide: 1 };
+const ONE_TURN = { turnsPerSide: 1 };
 
 const NEW_CODES: LineCode[] = [
   "provisional", "provisional_b", "fuse_turns", "fuse_hours", "done_b", "ended_b", "points_self", "share_self", "privacy_spent",
@@ -173,22 +173,24 @@ describe("what an errand owes (errand_owed)", () => {
     expect((await oweds(db, id)).find((o) => o.kind === "extension")).toMatchObject({ revision: 4, uptoSeq: null, tries: 0, refusedAt: null });
   });
 
-  test("takeOwed queues the side's highest obligation and takes that row alone; a fixed upto_seq is what the run covers", async () => {
+  test("takeOwed queues the side's highest obligation and retains it through delivery; a fixed upto_seq is what the run covers", async () => {
     const s = await seedErrand(app, { a, b, state: "done", nextSide: null });
     const id = s.errand.id;
     const last = await say(s, s.y, 3);
     await tx((t) => owe(t, id, "initiator", "final"));
     await tx((t) => owe(t, id, "initiator", "late", { keep: true }));
-    // (Milestone 1's take, the clamp named since I3's flip: the row taken with its ticket.)
-    const first = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, M1_QUEUE));
+    // The final stays owed while its ticket is active.
+    const first = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, { turnsPerSide: 1 }));
     expect(first?.errand.step).toBe("final");
-    expect(await owedKinds(id)).toEqual(["initiator:late"]);
+    expect(await owedKinds(id)).toEqual(["initiator:final", "initiator:late"]);
     const covers = async (runId: string) => Number((await db.query<{ c: string }>("select covers_seq::text as c from agent_runs where id = $1", [runId])).rows[0]!.c);
     expect(await covers(first!.run.id)).toBe(last);
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [first!.run.id]);
-    await db.query("update errand_owed set upto_seq = $2 where errand_id = $1", [id, last - 2]);
+    await tx((t) => writeFinal(t, id, last));
+    await deliverPending({ db, log: app.log });
+    await db.query("update errand_owed set upto_seq = $2 where errand_id = $1 and kind = 'late'", [id, last - 2]);
     // (R1S: a late one fixed to its endpoint is a report obligation — once reports go by obligation its ticket never takes its row.)
-    const second = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, LIFTED));
+    const second = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, ONE_TURN));
     expect(second?.errand.step).toBe("late");
     expect(await covers(second!.run.id)).toBe(last - 2);
     expect(await owedKinds(id)).toEqual(["initiator:late"]);
@@ -198,7 +200,7 @@ describe("what an errand owes (errand_owed)", () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     const id = s.errand.id;
     await say(s, s.x, 2);
-    await tx((t) => settleErrand(t, id, 72));
+    await tx((t) => seedDone(t, id));
     const endSeq = (await readErrand(db, id))!.endSeq!;
     await say(s, s.y, 2);
     // Nothing refused yet: no summary to queue.
@@ -241,15 +243,15 @@ describe("the claim, the counters and the endings", () => {
     expect(await tx((t) => countRoute(t, id, {}))).toBeNull();
   });
 
-  test("endErrand freezes S's endpoint and drops everything owed; settleErrand freezes it, keeps only reports owed, and records provisional and the fuse", async () => {
+  test("endErrand freezes S's endpoint and replaces turns with finals; settleErrand freezes it, keeps only reports owed, and records provisional and the fuse", async () => {
     const ended = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     const endAt = await say(ended, ended.y, 2);
     await setOwed(db, ended.errand.id, "target", "answer");
     await setOwed(db, ended.errand.id, "initiator", "interim");
     await tx((t) => endErrand(t, ended.errand.id, "expired"));
     await say(ended, ended.y);
-    expect(await readErrand(db, ended.errand.id)).toMatchObject({ state: "ended", endSeq: endAt, initiatorOwed: null, targetOwed: null });
-    expect(await owedKinds(ended.errand.id)).toEqual([]);
+    expect(await readErrand(db, ended.errand.id)).toMatchObject({ state: "ended", endSeq: endAt, initiatorOwed: "final", targetOwed: "final" });
+    expect(await owedKinds(ended.errand.id)).toEqual(["initiator:final", "target:final"]);
     // No S: no endpoint.
     const draft = await seedErrand(app, { a, state: "drafting" });
     await tx((t) => endErrand(t, draft.errand.id, "withdrawn"));
@@ -262,7 +264,7 @@ describe("the claim, the counters and the endings", () => {
     await db.query("update errands set consulting = 'target' where id = $1", [settled.errand.id]);
     const v0 = (await readErrand(db, settled.errand.id))!.version;
     expect(await tx((t) => settleErrand(t, settled.errand.id, 72, { provisional: true, fuse: "turns" }))).toBe(true);
-    expect(await readErrand(db, settled.errand.id)).toMatchObject({ state: "done", endSeq: settleAt, provisional: true, fuse: "turns", consulting: null, initiatorOwed: "final", targetOwed: null });
+    expect(await readErrand(db, settled.errand.id)).toMatchObject({ state: "done", endSeq: settleAt, provisional: true, fuse: "turns", consulting: null, initiatorOwed: "final", targetOwed: "final" });
     expect((await readErrand(db, settled.errand.id))!.version).toBeGreaterThan(v0);
     expect(await tx((t) => settleErrand(t, settled.errand.id, 72))).toBe(false);
     // Milestone 1's call: not provisional, no fuse.
@@ -380,7 +382,7 @@ describe("fix round 1, finding 3: a final owed after an ending (D12) is queued t
     const id = s.errand.id;
     await say(s, s.x, 2);
     expect(await tx((t) => oweFinal(t, id, "initiator"))).toBe(false);
-    await tx((t) => endErrand(t, id, "cancelled", { by: a.id }));
+    await tx((t) => seedEnded(t, s));
     const endSeq = (await readErrand(db, id))!.endSeq!;
     await say(s, s.y, 3);
     expect(await tx((t) => oweFinal(t, id, "initiator"))).toBe(true);
@@ -393,7 +395,7 @@ describe("fix round 1, finding 3: a final owed after an ending (D12) is queued t
     // The obligation's own revision is the run's, whatever the errand's says now. (R1S: the table never lets an obligation's revision
     // change, so it is the errand's that moves here; and its ticket never takes its row.)
     await db.query("update errands set revision = 2 where id = $1", [id]);
-    const queued = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, LIFTED));
+    const queued = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, ONE_TURN));
     expect(queued?.errand.step).toBe("final");
     const run = (await db.query("select errand_step, errand_report, errand_revision, covers_seq::int as covers from agent_runs where id = $1", [queued!.run.id])).rows[0];
     expect(run).toEqual({ errand_step: "report", errand_report: "final", errand_revision: 0, covers: endSeq });
@@ -417,11 +419,11 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     const id = s.errand.id;
     await say(s, s.x, 2);
-    await tx((t) => settleErrand(t, id, 72));
+    await tx((t) => seedDone(t, id));
     const endSeq = (await readErrand(db, id))!.endSeq!;
     await tx((t) => oweFinal(t, id, "target"));
     // R2 fix round 2, F2: lifted, no ticket is ever queued for the target's final (Y's reports are R5's) — takeOwed leaves it owed.
-    expect(await tx((t) => takeOwed(t, { agentId: s.y, conversationId: s.s! }, LIFTED))).toBeNull();
+    expect(await tx((t) => takeOwed(t, { agentId: s.y, conversationId: s.s! }, ONE_TURN))).toBeNull();
     // A ticket of Y's final as R5 will queue it (its run row, at the obligation's endpoint and revision): an attempt at the obligation,
     // whose row stands until its report or a told refusal.
     const taken = { run: { id: await reportRun(s, "target", "final", { covers: endSeq, status: "running" }) } };
@@ -470,8 +472,8 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     expect(await tx(async (t) => refuseOwed(t, run, await told(s, "initiator")))).toBe(true);
     await tx((t) => owe(t, id, "initiator", "late", { keep: true }));
     expect((await readErrand(db, id))!.initiatorOwed).toBe("late");
-    expect((await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, M1_QUEUE)))?.errand.step).toBe("late");
-    expect(await owedKinds(id)).toEqual(["initiator:final"]);
+    expect((await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, { turnsPerSide: 1 })))?.errand.step).toBe("late");
+    expect(await owedKinds(id)).toEqual(["initiator:final", "initiator:late"]);
   });
 });
 
@@ -514,7 +516,7 @@ describe("fix round 1, finding 6: an extension passes and posts only on its open
     await tx((t) => endErrand(t, id, "expired"));
     expect(await tx((t) => passExtension(t, id, 1))).toBe(false);
     expect((await readExtension(db, id, 1))!.state).toBe("staged");
-    expect(await oweds(db, id)).toEqual([]);
+    expect(await owedKinds(id)).toEqual(["initiator:final", "target:final"]);
   });
 
   test("postExtension: a passed extension of an errand ended since is not posted (the revision, the count and the row as they were)", async () => {

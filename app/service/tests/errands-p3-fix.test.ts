@@ -1,9 +1,8 @@
 import type { FastifyBaseLogger } from "fastify";
-import pg from "pg";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
-import { BUILT, queueClamp, type Built } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { endDeferred } from "../src/errands/deferred.ts";
 import { deliver, ownerCardOf, storeAskNames } from "../src/errands/deliver.ts";
 import { runEnded } from "../src/errands/engine.ts";
@@ -12,19 +11,16 @@ import { addDelivery, countMessage, errandOfRun } from "../src/errands/store.ts"
 import { sweep } from "../src/errands/sweep.ts";
 import { blockPrincipal } from "../src/social/blocks.ts";
 import { unfriend } from "../src/social/friends.ts";
-import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { markOf, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
-pinToPerson();
-
 /**
  * An errand to a person, P3 fix round 1 (etp-P3-review-codex.md; letters A–I of the fix prompt), against the test database with
- * `BUILT.toPerson` pinned: a tagged message is never ordinary history (A); A's interjection ends this card's step and nothing else (B); two
+ * a tagged message is never ordinary history (A); A's interjection ends this card's step and nothing else (B); two
  * replies before X starts are one step (C); a reply while A is consulted changes nothing but the stored message (D); the switches read at
  * admission (E); A's card says declined after P's 不回答 (F); the hot route and the wire (G, the part with the feature built); every change of
  * the card's turns raises its version and pushes A's card (H); the outside endings' one lock order (I). Synthetic data.
@@ -104,8 +100,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await closeAllSockets();
 });
-
-test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
 describe("A — a tagged message is not ordinary history", () => {
   test("P answers the card, then (no chip) sends an ordinary message quoting that answer: X's visitor run is given no tagged message — not the opening, not P's answer, not A's words, not the quote", async () => {
@@ -207,7 +201,7 @@ describe("C — two replies of P's before X starts are one step", () => {
       await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run.id]);
       const of = (await errandOfRun(t, run.id))!;
       const c = config();
-      return runEnded(t, { ...of, id: run.id }, { status: "done" }, queueClamp(c.errands.turnsPerSide, BUILT, c.errands.lifetimeHours), c);
+      return runEnded(t, { ...of, id: run.id }, { status: "done" }, queueClamp(c.errands.turnsPerSide, c.errands.lifetimeHours), c);
     });
     expect(ended.queued).toBeNull();
     expect(await count("agent_runs where errand_id = $1 and status in ('queued', 'running')", [id])).toBe(0);
@@ -229,7 +223,7 @@ describe("D (replaced by task R1a: a card consulting A holds nothing) — a repl
     expect(await count("messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3", [s, id, zhou.id])).toBe(1);
     const after = await errandRow(id);
     expect(after).toMatchObject({ next_side: "initiator", idle_since: null, target_turns: Number(before.target_turns) + 1, consulting: "initiator" });
-    const deps = { db, config: config(), log, post: async () => {}, notesPass: () => {}, built: BUILT as Built };
+    const deps = { db, config: config(), log, post: async () => {}, notesPass: () => {} };
     await sweep(deps);
     await sweep(deps);
     expect((await runsOf(id)).map((r) => [r.status, r.errand_step])).toEqual([["queued", "step"]]);
@@ -271,7 +265,7 @@ describe("F — after P's 不回答, A's card and A's line agree", () => {
     expect((await api(app, zhou, "POST", `/api/errands/${id}/decline`, {})).status).toBe(200);
     await app.deps.errands.idle();
     expect((await cardOf(id)).card).toMatchObject({ state: "ended", reason: "declined" });
-    expect((await ownerCardOf(db, id, { errandsOn: true, socialOn: true, built: BUILT }))?.reason).toBe("declined");
+    expect((await ownerCardOf(db, id, { errandsOn: true, socialOn: true }))?.reason).toBe("declined");
     const line = (await db.query<{ body: { code: string } }>("select body from messages where conversation_id = $1 and body ->> 'event' = 'errand_line'", [x.own])).rows;
     expect(line.map((l) => l.body.code)).toEqual(["declined_by_person"]);
   });
@@ -329,9 +323,9 @@ describe("I — one lock order for the outside endings", () => {
     });
     await isLocked;
     const base = await waiting();
-    const block = db.tx((t) => blockPrincipal(t, zhou.id, x.id, BUILT, true));
+    const block = db.tx((t) => blockPrincipal(t, zhou.id, x.id, true));
     await untilWaiting(base + 1);
-    const unfriending = db.tx((t) => unfriend(t, a.id, zhou.id, BUILT, true));
+    const unfriending = db.tx((t) => unfriend(t, a.id, zhou.id, true));
     await untilWaiting(base + 2);
     release();
     await holder;
@@ -339,8 +333,8 @@ describe("I — one lock order for the outside endings", () => {
     expect([b.status, b.status === "rejected" ? String((b as PromiseRejectedResult).reason) : ""]).toEqual(["fulfilled", ""]);
     expect([u.status, u.status === "rejected" ? String((u as PromiseRejectedResult).reason) : ""]).toEqual(["fulfilled", ""]);
     // (One life, §1: each change halts the card; the AfterCommit's `endDeferred` closes it once — made here as the app makes it.)
-    await endDeferred({ db, built: BUILT }, id);
-    await endDeferred({ db, built: BUILT }, id);
+    await endDeferred({ db }, id);
+    await endDeferred({ db }, id);
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable" });
     // (One life, H5: P had replied — the close queues X's final; no step of X's stands.)
     expect(await count("agent_runs where errand_id = $1 and status in ('queued', 'running') and errand_step = 'step'", [id])).toBe(0);
@@ -348,63 +342,8 @@ describe("I — one lock order for the outside endings", () => {
   });
 });
 
-describe("G — the hot route, the feature built", () => {
-  /** Every statement sent while `fn` runs and until the app is quiet again (b-quiet's way: `pg.Client.prototype.query`). */
-  async function statements(fn: () => Promise<unknown>): Promise<string[]> {
-    const texts: string[] = [];
-    const original = pg.Client.prototype.query;
-    pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
-      const q = args[0] as string | { text?: string } | undefined;
-      const text = typeof q === "string" ? q : q?.text;
-      if (typeof text === "string") texts.push(text);
-      return (original as (...x: unknown[]) => unknown).apply(this, args);
-    } as typeof original;
-    try {
-      await fn();
-      await app.realtime.idle();
-      await app.deps.errands.idle();
-      await new Promise((r) => setTimeout(r, 50));
-      await app.realtime.idle();
-    } finally {
-      pg.Client.prototype.query = original;
-    }
-    return texts;
-  }
-  /** No run left queued or running: each counted send starts from the same state (an owner's message queues X's reply). */
-  const quiet = () => db.query("update agent_runs set status = 'cancelled', error = 'test', finished_at = now() where status in ('queued', 'running')");
-  /** `fn`'s statements with `BUILT.toPerson` false, then true: [off, on]; each from the same state. */
-  async function offThenOn(fn: () => Promise<unknown>): Promise<[string[], string[]]> {
-    await quiet();
-    Object.assign(BUILT as Built, { toPerson: false });
-    let off: string[];
-    try {
-      off = await statements(fn);
-    } finally {
-      Object.assign(BUILT as Built, { toPerson: true });
-    }
-    await quiet();
-    return [off, await statements(fn)];
-  }
-
-  test("a send without errandReplyOf in a group, a direct chat and the owner's own conversation: the same number of statements built or not", async () => {
-    const lin = await signUp(app, "lin");
-    await befriend(app, a, lin);
-    const conv = await group(app, a, "爬山群", [zhou, lin]);
-    const direct = (await db.query<{ c: string }>("select conversation_id as c from direct_pairs where $1::uuid in (a_id, b_id) and $2::uuid in (a_id, b_id)", [a.id, zhou.id])).rows[0]!.c;
-    for (const [name, who, where] of [["group", a, conv], ["direct", a, direct], ["own", a, x.own]] as const) {
-      // (A first message in each: what a conversation's first send does once is not what is counted.)
-      expect((await say(who, where, `${name} 第一句`)).status).toBe(201);
-      const [off, on] = await offThenOn(async () => expect((await say(who, where, `${name} 你好`)).status).toBe(201));
-      expect([name, on.length]).toEqual([name, off.length]);
-      // (Built, the readers' visibility statement also returns the tag — a column of that statement, read in an Agent-social S only: no
-      // statement more. Nothing reads `errands` that did not unbuilt.)
-      const readsErrands = (ts: string[]) => ts.filter((t) => /\berrands\b/.test(t.replace(/--[^\n]*/g, ""))).length;
-      expect([name, readsErrands(on)]).toEqual([name, readsErrands(off)]);
-      expect([name, on.filter((t) => !off.includes(t)).length]).toEqual([name, on.filter((t) => /thread_of/.test(t)).length]);
-    }
-  });
-
-  test("the ordinary wire in an S without a card, by VALUE: the send's answer, history and catch-up say exactly what they say unbuilt", async () => {
+describe("G — ordinary messages", () => {
+  test("an ordinary send, history and catch-up agree in a thread without a card", async () => {
     const x2 = await agentOf(a, "xb", "小二");
     const plain = await db.tx(async (t) => (await ensureSocial(t, zhou.id, x2.id)).conversationId);
     await liveRow(x2.id);
@@ -420,11 +359,5 @@ describe("G — the hot route, the feature built", () => {
     const built = await read();
     expect(built.history).toEqual(message);
     expect(built.caught).toEqual(message);
-    Object.assign(BUILT as Built, { toPerson: false });
-    try {
-      expect(await read()).toEqual(built);
-    } finally {
-      Object.assign(BUILT as Built, { toPerson: true });
-    }
   });
 });

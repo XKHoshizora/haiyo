@@ -4,7 +4,6 @@ import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Built } from "../src/errands/basis.ts";
 import { endDeferred } from "../src/errands/deferred.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
@@ -22,12 +21,10 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * obligation. It halts the errand's runs and marks it (store.ts `endOrHalt`); the ending is made after commit, in a transaction of its own
  * under the ending's locks, with the reason, cause and side its caller decided, carried by the mark (deferred.ts `endDeferred`: the service's `AfterCommit`, else the sweep).
  */
-const LIFTED = { steps: true, extensions: true } as const satisfies Built;
 const { app, db } = useApp({
   env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) },
   agentWorker: false,
   config: { ...SOCIAL_ON },
-  built: LIFTED,
 });
 
 const people = async (tag: string): Promise<[Actor, Actor]> => [await signUp(app, `${tag}a`), await signUp(app, `${tag}b`)];
@@ -58,7 +55,7 @@ async function answerDue(a: Actor, b: Actor): Promise<SeededErrand> {
 /** The pause's own transaction and nothing after it (runs.ts `interruptRuns`, as the route calls it) — the Agent paused first, as the route has it. */
 async function pauseOnly(agentId: string, conversationId: string): Promise<void> {
   await db.query("update agents set paused = true where principal_id = $1", [agentId]);
-  await db.tx(async (t) => interruptRuns(t, await lockAgent(t, agentId, conversationId), "agent_paused", app.deps.config, LIFTED));
+  await db.tx(async (t) => interruptRuns(t, await lockAgent(t, agentId, conversationId), "agent_paused", app.deps.config));
 }
 
 describe("I3-4: an ending asked without S's row is made after commit, under the ending's locks", () => {
@@ -88,7 +85,7 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     expect(await marked(s.errand.id)).toBe(false);
     // Asked again: no mark, one read, nothing.
     expect(await endDeferred({ db }, s.errand.id)).toBeNull();
-    expect(await linesOf(s.errand.id)).toEqual(["unavailable_other"]);
+    expect(await linesOf(s.errand.id)).toEqual(["stopped_b", "unavailable_other"]);
   });
 
   test("the ending is the one its caller decided: a pause lifted between the two commits still ends the thread paused, as the pause's own transaction did before", async () => {
@@ -116,7 +113,7 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     expect(await marked(s.errand.id)).toBe(true);
     // The halted answer's end reaches the engine before the ending does: nothing queued again, nothing ended, nothing lost.
     const out = await db.tx((t) =>
-      runEnded(t, { errandId: s.errand.id, side: "target", step: "answer", report: null, turn: 1, revision: s.errand.revision, threadSeq: 1 }, { status: "cancelled", error: "errand_ended" }, { built: LIFTED, turnsPerSide: 3 }),
+      runEnded(t, { errandId: s.errand.id, side: "target", step: "answer", report: null, turn: 1, revision: s.errand.revision, threadSeq: 1 }, { status: "cancelled", error: "errand_ended" }, { turnsPerSide: 3 }),
     );
     expect(out).toEqual({ queued: null, ended: null });
     expect(await stateOf(s.errand.id)).toEqual(["open", null, null, null]);
@@ -162,10 +159,10 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     const [a, b] = await people("du");
     const s = await answerDue(a, b);
     const off: Config = { ...app.deps.config, social: { ...app.deps.config.social, enabled: false } };
-    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+    const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
     const { db: pool, blobs, conversations, reads } = app.deps;
     const log = { info: () => {}, warn: () => {}, error: () => {} };
-    const port: DbAgentPort = createAgentPort({ db: pool, config: off, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED });
+    const port: DbAgentPort = createAgentPort({ db: pool, config: off, blobs, realtime: app.realtime, conversations, reads, log, errands });
     expect(await port.claimNext()).toBeNull();
     expect(await stateOf(s.errand.id)).toEqual(["open", null, null, null]);
     expect(await marked(s.errand.id)).toBe(true);

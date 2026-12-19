@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { remarksPassage } from "../src/agents/runtime/prompt.ts";
-import { ASK_MATERIAL, ASK_NOTES_TO_PERSON, askAgentTool } from "../src/agents/tools/ask.ts";
+import { ASK_MATERIAL, ASK_NOTES, askAgentTool } from "../src/agents/tools/ask.ts";
 import { SEARCH_MESSAGES, type RunScope } from "../src/agents/tools/index.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { readRecord } from "../src/errands/askback.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { type Clarify, type Decision, fold, keysOf, namedByStoredKeys, personRow, read, resolveText, type Row, type Verdict } from "../src/errands/resolve.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
@@ -19,13 +19,10 @@ const remarksSaid = async (q: { query: (text: string, values: unknown[]) => Prom
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
-
-pinToPerson();
 
 /**
  * 备注名, slice 2 (docs/design/2026-12-09-remark-names.md, "Slice 2, revision 1"): in the owner's OWN conversation with their Agent a 备注名
@@ -33,7 +30,7 @@ pinToPerson();
  * `isRowKeys`), a `from` a search matches (tools/search.ts `look`, `handleByRemark`), and one passage of the reply's system text naming
  * whom the ones the owner just used mean (remarks.ts `remarksSaidSql`, prompt.ts `remarksPassage`, port-impl.ts `remarked`). Nowhere else:
  * not a group reply, not a social reply, not an errand's opening or step to the person — and never in the log. The pure resolver first,
- * then the real ask tool, the real search tool and the real port through the app's own worker. `BUILT.toPerson` pinned. Synthetic data.
+ * then the real ask tool, the real search tool and the real port through the app's own worker. person errands enabled. Synthetic data.
  */
 
 // ---------- the pure resolver
@@ -310,7 +307,7 @@ async function ended(runId: string): Promise<void> {
   await idle();
   await db.tx(async (t) => {
     await lockConversation(t, x.own);
-    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, 72));
   });
 }
 const instructions = async () =>
@@ -345,7 +342,7 @@ describe("the ask tool in the owner's own conversation", () => {
     await remark(a, zhou2.id, "小孩");
     const first = await turn("帮我问问小周这周末要不要一起去爬山");
     const out = await shown(first);
-    expect(out).toMatchObject({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES_TO_PERSON.ambiguous });
+    expect(out).toMatchObject({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES.ambiguous });
     expect(out.handles).toBeUndefined();
     expect(new Set(out.named as unknown[])).toEqual(new Set([person(zhou, "小周"), person(zhou2, "小周", { remark: "小孩" })]));
     // The ask-back stores the 备注名 it showed, beside the choice that has it alone.

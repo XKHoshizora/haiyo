@@ -19,22 +19,15 @@ import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
-import { pinMilestone1 } from "./helpers/errands.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
- * Errands lane B, fix round 1 (controller ruling a): ORDINARY REPLIES PAY NOTHING. With `ERRANDS.enabled` false, a reply — own, with a
- * tool round, in a group, social — from its queueing to its end, a pause and an owner's interjection in a social conversation make
- * exactly the statements (and take exactly the row locks) they made on `070c83b`, the commit before the feature.
+ * Measure ordinary replies and interruptions with errands switched off. A pause or interjection must still lock any errands
+ * named by queued tickets before locking runs, even when the lookup finds no rows.
  *
- * The numbers below were MEASURED on `070c83b`: this same file was run against that commit's `app/service` checked out into a scratch
- * directory outside the repository tree (its own `node_modules` a junction to this lane's, its database this lane's test database,
- * already migrated), and its printed counts written here. Every statement any connection of the pool sends is counted
- * (`pg.Client.prototype.query`: the pool's own `query` goes through it), `begin`/`commit` included; a lock is a statement whose text
- * holds `for update`, `for no key update`, `for share` or `for key share`. Nothing of this file depends on the feature: it runs on
- * both commits unchanged.
+ * The original budgets were measured on the pre-feature commit 070c83b. Changes to those budgets are recorded below.
+ * Count every statement sent by the pool through pg.Client.prototype.query, including begin and commit. A locking
+ * statement contains for update, for no key update, for share or for key share, regardless of how many rows it locks.
  */
 const gateway = scriptedGateway();
 // (Integration part 3, item 4: errands are on by default now; this file's world — errands off — is the operator's switch, set explicitly.)
@@ -100,8 +93,7 @@ async function owned(tag: string) {
 }
 
 /**
- * The counts on `070c83b` (measured, see above) and on this commit with errands off: equal. Each scenario is one statement sequence
- * that does not branch on timing (one worker, no background loop, no memory, no proactive scheduler).
+ * Each scenario runs with one worker, no background loop, no memory and no proactive scheduler.
  */
 // Measured on 070c83b (2026-11-29). On the lane before fix round 1 (1ccad95) this file printed own 94/24, ownTool 114/28, group
 // 125/28, social 120/29 and interjection 20/5 (and a pause through its route 16/5 against 15/4): one `select errand_id` per lock of
@@ -115,19 +107,17 @@ const BEFORE: Record<string, Counted> = {
   ownAsk: { statements: 91, locks: 24 },
   group: { statements: 122, locks: 28 },
   social: { statements: 117, locks: 29 },
-  pause: { statements: 8, locks: 4 },
-  interjection: { statements: 19, locks: 4 },
+  // Both counts include the errand lookup with FOR UPDATE SKIP LOCKED before the active runs are locked.
+  pause: { statements: 9, locks: 5 },
+  interjection: { statements: 20, locks: 5 },
   // (Fix round 4, item 7, measured on 070c83b's copy twice, 2026-11-29.)
   socialOff: { statements: 7, locks: 3 },
 };
 
 /**
- * Fix round 2, ruling 10: besides the totals, the SET of statement shapes (`shapeOf`) of each scenario equals 070c83b's — so that no
- * statement replaced by another can hide behind an equal count. Measured the same way as the counts: this file run against 070c83b's copy
- * dumped each scenario's sorted set; its sha256 (first 16 hex digits) is below. The feature changed some statements' TEXT without adding,
- * removing or replacing any; each such change is one entry of `KNOWN`, which turns the statement's shape now back into its shape on
- * 070c83b (a column it also returns, a predicate it also holds). Anything else — a statement more, one fewer, another in its place, another
- * change of text — changes the set.
+ * Compare the set of statement shapes as well as the counts so a replacement cannot hide behind an equal count.
+ * KNOWN normalises reviewed text changes against the original shapes. The fingerprints include new statements
+ * when a budget changes, including the errand locks for pause and interjection.
  */
 const BEFORE_SHAPES: Record<string, string> = {
   // 2026-12-13 (hardening): statement and lock counts are unchanged across every scenario; only two statements'
@@ -141,8 +131,8 @@ const BEFORE_SHAPES: Record<string, string> = {
   ownAsk: "97e1e285765120a7",
   group: "59b38381fd511997",
   social: "8d5ec7dd3a591b80",
-  pause: "3f614528c090573a",
-  interjection: "3831e88964d92be8",
+  pause: "cc2fe76c00b69a49",
+  interjection: "63b978f6f3cedcde",
   socialOff: "64031ddbc4b8d7c7",
 };
 /**
@@ -503,6 +493,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     " as found",
     "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
   ],
+  [" and r.status = ? and (r.errand_id is null or r.errand_id = any($2::uuid[])) returning", " and r.status = ? returning", "With errands off, cleanup and interjection cancel an errand ticket only if its errand was locked first."],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
   [
     "(r.source = ? or (r.source = ? and r.billing in (?, ?)))",
@@ -638,7 +629,7 @@ const check = (name: string, now: Counted) => {
   expect([name, hash]).toEqual([name, BEFORE_SHAPES[name]]);
 };
 
-describe("with errands off, ordinary work makes the statements it made before the feature", () => {
+describe("ordinary work stays within its statement and lock budgets with errands off", () => {
   it("one own-conversation reply, from the owner's message to its end", async () => {
     const { owner, own } = await owned("own");
     gateway.reply("你好。");
@@ -706,19 +697,15 @@ describe("with errands off, ordinary work makes the statements it made before th
     check("pause", await counted(() => db.tx(async (t) => interruptRuns(t, await lockAgent(t, agent.id, own), "agent_paused", app.deps.config))));
   });
 
-  // Fix round 2, ruling 6: the REAL pause route. `agents/routes.ts` passes `app.deps.config` to `interruptRuns` (integration part 1), so
-  // with errands off a pause through it reads no errand: 070c83b's 15 / 4, measured there by this case (without the configuration it was
-  // 16 / 5, one `errands … for update` more).
-  it("a pause through its route, a reply queued: the statements of 070c83b", async () => {
+  it("a pause through its route with a reply queued includes the same errand lock", async () => {
     const { owner, agent, own } = await owned("rte");
     await say(owner, own, "你好");
     const now = await counted(async () => {
       expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     });
     console.log(`QUIET pauseRoute ${JSON.stringify(now)}`);
-    // 16 since the Agent's look (task L1, 2026-12-07): the owner's view the route answers with reads the Agent's look, one `select …
-    // from agent_looks` (look-store.ts `lookViewsOf`), no lock. No errand statement is added: errands off still reads none.
-    expect(now).toEqual({ statements: 16, locks: 4 });
+    // The route also reads the Agent's look for the owner's view. Only the prelock adds a locking statement.
+    expect(now).toEqual({ statements: 17, locks: 5 });
   });
 
   it("an owner's interjection in a social conversation with the visitor's reply queued", async () => {

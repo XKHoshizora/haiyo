@@ -1,3 +1,4 @@
+import { deliverPending } from "../src/errands/deliver.ts";
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
@@ -5,21 +6,18 @@ import { REPORT_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { owe, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
+import { owe, queueTurn, readErrand } from "../src/errands/store.ts";
 import type { Owed } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedDone, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, B9 (T9, T10): X's report run — a run of its own kind in S, for its owner alone. Its request is the persona, the
@@ -40,7 +38,7 @@ afterEach(() => {
   after = [];
   closeAllSockets();
 });
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: (errandId) => void after.push(errandId) };
+const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok", afterCommit: (errandId) => void after.push(errandId) };
 const log = { info: () => {}, warn: () => {}, error: () => {} };
 
 function rig(gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
@@ -68,7 +66,7 @@ async function settled(a: Actor, b?: Actor, o: { bSays?: string } = {}): Promise
   });
   const run = await db.tx(async (t) => {
     await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2 where id = $1", [e.errand.id]);
-    await settleErrand(t, e.errand.id, 72);
+    await seedDone(t, e.errand.id);
     const q = await queueTurn(t, e.errand.id, "initiator", "final");
     if (q === "deferred") throw new Error("deferred");
     return q.run.id;
@@ -165,11 +163,12 @@ describe("B9: X's report run", () => {
     expect([await runsSeen(a), await runsSeen(b)]).toEqual([[], []]);
   });
 
-  it("one row per (errand, side, n): the final is 1, a late one after it 2 (counted); a second final writes nothing and its run still ends done", async () => {
+  it("the final is row 1, a late report is row 2 and a second final cannot write again", async () => {
     const r = rig();
     const e = await settled(await signUp(app, "Na"));
     r.gateway.reply("对方说周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
+    await deliverPending({ db, log: app.log });
     // (Something new in S for it to report: a report with nothing since the previous one's endpoint is never started, fix round 3.)
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
@@ -178,11 +177,10 @@ describe("B9: X's report run", () => {
     const late = await queued(e.errand.id, "late");
     r.gateway.reply("对方后来又说周日也行。");
     expect(await r.worker.runOnce()).toBe(true);
+    await deliverPending({ db, log: app.log });
     expect(await runRow(late)).toEqual({ status: "done", error: null });
-    const again = await queued(e.errand.id, "final");
-    r.gateway.reply("再说一遍。");
-    expect(await r.worker.runOnce()).toBe(true);
-    expect(await runRow(again)).toEqual({ status: "done", error: null });
+    expect(await db.tx((t) => queueTurn(t, e.errand.id, "initiator", "final"))).toBe("deferred");
+    expect(await r.worker.runOnce()).toBe(false);
     expect((await reportsOf(e.errand.id)).map((x) => [x.side, x.n, x.kind])).toEqual([
       ["initiator", 1, "final"],
       ["initiator", 2, "late"],
@@ -198,17 +196,18 @@ describe("B9: X's report run", () => {
     await held.reached;
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
-      await owe(t, e.errand.id, "initiator", "late");
+      await owe(t, e.errand.id, "initiator", "late", { keep: true });
     });
     const active = async () => (await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')", [e.x, e.s])).rowCount;
     expect(await active()).toBe(1);
     held.release("对方说周六可以。");
     expect(await running).toBe(true);
+    await deliverPending({ db, log: app.log });
     const runs = await db.query<{ status: string; errand_report: string }>("select status, errand_report from agent_runs where errand_id = $1 order by created_at, id", [e.errand.id]);
     expect(runs.rows).toEqual([
       { status: "done", errand_report: "final" },
       { status: "queued", errand_report: "late" },
     ]);
-    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe(null);
+    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
   });
 });

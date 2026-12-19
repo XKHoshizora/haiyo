@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
-import type { Built } from "../src/errands/basis.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp } from "./helpers/actors.ts";
@@ -19,7 +18,6 @@ import { scriptedGateway } from "./helpers/models.ts";
  * `unavailable (judge)` and A is told §4's `privacy_spent` — the line DELIVERED into A's own conversation with X once X's final is written
  * (I3: the closing line is held until its side's final).
  */
-const LIFTED: Built = { steps: true, extensions: true };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 const gateway = scriptedGateway();
 const judge = scriptedJudge().answer(() => ({ "reveals_*": 0.1 }));
@@ -29,7 +27,6 @@ const { app, db } = useApp({
   agentWorker: false,
   models: gateway,
   judge,
-  errandsBuilt: LIFTED,
 });
 
 const say = (s: string, who: string, text: string, txn: string) =>
@@ -54,7 +51,7 @@ test("F3: A's judge count used up at a lifted step's reveals → the thread ends
   await db.query("insert into errand_judge_usage (owner_id, day, calls) select $1, current_date + d, 1000000 from generate_series(-1, 1) d", [a.id]);
   const queued = await db.tx(async (t) => {
     await lockConversation(t, s);
-    return queueTurn(t, e.errand.id, "initiator", "step", { built: LIFTED, turnsPerSide: 20 });
+    return queueTurn(t, e.errand.id, "initiator", "step", { turnsPerSide: 20 });
   });
   expect(queued).not.toBe("deferred");
   gateway.reply("主人那天要去复查，所以改到周六。");

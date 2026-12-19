@@ -261,7 +261,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter" | "timersTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter" | "timersTimer"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -269,7 +269,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, timersNow, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, apnsOrigins, timersNow, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -307,8 +307,6 @@ export function useApp(
     lookWriter: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
-    // What errands milestone 2 has built, when a file lifts it (default the constants).
-    ...(errandsBuilt ? { errandsBuilt } : {}),
     // The app's own push sender (and push's key test) pointed at local stand-ins for Apple, when a file gives them.
     ...(apnsOrigins ? { apnsOrigins } : {}),
   };
@@ -355,12 +353,10 @@ export function useApp(
     // names AGENTS or its config `agents`: a test that scripts a failure sees the failure.
     const config = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
-    // (I3's flip: a file's `errandsBuilt` is the whole app's world — the app's `built` too, which the social routes' endings and recovery
-    // read — unless the file gives `built` itself; one built for the errands and another for the routes would end nothing either way.)
     // External Agents' rows a run that was cut short left behind (afterAll, below, clears a finished file's): the app must not be built
     // wired by them (wire.ts reads at build whether any exists). One cheap look; nothing to do on a schema below 103.
     if (await externalRowsExist(database).catch(() => false)) await truncateAll(database, true);
-    instance = await buildApp({ config, db: database, ...(errandsBuilt && overrides.built === undefined ? { built: errandsBuilt } : {}), ...overrides }, options);
+    instance = await buildApp({ config, db: database, ...overrides }, options);
     await instance.ready();
   });
 

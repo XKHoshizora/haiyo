@@ -6,34 +6,30 @@ import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { ensureSocial, lockConversation } from "../src/conversations/store.ts";
-import { appendSystem } from "../src/conversations/system.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import { deliverPending } from "../src/errands/deliver.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { countMessage, lockErrand, queueTurn, readErrand } from "../src/errands/store.ts";
-import type { LineCode } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { grant, METER_ENV } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, block 3: milestone 1 of the run lane walked end to end — one exchange — through the run path, on the real port,
  * worker, toolbox, engine and database, with the scripted gateway (and the scripted judge, which nothing of lane B asks). A's
  * instruction → X's asking reply (`ask_agent`) → the opening run in A's own conversation → its acceptance and post → Y's one answer
- * → the thread settles at one turn a side → X's final report written and delivered to A's own conversation → B writes in S later →
+ * → the thread settles when routing says done → X's final report written and delivered to A's own conversation → B writes in S later →
  * X's late report → nothing further; and X's next reply is shown its ask with the reports as material (B11).
  *
  * STUBS of lane A's parts (each does here only what the plan says the real one leaves in the database): `ask` (A3–A5: the
  * instruction row, the errand `drafting` owing its opening; the notes pass, A6, finished at revision 0), `acceptOpening` (A7a/b: the
  * guard and the `reveals` check — here it stores the text and holds), the post after the 10-second hold (A9 `postOpening`: S, the
- * row for X on Y, the opening message, the count, Y's answer queued), `askerAdmissible` (A5: admitted), and the outbox's delivery
+ * row for X on Y, the opening message, the count, Y's answer queued), `askerAdmissible` (A5: admitted), and the real outbox's delivery
  * (A8a `deliver`: each pending report and line becomes a message or notice in its owner's own conversation).
  */
 // (Errands on for the app too: the message route's trigger reads a listening thread only while they are.)
@@ -42,7 +38,7 @@ const { app, db } = useApp({ ...hermetic({ ...METER_ENV, ERRANDS: JSON.stringify
 const PAID = { source: "site", id: "meter_paid" } as const;
 const config: () => Config = () => ({
   ...app.deps.config,
-  errands: { ...app.deps.config.errands, enabled: true, turnsPerSide: 1, lateReports: 2, lifetimeHours: 72 },
+  errands: { ...app.deps.config.errands, enabled: true, turnsPerSide: 20, lateReports: 2, lifetimeHours: 72 },
   social: { ...app.deps.config.social, enabled: true },
   tools: { ...app.deps.config.tools, enabled: true, web: { ...app.deps.config.tools.web, enabled: false } },
 });
@@ -82,33 +78,15 @@ async function postOpening(e: SeededErrand): Promise<string> {
     await t.query("update errands set conversation_id = $2, state = 'open', opened_at = now(), hold_until = null where id = $1", [e.errand.id, s]);
     await insertMessage(t, s, e.x, "text", { text: row.openingText! }, `errand:${e.errand.id}:opening`);
     await countMessage(t, e.errand.id, "initiator", "target");
-    const q = await queueTurn(t, e.errand.id, "target", "answer");
+    const q = await queueTurn(t, e.errand.id, "target", "answer", { turnsPerSide: 20 });
     if (q === "deferred") throw new Error("postOpening: owed");
     return s;
   });
 }
-/** Lane A's outbox delivery (stub): each pending report as X's message in its owner's own conversation (`report: true`), each line a notice. */
-async function deliverPending(): Promise<void> {
-  await db.tx(async (t) => {
-    const { rows } = await t.query<{ id: string; errand_id: string; agent_id: string; kind: string; code: string; n: number; text: string | null; own: string; s: string }>(
-      `select d.id, d.errand_id, d.agent_id, d.kind, d.code, d.n, p.text, e.own_conversation_id as own, e.conversation_id as s
-         from errand_deliveries d join errands e on e.id = d.errand_id left join errand_reports p on p.id = d.report_id
-        where d.message_id is null order by d.created_at, (d.kind = 'line'), d.n`,
-    );
-    for (const d of rows) {
-      await lockConversation(t, d.own);
-      const m =
-        d.kind === "report"
-          ? await insertMessage(t, d.own, d.agent_id, "text", { text: d.text!, report: true, errand: { id: d.errand_id, conversationId: d.s } }, `errand:${d.errand_id}:report:${d.code}:${d.n}`)
-          : await appendSystem(t, d.own, { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: d.code as LineCode, n: d.n });
-      await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, m.id]);
-    }
-  });
-}
 
-const errands: ErrandsDeps = { ...errandsNotBuilt, ask, acceptOpening, runEnded, askerAdmissible: async () => "ok", afterCommit: () => void committed++ };
+const errands: ErrandsDeps = { ...errandsNotBuilt, routeChecks: async () => ({ outcome: "done", consults: false }), ask, acceptOpening, askerAdmissible: async () => "ok", afterCommit: () => void committed++ };
 
-describe("milestone 1 of the run lane: one exchange, walked", () => {
+describe("one exchange with reports for both owners", () => {
   it("A's instruction → the opening → its post → Y's answer → done → X's final report to A → B's later line → X's late report → nothing further", async () => {
     const c = config();
     const gateway = scriptedGateway();
@@ -148,7 +126,7 @@ describe("milestone 1 of the run lane: one exchange, walked", () => {
     const s = await postOpening(e);
     expect((await state()).state).toBe("open");
 
-    // 4. Y's one answer: posted under its claim; both sides at their cap — done, X's final report queued.
+    // The route ends the exchange and queues a final for each owner.
     gateway.reply("周六可以，下午更好。");
     expect(await worker.runOnce()).toBe(true);
     let row = await state();
@@ -160,7 +138,9 @@ describe("milestone 1 of the run lane: one exchange, walked", () => {
     expect(await worker.runOnce()).toBe(true);
     // (The thread reaches it through `withoutLinksAndCalls`: NFKC, the full-width comma plain.)
     expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周六可以，下午更好");
-    await deliverPending();
+    gateway.reply("OK");
+    expect(await worker.runOnce()).toBe(true);
+    await deliverPending({ db, log: app.log });
     expect((await ownMessages()).slice(before)).toEqual([
       { kind: "text", text: "小林说周六可以，下午更好。", report: "true" },
       { kind: "system", text: expect.any(String), report: null },
@@ -170,14 +150,15 @@ describe("milestone 1 of the run lane: one exchange, walked", () => {
     expect((await api(app, b, "POST", `/api/conversations/${s}/messages`, { text: "其实周日也行。", clientTxn: "wk2" })).status).toBe(201);
     gateway.reply("小林的主人后来说周日也行。");
     expect(await worker.runOnce()).toBe(true);
-    await deliverPending();
+    await deliverPending({ db, log: app.log });
     expect((await ownMessages()).at(-1)).toEqual({ kind: "text", text: "小林的主人后来说周日也行。", report: "true" });
 
-    // 7. Nothing further: no run, nothing owed, two reports.
+    // No run or obligation remains. X has both reports and Y has its final.
     expect(await worker.runOnce()).toBe(false);
     row = await state();
     expect([row.state, row.initiatorOwed, row.targetOwed, row.initiatorLate]).toEqual(["done", null, null, 1]);
-    expect((await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1 order by n", [e.errand.id])).rows.map((r) => r.kind)).toEqual(["final", "late"]);
+    expect((await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1 and side = 'initiator' order by n", [e.errand.id])).rows.map((r) => r.kind)).toEqual(["final", "late"]);
+    expect((await db.query("select kind from errand_reports where errand_id = $1 and side = 'target'", [e.errand.id])).rows).toEqual([{ kind: "final" }]);
     expect(committed).toBeGreaterThan(0);
 
     // And X's next reply in A's own conversation is shown its ask with both reports as material (B11) — never S itself.

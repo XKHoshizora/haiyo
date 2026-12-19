@@ -8,13 +8,8 @@ import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect, type Push } from "./helpers/ws.ts";
 
-/**
- * Errands milestone 2, S2 fix round 2, #7: a WHOLE app with the clamp lifted (`Deps.built`) — the errands service's delivery after commit,
- * the hub's renders of what it pushes, sync and the message pages all read milestone 2's wire, so an owner's payloads carry only
- * milestone-2 cards. Every card here reaches its owner through the service's own `afterCommit` (never a `deliver` called by the test).
- */
-const LIFTED = { steps: true, extensions: true } as const;
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, config: SOCIAL_ON, agentWorker: false, built: LIFTED });
+/** Card fields through the app’s own routes and sync. */
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, config: SOCIAL_ON, agentWorker: false });
 
 const A_M2 = ["consulting", "fuse", "nextSide", "provisional", "summary", "turns"];
 const B_M2 = ["asking", "endReport", "summary"];
@@ -34,7 +29,7 @@ const isCard = (event: string, pred: (card: Record<string, unknown>) => boolean 
 /** Whether a card has every milestone-2 key of its kind. */
 const m2 = (card: Record<string, unknown>, keys: string[]) => keys.every((k) => Object.hasOwn(card, k));
 
-test("#7: lifted, the owners' pushes (first delivery and the push after a claim), sync and pages carry only milestone-2 cards", async () => {
+test("#7: the owners' pushes (first delivery and the push after a claim), sync and pages carry only milestone-2 cards", async () => {
   const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
   const sa = await connect(app, a);
   const sb = await connect(app, b);
@@ -53,7 +48,7 @@ test("#7: lifted, the owners' pushes (first delivery and the push after a claim)
   const e = (await readErrand(db, s.errand.id))!;
   await db.tx(async (t) => {
     expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
-    await bumpCard(t, e.id, LIFTED);
+    await bumpCard(t, e.id);
   });
   const fromA = sa.events.length;
   const fromB = sb.events.length;

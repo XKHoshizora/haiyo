@@ -3,18 +3,15 @@ import { describe, expect, it } from "vitest";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { type AskDeps, askAgent, createAskTool } from "../../src/errands/ask.ts";
-import type { Built } from "../../src/errands/basis.ts";
 import { INTENT_QUESTION } from "../../src/errands/judge.ts";
 import type { AskPerson, PersonAsk } from "../../src/errands/to-person.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import { befriend, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
-import { pinToPerson, seedErrand } from "../helpers/errands.ts";
+import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 import { scriptedJudge } from "../helpers/judge.ts";
 import { SOCIAL_ON } from "../helpers/social.ts";
-
-pinToPerson();
 
 /**
  * Slice B, task B2, the ask's side (docs/design/2026-12-08-external-errands-and-agent-talk.md D6): an external Agent starts AGENT errands
@@ -33,7 +30,6 @@ const intentIs = (p: number): Record<string, number> =>
   Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? p : o === "mention" ? 1 - p : 0]));
 const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
-const LIFTED: Built = { steps: true, extensions: true, toPerson: true };
 const config = (): Config => ({
   ...app.deps.config,
   judge: JUDGE,
@@ -77,7 +73,7 @@ describe("A's further words to an open thread (an extension for an in-site X)", 
     if (external) await makeExternal(a, e.x);
     const seq = await say(e.own, a.id, "再补充一句：最好是中午。");
     const runId = await askingRun(e.own, e.x, a.id, seq);
-    const deps: AskDeps = { db, config: config(), log, built: LIFTED };
+    const deps: AskDeps = { db, config: config(), log };
     const out = await askAgent(deps, { ownerId: a.id, agentId: e.x, targetId: e.y, ownConversationId: e.own, runId, maxSeq: seq, callSeqs: [seq], strong: true });
     const staged = (await db.query("select 1 from errand_extensions where errand_id = $1", [e.errand.id])).rowCount ?? 0;
     const stored = (await db.query("select 1 from errand_instructions where own_conversation_id = $1 and max_seq = $2", [e.own, seq])).rowCount ?? 0;

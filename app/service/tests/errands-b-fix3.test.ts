@@ -1,3 +1,4 @@
+import { deliverPending } from "../src/errands/deliver.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -5,25 +6,23 @@ import type { AgentPort } from "../src/agents/runtime/port.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
-import { lateMessage, runEnded } from "../src/errands/engine.ts";
+import { lateMessage } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, readErrand, settleErrand, stopListening, takeOwed } from "../src/errands/store.ts";
+import { oweds, queueTurn, readErrand, stopListening, takeOwed } from "../src/errands/store.ts";
+import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
+import { writeFinal, seedDone, type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, fix round 3: the controller's rulings 1–3 and 5 on X's report run (its post's access check, the count of late reports,
- * the range each report covers, the whole disclosed set). On the real message route, port, worker and database; the outbox (lane A's) is a
- * double.
+ * the range each report covers, the whole disclosed set). Use the real delivery path between runs.
  */
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 
@@ -42,7 +41,7 @@ const log = {
   warn: () => {},
   error: () => {},
 };
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 
 interface Rig {
   port: DbAgentPort;
@@ -56,8 +55,14 @@ function rig(o: { wrap?: (port: DbAgentPort) => AgentPort } = {}): Rig {
   const config = configWith();
   const gateway = scriptedGateway();
   const { db: pool, blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: { ...errands, afterCommit: app.deps.errands.afterCommit } });
   const worker = createAgentWorker({ port: o.wrap ? o.wrap(port) : port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+  const runOnce = worker.runOnce.bind(worker);
+  worker.runOnce = async () => {
+    const ran = await runOnce();
+    await app.deps.errands.idle();
+    return ran;
+  };
   return { port, gateway, worker, config };
 }
 
@@ -68,25 +73,27 @@ const ANSWER = "周六可以，下午三点以后。";
  * A one-exchange thread of A's X with B's Y that settled an hour ago: X's opening (also the errand's `opening_text`) and Y's answer in S,
  * `done`, listening; X's final report queued (its run's id), or written already (`final: "written"`).
  */
-async function settled(a: Actor, b: Actor, o: { final?: "written" | "queued"; x?: string; y?: string } = {}): Promise<SeededErrand & { final: string | null }> {
+async function settled(a: Actor, b: Actor, o: { extra?: string; final?: "written" | "queued"; x?: string; y?: string } = {}): Promise<SeededErrand & { final: string | null }> {
   const e = await seedErrand(app, { a, b, ...(o.x ? { x: o.x } : {}), ...(o.y ? { y: o.y } : {}), state: "open" });
   await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
   const final = await db.tx(async (t) => {
     await lockConversation(t, e.s!);
     await insertMessage(t, e.s!, e.x, "text", { text: OPENING }, `errand:${e.errand.id}:opening`);
     await insertMessage(t, e.s!, e.y, "text", { text: ANSWER }, `y-answer-${e.errand.id}`);
+    if (o.extra) await insertMessage(t, e.s!, e.y, "text", { text: o.extra }, "long-y");
     await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opening_text = $2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id, OPENING]);
-    await settleErrand(t, e.errand.id, 72);
+    await seedDone(t, e.errand.id);
     const q = await queueTurn(t, e.errand.id, "initiator", "final");
     if (q === "deferred") throw new Error("deferred");
     if ((o.final ?? "queued") === "written") {
       // Written by a report run that read the thread so far (fix round 4, item 4: the run records what its row covers).
       await t.query("update agent_runs set status = 'done', started_at = now(), finished_at = now(), errand_thread_seq = covers_seq where id = $1", [q.run.id]);
-      await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "对方说周六下午可以。" });
+      await writeFinal(t, e.errand.id, (await readErrand(t, e.errand.id))!.endSeq!);
       return null;
     }
     return q.run.id;
   });
+  if (o.final === "written") await deliverPending({ db, log: app.log });
   return { ...e, final };
 }
 
@@ -285,21 +292,21 @@ describe("ruling 3: every report knows what it covers", () => {
 });
 
 describe("review finding 4 (fixed in fix round 2): a lost final keeps B's late report owed", () => {
-  it("the final lost to a restart, then its retry failing too → the done line, and the late report still reads B's words, from the opening", async () => {
+  it("a final lost twice leaves the late report owed from the frozen endpoint", async () => {
     const r = rig();
     const b = await signUp(app, "Xb");
     const e = await settled(await signUp(app, "Xa"), b);
     const ticket = (await r.port.claimNext())!;
     expect("status" in (await r.port.begin(ticket))).toBe(false);
     await says(b, e.s!, "我再说一句：周日也行");
-    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["final", "late"]);
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
     r.gateway.fail("provider_unavailable", { status: 503 });
     expect(await r.worker.runOnce()).toBe(true);
     expect(await linesOf(e.errand.id)).toEqual(["done"]);
     r.gateway.reply("对方说周六下午可以，后来又说周日也行。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING, ANSWER, "我再说一句：周日也行"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["我再说一句：周日也行"]);
     expect(await r.worker.runOnce()).toBe(false);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "late"]]);
   });
@@ -363,21 +370,17 @@ describe("ruling 5: the report run gets the whole disclosed set", () => {
     expect([data.opening, data.instructions, said(r.gateway.calls.at(-1)!)]).toEqual([OPENING, ["顺便问问能不能带狗"], ["带狗没问题。"]]);
   });
 
-  it("a thread too long for the transcript's weight keeps the opening as its own item", async () => {
+  it("a long final keeps the opening as its own item on the first page", async () => {
     const r = rig();
     const a = await signUp(app, "Ta");
-    const e = await settled(a, await signUp(app, "Tb"));
-    await db.tx(async (t) => {
-      await lockConversation(t, e.s!);
-      await insertMessage(t, e.s!, e.y, "text", { text: "很长的一段。".repeat(1500) }, "long-y");
-    });
-    await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2) where id = $1", [e.final, e.s]);
+    const e = await settled(a, await signUp(app, "Tb"), { extra: "很长的一段。".repeat(1500) });
     r.gateway.reply("对方说了很多。");
     expect(await r.worker.runOnce()).toBe(true);
     const data = reportData(r.gateway.calls.at(-1)!);
-    // (Fix round 4, item 4: the transcript is filled from the range's old end; the long text that does not fit is left for a late report.)
-    expect(said(r.gateway.calls.at(-1)!).some((t) => t.includes("很长的一段"))).toBe(false);
+    // The long message starts on the next page of this same final.
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING, ANSWER]);
     expect(data.opening).toBe(OPENING);
+    expect(await reportsOf(e.errand.id)).toEqual([]);
   });
 });
 
@@ -421,24 +424,39 @@ describe("ruling 1: a report's post re-checks access", () => {
     expect((await readErrand(db, e.errand.id))!.listeningUntil).toBe(null);
   });
 
-  it("a late report whose access ended at its post writes nothing and owes nothing more; the thread no longer listens", async () => {
+  it("revoking access during a late report stops listening and delivers a refusal before the sweep clears the cutoff", async () => {
     const r = rig();
     const a = await signUp(app, "Al");
     const b = await signUp(app, "Bl");
     const e = await settled(a, b, { final: "written" });
     await says(b, e.s!, "周日上午也可以。");
+    const before = (await readErrand(db, e.errand.id))!;
+    expect(before.initiatorLate).toBe(0);
     const held = r.gateway.hang();
     const running = r.worker.runOnce();
     await held.reached;
+    const owed = await db.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'late'", [e.errand.id]);
     await db.query("update agent_contacts set state = 'ended', end_reason = 'removed' where agent_id = $1 and subject_id = $2", [e.y, e.x]);
     held.release("对方后来说周日上午也可以。");
     expect(await running).toBe(true);
+    expect(owed.rowCount).toBe(1);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "final"]]);
     expect(await reportRuns(e.errand.id)).toEqual([["done", null, "final"], ["cancelled", "access_ended", "late"]]);
     const row = (await readErrand(db, e.errand.id))!;
-    expect([row.state, row.initiatorOwed, row.listeningUntil, row.initiatorLate]).toEqual(["done", null, null, 0]);
-    // The final's own done line only: nothing is added for a late report that is not written.
-    expect(await linesOf(e.errand.id)).toEqual(["done"]);
+    expect([row.state, row.initiatorOwed, row.initiatorLate]).toEqual(["done", null, before.initiatorLate]);
+    expect(await linesOf(e.errand.id)).toEqual(["done", "late_spent"]);
+    const refusal = await db.query(
+      `select d.code, d.message_id is not null as delivered
+         from errand_obligations o join errand_deliveries d on d.id = o.refusal_line_id
+        where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'late'`,
+      [e.errand.id],
+    );
+    expect(refusal.rows).toEqual([{ code: "late_spent", delivered: true }]);
+    // The refusal needs the cutoff to check for earlier words. It already excludes new arrivals.
+    const cutoff = await db.query("select listening_until <= clock_timestamp() as stopped from errands where id = $1", [e.errand.id]);
+    expect(cutoff.rows).toEqual([{ stopped: true }]);
+    await sweep({ db, config: r.config, log: app.log, post: async () => {}, notesPass: () => {}, now: () => row.listeningUntil!.getTime() + 1 });
+    expect((await readErrand(db, e.errand.id))!.listeningUntil).toBeNull();
     expect(await r.worker.runOnce()).toBe(false);
   });
 });

@@ -6,7 +6,6 @@ import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import type { Tx } from "../src/db.ts";
 import { askAgent, createAskTool } from "../src/errands/ask.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { deliver, errandWireOf, storeAskNames } from "../src/errands/deliver.ts";
 import { continuationOf } from "../src/errands/extension.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
@@ -22,17 +21,15 @@ import { blockPrincipal } from "../src/social/blocks.ts";
 import { unfriend } from "../src/social/friends.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
-pinToPerson();
-
 /**
  * An errand to a person, P2 (docs/design/2026-12-04-errand-to-person.md, Revision 2; build notes N1–N4, N9, N11–N13), against the test
- * database with `BUILT.toPerson` pinned: the real `askPerson` (started, extended, busy, unreachable for every reach reason, the day's
+ * database: the real `askPerson` (started, extended, busy, unreachable for every reach reason, the day's
  * numbers, the hold, 撤回 and 立即发送), the opening's post to a person (S made or reused, the tag, nothing queued, no contact row), the endings
  * from outside, and the wire (A's card, sync's fields on S; an Agent's errand byte for byte as before). Synthetic data.
  */
@@ -175,7 +172,6 @@ afterEach(async () => {
 });
 
 describe("askPerson (the real one behind P1's seam)", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("started: a person errand (target_kind person, target_id = target_owner_id = P, strong), drafting, the opening owed, the instruction, A's card; no S, no contact row; the notes pass told after commit", async () => {
     const { got } = await turn(ASKED);
@@ -481,7 +477,7 @@ describe("endings from outside: A's live person errand to P ends at once, in the
     // (One life, §1: the change holds no S row — the open card is halted in its transaction and closed by the caller's AfterCommit,
     // deferred.ts `endDeferred`, made here as the app's AfterCommit makes it.)
     expect(await isHalted(db, open.id)).toBe(true);
-    await endDeferred({ db, built: BUILT }, open.id);
+    await endDeferred({ db }, open.id);
     expect(await errandRow(open.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable", end_side: "target" });
     expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line'", [open.id])).rows).toEqual([{ owner_id: a.id, code: "unreachable" }]);
     expect(await count("errand_owed where errand_id = $1", [open.id])).toBe(0);
@@ -502,7 +498,7 @@ describe("endings from outside: A's live person errand to P ends at once, in the
     const open = await personErrand({ state: "open" });
     await db.tx((t) => blockPrincipal(t, zhou.id, x.id));
     // (One life: halted here, closed by the AfterCommit's `endDeferred`.)
-    await endDeferred({ db, built: BUILT }, open.id);
+    await endDeferred({ db }, open.id);
     expect((await errandRow(agentErrand.errand.id))?.state).toBe("open");
     expect((await errandRow(open.id))?.end_cause).toBe("unreachable");
   });

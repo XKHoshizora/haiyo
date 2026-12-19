@@ -11,10 +11,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-import { pinMilestone1 } from "./helpers/errands.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A4 (docs/design/2026-11-28-errands-plan.md; T2): the tool's states. Idempotent by (own conversation, max call seq),
@@ -396,11 +393,11 @@ describe("the ask tool", () => {
     expect(await count("errands")).toBe(0);
   });
 
-  test("a transient refusal (busy) is not stored; a terminal one from the ask (declined) is", async () => {
+  test("a transient refusal (unavailable) is not stored; a terminal one from the ask (declined) is", async () => {
     const z = await agentOf(a, "zz", "小白");
     await db.query("update principals set name_changed_at = now() - interval '30 days'");
     expect((await turn("让小白去问问")).got.state).toBe("started");
-    expect((await turn("让小白再去问问")).got.state).toBe("busy");
+    expect((await turn("让小白再去问问")).got.state).toBe("unavailable");
     expect(await count("errand_instructions")).toBe(1);
     // B's stop is the other side's: unavailable, not stored (integration part 4, item 2); A's own stop is terminal: declined, stored.
     await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [b.id, a.id]);
