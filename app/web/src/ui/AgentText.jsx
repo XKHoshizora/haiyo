@@ -213,7 +213,10 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   }, [client, view, asked, near, result]);
 
   const granted = useBudget(view, host, prior?.result ?? result, epoch, !streamMotion);
-  let body = plain;
+  // A stored card or diagram is plain text until the worker has answered (a chat just opened, a message scrolled near).
+  // Its source would flash where the card is about to be: hold the card's place instead, as while it streamed.
+  const fenced = useMemo(() => displayFences(shown).next().done !== true, [shown]);
+  let body = fenced && !result?.plain ? <StreamTail source={shown} /> : plain;
   let kind = "plain";
   if (prior && granted) {
     body = (
