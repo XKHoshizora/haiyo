@@ -1,3 +1,4 @@
+import type { Tx } from "../../db.ts";
 import type { Config } from "../../config.ts";
 import { AppError } from "../../errors.ts";
 import { weight } from "../../metering/tokens.ts";
@@ -360,6 +361,12 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   }
   if (n === 0) return;
   const upto = full ? read[n - 1]!.at : job.upTo;
+  // A recall between the snapshot and the claim, or while the model was working, invalidates this window
+  // even when there was no earlier summary. Both checks run under the conversation lock.
+  const lostSource = async (t: Tx) => (await t.query(
+    "select 1 from messages where conversation_id = $1 and seq = any($2::bigint[]) and removed_at is not null limit 1",
+    [job.conversationId, read.slice(0, n).map(m => m.seq)],
+  )).rows.length > 0;
   // What is folded in: the messages with something left once cleaned, each weighed as a reply would show it.
   const mark = reader.group ? drawMark() : null;
   const taken = read.slice(0, n).flatMap((m, i) => (texts[i] === "" ? [] : [{ sender: m.senderId, text: texts[i]!, weight: shownWeight(m, reader, mark) }]));
@@ -381,7 +388,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     claim = await db.tx(async (t) => {
       const locked = await lockAgent(t, agent.id, job.conversationId);
       if (locked.deleted || (await summaryBase(t, agent.id, job.conversationId)) !== base) return null;
-      if (!sameSummary(await readSummary(t, job.conversationId, agent.id), stored)) return null;
+      if (!sameSummary(await readSummary(t, job.conversationId, agent.id), stored) || await lostSource(t)) return null;
       const before = await readAttempt(t, job.conversationId, agent.id);
       if (!due(before, now()) || carried(before, start).windowMessages !== carried(state, start).windowMessages) return null;
       const lease: AttemptState = { ...carried(before, start), notBefore: now() + claimMs(config) };
@@ -490,7 +497,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
       // settleAttempt would return, under the same locks as the claimant, before replacing either row.
       const current = await readAttempt(t, job.conversationId, agent.id);
       if (current?.notBefore !== lease.notBefore || due(current, now())) return false;
-      if (!sameSummary(await readSummary(t, job.conversationId, agent.id), stored)) return false;
+      if (!sameSummary(await readSummary(t, job.conversationId, agent.id), stored) || await lostSource(t)) return false;
       await writeSummary(t, job.conversationId, agent.id, { ...next, items: kept });
       await writeAttempt(t, job.conversationId, agent.id, afterWrite(lease, upto, now(), memory.summaryMinIntervalMs, skipped));
       return true;

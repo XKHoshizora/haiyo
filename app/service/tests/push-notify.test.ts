@@ -276,8 +276,8 @@ describe("present: the phone's own session has a socket", () => {
     expect(Date.now() - t0).toBeLessThan(PRESENCE_PROBE_MS - 500);
   });
 
-  test("asked and silent, but meanwhile the message was read elsewhere, the phone signed out, or its token moved: no push", async () => {
-    for (const meanwhile of ["read", "signed out", "moved"] as const) {
+  test("no push after a read, recall, sign-out or token move during the phone check", async () => {
+    for (const meanwhile of ["read", "recalled", "signed out", "moved"] as const) {
       requests().length = 0;
       app.push.flush();
       const a = await signUp(app, `mean_a_${meanwhile.replace(" ", "_")}`);
@@ -290,6 +290,7 @@ describe("present: the phone's own session has a socket", () => {
       expect(sent.status).toBe(201);
       for (let i = 0; i < 100 && !frames(raw.received()).includes(0x9); i++) await new Promise((r) => setTimeout(r, 5));
       // During the 3 s the phone's socket is asked:
+      if (meanwhile === "recalled") expect((await api(app, a, "POST", `/api/conversations/${conversationId}/messages/${sent.json.message.seq}/recall`, {})).status).toBe(200);
       if (meanwhile === "read") expect((await api(app, b, "POST", `/api/conversations/${conversationId}/read`, { seq: sent.json.message.seq })).status).toBe(200);
       if (meanwhile === "signed out") expect((await api(app, b, "POST", "/api/auth/sign-out", {})).status).toBe(200);
       if (meanwhile === "moved") expect((await api(app, other, "POST", "/api/push/devices", { token, env: "production" })).status).toBe(200);

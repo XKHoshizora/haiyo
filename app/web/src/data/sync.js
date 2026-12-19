@@ -22,6 +22,7 @@
 import { defaultTimers } from "../timers.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
+import { serverNow } from "../api/serverClock.js";
 import { openSocket } from "../api/socket.js";
 import { createOrder, holdAgent, holdAgentGone, holdAgentList, lookKey } from "./order.js";
 import {
@@ -173,6 +174,7 @@ export function start(
   let retryTimer = null;
   let attempt = 0;
   let liveSince = null;
+  let disconnectedAt = null;
   let buffering = true;
   let buffer = [];
   /**
@@ -365,12 +367,19 @@ export function start(
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
     const after = getModel();
+    const refreshed = new Set(res.messages.map(m => `${m.conversationId}:${m.seq}`));
     for (const conv of Object.values(after.conversations)) {
       // Poll answers never advance a conversation's sequence. Even a closed
       // card outside the sync window can have changed when a voter left.
       if (agentNeed.cardsAll) {
         const held = [...(after.messages[conv.id] ?? []), ...(after.windows[conv.id]?.messages ?? [])];
         const polls = new Set(held.filter(m => m.card?.mode).map(m => m.seq));
+        // A sender could have recalled a recent message while this tab was offline. Reuse the poll
+        // refresh queue for any such rows that have already slid out of the newest 30.
+        for (const m of held) {
+          if (disconnectedAt !== null && !m.removed && (m.kind === "text" || m.kind === "file") &&
+              Date.parse(m.createdAt) + 120_000 > disconnectedAt && !refreshed.has(`${conv.id}:${m.seq}`)) polls.add(m.seq);
+        }
         if (polls.size) agentNeed.polls.set(conv.id, polls);
       }
       if (conv.type !== "agent") continue;
@@ -757,8 +766,7 @@ export function start(
         setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
       case "removed":
-        // A message an operator removed (`message.hide`): its words leave the copy held and every quote of it, at once.
-        setModel(applyRemoved(model, event.conversationId, event.seq));
+        setModel(applyRemoved(model, event.conversationId, event.seq, event.recalled === true));
         return;
       case "remark":
         // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own
@@ -818,6 +826,7 @@ export function start(
   function retry(delay = null) {
     if (!alive || paused) return;
     if (liveSince !== null && now() - liveSince >= STABLE_MS) attempt = 0;
+    if (liveSince !== null) disconnectedAt = serverNow();
     liveSince = null;
     setStatus("reconnecting");
     let wait = delay;
@@ -852,6 +861,7 @@ export function start(
     if (!alive || paused) return;
     paused = true;
     clearConnection();
+    if (liveSince !== null) disconnectedAt = serverNow();
     liveSince = null;
     setStatus("idle");
   }

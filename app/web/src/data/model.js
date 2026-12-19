@@ -292,7 +292,7 @@ const ERRAND_VERSIONED = new Set(["errand", "errand_received", "errand_vault"]);
  * Without it, by the states' order; a lapsed vault card (`open: false`) stays lapsed.
  */
 export function staleErrandCopy(held, incoming) {
-  if (held?.removed && incoming?.card) return true;
+  if (held?.removed && !incoming?.removed) return true;
   if (held?.card?.closed && incoming?.card?.closed === null) return true;
   if (held?.card?.mode && incoming?.card?.mode && incoming.card.version < held.card.version) return true;
   const was = held?.system;
@@ -336,6 +336,13 @@ function mergeBySeq(held, incoming) {
  * principals come late. `state` supplies `me`, `principals`, `agents` and `conversations`.
  */
 function withoutOthersPrivate(state, type, wires) {
+  // A slow page, send response or quote can arrive after the removal push.
+  if (state.recalls && Array.isArray(wires)) wires = wires.map(m => {
+    const seqs = state.recalls[m?.conversationId];
+    if (seqs?.has(m.seq) && !m.removed) return removedMessage(m, true);
+    if (m?.replyTo?.visible && seqs?.has(m.replyTo.seq)) return { ...m, replyTo: { seq: m.replyTo.seq, visible: false, recalled: true } };
+    return m;
+  });
   if (!holdsGroupRuns(type) || !Array.isArray(wires)) return wires;
   let out = wires;
   wires.forEach((m, i) => {
@@ -369,7 +376,7 @@ const countsAsUnread = (m, meId, social, groups) =>
   m.kind === "system"
     ? (groups === true && m.system?.event === "agent_pulled" && m.system.ownerId === meId && m.system.actorId !== meId) ||
       (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
-    : m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== meId;
+    : !m.removed && m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== meId;
 
 // A pair an owner supervises still has its inside count. A group the owner watches has only the seq
 // of the last change. Keep that seq through an optimistic read: a failed request can bring the mark
@@ -888,6 +895,7 @@ export function applySync(state, sync) {
     replyTo,
     questions,
     windows: detached,
+    recalls: sameOwner ? filterValues(state.recalls ?? {}, (_set, id) => id in conversations) : {},
     stays: bumpStays(state.stays, dropped),
     runs,
     streams,
@@ -899,6 +907,11 @@ export function applySync(state, sync) {
     // The looks of the Agents this snapshot names are its word; those of Agents it does not name (a card's) stay as last said.
     lookRevisions: sameOwner ? state.lookRevisions ?? {} : {},
   };
+  // Reconnecting also updates detached history and search results outside the latest page.
+  for (const m of sync.messages) {
+    if (m.recalled) next = applyRemoved(next, m.conversationId, m.seq, true);
+    if (m.replyTo?.recalled) next = applyRemoved(next, m.conversationId, m.replyTo.seq, true);
+  }
   next = applyLooks(next, sync.principals);
   next = putWhispers(next, sync.whispers);
   next = placeGreetings(next, state.greetings);
@@ -1008,6 +1021,7 @@ export function applyGone(state, conversationId) {
     replyTo: without(state.replyTo ?? {}, conversationId),
     questions: without(state.questions ?? {}, conversationId),
     windows: without(state.windows, conversationId),
+    recalls: without(state.recalls ?? {}, conversationId),
     stays: bumpStays(state.stays, [conversationId]),
     runs: without(state.runs, conversationId),
     streams: run ? without(state.streams, run.id) : state.streams,
@@ -1883,6 +1897,7 @@ export function applyMessageUpdate(state, wire) {
   const id = wire?.conversationId;
   if (!state.conversations[id] || !Number.isSafeInteger(wire.seq)) return state;
   const held = state.messages[id] ?? [];
+  if (wire.recalled) return applyRemoved(state, id, wire.seq, true);
   const [kept] = withoutOthersPrivate(state, state.conversations[id].type, [wire]);
   const list = replaceBySeq(held, kept);
   const win = state.windows[id];
@@ -1893,13 +1908,19 @@ export function applyMessageUpdate(state, wire) {
   return next;
 }
 
+function removedMessage(m, recalled) {
+  return {
+    conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text",
+    text: "", createdAt: m.createdAt, removed: true, ...(recalled ? { recalled: true } : {}),
+  };
+}
+
 /**
- * A message an operator removed (the service's `removed` push, after `message.hide`): the copy held — and a detached window's — keeps its
- * place and its sender but nothing of what it said (`removed`, read as 已被管理员移除), and a quote of it in another message held reads as
- * one I cannot see. Whatever was delivered before: the words leave this client too.
+ * A removal keeps the message's place and sender in both windows. Only a sender's recall is identified in a quote.
  */
-export function applyRemoved(state, conversationId, seq) {
+export function applyRemoved(state, conversationId, seq, recalled = false) {
   if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
+  const reason = recalled ? { recalled: true } : {};
   const hidden = new Set([seq]);
   const withdrawn = new Set();
   for (const item of [...(state.messages[conversationId] ?? []), ...(state.windows?.[conversationId]?.messages ?? [])]) {
@@ -1911,7 +1932,7 @@ export function applyRemoved(state, conversationId, seq) {
     const next = list.map((m) => {
       if (hidden.has(m.seq) && !m.removed) {
         changed = true;
-        return { conversationId: m.conversationId, seq: m.seq, senderId: m.senderId, kind: m.kind === "system" ? "system" : "text", text: "", createdAt: m.createdAt, removed: true };
+        return removedMessage(m, recalled);
       }
       if (m.card && withdrawn.has(m.seq)) {
         changed = true;
@@ -1919,7 +1940,7 @@ export function applyRemoved(state, conversationId, seq) {
       }
       if (m.replyTo?.visible && hidden.has(m.replyTo.seq)) {
         changed = true;
-        return { ...m, replyTo: { seq: m.replyTo.seq, visible: false } };
+        return { ...m, replyTo: { seq: m.replyTo.seq, visible: false, ...reason } };
       }
       return m;
     });
@@ -1930,6 +1951,16 @@ export function applyRemoved(state, conversationId, seq) {
   const win = state.windows?.[conversationId];
   const shown = win ? strip(win.messages) : null;
   let next = state;
+  const conv = state.conversations[conversationId];
+  const known = state.recalls?.[conversationId];
+  if (recalled && !known?.has(seq)) next = { ...state, recalls: { ...state.recalls, [conversationId]: new Set(known).add(seq) } };
+  const old = held.find(m => m.seq === seq);
+  if (old && asksForAttention(conv, old, state, conv.readSeq) && seq <= Math.max(conv.position, conv.countedThrough ?? 0)) {
+    const updated = { ...conv, unread: Math.max(0, conv.unread - 1) };
+    if (conv.muted && callsMe(old, state)) updated.unreadMentions = Math.max(0, conv.unreadMentions - 1);
+    if (conv.watchSeq === seq) updated.watchSeq = list.findLast(m => asksForAttention(conv, m, state, conv.readSeq))?.seq ?? 0;
+    next = { ...next, conversations: { ...state.conversations, [conversationId]: updated } };
+  }
   if (list !== held) next = { ...next, messages: { ...next.messages, [conversationId]: list } };
   if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [conversationId]: { ...win, messages: shown } } };
   return next;

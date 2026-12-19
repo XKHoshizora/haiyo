@@ -449,6 +449,23 @@ it("updating an old choice during a reply leaves its stream and group status alo
   expect(box.model.runs[A1].posted).toBe(true);
 });
 
+it("a recall missed offline also clears a held message older than the newest 30 on reconnect", async () => {
+  const room = group(G1, { lastSeq: 31, readSeq: 31 });
+  const recent = wire(G1, 1, ANN, "needle", { createdAt: new Date().toISOString() });
+  const latest = range(G1, 2, 31);
+  const t = fakeTransport({
+    sync: () => syncOf([room], [recent, ...latest]),
+    message: () => ({ message: { ...recent, removed: true, recalled: true, text: "" } }),
+  });
+  const { box, timers } = run(t);
+  await settle();
+  t.handlers.sync = () => syncOf([room], latest);
+  t.socket.drop(1006);
+  timers.advance(timers.delays()[0]);
+  await settle();
+  expect(box.model.messages[G1][0]).toMatchObject({ recalled: true, text: "" });
+});
+
 it("reconnecting refreshes old and detached polls once in each group, including closed results", async () => {
   const ids = [G1, "second"];
   const rooms = ids.map(id => group(id, { lastSeq: 40 }));

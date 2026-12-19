@@ -489,7 +489,7 @@ export const notDesk = (m: string): string => `((${m}.body -> 'desk') is distinc
 /** A notice can mark a row but never rings as a message. Use one test both to take the seats at
  * insertion and to decide which committed events the notifier needs to look up phones for. */
 export function countsForPush({ kind, body }: Pick<StoredMessage, "kind" | "body">): boolean {
-  return kind !== "system" && body.ack !== true && body.desk !== true;
+  return kind !== "system" && body.removed !== true && body.ack !== true && body.desk !== true;
 }
 
 export interface MessageRow {
@@ -664,16 +664,14 @@ const wireShape = {
         mentions: z.array(z.object({ id: z.string(), start: z.number(), length: z.number() })).optional(),
         /** A quote of a report, to the report's owner: marked (README "Errand fields elsewhere"). */ report: z.literal(true).optional(), errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),
       }),
-      z.object({ seq: z.number(), visible: z.literal(false) }),
+      z.object({ seq: z.number(), visible: z.literal(false), recalled: z.literal(true).optional() }),
     ])
     .optional(),
   /** For system notices: the `SystemEvent` (without `text`), so a client can re-render it. */
   system: z.looseObject({ event: z.string() }).optional(),
-  /**
-   * An operator removed it for everybody (`message.hide`, migration 150): its words and files are gone (`text` is empty, no file), and
-   * the reader is shown 「已被管理员移除」. Present only then.
-   */
+  /** The body and files are gone. Only a sender's own removal also carries recalled. */
   removed: z.literal(true).optional(),
+  recalled: z.literal(true).optional(),
   /**
    * Who its mentions mean, as stored when it was sent (`Mention`: ranges of `text`, UTF-16 code units): to every reader of
    * the message, ids of members only. Absent when it names nobody (and on every message from before mentions were stored).

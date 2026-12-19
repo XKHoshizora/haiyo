@@ -47,6 +47,7 @@ import {
   applyPrincipals,
   applyProvider,
   applyRemark,
+  applyRemoved,
   applyProviders,
   applyRun,
   applyUsage,
@@ -1857,6 +1858,19 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     readDesk: (id, seqs) => attempt(() => api.readDesk(id, seqs), { text: commonErrorText }),
     controlDesk: (id, action, requestId) => attempt(() => api.controlDesk(id, action, requestId), { text: commonErrorText }),
     sendText,
+    async recallMessage(conversationId, seq) {
+      const token = tokenFor(conversationId);
+      const pending = { conversationId, seq };
+      const model = getModel();
+      setModel({ ...model, recalling: [...(model.recalling ?? []), pending] });
+      const result = await attempt(() => api.recallMessage(conversationId, seq), {
+        text: (error) => error.code === "recall_expired" ? "消息发出已超过 2 分钟，不能撤回了。" : "没能撤回消息，请再试一次。",
+      });
+      const current = getModel();
+      const next = { ...current, recalling: current.recalling?.filter(item => item !== pending) };
+      if (token.epoch === epoch()) setModel(result.ok && !staleness(token) ? applyRemoved(next, conversationId, seq, true) : next);
+      return result;
+    },
     // Keep the full roster only in the open disclosure. A newer version invalidates it.
     pollVoters: async (conversationId, seq, version) => {
       const token = tokenFor(conversationId);

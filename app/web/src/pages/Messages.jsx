@@ -54,7 +54,7 @@ import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
  */
 function Quote({ quote, onJump }) {
   const { state } = useStore();
-  if (!quote.visible) return <blockquote><span>引用的消息不在你的可见范围内</span></blockquote>;
+  if (!quote.visible) return <blockquote><span>{quote.recalled ? "引用的消息已撤回" : "引用的消息不在你的可见范围内"}</span></blockquote>;
   // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
   // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
   const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
@@ -526,7 +526,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
   if (isQuestionCard(conv, msg)) return <ErrandQuestion key={`${conv.id}:${msg.question}:${msg.seq}`} msg={msg} conv={conv} />;
   // A notice of an event this client does not know shows nothing.
   if (msg.hidden) return null;
-  if (msg.kind === "system") {
+  if (msg.kind === "system" || msg.recalled) {
     if (msg.system?.event === "topic_reset") return <TopicDivider msg={msg} />;
     // What my Agent remembered: only in my own conversation with it, never in a group.
     if (msg.system?.event === "memory_changed") return conv.type === "agent" ? <MemoryNotice msg={msg} conv={conv} /> : null;

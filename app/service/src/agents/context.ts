@@ -886,7 +886,7 @@ export async function loadQuotes(
       `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
               case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${run.agentId === null ? "" : VISIBLE_JOIN}
-        where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
+        where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.removed_at is null and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
       [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined],
     );
     const taps = run.agentId === null ? null : await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
@@ -934,7 +934,7 @@ async function loadPage(
     `select p.*,
             case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
               select 1 from messages m ${VISIBLE_JOIN}
-               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""})
+               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.removed_at is null and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""})
                  and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
             ) end as earlier,
             case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
@@ -959,7 +959,7 @@ async function loadPage(
        join principals sp on sp.id = m.sender_id
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
-      where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
+      where m.conversation_id = $2 and m.removed_at is null and ($4::bigint is null or m.seq < $4::bigint)
         and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
         and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)

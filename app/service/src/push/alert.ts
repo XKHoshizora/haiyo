@@ -161,7 +161,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   const message = toStored(stored.rows[0]);
   const reader = readerId.toLowerCase();
   const wire = (await toWireForReaders(q, [reader], [message], read)).get(reader)?.[0];
-  if (!wire) return null;
+  if (!wire || wire.removed) return null;
   // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
   // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload). The reader's own 备注名
   // for the sender (`remark`) beside it, when the table is there.

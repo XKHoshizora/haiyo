@@ -16,6 +16,7 @@ import { withSlot } from "../slots.ts";
 import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
 import { getMessage, getSentByTxn, listMessages, markRead, toWireFor } from "./read.ts";
+import { recallMessage } from "./recall.ts";
 import { decodeSearchCursor, inSearchBudget, searchAll, searchConversation } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
@@ -249,6 +250,23 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       schema: { params: idParams, querystring: empty, body: sendBody, response: { 200: sendResult, 201: sendResult } },
     },
     (req, reply) => send(req, reply, req.body),
+  );
+
+  api.post(
+    "/api/conversations/:id/messages/:seq/recall",
+    {
+      schema: {
+        params: z.object({ id: uuidParam, seq: positiveIntString() }), querystring: empty,
+        body: z.strictObject({}).optional(), response: { 200: z.object({ ok: z.literal(true) }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      const { id, seq } = req.params;
+      const changed = await db.tx((t) => recallMessage(t, me.id, id, seq));
+      if (changed) void app.realtime.pushRemoved(id, seq, true);
+      return { ok: true as const };
+    },
   );
 
   api.post(

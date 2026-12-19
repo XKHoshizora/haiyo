@@ -221,6 +221,20 @@ describe("A — what a push says is decided when it is sent", () => {
     expect(to(token).map((r) => alertOf(r.body).body).sort().join("") === ["第一条", "第二条"].sort().join("")).toBe(true);
   });
 
+  test("a recall while the push waits for a send slot cancels the banner", async () => {
+    const a = await signUp(app, "ns_recall_a");
+    const b = await signUp(app, "ns_recall_b");
+    const { conversationId } = await befriend(app, a, b);
+    const token = await phone(b);
+    const slot = await slotTaken("recall");
+    const seq = await post(a, conversationId, "recall");
+    await queued();
+    const result = await api(app, a, "POST", `/api/conversations/${conversationId}/messages/${seq}/recall`, {});
+    await slot.release();
+    expect(result.status).toBe(200);
+    expect(to(token)).toHaveLength(0);
+  });
+
   test("a message deleted before the send: the generic text", async () => {
     const a = await signUp(app, "ns_del_a");
     const b = await signUp(app, "ns_del_b");

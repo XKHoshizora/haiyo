@@ -14,7 +14,7 @@ type Switches = Partial<Pick<Config, "social" | "friends" | "errands">>;
  */
 function unreadMessagesSql(config: Switches): string {
   return `from messages m ${VISIBLE_JOIN}
-           where m.conversation_id = c.id and m.seq > ${unreadAfterSql("me")} and m.sender_id <> $1 and ${notAcknowledgement("m")} and ${notDesk("m")}
+           where m.conversation_id = c.id and m.removed_at is null and m.seq > ${unreadAfterSql("me")} and m.sender_id <> $1 and ${notAcknowledgement("m")} and ${notDesk("m")}
              and (m.kind <> 'system'
                   ${config.social?.enabled ? "or (c.type = 'agent' and m.body ->> 'event' = 'persona_fact')" : ""}
                   ${config.social && groupsOn({ ...config, social: config.social }) ? "or (m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = ($1::uuid)::text)" : ""}

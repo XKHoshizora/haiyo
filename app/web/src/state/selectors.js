@@ -157,6 +157,7 @@ export function albumLabel(files) {
 export function lastPreview(state, conv) {
   const last = conv.rowMessage;
   if (!last) return "暂无消息";
+  if (last.recalled) return last.text;
   // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too.)
   const drawn = last.kind !== "system" && typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
   let body = last.kind !== "system" && isAgent(state, last.from) && typeof drawn === "string" ? previewOfMarkdown(drawn) : drawn;

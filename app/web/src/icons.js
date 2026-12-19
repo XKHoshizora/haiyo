@@ -47,6 +47,7 @@ export {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
   User,
   UserPlus,
   Users,

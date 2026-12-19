@@ -33,6 +33,12 @@ function servedRoutes(): string[] {
 }
 
 describe("README route reference", () => {
+  it("documents the sender's recall and the marker on a recalled quote", () => {
+    expect(documentedRoutes()).toContain("POST /api/conversations/:id/messages/:seq/recall");
+    expect(README).toContain("recall_expired");
+    expect(README).toContain("recalled");
+  });
+
   it("documents the public recipients and their training policy", () => {
     expect(documentedRoutes()).toContain("GET /api/site/recipients");
     expect(README).toContain("trainsOnApiContent");
