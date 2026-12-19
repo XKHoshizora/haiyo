@@ -8,6 +8,7 @@ import { ME } from "../data/identities.js";
 import { convTitle, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { blockBetween, directConvWith, eligibleFriends, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
+import { useMounted } from "../ui/lifecycle.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
@@ -28,6 +29,7 @@ function SearchField({ value, onChange, label = "搜索好友" }) {
  */
 export function NewGroupModal({ initialAgent, onClose }) {
   const { state, dispatch, actions } = useStore();
+  const mounted = useMounted();
   const { busy, run } = useAction();
   const groups = state.social?.groups === true;
   const [held, reload, heldKnown, failed] = useFriends(null, groups);
@@ -79,8 +81,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
       const row = myOwnAgentRows(state).find((r) => r.agentId === one.id);
       if (row?.state === "live" && row.conversationId) openAgentChat(state, dispatch, actions, row.conversationId);
       else {
-        const result = await run("open", () => actions.openAgentContact(one.id), socialErrorText);
-        if (!result.ok) return;
+        const result = await run("open", () => actions.openAgentContact(one.id), (e) => mounted.current ? socialErrorText(e) : "");
+        if (!result.ok || !mounted.current) return;
         if (result.value.state === "live") openAgentChat(state, dispatch, actions, result.value.conversationId);
         else dispatch({ type: "nav", patch: {
           section: "chat", pane: "main", view: "visit", agentId: one.id, convId: null,
@@ -133,7 +135,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
           {/* (Before the first sync has answered, and my Agents' friends' list too, not everybody is known yet: reading, not an empty address book.) */}
           {failed && <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>}
           {!failed && options.size === 0 && (state.loaded && heldKnown ? <p className="muted">请先添加好友或创建 Agent。</p> : <p className="muted" role="status">正在读取…</p>)}
-          {options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
+          {!failed && heldKnown && options.size > 0 && !shown.length && <p className="muted">换个名字或账号试试。</p>}
           {shown.map((p) => (
             <label key={p.id}>
               <input type="checkbox" checked={picked.includes(p.id)} onChange={() => toggle(p.id)} />

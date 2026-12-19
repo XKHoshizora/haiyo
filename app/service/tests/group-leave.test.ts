@@ -239,6 +239,25 @@ it.each(kinds)("a person with no Agent in %s leaves alone and a retry cannot ann
   expect(after.members).toEqual(before.members.filter((m: { id: string }) => m.id !== c.id));
 });
 
+it.each([false, true])("a joined owner can leave after Agent groups are switched off (keep Agents: %s)", async (keep) => {
+  const { a, b, id } = await start("agent_social");
+  const friends = app.deps.config.friends;
+  const before = friends.groups;
+  friends.groups = false;
+  try {
+    expect((await group(a, id)).myRole).toBe("speaker");
+    expect((await join(b, id)).status).toBe(404);
+    expect((await remove(a, id, b, false)).status).toBe(404);
+    expect((await leave(a, id, keep)).status).toBe(200);
+    const after = await group(a, id);
+    if (keep) expect(after.myRole).toBe("observer");
+    else expect(after).toBeUndefined();
+    expect((await group(b, id)).myRole).toBe("observer");
+  } finally {
+    friends.groups = before;
+  }
+});
+
 it("a stale leave cannot withdraw the Agents of someone already watching or end a pair", async () => {
   const { a, b, id } = await start("agent_social");
   const before = await group(b, id);

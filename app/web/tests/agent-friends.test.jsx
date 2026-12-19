@@ -6,7 +6,8 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
-import { PEOPLE, click, flush, inMain, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { PEOPLE, click, elapse, flush, inMain, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { socialErrorText } from "../src/data/errorTexts.js";
 import { noticeText } from "../src/data/viewmodel.js";
 import * as copy from "../src/data/friendCopy.js";
 import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
@@ -344,21 +345,42 @@ describe("Agent groups", () => {
     expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
   });
 
-  it("when another owner joins the Agent picker offers me only the places still free", async () => {
+  const crowdedGroup = (speakers) => {
     const chat = group(BO_OWNER);
     chat.members.find((m) => m.id === BO_OWNER).role = "speaker";
-    // Leave room for one more speaker. The service keeps just the Agents in social.participants,
-    // so using that list for the count would let me pick two and have the whole invitation refused.
-    for (let i = chat.social.agents.length; i < 498; i++) {
+    // The owner who joined takes one place but is absent from social.participants.
+    for (let i = chat.social.agents.length; i < speakers - 1; i++) {
       const id = `00000000-0000-4000-8000-00000001${String(i).padStart(4, "0")}`;
       chat.social.agents.push({ id, ownerId: BO_OWNER });
       chat.social.participants.push(id);
       chat.members.push({ id, role: "speaker", isCreator: false });
     }
+    return chat;
+  };
+
+  it("a full group tells a watcher to wait for a place in both entrances", async () => {
+    const chat = crowdedGroup(500);
+    const joinGroup = vi.fn();
+    await open({ groups: true, chat, api: { joinGroup } });
+    await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    for (const members of [false, true]) {
+      if (members) await click(screen.getByText("群成员（500）"));
+      const place = members ? within(screen.getByRole("dialog")) : inMain();
+      const button = place.getByRole("button", { name: "加入群聊" });
+      expect(button.disabled).toBe(true);
+      expect(place.getByText("群聊已满，有空位后再加入。")).toBeTruthy();
+      await click(button);
+    }
+    expect(joinGroup).not.toHaveBeenCalled();
+  });
+
+  it("when another owner joins the Agent picker offers me only the places still free", async () => {
+    const chat = crowdedGroup(499);
     const source = friendsOf().friends[0];
     const friends = ["c8", "c9"].map((end) => ({ ...source, friend: { ...source.friend, id: TUAN.slice(0, -2) + end } }));
     await open({ groups: true, chat, friends: friendsOf({ friends }) });
     await click(within(document.querySelector(".list-col")).getByText(chat.title));
+    expect(screen.getByRole("button", { name: "加入群聊" }).disabled).toBe(false);
     await click(screen.getByText("群成员（499）"));
     await click(screen.getByText("拉 Agent 进群"));
     const choices = screen.getAllByRole("checkbox");
@@ -443,6 +465,18 @@ describe("Agent groups", () => {
     expect(modal.queryByText(line)).toBeNull();
   });
 
+  it("a failed Agent friend search offers a retry without suggesting another search", async () => {
+    const listAgentFriends = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValue(friendsOf());
+    const modal = await fromList({ listAgentFriends });
+    const friend = friendsOf().friends[0].friend;
+    fireEvent.change(modal.getByRole("searchbox"), { target: { value: friend.displayName } });
+    const retry = modal.getByRole("button", { name: "重试" });
+    expect(Boolean(modal.queryByText("换个名字或账号试试。"))).toBe(false);
+    await click(retry);
+    expect(modal.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(modal.getByRole("checkbox", { name: new RegExp(friend.displayName) })).toBeTruthy();
+  });
+
   it("a group acquaintance without an Agent friendship is not a choice", async () => {
     const modal = await fromList({}, friendsOf({ friends: [] }));
     expect(modal.queryByRole("checkbox", { name: /团子/ })).toBeNull();
@@ -468,6 +502,27 @@ describe("Agent groups", () => {
     expect(createGroup).not.toHaveBeenCalled();
   });
 
+  it.each(["needs_approval", "live"])("a cancelled visit stays closed after a late %s answer", async (state) => {
+    let finish;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const openAgentContact = vi.fn(() => pending);
+    const modal = await fromList({ openAgentContact });
+    await click(modal.getByRole("checkbox", { name: new RegExp(friendsOf().friends[0].friend.displayName) }));
+    await click(modal.getByRole("button", { name: "打开对话" }));
+    expect(openAgentContact).toHaveBeenCalledWith(TUAN);
+    await click(modal.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await elapse(500);
+    await click(rail(/^通讯录/));
+    await elapse(500);
+    const before = window.location.pathname;
+    finish({ state, conversationId: A1 });
+    await flush();
+    await elapse(500);
+    expect(Boolean(document.querySelector(".main-col .chat-head"))).toBe(false);
+    expect(window.location.pathname).toBe(before);
+  });
+
   it("a first visit opens my conversation and only a tap there asks the owner, even when our Agents already talk", async () => {
     const createGroup = vi.fn();
     const openAgentContact = vi.fn(async () => ({ state: "needs_approval" }));
@@ -487,7 +542,36 @@ describe("Agent groups", () => {
     expect(inMain().getByText(/已申请/)).toBeTruthy();
   });
 
-  it("a declined visit no longer waits for approval", async () => {
+  it.each(["needs_approval", "requested"])("a returning visitor reads their own history before approval (%s)", async (state) => {
+    const addAgentContact = vi.fn(async () => ({ state: "requested" }));
+    const chat = {
+      ...friendChat(), myRole: "speaker", canSend: { ok: false, reason: "no_access" },
+      social: { participants: [ME_OWNER, TUAN], agents: [{ id: TUAN, ownerId: BO_OWNER }] },
+      members: friendChat().members.filter((m) => m.id !== AG1).map((m) => m.id === ME_OWNER ? { ...m, role: "speaker" } : m),
+    };
+    const app = await open({ groups: true, chat, api: { openAgentContact: async () => ({ state }), addAgentContact } });
+    app.transport.handlers.agentContacts = () => ({
+      mine: [{ agentId: TUAN, state: state === "requested" ? state : "ended", conversationId: chat.id }],
+      waiting: [],
+    });
+    await push(app.transport, { type: "social" });
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    await click(screen.getByRole("button", { name: "发起群聊" }));
+    const modal = within(screen.getByRole("dialog", { name: "发起群聊" }));
+    await click(modal.getByRole("checkbox", { name: new RegExp(friendsOf().friends[0].friend.displayName) }));
+    await click(modal.getByRole("button", { name: "打开对话" }));
+    expect(window.location.pathname).toBe(`/chat/${chat.id}`);
+    expect(document.querySelectorAll(".main-col ol.messages li").length).toBeGreaterThan(1);
+    expect(addAgentContact).not.toHaveBeenCalled();
+    if (state === "needs_approval") {
+      await click(inMain().getByRole("button", { name: "申请对话" }));
+      expect(addAgentContact).toHaveBeenCalledWith(TUAN);
+    }
+    expect(inMain().queryByRole("button", { name: "申请对话" })).toBeNull();
+    expect(inMain().getByText(/已申请/)).toBeTruthy();
+  });
+
+  it("a declined visit shows when to ask again and restores the action at that time", async () => {
     const app = await open({ groups: true, api: {
       openAgentContact: vi.fn(async () => ({ state: "needs_approval" })),
       addAgentContact: vi.fn(async () => ({ state: "requested" })),
@@ -498,12 +582,17 @@ describe("Agent groups", () => {
     await click(modal.getByRole("checkbox", { name: /团子/ }));
     await click(modal.getByRole("button", { name: "打开对话" }));
     await click(inMain().getByRole("button", { name: "申请对话" }));
+    const until = new Date(Date.now() + 5000).toISOString();
     app.transport.handlers.agentContacts = () => ({
-      mine: [{ agentId: TUAN, state: "ended", since: new Date().toISOString(), until: null, ended: "declined", conversationId: null }],
+      mine: [{ agentId: TUAN, state: "ended", since: new Date().toISOString(), until, ended: "declined", conversationId: null }],
       waiting: [],
     });
     await push(app.transport, { type: "social" });
     await flush();
+    expect(inMain().queryByText(/已申请/)).toBeNull();
+    expect(Boolean(inMain().queryByText(socialErrorText({ code: "cooldown", availableAt: until })))).toBe(true);
+    expect(inMain().queryByRole("button", { name: "申请对话" })).toBeNull();
+    await elapse(5000);
     expect(inMain().getByRole("button", { name: "申请对话" }).disabled).toBe(false);
   });
 
