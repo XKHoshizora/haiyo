@@ -5,7 +5,6 @@ import type { Queryable, Tx } from "../db.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
 import { type AskDeps, lockInstruction, type StoredRow } from "./ask.ts";
 import { type AskRecord, storeRecord } from "./askback.ts";
-import { BUILT, extensionsBuilt } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
 import { latestReportOf, stageExtension } from "./extension.ts";
 import { threadsReached } from "./limits.ts";
@@ -14,12 +13,6 @@ import { personReach } from "./person-reach.ts";
 import type { Decision } from "./resolve.ts";
 import { addDelivery, lockErrand } from "./store.ts";
 
-/**
- * Errands (托办): an errand to a PERSON — one of the owner's friends (docs/design/2026-12-04-errand-to-person.md, Revision 2). P1 built the
- * reading (resolve.ts `personRow`, decide's `person`) and the ask tool's call of `askPerson`; P2 builds `askPerson` itself (the person
- * errand's row, R2-3; the reach re-read under the errand's locks, R2-8) and replaces `askPersonNotBuilt` HERE. While `BUILT.toPerson` is
- * false (basis.ts) no person is a candidate and nothing calls it. Nothing here logs a word of anyone's text.
- */
 
 /** One ask of a person, as the tool resolved it: who asks (A, through X), whom (P, a human principal), from which instruction. */
 export interface PersonAsk {
@@ -109,9 +102,6 @@ async function heldReason(t: Tx, e: { id: string; revision: number }): Promise<"
   return rows[0]?.held === true ? "preview" : "preparing";
 }
 
-/** What P1 shipped behind the seam: it throws. `createErrands` passes the real one (`askPerson`); a caller that passes none gets this. */
-export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("errands: an errand to a person is not built (P2)"));
-
 /**
  * `askPerson` (P2; design Revision 2, R2-3, R2-6, R2-8; build notes N4, N9): A's ask, through X, of person P — built beside `askAgent`
  * (ask.ts) and sharing its pieces (the instruction's lock, the pair locks, `threadsReached`, `stageExtension`, `storeAskNames`, the card).
@@ -130,7 +120,7 @@ export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("erra
  *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unreachable`, nothing written (fix round 1, A: P is never
  *    re-selected, and nobody else is selected in P's place);
  *  - `personReach(A, X, P)` not `ok` → `unreachable`, whatever failed (no reason leaves it; the tool stores it);
- *  - A's live person errand to P (at most one, 086): X's `open` one, extensions built → the extension (`extended`: staged at R + 1, bound to
+ *  - A's live person errand to P (at most one, 086): X's `open` one, → the extension (`extended`: staged at R + 1, bound to
  *    the latest report it delivered to A; one not yet posted → `unavailable`); X's before its post (`drafting`, `holding`) → `unavailable`
  *    (not stored, 重试 extends it once open); another Agent's → `busy` with that Agent; X's `open` one is first asked R-open
  *    (person-close.ts `personOpen`, under the errand's lock; one life §1, review #3): due to close → closed here (`closePerson`, told
@@ -210,7 +200,7 @@ export const askPerson: AskPerson = async (deps, ask) => {
     // "could not be done" (not stored, as `unavailable` is not).
     // (One life, §4: the opening's text on the card — `holding` — is a preview; one still being written — `drafting` — is preparing.)
     if (live !== undefined && (live.state === "drafting" || live.state === "holding")) return { state: "held", reason: live.state === "holding" ? "preview" : "preparing" };
-    if (live !== undefined && (live.state !== "open" || !extensionsBuilt(deps.built))) return { state: "unavailable" };
+    if (live !== undefined && live.state !== "open") return { state: "unavailable" };
     const now = new Date();
     // (One life, §5: a card is open or it is closed — a closed card is never reopened by a turn bound to its report: that turn makes a new
     // card, below. R3 A1's reopen is gone.)
@@ -224,7 +214,7 @@ export const askPerson: AskPerson = async (deps, ask) => {
       const open = await personOpen(t, thread, now.getTime(), deps);
       if (open !== "ok") {
         if (!("close" in open)) return { state: "unavailable" };
-        closed = await closePerson(t, thread, open.close, { built: deps.built ?? BUILT });
+        closed = await closePerson(t, thread, open.close);
         if (closed === null) return { state: "unavailable" };
         closedId = thread.id;
         thread = null;

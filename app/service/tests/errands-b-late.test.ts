@@ -3,25 +3,22 @@ import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/po
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, readErrand, settleErrand, stopListening } from "../src/errands/store.ts";
+import { addReport, oweds, queueTurn, readErrand, stopListening } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedDone, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, B8a (T12): late reports while a `done` thread listens. A message an owner writes in S while its `done` errand listens
- * (`listening_until` ahead) owes the OTHER side a `late` report — at M1 only X reports, so only B's words (B's side) owe one, to X — up to
+ * (`listening_until` ahead) owes the other side a late report, up to
  * `lateReports` (2), counting what is written, queued, running and owed; it queues no turn and stops nothing. On the real message route,
- * port, worker and database; the outbox (lane A's) is a double.
+ * port, worker, database and delivery path.
  */
 // (Errands on for the app: the message route's trigger reads a listening errand only while they are, as fix round 1 has it.)
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
@@ -41,13 +38,20 @@ const log = {
   warn: () => {},
   error: () => {},
 };
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 
 function rig(gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
   const config = configWith();
   const { db: pool, blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
-  return { port, gateway, worker: createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools }) };
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: { ...errands, afterCommit: app.deps.errands.afterCommit } });
+  const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+  const runOnce = worker.runOnce.bind(worker);
+  worker.runOnce = async () => {
+    const ran = await runOnce();
+    await app.deps.errands.idle();
+    return ran;
+  };
+  return { port, gateway, worker };
 }
 
 /**
@@ -62,7 +66,7 @@ async function settled(a: Actor, b?: Actor, o: { final?: "written" | "queued"; x
     await insertMessage(t, e.s!, e.x, "text", { text: "你好，我替主人来问问周末的安排。" }, `errand:${e.errand.id}:opening`);
     await insertMessage(t, e.s!, e.y, "text", { text: "周六可以，下午三点以后。" }, `y-answer-${e.errand.id}`);
     await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id]);
-    await settleErrand(t, e.errand.id, 72);
+    await seedDone(t, e.errand.id);
     if ((o.final ?? "written") === "written") {
       await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "对方说周六下午可以。" });
       return null;
@@ -165,7 +169,7 @@ describe("B8a: late reports while a done thread listens", () => {
     expect([row.initiatorLate, row.initiatorOwed]).toEqual([2, null]);
   });
 
-  it("two messages behind a running final → one late report", async () => {
+  it("two messages behind a running final are read once each in their frozen late ranges", async () => {
     const { worker, gateway } = rig();
     const b = await signUp(app, "Fb");
     const e = await settled(await signUp(app, "Fa"), b, { final: "queued" });
@@ -179,10 +183,16 @@ describe("B8a: late reports while a done thread listens", () => {
     expect(await running).toBe(true);
     gateway.reply("对方后来补充了两句。");
     expect(await worker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("补充一句");
+    expect(JSON.stringify(gateway.calls.at(-1)!.system)).not.toContain("再补充一句");
+    gateway.reply("对方再补充了一句。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("再补充一句");
     expect(await worker.runOnce()).toBe(false);
     expect(await reportsOf(e.errand.id)).toEqual([
       ["initiator", 1, "final"],
       ["initiator", 2, "late"],
+      ["initiator", 3, "late"],
     ]);
   });
 
@@ -204,16 +214,18 @@ describe("B8a: late reports while a done thread listens", () => {
     expect((await readErrand(db, f.errand.id))!.initiatorOwed).toBe(null);
   });
 
-  it("A writing in S owes nothing at M1, and stops nothing", async () => {
+  it("A writing in S owes Y a late report and leaves X’s final queued", async () => {
     const a = await signUp(app, "Wa");
     const e = await settled(a, await signUp(app, "Wb"), { final: "queued" });
     await says(a, e.s!, "我也看到了");
-    expect((await reportRuns(e.errand.id)).map((r) => [r.id, r.status])).toEqual([[e.final, "queued"]]);
+    const runs = await reportRuns(e.errand.id);
+    expect(runs.map((r) => [r.agent_id, r.status, r.errand_report])).toEqual([[e.x, "queued", "final"], [e.y, "queued", "late"]]);
+    expect(runs[0]!.id).toBe(e.final);
     const row = (await readErrand(db, e.errand.id))!;
-    expect([row.initiatorOwed, row.targetOwed]).toEqual([null, null]);
+    expect([row.initiatorOwed, row.targetOwed]).toEqual(["final", "late"]);
   });
 
-  it("the same owner writing in S (both sides theirs) owes nothing at M1", async () => {
+  it("the same owner writing in S (both sides theirs) owes nothing", async () => {
     const a = await signUp(app, "Sa");
     const e = await settled(a);
     await says(a, e.s!, "我自己补一句");
@@ -228,7 +240,7 @@ describe("B8a: late reports while a done thread listens", () => {
     expect(ticket.id).toBe(e.final);
     expect("status" in (await port.begin(ticket))).toBe(false);
     await says(b, e.s!, "我再说一句");
-    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["final", "late"]);
     expect(await port.post(ticket, { text: "对方说周六下午可以。", reasoning: "", stopped: false, truncated: false })).toBe("posted");
     // The process dies before the final's end: start-up recovery finds its row (`reportWritten`: to the engine it is `done`, never run
     // again; its own row records it `done` too — fix round 2, ruling 9b) and takes the late marker, once.
@@ -247,38 +259,37 @@ describe("B8a: late reports while a done thread listens", () => {
     ]);
   });
 
-  // Fix round 2, ruling 9a: the final is outside the report cap and B's later message is reported — both are kept. The final is queued
-  // again (it reads B's words too), and the late one stays owed behind it, taken at its end. Fix round 3, ruling 3: the late one is given
-  // what came after the final's endpoint — here nothing, as the final queued again read B's words — so it is never started: no call, no
-  // row, its slot unspent. (Had the final's retry failed, the late one would read the thread from its opening: nothing of B's is lost.)
-  it("a restart that lost the final (no row) with a late one owed behind it → the final runs again once and reads B's words; the late one follows and, finding nothing new, makes no call", async () => {
+  // Recovery retries a final at the original endpoint. New words still need their own report.
+  it("a lost final retries its frozen range and the late report reads the later words", async () => {
     const { port, worker, gateway } = rig();
     const b = await signUp(app, "Qb");
     const e = await settled(await signUp(app, "Qa"), b, { final: "queued" });
     const ticket = (await port.claimNext())!;
     expect("status" in (await port.begin(ticket))).toBe(false);
     await says(b, e.s!, "我再说一句：周日也行");
-    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["final", "late"]);
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
     expect((await reportRuns(e.errand.id)).map((r) => [r.status, r.errand_report])).toEqual([
       ["failed", "final"],
       ["queued", "final"],
     ]);
-    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["final", "late"]);
     gateway.reply("对方说周六下午可以，周日也行。");
     expect(await worker.runOnce()).toBe(true);
-    expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周日也行");
+    expect(JSON.stringify(gateway.calls.at(-1)!.system)).not.toContain("周日也行");
+    gateway.reply("周日也行。");
     const calls = gateway.calls.length;
     expect(await worker.runOnce()).toBe(true);
-    expect(gateway.calls.length).toBe(calls);
+    expect(gateway.calls.length).toBe(calls + 1);
+    expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周日也行");
     expect(await worker.runOnce()).toBe(false);
     expect((await reportRuns(e.errand.id)).map((r) => [r.status, r.errand_report])).toEqual([
       ["failed", "final"],
       ["done", "final"],
       ["done", "late"],
     ]);
-    expect(await reportsOf(e.errand.id)).toEqual([["initiator", 1, "final"]]);
+    expect(await reportsOf(e.errand.id)).toEqual([["initiator", 1, "final"], ["initiator", 2, "late"]]);
     const row = (await readErrand(db, e.errand.id))!;
-    expect([row.initiatorOwed, row.initiatorLate]).toEqual([null, 0]);
+    expect([row.initiatorOwed, row.initiatorLate]).toEqual([null, 1]);
   });
 });

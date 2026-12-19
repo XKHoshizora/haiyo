@@ -2,7 +2,6 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { createAskTool, type ContinuationJudge } from "../src/errands/ask.ts";
-import type { Built } from "../src/errands/basis.ts";
 import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
 import type { ExtensionDeps } from "../src/errands/extension.ts";
 // (R7x, finding 2: the post compares the run's own basis; these hand-made runs record it as an admission would, just before the post.)
@@ -14,21 +13,12 @@ import type { QueuedTurn } from "../src/errands/types.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-/**
- * Errands milestone 2, S3 (docs/design/2026-12-01-errands-m2-plan.md, the row S3; D9, D7, J3; §5): continuation and extension. With the
- * clamp lifted (`built`, the pattern of errands-m2-s0b): A's later instruction on X's own open thread is an extension — the row written
- * with the ask, bound to the latest delivered report (named) or to the report the turn directly follows or replies to (unnamed); the
- * notes pass for R + 1 (`use` ≤ `extensionUse`, every named vault note offered: J3 → `ask`); `passed` and the owed row in its one commit;
- * `busy` only for a live thread that is not X's own open one. And the post (`acceptExtension`, D7): guarded against revision R, the
- * revision raised, the row `posted`, the message, A's card listing the new notes from that commit. As shipped: milestone 1's answers.
- * I3's flip: the constants are lifted, so "as shipped" here — no `built` named — is pinned to the clamp (`CLAMPED`, the helpers' default).
- */
-const LIFTED: Built = { steps: true, extensions: true };
+/** A later instruction may extend an open thread. Test binding, staging, the notes pass and the post. */
 const JUDGE = {
   model: "jev-1",
   channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
@@ -69,32 +59,29 @@ const continuesDouble: ContinuationJudge = async (_ownerId, state) => {
   asked.push(state);
   return continues ?? "unavailable";
 };
-const tool = (o: { built?: Built; c?: Config } = {}) =>
+const tool = (o: { c?: Config } = {}) =>
   createAskTool({
     db,
     judge,
     config: o.c ?? config(),
     log,
     started: (id) => void started.push(id),
-    built: o.built ?? CLAMPED,
     ...(continues !== null ? { continues: continuesDouble } : {}),
   });
 let told: Array<QueuedTurn | null | undefined> = [];
-const notesDeps = (o: { built?: Built; c?: Config } = {}): NotesDeps => ({
+const notesDeps = (o: { c?: Config } = {}): NotesDeps => ({
   db,
   judge,
   config: o.c ?? config(),
   log,
   afterCommit: (_id, x) => void told.push(x?.queued),
-  built: o.built ?? CLAMPED,
 });
-const extDeps = (o: { built?: Built; c?: Config } = {}): ExtensionDeps => ({
+const extDeps = (o: { c?: Config } = {}): ExtensionDeps => ({
   db,
   judge,
   config: o.c ?? config(),
   log,
   afterCommit: (_id, x) => void told.push(x?.queued),
-  built: o.built ?? CLAMPED,
 });
 
 let a: Actor;
@@ -136,7 +123,7 @@ async function askingRun(seqs: number[]): Promise<string> {
 }
 
 /** A turn of A's in X's own conversation, and the lifted (or shipped) tool asked from its run. */
-async function turn(text: string, o: { built?: Built; c?: Config; extra?: Record<string, unknown> } = {}) {
+async function turn(text: string, o: { c?: Config; extra?: Record<string, unknown> } = {}) {
   const seq = await message(x.own, a.id, text, o.extra);
   const runId = await askingRun([seq]);
   return { seq, runId, got: await tool(o)({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own }) };
@@ -187,22 +174,13 @@ beforeEach(async () => {
 });
 
 describe("the continuation (D9): the row with the ask", () => {
-  test("as shipped: naming Y while X's thread with Y is open is `busy`, nothing written (milestone 1)", async () => {
-    const s = await openThread();
-    await report(s.errand.id, "阿默问你 5 月哪几天有空");
-    const { got } = await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`);
-    expect(got.state).toBe("busy");
-    expect(await count("errand_extensions")).toBe(0);
-    expect(await count("errand_instructions")).toBe(0);
-    expect(started).toEqual([]);
-  });
 
-  test("lifted, named: `extended` — the row staged at R + 1 with the turn's seqs and the LATEST delivered report, the instruction stored at R + 1, no new errand, the pass started; a retry answers the stored outcome", async () => {
+  test("named: `extended` — the row staged at R + 1 with the turn's seqs and the LATEST delivered report, the instruction stored at R + 1, no new errand, the pass started; a retry answers the stored outcome", async () => {
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
     const latest = await report(s.errand.id, "阿默又问要不要订酒店");
     await message(x.own, x.id, "好的，我等你的回复");
-    const { seq, runId, got } = await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { built: LIFTED });
+    const { seq, runId, got } = await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, {});
     expect(got).toEqual({ state: "extended" });
     expect(await extensions(s.errand.id)).toEqual([{ revision: 1, state: "staged", call_seqs: [String(seq)], report_id: latest.id }]);
     expect((await db.query("select outcome, errand_id, revision, matched_id from errand_instructions")).rows).toEqual([
@@ -212,64 +190,58 @@ describe("the continuation (D9): the row with the ask", () => {
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "open", revision: 0 });
     expect(started).toEqual([s.errand.id]);
     // The same run again: the stored outcome, nothing written twice.
-    expect(await tool({ built: LIFTED })({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own })).toEqual({ state: "extended" });
+    expect(await tool({})({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own })).toEqual({ state: "extended" });
     expect(await count("errand_extensions")).toBe(1);
     expect(lines.filter((l) => l.metric === "errand_gate").map((l) => l.state)).toEqual(["extended", "extended"]);
   });
 
-  test("lifted, named with no report delivered yet: extended, bound to no report", async () => {
+  test("named with no report delivered yet: extended, bound to no report", async () => {
     const s = await openThread();
-    expect((await turn(`跟 @${y.handle} 说一声我晚点到`, { built: LIFTED })).got).toEqual({ state: "extended" });
+    expect((await turn(`跟 @${y.handle} 说一声我晚点到`, {})).got).toEqual({ state: "extended" });
     expect((await extensions(s.errand.id)).map((r) => r.report_id)).toEqual([null]);
   });
 
-  test("lifted: an extension is no new thread — A's daily number of threads reached does not refuse it (no count cap, O1)", async () => {
+  test("an extension is no new thread — A's daily number of threads reached does not refuse it (no count cap, O1)", async () => {
     const s = await openThread();
     const c = config({ threadsPerDay: 1, threadsPerTargetOwnerDay: 1 });
-    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { built: LIFTED, c })).got).toEqual({ state: "extended" });
+    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { c })).got).toEqual({ state: "extended" });
     expect(await extensions(s.errand.id)).toHaveLength(1);
   });
 
-  test("lifted: one extension not yet posted → the next is `unavailable` (said so, not stored, no second row)", async () => {
+  test("one extension not yet posted → the next is `unavailable` (said so, not stored, no second row)", async () => {
     const s = await openThread();
-    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { built: LIFTED })).got.state).toBe("extended");
+    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, {})).got.state).toBe("extended");
     await message(x.own, x.id, "好的");
-    expect((await turn(`再跟 @${y.handle} 说一下我想住海边`, { built: LIFTED })).got.state).toBe("unavailable");
+    expect((await turn(`再跟 @${y.handle} 说一下我想住海边`, {})).got.state).toBe("unavailable");
     expect(await extensions(s.errand.id)).toHaveLength(1);
     expect(await count("errand_instructions")).toBe(1);
   });
 
-  test("lifted: `busy` only for another pair's thread — Y's open thread toward X (B's) is busy; X's own thread before its post is `unavailable` (retried); B's undisclosed draft is unavailable", async () => {
+  test("`busy` only for another pair's thread — Y's open thread toward X (B's) is busy; X's own thread before its post is `unavailable` (retried); B's undisclosed draft is unavailable", async () => {
     // X may reach Y (Y's row for X, live).
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
     // Y's thread toward X, B's, open.
     const s = await seedErrand(app, { a: b, b: a, state: "open", x: y.id, y: x.id, nextSide: "target" });
-    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { built: LIFTED })).got.state).toBe("busy");
+    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, {})).got.state).toBe("busy");
     expect(await count("errand_extensions")).toBe(0);
     // B's thread not posted yet: nothing A may learn of.
     await db.query("update errands set state = 'drafting', conversation_id = null, opened_at = null where id = $1", [s.errand.id]);
     await message(x.own, x.id, "好的");
-    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { built: LIFTED })).got.state).toBe("unavailable");
+    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, {})).got.state).toBe("unavailable");
     await db.query("update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [s.errand.id]);
     // X's own thread, still held (not open): no extension yet, and no other pair's thread either — `unavailable`, not stored (重试 after
     // its post extends it).
     const own = await seedErrand(app, { a, b, state: "holding", x: x.id, y: y.id });
     await message(x.own, x.id, "好的");
-    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, { built: LIFTED })).got.state).toBe("unavailable");
+    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, {})).got.state).toBe("unavailable");
     expect(await extensions(own.errand.id)).toEqual([]);
     expect(await count("errand_instructions")).toBe(0);
   });
 
-  test("as shipped: X's own thread before its post is still `busy` (milestone 1)", async () => {
-    await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
-    await seedErrand(app, { a, b, state: "holding", x: x.id, y: y.id });
-    expect((await turn(`跟 @${y.handle} 说我 5 月 2 号到 6 号有空`)).got.state).toBe("busy");
-  });
-
-  test("lifted, unnamed: A's turn directly after X's latest report (no owner message between), judged its answer → extended, bound to that report; the judgement read A's words and the report AS DELIVERED", async () => {
+  test("unnamed: A's turn directly after X's latest report (no owner message between), judged its answer → extended, bound to that report; the judgement read A's words and the report AS DELIVERED", async () => {
     const s = await openThread();
     const r = await report(s.errand.id, "阿默问你 5 月哪几天有空 https://trip.example.test/plan");
-    const { seq, got } = await turn("5 月 2 号到 6 号", { built: LIFTED });
+    const { seq, got } = await turn("5 月 2 号到 6 号", {});
     expect(got).toEqual({ state: "extended" });
     expect(await extensions(s.errand.id)).toEqual([{ revision: 1, state: "staged", call_seqs: [String(seq)], report_id: r.id }]);
     expect(asked).toHaveLength(1);
@@ -279,73 +251,73 @@ describe("the continuation (D9): the row with the ask", () => {
     expect(started).toEqual([s.errand.id]);
   });
 
-  test("lifted, unnamed (fix round 1, #1): no continuation judgement wired → `unavailable` (judge), nothing staged, nothing stored — never extended on structure alone", async () => {
+  test("unnamed (fix round 1, #1): no continuation judgement wired → `unavailable` (judge), nothing staged, nothing stored — never extended on structure alone", async () => {
     continues = null;
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
-    expect((await turn("我晚上想吃火锅", { built: LIFTED })).got.state).toBe("unavailable");
+    expect((await turn("我晚上想吃火锅", {})).got.state).toBe("unavailable");
     expect(await count("errand_extensions")).toBe(0);
     expect(await count("errand_instructions")).toBe(0);
     expect(started).toEqual([]);
   });
 
-  test("lifted, unnamed (fix round 1, #1): judged NOT its answer → read as before (not_named), nothing staged", async () => {
+  test("unnamed (fix round 1, #1): judged NOT its answer → read as before (not_named), nothing staged", async () => {
     continues = "no";
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
-    expect((await turn("我晚上想吃火锅", { built: LIFTED })).got.state).toBe("not_named");
+    expect((await turn("我晚上想吃火锅", {})).got.state).toBe("not_named");
     expect(asked).toHaveLength(1);
     expect(await extensions(s.errand.id)).toEqual([]);
   });
 
-  test("lifted, unnamed (fix round 1, #1): the judgement unavailable, or its call not reserved (A's judge day spent) → `unavailable`, nothing staged or stored", async () => {
+  test("unnamed (fix round 1, #1): the judgement unavailable, or its call not reserved (A's judge day spent) → `unavailable`, nothing staged or stored", async () => {
     continues = "unavailable";
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
-    expect((await turn("5 月 2 号到 6 号", { built: LIFTED })).got.state).toBe("unavailable");
+    expect((await turn("5 月 2 号到 6 号", {})).got.state).toBe("unavailable");
     continues = "yes";
     await message(x.own, x.id, "好的");
     await report(s.errand.id, "阿默又问了一次");
     asked = [];
     const spent = config();
-    const { got } = await turn("5 月 2 号到 6 号", { built: LIFTED, c: { ...spent, errands: { ...spent.errands, judgePerOwnerDay: 0 } } });
+    const { got } = await turn("5 月 2 号到 6 号", { c: { ...spent, errands: { ...spent.errands, judgePerOwnerDay: 0 } } });
     expect(got.state).toBe("unavailable");
     expect(asked).toEqual([]);
     expect(await count("errand_extensions")).toBe(0);
     expect(await count("errand_instructions")).toBe(0);
   });
 
-  test("lifted, unnamed: an owner message between the report and the turn → no continuation (not_named), nothing staged", async () => {
+  test("unnamed: an owner message between the report and the turn → no continuation (not_named), nothing staged", async () => {
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
     await message(x.own, a.id, "等一下");
-    expect((await turn("5 月 2 号到 6 号", { built: LIFTED })).got.state).toBe("not_named");
+    expect((await turn("5 月 2 号到 6 号", {})).got.state).toBe("not_named");
     expect(await count("errand_extensions")).toBe(0);
   });
 
-  test("lifted, unnamed: an older report of the thread replied to (replyToSeq) → extended; the quote names the THREAD, the row binds its LATEST report delivered before A spoke (D9)", async () => {
+  test("unnamed: an older report of the thread replied to (replyToSeq) → extended; the quote names the THREAD, the row binds its LATEST report delivered before A spoke (D9)", async () => {
     const s = await openThread();
     const older = await report(s.errand.id, "阿默问你 5 月哪几天有空");
     const latest = await report(s.errand.id, "阿默说酒店他来订");
     await message(x.own, a.id, "好");
     await message(x.own, x.id, "收到");
-    const { got } = await turn("5 月 2 号到 6 号", { built: LIFTED, extra: { replyToSeq: older.seq } });
+    const { got } = await turn("5 月 2 号到 6 号", { extra: { replyToSeq: older.seq } });
     expect(got).toEqual({ state: "extended" });
     expect((await extensions(s.errand.id)).map((r) => r.report_id)).toEqual([latest.id]);
     expect(asked[0]!.report).toBe("阿默说酒店他来订");
   });
 
-  test("lifted, unnamed: a report of a thread no longer open → no continuation (no extension); F1: the answer goes back as a NEW errand X → Y", async () => {
+  test("unnamed: a report of a thread no longer open → no continuation (no extension); F1: the answer goes back as a NEW errand X → Y", async () => {
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
     await db.query("update errands set state = 'ended', end_reason = 'cancelled' where id = $1", [s.errand.id]);
-    expect((await turn("5 月 2 号到 6 号", { built: LIFTED })).got.state).toBe("started");
+    expect((await turn("5 月 2 号到 6 号", {})).got.state).toBe("started");
     expect(await count("errand_extensions")).toBe(0);
     expect(await count("errands")).toBe(2);
     expect(await count("errands where id <> $1 and initiator_id = $2 and target_id = $3 and state = 'drafting'", [s.errand.id, x.id, y.id])).toBe(1);
   });
 
-  test("lifted, unnamed: two open threads whose latest reports the turn follows → `ambiguous` with both recipients, never the incoming peer (D9); nothing staged", async () => {
+  test("unnamed: two open threads whose latest reports the turn follows → `ambiguous` with both recipients, never the incoming peer (D9); nothing staged", async () => {
     const s = await openThread();
     const z = await agentOf(b, "bai", "阿白");
     const t2 = await seedErrand(app, { a, b, state: "open", x: x.id, y: z.id, nextSide: "target" });
@@ -354,19 +326,13 @@ describe("the continuation (D9): the row with the ask", () => {
     await seedErrand(app, { a: b, b: a, state: "open", x: w.id, y: x.id, nextSide: "target" });
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
     await report(t2.errand.id, "阿白问你周末去不去");
-    const { got } = await turn("好的，都可以", { built: LIFTED });
+    const { got } = await turn("好的，都可以", {});
     expect(got.state).toBe("ambiguous");
     expect([...(got.handles ?? [])].sort()).toEqual([y.handle, z.handle].sort());
     expect(await count("errand_extensions")).toBe(0);
     expect(asked).toEqual([]);
   });
 
-  test("as shipped, unnamed after a report: not_named, as milestone 1", async () => {
-    const s = await openThread();
-    await report(s.errand.id, "阿默问你 5 月哪几天有空");
-    expect((await turn("5 月 2 号到 6 号")).got.state).toBe("not_named");
-    expect(await count("errand_extensions")).toBe(0);
-  });
 });
 
 /** The script of an extension's pass: `use` by text, the vault note question by text (a choice), RELATED by text. */
@@ -414,7 +380,7 @@ describe("the extension's notes pass (D9, J3): R + 1, passed and owed in one com
     for (let i = 1; i <= 5; i++) uses.push(await note(`喜欢的菜 ${i}`));
     const allergy = await note("我对花生过敏", true);
     judge.answer(passScript({ use: (t) => (t.startsWith("喜欢的菜") ? 0.9 : undefined), related: () => 0.1, vault: (t) => (t === "我对花生过敏" ? pointed(0.95) : undefined) }));
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("done");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("done");
     const got = await listed(s.errand.id);
     expect(got.filter((r) => r.how === "use")).toHaveLength(3);
     expect(got.filter((r) => r.how === "related").map((r) => r.note_id)).toEqual([allergy]);
@@ -443,7 +409,7 @@ describe("the extension's notes pass (D9, J3): R + 1, passed and owed in one com
     ]);
     expect(await count("errand_owed where errand_id = $1", [s.errand.id])).toBe(0);
     // Publish before use (D7): A's card lists nothing of revision 1 yet.
-    const card = (await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: { steps: true, extensions: true } as const }))!;
+    const card = (await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true }))!;
     expect(card.notes).toEqual([]);
   });
 
@@ -452,7 +418,7 @@ describe("the extension's notes pass (D9, J3): R + 1, passed and owed in one com
     const typed = await note("我对花生过敏", true);
     const reportOnly = await note("餐厅要提前预订", true);
     judge.answer(passScript({ use: () => undefined, related: () => 0.1, vault: (t) => (t === "我对花生过敏" ? written(0.95) : pointed(0.95)) }));
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("done");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("done");
     const got = await listed(s.errand.id);
     expect(got.find((r) => r.note_id === typed)?.how).toBe("typed");
     expect(got.find((r) => r.note_id === reportOnly)?.how).toBe("related");
@@ -465,14 +431,14 @@ describe("the extension's notes pass (D9, J3): R + 1, passed and owed in one com
        values ('reply', 'running', $1, $2, $3, $3, 'own', 'agent', 0, '{}', now()) returning id`,
       [s.s, x.id, a.id],
     )).rows[0]!.id;
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("done");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("done");
     expect(told).toEqual([null]);
     expect((await db.query("select side, kind, revision from errand_owed where errand_id = $1", [s.errand.id])).rows).toEqual([{ side: "initiator", kind: "extension", revision: 1 }]);
     expect((await readExtension(db, s.errand.id, 1))!.state).toBe("passed");
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [busy]);
     const queued = await db.tx(async (t) => {
       await t.query("select 1 from conversations where id = $1 for update", [s.s]);
-      return takeOwed(t, { agentId: x.id, conversationId: s.s! }, { built: LIFTED, turnsPerSide: 20 });
+      return takeOwed(t, { agentId: x.id, conversationId: s.s! }, { turnsPerSide: 20 });
     });
     expect(queued?.errand.step).toBe("extension");
     expect(queued?.conversationId).toBe(s.s);
@@ -485,7 +451,7 @@ describe("the extension's notes pass (D9, J3): R + 1, passed and owed in one com
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'extension', 7)", [s.errand.id]);
     judge.answer(passScript({ use: () => 0.9, related: () => 0.9, vault: () => pointed(0.9) }));
     const before = (await readErrand(db, s.errand.id))!.notesRevision;
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("lost");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("lost");
     expect(await listed(s.errand.id)).toEqual([]);
     expect(await count("errand_deliveries where errand_id = $1 and kind = 'vault'", [s.errand.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!.notesRevision).toBe(before);
@@ -498,20 +464,17 @@ describe("the extension's notes pass (D9, J3): R + 1, passed and owed in one com
     await note("喜欢的菜", false);
     judge.answer(passScript({ use: () => 0.9 }));
     await db.query("update errands set state = 'ended', end_reason = 'cancelled' where id = $1", [s.errand.id]);
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("lost");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("lost");
     expect(await listed(s.errand.id)).toEqual([]);
     expect(await count("errand_owed where errand_id = $1", [s.errand.id])).toBe(0);
     expect((await readExtension(db, s.errand.id, 1))!.state).toBe("staged");
   });
 
-  test("the ask's `started` hook (startNotesPass) runs the staged extension's pass when lifted; as shipped it leaves the row staged", async () => {
+  test("the ask’s started hook runs the staged extension’s pass", async () => {
     const s = await staged("告诉他我 5 月 2 号到 6 号有空");
     await note("喜欢的菜", false);
     judge.answer(passScript({ use: () => 0.9 }));
-    await startNotesPass(notesDeps(), s.errand.id);
-    expect((await readExtension(db, s.errand.id, 1))!.state).toBe("staged");
-    expect(await listed(s.errand.id)).toEqual([]);
-    expect(await startNotesPass(notesDeps({ built: LIFTED }), s.errand.id)).toBe("done");
+    expect(await startNotesPass(notesDeps({}), s.errand.id)).toBe("done");
     expect((await readExtension(db, s.errand.id, 1))!.state).toBe("passed");
     expect((await listed(s.errand.id)).map((r) => [r.how, r.revision])).toEqual([["use", 1]]);
   });
@@ -548,7 +511,7 @@ describe("the extension's post (acceptExtension, D7)", () => {
     const s = await passedWithRun({ nextSide: "initiator" });
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'step', 0)", [s.errand.id]);
     const before = (await readErrand(db, s.errand.id))!;
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("posted");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("posted");
     const msg = (await db.query<{ seq: string; sender_id: string; text: string; client_txn: string }>(
       "select seq::text as seq, sender_id, body ->> 'text' as text, client_txn from messages where conversation_id = $1 and sender_id = $2",
       [s.s, x.id],
@@ -559,7 +522,7 @@ describe("the extension's post (acceptExtension, D7)", () => {
     expect(e).toMatchObject({ revision: 1, extensions: 1, initiatorFuse: before.initiatorFuse + 1, nextSide: "target", state: "open" });
     expect(e.version).toBeGreaterThan(before.version);
     expect((await readExtension(db, s.errand.id, 1))!.state).toBe("posted");
-    const card = (await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: { steps: true, extensions: true } as const }))!;
+    const card = (await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true }))!;
     expect(card.notes.map((n) => n.id)).toEqual([s.useNote]);
     expect((await db.query("select owner_id, kind, code, n::int as n from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows).toEqual([
       { owner_id: a.id, kind: "line", code: "said", n: Number(msg[0]!.seq) },
@@ -583,7 +546,7 @@ describe("the extension's post (acceptExtension, D7)", () => {
       [s.errand.id, typed],
     );
     judge.answer(() => ({ "reveals*": 0.1 }));
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, "主人说他我对花生过敏很严重")).toBe("private");
+    expect(await acceptExtension(extDeps({}), s.runId, "主人说他我对花生过敏很严重")).toBe("private");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ revision: 0, extensions: 0 });
     expect((await readExtension(db, s.errand.id, 1))!.state).toBe("passed");
@@ -592,7 +555,7 @@ describe("the extension's post (acceptExtension, D7)", () => {
   test("private: `reveals` fails closed (no threshold: every unreleased item a hit)", async () => {
     const s = await passedWithRun();
     await note("工资卡密码 9921", true);
-    expect(await acceptExtension(extDeps({ built: LIFTED, c: config({ revealsAt: null }) }), s.runId, TEXT)).toBe("private");
+    expect(await acceptExtension(extDeps({ c: config({ revealsAt: null }) }), s.runId, TEXT)).toBe("private");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
   });
 
@@ -600,24 +563,23 @@ describe("the extension's post (acceptExtension, D7)", () => {
     const s = await passedWithRun();
     await note("工资卡密码 9921", true);
     judge.answer(() => ({ "reveals*": 0.1 }));
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("posted");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("posted");
   });
 
-  test("refused: not built; the row not passed; the thread ended; the run not running; a second call of the same run", async () => {
+  test("refused: the row not passed; the thread ended; the run not running; a second call of the same run", async () => {
     const s = await passedWithRun();
-    expect(await acceptExtension(extDeps(), s.runId, TEXT)).toBe("refused");
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [s.runId]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     await db.query("update agent_runs set status = 'running', finished_at = null where id = $1", [s.runId]);
     await db.query("update errand_extensions set state = 'staged' where errand_id = $1", [s.errand.id]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     await db.query("update errand_extensions set state = 'passed' where errand_id = $1", [s.errand.id]);
     await db.query("update errands set state = 'ended', end_reason = 'cancelled' where id = $1", [s.errand.id]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     await db.query("update errands set state = 'open', end_reason = null where id = $1", [s.errand.id]);
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("posted");
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("posted");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(1);
     expect((await readErrand(db, s.errand.id))!.extensions).toBe(1);
   });
@@ -633,7 +595,7 @@ const owedOf = async (errandId: string) =>
 describe("fix round 1: the extension's post under its locks (#2, #3, #5, #6)", () => {
   test("#2: crossOwner switched off before the post → nothing posted; the thread ended `unavailable (switch)` in that commit, the run marked `access_ended`, both finals owed", async () => {
     const s = await passedWithRun();
-    expect(await acceptExtension(extDeps({ built: LIFTED, c: config({ crossOwner: false }) }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({ c: config({ crossOwner: false }) }), s.runId, TEXT)).toBe("refused");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "ended", endReason: "unavailable", endCause: "switch", revision: 0 });
     expect(await interrupted(s.runId)).toBe("access_ended");
@@ -646,7 +608,7 @@ describe("fix round 1: the extension's post under its locks (#2, #3, #5, #6)", (
   test("#2: Y's way to X closed (Y's row for X gone) → nothing posted; the thread ended `declined` by the post", async () => {
     const s = await passedWithRun();
     await db.query("delete from agent_contacts where agent_id = $1 and subject_id = $2", [y.id, x.id]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "ended", endReason: "declined" });
     expect(await interrupted(s.runId)).toBe("access_ended");
@@ -655,7 +617,7 @@ describe("fix round 1: the extension's post under its locks (#2, #3, #5, #6)", (
   test("#5: past 72 hours at the post (the clock read under the locks) → nothing posted; settled by the fuse (`hours`), both finals owed, A and B read `fuse_hours`", async () => {
     const s = await passedWithRun();
     await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [s.errand.id]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "done", fuse: "hours", revision: 0 });
     expect((await readExtension(db, s.errand.id, 1))!.state).toBe("passed");
@@ -670,7 +632,7 @@ describe("fix round 1: the extension's post under its locks (#2, #3, #5, #6)", (
   test("#5: a side at the fuse (`turnsPerSide` posts) → nothing posted; settled by the fuse (`turns`), both finals owed", async () => {
     const s = await passedWithRun();
     await db.query("update errands set target_fuse = 20 where id = $1", [s.errand.id]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("refused");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("refused");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "done", fuse: "turns" });
     expect(await linesOf(s.errand.id)).toEqual(expect.arrayContaining([{ owner_id: a.id, code: "fuse_turns" }, { owner_id: b.id, code: "fuse_turns" }]));
@@ -685,7 +647,7 @@ describe("fix round 1: the extension's post under its locks (#2, #3, #5, #6)", (
       [s.errand.id, typed],
     );
     judge.answer(() => ({ "reveals*": 0.1 }));
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, "主人说他我对花生过敏很严重")).toBe("private");
+    expect(await acceptExtension(extDeps({}), s.runId, "主人说他我对花生过敏很严重")).toBe("private");
     expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, x.id])).toBe(0);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "ended", endReason: "private", revision: 0 });
     expect(await interrupted(s.runId)).toBe("errand_ended");
@@ -704,7 +666,7 @@ describe("fix round 1: the extension's post under its locks (#2, #3, #5, #6)", (
       [s.s, y.id, b.id, a.id],
     );
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'target', 'answer', 0)", [s.errand.id]);
-    expect(await acceptExtension(extDeps({ built: LIFTED }), s.runId, TEXT)).toBe("posted");
+    expect(await acceptExtension(extDeps({}), s.runId, TEXT)).toBe("posted");
     expect(await owedOf(s.errand.id)).toEqual([{ side: "target", kind: "answer", revision: 1 }]);
   });
 });
@@ -719,20 +681,10 @@ describe("fix round 1: the extension's pass (#4, #7, #8)", () => {
     await db.tx((t) => addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [seq], reportId: r }));
     await note("喜欢的菜 1");
     judge.answer(passScript({ use: () => 0.9 }));
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("done");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("done");
     const state = JSON.parse(judge.calls.find((c) => c.state.startsWith("{"))!.state) as { report: string };
     expect(state.report).toContain("阿默问你");
     expect(state.report).not.toContain("example.test");
-  });
-
-  test("#7: as shipped, `extensionPass` called directly does nothing — no judge call, the row staged", async () => {
-    const s = await staged("告诉他我对什么过敏");
-    await note("喜欢的菜", false);
-    judge.answer(passScript({ use: () => 0.9 }));
-    expect(await extensionPass(notesDeps(), s.errand.id, 1)).toBe("lost");
-    expect(judge.calls).toEqual([]);
-    expect((await readExtension(db, s.errand.id, 1))!.state).toBe("staged");
-    expect((await readErrand(db, s.errand.id))!.notesStartedAt).toBeNull();
   });
 
   test("#7: a thread no longer open at R is never leased nor judged (a recovery after each lease expiry asks nothing)", async () => {
@@ -740,7 +692,7 @@ describe("fix round 1: the extension's pass (#4, #7, #8)", () => {
     await note("喜欢的菜", false);
     judge.answer(passScript({ use: () => 0.9 }));
     await db.query("update errands set state = 'ended', end_reason = 'cancelled' where id = $1", [s.errand.id]);
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("lost");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("lost");
     expect(judge.calls).toEqual([]);
     expect((await readErrand(db, s.errand.id))!.notesStartedAt).toBeNull();
   });
@@ -754,7 +706,7 @@ describe("fix round 1: the extension's pass (#4, #7, #8)", () => {
       [s.errand.id, allergy],
     );
     judge.answer(passScript({ use: () => undefined, related: () => 0.9, vault: () => pointed(0.95) }));
-    expect(await extensionPass(notesDeps({ built: LIFTED }), s.errand.id, 1)).toBe("done");
+    expect(await extensionPass(notesDeps({}), s.errand.id, 1)).toBe("done");
     expect(await listed(s.errand.id)).toEqual([{ note_id: allergy, how: "related", revision: 0 }]);
     expect(await count("errand_deliveries where errand_id = $1 and kind = 'vault' and n = 1", [s.errand.id])).toBe(0);
   });

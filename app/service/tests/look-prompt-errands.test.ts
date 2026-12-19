@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT } from "../src/agents/runtime/prompt.ts";
 import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, NAMED_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -10,12 +10,10 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-pinToPerson();
 
 /**
  * The Agent's look, task L3: never in any errand run — the opening, a step, Y's answer, a supplement (extension), an interim or final report,
@@ -127,7 +125,7 @@ async function ask(text: string): Promise<Record<string, unknown>> {
   await idle();
   await db.tx(async (t) => {
     await lockConversation(t, x.own);
-    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, 72));
   });
   return got;
 }

@@ -5,7 +5,7 @@ import { type Clarify, type Decision, fold, keysOf, personRow, read, resolveText
  * An errand to a person, P1 (docs/design/2026-12-04-errand-to-person.md, Revision 2, R2-4): the owner's current human friends are read as
  * candidates of the reading, marked as people — their display name (the name-key rules) and `@handle` are keys, they have no owner keys, and
  * every such key that occurs is JUDGED like an Agent's. Each row: the candidates, the typed text, the verdicts per key, the outcome. (Who is a
- * friend — the friendship, the blocks, cross-owner errands, `BUILT.toPerson` — is the loader's: tests/errands-a-ask-to-person.test.ts.)
+ * friend — the friendship, the blocks, cross-owner errands — is the loader's: tests/errands-a-ask-to-person.test.ts.)
  */
 
 type Owner = { ownerId: string; ownerName: string; ownerHandle: string };

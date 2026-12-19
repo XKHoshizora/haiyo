@@ -5,13 +5,13 @@ import { askRoute, type ErrandJudgeDeps } from "./judge.ts";
 import type { AskRoute, Route, RouteChecks } from "./seams.ts";
 import { isPerson, readErrand } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
-import type { CounterChange, ErrandRow, ErrandStep, RouteOutcome, RouteScores, Side } from "./types.ts";
+import type { ErrandRow, ErrandStep, RouteOutcome, RouteScores } from "./types.ts";
 
 /**
  * Errands (托办), milestone 2, S1: a post's routing (docs/design/2026-12-01-errands-m2-plan.md, D2; §2 J1 and J2). `createRouteChecks`
  * is the seam `RouteChecks` (R3 calls it for an Agent's post in an open thread, BEFORE the post's transaction): it shows the judge
  * (`AskRoute`: judge.ts `askRoute`, wired by service.ts) the thread's topic, the last ≤ 4 cleaned messages and the post, and reads its scores against
- * D2's thresholds. `routeCounters` and `routeEnd` are D2's "what each does", for R3's claim; `logRoute` is the one `errand_route` count.
+ * D2's thresholds. The claim and the post apply the result in engine.ts.
  * Routing never stops a post: whatever goes wrong is an unsure outcome (O2). Reads only, on one read-only snapshot closed before the
  * judge's call; no lock; no text is logged.
  */
@@ -28,7 +28,7 @@ const ROUTED: ReadonlySet<ErrandStep> = new Set<ErrandStep>(["step", "answer", "
 export interface RouteDeps {
   db: Db;
   config: Pick<Config, "errands">;
-  /** Unused by the checks themselves (they log nothing); `logRoute` is R3's, at post. */
+  /** Route checks must never log the text they inspect. */
   log: Pick<FastifyBaseLogger, "info">;
   askRoute: AskRoute;
 }
@@ -165,49 +165,4 @@ export function createRouteChecks(deps: RouteDeps): RouteChecks {
  */
 export function createAskRoute(deps: ErrandJudgeDeps): AskRoute {
   return (ownerId, state) => askRoute(deps, ownerId, state);
-}
-
-/**
- * D2, what an outcome does to the counters of the post's claim (`claimTurn`'s `counters`; the fuse is the claim's own): a confident outcome
- * resets `unsure_run`, an unsure one adds one; an `owner` outcome, J2's `consults` yes or the run's `consult_owner` call (`consulted`) add
- * ONE unanswered consultation to the writer's side (once per message), and that side is being consulted now.
- * An extension's post (`step` `extension`, fix round 1) is A's answer reaching X: it resets `unsure_run` whatever its routing, and X's
- * unanswered consultations. If it consults A again, the one change of the claim cannot reset and add: it resets, and `consulting` is X
- * (the count under-reads that one consultation, never ending the thread on consultations A has just answered).
- */
-export function routeCounters(route: Route, writer: Side, o: { consulted?: boolean; step?: ErrandStep } = {}): Omit<CounterChange, "fuse"> {
-  const extension = o.step === "extension";
-  const change: Omit<CounterChange, "fuse"> = { unsure: route.outcome.startsWith("unsure_") && !extension ? "add" : "reset" };
-  const consults = route.outcome === "owner" || route.consults || o.consulted === true;
-  if (extension) change.consults = { initiator: "reset" };
-  if (consults) {
-    if (!extension) change.consults = { [writer]: "add" };
-    change.consulting = writer;
-  }
-  return change;
-}
-
-/**
- * D2, how the post ends the thread, read on the counters AFTER its claim: `consults` (provisional) when a side's unanswered consultations
- * reached `CONSULTS_LIMIT`; `grace` (provisional) when an unsure post brought `unsure_run` to `routeGrace` + 2; `settled` when it is a
- * confident `done` or `circles`; else null (the other side's turn). The endings that pre-empt these (an End, privacy, budget, the fuse) are
- * R3's, decided before.
- */
-export function routeEnd(
-  config: Pick<Config, "errands">,
-  route: Route,
-  after: { unsureRun: number; initiatorConsults: number; targetConsults: number },
-): "consults" | "grace" | "settled" | null {
-  if (after.initiatorConsults >= CONSULTS_LIMIT || after.targetConsults >= CONSULTS_LIMIT) return "consults";
-  if (route.outcome.startsWith("unsure_")) return after.unsureRun >= config.errands.routeGrace + 2 ? "grace" : null;
-  if (after.initiatorConsults > 0 || after.targetConsults > 0) return null;
-  return route.outcome === "done" || route.outcome === "circles" ? "settled" : null;
-}
-
-/** §2: the one count of a routed post, `errand_route {outcome, end?}` exactly (`end` only for a provisional ending) — codes only. */
-export function logRoute(log: Pick<FastifyBaseLogger, "info">, route: Route, end: "consults" | "grace" | "settled" | null): void {
-  log.info(
-    { metric: "errand_route", outcome: route.outcome, ...(end === "grace" || end === "consults" ? { end } : {}) },
-    "an errand's post was routed",
-  );
 }

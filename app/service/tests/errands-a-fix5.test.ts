@@ -15,13 +15,12 @@ import { blockPrincipal } from "../src/social/blocks.ts";
 import { unfriend } from "../src/social/friends.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
+import { endDeferred } from "../src/errands/deferred.ts";
+import { postFinal, type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, fix round 5 (the review of block 4, findings 1, 4, 5, 8).
@@ -137,12 +136,17 @@ describe("1. an ending of access by the other side reads, to the asking owner, e
       test(`${name}, ${state} → stored declined; A's line, its published copy and A's card read as unavailable`, async () => {
         const s = await errandIn(state, basis ? { basis } : {});
         await db.tx((t) => end(t, s));
+        await endDeferred({ db }, s.errand.id);
         expect(await stored(s.errand.id)).toEqual({ state: "ended", end_reason: "declined" });
+        if (state === "open") await postFinal(db, s.errand.id);
         await deliverAll(s.errand.id);
         const got = await ownerReads(s);
         expect(got.notice).toMatchObject({ event: "errand_line", code: "unavailable_other", card: { code: "unavailable_other" } });
         expect(got.card).toEqual({ state: "ended", reason: "unavailable" });
-        expect(got).toEqual(await unavailableReads(s));
+        const expected = await unavailableReads(s);
+        // Only an already open thread has a conversation to link to.
+        if (state === "open") expected.notice.card!.conversationId = s.s;
+        expect(got).toEqual(expected);
       });
     }
   }
@@ -161,10 +165,11 @@ describe("1. an ending of access by the other side reads, to the asking owner, e
     await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" }));
     await deliverAll(s.errand.id);
     await db.tx((t) => setBar(t, b.id, a.id, "stop"));
+    await endDeferred({ db }, s.errand.id);
     await deliverAll(s.errand.id);
     const yOwn = (await db.query<{ c: string }>("select conversation_id as c from agent_conversations where agent_id = $1", [s.y])).rows[0]!.c;
     const card = (await api(app, b, "GET", `/api/conversations/${yOwn}/messages?limit=100`)).json.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand_received");
-    expect(card.system.card).toEqual({ askedBy: expect.any(Object), conversationId: s.s, state: "ended", cause: null, endedBy: null, version: expect.any(Number) });
+    expect(card.system.card).toEqual({ asking: false, endReport: false, summary: "running", askedBy: expect.any(Object), conversationId: s.s, state: "ended", cause: null, endedBy: null, version: expect.any(Number) });
   });
 });
 
@@ -195,6 +200,7 @@ describe("1. the asking owner's own endings of access keep declined", () => {
   test("B's 结束 of an open thread keeps ended_other", async () => {
     const s = await errandIn("open");
     await db.tx((t) => endErrand(t, s.errand.id, "cancelled", { by: b.id }));
+    await postFinal(db, s.errand.id);
     await deliverAll(s.errand.id);
     const got = await ownerReads(s);
     expect(got.notice).toMatchObject({ code: "ended_other" });
@@ -370,15 +376,15 @@ describe("3. a notes pass that finishes after the errand ended writes nothing", 
     await wroteNothing(s);
   });
 
-  test("the sweep: an open thread past its lifetime with Y's answer owed and Y idle → expired, and no run is ever made for it", async () => {
+  test("the sweep: an open thread past its lifetime with Y's answer owed and Y idle → settles at the hours fuse without an answer run", async () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     await db.query("update errands set opened_at = $2 where id = $1", [s.errand.id, new Date(T0 - 72 * 3_600_000)]);
     await setOwed(db, s.errand.id, "target", "answer");
     const told: unknown[] = [];
     const swept = await sweep({ db, config: notesConfig(), log, now: () => clockMs, post: async () => {}, notesPass: () => {}, afterCommit: (_id, o) => void told.push(o?.queued) });
-    expect(swept).toMatchObject({ expired: 1, owed: 0 });
-    expect(await ending(s.errand.id)).toMatchObject({ state: "ended", end_reason: "expired" });
-    expect((await db.query("select count(*)::int as n from agent_runs where errand_id = $1", [s.errand.id])).rows[0]!.n).toBe(0);
-    expect(told.filter((q) => q !== undefined && q !== null)).toEqual([]);
+    expect(swept).toMatchObject({ fused: 1 });
+    expect(await ending(s.errand.id)).toMatchObject({ state: "done", end_reason: null });
+    expect((await db.query("select count(*)::int as n from agent_runs where errand_id = $1 and errand_step <> 'report'", [s.errand.id])).rows[0]!.n).toBe(0);
+    for (const q of told) if (q != null) expect(q).toMatchObject({ errand: { step: "final" } });
   });
 });

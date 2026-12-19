@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
-import { createGuardText, guardErrand, guardHit, guardItems, reveals, shownFields, type GuardDeps, type GuardItem } from "../src/errands/guard.ts";
+import { guardErrand, guardHit, guardItems, reveals, shownFields, type GuardDeps, type GuardItem } from "../src/errands/guard.ts";
 import { readErrand } from "../src/errands/store.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -157,7 +157,7 @@ describe("guardErrand (the items of an errand)", () => {
     const missing = "00000000-0000-4000-8000-000000000000";
     await expect(guardItems(db, missing)).rejects.toThrow(/no errand/);
     await expect(guardErrand(deps(), missing, "任何话", "opening")).rejects.toThrow(/no errand/);
-    await expect(createGuardText(deps())(missing, "任何话")).rejects.toThrow(/no errand/);
+    await expect(guardErrand(deps(), missing, "任何话", null)).rejects.toThrow(/no errand/);
     await expect(reveals(deps(), { id: missing, ownerId: a.id }, "任何话")).rejects.toThrow(/no errand/);
     // An errand with nothing to guard is an empty set, and clean.
     expect(await guardItems(db, errand.id)).toEqual([]);
@@ -185,8 +185,8 @@ describe("guardErrand (the items of an errand)", () => {
     await note("手放进保险箱的病历编号", { by: "owner" });
     expect(await guardErrand(deps(config({ unjudgedVault: "exclude" })), errand.id, "保险箱的病历编号", null)).toBe(true);
     // The seam for X's later posts: the guard alone.
-    expect(await createGuardText(deps())(errand.id, "保险箱的病历编号")).toBe(true);
-    expect(await createGuardText(deps())(errand.id, "随便聊聊天气")).toBe(false);
+    expect(await guardErrand(deps(), errand.id, "保险箱的病历编号", null)).toBe(true);
+    expect(await guardErrand(deps(), errand.id, "随便聊聊天气", null)).toBe(false);
   });
 
   test("a note released at an older version (edited since) is unreleased again", async () => {

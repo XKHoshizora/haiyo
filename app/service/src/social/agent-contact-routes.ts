@@ -166,7 +166,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial();
       const { dryRun, ...next } = req.body;
-      const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true, built: app.deps.built }));
+      const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true }));
       if (dryRun !== true) {
         await announceEnded(app.agentPort, done.ended);
         errandsEnded(done.errands);
@@ -188,7 +188,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       // A person only: an Agent's id, like an unknown one, is not found.
       const kind = (await db.query<{ kind: string }>("select kind from principals where id = $1", [other])).rows[0]?.kind;
       if (kind !== "human") throw notFound();
-      const ended = await db.tx((t) => setBar(t, me.id, other, "stop", app.deps.built, personEndingsOn(app.deps.config)));
+      const ended = await db.tx((t) => setBar(t, me.id, other, "stop", personEndingsOn(app.deps.config)));
       await announceEnded(app.agentPort, ended);
       errandsEnded(ended.errands);
       await announceBar(req, me.id, other, ended.ended > 0 || (ended.friends ?? 0) > 0);
@@ -338,7 +338,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial();
       const { agentId, subjectId } = req.params;
-      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled, built: app.deps.built }));
+      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled }));
       if (!ended) throw notFound();
       await announceEnded(app.agentPort, ended);
       errandsEnded(ended.errands);

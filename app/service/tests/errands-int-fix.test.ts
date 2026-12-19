@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
-import { basisHash, BUILT, queueClamp } from "../src/errands/basis.ts";
+import { basisHash, queueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
@@ -11,12 +11,9 @@ import { unfriend } from "../src/social/friends.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, the integrated fix round (etp-INT-fix-prompt.md; the review etp-INT-review-codex.md), C to H through the app's own
@@ -24,7 +21,7 @@ pinToPerson();
  * 10 s, 撤回 / 立即发送); D — every outward post of X's on a person thread checks P's latest tagged reply (what a run is written on recorded
  * when its input is loaded); E — X's owed person step is taken at the end of ANY run of X's in S, before waiting visitor calls; F — A's
  * final needs no way to P; G — `search_messages` never finds a tagged message for an ordinary run; H — X's step and supplement read the
- * whole outward instruction, revision 0 included. `BUILT.toPerson` pinned for this file. Synthetic data.
+ * whole outward instruction, revision 0 included. Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
 const HOLD = 10;
@@ -109,7 +106,7 @@ async function ask(text: string): Promise<Record<string, unknown>> {
   await idle();
   await db.tx(async (t) => {
     await lockConversation(t, x.own);
-    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, 72));
   });
   return got;
 }
@@ -373,7 +370,6 @@ describe("D: every outward post of X's on a person thread checks P's latest tagg
 });
 
 describe("H: X's step and supplement read the whole outward instruction, revision 0 included", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("A's original ask said what to answer when P asks the time: the step that answers P's question has it", async () => {
     const { id, s } = await openCard("帮我问问小周周六去不去爬山，如果他问几点，就说两点钟出发");

@@ -5,7 +5,6 @@ import { exactTs } from "../memory/write.ts";
 import { webSourcesOf } from "../messages/lookups.ts";
 import { askReveals, isCountRefusal, REVEALS_PER_CALL, reserveCalls, type ErrandJudgeDeps } from "./judge.ts";
 import { ranked } from "./notes.ts";
-import type { GuardText } from "./seams.ts";
 import type { ErrandRow } from "./types.ts";
 import { guardHit } from "../vault/verbatim.ts";
 
@@ -242,7 +241,7 @@ export function shownFields<T extends { webSources?: unknown; webCites?: unknown
 /**
  * The guard on `text` for errand `errandId` (its items at `revision`, the run's: `guardItems`): true is a hit. Counted `errand_guard {at}`
  * on a hit when `at` is given (`opening`: the opening's check, A7b). A missing errand throws (`guardItems`): nothing is ever posted on a
- * check that read no errand — so do the seam (`createGuardText`) and `reveals`.
+ * check that read no errand — so do `reveals`.
  */
 export async function guardErrand(
   deps: Pick<GuardDeps, "db" | "log">,
@@ -254,14 +253,6 @@ export async function guardErrand(
   const hit = guardHit(text, await guardItems(deps.db, errandId, revision));
   if (hit && at !== null) deps.log.info({ metric: "errand_guard", at }, "an errand's text met the verbatim guard");
   return hit;
-}
-
-/**
- * The `GuardText` seam: X's later posts (a step, an extension) held to the guard alone; true is a hit (refused → no post). The seam carries
- * no run, so the items are those at the errand's revision now (`disclosedSet`'s default: nothing staged above it is released).
- */
-export function createGuardText(deps: Pick<GuardDeps, "db" | "log">): GuardText {
-  return (errandId, cleanedText) => guardErrand(deps, errandId, cleanedText, null);
 }
 
 /**

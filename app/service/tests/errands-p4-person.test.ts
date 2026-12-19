@@ -16,7 +16,7 @@ import {
 } from "../src/agents/runtime/prompt.ts";
 import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
@@ -25,12 +25,9 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, P4 (docs/design/2026-12-04-errand-to-person.md, Revision 2: R2-5, R2-6, R2-7, R2-8; build notes N7, N8, N9's
@@ -38,7 +35,7 @@ pinToPerson();
  * the opening run's input and prompt, X's step (what it reads, both checks, its tagged post, nothing queued for P), the route (`done` →
  * settled and X's final; `owner` → an interim to A and `consulting`), staleness (once, twice), reach lost at each post, the supplement
  * (admitted through `personReach`, clearing `consulting`, posted tagged) and A's reply under a person report (open → extended; ended → a new
- * person errand answering it; naming another friend → that friend). `BUILT.toPerson` pinned for this file. Synthetic data.
+ * person errand answering it; naming another friend → that friend). Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
 const gateway = scriptedGateway();
@@ -137,7 +134,7 @@ async function ask(text: string): Promise<Record<string, unknown>> {
   // What X owes in its own conversation (the opening) is taken now that the asking run has ended (as that run's end would take it).
   await db.tx(async (t) => {
     await lockConversation(t, x.own);
-    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, BUILT, 72));
+    await takeOwed(t, { agentId: x.id, conversationId: x.own }, queueClamp(20, 72));
   });
   return got;
 }
@@ -223,7 +220,6 @@ const untagged = (s: string, sender: string, text: string) =>
 const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
 
 describe("an Agent errand's prompts with person errands enabled", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("opening, step, extension and report system texts for an Agent match the pinned hashes", () => {
     const now = new Date("2026-12-05T04:00:00Z");

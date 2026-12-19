@@ -4,7 +4,6 @@ import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/po
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { endErrand, owedSql, queueTurn } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
@@ -45,7 +44,6 @@ const log = {
 };
 const errands: ErrandsDeps = {
   ...errandsNotBuilt,
-  runEnded,
   acceptOpening: async (runId, text) => {
     accepted.push({ runId, text });
     return "held";
@@ -310,11 +308,11 @@ describe("the opening run is hidden from its owner", () => {
     expect(rows.map((x) => x.status)).toEqual(["failed", "queued"]);
   });
 
-  // Fix round 2, ruling 8: lane A's guard seam now throws for a missing errand (its resolver report, need 4), and `acceptOpening` runs it.
+  // A missing errand makes the guard inside acceptOpening throw.
   // A throw there is "not posted" (the run ends `busy`, never charged), and its errand gets exactly one outcome a time: queued again once,
   // then `unavailable (lost)` — the worker goes on.
   it("acceptOpening throwing (the guard's missing errand): not posted, one outcome each time — requeued once, then unavailable (lost)", async () => {
-    const throwing: ErrandsDeps = { ...errands, acceptOpening: async () => Promise.reject(new Error("guardText: no such errand")) };
+    const throwing: ErrandsDeps = { ...errands, acceptOpening: async () => Promise.reject(new Error("errands: no errand to guard")) };
     const config = configWith();
     const { db: pool, blobs, conversations, reads } = app.deps;
     const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: throwing });

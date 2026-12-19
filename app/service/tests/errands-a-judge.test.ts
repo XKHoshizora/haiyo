@@ -25,10 +25,7 @@ import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
-import { pinMilestone1 } from "./helpers/errands.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A2 (docs/design/2026-11-28-errands-plan.md; X5): errands' judge calls, counted in their own table and in the site's

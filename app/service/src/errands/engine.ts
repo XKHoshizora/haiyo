@@ -16,7 +16,7 @@ import { lockAgentsOf } from "../agents/store.ts";
 import { AppError } from "../errors.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
-import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
+import { type QueueClamp } from "./basis.ts";
 import { bumpCard, CLOSING } from "./deliver.ts";
 import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
@@ -154,7 +154,7 @@ export function routeCounters(r: RoutedPost, side: Side): Omit<CounterChange, "f
   return { unsure: CONFIDENT.has(r.route.outcome) ? "reset" : "add", ...(asks ? { consults: { [side]: "add" as const }, consulting: side } : {}) };
 }
 
-/** D3: the far fuse is reached — either side's counted acts at `turnsPerSide` (the cap, once steps are built). */
+/** Both sides count towards the turn fuse. */
 export const fuseReached = (e: Pick<ErrandRow, "initiatorFuse" | "targetFuse">, cap: number): boolean => e.initiatorFuse >= cap || e.targetFuse >= cap;
 
 /**
@@ -200,14 +200,14 @@ export async function settleAtPost(
           : (await personReplied(t, row.id))
             ? { reason: "expired", line: null }
             : { reason: "expired", cause: "no_reply", side: "target" };
-      const closed = await closePerson(t, row, closeHow, clamp.built ? { built: clamp.built } : {});
+      const closed = await closePerson(t, row, closeHow);
       return closed === null ? null : { queued: closed.queued, thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
     }
   }
-  const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}), ...closing(clamp) });
+  const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}) });
   if (!settled) return null;
   // Fix round 1, finding 4 (D2, D3: "both finals owed"; D12: one final per owner): Y's final is owed in this commit too, at the same frozen
-  // endpoint, across owners only (a same-owner thread has X's alone). Never run before R5 (store.ts `LIFTED_RUNNABLE`): it stays owed, and a
+  // endpoint, across owners only (a same-owner thread has X's alone). It stays owed, and a
   // crash right after this commit still leaves it for the sweep.
   return { queued: await takeFinals(t, e.id, clamp), thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
 }
@@ -225,21 +225,13 @@ export async function stopForBudget(
   cause: "asker_share",
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null; thread: ThreadTurns } | null> {
-  const ended = await endErrand(t, e.id, "unavailable", { cause, side: "target", line: "share_self", ...closing(clamp) });
+  const ended = await endErrand(t, e.id, "unavailable", { cause, side: "target", line: "share_self" });
   if (ended === null) return null;
   return { queued: await takeFinals(t, e.id, clamp), ended, thread: { outcome: "budget", x: e.initiatorTurns, y: e.targetTurns } };
 }
 
 /**
- * A turn's post (plan B7a; v2 §3.3), in the post's transaction, right after its message was stored under its claim (`claimTurn`, which
- * found its row): the caller holds S's row, both Agents' rows (`lockAgentsOf`) and the errand's. When both sides have reached
- * `turnsPerSide` the thread settles (`settleErrand`: `done`, listening until `lifetimeHours` after it opened) and X's final report is owed
- * and taken at once (`queueTurn(initiator, 'final')`: queued in this transaction when X has no run in S, else left as the marker for that
- * run's end). No routing check is ever asked at the cap. Under the cap nothing is queued here: what follows a turn under the cap is
- * routing (B7b, M2) — at M1 `turnsPerSide` is 1 and both sides are at their cap after Y's answer. Y's own report (B9y, M2) is not owed.
- *
- * Milestone 2, R3 (D2, D3, D4), once steps are built (`clamp.built`; clamped none of this is read, milestone 1's statements exactly). The
- * claim has already counted the post on its side's fuse and, with `routed`, written the route's counters (`routeCounters`). Then the first
+ * The claim has counted the post and written its routing counters. Apply the first condition
  * that applies (D2's pre-emption: an End, privacy and the budget were met before the claim):
  *   1. the far fuse — either side's counted acts at `turnsPerSide` → settled `fuse_turns` (with or without a route: D3 is no routing);
  *   2. consultations — either side's at `CONSULTS_SETTLE` → settled provisionally;
@@ -264,106 +256,96 @@ export async function postTurn(
   const posted: TurnPosted = { errandId: claim.errandId, n: claim.turn, settled: false, queued: null };
   if (!e || e.state !== "open") return posted;
   const cap = config.errands.turnsPerSide;
-  if (reportsBuilt(clamp.built)) {
-    // R4, carried K4 (D2's pre-emption: privacy → budget → the fuse): the post's next turn could not be paid (found under the post's locks,
-    // `NextAdmissible`) — this post, admitted, stands; the thread ends here with the budget's sentence, before the fuse is read.
-    if (routed?.budget !== undefined && claim.side !== undefined) {
-      const stopped = await stopForBudget(t, e, routed.budget, clamp);
-      return stopped === null ? posted : { ...posted, queued: stopped.queued, ended: stopped.ended, thread: stopped.thread };
-    }
-    const routing = routed !== undefined && claim.side !== undefined ? routed : undefined;
-    // One life (docs/design/2026-12-08-person-card-one-life.md §2, §3): X's post on a PERSON card. Nothing settles and no route counter is
-    // read: the turns' fuse (this post took X's side to the cap) or the deadline closes the card through the one close (`settleAtPost`
-    // dispatches a person card to person-close.ts `closePerson`; the post stands); otherwise the route decides ONE thing — whether A is
-    // owed a report now: an interim iff P said something no written report covers (store.ts `personNews`) and the route is not a plain
-    // `reply` (`done`, `circles`, `owner`, `consults`, every `unsure_*`, and a post with no route at all: inconclusive goes to A, R2-6).
-    // Taken at X's run's end. Nothing is queued for P: P's next tagged reply owes X's step (person-thread.ts).
-    if (isPerson(e)) {
-      const fuse = fuseMet(e, cap, config.errands.lifetimeHours);
-      if (fuse !== null) {
-        const closed = await settleAtPost(t, e, fuse, config, clamp);
-        return closed === null ? posted : { ...posted, queued: closed.queued, thread: closed.thread };
-      }
-      const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
-      if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
-      // (Review #5: the post moved the deadline — tagMessage wrote person_last_at — so the card is pushed: A's card, A's banner and S's
-      // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `markCardPush`.)
-      await bumpCard(t, e.id, clamp.built);
-      return posted;
-    }
-    const grace = config.errands.routeGrace;
-    if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
-    // Repeating the last word while the other Agent checks with its owner tells us as little about that owner's
-    // answer as a polite acknowledgement does. Stop the exchange here, leaving the question open until D2's cutoff.
-    const closing = routing?.route.outcome === "done" || routing?.route.outcome === "circles";
-    const waiting = closing && (e.initiatorConsults > 0 || e.targetConsults > 0);
-    // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
-    const how: ThreadOutcome | null = fuseMet(e, cap, config.errands.lifetimeHours) !== null
-      ? fuseMet(e, cap, config.errands.lifetimeHours)
-      : routing === undefined
-        ? null
-        : e.initiatorConsults >= CONSULTS_SETTLE || e.targetConsults >= CONSULTS_SETTLE
-          ? "provisional"
-          : e.unsureRun >= grace! + 2
-            ? "provisional"
-            : closing && !waiting
-              ? "done"
-              : null;
-    // (Slice B, D6: read only when the thread would otherwise go on to X's step.)
-    const oneRound = how === null && claim.side === "target" && (await externalParty(t, e.initiatorId));
-    if (how !== null || oneRound) {
-      const done = await settleAtPost(t, e, how ?? "provisional", config, clamp);
-      if (done === null) return posted;
-      return { ...posted, settled: true, queued: done.queued, thread: done.thread };
-    }
-    if (routing !== undefined && claim.side !== undefined) {
-      const side = claim.side;
-      if (consults(routing)) {
-        if (side === "target") await routing.asksYou(t, e.id, routing.seq);
-        await owe(t, e.id, side, "interim", { keep: true, ...clamp });
-      }
-      if (waiting) {
-        // A polite acknowledgement has no answer due from either Agent. Both columns matter: the sweep would repair a
-        // missing turn, and would settle a thread stranded with nobody to act. Only the existing lifetime still runs.
-        // The owner's words in S or an extension clear idle_since in the same write that gives the next turn.
-        await t.query("update errands set next_side = null, idle_since = now() where id = $1", [e.id]);
-        if (e.targetConsults > 0 && e.initiatorConsults === 0 && e.ownerId !== e.targetOwnerId) {
-          // A is owed news, never a closing line. When X just posted, its own run's end takes this report.
-          await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
-          if (side === "target" && e.conversationId !== null) posted.queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
-        }
-        await bumpCard(t, e.id, clamp.built);
-        return posted;
-      }
-      const other: Side = side === "initiator" ? "target" : "initiator";
-      if (e.nextSide === other && e.conversationId !== null) {
-        const otherAgent = other === "target" ? e.targetId : e.initiatorId;
-        const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);
-        if (unavail !== null) {
-          posted.ended = unavail.ended;
-          posted.queued = unavail.queued;
-          return posted;
-        }
-        // Fix round 1, finding 5: the other side's turn is owed BESIDE what it owes (`keep`), never in place of it — X's interim owed by
-        // its consultation and not yet taken (its run not ended when Y's answer posts) is not replaced by the higher-ranked step.
-        await owe(t, e.id, other, other === "target" ? "answer" : "step", { keep: true, ...clamp });
-        posted.queued = await takeOwed(t, { agentId: otherAgent, conversationId: e.conversationId }, clamp);
-      }
-      return posted;
-    }
+  // R4, carried K4 (D2's pre-emption: privacy → budget → the fuse): the post's next turn could not be paid (found under the post's locks,
+  // `NextAdmissible`) — this post, admitted, stands; the thread ends here with the budget's sentence, before the fuse is read.
+  if (routed?.budget !== undefined && claim.side !== undefined) {
+    const stopped = await stopForBudget(t, e, routed.budget, clamp);
+    return stopped === null ? posted : { ...posted, queued: stopped.queued, ended: stopped.ended, thread: stopped.thread };
   }
-  if (e.initiatorTurns < cap || e.targetTurns < cap) return posted;
-  posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours, closing(clamp));
-  if (!posted.settled) return posted;
-  // Milestone 2 (R1, D12): the final is an obligation fixed to the endpoint the settling froze (`oweFinals`), so a final queued later
-  // still covers exactly the thread to `end_seq`. Clamped (milestone 1), the final owed as before.
-  if (reportsBuilt(clamp.built)) {
-    posted.queued = await takeFinals(t, e.id, clamp);
+  const routing = routed !== undefined && claim.side !== undefined ? routed : undefined;
+  // One life (docs/design/2026-12-08-person-card-one-life.md §2, §3): X's post on a PERSON card. Nothing settles and no route counter is
+  // read: the turns' fuse (this post took X's side to the cap) or the deadline closes the card through the one close (`settleAtPost`
+  // dispatches a person card to person-close.ts `closePerson`; the post stands); otherwise the route decides ONE thing — whether A is
+  // owed a report now: an interim iff P said something no written report covers (store.ts `personNews`) and the route is not a plain
+  // `reply` (`done`, `circles`, `owner`, `consults`, every `unsure_*`, and a post with no route at all: inconclusive goes to A, R2-6).
+  // Taken at X's run's end. Nothing is queued for P: P's next tagged reply owes X's step (person-thread.ts).
+  if (isPerson(e)) {
+    const fuse = fuseMet(e, cap, config.errands.lifetimeHours);
+    if (fuse !== null) {
+      const closed = await settleAtPost(t, e, fuse, config, clamp);
+      return closed === null ? posted : { ...posted, queued: closed.queued, thread: closed.thread };
+    }
+    const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
+    if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+    // (Review #5: the post moved the deadline — tagMessage wrote person_last_at — so the card is pushed: A's card, A's banner and S's
+    // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `markCardPush`.)
+    await bumpCard(t, e.id);
     return posted;
   }
-  // (I3's flip: the post's own clamp — the default is the lifted constants now, which would queue milestone 1's final as milestone 2's.)
-  const queued = await queueTurn(t, e.id, "initiator", "final", clamp);
-  posted.queued = queued === "deferred" ? null : queued;
+  const grace = config.errands.routeGrace;
+  if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
+  // Repeating the last word while the other Agent checks with its owner tells us as little about that owner's
+  // answer as a polite acknowledgement does. Stop the exchange here, leaving the question open until D2's cutoff.
+  const closing = routing?.route.outcome === "done" || routing?.route.outcome === "circles";
+  const waiting = closing && (e.initiatorConsults > 0 || e.targetConsults > 0);
+  // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
+  const how: ThreadOutcome | null = fuseMet(e, cap, config.errands.lifetimeHours) !== null
+    ? fuseMet(e, cap, config.errands.lifetimeHours)
+    : routing === undefined
+      ? null
+      : e.initiatorConsults >= CONSULTS_SETTLE || e.targetConsults >= CONSULTS_SETTLE
+        ? "provisional"
+        : e.unsureRun >= grace! + 2
+          ? "provisional"
+          : closing && !waiting
+            ? "done"
+            : null;
+  // (Slice B, D6: read only when the thread would otherwise go on to X's step.)
+  const oneRound = how === null && claim.side === "target" && (await externalParty(t, e.initiatorId));
+  if (how !== null || oneRound) {
+    const done = await settleAtPost(t, e, how ?? "provisional", config, clamp);
+    if (done === null) return posted;
+    return { ...posted, settled: true, queued: done.queued, thread: done.thread };
+  }
+  if (routing !== undefined && claim.side !== undefined) {
+    const side = claim.side;
+    if (consults(routing)) {
+      if (side === "target") await routing.asksYou(t, e.id, routing.seq);
+      await owe(t, e.id, side, "interim", { keep: true, ...clamp });
+    }
+    if (waiting) {
+      // A polite acknowledgement has no answer due from either Agent. Both columns matter: the sweep would repair a
+      // missing turn, and would settle a thread stranded with nobody to act. Only the existing lifetime still runs.
+      // The owner's words in S or an extension clear idle_since in the same write that gives the next turn.
+      await t.query("update errands set next_side = null, idle_since = now() where id = $1", [e.id]);
+      if (e.targetConsults > 0 && e.initiatorConsults === 0 && e.ownerId !== e.targetOwnerId) {
+        // A is owed news, never a closing line. When X just posted, its own run's end takes this report.
+        await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+        if (side === "target" && e.conversationId !== null) posted.queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
+      }
+      await bumpCard(t, e.id);
+      return posted;
+    }
+    const other: Side = side === "initiator" ? "target" : "initiator";
+    if (e.nextSide === other && e.conversationId !== null) {
+      const otherAgent = other === "target" ? e.targetId : e.initiatorId;
+      const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);
+      if (unavail !== null) {
+        posted.ended = unavail.ended;
+        posted.queued = unavail.queued;
+        return posted;
+      }
+      // Fix round 1, finding 5: the other side's turn is owed BESIDE what it owes (`keep`), never in place of it — X's interim owed by
+      // its consultation and not yet taken (its run not ended when Y's answer posts) is not replaced by the higher-ranked step.
+      await owe(t, e.id, other, other === "target" ? "answer" : "step", { keep: true, ...clamp });
+      posted.queued = await takeOwed(t, { agentId: otherAgent, conversationId: e.conversationId }, clamp);
+    }
+    return posted;
+  }
+  if (e.initiatorTurns < cap || e.targetTurns < cap) return posted;
+  posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours);
+  if (!posted.settled) return posted;
+  posted.queued = await takeFinals(t, e.id, clamp);
   return posted;
 }
 
@@ -411,10 +393,10 @@ async function endIfUnavailable(
   if (ag && !ag.deleted && !ag.paused && !ag.disabled) return null;
   const ended =
     !ag || ag.deleted
-      ? await endErrand(t, e.id, "unavailable", { cause: "deleted", side, ...closing(clamp) })
+      ? await endErrand(t, e.id, "unavailable", { cause: "deleted", side })
       : ag.disabled
-        ? await endErrand(t, e.id, "declined", { side, ...closing(clamp), ...(reportsBuilt(clamp.built) ? { targetLine: side === "target" ? ("stopped_b" as const) : ("peer_stopped" as const) } : {}) })
-        : await endErrand(t, e.id, "unavailable", { cause: "paused", side, ...closing(clamp) });
+        ? await endErrand(t, e.id, "declined", { side, targetLine: side === "target" ? ("stopped_b" as const) : ("peer_stopped" as const) })
+        : await endErrand(t, e.id, "unavailable", { cause: "paused", side });
   if (ended === null) return null;
   // (R4 re-review 2) X's final is owed whichever side cannot go on — as every other ending owes it (`stopForBudget`, `settleAtPost`): an
   // unavailable X's final is refused at its admission with that cause recorded, which is what lets A ask for the summary once X is back.
@@ -437,7 +419,7 @@ export interface OwnerSpoke {
 /**
  * D10 (R4): an OWNER's message in S while an errand there is `open`, in the send's transaction (it holds S's row and both Agents'; the
  * caller's interjection has already stopped the owner's own Agents' runs — runs.ts `interjection`, which owes again only a turn of the side
- * that acts next). Once steps are built (clamped: null, nothing read — milestone 1's interjection alone):
+ * that acts next).
  *  1. the message counts ONCE on its owner's side (`countMessage`: `*_turns`, `*_fuse`, `thread_seq`) and the turn passes to the other
  *     side (`next_side`); the same owner's counts on the initiator's side and wakes Y (`next_side` target). D2's resets with it (`resetsBy`);
  *  2. the side that must act next cannot — either side at the fuse, or the 72 hours — → the thread settles with that fuse
@@ -459,7 +441,6 @@ export async function ownerInThread(
   config: { errands: { lifetimeHours: number } },
   clamp: QueueClamp,
 ): Promise<OwnerSpoke | null> {
-  if (!reportsBuilt(clamp.built)) return null;
   const open = await t.query<{ id: string }>("select id from errands where conversation_id = $1 and state = 'open' order by created_at desc, id desc limit 1", [conversationId]);
   const id = open.rows[0]?.id;
   if (id === undefined) return null;
@@ -523,44 +504,22 @@ export async function ownerInThread(
   return { queued: q === "deferred" ? null : q, cancelled: [], stopped };
 }
 
-/**
- * Milestone 2 (R1): whether X's reports go by obligation (D12: finals fixed to the frozen endpoint and admitted after an ending, read
- * whole in pages with a running summary, a refusal recorded, retries per obligation) — with X's step (basis.ts `STEPS_BUILT`, or the
- * `built` dependency a lane test lifts). False until I3's flip: milestone 1's reports, unchanged.
- */
-export const reportsBuilt = (built?: Built): boolean => (built ?? BUILT).steps;
-
-/**
- * Milestone 2 (R1, D12): after an ending or a settling (`end_seq` frozen; the caller holds S's row, L3, and the errand's), X's final owed
- * by obligation (`oweFinal`: at `end_seq`, once, never after X's final is written) and queued when X has no run in S (`takeOwed`, under
- * `clamp`). Only an errand that opened (a thread to report) and only once reports are built (`reportsBuilt`): clamped it writes nothing
- * (milestone 1 owes no final after an ending). Y's final (R5) is not owed here yet. The run it queued, or null.
- */
+/** Owe the initiator's final for a thread that opened and try to queue it. */
 export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
-  if (!reportsBuilt(clamp.built)) return null;
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null) return null;
   return oweAndTakeX(t, e, clamp);
 }
 
-/** The closing's option of the two base actions (store.ts `endErrand` / `settleErrand`), from a queue's clamp: what is built, once reports go by obligation. */
-export const closingOf = (built?: Built): { built?: Built } => (reportsBuilt(built) && built ? { built } : {});
-const closing = (clamp: QueueClamp): { built?: Built } => closingOf(clamp.built);
-
-/**
- * I3 step 4 (design I3-5, taker 1): right after a closing (the base action owed both finals; the caller holds S's row), each side's final
- * queued when its Agent has no run in S — X's, and across owners Y's (`takeTargetReport`: a run for A, lane `others`). The first run
- * queued (X's before Y's) for the caller to announce; the other is the worker's next claim. Null clamped, or for an errand that never opened.
- */
+/** Try both finals. Announce the first queued ticket, leaving the other for the worker to claim. */
 export async function takeFinals(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
-  if (!reportsBuilt(clamp.built)) return null;
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null) return null;
   const x = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
   const y =
     e.ownerId === e.targetOwnerId
       ? null
-      : ((await takeOwed(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)) ?? (await takeTargetReport(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)));
+      : ((await takeOwed(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)) ?? (await takeTargetReport(t, { agentId: e.targetId, conversationId: e.conversationId })));
   return x ?? y;
 }
 
@@ -579,12 +538,10 @@ async function oweAndTakeX(t: Tx, e: ErrandRow, clamp: QueueClamp): Promise<Queu
 /**
  * Milestone 2, R5 (D12): takes the oldest runnable target report obligation (`final` or `late`) of Agent `at.agentId` in S
  * (`at.conversationId`) and queues a run for it (lane `others`, caller A, covering `upto_seq`, obligation row kept — never deleted).
- * Only when lifted (`reportsBuilt(clamp.built)`) and cross-owner (`e.owner_id <> e.target_owner_id`: a same-owner thread has X's final
- * alone). Fallback after `store.takeOwed` while frozen `store.ts` `LIFTED_RUNNABLE` excludes target reports (written need). Null clamped
- * or when Y has an active run in S.
+ * A separate owner may receive a target report. Try this after store.takeOwed, which excludes target reports.
+ * Return null when the target already has an active run in the conversation.
  */
-export async function takeTargetReport(t: Tx, at: { agentId: string; conversationId: string }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
-  if (!reportsBuilt(clamp.built)) return null;
+export async function takeTargetReport(t: Tx, at: { agentId: string; conversationId: string }): Promise<QueuedTurn | null> {
   const { rows } = await t.query<{
     id: string;
     owner_id: string;
@@ -649,10 +606,9 @@ export async function takeTargetReport(t: Tx, at: { agentId: string; conversatio
 /**
  * Milestone 2, R5 (D12): after an ending or settling (`end_seq` frozen; the caller holds S's row and may hold the errand's), Y's final owed
  * by obligation (`oweFinal`: at `end_seq`, once, never after Y's final is written, cross-owner only — a same-owner thread has X's final
- * alone) and queued when Y has no run in S (`takeOwed` ?? `takeTargetReport`). Clamped, same-owner, or never opened: null, writes nothing.
+ * alone) and queued when Y has no run in S (`takeOwed` ?? `takeTargetReport`). Same-owner, or never opened: null, writes nothing.
  */
 export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
-  if (!reportsBuilt(clamp.built)) return null;
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null || e.ownerId === e.targetOwnerId) return null;
   const active = await t.query(
@@ -661,7 +617,7 @@ export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp 
   );
   if ((active.rowCount ?? 0) > 0) return null;
   await oweFinal(t, e.id, "target");
-  return (await takeOwed(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)) ?? (await takeTargetReport(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp));
+  return (await takeOwed(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)) ?? (await takeTargetReport(t, { agentId: e.targetId, conversationId: e.conversationId }));
 }
 
 /**
@@ -670,8 +626,8 @@ export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp 
  * waited for, says it no longer does — the caller goes on as before (the owner's interjection). Otherwise both Agents' rows are locked (`lockAgentsOf`), then the listening errand's (the newest, should there be more),
  * and the message is a late one: its writer's side is the side whose owner wrote it (an owner of both sides — the same owner's errand — is
  * no one's other side: nothing), and the OTHER side is owed a `late` report only while that side's late reports are under `lateReports`.
- * Clamped (M1): only X reports (only B's message owes one). Lifted (R5, D12): A's message owes Y a `late` report too (never after an End:
- * only `done` threads listen). It queues no turn, stops nothing and is counted nowhere. `{ queued }`: the run it queued (null when owed,
+ * Across owners A's message can owe Y a late report.
+ * No turn is queued or interrupted. The result includes the run, or null when the report is still owed,
  * capped, or nothing).
  *
  * External Agents, slice B (D5; design 2026-12-01 §2.3 "Identity kept", §2.6 errand items): B's later words owe an EXTERNAL X no late
@@ -705,21 +661,19 @@ export async function lateMessage(
   // ordinary interjection, as for a thread that had stopped listening before the send began.
   if (!e || e.state !== "done" || e.conversationId !== conversationId || !still) return null;
   const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
-  const lifted = reportsBuilt(clamp.built);
-  // At M1 (clamped) only the initiator writes reports: only a message of the target's side owes one. Lifted (R5), both sides do.
-  if (writer === null || (!lifted && writer !== "target")) return { queued: null };
+  if (writer === null) return { queued: null };
   const reportSide: Side = writer === "target" ? "initiator" : "target";
   // R1S: once reports go by obligation, a message with nothing a report could relay (a file without a caption) owes nothing — a late one
   // owed for it would only end with nothing to tell.
-  if (lifted && !(await unreportedSpeech(t, e.id, null, reportSide))) return { queued: null };
+  if (!(await unreportedSpeech(t, e.id, null, reportSide))) return { queued: null };
   const external = reportSide === "initiator" && (await externalParty(t, e.initiatorId));
   if (external) return { queued: null, waiting: await leaveLate(t, e, config.external) };
-  if (!(await oweLate(t, e, config, clamp, reportSide, false))) return { queued: null };
+  if (!(await oweLate(t, e, config, reportSide, false))) return { queued: null };
   const agentId = reportSide === "initiator" ? e.initiatorId : e.targetId;
   // Queued at once when that side's Agent has no run in S, else left for that run's end.
   const queued =
     (await takeOwed(t, { agentId, conversationId }, clamp)) ??
-    (reportSide === "target" ? await takeTargetReport(t, { agentId, conversationId }, clamp) : null);
+    (reportSide === "target" ? await takeTargetReport(t, { agentId, conversationId }) : null);
   return { queued };
 }
 
@@ -750,15 +704,14 @@ async function leaveLate(t: Tx, e: ErrandRow, seam: WithExternal["external"]): P
 
 /**
  * Fix round 3, ruling 2 (`lateMessage`'s statement): `side`'s late report owed under the cap, each late report counted once. Whether it is.
- * Milestone 2 (R1, R5; fix round 1, finding 6), once reports go by obligation (`clamp`'s `built`): a REFUSED final (D12: waiting for its
+ * A refused final waiting for its
  * owner's press) does not keep the late one from being owed beside it — it covers only to `end_seq`, the late one what came after — and a
  * late message past the cap says so to A once (`late_spent`, §4), and says nothing to B (§4: B reads `—`).
  */
-async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}, side: Side = "initiator", external?: boolean): Promise<boolean> {
+async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, side: Side = "initiator", external?: boolean): Promise<boolean> {
   // Slice B (D5): an EXTERNAL initiator is owed no late report by anything (`external`: read here unless the caller has) — the other
   // owner's later words are its 留言 (`lateMessage`), and no line says a report was "spent" that was never X's to write by itself.
   if (side === "initiator" && (external ?? (await externalParty(t, e.initiatorId)))) return false;
-  if (!reportsBuilt(clamp.built)) return oweLateM1(t, e.id, config);
   if (side === "target" && e.ownerId === e.targetOwnerId) return false;
   // Fix round 2 (findings 3, 5, 6): the late one is owed BESIDE whatever else the side owes — a final by obligation covers only to `end_seq`,
   // the late one what came after, so a final owed and then refused never takes later words with it.
@@ -806,8 +759,6 @@ export interface LateCtx {
  * finals at the same `end_seq` derive for each side discharged there (a derivation owes only what no report of that side covers).
  */
 export async function deriveLate(t: Tx, e: ErrandRow, after: number, late: LateCtx = {}): Promise<boolean> {
-  const clamp = late.clamp ?? {};
-  if (!reportsBuilt(clamp.built)) return false;
   const now = await lockErrand(t, e.id);
   if (!now || now.state !== "done" || now.conversationId === null) return false;
   const sides: Side[] = late.side !== undefined ? [late.side] : await dischargedSides(t, e.id, after);
@@ -815,7 +766,7 @@ export async function deriveLate(t: Tx, e: ErrandRow, after: number, late: LateC
   for (const side of sides) {
     if (side === "target" && now.ownerId === now.targetOwnerId) continue;
     if (!(await unreportedSpeech(t, e.id, after, side))) continue;
-    if (await oweLate(t, now, late.config ?? { errands: { lateReports: 0 } }, clamp, side)) owed = true;
+    if (await oweLate(t, now, late.config ?? { errands: { lateReports: 0 } }, side)) owed = true;
   }
   return owed;
 }
@@ -833,32 +784,6 @@ async function dischargedSides(t: Tx, errandId: string, after: number): Promise<
     [errandId, after],
   );
   return rows.length === 0 ? ["initiator"] : rows.map((r) => r.side);
-}
-
-/** Milestone 1's `oweLate` statement, exactly. */
-async function oweLateM1(t: Tx, errandId: string, config: { errands: { lateReports: number } }): Promise<boolean> {
-  const owed = await t.query(
-    // (`late` ranks below every other obligation in the store's `owe`: one owed there stays, and no `late` is added beside it. 084: the
-    // obligation is an `errand_owed` row; the errand's row is taken as the marker's `update` took it.)
-    `with e as (
-       select e.id, e.revision from errands e
-        where e.id = $1 and e.state in ('open', 'done')
-          and e.initiator_late
-              + (select count(*) from agent_runs r
-                  where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'report' and r.errand_report = 'late'
-                    and r.status in ('queued', 'running')
-                    and not exists (select 1 from errand_reports p
-                                     where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'late' and p.created_at >= r.started_at))
-              + (case when exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late') then 1 else 0 end) < $2
-        for update),
-     owed as (insert into errand_owed (errand_id, side, kind, revision)
-              select e.id, 'initiator', 'late', e.revision from e
-               where not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator')
-              on conflict do nothing)
-     select 1 from e`,
-    [errandId, config.errands.lateReports],
-  );
-  return (owed.rowCount ?? 0) > 0;
 }
 
 /**
@@ -879,8 +804,7 @@ export async function oweUnread(
 ): Promise<QueuedTurn | null> {
   const e = await lockErrand(t, errandId);
   if (!e || e.state !== "done" || e.conversationId === null) return null;
-  const byObligation = reportsBuilt(clamp.built);
-  if (side === "target" && (!byObligation || e.ownerId === e.targetOwnerId)) return null;
+  if (side === "target" && e.ownerId === e.targetOwnerId) return null;
   // A report already owed (the marker) or queued or running (it reads S up to its own `covers_seq`, taken as it was queued, and a message
   // after that is `lateMessage`'s, counted against it) reads what is unread now: nothing more to owe.
   const owed = side === "initiator" ? e.initiatorOwed : e.targetOwed;
@@ -895,12 +819,11 @@ export async function oweUnread(
   // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent` for A, nothing for B.)
   // (P4, N3: a person errand's thread is its tagged messages — P's untagged chat with X is never a report's.)
   const person = isPerson(e) ? { person: true } : {};
-  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}), ...person }))) return null;
-  if (!(await oweLate(t, e, config, clamp, side))) return null;
-  // The same clamp for selecting as for owing. Even a milestone 1 report must not pick up a lifted turn in its place.
+  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(side === "target" ? { side } : {}), ...person }))) return null;
+  if (!(await oweLate(t, e, config, side))) return null;
   return (
     (await takeOwed(t, { agentId, conversationId: e.conversationId }, clamp)) ??
-    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }, clamp) : null)
+    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }) : null)
   );
 }
 
@@ -931,7 +854,7 @@ export async function endCancelled(
   t: Tx,
   runs: readonly CancelledRun[],
   cause: EndCause,
-  o: { withSide: boolean; built?: Built; lateReports?: number },
+  o: { withSide: boolean; lateReports?: number },
 ): Promise<Array<{ errandId: string; ended: EndedRuns | null }>> {
   const named = runs.filter((r): r is CancelledRun & { errand_id: string } => r.errand_id !== null);
   if (named.length === 0) return [];
@@ -945,26 +868,19 @@ export async function endCancelled(
     // Fix round 2 (one rule: a report obligation goes only with its post or a recorded refusal): once reports go by obligation, X's final or
     // late report ticket cancelled here (a switch off) is recorded REFUSED on its obligation, with its line (`refuseReport`) — on a `done`
     // errand and on an `ended` one alike — never dropped. The owner's button asks for the final again once the switch is back.
-    if (reportsBuilt(o.built) && (e.state === "done" || e.state === "ended")) {
+    if (e.state === "done" || e.state === "ended") {
       // (Re-deriving a late one reads only `built`: nothing is queued here, so no turn cap is needed.)
       for (const r of mine) {
         if (r.id === undefined || !isReportOfParty(r, e)) continue;
         const side: Side = r.agent_id === e.initiatorId ? "initiator" : "target";
-        const late: LateCtx = { clamp: { built: o.built!, turnsPerSide: 1 }, side, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
+        const late: LateCtx = { clamp: { turnsPerSide: 1 }, side, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
         await refuseReport(t, e, { id: r.id, report: r.errand_report as "final" | "late", side }, late);
       }
       continue;
     }
-    if (e.state === "done") {
-      if (mine.some((r) => r.agent_id === e.initiatorId && r.errand_step === "report" && r.errand_report === "final")) {
-        await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late')", [id]);
-        await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
-      }
-      continue;
-    }
     const side: Side = mine[0]!.agent_id === e.initiatorId ? "initiator" : "target";
-    // (I3-4, design v3: this caller holds run rows, not S's — lifted, an open errand is halted and ended after commit, store.ts `endOrHalt`.)
-    const ended = await endOrHalt(t, id, "unavailable", o.withSide ? { cause, side } : { cause }, reportsBuilt(o.built));
+    // (I3-4, design v3: this caller holds run rows, not S's — an open errand is halted and ended after commit, store.ts `endOrHalt`.)
+    const ended = await endOrHalt(t, id, "unavailable", o.withSide ? { cause, side } : { cause });
     if (ended !== null) out.push({ errandId: id, ended });
   }
   return out;
@@ -983,13 +899,11 @@ export async function endCancelled(
  *   `"spent"` → `unavailable` (`lost`);
  * - a `report` its state still admits → `requeueOnce` of its kind; `"spent"` → nothing more is tried, and for the initiator's `final`
  *   the `done` line is delivered;
- * - an `extension` → milestone 1: nothing here. Milestone 2, R7 (D9), once extensions are built: on an `open` errand, its `passed` row owed
+ * - On an open errand an extension can have its passed row queued
  *   again once (`recoverExtension`), the second death `unavailable` (`lost`, X's side; B told `peer_stopped`: `endLostExtension`).
  * Then what is owed of that Agent in that conversation (`takeOwed`), when nothing was queued above.
  *
- * `clamp` (milestone 2, S0b fix round 2, item C): what every queue here is held to — the caller's override (basis.ts `queueClamp`: the
- * port's `built` and `ERRANDS.turnsPerSide`), as the direct queue is. Left out (the seam's three arguments) it is the constants with a
- * cap of 1. It is an extra, optional argument: the frozen `RunEnded` seam is unchanged (`satisfies`).
+ * All requeues use the same turn cap as the original queue.
  */
 export const runEnded = (async (
   t: Tx,
@@ -1001,8 +915,8 @@ export const runEnded = (async (
   const e = await lockErrand(t, run.errandId);
   if (!e) return { queued: null, ended: null };
   // I3-4 (design v3): an open errand marked for its ending (store.ts `endOrHalt`) — the run that ends here was halted with it, and the
-  // ending is `endDeferred`'s, on its way: nothing is queued again, lost or ended from this run. Lifted only (one read; clamped none).
-  if (reportsBuilt(clamp.built) && e.state === "open" && end.status !== "done" && (await isHalted(t, e.id))) return { queued: null, ended: null };
+  // ending is scheduled after commit. Leave the first ending in place.
+  if (e.state === "open" && end.status !== "done" && (await isHalted(t, e.id))) return { queued: null, ended: null };
   let queued: QueuedTurn | null = null;
   let ended: EndedRuns | null = null;
   // (R4, carried K4: a thread settled here at a fuse — its counts, for the caller's `errand_thread_turns` after commit.)
@@ -1016,21 +930,21 @@ export const runEnded = (async (
   // (R4, carried K2: the recorded cause of a settling — `closingLine`; milestone 1 records none, so this is its `done` line exactly.)
   const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: closingLine(e) });
   const lost = async () => {
-    ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side, ...closing(clamp) });
+    ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side });
   };
   const again = (o: { free?: boolean } = {}) => requeueOnce(t, e.id, run.side, owedOf(run, e), { ...clamp, ...o });
   if (cause !== null) {
     if (finalOfInitiator) await doneLine();
-    ended = await endErrand(t, e.id, "unavailable", { cause, side: run.side, ...closing(clamp) });
+    ended = await endErrand(t, e.id, "unavailable", { cause, side: run.side });
   } else if (!wrote) {
     switch (run.step) {
       case "step":
       case "answer": {
         if (e.state !== "open" || e.nextSide !== run.side) break;
-        // R4, carried K4 (D3: "no turn is admitted, queued or posted" past a fuse): lifted, a turn still due on a thread past either fuse is
+        // R4, carried K4 (D3: "no turn is admitted, queued or posted" past a fuse): a turn still due on a thread past either fuse is
         // not queued again — the thread settles with that fuse here, both finals owed (`settleAtPost`).
         const hours = config?.errands.lifetimeHours ?? clamp.lifetimeHours;
-        const fuse = reportsBuilt(clamp.built) && hours !== undefined ? fuseMet(e, clamp.turnsPerSide ?? 1, hours) : null;
+        const fuse = hours !== undefined ? fuseMet(e, clamp.turnsPerSide ?? 1, hours) : null;
         if (fuse !== null) {
           const settled = await settleAtPost(t, e, fuse, { errands: { lifetimeHours: hours! } }, clamp);
           queued = settled?.queued ?? null;
@@ -1061,9 +975,8 @@ export const runEnded = (async (
         break;
       }
       case "report": {
-        // Fix round 4, item 2: at M1 a report of the target's side is never admitted (Y's end report is B9y, M2): its end changes nothing of
-        // the errand — not X's markers, not the listening.
-        if (run.side !== "initiator" && !(reportsBuilt(clamp.built) && run.report === "interim" && e.targetConsults > 0)) break;
+        // Only a consultation can justify an interim report for the target here.
+        if (run.side !== "initiator" && !(run.report === "interim" && e.targetConsults > 0)) break;
         // Fix round 3, ruling 1: a report whose access ended (refused at its begin or at its post: a switch off, `reach` refused; or marked so
         // by an ending elsewhere) is not tried again. A live errand was ended where that was found; a `done` one gets its one outcome here:
         // it stops listening (no later message owes a report), no report of it stays owed, and X's final closes on A's screen (`done` line).
@@ -1072,26 +985,15 @@ export const runEnded = (async (
           // final and late go by `reportEnded`; here an interim, or a report of the other side), only an access that ENDED — the run marked
           // so where a switch or `reach` was found closed — closes the thread's reports, each told (`refuseReports`), never deleted. A ticket
           // its errand did not admit as it is (`no_access`, unmarked: an interim begun after its thread settled) changes nothing of them.
-          if (reportsBuilt(clamp.built)) {
-            // (The run's id: the port hands it in once reports go by obligation; without it, no mark is known — nothing is closed.)
-            const marked = run.id === undefined ? { rows: [] } : await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id]);
-            if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e, { clamp, ...(config ? { config } : {}) });
-            break;
-          }
-          if (e.state === "done") {
-            await t.query(
-              `with owed as (delete from errand_owed where errand_id = $1 and kind in ('final', 'late'))
-               update errands set listening_until = null where id = $1`,
-              [e.id],
-            );
-            if (finalOfInitiator) await doneLine();
-          }
+          // (The run's id: the port hands it in once reports go by obligation; without it, no mark is known — nothing is closed.)
+          const marked = run.id === undefined ? { rows: [] } : await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id]);
+          if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e, { clamp, ...(config ? { config } : {}) });
           break;
         }
         const admits = run.report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
         if (!admits) break;
         // R4 review 4 (D3): a lost interim on a thread past either fuse is not queued again — the thread settles with that fuse here.
-        if (run.report === "interim" && reportsBuilt(clamp.built)) {
+        if (run.report === "interim") {
           const hours = config?.errands.lifetimeHours ?? clamp.lifetimeHours ?? 72;
           const fuse = fuseMet(e, clamp.turnsPerSide ?? 1, hours);
           if (fuse !== null) {
@@ -1111,31 +1013,20 @@ export const runEnded = (async (
           if (e.conversationId !== null) queued = await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId: e.conversationId }, clamp);
           break;
         }
-        // A late report owed behind this final (B's message while it ran: `lateMessage`). One marker a side, and the final outranks the
-        // late (Step 0's `owe`): queuing the final again would drop it. Both are owed — the final is outside the report cap, B's message is
-        // reported (fix round 2, ruling 9a) — so once the final is queued again (its marker cleared as its run is queued), the late is
-        // owed again behind it, taken at its end. Should the final stay owed instead (`deferred`: no run could be queued), its marker
-        // holds it alone: that final, queued after B's message, reads B's words, so nothing of them is lost; the late report itself then
-        // needs a second marker (a need for the frozen store, fix round 2 report).
-        const lateBehind = finalOfInitiator && e.initiatorOwed === "late";
+        // A stored report run can predate its report kind. Explicit finals and late reports retry in reportEnded.
         const r = await again();
-        if (r === "spent") {
-          if (finalOfInitiator) await doneLine();
-        } else if (r !== "deferred") {
-          queued = r;
-          if (lateBehind) await queueTurn(t, e.id, "initiator", "late", clamp);
-        }
+        if (r !== "spent" && r !== "deferred") queued = r;
         break;
       }
       case "extension": {
         // Milestone 2, R7 (D9): X's extension that ended without its post (lost, refused at its post, interrupted) while its thread is still
         // open and its row `passed` — the obligation its queueing took is owed again EXACTLY ONCE (extension.ts `recoverExtension`, the one
         // retry the sweep's recovery shares; `takeOwed` below queues it); its second death ends the thread lost on X's side, as a turn lost
-        // twice does (`lost`, then both finals below). Anything else (not built, not open, the row not `passed`, something still keeping it)
+        // twice does (`lost`, then both finals below). Anything else (not open, the row not `passed`, something still keeping it)
         // changes nothing here.
-        if (!extensionsBuilt(clamp.built) || e.state !== "open") break;
+        if (e.state !== "open") break;
         // (R7 fix round 1, finding 7: the ending the sweep's recovery makes — `endLostExtension`, B told `peer_stopped` — not a bare `lost`.)
-        if ((await recoverExtension(t, e, clamp.built!)) === "spent") ended = await endLostExtension(t, e.id, clamp.built!);
+        if ((await recoverExtension(t, e)) === "spent") ended = await endLostExtension(t, e.id);
         break;
       }
       default:
@@ -1144,7 +1035,7 @@ export const runEnded = (async (
   }
   // Milestone 2 (R1, R5; D12): an ending here (for a cause, or a turn lost twice) owes X's final at the frozen endpoint — unless X itself is
   // what cannot run (paused, deleted, its model gone) — and, across owners, Y's final beside it (`oweFinal(target)`). Never from a report's
-  // own end (except an interim, fix round 1 finding 4). Clamped: nothing (`reportsBuilt` / `oweFinals`).
+  // own end (except an interim).
   // (R7 fix round 1, finding 6: an extension too long for X's context is its whole thread and A's addition — X's final reads revision R's
   // set in pages, so it is still owed.)
   const xCannot =
@@ -1158,13 +1049,12 @@ export const runEnded = (async (
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
   // I3 step 4 (its review #1; design I3-5, taker 2): Y's slot is free now — a target report owed there (Y's final after the very answer
   // that settled the thread, a late one) is taken at this run's end, as X's is by `takeOwed`. Lifted, across owners (`takeTargetReport`).
-  if (conversationId !== null && run.side === "target" && run.step !== "opening") queued ??= await takeTargetReport(t, { agentId: e.targetId, conversationId }, clamp);
+  if (conversationId !== null && run.side === "target" && run.step !== "opening") queued ??= await takeTargetReport(t, { agentId: e.targetId, conversationId });
   return thread === undefined ? { queued, ended } : { queued, ended, thread };
 }) satisfies RunEnded;
 
 /**
- * Milestone 2 (R1, D12): the end of X's `final` or `late` report run once reports go by obligation (`reportsBuilt`; the port calls this in
- * the run end's transaction in place of `runEnded`, which keeps milestone 1's rules for everything else). Under the errand's row:
+ * Handle final and late reports by obligation in the transaction that ends the run.
  * - a PAGE posted (its running summary on the run, `errand_basis`, its endpoint short of what it covers; durable, so also a run the process
  *   lost after that post) → the obligation's next page queued (`nextPage`), whatever else the run's end says;
  * - `done` (the report written, or nothing new for a late) → nothing more than what is owed of X there;
@@ -1195,7 +1085,7 @@ export async function reportEnded(
   const agentId = side === "initiator" ? e.initiatorId : e.targetId;
   const owedOfSide = async () =>
     (await takeOwed(t, { agentId, conversationId: e.conversationId! }, clamp)) ??
-    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId! }, clamp) : null);
+    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId! }) : null);
   // (R1S, S2: what a late one's refusal re-derives with — the cap, this side and this clamp.)
   const late: LateCtx = { clamp, side, ...(config ? { config } : {}) };
   const page = await t.query<{ paged: boolean }>(
@@ -1348,7 +1238,7 @@ export async function requeueReport(t: Tx, e: ErrandRow, runId: string, report: 
   return (
     (refused ? await queueSummary(t, e.id, side) : null) ??
     (await takeOwed(t, { agentId, conversationId: e.conversationId }, clamp)) ??
-    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }, clamp) : null)
+    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }) : null)
   );
 }
 
@@ -1496,7 +1386,7 @@ async function refuseTold(
  * is made the refusal's line (its `owed_key` the obligation's), so the owner reads ONE line for the thread's end, never the ending's and
  * then the refusal's with the same words. Worded truthfully: a line that names the summary is told without it by the refusal
  * (`withoutSummary`); and (slice B, `lost`) A's `provisional` of an external X whose final is lost becomes `unavailable_self` here. Its
- * id; null when no closing line is held (delivered already, an errand closed while clamped): the caller writes the refusal's own line
+ * id; null when no closing line is held (delivered already, an older closed errand): the caller writes the refusal's own line
  * then, as before.
  */
 async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string, lost = false): Promise<string | null> {

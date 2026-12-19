@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AUTH_BASE_PATH, AUTH_ENDPOINTS } from "../src/auth/auth.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { WHEN_GROUPS } from "./helpers/agent-group-routes.ts";
@@ -17,9 +16,6 @@ import { useApp } from "./helpers/harness.ts";
 
 const { app } = useApp();
 const README = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-
-/** Documented routes the app registers only once errands milestone 2 is built (`BUILT.steps`). */
-const UNTIL_BUILT = ["POST /api/errands/:id/summary"];
 
 /** The route headings of the README, in order. */
 function documentedRoutes(): string[] {
@@ -58,10 +54,6 @@ describe("README route reference", () => {
     expect(README).toContain("GET /api/agents/:id/activity");
     for (const r of WITH_OR_WITHOUT_EXTERNAL) expect([documented.includes(r), served.includes(r)]).toEqual([true, true]);
     expect(served.length).toBeGreaterThan(30);
-    // Errands milestone 2 (R2, carried C3): routes documented for the milestone but registered only once it is built (errands/basis.ts
-    // `BUILT`, I3's flip) — until then NOT served (milestone 1 unchanged: the app's own 404), from then served like any other.
-    for (const r of UNTIL_BUILT) expect([r, served.includes(r)]).toEqual([r, BUILT.steps]);
-    const built = BUILT.steps ? [] : UNTIL_BUILT;
     // External Agents: documented, and served only by a wired app (helpers/external-routes.ts; tests/external/wired.test.ts serves
     // every one) — this app has no external row and no switch, so none of them.
     // The admin host has a table of its own (admin-host.test.ts compares the entire table with that app).
@@ -70,7 +62,7 @@ describe("README route reference", () => {
     expect(WHEN_WIRED.filter((r) => r.includes("/desk"))).toHaveLength(4);
     // And those of an assistant in a vendor's cloud only with a gate of their own open besides (tests/external/cloud-gate.test.ts).
     for (const r of [...WHEN_WIRED, ...WHEN_CLOUD, ...WHEN_GROUPS]) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
-    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !WHEN_GROUPS.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r) && !(WHEN_CLOUD as readonly string[]).includes(r)) }).toEqual({
+    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !WHEN_GROUPS.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r) && !(WHEN_CLOUD as readonly string[]).includes(r)) }).toEqual({
       undocumented: [],
       notServed: [],
     });

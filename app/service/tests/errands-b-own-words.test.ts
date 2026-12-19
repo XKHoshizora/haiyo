@@ -8,7 +8,6 @@ import { NOT_FOUND } from "../src/agents/tools/search.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
@@ -31,7 +30,7 @@ const config = (): Config => ({
   social: { ...app.deps.config.social, enabled: true },
   tools: { ...app.deps.config.tools, enabled: true },
 });
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held" };
 const toolbox = () => createToolbox({ db: app.deps.db, blobs: app.deps.blobs, searches: app.deps.searches, config: config(), log: app.log, errands });
 
 function rig(gateway: ScriptedGateway = scriptedGateway()): { worker: AgentWorker; gateway: ScriptedGateway } {

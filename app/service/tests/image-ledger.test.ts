@@ -81,7 +81,7 @@ async function store(w: World, record: PictureRecord): Promise<AttachmentRef> {
 }
 const reply = (text: string) => ({ text, reasoning: "", stopped: false, truncated: false, refs: null });
 const post = (w: World, text: string, picture: { recordId: string; attachment: AttachmentRef } | undefined, now = NOON) =>
-  db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply(text), null, app.deps.config, "reply", null, undefined, undefined, undefined, picture ? { ...picture, config: app.deps.config, now: () => now } : undefined));
+  db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply(text), null, app.deps.config, "reply", null, undefined, undefined, picture ? { ...picture, config: app.deps.config, now: () => now } : undefined));
 
 describe("reserve", () => {
   it("holds the quote as its own promise on the owner's pots: counted by the pool while open, gone when it ends; one that finds less than its quote left holds the last of it; nothing written when nothing is left", async () => {
@@ -301,7 +301,7 @@ describe("capture: in the transaction that posts the reply", () => {
     });
     const holding = await pid;
     const posting = db.tx((t) =>
-      postAsAgent(t, w.agentId, w.conv, w.runId, reply("好了"), null, app.deps.config, "reply", null, undefined, undefined, undefined, { recordId: record.id, attachment: picture, config: app.deps.config, now: () => clock }),
+      postAsAgent(t, w.agentId, w.conv, w.runId, reply("好了"), null, app.deps.config, "reply", null, undefined, undefined, { recordId: record.id, attachment: picture, config: app.deps.config, now: () => clock }),
     );
     // The post really waits on that lock (a backend blocked by the holder) ...
     for (let i = 0; ; i++) {
@@ -388,7 +388,7 @@ describe("recovery and reconciliation", () => {
     const published: Array<{ seq: number; attachment?: { id: string } }> = [];
     const off = app.deps.conversations.onMessages((messages) => void published.push(...messages.map((m) => ({ seq: m.seq, attachment: m.body.attachment as { id: string } | undefined }))));
     try {
-      expect(await recoverRuns(db, app.deps.config, app.log, undefined, undefined, true, app.deps.blobs, app.deps.conversations)).toBe(1);
+      expect(await recoverRuns(db, app.deps.config, app.log, undefined, true, app.deps.blobs, app.deps.conversations)).toBe(1);
     } finally {
       off();
     }
@@ -413,7 +413,7 @@ describe("recovery and reconciliation", () => {
       await held;
     });
     const holding = await pid;
-    const recovering = recoverRuns(db, app.deps.config, app.log, () => clock, undefined, true);
+    const recovering = recoverRuns(db, app.deps.config, app.log, () => clock, true);
     for (let i = 0; ; i++) {
       if ((await db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [holding])).rowCount !== 0) break;
       if (i > 200) throw new Error("the recovery never waited on the account lock");

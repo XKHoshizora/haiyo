@@ -8,12 +8,9 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, task R2 B (testers' s04, s05, s06, s11): a person card shows ONE state to its owner while the friend can still

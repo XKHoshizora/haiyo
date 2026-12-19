@@ -5,8 +5,8 @@ import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../../src/errands/basis.ts";
-import { runEnded, takeTargetReport } from "../../src/errands/engine.ts";
+import type { QueueClamp } from "../../src/errands/basis.ts";
+import { takeTargetReport } from "../../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { queueTurn } from "../../src/errands/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
@@ -26,8 +26,7 @@ import { useApp } from "../helpers/harness.ts";
 const base = hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } });
 const { app, db } = useApp({ ...base, agentWorker: false });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const quiet = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
 function world(): ExternalHub {
@@ -38,9 +37,9 @@ function world(): ExternalHub {
     social: { ...app.deps.config.social, enabled: true },
     external: seam,
   } as Config;
-  const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {}, routeChecks: async () => ({ outcome: "done", consults: false }) };
+  const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok", afterCommit: () => {}, routeChecks: async () => ({ outcome: "done", consults: false }) };
   const { conversations, reads, blobs } = app.deps;
-  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands, built: LIFTED });
+  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
   return new ExternalHub({ db, config, port, log: quiet });
 }
 
@@ -100,7 +99,7 @@ async function finalDue(): Promise<{ a: Actor; b: Actor; y: string; s: string; e
   if (final === undefined) {
     const taken = await db.tx(async (t) => {
       await lockConversation(t, s);
-      return takeTargetReport(t, { agentId: e.y, conversationId: s }, LIFT20);
+      return takeTargetReport(t, { agentId: e.y, conversationId: s });
     });
     final = taken?.run.id;
   }

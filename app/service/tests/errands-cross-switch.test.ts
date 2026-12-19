@@ -4,14 +4,14 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { deliverPending } from "../src/errands/deliver.ts";
-import { oweFinals, oweTargetFinal, runEnded } from "../src/errands/engine.ts";
+import { oweFinals, oweTargetFinal } from "../src/errands/engine.ts";
 import { askerAdmissible } from "../src/errands/limits.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { oweds, settleErrand } from "../src/errands/store.ts";
+import { oweds } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedDone, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -28,8 +28,7 @@ const { app, db } = useApp({
   agentWorker: false,
 });
 
-const LIFTED = { steps: true, extensions: true };
-const LIFT20 = { built: LIFTED, turnsPerSide: 20, lifetimeHours: 72 };
+const LIFT20 = { turnsPerSide: 20, lifetimeHours: 72 };
 const log = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
 
 const config = (o: Partial<Config["errands"]> = {}): Config => ({
@@ -37,12 +36,12 @@ const config = (o: Partial<Config["errands"]> = {}): Config => ({
   social: { ...app.deps.config.social, enabled: true },
   errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, turnsPerSide: 20, ...o },
 });
-const errandsDeps = (): ErrandsDeps => ({ ...errandsNotBuilt, runEnded, askerAdmissible, afterCommit: () => {} });
+const errandsDeps = (): ErrandsDeps => ({ ...errandsNotBuilt, askerAdmissible, afterCommit: () => {} });
 
 function rig(cfg: Config) {
   const gateway = scriptedGateway();
   const { blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db, config: cfg, blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps(), built: LIFTED });
+  const port = createAgentPort({ db, config: cfg, blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps() });
   const byHand = createAgentWorker({ port, models: gateway, runTimeoutMs: cfg.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: cfg.tools });
   const worker = {
     runOnce: async () => {
@@ -76,7 +75,7 @@ async function settled(whose: "x" | "y"): Promise<Thread> {
   await db.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, next_side = null where id = $1", [seeded.errand.id]);
   await db.tx(async (t) => {
     await lockConversation(t, s);
-    expect(await settleErrand(t, seeded.errand.id, 72)).toBe(true);
+    expect(await seedDone(t, seeded.errand.id)).toBe(true);
     const q = whose === "y" ? await oweTargetFinal(t, seeded.errand.id, LIFT20) : await oweFinals(t, seeded.errand.id, LIFT20);
     expect(q?.errand.step).toBe("final");
   });

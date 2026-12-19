@@ -5,18 +5,14 @@ import { ASK_NOTES, ASK_NOTES_PERSON, ASK_WHO, askAgentTool } from "../src/agent
 import type { RunScope } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { askPerson } from "../src/errands/to-person.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, task R2: C — every answer of the ask tool that the Agent then words for its owner says who is who (`who { you,
@@ -169,7 +165,6 @@ async function turn(text: string): Promise<Record<string, unknown>> {
 
 describe("R2 D: the flow", () => {
   beforeEach(async () => {
-    Object.assign(BUILT, { toPerson: true });
     judge.answer(() => ({ intent: intentIs(0.9) }));
     a = await signUp(app, "heldalice");
     zhou = await signUp(app, "heldzhou");

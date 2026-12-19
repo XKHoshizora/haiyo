@@ -6,7 +6,7 @@ import { createErrands } from "../src/errands/service.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { setOwnerLimit } from "./helpers/others.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -15,7 +15,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * Errands, lane A, A5 (docs/design/2026-11-28-errands-plan.md; v2 §4; T11, T12; X9): the per-asker numbers. Per asking owner A, per target
  * owner B, per site day: what B's side of A's errands settled, against `askerTurnShare` (0.85) of ⌊N × askerShare⌋ for an answer and the
  * whole of it for a report (N: B's own number, else 300). (I3's flip removed the count of answers, `askerTurnsPerDay` 8 → `asker_turns`:
- * no number of answers refuses anything now, clamped or lifted — "the turns" below says so.)
+ * no number of answers refuses anything now — "the turns" below says so.)
  */
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const config = (): Pick<Config, "errands" | "others" | "siteTimezone"> => app.deps.config;
@@ -59,12 +59,12 @@ beforeEach(async () => {
 });
 
 describe("askerAdmissible: the turns", () => {
-  test("no count of answers refuses (askerTurnsPerDay removed): 8, then 41 admitted answer runs today → ok, clamped or lifted", async () => {
+  test("no count of answers refuses (askerTurnsPerDay removed): 8, then 41 admitted answer runs today → ok", async () => {
     for (let i = 0; i < 8; i++) await yRun();
     expect(await admit()).toBe("ok");
     for (let i = 0; i < 33; i++) await yRun();
     expect(await admit()).toBe("ok");
-    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { built: CLAMPED }))).toBe("ok");
+    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), {}))).toBe("ok");
   });
 
   test("yesterday's points are not today's; the points of every thread of A's on B's Agents count together", async () => {

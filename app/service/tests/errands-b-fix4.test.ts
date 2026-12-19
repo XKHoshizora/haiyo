@@ -1,3 +1,4 @@
+import { deliverPending } from "../src/errands/deliver.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -5,25 +6,23 @@ import type { AgentPort } from "../src/agents/runtime/port.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
-import { lateMessage, runEnded } from "../src/errands/engine.ts";
+import { lateMessage } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, readErrand, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { queueTurn, readErrand, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
+import { writeFinal, seedDone, type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, fix round 4: the items of the re-review of fix rounds 2 and 3 on X's report run and its admission (a target-side
  * report refused, the thread bounded by message sequences, coverage what was read, an empty late run losing nothing, a settled errand's
- * queued final in bulk cancellation). On the real message route, port, worker and database; the outbox (lane A's) is a double.
+ * queued final in bulk cancellation). Use the real message route, worker and outbox.
  */
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 
@@ -42,7 +41,7 @@ const log = {
   warn: () => {},
   error: () => {},
 };
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 
 interface Rig {
   port: DbAgentPort;
@@ -55,8 +54,14 @@ function rig(o: { wrap?: (port: DbAgentPort) => AgentPort; config?: Config } = {
   const config = o.config ?? configWith();
   const gateway = scriptedGateway();
   const { db: pool, blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: { ...errands, afterCommit: app.deps.errands.afterCommit } });
   const worker = createAgentWorker({ port: o.wrap ? o.wrap(port) : port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+  const runOnce = worker.runOnce.bind(worker);
+  worker.runOnce = async () => {
+    const ran = await runOnce();
+    await app.deps.errands.idle();
+    return ran;
+  };
   return { port, gateway, worker, config };
 }
 
@@ -76,7 +81,7 @@ async function settled(a: Actor, b: Actor, o: { final?: "written" | "queued"; x?
     await insertMessage(t, e.s!, e.x, "text", { text: OPENING }, `errand:${e.errand.id}:opening`);
     await insertMessage(t, e.s!, e.y, "text", { text: ANSWER }, `y-answer-${e.errand.id}`);
     await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opening_text = $2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id, OPENING]);
-    await settleErrand(t, e.errand.id, 72);
+    await seedDone(t, e.errand.id);
     const q = await queueTurn(t, e.errand.id, "initiator", "final");
     if (q === "deferred") throw new Error("deferred");
     if ((o.final ?? "queued") === "written") {
@@ -84,11 +89,12 @@ async function settled(a: Actor, b: Actor, o: { final?: "written" | "queued"; x?
         "update agent_runs set status = 'done', started_at = now(), finished_at = now(), errand_thread_seq = covers_seq where id = $1",
         [q.run.id],
       );
-      await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "对方说周六下午可以。" });
+      await writeFinal(t, e.errand.id, (await readErrand(t, e.errand.id))!.endSeq!);
       return null;
     }
     return q.run.id;
   });
+  if (o.final === "written") await deliverPending({ db, log: app.log });
   return { ...e, final };
 }
 
@@ -108,11 +114,11 @@ const reportData = (call: { system: string }): { thread: Array<{ from: string; t
   JSON.parse(call.system.split(`${REPORT_DATA}\n`)[1]!.split("\n")[0]!);
 const said = (call: { system: string }) => reportData(call).thread.map((m) => m.text ?? `caption:${m.caption}`);
 
-describe("item 2: no target report at M1", () => {
-  it("a report ticket for Y (the target side) is refused at admission: no model call, no row, X's thread and markers untouched", async () => {
+describe("a target cannot read the initiator’s instructions", () => {
+  it("a stale target ticket on a same-owner thread is refused and leaves X’s markers alone", async () => {
     const r = rig();
     const a = await signUp(app, "Ta");
-    const b = await signUp(app, "Tb");
+    const b = a;
     const e = await settled(a, b, { final: "written" });
     // A listed note of A's: the asker's disclosed set, never Y's to see.
     await db.tx(async (t) => {
@@ -125,11 +131,13 @@ describe("item 2: no target report at M1", () => {
       await setOwed(t, e.errand.id, "initiator", "late");
     });
     const before = (await readErrand(db, e.errand.id))!;
-    const ticket = await db.tx(async (t) => {
-      await lockConversation(t, e.s!);
-      return queueTurn(t, e.errand.id, "target", "final");
-    });
-    expect(ticket).not.toBe("deferred");
+    const ticket = await db.query(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq,
+         errand_id, errand_step, errand_report, errand_revision)
+       values ('reply', 'queued', $1, $2, $3, $3, 'own', 'human', $4, $5, 'report', 'final', 0)`,
+      [e.s, e.y, a.id, before.endSeq, e.errand.id],
+    );
+    expect(ticket.rowCount).toBe(1);
     r.gateway.reply("A_NOTE 对方主人对花生过敏。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls.length).toBe(0);
@@ -209,7 +217,22 @@ describe("item 3: a thread is bounded by message sequences, not timestamps", () 
 describe("item 4: coverage is what was actually read", () => {
   const LONG = "主人贴的很长的一段。".repeat(1200);
 
-  it("B's short correction behind A-side long text: the correction is given, the long text is still owed (a second late report), nothing covered unread", async () => {
+  async function readRest(r: Rig): Promise<void> {
+    // Each page makes another call. Only the last page writes the report.
+    const pieces: string[] = [];
+    while (pieces.join("").length < LONG.length) {
+      r.gateway.reply("主人贴了一段很长的话。");
+      expect(await r.worker.runOnce()).toBe(true);
+      const part = said(r.gateway.calls.at(-1)!);
+      expect(part.length).toBe(1);
+      expect(part[0]!.length).toBeGreaterThan(0);
+      pieces.push(part[0]!);
+    }
+    expect(pieces.join("") === LONG).toBe(true);
+    expect(await r.worker.runOnce()).toBe(false);
+  }
+
+  it("a short correction before a long message is read first, then the whole long message in the same late report", async () => {
     const r = rig();
     const a = await signUp(app, "Ca");
     const b = await signUp(app, "Cb");
@@ -224,16 +247,12 @@ describe("item 4: coverage is what was actually read", () => {
     r.gateway.reply("对方更正说是周日。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正：是周日，不是周六。"]);
-    // The long text was not given: it is still owed, and the next late report reads it (from its old end, as much as fits).
-    r.gateway.reply("主人贴了一段很长的话。");
-    expect(await r.worker.runOnce()).toBe(true);
-    const second = said(r.gateway.calls.at(-1)!);
-    expect([second.length, second[0]!.startsWith("主人贴的很长的一段。")]).toEqual([1, true]);
-    expect(await r.worker.runOnce()).toBe(false);
-    expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"], [3, "late"]]);
+    // The next page covers the remaining text before the late report can be delivered.
+    await readRest(r);
+    expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"]]);
   });
 
-  it("with the cap spent, what was not given is not taken as covered, and nothing more is written (the plan has no third late report)", async () => {
+  it("the last late slot covers the whole message over pages and never spends a third slot", async () => {
     const r = rig();
     const a = await signUp(app, "Pa");
     const b = await signUp(app, "Pb");
@@ -249,16 +268,17 @@ describe("item 4: coverage is what was actually read", () => {
     r.gateway.reply("对方更正说是周日。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正：是周日。"]);
-    expect(await r.worker.runOnce()).toBe(false);
+    await readRest(r);
     const row = (await readErrand(db, e.errand.id))!;
     expect([row.initiatorLate, row.initiatorOwed]).toEqual([2, null]);
-    // The run records what it read: the correction's seq, not the long text's.
-    const end = await db.query<{ end: string; fix: string }>(
-      `select r.errand_thread_seq::text as end, (select seq::text from messages where conversation_id = $2 and client_txn = 'b-fix') as fix
-         from agent_runs r where r.errand_id = $1 and r.errand_report = 'late'`,
+    // The completed report covers the last page, including the long message.
+    const end = await db.query<{ end: string; last: string }>(
+      `select p.upto_seq::text as end, (select seq::text from messages where conversation_id = $2 and client_txn = 'a-long') as last
+      from errand_reports p where p.errand_id = $1 and p.kind = 'late'`,
       [e.errand.id, e.s],
     );
-    expect(end.rows[0]!.end).toBe(end.rows[0]!.fix);
+    expect(end.rows).toHaveLength(1);
+    expect(end.rows[0]!.end).toBe(end.rows[0]!.last);
   });
 });
 

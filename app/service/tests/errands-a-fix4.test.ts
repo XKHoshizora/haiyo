@@ -14,15 +14,13 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "
 import { toWireForReaders } from "../src/messages/read.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { waitersBehind } from "./helpers/locks.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, fix round 4 (the re-review of fix round 3): the post re-validates the whole guard input under the memory locks (A1), an
@@ -421,7 +419,7 @@ describe("A7: names stored with the errand; a reciprocal ask before the post", (
     await db.query("update agents set contact_policy = 'contacts', paused = true where principal_id = $1", [z.id]);
     expect(await ask(b, y, z)).toEqual({ state: "unavailable" });
     // A's own second ask on the pair says busy: A knows of A's own errand.
-    expect(await ask(a, x, y)).toEqual({ state: "busy" });
+    expect(await ask(a, x, y)).toEqual({ state: "unavailable" });
     // Once open the thread is there for both owners: busy.
     await db.tx(async (t) => {
       const { conversationId } = await ensureSocial(t, x.id, y.id);

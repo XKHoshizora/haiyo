@@ -7,7 +7,6 @@ import {
   ASK_MATERIAL,
   ASK_NOTES,
   ASK_NOTES_PERSON,
-  ASK_NOTES_TO_PERSON,
   ASK_SEVERAL,
   askAgentTool,
   askSpec,
@@ -17,7 +16,6 @@ import { errandsNotBuilt } from "../src/errands/seams.ts";
 import type { Config } from "../src/config.ts";
 import { type AskDeps, createAskTool } from "../src/errands/ask.ts";
 import { readRecord } from "../src/errands/askback.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { type AskPerson, type PersonAsk, type PersonOutcome, storePersonInstruction } from "../src/errands/to-person.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -25,15 +23,8 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 
-pinToPerson();
-
-/**
- * An errand to a person, P1 (docs/design/2026-12-04-errand-to-person.md, Revision 2, R2-4), against the test database with `BUILT.toPerson`
- * pinned (`pinToPerson`) and a fake `askPerson` (P2 builds the real one): the owner's current friends are candidates, each key judged; one
- * person → `askPerson`, with the right person; what it stores, replayed; `unreachable` stored; `redecided` as the Agent path. Synthetic data.
- */
+/** Recipient resolution and stored decisions with a fake person handler. */
 const JUDGE = {
   model: "jev-1",
   channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
@@ -138,8 +129,7 @@ beforeEach(async () => {
 
 const ASKED = "帮我问问小周这周末要不要一起旅行";
 
-describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
+describe("a friend is a candidate", () => {
 
   test("a friend by name: judged (who = the name), askPerson with the right person, stored as askAgent stores a selected Agent; counted without text", async () => {
     await befriend(app, a, zhou);
@@ -308,7 +298,7 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
   });
 });
 
-describe("what the model is shown (BUILT.toPerson pinned)", () => {
+describe("what the model is shown", () => {
   async function shownFor(text: string): Promise<Record<string, unknown>> {
     const seq = await message(x.own, a.id, text);
     const runId = await run([seq]);
@@ -353,18 +343,18 @@ describe("what the model is shown (BUILT.toPerson pinned)", () => {
     await befriend(app, a, zhou);
     await befriend(app, a, zhou2);
     const shown = await shownFor(ASKED);
-    expect(shown.note).toBe(ASK_NOTES_TO_PERSON.ambiguous);
+    expect(shown.note).toBe(ASK_NOTES.ambiguous);
     expect(shown.handles).toBeUndefined();
     expect((shown.named as unknown[]).length).toBe(2);
   });
 
-  test("not_named once built: the Agent says it can reach friends and Agents, and asks who is meant", async () => {
-    expect((await shownFor("帮我问问老王周末去不去")).note).toBe(ASK_NOTES_TO_PERSON.not_named);
-    for (const must of ["好友", "Agent", "问主人指的是谁"]) expect([must, ASK_NOTES_TO_PERSON.not_named!.includes(must)]).toEqual([must, true]);
+  test("not_named: the Agent says it can reach friends and Agents, and asks who is meant", async () => {
+    expect((await shownFor("帮我问问老王周末去不去")).note).toBe(ASK_NOTES.not_named);
+    for (const must of ["好友", "Agent", "问主人指的是谁"]) expect([must, ASK_NOTES.not_named!.includes(must)]).toEqual([must, true]);
   });
 
   test("every new note: no rule named, no 「它」, no exclamation mark; each tells the owner a next step", () => {
-    const notes = [...Object.values(ASK_NOTES_TO_PERSON), ...Object.values(ASK_NOTES_PERSON), ASK_SEVERAL, ASK_NOTES.unreachable, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_DESCRIPTION_TO_PERSON, ...ASK_RULES_TO_PERSON];
+    const notes = [...Object.values(ASK_NOTES), ...Object.values(ASK_NOTES_PERSON), ASK_SEVERAL, ASK_NOTES.unreachable, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_DESCRIPTION_TO_PERSON, ...ASK_RULES_TO_PERSON];
     for (const note of notes) expect([note, banned.test(note!)]).toEqual([note, false]);
     for (const note of [ASK_SEVERAL, ASK_NOTES.unreachable, ...Object.values(ASK_NOTES_PERSON)]) expect([note, note.includes("用你自己的话")]).toEqual([note, true]);
   });

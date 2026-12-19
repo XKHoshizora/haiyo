@@ -6,8 +6,7 @@ import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import { WEB_LANE_BUDGET, WEB_NO_RESULTS, WEB_QUERY_PRIVATE, WEB_SITE_DAY, WEB_UNAVAILABLE } from "../src/agents/tools/web/tool.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../src/errands/basis.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import type { QueueClamp } from "../src/errands/basis.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { endErrand, queueTurn, requeueOnce } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
@@ -15,28 +14,19 @@ import type { ModelCall, ModelGateway } from "../src/models/gateway.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-/**
- * Errands milestone 2, R6 (docs/design/2026-12-01-errands-m2-plan.md, the task table's row R6; D11, attack C6): a web search inside an
- * errand run's hold — re-read under the run's lock that the run is not `interrupted`, that its revision is the errand's and that the errand
- * admits it (an End committed meanwhile refuses it: C6), then `stepSearches` (the run's) and `threadSearchesPerSide` (its side's,
- * `initiator_searches` / `target_searches`) consumed in that same transaction — a refusal later in it (the money, the site's fuse) gives the
- * count back. X's query passes the guard against every note A's card lists and the four names. Every rule runs with the clamp lifted through
- * the `built` dependency; clamped, an errand run's search is milestone 1's (nothing counted on the errand), but a run marked to end unposted
- * buys none there either: no reply so marked does (port-impl.ts `holdSearch`).
- */
+/** Search in a thread counts against the side’s budget and respects disclosure checks. */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 
 type Limits = { stepSearches?: number; threadSearchesPerSide?: number; siteUsdPerDay?: number };
@@ -89,17 +79,17 @@ function withBefore(g: ScriptedGateway, before: () => Promise<unknown>): ModelGa
   };
 }
 
-function rig(built: Built, o: { limits?: Limits; gateway?: ScriptedGateway; before?: () => Promise<unknown>; crossOwner?: boolean; results?: WebResult[] } = {}) {
+function rig(o: { limits?: Limits; gateway?: ScriptedGateway; before?: () => Promise<unknown>; crossOwner?: boolean; results?: WebResult[] } = {}) {
   const base = config(o.limits);
   const c: Config = o.crossOwner === false ? { ...base, errands: { ...base.errands, crossOwner: false } } : base;
   const lines: Line[] = [];
   const log = logOf(lines);
-  const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {}, consultOwner: async () => "noted" };
+  const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok", afterCommit: () => {}, consultOwner: async () => "noted" };
   const { engine, queries } = engineOf(o.results);
   const gateway = o.gateway ?? scriptedGateway();
   const { blobs, conversations, reads, searches } = app.deps;
   const toolbox = createToolbox({ db, blobs, searches, config: c, log, errands, webEngine: engine });
-  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built, toolbox, judge: scriptedJudge().answer(() => ({ "reveals_*": 0.1 })) });
+  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, toolbox, judge: scriptedJudge().answer(() => ({ "reveals_*": 0.1 })) });
   const models = o.before ? withBefore(gateway, o.before) : gateway;
   const worker = createAgentWorker({ port, models, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
   return { worker, gateway, queries, lines, config: c };
@@ -179,7 +169,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
     // Lift the step count as well as the milestone clamp. With the usual one search a turn a refusal by the errand itself would
     // be indistinguishable at the engine from the old one-round rule for others. Check the second result made it all the way back.
     const e = await answerDue("rounds");
-    const r = rig(LIFTED, { limits: { stepSearches: 2, threadSearchesPerSide: 3 } });
+    const r = rig({ limits: { stepSearches: 2, threadSearchesPerSide: 3 } });
     r.gateway.callTools(search("明天北京天气预报")).callTools(search("周六上海天气预报")).reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls.map((c) => c.steps?.length ?? 0)).toEqual([0, 1, 2]);
@@ -194,7 +184,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
 
   test("a held search: target_searches + 1 (never initiator_searches), the run's web_searches 1, the engine asked once", async () => {
     const e = await answerDue("held");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual(["明天北京天气预报"]);
@@ -207,7 +197,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
   test("the side's thread count reached (threadSearchesPerSide): refused before the engine, nothing counted, the model told; the other side's count is not Y's", async () => {
     const e = await answerDue("thread");
     await db.query("update errands set target_searches = 2, initiator_searches = 0 where id = $1", [e.errand.id]);
-    const r = rig(LIFTED, { limits: { threadSearchesPerSide: 2 } });
+    const r = rig({ limits: { threadSearchesPerSide: 2 } });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual([]);
@@ -220,7 +210,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
     // X's side at its cap does not bar Y's.
     const e2 = await answerDue("thread2");
     await db.query("update errands set initiator_searches = 2 where id = $1", [e2.errand.id]);
-    const r2 = rig(LIFTED, { limits: { threadSearchesPerSide: 2 } });
+    const r2 = rig({ limits: { threadSearchesPerSide: 2 } });
     r2.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     expect(await r2.worker.runOnce()).toBe(true);
     expect(r2.queries).toHaveLength(1);
@@ -230,7 +220,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
 
   test("the run's own count (stepSearches 0): refused before the engine, the side's count untouched", async () => {
     const e = await answerDue("step0");
-    const r = rig(LIFTED, { limits: { stepSearches: 0 } });
+    const r = rig({ limits: { stepSearches: 0 } });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual([]);
@@ -242,7 +232,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
 
   test("a refusal later in the same transaction (the site's money fuse) gives the side's count back", async () => {
     const e = await answerDue("fuse");
-    const r = rig(LIFTED, { limits: { siteUsdPerDay: 0.000001 } });
+    const r = rig({ limits: { siteUsdPerDay: 0.000001 } });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual([]);
@@ -256,7 +246,7 @@ describe("R6 (D11): Y's search inside the hold is counted on its side", () => {
 describe("R6 (D11, attack C6): the errand must still admit the run when it searches", () => {
   test("an End committed after the run began (the run `running`, marked interrupted): refused, nothing counted, nothing held", async () => {
     const e = await answerDue("end");
-    const r = rig(LIFTED, {
+    const r = rig({
       before: () =>
         db.tx(async (t) => {
           await lockConversation(t, e.s);
@@ -274,7 +264,7 @@ describe("R6 (D11, attack C6): the errand must still admit the run when it searc
 
   test("interrupted alone (the errand still open — an owner's word in S made the run stale): refused", async () => {
     const e = await answerDue("interrupted");
-    const r = rig(LIFTED, { before: () => db.query("update agent_runs set interrupted = 'errand_ended' where errand_id = $1 and status = 'running'", [e.errand.id]) });
+    const r = rig({ before: () => db.query("update agent_runs set interrupted = 'errand_ended' where errand_id = $1 and status = 'running'", [e.errand.id]) });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     await r.worker.runOnce();
     expect(r.queries).toEqual([]);
@@ -285,7 +275,7 @@ describe("R6 (D11, attack C6): the errand must still admit the run when it searc
 
   test("the errand's revision moved on (an extension posted meanwhile): the run's revision is no longer the errand's — refused", async () => {
     const e = await answerDue("revision");
-    const r = rig(LIFTED, { before: () => db.query("update errands set revision = revision + 1 where id = $1", [e.errand.id]) });
+    const r = rig({ before: () => db.query("update errands set revision = revision + 1 where id = $1", [e.errand.id]) });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     await r.worker.runOnce();
     expect(r.queries).toEqual([]);
@@ -294,9 +284,9 @@ describe("R6 (D11, attack C6): the errand must still admit the run when it searc
     await dropQueued(e.errand.id);
   });
 
-  test("clamped (the shipped constants): nothing is counted on the errand, and a search after an End buys nothing — the End marked the run to end unposted, as any reply so marked", async () => {
-    const e = await answerDue("clamped");
-    const r = rig(CLAMPED, {
+  test("a search after End buys nothing and does not count against the thread", async () => {
+    const e = await answerDue("after-end");
+    const r = rig({
       before: () =>
         db.tx(async (t) => {
           await lockConversation(t, e.s);
@@ -315,7 +305,7 @@ describe("R6 (D11, attack C6): the errand must still admit the run when it searc
 describe("R6 (D11): X's query passes the guard against every listed note and the four names", () => {
   test("a query sharing a listed note's words never leaves the service", async () => {
     const e = await stepDue("listed");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.callTools(search("主人下月去成都出差 酒店")).reply("好的，我们定周六。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toContain(SEARCH_WEB);
@@ -328,7 +318,7 @@ describe("R6 (D11): X's query passes the guard against every listed note and the
   test("a query holding one of the errand's four names (as frozen on the errand) never leaves the service", async () => {
     for (const [i, name] of ["甲方冻结名", "乙方冻结名", "小记冻结名", "对方冻结名"].entries()) {
       const e = await stepDue(`name${i}`);
-      const r = rig(LIFTED);
+      const r = rig();
       r.gateway.callTools(search(`${name} 成都 天气`)).reply("好的，我们定周六。");
       expect(await r.worker.runOnce()).toBe(true);
       expect(r.queries).toEqual([]);
@@ -339,7 +329,7 @@ describe("R6 (D11): X's query passes the guard against every listed note and the
 
   test("a clean query is held and counted on X's side (initiator_searches), once a step", async () => {
     const e = await stepDue("clean");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.callTools(search("成都 周六 天气预报")).callTools(search("成都 周日 天气预报")).reply("好的，我们定周六。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual(["成都 周六 天气预报"]);
@@ -361,7 +351,7 @@ describe("X's step shows its other reader the pages it was handed: a page that h
     const digits = "314159265358979";
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [e.a.id, digits]);
     const url = field === "url" ? `https://example.org/${percent(digits)}` : "https://example.org/";
-    const r = rig(LIFTED, {
+    const r = rig({
       results: [
         { url, title: field === "title" ? digits : "日历", snippet: "日期" },
         { url: "https://weather.example.test/b", title: "成都天气", snippet: "晴" },
@@ -383,7 +373,7 @@ describe("X's step shows its other reader the pages it was handed: a page that h
     const e = await stepDue("pagesall");
     const digits = "271828182845904";
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [e.a.id, digits]);
-    const r = rig(LIFTED, { results: [{ url: `https://example.org/${digits}`, title: "日历", snippet: "日期" }] });
+    const r = rig({ results: [{ url: `https://example.org/${digits}`, title: "日历", snippet: "日期" }] });
     r.gateway.callTools(search("成都 周六 天气预报")).reply("好的，我们定周六。");
     expect(await r.worker.runOnce()).toBe(true);
     const posted = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [e.s, e.x])).rows[0]!.body;
@@ -397,7 +387,7 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
     for (const [i, off] of ["shared_notes = false", "memory = false"].entries()) {
       const e = await stepDue(`cardnote${i}`);
       await db.query(`update agents set ${off} where principal_id = $1`, [e.x]);
-      const r = rig(LIFTED);
+      const r = rig();
       r.gateway.callTools(search("主人下月去成都出差 酒店")).reply("好的，我们定周六。");
       expect(await r.worker.runOnce()).toBe(true);
       expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toContain(SEARCH_WEB);
@@ -409,7 +399,7 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
 
   test("finding 3: a retry of the same turn (the run failed after searching, the turn queued again) does not get stepSearches afresh", async () => {
     const e = await answerDue("retry");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.callTools(search("明天北京天气预报")).fail("provider_unavailable");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual(["明天北京天气预报"]);
@@ -419,7 +409,7 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
       return requeueOnce(t, e.errand.id, "target", "answer", { free: true, ...LIFT20 });
     });
     expect(typeof again).toBe("object");
-    const r2 = rig(LIFTED);
+    const r2 = rig();
     r2.gateway.callTools(search("后天北京天气预报")).reply("周六可以。");
     expect(await r2.worker.runOnce()).toBe(true);
     expect(r2.queries).toEqual([]);
@@ -433,7 +423,7 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
   // tests/errands-cross-switch.test.ts; here it is switched off once the answer was admitted, before its search.)
   test("finding 5: ERRANDS.crossOwner off for a cross-owner thread refuses the search (errand), nothing counted", async () => {
     const e = await answerDue("crossoff");
-    const r: ReturnType<typeof rig> = rig(LIFTED, { before: async () => void (r.config.errands = { ...r.config.errands, crossOwner: false }) });
+    const r: ReturnType<typeof rig> = rig({ before: async () => void (r.config.errands = { ...r.config.errands, crossOwner: false }) });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     await r.worker.runOnce();
     expect(r.queries).toEqual([]);
@@ -445,7 +435,7 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
 
   test("finding 5: the thread passed its lifetime (72 h from opened_at) while the answer ran: refused (errand), nothing counted", async () => {
     const e = await answerDue("lifetime");
-    const r = rig(LIFTED, { before: () => db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [e.errand.id]) });
+    const r = rig({ before: () => db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [e.errand.id]) });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     await r.worker.runOnce();
     expect(r.queries).toEqual([]);
@@ -459,7 +449,7 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
     const e = await stepDue("refs");
     await say(e.s, e.y, "我上次查到的是这个〔w1〕", "y2-refs");
     await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2) where errand_id = $1 and status = 'queued'", [e.errand.id, e.s]);
-    const r = rig(LIFTED, { results: [{ url: "https://weather.example.test/a", title: "成都天气", snippet: "周六晴" }] });
+    const r = rig({ results: [{ url: "https://weather.example.test/a", title: "成都天气", snippet: "周六晴" }] });
     r.gateway.callTools(search("成都 周六 天气预报")).reply("你说的〔w1〕我看过了，好的，我们定周六。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.queries).toEqual(["成都 周六 天气预报"]);

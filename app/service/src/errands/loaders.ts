@@ -5,7 +5,6 @@ import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
 import { saidOutward } from "../principals/remarks.ts";
 import { readRecord } from "./askback.ts";
-import { BUILT, type Built } from "./built.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
 import type { Disclosed, Side } from "./types.ts";
@@ -533,10 +532,10 @@ export async function unreportedSpeech(q: Queryable, errandId: string, after: nu
  * `loadEndReport`, so what it finds a next report is given. For `side: "target"`, only A's own words across owners (B never needs Y to
  * relay B's own words).
  */
-export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean; side?: Side; person?: boolean }): Promise<boolean> {
+export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; side?: Side; person?: boolean }): Promise<boolean> {
   const side = o.side ?? "initiator";
   // (By obligation, fix round 1: past what the reports cover, `coveredSince`.)
-  const since = o.byObligation === true ? await coveredSince(q, o.errandId, side) : side === "initiator" ? await initiatorSince(q, o.errandId) : await targetSince(q, o.errandId);
+  const since = await coveredSince(q, o.errandId, side);
   const onlyOtherOwner = side === "target" ? " and e.owner_id <> e.target_owner_id and m.sender_id = e.owner_id" : "";
   let after = since;
   for (;;) {
@@ -752,7 +751,6 @@ export async function loadOpening(
     ownerId: string;
     agentId: string;
     maxWeight: number;
-    built?: Pick<Built, "extensions">;
     /**
      * An errand to a PERSON (P4; P2 review, finding 1): no history — nothing of the owner's conversation with X but the instruction (and
      * the report it answers) is read, on either attempt. Absent: an Agent's opening, its statements exactly.
@@ -769,9 +767,9 @@ export async function loadOpening(
   const instructionSeqs = seqs.rows.map((r) => Number(r.seq));
   const instructionSeq = instructionSeqs.length === 0 ? 0 : Math.max(...instructionSeqs);
   const instruction = disclosed.instructions.filter((t) => t !== "").join("\n");
-  // F1 fix round 1, item 6: only an errand an unnamed turn started answers a report, and only once extensions are built (the binding is
+  // F1 fix round 1, item 6: only an errand an unnamed turn started answers a report (the binding is
   // theirs) — until then no statement is added to an opening's load.
-  const answering = (o.built ?? BUILT).extensions ? await answeringOf(q, o.errandId, o.ownConversationId) : null;
+  const answering = await answeringOf(q, o.errandId, o.ownConversationId);
   const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 }, answering };
   if (o.attempt === 2 || instructionSeq === 0 || o.person === true) return none;
   const topic = (await stayOf(q, o.agentId, o.ownConversationId))?.topic ?? 0;

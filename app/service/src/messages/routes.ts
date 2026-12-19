@@ -4,10 +4,9 @@ import { z } from "zod";
 import { plainDeskInput, queueDesk } from "../agents/external/desk.ts";
 import type { HubControl } from "../agents/external/contracts.ts";
 import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
-import { toPersonBuilt } from "../errands/built.ts";
 import type { PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
-import { errandClosed, personSend, type PersonSend } from "../errands/person-thread.ts";
+import { personSend, type PersonSend } from "../errands/person-thread.ts";
 import { AppError, albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
@@ -144,7 +143,6 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     social: app.deps.social,
     realtime: app.realtime,
     afterCommit: (errandId, o) => app.deps.errands.afterCommit(errandId, o),
-    built: app.deps.built,
   });
   /** Reads of one message: what a reply's lookups open, a row each, and a jump to a message. */
   const oneMessageLimit = perPrincipalLimit(app, 120);
@@ -174,21 +172,17 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     // the pair locks first). P's tagged reply runs no trigger — never the visitor's path —, it owes X's step (queued here, announced after
     // commit); A's tagged message is an owner's interjection, the trigger's as today. A reply refused because P's way is lost rolled back
     // with nothing stored; the card is then ended in a transaction of its own, and the refusal answered.
-    // (P3 fix round 1, G: until errands to a person are built, the send is today's exactly — no call of the person thread's, no statement;
-    // a tagged send is refused at once, before any lock.)
     let gate: PersonSend | null = null;
     const errandReplyOf = "errandReplyOf" in input ? input.errandReplyOf : undefined;
-    const toPerson = toPersonBuilt(app.deps.built);
-    if (errandReplyOf !== undefined && !toPerson) throw errandClosed();
     let sentAll;
     try {
       sentAll = await db.tx(async (t) => {
-        if (toPerson && !input.tap) gate = await personSend(t, { config, built: app.deps.built }, { conversationId, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
+        if (!input.tap) gate = await personSend(t, { config }, { conversationId, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
         // A send without a session: what its authority rests on, taken and checked under lock before anything is read or stored.
         if (!("session" in by)) await by.hold(t);
         const sent = await sendMessage(t, conversationId, me.id, input, config, gate ?? undefined);
         if (sent.poll) {
-          const [wire] = await toWireFor(t, me.id, [sent.message], config, app.deps.built);
+          const [wire] = await toWireFor(t, me.id, [sent.message], config);
           if (!wire?.card?.mode) throw notFound();
           return { ...sent, wire, triggered: noneTriggered(), thread: null, desk: null };
         }
@@ -200,9 +194,8 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
         const desk = plain && !sent.duplicate && thread === null && sent.lock.conversation.type === "agent"
           ? await queueDesk(t, sent.message, input.text!, me.sessionId!, config.legal.required) : null;
         const triggered: Triggered =
-          sent.duplicate || desk !== null ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
-        // (P7b: rendered by the app's `built`, as the gate above reads it — not the constant's, when a deployment's `built` differs.)
-        const [rendered] = await toWireFor(t, me.id, [sent.message], config, app.deps.built);
+          sent.duplicate || desk !== null ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config);
+        const [rendered] = await toWireFor(t, me.id, [sent.message], config);
         if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
         return { ...sent, wire: rendered, triggered, thread, desk };
       });
@@ -299,7 +292,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       const me = await requirePrincipal(req);
       await listLimit(req, me.id);
       const { before, limit = 50 } = req.query;
-      const page = await listMessages(db, me.id, req.params.id, { before, limit }, config, app.deps.built);
+      const page = await listMessages(db, me.id, req.params.id, { before, limit }, config);
       if (!page) throw notFound();
       return page;
     },
@@ -317,7 +310,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     async (req) => {
       const me = await requirePrincipal(req);
       await oneMessageLimit(req, me.id);
-      const message = await getMessage(db, me.id, req.params.id, req.params.seq, req.query.voters ? { ...config, fullVoters: true } : config, app.deps.built);
+      const message = await getMessage(db, me.id, req.params.id, req.params.seq, req.query.voters ? { ...config, fullVoters: true } : config);
       if (!message) throw notFound();
       return { message, principals: await principalsOf(db, [message], { id: me.id, config }) };
     },

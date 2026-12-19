@@ -43,7 +43,7 @@ async function request(t: Tx, app: FastifyInstance, principalId: string, email: 
     [principalId],
   );
   const at = rows[0]!.at;
-  const stopped = await stopPersonWork(t, principalId, app.deps.config, app.deps.built, "deleted");
+  const stopped = await stopPersonWork(t, principalId, app.deps.config, "deleted");
   const sessions = (
     await t.query<{ id: string }>(`delete from "session" s using principals p where p.id = $1 and s."userId" = p.auth_user_id returning s.id`, [principalId])
   ).rows.map((r) => r.id);

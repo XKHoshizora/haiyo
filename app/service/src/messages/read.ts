@@ -9,8 +9,6 @@ import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversatio
 import { companyOf, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import { UNASKED_COLUMNS, unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
-import type { Built } from "../errands/basis.ts";
-import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { previewsOf } from "../attachments/making/store.ts";
@@ -574,7 +572,6 @@ export async function toWireForReaders(
   readerIds: string[],
   stored: StoredMessage[],
   config: ReadConfig,
-  built?: Built,
 ): Promise<Map<string, WireMessage[]>> {
   const msgs = stored.map(withObjectBody);
   const readers = [...new Set(readerIds.map((id) => id.toLowerCase()))];
@@ -582,7 +579,7 @@ export async function toWireForReaders(
   if (readers.length === 0 || msgs.length === 0) return out;
 
   const extOn = externalWire() !== null;
-  const threads = config.errands?.enabled === true && toPersonBuilt(built);
+  const threads = config.errands?.enabled === true;
   // The posting run's later columns (`late`: 159's `reasoning_left_out`, and what `unaskedSql` reads, UNASKED_COLUMNS) are read by name
   // from the row, so this code still serves on a schema rolled back before them (none: null, read as not). (Said here, not in the SQL:
   // the statement's text is pinned, tests/errands-b-quiet.test.ts.)
@@ -787,13 +784,11 @@ export async function toWireForReaders(
           socialOn: config.social?.enabled === true,
           // (Task R2 B: a person card's `expiresAt`.)
           ...(typeof config.errands?.lifetimeHours === "number" ? { lifetimeHours: config.errands.lifetimeHours } : {}),
-          // What of errands milestone 2 is built (absent: the constants): the cards of one milestone in every payload (S2 fix round 2, #7).
-          ...(built ? { built } : {}),
         });
 
   // An errand to a person (P3; errands/person-thread.ts): the thread's tag of each message shown (`messages.errand_reply_of`), read by the
   // visibility statement itself (`thread_of`, an Agent-social conversation's non-system message only) — no statement of its own, and the
-  // statement's text as it was unless errands are on and errands to a person built (P3 fix round 1, G).
+  // statement's text as it was unless errands are on (P3 fix round 1, G).
   const threadOf = new Map<string, string>();
   for (const r of shown.rows) if (typeof r.thread_of === "string") threadOf.set(r.id, r.thread_of);
 
@@ -945,8 +940,8 @@ export async function toWireForReaders(
 }
 
 /** `toWireForReaders` for one reader: the subset of `msgs` they can see, quotes resolved for them. */
-export async function toWireFor(q: Queryable, readerId: string, msgs: StoredMessage[], config: ReadConfig, built?: Built): Promise<WireMessage[]> {
-  return (await toWireForReaders(q, [readerId], msgs, config, built)).get(readerId.toLowerCase())!;
+export async function toWireFor(q: Queryable, readerId: string, msgs: StoredMessage[], config: ReadConfig): Promise<WireMessage[]> {
+  return (await toWireForReaders(q, [readerId], msgs, config)).get(readerId.toLowerCase())!;
 }
 
 export interface MessagePage {
@@ -1015,7 +1010,6 @@ export async function listMessages(
   conversationId: string,
   { before, limit }: { before?: number; limit: number },
   config: ReadConfig,
-  built?: Built,
 ): Promise<MessagePage | null> {
   const checkDisclose = externalWire() !== null && before === undefined;
   const { rows } = await q.query<(MessageRow | { [K in keyof MessageRow]: null }) & { disclose?: { id: string; joinedSeq: number } | null }>(
@@ -1033,7 +1027,7 @@ export async function listMessages(
   if (rows.length === 0) return null; // not a current member
   const found = rows.filter((r): r is MessageRow => r.id !== null);
   const page = found.slice(0, limit).reverse().map(toStored);
-  const rendered = await toWireFor(q, readerId, page, config, built);
+  const rendered = await toWireFor(q, readerId, page, config);
   const disclose = checkDisclose ? rows[0]?.disclose ?? null : null;
   const firstOpen = disclose ? await claimLaterJoinerDisclosures(q, conversationId, disclose.id, disclose.joinedSeq, rendered) : [];
   const messages = firstOpen.length === 0 ? rendered : [...firstOpen, ...rendered];
@@ -1045,13 +1039,13 @@ export async function listMessages(
 }
 
 /** One visible message, or null (not a member, not visible, or not there — indistinguishable). */
-export async function getMessage(q: Queryable, readerId: string, conversationId: string, seq: number, config: ReadConfig, built?: Built): Promise<WireMessage | null> {
+export async function getMessage(q: Queryable, readerId: string, conversationId: string, seq: number, config: ReadConfig): Promise<WireMessage | null> {
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3`,
     [readerId, conversationId, seq],
   );
   if (!rows[0]) return null;
-  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config, built);
+  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config);
   return wire ?? null;
 }
 

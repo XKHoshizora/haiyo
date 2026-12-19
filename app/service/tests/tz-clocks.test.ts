@@ -4,8 +4,7 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../src/errands/basis.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import type { QueueClamp } from "../src/errands/basis.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -32,8 +31,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const config = (): Config => ({
   ...app.deps.config,
   social: { ...app.deps.config.social, enabled: true },
@@ -68,10 +66,10 @@ async function answerQueued(tag: string) {
 function rig() {
   const c = config();
   const checks: RouteChecks = async () => ({ outcome: "reply", consults: false });
-  const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {}, routeChecks: checks, consultOwner: async () => "noted" };
+  const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok", afterCommit: () => {}, routeChecks: checks, consultOwner: async () => "noted" };
   const { blobs, conversations, reads, searches } = app.deps;
   const toolbox = createToolbox({ db, blobs, searches, config: c, log, errands });
-  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built: LIFTED, toolbox });
+  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, toolbox });
   const gateway = scriptedGateway();
   const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
   return { gateway, worker };

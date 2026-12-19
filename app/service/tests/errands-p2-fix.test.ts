@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { storeAskNames } from "../src/errands/deliver.ts";
 import { continuationOf } from "../src/errands/extension.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
@@ -14,15 +13,13 @@ import { setBar } from "../src/social/agent-contacts.ts";
 import { unfriend } from "../src/social/friends.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-pinToPerson();
-
 /**
- * An errand to a person, P2 fix round 1 (etp-P2-fix-prompt.md), against the test database with `BUILT.toPerson` pinned and the real
+ * An errand to a person, P2 fix round 1 (etp-P2-fix-prompt.md), against the test database with the real
  * `askPerson`: A — a person once selected is never re-selected; B — a person thread's report stops adjacency in F1's binding; C — one
  * answer for every lost way to a current friend; D — no `target_kind` in the statements of ordinary paths (errands on). Synthetic data.
  */
@@ -151,7 +148,6 @@ beforeEach(async () => {
 });
 
 describe("A: a person once selected is never re-selected", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("P unfriends A between the judgement and the transaction while a friend of the same name exists: nobody is asked, no errand row", async () => {
     const zhou2 = await signUp(app, "zhou2");

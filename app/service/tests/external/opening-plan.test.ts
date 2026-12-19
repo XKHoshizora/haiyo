@@ -10,7 +10,6 @@ import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import { runEnded } from "../../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { queueTurn } from "../../src/errands/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
@@ -28,7 +27,7 @@ import { useApp } from "../helpers/harness.ts";
  * left the run queued for good. The in-site plan of the same errand is the parity it is held to (the same system text and turn).
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held" };
+const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held" };
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 function port(): DbAgentPort {
   const config: Config = { ...app.deps.config, errands: { ...app.deps.config.errands, enabled: true }, social: { ...app.deps.config.social, enabled: true } };

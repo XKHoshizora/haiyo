@@ -1,43 +1,31 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { oweFinals, runEnded } from "../src/errands/engine.ts";
+import { oweFinals } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { oweds, readErrand, settleErrand } from "../src/errands/store.ts";
+import { oweds, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { seedDone, seedErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-/**
- * R1S S4 (D12), moved here by R2's carried C3: the owner's press of a final refused for points — the ROUTE's answer. The press route is
- * registered only once reports go by obligation (errands/routes.ts, `BUILT.steps`: I3's flip), so this file's app is built AS AFTER THE
- * FLIP — the clamp's constants lifted for the whole file (`vi.mock` of errands/basis.ts). Shipped, the route is no route
- * (tests/errands-m2-r2.test.ts: the app's own 404, no statement).
- */
-vi.mock("../src/errands/basis.ts", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/errands/basis.ts")>();
-  return { ...real, STEPS_BUILT: true, EXTENSIONS_BUILT: true, BUILT: { steps: true, extensions: true } };
-});
 
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
 
-const LIFTED = { steps: true, extensions: true };
 const config = (): Config => ({
   ...app.deps.config,
   social: { ...app.deps.config.social, enabled: true },
   errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, turnsPerSide: 20 },
 });
 const log = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
-const errandsDeps: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {} };
+const errandsDeps: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok", afterCommit: () => {} };
 
 async function withModel(ids: string[], model: readonly [string, string]) {
   await db.query("update agents set model_source = $2, site_model_id = $3, provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [ids, model[0], model[1]]);
@@ -62,12 +50,12 @@ describe("R1S S4: the owner's press of a final refused for points — the ROUTE'
     await db.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, next_side = null where id = $1", [t0.errand.id]);
     await db.tx(async (t) => {
       await lockConversation(t, s);
-      expect(await settleErrand(t, t0.errand.id, 72)).toBe(true);
-      expect(await oweFinals(t, t0.errand.id, { built: LIFTED, turnsPerSide: 20 })).not.toBeNull();
+      expect(await seedDone(t, t0.errand.id)).toBe(true);
+      expect(await oweFinals(t, t0.errand.id, { turnsPerSide: 20 })).not.toBeNull();
     });
     await withModel([t0.x], ["site", "thinker"]);
     const { blobs, conversations, reads } = app.deps;
-    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps });
     const worker = createAgentWorker({ port, models: scriptedGateway(), runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
     expect(await worker.runOnce()).toBe(true);
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);

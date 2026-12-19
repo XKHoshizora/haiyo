@@ -10,7 +10,6 @@ import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
 import type { Db } from "../../src/db.ts";
-import { runEnded } from "../../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { setExternalWire } from "../../src/messages/principals.ts";
 import { hermetic } from "../errands-b-config.ts";
@@ -26,7 +25,7 @@ import { useApp } from "../helpers/harness.ts";
  * every frame fenced by the run's offer, the connection's live generation and its CURRENT socket. Frames are what the socket is sent.
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
+const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held", afterCommit: () => {} };
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
 function world(o: { db?: Db; changed?: (ownerId: string, agentId: string) => void } = {}): { hub: ExternalHub; port: DbAgentPort; seam: ReturnType<typeof createWaitingSeam> } {

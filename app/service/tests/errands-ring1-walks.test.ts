@@ -5,7 +5,7 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { CLAMPED, M1_ERRANDS, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -18,7 +18,7 @@ import { scriptedGateway } from "./helpers/models.ts";
  * notes, X's material-free replies) is in the opening's request and nothing else of A's is; what B's side holds reaches A only through
  * Y's message in S and X's reports.
  *  - Walk 2 whole (「让阿默告诉小林我对什么过敏，买食物的时候要注意一下」): the allergy note in the vault is named by the sentence and
- *    released, listed on A's card; the opening is shown whole while held; posted; B's card; Y's one answer; done; X's final report to A.
+ *    released, listed on A's card; the opening is shown whole while held; posted; B's card; Y's one answer; done; final reports for both owners.
  *  - Walk 1 through B's later feedback: after done, B writes in S; X's late report reaches A; nothing further.
  *  - The same-owner path: no window, no B card, Y's answer in the owner's own lane.
  */
@@ -39,8 +39,7 @@ const ERRANDS = {
   namedAt: 0.5,
   relatedAt: 0.5,
   revealsAt: 0.5,
-  // (I3's flip: milestone 1's walks — one exchange, X's final alone — pinned to the clamp with milestone 1's numbers.)
-  ...M1_ERRANDS,
+  threadSearchesPerSide: 3,
 };
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -50,7 +49,6 @@ const { app, db } = useApp({
   judge,
   agentWorker: false,
   tools: true,
-  errandsBuilt: CLAMPED,
 });
 
 const ALLERGY = "我对花生和虾过敏";
@@ -63,6 +61,7 @@ const B_NOTE = "小林周末一般在家做饭";
 let linRead: "other_one" | "ask_contact" = "other_one";
 /** The judge, as a calibrated one would answer: A asks to contact the name; the allergy note is pointed at; nothing is revealed. */
 function judgeAnswers(state: string, questions: readonly { key: string }[]): ScriptedAnswers {
+  if (questions.some((q) => q.key === "next")) return { next: { circles: 0, reply: 0, owner: 0, done: 1 }, consults: 0 };
   if (state.startsWith("主人对助手说的话：\n")) {
     const pointed = state.endsWith(ALLERGY) ? 0.9 : 0;
     return { note: Object.fromEntries(Object.keys(NAMED_QUESTION.options).map((o) => [o, o === "pointed" ? pointed : o === "unrelated" ? 1 - pointed : 0])) };
@@ -165,7 +164,8 @@ describe("walk 2 whole, cross-owner", () => {
     gateway.reply("阿默你好，我主人想提醒小林买食物时注意一下。");
     gateway.reply("好的。");
     gateway.reply("阿默说知道了。");
-    expect(await runAll()).toBe(4);
+    gateway.reply("OK");
+    expect(await runAll()).toBe(5);
     const e = await errandOf(x.id);
     expect((await db.query("select strong from errands where id = $1", [e.id])).rows[0]).toEqual({ strong: false });
     expect(await notesOf(e.id)).toEqual([{ text: ALLERGY, how: "related" }]);
@@ -183,7 +183,8 @@ describe("walk 2 whole, cross-owner", () => {
     gateway.reply(opening);
     gateway.reply("好的, 我会转告小林, 买菜时避开花生和虾.");
     gateway.reply("阿默说会转告小林, 买菜时会避开花生和虾.");
-    expect(await runAll()).toBe(4);
+    gateway.reply("OK");
+    expect(await runAll()).toBe(5);
 
     const e = await errandOf(x.id);
     expect(e.state).toBe("done");
@@ -214,7 +215,7 @@ describe("walk 2 whole, cross-owner", () => {
     expect(await eventsIn(x.own)).toEqual(["errand", "errand_line"]);
     expect(await linesIn(x.own)).toEqual(["done"]);
     expect(await reportsIn(x.own)).toEqual(["阿默说会转告小林, 买菜时会避开花生和虾."]);
-    expect(await eventsIn(y.own)).toEqual(["errand_received"]);
+    expect(await eventsIn(y.own)).toEqual(["errand_received", "errand_line"]);
     // S holds the opening and Y's answer, nothing else of either side.
     const s = (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and kind = 'text' order by seq", [e.conversation_id])).rows.map((r) => r.text);
     expect(s).toEqual([opening, "好的, 我会转告小林, 买菜时避开花生和虾."]);
@@ -232,7 +233,8 @@ describe("walk 2 whole, cross-owner", () => {
     gateway.reply("阿默你好，我主人想约小林周六一起吃饭。");
     gateway.reply("我问问小林再回复你。");
     gateway.reply("阿默说要先问问小林。");
-    expect(await runAll()).toBe(4);
+    gateway.reply("OK");
+    expect(await runAll()).toBe(5);
     const e = await errandOf(x.id);
     expect(e.state).toBe("done");
     // B, hours later, writes the answer in S.

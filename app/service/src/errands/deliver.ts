@@ -11,7 +11,6 @@ import { externalCardColumn } from "../messages/principals.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
 import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
-import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
 import { lockErrand, oweFinal, personCloseSql, personSql, takeOwed } from "./store.ts";
 import { reportAsShown } from "./text.ts";
@@ -40,20 +39,8 @@ export interface DeliverDeps {
   /** After commit: a notice for this owner, under the shared errand quiet window (push/notify.ts `errandReceived`). */
   push?: { errandReceived(r: { conversationId: string; ownerId: string; seq: number }): void };
   log: Pick<FastifyBaseLogger, "info" | "error">;
-  /**
-   * Milestone 2 (S2): what is built (basis.ts; absent: the constants). With either lifted the cards are pushed again at the end of every
-   * `deliver` — which `AfterCommit` runs after every errand run's end, so after every claim — and read with milestone 2's wire (`m2Wire`).
-   */
-  built?: Built;
 }
 
-/**
- * Milestone 2 (S2): whether the cards carry milestone 2's wire — A's card `ErrandCardM2`, B's card `ReceivedCardM2`, the vault card's note
- * `version`, a line's `conversationId`, S's `consulting` in sync — and are pushed again after every claim. Only once something of milestone
- * 2 is built (basis.ts; lane tests lift it through `built`): as shipped every wire is milestone 1's, key for key, and every statement
- * that reads it the text it was, until I3's flip.
- */
-export const m2Wire = (built: Built = BUILT): boolean => built.steps || built.extensions;
 
 /** The line codes that say an errand ended (each counted `errand_ended {reason}` once delivered). */
 const ENDING: ReadonlySet<string> = new Set<LineCode>([
@@ -77,11 +64,7 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "ended_operator",
 ]);
 
-/**
- * Milestone 2 (S5; S6 fix round 1 #9): what A reads when a limit, the fuse, or a provisional settling closed the thread (never written as
- * shipped) — an ending counted like `ENDING`'s only with `m2Wire` (S5 fix round 1 #2: as shipped a pending one is delivered exactly as
- * milestone 1 delivered any line it did not know).
- */
+/** Further endings shown on the two owners’ cards. */
 const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent", "fuse_hours", "fuse_turns", "provisional", "unsettled"]);
 const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "fuse_turns", "provisional", "unsettled"]);
 
@@ -89,7 +72,7 @@ const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "f
 export const isEndingLine = (code: string): boolean => ENDING.has(code) || M2_ENDING.has(code);
 
 /**
- * Milestone 2 (S6 fix round 1 #9; `m2Wire` only): the `errand_ended` reason that delivered line `code` to `ownerId` of errand `errandId`
+ * The `errand_ended` reason that delivered line `code` to its reader.
  * counts, or null — no ending, or B's copy of one (B's own closing line, S4 K3: the ending A's line counts). A's closing lines of milestone 2
  * count (a stop's, the fuse's — `fuse_hours` / `fuse_turns` —, a provisional settling's): since the outbox drops the generic `done` X's final
  * writes beside them (S6 K4), they are the ending. Settled codes count `"done"`. One statement for an ending line.
@@ -98,8 +81,8 @@ export const isEndingLine = (code: string): boolean => ENDING.has(code) || M2_EN
  * `unavailable_self`) after the closing's own line counts nothing. Exactly one of them counts: the first in that chat. Without
  * `messageId` (the sweep's replay) every ending line counts, as before.
  */
-export async function endingCounted(q: Queryable, code: string, errandId: string, ownerId: string, built: Built = BUILT, messageId?: string): Promise<string | null> {
-  if (!m2Wire(built) || !isEndingLine(code)) return null;
+export async function endingCounted(q: Queryable, code: string, errandId: string, ownerId: string, messageId?: string): Promise<string | null> {
+  if (!isEndingLine(code)) return null;
   const { rows } = await q.query<{ b: boolean; end_reason: EndReason | null; earlier: boolean }>(
     `select e.owner_id <> $2 and e.target_owner_id = $2 as b, e.end_reason,
             exists (select 1 from messages me, errand_deliveries d join messages m on m.id = d.message_id
@@ -136,7 +119,7 @@ export const CLOSING: ReadonlySet<string> = new Set<LineCode>([
 ]);
 
 /**
- * SQL, a condition of `deliver`'s statement on delivery `d` (with `m2Wire` only; `$3` the `CLOSING` codes): not a closing line whose side's
+ * A closing line waits for the final or its refusal. $3 is the set of closing codes.
  * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). I3 step 3 (design I3-3): what holds it is that
  * side's FINAL OBLIGATION ROW (`errand_obligations`, which a run's queueing does not take and a told refusal does not remove) — held while
  * the row stands neither written (no final report of that side) nor refused (`refused_at`). A final never owed (a thread that never opened,
@@ -462,7 +445,7 @@ async function dischargeTold(t: Tx, d: DeliveryRow & { owed_key: string }, late:
 }
 
 /** The clamp of a report obligation's discharge: reports go by obligation (an obligation named by its report exists only then). */
-const liftedClamp = (late: LateCap) => ({ built: { ...BUILT, steps: true }, turnsPerSide: late.turnsPerSide ?? 1, ...(late.lifetimeHours === undefined ? {} : { lifetimeHours: late.lifetimeHours }) });
+const liftedClamp = (late: LateCap) => ({ turnsPerSide: late.turnsPerSide ?? 1, ...(late.lifetimeHours === undefined ? {} : { lifetimeHours: late.lifetimeHours }) });
 
 /**
  * R2 fix round 2, F1: after a delivery whose discharge owed a late report (`dischargeReported`) has committed — its own transaction, in
@@ -533,13 +516,9 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
     // A report delivered (A10): its kind and side (`code`), never an id or a word of it.
     if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
     if (ringsForOwner(message)) deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
-    if (kind === "line" && (ENDING.has(code) || (M2_ENDING.has(code) && m2Wire(deps.built)))) {
+    if (kind === "line" && isEndingLine(code)) {
       // Milestone 2 (S4 K3; S6 fix round 1 #9): counted by `endingCounted` — B's own closing line never; A's closing lines of milestone 2.
-      const reason = m2Wire(deps.built)
-        ? await endingCounted(deps.db, code, errandId, done.ownerId, deps.built, message.id)
-        : code === "done"
-          ? "done"
-          : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
+      const reason = await endingCounted(deps.db, code, errandId, done.ownerId, message.id);
       if (reason !== null) deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
       // Its state changed: both cards are drawn again (X17).
       await republishCards(deps, errandId);
@@ -557,15 +536,11 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
  * delivering at once deliver each row once (the conversation's row, then the row `for update`, then `message_id` read again). How many
  * messages were stored.
  *
- * Milestone 2 (S2, `m2Wire`): then the errand's delivered cards are pushed again, unless an ending's line did so already — `AfterCommit`
- * runs this after every commit of an errand run's end, so after every claim, and the cards' turns, `nextSide`, `consulting` and `summary`
- * are read anew. As shipped nothing more is pushed. And a closing line waits for its side's final or its refusal (`CLOSING_HELD`, D12): as
- * shipped the statement is milestone 1's text and every line goes at once.
+ * Refresh marked cards after the claim. Each closing line waits for that side's final or its refusal.
  */
 export async function deliver(deps: DeliverDeps, errandId: string): Promise<number> {
   // Errands off: nothing leaves the outbox (fix round 3, ruling 9); the rows wait, as they are.
   if (!switchedOn(deps)) return 0;
-  const m2 = m2Wire(deps.built);
   // S6 K4 (S5 re-review #7): X's final writes A's generic `done` line (store.ts `addReport`, frozen) whatever closed the thread; when A
   // already has the closing's own line (an ending's, a stop's, the fuse's, a provisional settling's) that `done` is a second ending — never
   // delivered nor counted: the row goes, one statement, before anything is read. As shipped nothing is added.
@@ -574,16 +549,14 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
   // (`errand_owed_line`) and would stop this errand's outbox for good. Nor is a settled (`done`) thread's `points_self` its closing: there
   // it is X's final refused for A's points (engine.ts `reportEnded`, beside `no_summary`) — a points stop ends the errand `ended` — so the
   // settling's own `done` line (store.ts `settleErrand`, held until that refusal) stays A's one closing line.
-  if (m2) {
-    await deps.db.query(
-      `delete from errand_deliveries d using errands e
-        where d.errand_id = $1 and e.id = d.errand_id and d.kind = 'line' and d.code = 'done' and d.message_id is null and d.owner_id = e.owner_id
-          and not exists (select 1 from errand_obligations o where o.line_id = d.id)
-          and exists (select 1 from errand_deliveries c where c.errand_id = d.errand_id and c.owner_id = d.owner_id and c.kind = 'line'
-                        and c.code = any($2::text[]) and c.code <> 'done' and not (c.code = 'points_self' and e.state = 'done'))`,
-      [errandId, [...CLOSING]],
-    );
-  }
+  await deps.db.query(
+    `delete from errand_deliveries d using errands e
+      where d.errand_id = $1 and e.id = d.errand_id and d.kind = 'line' and d.code = 'done' and d.message_id is null and d.owner_id = e.owner_id
+        and not exists (select 1 from errand_obligations o where o.line_id = d.id)
+        and exists (select 1 from errand_deliveries c where c.errand_id = d.errand_id and c.owner_id = d.owner_id and c.kind = 'line'
+                      and c.code = any($2::text[]) and c.code <> 'done' and not (c.code = 'points_self' and e.state = 'done'))`,
+    [errandId, [...CLOSING]],
+  );
   let stored = 0;
   let republished = false;
   const stuck: string[] = [];
@@ -593,14 +566,14 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
     // its statement is as it was.)
     const { rows } = await deps.db.query<DeliveryRow>(
       `select ${DELIVERY_COLUMNS} from errand_deliveries d
-        where d.errand_id = $1 and d.message_id is null and not (d.id = any($2::uuid[]))${m2 ? CLOSING_HELD : ""}
-        order by d.created_at, d.kind = 'line', ${m2 ? "d.code in ('no_summary', 'no_summary_b'), " : ""}d.n, d.id
+        where d.errand_id = $1 and d.message_id is null and not (d.id = any($2::uuid[]))${CLOSING_HELD}
+        order by d.created_at, d.kind = 'line', d.code in ('no_summary', 'no_summary_b'), d.n, d.id
         limit 1`,
-      m2 ? [errandId, stuck, [...CLOSING]] : [errandId, stuck],
+      [errandId, stuck, [...CLOSING]],
     );
     const row = rows[0];
     if (!row) {
-      if (m2) await pushMarked(deps, errandId, republished);
+      await pushMarked(deps, errandId, republished);
       return stored;
     }
     const late: LateCap = {
@@ -621,11 +594,7 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
   }
 }
 
-/**
- * What the sweep delivers (A12): every errand with a row still pending, the oldest row first. How many messages were stored. Milestone 2
- * (`m2Wire`; fix round 1, finding 2): then every errand a committed claim marked (`markCardPush`) whose push a crash lost, its cards
- * pushed (`deliver` lets the mark go).
- */
+/** Retry pending deliveries and card refreshes left by an interrupted push. */
 export async function deliverPending(deps: DeliverDeps): Promise<number> {
   if (!switchedOn(deps)) return 0;
   const { rows } = await deps.db.query<{ errand_id: string }>(
@@ -633,12 +602,10 @@ export async function deliverPending(deps: DeliverDeps): Promise<number> {
   );
   let stored = 0;
   for (const r of rows) stored += await deliver(deps, r.errand_id);
-  if (m2Wire(deps.built)) {
-    const marked = await deps.db.query<{ errand_id: string }>(
-      `select substr(key, ${CARD_PUSH.length + 1}) as errand_id from errand_marks where key like '${CARD_PUSH}%' order by key`,
-    );
-    for (const r of marked.rows) if (UUID.test(r.errand_id)) stored += await deliver(deps, r.errand_id);
-  }
+  const marked = await deps.db.query<{ errand_id: string }>(
+    `select substr(key, ${CARD_PUSH.length + 1}) as errand_id from errand_marks where key like '${CARD_PUSH}%' order by key`,
+  );
+  for (const r of marked.rows) if (UUID.test(r.errand_id)) stored += await deliver(deps, r.errand_id);
   return stored;
 }
 
@@ -675,11 +642,9 @@ export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId
  * (`pushMarked`): a change committed after that read leaves a newer generation, which survives and is pushed by the next `deliver` or the
  * sweep. And (S4 K2, S2 #3) it raises the card version, exactly once (store.ts `bumpVersion`, strictly): a refresh is never scheduled at
  * the version a copy read before the change already carries, so a delayed copy of equal version can never put older turns back (web
- * `staleErrandCopy`: stale iff `incoming < held`). The caller holds the errand's row. Two statements — none, writing nothing, until
- * `m2Wire(built)`.
+ * `staleErrandCopy`). The caller holds the errand row.
  */
-export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
-  if (!m2Wire(built)) return;
+export async function markCardPush(t: Tx, errandId: string): Promise<void> {
   // The raise (store.ts `bumpVersion`'s) at most once a transaction (S4 fix round 1, #7): the errands raised are kept in a transaction-local
   // setting, so a second mark in the same commit — a line, the closing — raises nothing more; the readers see one commit either way.
   await t.query(
@@ -703,14 +668,14 @@ export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT
  * marked (`markCardPush`, a new generation), so that the newer copy reaches both owners even across a crash. Every S2 writer calls it when
  * it writes (`addTargetLine`, `addAsksYou`, `closeOpenedErrand`); the R lane's claim and summary transactions must (the report's "NEED FOR
  * I3"). The caller holds the errand's row (every writer of the errand takes it first). `markCardPush` itself (S4 K2): the version raised
- * once and the push marked — two statements, none until `m2Wire(built)`.
+ * once and the push marked.
  */
-export async function bumpCard(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
-  await markCardPush(t, errandId, built);
+export async function bumpCard(t: Tx, errandId: string): Promise<void> {
+  await markCardPush(t, errandId);
 }
 
 /**
- * Milestone 2 (`m2Wire`), the end of `deliver`: the card-push mark's generation read FIRST, then the cards pushed (unless an ending's line
+ * Read the card-push generation first, then the cards.
  * pushed them in this call and there is no mark), then the mark let go only when every push has COMPLETED (S4 K1: the hub rendered and sent
  * it — never on enqueue; a render failure, a hub stopped or a crash before that leaves the mark for the next `deliver` or the sweep) and
  * only at the generation read — one conditional statement. The push renders each card when it is sent (`pushNoticeAgain`, after the
@@ -760,7 +725,6 @@ export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" |
   return (await pushCards(deps, errandId)) !== null;
 }
 
-// ---------- milestone 2: B's lines (S2; D4, D8, §4). Written by the endings and the consultation (R lane); none at milestone 1.
 
 /**
  * The lines B reads in B's own conversation with Y (§4): the line table's codes to B (`asks_you` has its own writer, `addAsksYou`). And
@@ -773,12 +737,10 @@ export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "do
  * B's line `code` of errand `errandId` (D8: B's lines exist only for an errand that opened — `opened_at` set — B having been told of it by
  * B's card): a `line` delivery to the target's owner B, by Y, in the caller's transaction, once per code. Never for a same-owner thread (B is
  * A, who reads A's own line; B's card is never delivered there, opening.ts). True iff written; written, `bumpCard` in the same transaction
- * (fix round 2, #3). One statement (and `bumpCard`'s when written) — none, writing nothing, until
- * milestone 2's wire is built (`m2Wire(built)`; fix round 1, finding 5: a caller on a path milestone 1 also runs, End's, changes nothing).
+ * (fix round 2, #3).
  * Never for an errand to a person (P5: its target owner is the person, who is told nothing; store.ts `personSql`).
  */
-export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCode, built: Built = BUILT): Promise<boolean> {
-  if (!m2Wire(built)) return false;
+export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCode): Promise<boolean> {
   const { rowCount } = await t.query(
     `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
      select e.id, e.target_owner_id, e.target_id, 'line', $2, 0 from errands e
@@ -787,7 +749,7 @@ export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCod
     [errandId, code],
   );
   if ((rowCount ?? 0) === 0) return false;
-  await bumpCard(t, errandId, built);
+  await bumpCard(t, errandId);
   return true;
 }
 
@@ -797,11 +759,9 @@ export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCod
  * message of Y's in the errand's S posted by a run of THIS errand (its `client_txn` the run's id; fix round 1, finding 6: a pair's errands
  * share S, so Y's message of an earlier errand is never linked), once the errand opened; once per message. Unlike B's other lines it is
  * written for a same-owner thread too: Y's owner is the one asked. In the caller's transaction; true iff written, and then `bumpCard` (fix
- * round 2, #3). One statement (and `bumpCard`'s when written) — none,
- * writing nothing, until milestone 2's wire is built (`m2Wire(built)`, finding 5).
+ * round 2, #3).
  */
-export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Built = BUILT): Promise<boolean> {
-  if (!m2Wire(built)) return false;
+export async function addAsksYou(t: Tx, errandId: string, seq: number): Promise<boolean> {
   const { rowCount } = await t.query(
     `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
      select e.id, e.target_owner_id, e.target_id, 'line', 'asks_you', m.seq from errands e
@@ -812,7 +772,7 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
     [errandId, seq],
   );
   if ((rowCount ?? 0) === 0) return false;
-  await bumpCard(t, errandId, built);
+  await bumpCard(t, errandId);
   return true;
 }
 
@@ -827,14 +787,9 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
  *  - the cards made visible (`bumpCard`: the push marked; the version raise is the ending's, already made — S5 K2, one raise a commit).
  * A's line (written by `endErrand`) and B's are then held by `deliver` until that side's final report or its recorded refusal
  * (`CLOSING_HELD`): the obligation is in the same commit as the line, so no delivery can see one without the other. True iff the errand
- * opened and the obligations were written. The caller holds the errand's row (End: S → both Agents → the errand). None of its statements
- * — nothing written, false — until `m2Wire(built)`: as shipped End is milestone 1's.
- * An errand to a person (one life §1, §7): never closed here — its one close (person-close.ts `closePerson`) owes X's final itself, and
- * hands `endErrand` no `built`; a person card that never opened owes nothing. Asked of one anyway: nothing written, false.
+ * opened and the obligations were written. The caller holds the errand row. A person card closes in `closePerson`.
  */
-export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: TargetLineCode | null; built?: Built }): Promise<boolean> {
-  const built = o.built ?? BUILT;
-  if (!m2Wire(built)) return false;
+export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: TargetLineCode | null }): Promise<boolean> {
   // (Read as store.ts `personSql`, target_id = target_owner_id, so that this runs on a schema before 086 too.)
   const { rows } = await t.query<{ two: boolean; person: boolean }>(
     `select target_owner_id <> owner_id and target_id <> target_owner_id as two, ${personSql()} as person from errands where id = $1 and opened_at is not null`,
@@ -848,9 +803,9 @@ export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: Targ
   await oweFinal(t, errandId, "initiator");
   if (e.two) {
     await oweFinal(t, errandId, "target");
-    if (o.line !== null) await addTargetLine(t, errandId, o.line, built);
+    if (o.line !== null) await addTargetLine(t, errandId, o.line);
   }
-  await bumpCard(t, errandId, built);
+  await bumpCard(t, errandId);
   return true;
 }
 
@@ -910,47 +865,20 @@ export interface ReceivedCardWire {
   version: number;
 }
 
-/**
- * The vault card (`errand_vault`). `answer`: README "Errands" — `null` (not answered), `"unsaid"`, `"said"`, `"told"`. `version` (milestone
- * 2, D8; with `m2Wire` only): the note's version as listed (`errand_notes.note_version`), what 说 / 都说 send back (types.ts `VaultCardWire`).
- */
-export interface VaultCardWire {
-  notes: Array<{ kind: "owner" | "self"; id: string; version?: string; text: string | null; answer: null | "unsaid" | "said" | "told" }>;
-  open: boolean;
-  version: number;
-}
-
-/** A line (`errand_line`). `conversationId` (milestone 2, with `m2Wire` only): the errand's thread S (`asks_you`: S at the message `n`). */
+/** The note version is the one displayed when consent was requested. */
+export type VaultCardWire = FrozenVaultCardWire;
 export interface LineCardWire {
-  code: string;
-  conversationId?: string | null;
-}
-
-/** A's card as milestone 2 sends it (`m2Wire`): milestone 1's card and `ErrandCardM2` (types.ts; W1 reads it). */
-export type ErrandCardWireM2 = ErrandCardWire & ErrandCardM2;
-/** B's card as milestone 2 sends it (`m2Wire`): milestone 1's card and `ReceivedCardM2` (types.ts; W2 reads it). */
-export type ReceivedCardWireM2 = ReceivedCardWire & ReceivedCardM2;
-/** The vault card as milestone 2 sends it (`m2Wire`): types.ts's frozen `VaultCardWire`, every note's `version` required (D8; W3 sends it back). */
-export type VaultCardWireM2 = FrozenVaultCardWire;
-
-/** A line as milestone 2 sends it (`m2Wire`): its thread S always named (null for an errand that never had one). */
-export interface LineCardWireM2 {
   code: string;
   conversationId: string | null;
 }
 
-export type CardWire = ErrandCardWire | ErrandCardWireM2 | ReceivedCardWire | ReceivedCardWireM2 | VaultCardWire | VaultCardWireM2 | LineCardWire;
-/** The cards as milestone 2 sends them — what `errandWireOf` gives with lifted flags (fix round 2, #8): no milestone-1 shape among them. */
-export type CardWireM2 = ErrandCardWireM2 | ReceivedCardWireM2 | VaultCardWireM2 | LineCardWireM2;
+export type ErrandCardWireM2 = ErrandCardWire & ErrandCardM2;
+export type ReceivedCardWireM2 = ReceivedCardWire & ReceivedCardM2;
+export type CardWire = ErrandCardWireM2 | ReceivedCardWireM2 | VaultCardWire | LineCardWire;
 
-/** What is built once milestone 2's wire is on (`m2Wire`), as the type knows it: steps or extensions a literal `true`. */
-export type LiftedBuilt = { readonly steps: true; readonly extensions: boolean } | { readonly steps: boolean; readonly extensions: true };
-
-/** The options of the wire's readers: errands and Agent social switched on, and what is built (`m2Wire`; absent: the constants). */
 export interface WireOptions {
   errandsOn?: boolean;
   socialOn?: boolean;
-  built?: Built;
   /** `ERRANDS.lifetimeHours` — a person card's `expiresAt` (absent: null). */
   lifetimeHours?: number;
 }
@@ -960,10 +888,6 @@ export interface ErrandWire {
   ownerId: string;
   card?: CardWire;
   report?: { errand: { id: string; conversationId: string } | null };
-}
-/** `ErrandWire` as `errandWireOf` gives it with lifted flags: its card milestone 2's (every vault note's `version` required, D8; W3). */
-export interface ErrandWireM2 extends Omit<ErrandWire, "card"> {
-  card?: CardWireM2;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -993,17 +917,16 @@ interface ErrandFacts {
   asked_a: string | null;
   asked_x: string | null;
   asked_y: string | null;
-  /** Milestone 2 (`m2Wire` only; absent from the statement otherwise). */
-  m2?: M2Facts;
-  /** The integrated fix round, C (only once errands to a person are built; absent otherwise): the held supplement, or null. */
-  supplement?: { text: string; holdUntil: string } | null;
+  m2: M2Facts;
+  /** The integrated fix round, C (on person cards): the held supplement, or null. */
+  supplement: { text: string; holdUntil: string } | null;
   /** With `supplement`: the card's last update (else the opening's post), and how it closed (one life §6: store.ts `personCloseSql`). */
-  opened_at?: Date | null;
-  close?: string | null;
+  opened_at: Date | null;
+  close: string | null;
 }
 
 /**
- * SQL: the select-list item `supplement` of the cards' statement, only once errands to a person are built (the integrated fix round, C):
+ * SQL: the select-list item `supplement` of the cards' statement, (the integrated fix round, C):
  * an open errand's supplement held at R + 1 (extension.ts `acceptExtension`) — X's exact text and when its post is due — or null. With
  * the card's last update (`opened_at`) and how it closed (`close`, one life §6: store.ts `personCloseSql`). A function: store.ts's
  * exports are read when it is called, never while the import cycle loads.
@@ -1055,10 +978,7 @@ export async function summaryState(q: Queryable, errandId: string, side: Side): 
   return rows[0]?.s ?? null;
 }
 
-/**
- * SQL: the select-list item `m2` of the cards' statement, with `m2Wire` only (the statement as shipped is milestone 1's text). `consulting`
- * only while the thread is open (fix round 1, finding 4: an End leaves the column as it was; nobody is asked once it ended).
- */
+/** Both owners read the same thread state. Ended threads no longer show a consultation. */
 const M2_FACTS = `, json_build_object('initiator_turns', e.initiator_turns, 'target_turns', e.target_turns, 'next_side', e.next_side,
             'consulting', case when e.state = 'open' then e.consulting end, 'provisional', e.provisional, 'fuse', e.fuse,
             'target_asking', e.state = 'open' and e.target_consults > 0,
@@ -1075,19 +995,11 @@ export const isErrandNotice = (m: StoredMessage): boolean => m.kind === "system"
  * what it says now. A's card (`errand`) and the vault card go to the errand's owner A, B's card to its target owner B, a line to the owner
  * of the Agent it was delivered for (A or B), a report to its Agent's owner. A notice whose errand is gone, or whose actor is not that
  * errand's, is nobody's (no one is sent it). A fixed number of queries however many messages.
- *
- * Typed by what is built (fix round 2, #8): called with lifted flags (`LiftedBuilt`) it gives `ErrandWireM2` — milestone 2's cards only,
- * every vault note's `version` required — so a lifted consumer (W3's 说 / 都说) cannot compile against an optional version; called
- * otherwise, the union of both milestones (as shipped: milestone 1's, the version absent).
  */
-export function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o: WireOptions & { built: LiftedBuilt }): Promise<Map<string, ErrandWireM2>>;
-export function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o?: WireOptions): Promise<Map<string, ErrandWire>>;
 export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o: WireOptions = {}): Promise<Map<string, ErrandWire>> {
   // Errands off (fix round 3, ruling 9): every card stays readable to its owner as history, and none offers anything to do — no countdown
   // (`holdUntil` null), the vault card closed (`open` false); the sync fields the web offers 撤回 / 结束 by are absent then (sync/read.ts).
   const live = o.errandsOn !== false;
-  // Milestone 2's wire (S2) only once something of it is built: as shipped, the same statements and the same keys as milestone 1.
-  const m2 = m2Wire(o.built);
   const socialOn = o.socialOn === true ? "true" : "false";
   const out = new Map<string, ErrandWire>();
   const notices = msgs.filter(isErrandNotice);
@@ -1125,7 +1037,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null. (P2 fix
             -- round 1, D: told by store.ts personSql, not the column target_kind — every Agent errand's card reads this statement.)
             case when ${personSql("e")} and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
-                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}${toPersonBuilt(o.built) ? heldSupplement() : ""}
+                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${M2_FACTS}${heldSupplement()}
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
@@ -1135,7 +1047,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
   );
   const errands = new Map(facts.rows.map((r) => [r.id, r]));
   const notes = await cardNotesOf(q, ids);
-  const vault = await vaultNotesOf(q, notices.filter((m) => m.body.event === "errand_vault"), m2);
+  const vault = await vaultNotesOf(q, notices.filter((m) => m.body.event === "errand_vault"));
   for (const m of notices) {
     const e = errands.get(String(m.body.errandId));
     if (!e) continue;
@@ -1144,7 +1056,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
       case "errand": {
         if (actor !== e.initiator_id) continue;
         // (One life §6: a person card reads as it is — `targetKind`, `expiresAt`, `close`; the web's one rule reads open from them.)
-        const isPersonCard = e.supplement !== undefined && e.target_id === e.target_owner_id;
+        const isPersonCard = e.target_id === e.target_owner_id;
         const card: ErrandCardWire = {
           state: e.state,
           reason: shownReason(e),
@@ -1157,11 +1069,11 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           conversationId: e.conversation_id,
           first: e.first,
           version: Number(e.version),
-          // (The integrated fix round, C: a PERSON card only, once built — X's held supplement while its hold runs, else null.)
+          // (The integrated fix round, C: a PERSON card only — X's held supplement while its hold runs, else null.)
           ...(isPersonCard
             ? {
                 targetKind: "person" as const,
-                supplement: live && e.supplement !== null && e.supplement !== undefined ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null,
+                supplement: live && e.supplement !== null ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null,
                 // Until when P can answer. One life (097, R-deadline): the card's last update (`person_last_at`, else the opening's post;
                 // selected as `opened_at`) + the lifetime; null before the post.
                 expiresAt: e.opened_at == null || o.lifetimeHours === undefined ? null : new Date(e.opened_at.getTime() + o.lifetimeHours * 3_600_000).toISOString(),
@@ -1170,9 +1082,9 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             : {}),
         };
         // (One life §6: a person card has no `consulting` — X never consults its owner through the card.)
-        const more = e.m2 ? ownerCardM2(e.m2) : null;
-        if (more && isPersonCard) delete (more as Partial<ErrandCardM2>).consulting;
-        out.set(m.id, { ownerId: e.owner_id, card: more ? { ...card, ...more } : card });
+        const more = ownerCardM2(e.m2);
+        if (isPersonCard) delete (more as Partial<ErrandCardM2>).consulting;
+        out.set(m.id, { ownerId: e.owner_id, card: { ...card, ...more } });
         break;
       }
       case "errand_received": {
@@ -1187,7 +1099,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           endedBy: e.end_reason === "cancelled" ? (e.ended_by === e.target_owner_id ? "you" : "other") : null,
           version: Number(e.version),
         };
-        out.set(m.id, { ownerId: e.target_owner_id, card: e.m2 ? { ...card, ...receivedCardM2(e.m2) } : card });
+        out.set(m.id, { ownerId: e.target_owner_id, card: { ...card, ...receivedCardM2(e.m2) } });
         break;
       }
       case "errand_vault":
@@ -1197,7 +1109,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
       case "errand_line": {
         const owner = actor === e.initiator_id ? e.owner_id : actor === e.target_id ? e.target_owner_id : null;
         if (owner === null) continue;
-        out.set(m.id, { ownerId: owner, card: m2 ? { code: String(m.body.code), conversationId: e.conversation_id } : { code: String(m.body.code) } });
+        out.set(m.id, { ownerId: owner, card: { code: String(m.body.code), conversationId: e.conversation_id } });
         break;
       }
     }
@@ -1228,12 +1140,9 @@ function receivedCardM2(f: M2Facts): ReceivedCardM2 {
 
 /**
  * A's card of errand `errandId` as A reads it now (`errandWireOf` on the card's delivered message), or null while it is not delivered:
- * what 立即发送 answers with, so the card is drawn again from the answer before the re-publish arrives. With lifted flags typed as
- * milestone 2's card (fix round 2, #8).
+ * what 立即发送 answers with, so the card is drawn again from the answer before the re-publish arrives.
  */
-export function ownerCardOf(q: Queryable, errandId: string, o: WireOptions & { built: LiftedBuilt }): Promise<ErrandCardWireM2 | null>;
-export function ownerCardOf(q: Queryable, errandId: string, o?: WireOptions): Promise<ErrandCardWire | ErrandCardWireM2 | null>;
-export async function ownerCardOf(q: Queryable, errandId: string, o: WireOptions = {}): Promise<ErrandCardWire | ErrandCardWireM2 | null> {
+export async function ownerCardOf(q: Queryable, errandId: string, o: WireOptions = {}): Promise<ErrandCardWireM2 | null> {
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m
       where m.id = (select d.message_id from errand_deliveries d where d.errand_id = $1 and d.kind = 'card' and d.message_id is not null order by d.id limit 1)`,
@@ -1284,23 +1193,19 @@ async function cardNotesOf(q: Queryable, ids: readonly string[]): Promise<Map<st
  *    X posted in the errand's thread S in this exchange: a text message of X's in S posted by a run of this errand that read that revision
  *    or a later one (`errand_revision`), holding the note's text as the verbatim guard reads it (`guardHit`);
  *  - `"said"`: any other 说 — recorded, not (yet) told; at milestone 1 always (a 说 recorded with `applied: false` is never told).
- * `withVersion` (milestone 2, D8; `m2Wire`): each note also carries its version as listed (`en.note_version`) — the version 说 / 都说
- * send back (S4 applies exactly those); and a `said` is listed on the card its 说 was pressed on when that is recorded (`vaultOfferKey`,
- * S5 K1), whatever revision releases it. Without it the statement and the notes are milestone 1's.
+ * Each note carries its listed version so consent applies to exactly the notes shown.
  */
-async function vaultNotesOf(q: Queryable, cards: readonly StoredMessage[], withVersion = false): Promise<Map<string, VaultCardWire["notes"]>> {
+async function vaultNotesOf(q: Queryable, cards: readonly StoredMessage[]): Promise<Map<string, VaultCardWire["notes"]>> {
   const out = new Map<string, VaultCardWire["notes"]>();
   if (cards.length === 0) return out;
   // Milestone 2 (S5 K1, S4 #5): a `said` is on the card that offered it (`vaultOfferKey`'s revision) whatever revision releases it; a `said`
   // with no offer recorded, on the card of its revision or the one below (milestone 1's rule, the only one as shipped).
-  const said = withVersion
-    ? `(en.how = 'said' and coalesce((select split_part(k.key, ':', 5)::int = x.revision from errand_marks k
+  const said = `(en.how = 'said' and coalesce((select split_part(k.key, ':', 5)::int = x.revision from errand_marks k
                                        where starts_with(k.key, '${VAULT_OFFER}' || e.id::text || ':' || en.note_kind || ':' || en.note_id::text || ':') limit 1),
-                                     en.revision in (x.revision, x.revision + 1)))`
-    : "(en.how = 'said' and en.revision in (x.revision, x.revision + 1))";
-  const { rows } = await q.query<{ i: string; kind: "owner" | "self"; id: string; how: "related" | "said" | "unsaid"; text: string | null; released: boolean; listed: number; errand_id: string; version?: string }>(
+                                     en.revision in (x.revision, x.revision + 1)))`;
+  const { rows } = await q.query<{ i: string; kind: "owner" | "self"; id: string; how: "related" | "said" | "unsaid"; text: string | null; released: boolean; listed: number; errand_id: string; version: string }>(
     `select x.i::text, en.note_kind as kind, en.note_id as id, en.how, case when n.version = en.note_version then n.text end as text,
-            (en.revision <= e.revision) as released, en.revision as listed, e.id as errand_id${withVersion ? ", en.note_version as version" : ""}
+            (en.revision <= e.revision) as released, en.revision as listed, e.id as errand_id, en.note_version as version
        from unnest($1::uuid[], $2::int[]) with ordinality as x (errand_id, revision, i)
        join errands e on e.id = x.errand_id
        join errand_notes en on en.errand_id = e.id and en.vault
@@ -1337,7 +1242,7 @@ async function vaultNotesOf(q: Queryable, cards: readonly StoredMessage[], withV
       const text = r.text;
       if ((posted.get(r.errand_id) ?? []).some((p) => p.revision >= r.listed && guardHit(p.text, [{ text, vault: true }]))) answer = "told";
     }
-    out.set(id, [...(out.get(id) ?? []), withVersion ? { kind: r.kind, id: r.id, version: r.version!, text: r.text, answer } : { kind: r.kind, id: r.id, text: r.text, answer }]);
+    out.set(id, [...(out.get(id) ?? []), { kind: r.kind, id: r.id, version: r.version, text: r.text, answer }]);
   }
   for (const m of cards) if (!out.has(m.id)) out.set(m.id, []);
   return out;

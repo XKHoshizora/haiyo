@@ -2,7 +2,6 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { type AskDeps, createAskTool } from "../src/errands/ask.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { type AskPerson, type PersonAsk, type PersonOutcome, storePersonInstruction } from "../src/errands/to-person.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -10,9 +9,6 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-import { pinToPerson } from "./helpers/errands.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, R2 A (tester s08): a reply to "which of the two?" that names one of them selects that one. On a reply to an
@@ -109,7 +105,6 @@ async function askedBack(): Promise<number> {
 }
 
 beforeEach(async () => {
-  Object.assign(BUILT, { toPerson: true });
   judge.calls.splice(0);
   judgeBy(() => true);
   calls.splice(0);

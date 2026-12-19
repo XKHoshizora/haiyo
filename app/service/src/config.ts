@@ -768,7 +768,7 @@ export interface ErrandsConfig {
   crossOwner: boolean;
   /** Principal ids of the owners who may start one; empty: every owner. */
   onlyOwners: string[];
-  /** Messages a side, at most, in one thread: the far fuse (milestone 1 shipped 1; I3's flip 20). */
+  /** Messages a side, at most, in one thread: the far fuse. */
   turnsPerSide: number;
   /** How long a thread lives, in hours. */
   lifetimeHours: number;
@@ -2007,14 +2007,8 @@ function shownSetting(raw: string | undefined, key: string, v: unknown): string 
   return given ? String(v) : `${String(v)}, its default`;
 }
 
-/**
- * What errands need of `ERRANDS` once their steps are built (errands/built.ts `STEPS_BUILT`; the flip review): X's opening is the first of
- * X's counted turns (its fuse), so with `turnsPerSide` 1 a thread meets its far fuse at the opening and Y never answers. Milestone 1's
- * clamp (steps not built: one exchange, whatever `turnsPerSide` says) takes 1. Read where the configuration meets what is built — the
- * errands' service at start-up (errands/service.ts `createErrands`): start-up fails, saying why.
- */
-export function checkErrandsBuilt(errands: Pick<ErrandsConfig, "turnsPerSide">, built: { steps: boolean }): void {
-  if (built.steps && errands.turnsPerSide < 2) {
+export function checkErrandTurns(errands: Pick<ErrandsConfig, "turnsPerSide">): void {
+  if (errands.turnsPerSide < 2) {
     throw new Error(
       `Invalid configuration: ERRANDS: turnsPerSide (${errands.turnsPerSide}) leaves the other Agent no answer — X's opening is the first of X's turns, so a thread would end at it; set at least 2`,
     );

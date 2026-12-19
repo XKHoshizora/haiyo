@@ -3,19 +3,16 @@ import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/po
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, B7a (T13): the engine at M1 — one exchange. Y's one answer posted under its claim brings both sides to their cap
@@ -45,7 +42,7 @@ afterEach(() => {
 });
 const errands: ErrandsDeps = {
   ...errandsNotBuilt,
-  runEnded,
+  routeChecks: async () => ({ outcome: "done", consults: false }),
   askerAdmissible: async () => "ok",
   afterCommit: (errandId, o) => void after.push({ errandId, queued: o?.queued?.run.id ?? null }),
 };
@@ -96,12 +93,13 @@ describe("B7a: one exchange", () => {
     expect(await worker.runOnce()).toBe(true);
     expect(await messagesOf(due.s!, due.y)).toEqual(["周六可以。"]);
     const e = (await readErrand(db, due.errand.id))!;
-    expect([e.state, e.initiatorTurns, e.targetTurns, e.nextSide, e.initiatorOwed, e.targetOwed]).toEqual(["done", 1, 1, null, null, null]);
+    expect([e.state, e.initiatorTurns, e.targetTurns, e.nextSide, e.initiatorOwed, e.targetOwed]).toEqual(["done", 1, 1, null, "final", "final"]);
     expect(e.listeningUntil!.getTime() - e.openedAt!.getTime()).toBe(72 * 3600_000);
     const runs = await runsIn(due.s!);
     expect(runs.map((r) => [r.agent_id === due.x ? "X" : "Y", r.status, r.errand_step, r.errand_report])).toEqual([
       ["Y", "done", "answer", null],
       ["X", "queued", "report", "final"],
+      ["Y", "queued", "report", "final"],
     ]);
     expect([runs[1]!.lane, runs[1]!.caller_id, runs[1]!.triggered_by]).toEqual(["own", a.id, "human"]);
     expect(metrics.filter((m) => m.metric === "errand_turns")).toEqual([expect.objectContaining({ metric: "errand_turns", n: 1 })]);
@@ -170,6 +168,6 @@ describe("B7a: one exchange", () => {
       ["done", "answer", null],
       ["queued", "report", "final"],
     ]);
-    expect((await readErrand(db, due.errand.id))!.initiatorOwed).toBe(null);
+    expect((await readErrand(db, due.errand.id))!.initiatorOwed).toBe("final");
   });
 });

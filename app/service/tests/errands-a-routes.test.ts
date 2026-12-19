@@ -9,13 +9,11 @@ import { addDelivery, disclosedSet } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands, lane A, A11 (docs/design/2026-11-28-errands-plan.md, A11 and its added sentences; fix round 3, need 7): the four routes — 撤回
@@ -116,7 +114,7 @@ describe("结束 (end)", () => {
     expect(await post(c, url, {})).toEqual(NOT_FOUND);
     expect(await post(a, url, {})).toEqual({ status: 200, json: { ok: true } });
     expect(await row(s.errand.id)).toMatchObject({ state: "ended", end_reason: "cancelled", ended_by: a.id });
-    expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows).toEqual([{ owner_id: a.id, code: "ended_self" }]);
+    expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by code desc", [s.errand.id])).rows).toEqual([{ owner_id: a.id, code: "ended_self" }, { owner_id: b.id, code: "ended_b" }]);
     expect(await post(a, url, {})).toEqual(NOT_FOUND);
     expect(await post(b, url, {})).toEqual(NOT_FOUND);
   });
@@ -133,7 +131,7 @@ describe("结束 (end)", () => {
     );
     expect(await post(b, `/api/errands/${s.errand.id}/end`, {})).toEqual({ status: 200, json: { ok: true } });
     expect(await row(s.errand.id)).toMatchObject({ state: "ended", end_reason: "cancelled", ended_by: b.id });
-    expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows).toEqual([{ owner_id: a.id, code: "ended_other" }]);
+    expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [s.errand.id])).rows).toEqual([{ owner_id: a.id, code: "ended_other" }, { owner_id: b.id, code: "ended_self" }]);
     expect((await db.query("select status from agent_runs where id = $1", [run.rows[0]!.id])).rows[0]!.status).toBe("cancelled");
     const [received] = await cardsOf(b, yOwn);
     expect(received.system.card).toMatchObject({ state: "ended", endedBy: "you" });
@@ -199,17 +197,17 @@ describe("说 and 这次别说", () => {
     await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "vault", n: 0 }));
     await deliverAll(s.errand.id);
     const url = `/api/errands/${s.errand.id}/notes/owner/${n.id}`;
-    expect(await post(a, url, { say: true })).toEqual({ status: 200, json: { applied: false } });
+    expect(await post(a, url, { say: true, revision: 0, notes: [{ kind: "owner", id: n.id, version: n.version }] })).toEqual({ status: 200, json: { applied: false } });
     expect((await db.query("select how, revision from errand_notes where errand_id = $1", [s.errand.id])).rows).toEqual([{ how: "said", revision: 1 }]);
     expect((await row(s.errand.id)).state).toBe("holding");
     expect((await disclosedSet(db, s.errand.id)).notes).toEqual([]);
     const vault = (await cardsOf(a, s.own)).find((m: { system: { event: string } }) => m.system.event === "errand_vault");
     expect(vault.system.card.notes).toMatchObject([{ id: n.id, answer: "said" }]);
-    expect(await post(a, url, { say: true })).toEqual(NOT_FOUND);
+    expect(await post(a, url, { say: true, revision: 0, notes: [{ kind: "owner", id: n.id, version: n.version }] })).toEqual(NOT_FOUND);
     // 不说 then: unsaid at the revision; 说 again: staged again.
     expect(await post(a, url, { say: false })).toEqual({ status: 200, json: { applied: false } });
     expect((await db.query("select how, revision from errand_notes where errand_id = $1", [s.errand.id])).rows).toEqual([{ how: "unsaid", revision: 0 }]);
-    expect(await post(a, url, { say: true })).toEqual({ status: 200, json: { applied: false } });
+    expect(await post(a, url, { say: true, revision: 0, notes: [{ kind: "owner", id: n.id, version: n.version }] })).toEqual({ status: 200, json: { applied: false } });
     expect(counted("errand_vault_card").map((o) => o.answer)).toEqual(["said", "unsaid", "said"]);
   });
 
@@ -219,12 +217,14 @@ describe("说 and 这次别说", () => {
     const n2 = await vaultNote(a, "我在准备换工作");
     await list(s.errand.id, 0, n1, "related");
     await list(s.errand.id, 0, n2, "related");
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "vault", n: 0 }));
+    await deliverAll(s.errand.id);
     const url = `/api/errands/${s.errand.id}/notes`;
     expect(await post(b, url, { say: false })).toEqual(NOT_FOUND);
     expect(await post(a, url, { say: false })).toEqual({ status: 200, json: { applied: false } });
     expect((await db.query("select how from errand_notes where errand_id = $1 order by note_id", [s.errand.id])).rows).toEqual([{ how: "unsaid" }, { how: "unsaid" }]);
     expect(await post(a, url, { say: false })).toEqual(NOT_FOUND);
-    expect(await post(a, url, { say: true })).toEqual({ status: 200, json: { applied: false } });
+    expect(await post(a, url, { say: true, revision: 0, notes: [n1, n2].map((n) => ({ kind: "owner", id: n.id, version: n.version })) })).toEqual({ status: 200, json: { applied: true } });
     expect((await db.query("select how, revision from errand_notes where errand_id = $1 order by note_id", [s.errand.id])).rows).toEqual([
       { how: "said", revision: 1 },
       { how: "said", revision: 1 },

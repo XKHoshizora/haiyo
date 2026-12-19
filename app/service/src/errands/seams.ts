@@ -1,4 +1,3 @@
-import type { Built } from "./basis.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
@@ -6,10 +5,7 @@ import type { Tx } from "../db.ts";
 import type { MessageBody } from "../messages/model.ts";
 import type { ErrandRow, QueuedTurn, RouteOutcome, RouteScores, RunErrand, ToolState } from "./types.ts";
 
-/**
- * Errands (托办), ring 1: the cross-lane functions, one name each (docs/design/2026-11-28-errands-plan.md, Step 0, Task 0.2). `ErrandsDeps`
- * is what `app.deps.errands` is. Lane A provides all but `runEnded`, which is lane B's. FROZEN from Step 0's merge.
- */
+/** Operations the application exposes through `app.deps.errands`. */
 
 export type AskTool = (run: { runId: string; agentId: string; ownerId: string; conversationId: string }) => Promise<{ state: ToolState; handles?: string[]; peer?: string }>;
 /**
@@ -53,9 +49,8 @@ export type AskerAdmissible = (
   config: Pick<Config, "errands" | "others" | "siteTimezone">,
   errand: ErrandRow,
   now: Date,
-  o?: { kind?: "answer" | "report"; built?: Built },
+  o?: { kind?: "answer" | "report" },
 ) => Promise<"ok" | "asker_share">;
-export type GuardText = (errandId: string, cleanedText: string) => Promise<boolean>;
 /**
  * The one place a queued errand run is told to the worker: it wakes the worker for `queued`, and pushes the run to its owner only when
  * `queued.errand.own` is false.
@@ -69,7 +64,7 @@ export type AfterCommit = (errandId: string, o?: { ended?: EndedRuns | null; que
 export type RunEnded = (t: Tx, run: RunErrand, end: RunEnd) => Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null }>;
 
 export interface ErrandsDeps { ask: AskTool; acceptOpening: AcceptOpening; acceptExtension: AcceptExtension; routeChecks: RouteChecks;
-  consultOwner: ConsultOwner; askerAdmissible: AskerAdmissible; guardText: GuardText; afterCommit: AfterCommit; runEnded: RunEnded;
+  consultOwner: ConsultOwner; askerAdmissible: AskerAdmissible; afterCommit: AfterCommit;
   sweep(): Promise<void>; idle(): Promise<void> }
 
 const notBuilt = (): Promise<never> => Promise.reject(new Error("errands: not built"));
@@ -82,9 +77,7 @@ export const errandsNotBuilt: ErrandsDeps = Object.freeze({
   routeChecks: notBuilt,
   consultOwner: notBuilt,
   askerAdmissible: notBuilt,
-  guardText: notBuilt,
   afterCommit: () => {},
-  runEnded: notBuilt,
   sweep: () => Promise.resolve(),
   idle: () => Promise.resolve(),
 });

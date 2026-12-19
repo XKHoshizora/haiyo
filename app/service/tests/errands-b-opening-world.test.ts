@@ -5,7 +5,7 @@ import { createToolbox } from "../src/agents/tools/index.ts";
 import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { lateMessage, runEnded } from "../src/errands/engine.ts";
+import { lateMessage } from "../src/errands/engine.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
@@ -13,13 +13,11 @@ import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
-pinMilestone1();
 
 /**
  * Errands lane B, fix round 2 (controller rulings 2, 3, 4): THE OPENING'S WORLD ENDS AT THE INSTRUCTION — neither its history nor its
@@ -55,7 +53,6 @@ const config = (): Config => ({
 let accepted: string[] = [];
 const errands: ErrandsDeps = {
   ...errandsNotBuilt,
-  runEnded,
   acceptOpening: async (_runId, text) => {
     accepted.push(text);
     return "held";
@@ -248,7 +245,9 @@ describe("timestamps are compared inside PostgreSQL (ruling 4)", () => {
     const e = await seedErrand(app, { a, b, state: "done" });
     const out = await db.tx(async (t) => {
       await lockConversation(t, e.s!);
-      await t.query("update errands set listening_until = now() + interval '1 microsecond' where id = $1", [e.errand.id]);
+      const opening = await insertMessage(t, e.s!, e.x, "text", { text: "OK" }, `errand:${e.errand.id}:opening`);
+      await t.query("update errands set end_seq = $2, listening_until = now() + interval '1 microsecond' where id = $1", [e.errand.id, opening.seq]);
+      await insertMessage(t, e.s!, b.id, "text", { text: "OK" }, null);
       return lateMessage(t, e.s!, b.id, { errands: { lateReports: 2 } });
     });
     expect(out?.queued).not.toBeNull();

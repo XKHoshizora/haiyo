@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BUILT, lockForPost } from "../src/errands/basis.ts";
+import { lockForPost } from "../src/errands/basis.ts";
 import { endDeferred } from "../src/errands/deferred.ts";
 import { closePerson, haltPerson, personOpen, type How } from "../src/errands/person-close.ts";
 import { endErrand, isHalted, lockErrand, owe, personCloseSql, readErrand, settleErrand } from "../src/errands/store.ts";
@@ -23,7 +23,7 @@ const closeNow = (id: string, how: How) =>
     const head = (await readErrand(t, id))!;
     await lockForPost(t, head);
     const e = (await lockErrand(t, id))!;
-    return closePerson(t, e, how, { built: BUILT });
+    return closePerson(t, e, how);
   });
 const finalsOf = async (id: string) => (await h.owedOf(id)).filter((o) => o.kind === "final");
 const endSeq = async (id: string) => (await h.errandRow(id)).end_seq as number;
@@ -70,7 +70,7 @@ describe("B1: no ending deletes a fixed report obligation", () => {
     await db.query("insert into errand_marks (key) values ($1)", [`errand-halted:${id}|unavailable|lost|initiator`]);
     await db.tx(async (t) => {
       await lockForPost(t, (await readErrand(t, id))!);
-      return endErrand(t, id, "unavailable", { cause: "lost", side: "initiator", built: BUILT });
+      return endErrand(t, id, "unavailable", { cause: "lost", side: "initiator" });
     });
     expect(await h.errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "lost" });
     expect((await db.query("select 1 from errand_extensions where errand_id = $1", [id])).rowCount).toBe(0);
@@ -251,7 +251,7 @@ describe("the halt: haltPerson, then endDeferred closes through closePerson", ()
     expect(await isHalted(db, id)).toBe(true);
     expect((await h.runsOf(id)).map((r) => r.status)).toEqual(["cancelled"]);
     await db.tx(async (t) => expect(await personOpen(t, (await lockErrand(t, id))!, Date.now(), { config: w.app.deps.config })).toEqual({ closed: true }));
-    await endDeferred({ db, built: BUILT }, id);
+    await endDeferred({ db }, id);
     expect(await h.errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable", end_side: "target" });
     expect((await h.linesOf(id)).sort()).toEqual(["supplement_unsent", "unreachable"]);
     expect((await finalsOf(id)).length).toBe(1);
@@ -303,7 +303,7 @@ describe("R-open and the loud guards", () => {
 
   test("settleErrand throws for a person card; owe refuses a final or a late on an open person card (an Agent's paths: their suites)", async () => {
     const { id } = await h.openCard();
-    await expect(db.tx((t) => settleErrand(t, id, 72, { built: BUILT }))).rejects.toThrow(/person/);
+    await expect(db.tx((t) => settleErrand(t, id, 72, {}))).rejects.toThrow(/person/);
     await expect(db.tx((t) => owe(t, id, "initiator", "final", { keep: true }))).rejects.toThrow(/person/);
     await expect(db.tx((t) => owe(t, id, "initiator", "late", { keep: true }))).rejects.toThrow(/person/);
     await db.tx((t) => owe(t, id, "initiator", "interim", { keep: true }));

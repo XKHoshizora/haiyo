@@ -10,7 +10,6 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { removeMember } from "../conversations/groups.ts";
 import type { Db, Tx } from "../db.ts";
-import type { Built } from "../errands/basis.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
@@ -240,7 +239,6 @@ export interface EraseDeps {
   conversations: ConversationEvents;
   log: Pick<FastifyBaseLogger, "error" | "info">;
   config?: Pick<Config, "errands">;
-  built?: Built;
   /** A memory notice whose lines changed, sent again to its owner's open pages (sync/hub.ts `pushNoticeAgain`). Absent: nobody now. */
   noticeAgain?: (conversationId: string, ownerId: string, seq: number) => void;
   /** The reply worker's port, to announce what an Agent's leaving ended (none: nothing is at work, the request stopped it all). */
@@ -262,7 +260,7 @@ async function retireAgent(deps: EraseDeps, ownerId: string, agentId: string): P
     await setAgentState(t, agent, { deleted: true }, []);
     const friends = await endFriendshipsOfAgent(t, agentId);
     const groups = await leaveAgentGroups(t, leaving, groupIds);
-    const interrupted = await interruptRuns(t, agent, "agent_deleted", deps.config, deps.built);
+    const interrupted = await interruptRuns(t, agent, "agent_deleted", deps.config);
     await discardPendingOf(t, ownerId, agentId);
     await t.query("delete from agent_appellations where agent_id = $1", [agentId]);
     await expireOfAgent(t, agentId);

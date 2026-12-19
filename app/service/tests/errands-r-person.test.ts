@@ -8,18 +8,15 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { pinToPerson } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, task R (etp-R-prompt.md; what twelve real-model conversations on the acceptance site showed), R1 — a person card
  * never waits on the owner and never locks the friend out: (a) a card consulting A holds nothing, (b) one life (replacing R1b): a card X
  * answered stays open until its one close (later words reach A as reports), (c) no report is told twice. Driven through the app's own
- * worker, errands service and judge seams, as the integrated fix round's suite drives them. `BUILT.toPerson` pinned for this file.
+ * worker, errands service and judge seams, as the integrated fix round's suite drives them.
  * Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };

@@ -6,7 +6,6 @@ import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
 import type { Owed, QueuedTurn, Side } from "../src/errands/types.ts";
@@ -41,7 +40,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const log = { info: () => {}, warn: () => {}, error: () => {} };
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: (errandId, o) => void door.push({ errandId, ended: o?.ended, queued: o?.queued }) };
+const errands: ErrandsDeps = { ...errandsNotBuilt, afterCommit: (errandId, o) => void door.push({ errandId, ended: o?.ended, queued: o?.queued }) };
 
 function rig(gateway: ScriptedGateway = scriptedGateway(), ask?: ErrandsDeps["ask"]): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
   const config = configWith();

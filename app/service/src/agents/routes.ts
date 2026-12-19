@@ -702,7 +702,7 @@ export function registerAgentRoutes(
           const friends = "deleted" in change && changed ? await endFriendshipsOfAgent(t, current.id) : null;
           const groups = await leaveAgentGroups(t, leaving, groupIds);
           const interrupted = stopping
-            ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config, app.deps.built)
+            ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config)
             : changed
               ? await endWhatPauseMissed(t, current)
               : null;

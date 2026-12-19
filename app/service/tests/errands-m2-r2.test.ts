@@ -8,8 +8,7 @@ import { CONSULT_OWNER, createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
-import { basisHash, BUILT, type Built, type QueueClamp } from "../src/errands/basis.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { loadStep } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
@@ -20,25 +19,19 @@ import { insertMessage } from "../src/messages/model.ts";
 import { orderedPair } from "../src/social/pair.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
-/**
- * Errands milestone 2, R2 (docs/design/2026-12-01-errands-m2-plan.md, the task table's row R2; D5, D6, D4): X's step — its input (D5), one
- * snapshot with the guard state and `errand_basis` on the run, the guard and `reveals` outside any transaction, the post under basis.ts's
- * order with the basis re-validated and one regeneration (D6); `consult_owner` for `step` and `answer` (D4). Every rule runs with the clamp
- * lifted through the `built` dependency (as I3's flip will); with the shipped constants milestone 1 is unchanged. The app here is SHIPPED.
- */
+/** The step runs with a revalidated basis and offers consultation to each side. */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 
 const config = (): Config => ({
@@ -53,14 +46,12 @@ const cleanJudge = (): ScriptedJudge => scriptedJudge().answer(() => ({ "reveals
 
 type Consulted = Array<{ runId: string; about: string }>;
 function rig(
-  built: Built,
   o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean; routeAsked?: { n: number }; freeDailyMicro?: bigint; config?: Config } = {},
 ) {
   const c = { ...(o.config ?? config()), ...(o.freeDailyMicro !== undefined ? { freeDailyMicro: o.freeDailyMicro } : {}) };
   const consulted = o.consulted ?? [];
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
-    runEnded,
     askerAdmissible: async () => "ok",
     afterCommit: () => {},
     consultOwner: async (run, about) => (consulted.push({ runId: run.runId, about }), "noted"),
@@ -79,7 +70,6 @@ function rig(
     reads,
     log,
     errands,
-    built,
     toolbox,
     judge: o.judge === undefined ? cleanJudge() : o.judge,
   });
@@ -162,7 +152,6 @@ async function stepReady(tag: string): Promise<Step> {
   return { ...e, s, a, b, run: queued.run.id };
 }
 
-
 const requestOf = (g: ScriptedGateway, i: number) => JSON.stringify({ system: g.calls[i]!.system, messages: g.calls[i]!.messages });
 const xMessages = async (s: string, x: string) => (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 order by seq", [s, x])).rows.map((r) => r.text);
 const runsOf = async (errandId: string) =>
@@ -186,7 +175,7 @@ describe("R2 (D5): X's step input — the listed set, released instructions, the
 
   test("the request holds the opening, revision 1's instruction, the listed note and the thread — never revision 0's, unlisted, vault, staged, hearsay or another conversation", async () => {
     const st = await stepReady("leak");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("好的，我问问主人几点合适。");
     expect(await r.worker.runOnce()).toBe(true);
     const request = requestOf(r.gateway, 0);
@@ -206,7 +195,7 @@ describe("R2 fix round 1, finding 5: the step's input — the whole thread when 
     await say(st.s, st.y, "长".repeat(4000), "long-2");
     await db.query("update errands set thread_seq = (select max(seq) from messages where conversation_id = $2) where id = $1", [st.errand.id, st.s]);
     await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2) where id = $1", [st.run, st.s]);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("好的，那就下午。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(requestOf(r.gateway, 0)).toContain(ALWAYS.b);
@@ -241,7 +230,7 @@ describe("R2 fix round 1, finding 5: the step's input — the whole thread when 
           return fn(proxy as Tx);
         }),
     };
-    const r = rig(LIFTED, { db: changing });
+    const r = rig({ db: changing });
     r.gateway.reply("好的。");
     expect(await r.worker.runOnce()).toBe(true);
     const request = requestOf(r.gateway, 0);
@@ -253,7 +242,7 @@ describe("R2 fix round 1, finding 5: the step's input — the whole thread when 
 describe("R2 (D6): one snapshot, errand_basis, the checks outside the transaction, the post re-validated", () => {
   test("errand_basis on the run is the record of the guard state its input was read in", async () => {
     const st = await stepReady("basis");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("好的。");
     expect(await r.worker.runOnce()).toBe(true);
     const runs = await runsOf(st.errand.id);
@@ -264,7 +253,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
   test("the verbatim guard holds the post: a vault note's words → nothing posted, the thread ends private, X's final owed", async () => {
     const st = await stepReady("guard");
     const routeAsked = { n: 0 };
-    const r = rig(LIFTED, { routeAsked });
+    const r = rig({ routeAsked });
     r.gateway.reply("我主人下周三去医院复查，所以周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
@@ -281,7 +270,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     for (const [tag, judge] of [["rev", scriptedJudge().answer(() => ({ "reveals_*": 0.9 }))], ["nojudge", null]] as const) {
       const st = await stepReady(tag);
       const routeAsked = { n: 0 };
-      const r = rig(LIFTED, { judge, routeAsked });
+      const r = rig({ judge, routeAsked });
       r.gateway.reply("主人那天要去看病，所以改到周六。");
       expect(await r.worker.runOnce()).toBe(true);
       expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
@@ -299,7 +288,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
   test("finding 6: A's judge count used up at a step's reveals → A is told privacy_spent", async () => {
     const st = await stepReady("spent");
     await db.query("insert into errand_judge_usage (owner_id, day, calls) select $1, current_date + d, 1000000 from generate_series(-1, 1) d", [st.a.id]);
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("主人那天要去看病，所以改到周六。");
     expect(await r.worker.runOnce()).toBe(true);
     const e = (await readErrand(db, st.errand.id))!;
@@ -312,7 +301,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
   // step had to fit its own worst case and a final page's beside everything else running, and an errand ended as if A had no points.)
   test("whatever is left of A's points admits the step, whatever it may cost: the last micro-point does, and the errand goes on", async () => {
     const st = await stepReady("lastpoint");
-    const r = rig(LIFTED, { freeDailyMicro: 1n });
+    const r = rig({ freeDailyMicro: 1n });
     r.gateway.reply("好的，周六见。", { usage: { inputTokens: 900, outputTokens: 20 } });
     expect(await r.worker.runOnce()).toBe(true);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，周六见。"]);
@@ -332,7 +321,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
         [st.a.id],
       )
     ).rows[0]!.id;
-    const r = rig(LIFTED, { freeDailyMicro: 1_000n });
+    const r = rig({ freeDailyMicro: 1_000n });
     await r.worker.runOnce();
     expect(r.gateway.calls.length).toBe(0);
     expect((await db.query("select status, held_back_by from agent_runs where id = $1", [st.run])).rows).toEqual([{ status: "queued", held_back_by: [other] }]);
@@ -347,7 +336,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
 
   test("I3 step 6 (§5): nothing is left of A's points → no call; the thread stops, A is told points_self, B peer_stopped", async () => {
     const st = await stepReady("nopts");
-    const r = rig(LIFTED, { freeDailyMicro: 0n });
+    const r = rig({ freeDailyMicro: 0n });
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls.length).toBe(0);
     const e = (await readErrand(db, st.errand.id))!;
@@ -364,7 +353,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     const st = await stepReady("moved");
     const moveVault = (text: string) => db.query("update owner_notes set text = $2, updated_at = clock_timestamp() where owner_id = $1 and vault", [st.a.id, text]);
     for (const [i, text] of ["别的秘密一号", "别的秘密二号"].entries()) {
-      const r = rig(LIFTED);
+      const r = rig();
       const hold = r.gateway.hang();
       const running = r.worker.runOnce();
       await hold.reached;
@@ -379,7 +368,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
       expect((await db.query<{ requeued: boolean }>("select requeued from errands where id = $1", [st.errand.id])).rows[0]!.requeued).toBe(i === 1);
     }
     // The third attempt rests on what is now: posted.
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.reply("好的，周六见。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，周六见。"]);
@@ -390,7 +379,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     const moveVault = (text: string) => db.query("update owner_notes set text = $2, updated_at = clock_timestamp() where owner_id = $1 and vault", [st.a.id, text]);
     const requeued = async () => (await db.query<{ requeued: boolean }>("select requeued from errands where id = $1", [st.errand.id])).rows[0]!.requeued;
     for (const [i, text] of ["秘密一", "秘密二", "秘密三", "秘密四"].entries()) {
-      const r = rig(LIFTED);
+      const r = rig();
       const hold = r.gateway.hang();
       const running = r.worker.runOnce();
       await hold.reached;
@@ -424,7 +413,7 @@ describe("R2 fix round 1, finding 1: a lifted step posts only with its checks an
     return { st, real };
   }
   const post = (st: Step, step?: StepPost) =>
-    db.tx((t) => postAsAgent(t, st.x, st.s, st.run, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", st.errand.id, LIFTED, step));
+    db.tx((t) => postAsAgent(t, st.x, st.s, st.run, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", st.errand.id, step));
   const unposted = async (st: Step) => {
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
     const e = (await readErrand(db, st.errand.id))!;
@@ -432,13 +421,13 @@ describe("R2 fix round 1, finding 1: a lifted step posts only with its checks an
     expect((await db.query("select interrupted from agent_runs where id = $1", [st.run])).rows[0]!.interrupted).toBe("errand_ended");
   };
 
-  test("lifted, a step handed to the post without its checks (no StepPost) posts nothing and claims nothing", async () => {
+  test("a step handed to the post without its checks (no StepPost) posts nothing and claims nothing", async () => {
     const { st } = await admitted("nocheck", (real) => real);
     expect(await post(st)).toEqual({ refused: "errand_ended" });
     await unposted(st);
   });
 
-  test("lifted, a StepPost whose basis is not the one written with the run's admission posts nothing", async () => {
+  test("a StepPost whose basis is not the one written with the run's admission posts nothing", async () => {
     for (const [tag, stored] of [["otherbasis", () => "0".repeat(64)], ["nobasis", () => null]] as const) {
       const { st, real } = await admitted(tag, stored);
       expect(await post(st, { basis: real, revision: 1, text: "那周六中午？", verdict: "clean" })).toEqual({ refused: "errand_ended" });
@@ -446,7 +435,7 @@ describe("R2 fix round 1, finding 1: a lifted step posts only with its checks an
     }
   });
 
-  test("lifted, the same step with its checks and its admitted basis posts", async () => {
+  test("the same step with its checks and its admitted basis posts", async () => {
     const { st, real } = await admitted("checked", (r) => r);
     const posted = await post(st, { basis: real, revision: 1, text: "那周六中午？", verdict: "clean" });
     expect(posted !== null && "message" in posted).toBe(true);
@@ -513,7 +502,7 @@ describe("R2 (D6): the post's lock order is basis.ts's", () => {
   test("pair locks → S → both Agents → Y's contacts → the errand → A's room → X's room → X's hearsay → the re-check → the message", async () => {
     const st = await stepReady("order");
     const into: Sent[][] = [];
-    const r = rig(LIFTED, { db: recording(into) });
+    const r = rig({ db: recording(into) });
     r.gateway.reply("好的，周六下午见。");
     expect(await r.worker.runOnce()).toBe(true);
     const post = into.find((sent) => sent.some((x) => /insert into messages/.test(flat(x.text))))!;
@@ -551,7 +540,7 @@ describe("R2 (D6): the post's lock order is basis.ts's", () => {
 describe("R2 (D4): consult_owner for the step and the answer", () => {
   test("the step is offered consult_owner alone; its call reaches the service with the run and `about`, the model is told the state", async () => {
     const st = await stepReady("consult");
-    const r = rig(LIFTED);
+    const r = rig();
     r.gateway.callTools([{ name: CONSULT_OWNER, input: { about: "周六几点有空" } }]);
     r.gateway.reply("我先问问主人几点方便。");
     expect(await r.worker.runOnce()).toBe(true);
@@ -561,52 +550,30 @@ describe("R2 (D4): consult_owner for the step and the answer", () => {
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "我先问问主人几点方便。"]);
   });
 
-  test("Y's answer: offered consult_owner lifted; clamped, exactly milestone 1's tools", async () => {
-    const tools: Record<string, string[]> = {};
-    const systems: Record<string, string> = {};
-    for (const [tag, built] of [["lifted", LIFTED], ["clamped", CLAMPED]] as const) {
-      const a = await signUp(app, `r2aa_${tag}`);
-      const b = await signUp(app, `r2ab_${tag}`);
-      const e = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
-      await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
-      await say(e.s!, e.x, "你好。", `errand:${e.errand.id}:opening`);
-      await db.query("update errands set initiator_turns = 1, thread_seq = 1, next_side = 'target' where id = $1", [e.errand.id]);
-      await db.tx(async (t) => {
-        await lockConversation(t, e.s!);
-        return queueTurn(t, e.errand.id, "target", "answer", { built, turnsPerSide: 20 });
-      });
-      const r = rig(built);
-      r.gateway.reply("好。");
-      expect(await r.worker.runOnce()).toBe(true);
-      tools[tag] = (r.gateway.calls[0]?.tools ?? []).map((t) => t.name);
-      systems[tag] = r.gateway.calls[0]?.system ?? "";
-      await dropQueued(e.errand.id);
-    }
-    expect(tools.lifted).toEqual([...tools.clamped!, CONSULT_OWNER]);
-    expect(tools.clamped).not.toContain(CONSULT_OWNER);
-    // (Fix round 1, finding 10: the system text follows the offer — lifted, the tools passage names consult_owner after the others; clamped
-    // it says nothing of it, milestone 1's passage.)
-    expect(systems.lifted).toContain(CONSULT_ALSO);
-    expect(systems.clamped).not.toContain(CONSULT_OWNER);
+  test("Y’s answer is offered consult_owner", async () => {
+    const a = await signUp(app, "r2aa");
+    const b = await signUp(app, "r2ab");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
+    await say(e.s!, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, thread_seq = 1, next_side = 'target' where id = $1", [e.errand.id]);
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return queueTurn(t, e.errand.id, "target", "answer", { turnsPerSide: 20 });
+    });
+    const r = rig();
+    r.gateway.reply("好。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const tools = (r.gateway.calls[0]?.tools ?? []).map((t) => t.name);
+    const system = r.gateway.calls[0]?.system ?? "";
+    await dropQueued(e.errand.id);
+    expect(tools).toContain(CONSULT_OWNER);
+    expect(system).toContain(CONSULT_ALSO);
   });
 });
 
-describe("R2: milestone 1 unchanged", () => {
-  test("clamped, a step at turn 2 is never begun (the clamp), so nothing of R2's runs", async () => {
-    const st = await stepReady("clamped");
-    const r = rig(CLAMPED);
-    r.gateway.reply("不该发出。");
-    await r.worker.runOnce();
-    expect(r.gateway.calls.length).toBe(0);
-    expect((await runsOf(st.errand.id)).every((x) => x.basis === null)).toBe(true);
-  });
-});
-
-// I3's flip: the constants are lifted, so as shipped the press route IS a route — its answer is the route's, not the unknown path's. (The
-// clamp's answer, the app's own 404 before any statement, is errands-m2-s5-shipped's, its app pinned to `CLAMPED`.)
-describe("R2, carried C3: the press route is a route once built — as shipped since I3's flip", () => {
+describe("R2, carried C3: the summary route", () => {
   test("shipped, POST /api/errands/:id/summary is the route's own answer (statements read), not the router's 404 for an unknown path", async () => {
-    expect(BUILT.steps).toBe(true);
     const a = await signUp(app, "r2c3a");
     const b = await signUp(app, "r2c3b");
     const s = await seedErrand(app, { a, b, state: "done" });

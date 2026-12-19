@@ -4,26 +4,23 @@ import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import { readRecord } from "../src/errands/askback.ts";
-import { BUILT } from "../src/errands/basis.ts";
 import { storeAskNames } from "../src/errands/deliver.ts";
 import { continuationOf } from "../src/errands/extension.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { askPerson, type AskPerson } from "../src/errands/to-person.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { pinToPerson, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-
-pinToPerson();
 
 /**
  * An errand to a person, the integrated fix round (etp-INT-fix-prompt.md), A and B — F1's binding never guesses, and the bound errand is the
  * one written: (A i) a turn quoting a message that is no errand report is bound to nothing; (A ii) a delayed report of a superseded person
  * errand stops adjacency (an older thread's report behind it never receives the reply); (B) the errand `continuationOf` bound is carried into
  * `askPerson`'s locked write — closed meanwhile → a NEW errand to P answering the report; another card to P opened meanwhile → never extended.
- * `BUILT.toPerson` pinned for this file. Synthetic data.
+ * Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 const judge = scriptedJudge();
@@ -130,7 +127,6 @@ beforeEach(async () => {
 });
 
 describe("A (i): a turn quoting a message that is no errand report is bound to nothing", () => {
-  test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 
   test("A's own earlier private message quoted, a person report the nearest above: unbound (no adjacency)", async () => {
     const own = await message(x.own, a.id, { text: "我下周三去医院" });

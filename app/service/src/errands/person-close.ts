@@ -1,7 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
-import { BUILT, lockForPost, type Built, type QueueClamp } from "./basis.ts";
+import { lockForPost, type QueueClamp } from "./basis.ts";
 import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import { removeSupplement } from "./extension.ts";
@@ -65,11 +65,11 @@ export async function personOpen(t: Queryable, e: ErrandRow, now: number, deps: 
 }
 
 /**
- * The queue's clamp right after a close: what is built, and no turns at all (`turnsPerSide` 0). A closed card owes no `step` — its
+ * The queue's clamp right after a close: no turns at all (`turnsPerSide` 0). A closed card owes no `step` — its
  * ending dropped every obligation with no endpoint — and a `final` or a `late` is never held back by the turns' cap (basis.ts
  * `heldBackSql` reads it of `step` / `answer` only), so the configured cap is not needed here, and none is pretended.
  */
-const finalsClamp = (built: Built): QueueClamp => ({ built, turnsPerSide: 0 });
+const finalsClamp = (): QueueClamp => ({ turnsPerSide: 0 });
 
 /** What a close did: the runs its ending ended, and X's final when it was queued now (for the caller to announce). */
 export interface Closed {
@@ -86,8 +86,7 @@ export interface Closed {
  * mark and the acceptance marks gone, the card's push marked. A closing line is held until the final or its told refusal (deliver.ts
  * `CLOSING_HELD`). A card not yet opened (`drafting`, `holding`: no S) ends by plain `endErrand`. Not live → null, nothing written.
  */
-export async function closePerson(t: Tx, e: ErrandRow, how: How, deps: { built?: Built } = {}): Promise<Closed | null> {
-  const built = deps.built ?? BUILT;
+export async function closePerson(t: Tx, e: ErrandRow, how: How): Promise<Closed | null> {
   const o = {
     ...(how.by !== undefined ? { by: how.by } : {}),
     ...(how.cause !== undefined ? { cause: how.cause } : {}),
@@ -108,10 +107,10 @@ export async function closePerson(t: Tx, e: ErrandRow, how: How, deps: { built?:
   let queued: QueuedTurn | null = null;
   if (await personNews(t, e.id)) {
     await oweFinal(t, e.id, "initiator");
-    queued = await takeFinals(t, e.id, finalsClamp(built));
+    queued = await takeFinals(t, e.id, finalsClamp());
   }
   await t.query("delete from errand_marks where starts_with(key, $1) or starts_with(key, $2)", [haltedPrefix(e.id), `errand-accepted:${e.id}:`]);
-  await bumpCard(t, e.id, built);
+  await bumpCard(t, e.id);
   return { ended, queued };
 }
 
@@ -122,7 +121,7 @@ export async function closePerson(t: Tx, e: ErrandRow, how: How, deps: { built?:
  * `closePerson`. A card not yet opened ends at once (`endErrand`). The caller holds the errand's row.
  */
 export async function haltPerson(t: Tx, id: string, how: Pick<How, "reason" | "by" | "cause" | "side">): Promise<EndedRuns | null> {
-  return endOrHalt(t, id, how.reason, { ...(how.by !== undefined ? { by: how.by } : {}), ...(how.cause !== undefined ? { cause: how.cause } : {}), ...(how.side !== undefined ? { side: how.side } : {}) }, true);
+  return endOrHalt(t, id, how.reason, { ...(how.by !== undefined ? { by: how.by } : {}), ...(how.cause !== undefined ? { cause: how.cause } : {}), ...(how.side !== undefined ? { side: how.side } : {}) });
 }
 
 /**
@@ -141,7 +140,7 @@ export async function closePersonNow(deps: PostDeps, errandId: string): Promise<
     if (!e) return;
     const open = await personOpen(t, e, (deps.now ?? Date.now)(), deps);
     if (typeof open === "string" || !("close" in open)) return;
-    closed = await closePerson(t, e, open.close, deps.built ? { built: deps.built } : {});
+    closed = await closePerson(t, e, open.close);
   });
   const c = closed as Closed | null;
   if (c === null) return false;

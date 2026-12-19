@@ -6,8 +6,7 @@ import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../../src/errands/basis.ts";
-import { runEnded } from "../../src/errands/engine.ts";
+import type { QueueClamp } from "../../src/errands/basis.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../../src/errands/seams.ts";
 import { queueTurn } from "../../src/errands/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
@@ -30,8 +29,7 @@ import { withoutLinksAndCalls } from "../../src/errands/text.ts";
 const base = hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } });
 const { app, db } = useApp({ ...base, agentWorker: false });
 
-const LIFTED: Built = { steps: true, extensions: true };
-const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
+const LIFT20: QueueClamp = { turnsPerSide: 20 };
 
 interface World {
   hub: ExternalHub;
@@ -54,13 +52,12 @@ function world(route: RouteChecks, turnsPerSide = 20, judge?: Judge): World {
   } as Config;
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
-    runEnded,
     askerAdmissible: async () => "ok",
     afterCommit: (errandId: string, o?: { ended?: unknown }) => void committed.push({ errandId, ended: o?.ended ?? null }),
     routeChecks: route,
   };
   const { conversations, reads, blobs } = app.deps;
-  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: log as never, errands, built: LIFTED, ...(judge === undefined ? {} : { judge }) });
+  const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: log as never, errands, ...(judge === undefined ? {} : { judge }) });
   return { hub: new ExternalHub({ db, config, port, log: log as never }), committed, logged };
 }
 

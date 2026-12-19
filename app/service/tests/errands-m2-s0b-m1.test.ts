@@ -8,23 +8,11 @@ import { exactTs } from "../src/memory/write.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { CLAMPED, M1_QUEUE, seedErrand } from "./helpers/errands.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
-/**
- * Errands milestone 2, S0b fix round 2, item B: the ANSWER's post (conversation.ts `errandRefusal`) keeps milestone 1's outcomes when Y's
- * first answer was shown a note that has changed since. Its order: the conversation S → both Agents → the errand → the checks (switches,
- * `reach`) → the clamp → B's notes rooms (`shownNoteChanged`, the post's last locks) → the clock (the thread's lifetime) → the changed note.
- * - The thread expired: it ends `expired`, whatever else changed — at milestone 1 the sweep ended it so, and the post now does at once.
- * - The thread live: the run is marked `notes_changed`, nothing is posted, the thread stays open for the retry.
- *
- * This file imports nothing of S0b (no `errands/basis.ts`, the post's `built` left out): both tests pass on 1fda8a6f, the commit before
- * S0b, as on the fixed code. The post's own outcome at the moment of expiry (ended there, the run `errand_ended`) is in
- * errands-m2-s0b.test.ts.
- * I3's flip: the constants are lifted (there, 72 h settles the thread `fuse_hours`, D3), so milestone 1's outcomes are pinned to the clamp
- * that still exists (`CLAMPED`, passed to the post, the queue and the sweep — the one thing of S0b this file now names).
- */
+/** A lifetime limit takes precedence over a changed note. A live thread can retry. */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
@@ -59,7 +47,7 @@ async function shownAnswer(tag: string, o: { expired: boolean }) {
   const note = (
     await db.query<{ id: string; v: string }>(`insert into owner_notes (owner_id, text, vault) values ($1, '周末有空', false) returning id, ${exactTs("updated_at")} as v`, [b])
   ).rows[0]!;
-  const q = await db.tx((t) => queueTurn(t, seeded.errand.id, "target", "answer", M1_QUEUE));
+  const q = await db.tx((t) => queueTurn(t, seeded.errand.id, "target", "answer", { turnsPerSide: 1 }));
   if (q === "deferred") throw new Error("deferred");
   await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 1, shown_notes = $2::jsonb where id = $1", [
     q.run.id,
@@ -67,18 +55,18 @@ async function shownAnswer(tag: string, o: { expired: boolean }) {
   ]);
   await db.query("update owner_notes set vault = true where id = $1", [note.id]);
   if (o.expired) await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [seeded.errand.id]);
-  const posted = await db.tx((t) => postAsAgent(t, seeded.y, s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", seeded.errand.id, CLAMPED));
+  const posted = await db.tx((t) => postAsAgent(t, seeded.y, s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", seeded.errand.id));
   return { errandId: seeded.errand.id, s, y: seeded.y, runId: q.run.id, posted };
 }
 
-describe("the answer's post with a changed shown note: milestone 1's outcomes (turnsPerSide 20)", () => {
-  test("the thread expired AND a shown note changed → nothing posted, and the thread ends expired", async () => {
+describe("an answer with a changed shown note", () => {
+  test("the thread expired AND a shown note changed → nothing posted, and the hours fuse settles the thread", async () => {
     const r = await shownAnswer("exp", { expired: true });
     expect(r.posted).toMatchObject({ refused: "errand_ended" });
-    await sweep({ db, config: twenty(), log, post: async () => {}, notesPass: () => {}, built: CLAMPED });
+    await sweep({ db, config: twenty(), log, post: async () => {}, notesPass: () => {} });
     expect(await textsOf(r.s, r.y)).toEqual([]);
     const e = (await readErrand(db, r.errandId))!;
-    expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);
+    expect([e.state, e.fuse, e.targetTurns]).toEqual(["done", "hours", 0]);
   });
 
   test("a shown note changed, the thread live → notes_changed, nothing posted, the thread open for the retry", async () => {
