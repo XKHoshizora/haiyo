@@ -4,13 +4,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { ApiError } from "../src/api/http.js";
+import { ACCOUNT_HEADER, ApiError } from "../src/api/http.js";
+import { getMe, registerPushDevice } from "../src/api/routes.js";
 import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
 import { StoreProvider, createDataLayer, emptyState, useStore } from "../src/data/store.jsx";
 import { fakeTimers, fakeTransport, syncOf } from "./fixtures.js";
 import { useAppHistory } from "../src/state/appHistory.js";
 import * as bridge from "../src/shell/bridge.js";
-import { pushSessionEnded } from "../src/shell/push.js";
+import { pushRegistration, pushSessionEnded, setBadge } from "../src/shell/push.js";
 import { useShellOpen } from "../src/shell/useShell.js";
 import { SettingsList } from "../src/pages/Settings.jsx";
 import { HELLO, fakePushApi, installShell } from "./shell-fake.js";
@@ -27,8 +28,13 @@ const place = () => location.pathname + location.search;
 let layers;
 let order;
 let shell;
+// Pause and resume keep the account returned by apiOf(). A sync for a different
+// account replaces the entire layer, including the phone's registration.
+const sessionTransport = () => fakeTransport({ sync: () => ({ ...syncOf([]), me: ANN }) });
+
 const fakeLayer = () => {
   const handlers = new Set();
+  const changes = new Set();
   const layer = {
     start: vi.fn(),
     stop: vi.fn(),
@@ -40,6 +46,11 @@ const fakeLayer = () => {
     },
     /** The session ends from the data layer's side (socket close 4001, a 401). */
     end: () => handlers.forEach((fn) => fn()),
+    onAccountChanged: (fn) => {
+      changes.add(fn);
+      return () => changes.delete(fn);
+    },
+    change: (me) => changes.forEach((fn) => fn(me)),
   };
   layers.push(layer);
   return layer;
@@ -97,6 +108,33 @@ const enterShell = async (opts) => {
 };
 
 describe("push", () => {
+  it.each(["sync", "409"])("a cookie change moves the phone and clears the previous badge when detected by %s", async (source) => {
+    await enterShell();
+    const next = { id: C1 };
+    let current = ANN;
+    const registrations = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init) => {
+      const account = init.headers[ACCOUNT_HEADER];
+      if (account && account !== current.id) return Response.json({ error: "account_changed" }, { status: 409 });
+      if (path === "/api/push/devices") registrations.push(account);
+      return Response.json(current);
+    });
+    const api = apiOf({ getMe: vi.fn(async () => current), registerPushDevice });
+    mount(api);
+    await waitFor(() => expect(pushRegistration()).toBe("registered"));
+    setBadge(7);
+    current = next;
+    await act(async () => {
+      if (source === "sync") layers[0].change(next);
+      else void getMe(); // A refused request never settles.
+    });
+    await waitFor(() => expect(layers[1]?.start).toHaveBeenCalledWith({ paused: false, accountId: next.id }));
+    expect(registrations).toEqual([ANN.id, next.id]);
+    expect(pushRegistration()).toBe("registered");
+    expect(shell.named("badge.set").map(({ args }) => args.n)).toEqual([7, 0]);
+    expect(api.removePushDevice).not.toHaveBeenCalled();
+  });
+
   it("a cold start while signed in, permission granted: registered silently, once", async () => {
     await enterShell();
     const api = apiOf();
@@ -475,7 +513,7 @@ describe("the order of the signals", () => {
   let transport;
   let visibilityState;
   const realLayer = () => {
-    transport = fakeTransport({ sync: () => syncOf([]) });
+    transport = sessionTransport();
     return createDataLayer({ transport, api: {}, timers: fakeTimers(), now: () => 0 });
   };
   const mountReal = (api) =>
@@ -576,7 +614,7 @@ describe("a bounce, and a burst of signals", () => {
   let transport;
   let visibilityState;
   const mountReal = () => {
-    transport = fakeTransport({ sync: () => syncOf([]) });
+    transport = sessionTransport();
     render(
       <AuthRoot api={apiOf()} createLayer={() => createDataLayer({ transport, api: {}, timers: fakeTimers(), now: () => 0 })}>
         {() => <div data-testid="app" />}

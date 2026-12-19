@@ -207,7 +207,7 @@ export async function unregisterPush(api) {
   await clearBadge();
 }
 
-/** The session ended by itself (it expired, another tab signed out): the service has unbound the phone; the badge goes unless it already has. */
+/** An expiry or sign-out unbinds the phone at the service. On a cookie switch the next registration moves it instead. */
 export async function pushSessionEnded() {
   if (!inShell()) return;
   generation += 1;

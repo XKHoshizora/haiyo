@@ -35,6 +35,9 @@ export interface NamedAlert extends Alert {
 
 type SenderRow = { display_name: string; handle: string; kind: string; owner_name: string | null; remark?: string | null };
 
+/** The same sender (p) and owner checks apply when composing a preview and when releasing it. */
+export const messageBlocked = (reader: string): string => blockedEitherWay(reader, "p.id, coalesce(p.owner_id, p.id)");
+
 /**
  * Letters of other scripts that look like Latin ones, by the Latin letter they are read as (and the digits 0 and 1, read as o and i): a
  * name made of them reads as the product's to a person.
@@ -170,7 +173,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
     : "(c.type = 'group')";
   const facts = await q.query<SenderRow & { type: string; is_group: boolean; title: string | null; blocked: boolean; sender_avatar: string | null; group_avatar: string | null; members: number | null }>(
     `select c.type, ${isGroupSql} as is_group, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name${remarkColumn(remarks, "p", "$3::uuid")},
-            ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked,
+            ${messageBlocked("$3::uuid")} as blocked,
             case when exists (select 1 from agents da where da.principal_id = p.id and da.deleted_at is not null) then null else p.avatar_key end as sender_avatar,
             case when ${isGroupSql} and c.closed_at is null
                   and exists (select 1 from memberships rm where rm.conversation_id = c.id and rm.principal_id = $3 and rm.left_seq is null)

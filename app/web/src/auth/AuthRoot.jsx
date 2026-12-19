@@ -52,6 +52,9 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
   const confirm = useCallback(
     (me) => {
       const another = accountId.current !== null && accountId.current !== me.id;
+      // The cookie already belongs to the next account. A DELETE would unbind their phone.
+      // Drop the old registration locally so the new layer registers and moves the token.
+      if (another) pushSessionEnded();
       // A retired layer (the account changed under it) is never started again, whoever is confirmed now (T2 fix 4, U1).
       const retired = boxRef.current.layer.isRetired?.() === true;
       // A new session epoch first: an answer of the session before that lands from now on (a 401 included) is about that session.
