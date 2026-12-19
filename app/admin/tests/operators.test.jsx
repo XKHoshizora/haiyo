@@ -19,7 +19,8 @@ function openPage(command) {
 
 it("lists administrators and offers actions by state, with none for me", async () => {
   openPage();
-  await screen.findByText(operators[0].email);
+  // (The first test of the file also loads the page's code: on a busy machine that takes longer than the default second.)
+  await screen.findByText(operators[0].email, {}, { timeout: 5000 });
   expect(screen.getByRole("menuitem", { name: "管理员" })).toBeTruthy();
   expect(screen.getByText("目前只有所有者可以使用后台功能")).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: "添加时间" })).toBeTruthy();
@@ -63,7 +64,10 @@ it.each([
   expect(dialog.queryByText("原因")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: label }));
   await screen.findByRole("button", { name: "完成" });
-  expect(server.to("POST", "/api/admin/commands/" + command)[0].body).toMatchObject({ input: { operatorId: operators[i].id }, reasonCategory: "other" });
+  const sent = server.to("POST", "/api/admin/commands/" + command)[0].body;
+  expect(sent).toMatchObject({ input: { operatorId: operators[i].id }, reasonCategory: "other" });
+  // Only 重新发送设置邮件 says the page saw an unfinished invitation: the service then refuses to reset a finished one.
+  expect(sent.input.pending).toBe(label === "重新发送设置邮件" ? true : undefined);
 });
 
 it("hides the menu and never reads operators on direct navigation without permission", async () => {

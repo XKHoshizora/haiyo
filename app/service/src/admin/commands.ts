@@ -209,7 +209,9 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
     if (command.permission === "operators.manage" && !op) throw new Error("operator management requires operator auth");
     const run = async (t: Tx) => {
       // Before holding either session: each of two owners could otherwise wait for the other's session to end.
-      if (op) await t.query("select pg_advisory_xact_lock(hashtextextended('admin:operators', 0))");
+      // Every other command takes the same lock shared, also before its session: a command of an operator who is being disabled or
+      // reset at that moment waits for that to finish (and is then refused) instead of the two holding each other's rows.
+      await t.query(`select pg_advisory_xact_lock${op ? "" : "_shared"}(hashtextextended('admin:operators', 0))`);
       // Authority, read again INSIDE the transaction of the effect: the session must still exist (its row is held against a concurrent
       // end — a recovery, a reset, a disabling, a sign-out — until this commits), its operator must not be disabled, and the role as it
       // is NOW must hold the permission. What `requireOperator` saw when the request came in decides nothing here.

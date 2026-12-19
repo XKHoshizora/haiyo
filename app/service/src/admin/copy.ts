@@ -48,6 +48,8 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "至少要保留一位可以登录的所有者";
     case "no_such_operator":
       return "找不到这位管理员，请刷新列表";
+    case "operator_changed":
+      return "这位管理员刚刚已经设置好密码，不需要再发设置邮件。请刷新列表";
     case "operator_disabled":
       return "这位管理员已停用，请先恢复";
     case "setup_mail_not_queued":

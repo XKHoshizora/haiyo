@@ -26,13 +26,15 @@ export const operatorAdd: Command<{ email: string; name: string }> = {
   },
 };
 
-export const operatorReset: Command<{ operatorId: string }> = {
+export const operatorReset: Command<{ operatorId: string; pending?: boolean }> = {
   ...existing,
+  // `pending`: the page saw an operator who had not set a password yet and asks only for a new link (重新发送设置邮件).
+  input: z.strictObject({ operatorId: z.uuid().toLowerCase(), pending: z.literal(true).optional() }),
   name: "operator.reset",
   danger: "stops-someone",
   audit: {},
-  async run(t, ctx, { operatorId }) {
-    await voidCredentials(t, ctx.op!, operatorId, ctx.operatorId);
+  async run(t, ctx, { operatorId, pending: expectPending }) {
+    await voidCredentials(t, ctx.op!, operatorId, ctx.operatorId, expectPending === true);
     return pending(operatorId);
   },
 };

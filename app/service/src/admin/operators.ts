@@ -11,7 +11,7 @@ import type { Role } from "./permissions.ts";
  * be disabled or demoted. Nothing here logs or returns an address.
  */
 
-export type RefusedCode = "operator_exists" | "no_such_operator" | "not_an_owner" | "operator_disabled" | "last_owner" | "own_account" | "setup_mail_not_queued";
+export type RefusedCode = "operator_exists" | "no_such_operator" | "not_an_owner" | "operator_disabled" | "last_owner" | "own_account" | "setup_mail_not_queued" | "operator_changed";
 
 export class OperatorRefused extends Error {
   constructor(readonly code: RefusedCode) {
@@ -23,6 +23,7 @@ export class OperatorRefused extends Error {
         operator_disabled: "that operator is disabled",
         last_owner: "that would leave no active owner: the last owner can never be disabled or demoted",
         own_account: "nobody changes their own role or disables themselves",
+        operator_changed: "that operator has set a password since the page was read",
         setup_mail_not_queued: "the setup link could not be queued for delivery (this address has had its mails for the hour): nothing was changed — try again later",
       }[code],
     );
@@ -141,7 +142,7 @@ export async function tellOperator(t: Tx, op: OperatorAuth, email: string, what:
 }
 
 /** Both kinds of recovery replace every way in with the newly mailed link. */
-export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: string, actor = "maintenance"): Promise<void> {
+export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: string, actor = "maintenance", expectPending = false): Promise<void> {
   if (operatorId.toLowerCase() === actor.toLowerCase()) throw new OperatorRefused("own_account");
   const { rows } = await t.query<{ login_id: string; email: string; disabled: boolean }>(
     `select o.login_id, u.email, o.disabled_at is not null as disabled
@@ -151,6 +152,12 @@ export async function voidCredentials(t: Tx, op: OperatorAuth, operatorId: strin
   const found = rows[0];
   if (!found) throw new OperatorRefused("no_such_operator");
   if (found.disabled) throw new OperatorRefused("operator_disabled");
+  // 「重新发送设置邮件」 promises only a new link. If the invited operator finished setting up while the dialog was open, their new
+  // password and authenticator are not thrown away: decided here, with the operator's row held.
+  if (expectPending) {
+    const set = await t.query(`select 1 from operator_auth.account where "userId" = $1 and "providerId" = 'credential' and password <> ''`, [found.login_id]);
+    if (set.rowCount) throw new OperatorRefused("operator_changed");
+  }
   await t.query(`delete from operator_auth.session where "userId" = $1`, [found.login_id]);
   await voidFactors(t, found.login_id);
   const cleared = await t.query(

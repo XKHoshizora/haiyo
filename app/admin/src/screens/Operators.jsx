@@ -75,7 +75,7 @@ function OperatorDialog({ kind, row, onClose, onReceipt }) {
           </Form.Item>
         </>
       ) : null}
-      toInput={v => adding ? { email: address(v.email), name: v.name.trim() } : { operatorId: row.id }}
+      toInput={v => adding ? { email: address(v.email), name: v.name.trim() } : kind === "resend" ? { operatorId: row.id, pending: true } : { operatorId: row.id }}
       preview={v => (
         <Space orientation="vertical" size={4} style={{ overflowWrap: "anywhere", maxWidth: "100%" }}>
           {adding ? <span>请核对收件邮箱</span> : <span>{row.name}</span>}

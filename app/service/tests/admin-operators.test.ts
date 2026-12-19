@@ -119,6 +119,20 @@ it("a resend replaces the pending link without sending any other mail to an unco
   expect((await setPassword(await setupToken(db, email))).status).toBe(200);
 });
 
+it("a resend asked for an invitation that was finished meanwhile changes nothing and says to refresh", async () => {
+  const { b } = await enrolledOwner(app, db);
+  const { operatorId } = (await post(b, "add", invite)).json.receipt.result;
+  expect((await setPassword(await setupToken(db, email))).status).toBe(200);
+  const before = await countMail();
+  const stale = await post(b, "reset", { operatorId, pending: true });
+  expect([stale.status, stale.json.error]).toEqual([409, "operator_changed"]);
+  expect(await countMail()).toBe(before);
+  expect(await state(b)).toBe("active");
+  // The plain reset of the same operator is still what it always was.
+  expect((await post(b, "reset", { operatorId })).status).toBe(200);
+  expect(await state(b)).toBe("pending");
+});
+
 it("disabling and setting a password in parallel leave a disabled operator and no usable link", async () => {
   const { b } = await enrolledOwner(app, db);
   const { operatorId } = (await post(b, "add", invite)).json.receipt.result;
