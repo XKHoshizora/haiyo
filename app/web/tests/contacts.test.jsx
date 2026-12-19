@@ -140,6 +140,23 @@ describe("contacts list", () => {
 });
 
 describe("adding a friend", () => {
+  it("editing the account removes the last action and ignores a lookup still on its way", async () => {
+    const { api } = await openApp({ sync: baseSync, social: socialWith() });
+    await goContacts();
+    await openAdd();
+    await lookup("dora");
+    expect(dialogButton("发送好友申请")).toBeTruthy();
+    typeHandle("bob");
+    expect(within(dialog()).queryByRole("button", { name: "发送好友申请" })).toBeNull();
+    const pending = deferred();
+    api.lookupPrincipal.mockReturnValueOnce(pending.promise);
+    await lookup("dora");
+    typeHandle("bob");
+    await act(async () => pending.resolve(PEOPLE[DORA]));
+    await flush();
+    expect(within(dialog()).queryByRole("list", { name: "查找结果" })).toBeNull();
+  });
+
   it("looks the account name up exactly (lower-cased, @ and spaces dropped), then sends a request that shows as outgoing with its expiry", async () => {
     const sendFriendRequest = vi.fn(async (handle) => {
       env.social = { ...env.social, outgoing: [request("r1", PEOPLE[DORA], { expiresAt: new Date(NOW + 24 * 60 * 60 * 1000).toISOString() })] };

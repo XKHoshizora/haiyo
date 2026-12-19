@@ -110,7 +110,7 @@ export const leaveGroup = (conversationId, keepAgents) =>
 // ───────── messages
 /**
  * body: {clientTxn, text?, attachmentId?, replyToSeq?}; reuse the same clientTxn when retrying. → {message, duplicate} (my copy of the
- * message carries `refused: [{agentId, reason: "others_limit" | "too_often"}]` when a limit kept a call of it from an Agent)
+ * message carries `refused: [{agentId, reason}]` when an Agent could not take the call)
  */
 export const readDesk = (id, seqs) => request("GET", withQuery(`/api/conversations/${seg(id)}/desk`, { seqs: seqs.join(",") }));
 export const controlDesk = (id, action, requestId) => request("POST", `/api/conversations/${seg(id)}/desk/${seg(action)}`, { requestId });

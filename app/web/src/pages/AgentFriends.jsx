@@ -10,7 +10,7 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
-import { resetTimeText, socialErrorText } from "../data/errorTexts.js";
+import { groupErrorText, resetTimeText, socialErrorText } from "../data/errorTexts.js";
 import {
   alreadyFriendsText,
   APPROVE,
@@ -120,7 +120,7 @@ export function AgentGroupBar({ conv }) {
     if ((await run("change", work, groupError)).ok) close();
   };
   const join = async () => {
-    const result = await run("join", () => actions.joinGroup(conv.id), (e) => e?.status === 403 ? "现在无法加入这个群聊。" : socialErrorText(e));
+    const result = await run("join", () => actions.joinGroup(conv.id), (e) => groupErrorText("join", e));
     if (result.ok) close();
   };
   const entrance = conv.removed ? null : <Btn small variant="primary" disabled={busy !== null} onClick={join}>加入群聊</Btn>;

@@ -469,6 +469,10 @@ function toWire(
       const quoted = filesOf(q);
       if (quoted.album) Object.assign(quote, { attachmentName: quoted.album[0].name, attachmentCount: quoted.album.length });
       else if (quoted.one) quote.attachmentName = quoted.one.name;
+      if (q.kind === "text") {
+        const files = replyFilesOf(q.body);
+        if (files.length) quote.fileNames = files.map((file) => file.name);
+      }
       // Its mentions as the quoted message stored them, kept where they still lie inside the (cut) preview: to the same reader the preview is for.
       const inQuote = preview.mentions.filter((m) => m.start + m.length <= quote.text.length);
       if (inQuote.length > 0) quote.mentions = inQuote.map(({ id, start, length }) => ({ id, start, length }));

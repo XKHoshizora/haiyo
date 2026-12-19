@@ -126,8 +126,8 @@ describe("the album route, the sender's lookup and the refusal's ids (api)", () 
 describe("what a chip and a refused album say", () => {
   it("a chip's failure", () => {
     expect(chipFailureText({ code: "too_large" })).toBe("文件太大，请换个小一点的文件");
-    expect(failureText({ code: "too_large", reason: "quota" })).toBe("附件空间不足，请稍后重试");
-    expect(chipFailureText({ code: "too_large", reason: "quota" })).toBe("附件空间不足，请稍后重试");
+    expect(failureText({ code: "too_large", reason: "quota" })).toBe("附件空间已满，请移除这个附件");
+    expect(chipFailureText({ code: "too_large", reason: "quota" })).toBe("附件空间已满，请移除这个附件");
     expect(chipFailureText({ code: "unreadable" })).toBe("读不出这个文件（是文件夹吗？）");
     expect(chipFailureText({ code: "rate_limited" })).toBe("上传太频繁，稍后重试");
     expect(chipFailureText({ code: "rate_limited", reason: "busy" })).toBe("同时上传的文件太多，稍后重试");
@@ -253,14 +253,23 @@ describe("stage: pick, paste and drop", () => {
 });
 
 describe("a chip's upload", () => {
+  it("a full quota prevents retry even if the action is invoked directly", async () => {
+    const env = await loaded();
+    env.actions.stage(D1, [fakeFile("a")]);
+    env.up.fail(0, apiError(413, "too_large", "quota"));
+    await settle();
+    expect(env.actions.retryStaged(D1, env.staged(D1).items[0].key).ok).toBe(false);
+    expect(env.up.calls).toHaveLength(1);
+  });
+
   it("fails in error colour with its reason; 重试 uploads again (a second row); the others go on", async () => {
     const env = await loaded();
     env.actions.stage(D1, [fakeFile("a"), fakeFile("b")]);
-    env.up.fail(0, apiError(413, "too_large", "quota"));
+    env.up.fail(0, lost());
     env.up.finish(1);
     await settle();
     const [a, b] = env.staged(D1).items;
-    expect(a).toMatchObject({ status: "failed", error: { code: "too_large", reason: "quota" }, text: "附件空间不足，请稍后重试" });
+    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "网络连接失败，请检查网络后重试" });
     expect(b).toMatchObject({ status: "done" });
     expect(env.actions.retryStaged(D1, a.key)).toMatchObject({ ok: true });
     await settle();
@@ -814,7 +823,7 @@ describe("fix round 1", () => {
     expect(env.last(D1).attachment).toMatchObject({ name: "a_b_.pdf", size: 99 });
   });
 
-  it("F8 one re-upload of an expired file succeeds and another hits the quota: 重试 uploads only the one still missing", async () => {
+  it("editing after a full quota preserves the successful uploads and marks the missing file", async () => {
     const env = await loaded({ sendAlbum: vi.fn() });
     const files = await stagedDone(env, D1, ["a", "b", "c"]);
     const stale = new Set([files[0].id, files[2].id]);
@@ -829,10 +838,13 @@ describe("fix round 1", () => {
     env.up.finish(3, ATT(41, { name: "a" }));
     env.up.fail(4, apiError(413, "too_large", "quota"));
     await expect(sent).resolves.toMatchObject({ ok: false, error: { code: "too_large" } });
-    expect(env.last(D1)).toMatchObject({ status: "failed", offers: ["retry", "discard"] });
-    void env.actions.retrySend("tx-1");
-    await settle();
-    expect(env.up.calls.slice(5).map((c) => c.file.name)).toEqual(["c"]);
+    expect(env.last(D1)).toMatchObject({ status: "failed", offers: ["revise", "discard"] });
+    await expect(env.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(env.staged(D1).items).toMatchObject([
+      { status: "done", id: ATT(41).id },
+      { status: "done", id: files[1].id },
+      { status: "failed", error: { reason: "quota" } },
+    ]);
   });
 
   it("F9 a chip that could not be read may be tried again: a file readable now uploads", async () => {

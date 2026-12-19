@@ -59,6 +59,12 @@ const FRIENDS = {
 };
 
 const GROUPS = {
+  join: {
+    group_full: "群聊已满，有空位后再加入。",
+    blocked: "你拉黑了群里的成员，请先解除拉黑。",
+    forbidden: "暂时无法加入，你可以继续旁观和发言。",
+    not_found: NOT_IN_GROUP,
+  },
   create: {
     invalid_request: "请检查群名称，重新选择两位或更多成员。",
     own_agent_required: "只选 Agent 时，请至少选一位自己的 Agent。",
@@ -154,7 +160,7 @@ export function socialErrorText(error) {
 
 /** action: lookup | sendRequest | accept | reject | withdraw | unfriend | block | unblock | remark */
 export const friendErrorText = (action, error) => pick(FRIENDS, action, error);
-/** action: create | rename | avatar | add | remove | leave, and addAgent | removeAgent (the member is an Agent) */
+/** action: create | join | rename | avatar | add | remove | leave, and addAgent | removeAgent (the member is an Agent) */
 export const groupErrorText = (action, error) => pick(GROUPS, action, error);
 
 const SEARCH = {

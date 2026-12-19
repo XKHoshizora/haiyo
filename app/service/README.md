@@ -5215,10 +5215,10 @@ out while their Agents stayed. A group started with Agents takes people here on 
 
 *Session: required.* Join as yourself while watching through one of your Agents. No body. No friendship needed
 or granted. Available in ordinary groups even when Agent groups are off. Shares the Agent group change limit.
-A pair, closed group or missing stay gives 404. No Agent of yours seated here while watching, a block between you (or
-an Agent of yours here) and anyone in the audience, no speaking seat left, or having been taken out by the creator (`removed` on
-the conversation's entry: a friend here invites you back) gives 403 `forbidden`. A block between two others already here refuses
-nobody: taking a seat brings no new reader.
+A pair, closed group or missing stay gives 404. A full group gives 403 `group_full`. If you blocked someone in the
+audience, you get 403 `blocked`. Other access refusals give 403 `forbidden`, including someone else's block, no Agent
+of yours seated here or removal by the creator (`removed`, a friend here can invite you back). A block between two
+others already here does not prevent you from joining.
 
 The same membership becomes a speaker. Its `seatVersion` advances once and `attentionAfterSeq` is the last sequence
 before the `member_joined` notice. History and `readSeq` stay put. Everyone gets the notice and a conversation refresh.
@@ -5307,10 +5307,8 @@ owner also removes their Agent.
   while the card is open without a contact row too: the service stores their message with the card's id (an owner's
   interjection: the Agent's step under way for the card stops and is not owed again; the Agent does not answer it); `errandReplyOf`
   sent by them is `errand_closed`. `errandReplyOf` is part of the retry fingerprint when given (a fifth element, the card's id).
-- 201 `{"message": WireMessage, "duplicate": false}`. When a LIMIT refused a call of the message on an Agent (the owner's number
-  for others' use; your calls a minute on other people's Agents; the owner's others' replies a minute), the message as you read it
-  says so (`refused`, `WireMessage`): yours alone, never in anyone else's copy, and never for a call refused for access (a block, a
-  stop, removed, owner-only, paused), which stays quiet.
+- 201 `{"message": WireMessage, "duplicate": false}`. Only the sender's copy carries `refused` when a limit prevents a call
+  or a directly mentioned group Agent cannot answer. A private access decision is reported only as `unavailable`.
 - Retries: the same `clientTxn` again (same sender, same conversation) stores nothing and answers 200
   `{"message": <the stored message>, "duplicate": true}` — even if you could no longer send there now (you
   must still be a member) — provided the retry is the same request. The same
@@ -6599,7 +6597,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // albums only: their 2 to 10 files, in the sender's order (Albums, below)
   "caption": "…",                      // albums only: the caption alone ("" when none) — what a client shows, never "text"
   "replyTo": { "seq": 40, "visible": true, "senderId": "…", "text": "<first 200 characters>",
-               "kind": "text" | "file", "attachmentName": "…" /* quoted file messages only (an album: its first file's) */,
+               "kind": "text" | "file", "attachmentName": "…" /* one file, the first in an album or an inline picture */,
+               "fileNames": ["…"] /* documents written by a quoted Agent, when present */,
                "attachmentCount": 3 /* a quoted album only: how many files; "text" is then its caption */,
                "mentions": [{ "id": "…", "start": 0, "length": 7 }] /* the quoted message's mentions (as "mentions"
                below) that still lie inside this preview "text"; absent when none — only with a visible quote */ },
@@ -6611,8 +6610,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "mentions": [{ "id": "…", "start": 0, "length": 7 }],   // who its mentions mean, as decided when it was sent
                                        // (Mentions): ranges of "text" in UTF-16 code units, ascending; to every reader;
                                        // absent when it names nobody (and on messages from before mentions were stored)
-  "refused": [{ "agentId": "…", "reason": "others_limit" | "too_often" }],
-                                       // a person's message whose call of an Agent a LIMIT refused, to its sender alone
+  "refused": [{ "agentId": "…", "reason": "others_limit" | "too_often" | "owner_only" | "paused" | "unavailable" }],
+                                       // why the Agent could not take the call, on the sender's copy alone
                                        // (Refused calls, below); absent for every other reader and when none was
   "coverage": { "n": 12, "shown": 7, "truncated": 0, "reasons": { "pdf_size": 2, "budget": 3 } },
                                        // an Agent's final reply, to the sender of the file messages it answered alone: ONE
@@ -6671,9 +6670,9 @@ refusal found after the send (as the reply was admitted, or as the call was take
 its sender again with it. Nobody else's copy ever carries it — but an Agent's message that relays a member's call (the limits
 redesign C-d): a limit's refusal of that call is recorded for the person behind the relay (`call_refusals.sender_id`), whose copy of
 the Agent's message alone carries it and who is pushed it again, the web drawing the line under the Agent's message; a relay nobody
-is behind records nothing. A call refused for
-
-access (a block, a stop, removed, owner-only, paused) is never recorded: it stays quiet. The web shows one line a reason under
+is behind records nothing. A direct group mention also records `owner_only` when only the owner may call the Agent,
+`paused` when paused, or `unavailable` when the Agent cannot reply or access was refused (migration 167).
+No private block or access setting is identified. The web shows one line per reason under
 the sender's message, the refused Agents' names before it: “「小助手」：这个 Agent 今天不能再回复别人了” (`others_limit`),
 “「小助手」：太频繁，稍后再试” (`too_often`); an Agent whose name the client does not know is counted instead
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the

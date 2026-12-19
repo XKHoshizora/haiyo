@@ -465,19 +465,19 @@ describe("a call refused by N: one line for its sender alone, and one notice a d
     expect((await db.query("select 1 from call_refusals where agent_id = $1", [k.agent.id])).rowCount).toBe(0);
   });
 
-  it("a refusal for access stays quiet: an Agent only its owner may call, a paused one — even with the owner's number reached", async () => {
+  it("the sender sees why a mention was refused even when the owner's number is reached too", async () => {
     for (const [what, agent, paused] of [
       ["owner only", { groupMentions: "owner" }, false],
       ["paused", {}, true],
     ] as const) {
       const k = await othersKitchen(app, db, { agent });
       if (paused) await db.query("update agents set paused = true where principal_id = $1", [k.agent.id]);
-      // The number is reached too: a limit would refuse with a line; access refuses first, and quietly.
+      // The sender sees what prevented the call before any spending decision was needed.
       await setOwnerLimit(db, k.owner.id, 1n * POINT);
       await paidReply(db, { agentId: k.agent.id, ownerId: k.owner.id, conversationId: k.agent.conversationId, lane: "others", micro: POINT });
       const sent = await api(app, k.member, "POST", `/api/conversations/${k.g}/messages`, { text: "@chef 你好", clientTxn: `n4${paused ? "p" : "o"}` });
-      expect([what, sent.status, sent.json.message.refused]).toEqual([what, 201, undefined]);
-      expect([what, (await db.query("select 1 from call_refusals where agent_id = $1", [k.agent.id])).rowCount]).toEqual([what, 0]);
+      expect([what, sent.status, sent.json.message.refused]).toEqual([what, 201, [{ agentId: k.agent.id, reason: paused ? "paused" : "owner_only" }]]);
+      expect(await ownerNoticesOf(k)).toEqual([]);
       expect([what, (await db.query("select 1 from agent_runs where conversation_id = $1", [k.g])).rowCount]).toEqual([what, 0]);
     }
   });

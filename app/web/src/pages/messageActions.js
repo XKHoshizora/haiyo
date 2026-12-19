@@ -1,5 +1,6 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
 import { agentDeleted, copiedTextOf, drawnTextOf, isMyAgent } from "../state/selectors.js";
+import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { CircleAlert, Copy, Download, ImageDown, Reply, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
@@ -52,14 +53,23 @@ const MESSAGE_KINDS = new Set(["text", "image", "file", "album"]);
 /** Whether 回复 is offered for `msg` (the button under it and its menu alike). */
 export const canReply = (msg) => MESSAGE_KINDS.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && !msg.removed;
 
-/**
- * What 回复 hands the composer for `msg`: the message itself; a file's without its caption's mentions, since what the reply chip
- * shows of it is its name (`text`), whose characters those ranges are not.
- */
+/** In a file's bubble the name is text. In a quote the caption owns the mention ranges. */
 export const replyTarget = (msg) => {
   if (msg.card?.preview) return { ...msg, text: msg.card.preview, picture: null, mentions: [] };
-  return msg.kind === "file" || msg.kind === "image" ? { ...msg, mentions: [] } : msg;
+  if (msg.kind === "file" || msg.kind === "image") return { ...msg, kind: "file", text: msg.caption ?? "", attachmentName: msg.text };
+  return msg;
 };
+
+/** The reply chip and both pending and delivered quotes draw mentions before adding file labels. */
+export function quoteWords(state, quote) {
+  const words = drawnTextOf(state, quote);
+  if (quote.attachmentCount) return albumWords(words, quote.attachmentCount);
+  const names = quote.fileNames ?? quote.files?.map((file) => file.name);
+  const label = quote.kind === "file" ? quote.attachmentName : names?.length > 1 ? albumWords("", names.length) : names?.[0];
+  const text = [words, label].filter(Boolean).join(" · ");
+  if (quote.picture) return withPictureLabel(text);
+  return text || (quote.proposal ? PROPOSAL_ONLY : "");
+}
 
 /** What 设为形象 says once the picture is the look (design 2026-12-10 slice 1), in the Agent's name. */
 export const lookSetText = (name) => `已设为${name}的形象`;

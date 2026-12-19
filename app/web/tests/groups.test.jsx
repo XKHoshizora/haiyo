@@ -200,6 +200,27 @@ describe("starting a group", () => {
     expect(createGroup).toHaveBeenCalledWith({ title: "小安、小助手", memberIds: [ANN], agentIds: [AG1] });
   });
 
+  it("two Agents need a friend when Agent groups are off", async () => {
+    const other = agentOf(AG2, { handle: "second", name: "助手二", conversationId: A2 });
+    const createGroup = vi.fn();
+    await openApp({
+      sync: () => syncOf([agentConv(A1, AG1), agentConv(A2, AG2)], [], [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, other.handle, other.name)]),
+      handlers: { agents: () => ({ agents: [agentOf(AG1), other] }) },
+      social: social(), api: { createGroup },
+    });
+    await openMenuItem("发起群聊");
+    const pick = (name) => fireEvent.click(within(pickRow(name)).getByRole("checkbox"));
+    pick(other.name);
+    expect(dialogButton("打开对话").disabled).toBe(false);
+    pick(agentOf(AG1).name);
+    expect(dialogButton("发起群聊").disabled).toBe(true);
+    expect(within(dialog()).getByRole("alert").textContent).toBe("请再选一位好友。");
+    fireEvent.submit(dialog().querySelector("form"));
+    expect(createGroup).not.toHaveBeenCalled();
+    pick("小安");
+    expect(dialogButton("发起群聊").disabled).toBe(false);
+  });
+
   it("my external Agent and another of mine go to the same creation route", async () => {
     const createGroup = vi.fn(async () => ({ id: G2 }));
     const other = agentOf(AG2, { handle: "second", name: "外接助手", conversationId: A2, external: { product: "test" } });

@@ -249,6 +249,16 @@ it("a stale leave cannot withdraw the Agents of someone already watching or end 
   expect((await leave(a, pair, true)).status).toBe(404);
 });
 
+it("a watcher sees their own block on rejoining but learns nothing about someone else's block", async () => {
+  const { a, b, id } = await start("group");
+  expect((await leave(b, id, true)).status).toBe(200);
+  expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
+  expect((await join(b, id)).json).toEqual({ error: "forbidden" });
+  expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
+  expect((await join(b, id)).json).toEqual({ error: "blocked" });
+  expect((await group(b, id)).myRole).toBe("observer");
+});
+
 it("going back to watching frees the last place for another speaker in an ordinary group", async () => {
   const { a, b, id } = await start("group");
   await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)
@@ -259,7 +269,7 @@ it("going back to watching frees the last place for another speaker in an ordina
   expect((await add()).status).toBe(403);
   expect((await leave(a, id, true)).status).toBe(200);
   expect((await add()).status).toBe(201);
-  expect((await join(a, id)).status).toBe(403);
+  expect(await join(a, id)).toMatchObject({ status: 403, json: { error: "group_full" } });
 });
 
 // Who is asked, what each answer takes away and who hears of it. The Agents' work goes on through one answer and

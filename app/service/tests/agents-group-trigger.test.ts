@@ -330,6 +330,29 @@ describe("a person's message in a group", () => {
     );
   });
 
+  it("only the sender sees why a directly mentioned Agent could not answer", async () => {
+    const w = await world();
+    const own = await agentOf(w.owner, "own_bot", w.g, { groupMentions: "owner" });
+    const paused = await agentOf(w.owner, "paused_bot", w.g);
+    const bare = await agentOf(w.owner, "bare_bot", w.g, { model: null });
+    const other = await agentOf(w.third, "other_bot", w.g);
+    expect((await api(app, w.third, "PUT", `/api/blocks/${w.member.id}`)).status).toBe(200);
+    expect((await api(app, w.owner, "POST", `/api/agents/${paused.id}/pause`)).status).toBe(200);
+    const path = `/api/conversations/${w.g}/messages`;
+    const sent = await api(app, w.member, "POST", path, { text: "@own_bot @paused_bot @bare_bot @other_bot", clientTxn: "why" });
+    expect(sent.status).toBe(201);
+    expect(sent.json.message.refused).toEqual(expect.arrayContaining([
+      { agentId: own.id, reason: "owner_only" },
+      { agentId: paused.id, reason: "paused" },
+      { agentId: bare.id, reason: "unavailable" },
+      { agentId: other.id, reason: "unavailable" },
+    ]));
+    const read = async (who: Actor) => (await api(app, who, "GET", path)).json.messages.find((m: { seq: number }) => m.seq === sent.json.message.seq);
+    expect((await read(w.member)).refused).toEqual(sent.json.message.refused);
+    expect((await read(w.third)).refused).toBeUndefined();
+    expect(await allRuns()).toBe(0);
+  });
+
   it("groupMentions owner: only its owner's mention calls it", async () => {
     const w = await world();
     const anna = await agentOf(w.owner, "anna", w.g, { groupMentions: "owner" });

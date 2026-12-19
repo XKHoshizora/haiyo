@@ -106,6 +106,18 @@ describe("an Agent's text reply with one picture: the wire", () => {
 });
 
 describe("the same projection for quote, search and push", () => {
+  it("a quote names a document the Agent sent without words and keeps it separate from a picture", async () => {
+    const owner = await signUp(app, "ir_doc");
+    const agent = await mustCreateAgent(app, owner);
+    const conv = agent.conversationId as string;
+    const doc = await file(conv, agent.id, { inline: false, name: "计划.pdf", mime: "application/pdf" });
+    const alone = await pictureReply(conv, agent.id, "", doc);
+    const seq = await say(owner, conv, "收到", { replyToSeq: alone });
+    const reply = await getMessage(db, owner.id, conv, seq, read);
+    expect(reply?.replyTo).toEqual({ seq: alone, visible: true, kind: "text", text: "", senderId: agent.id, fileNames: [doc.name] });
+    expect(wireMessageSchema.parse(reply).replyTo).toEqual(reply?.replyTo);
+  });
+
   it("a quote of it names its picture and keeps its words; a quote of a picture alone still names it", async () => {
     const owner = await signUp(app, "ir_quote");
     const friend = await signUp(app, "ir_quote_f");

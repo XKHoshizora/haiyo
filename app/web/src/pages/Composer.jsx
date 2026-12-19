@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { drawnTextOf, entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
-import { PROPOSAL_ONLY, externalOf, withPictureLabel } from "../data/viewmodel.js";
+import { entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
+import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
 import { QUESTION_ENDED, REPLY_TEXT_ONLY, replyChip, replyChipRemove } from "../data/errandCopy.js";
-import { replyTarget } from "./messageActions.js";
+import { quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
 import { formatSize } from "../data/viewmodel.js";
@@ -429,7 +429,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if(onScreen && isEnter(e)) return;
     if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)) keyFrom.current = e.currentTarget.selectionStart;
     if(isEscape(e)) {setMention(null);setEmojiOpen(false);return;}
-    if(mention && !e.shiftKey && (isEnter(e) || ["ArrowDown","ArrowUp","Tab"].includes(e.key))) {
+    if(mention && !e.shiftKey && ((isEnter(e) && matches[selected]) || ["ArrowDown","ArrowUp","Tab"].includes(e.key))) {
       if(e.key==="Tab" && !matches.length) {setMention(null);return;}
       e.preventDefault();
       if(e.key==="ArrowDown") setActive((selected+1)%Math.max(1,matches.length));
@@ -476,7 +476,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran).
   if (disabled) return null;
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
-    {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{replyTo.kind==="image"?"[图片]":replyTo.picture?withPictureLabel(drawnTextOf(state,replyTo)):replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span><IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn></div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     <div className="composer-tools">
@@ -564,8 +564,7 @@ function chipState(item) {
   if (item.status === "uploading") return `上传中 ${Math.round((item.progress ?? 0) * 100)}%`;
   return "等待上传";
 }
-/** Whether 重试 may help a failed chip: not for a file over the limit (it would fail the same way); a full quota may have room again. */
-const chipRetries = (item) => item.status === "failed" && !(retryHopeless(item.error) && item.error?.reason !== "quota");
+const chipRetries = (item) => item.status === "failed" && !retryHopeless(item.error);
 
 /**
  * The staged files of `conv` (design 2026-12-01 §5): a row of chips above the box, in order, scrolling sideways (styles/staging.css).

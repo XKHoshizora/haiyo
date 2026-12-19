@@ -110,7 +110,7 @@ describe("an album's view (W1)", () => {
     expect(line([album(G1, 1, ME_ID, [png(1), pdf(2)], "@阿波 这些", { mentions: [{ id: BO, start: 0, length: 3 }] })])).toBe("你：[2 个附件]@阿波 这些");
   });
 
-  it("a quote of an album shows its caption, or how many files when it has none; a quote of one file its name, as before", async () => {
+  it("a quote keeps the caption and names a single file or counts an album without words", async () => {
     installBrowser();
     await openApp({
       sync: () =>
@@ -131,7 +131,7 @@ describe("an album's view (W1)", () => {
     const quote = (seq) => document.querySelector(`li[data-msg="m${seq}"] blockquote`).textContent;
     expect(quote(3)).toBe("小安@阿波 这些都是什么文件？");
     expect(quote(4)).toBe("阿波2 个附件");
-    expect(quote(5)).toBe("阿波单个.pdf");
+    expect(quote(5)).toBe("阿波说明 · 单个.pdf");
     expect(quote(6)).toBe("引用的消息不在你的可见范围内");
     expect(document.body.textContent).not.toContain("刷新页面查看全部");
   });
@@ -386,7 +386,19 @@ describe("回复 and 下载 on files (W3)", () => {
     album(G1, 3, BO, [pdf(4, "一.pdf"), pdf(5, "二.pdf")]),
   ];
 
-  it("a stored file and an album have the 回复 button; the chip shows a file's name, an album's caption, or how many files", async () => {
+  it("a document without words is named in both the reply chip and the delivered quote", async () => {
+    const doc = pdf(1, "计划.pdf");
+    await openGroup([
+      wire(G1, 1, ANN, "", { files: [doc] }),
+      wire(G1, 2, ME_ID, "收到", { replyTo: { seq: 1, visible: true, senderId: ANN, kind: "text", text: "", fileNames: [doc.name] } }),
+    ]);
+    fireEvent.click(within(item(1).querySelector(".msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    expect(document.querySelector(".reply-chip").textContent).toContain(doc.name);
+    expect(item(2).querySelector("blockquote").textContent).toContain(doc.name);
+  });
+
+  it("a reply chip keeps the caption and names a single file or counts an album without words", async () => {
     await openGroup(LIST());
     for (const seq of [1, 2, 3]) expect(within(item(seq)).getByRole("button", { name: /回复/ })).toBeTruthy();
     const chipOf = async (seq) => {
@@ -394,8 +406,7 @@ describe("回复 and 下载 on files (W3)", () => {
       await flush();
       return document.querySelector(".reply-chip").textContent;
     };
-    // (A file's name is drawn as it is: its caption's mentions are not ranges of the name.)
-    expect(await chipOf(1)).toBe("回复 小安：单个.pdf");
+    expect(await chipOf(1)).toBe("回复 小安：@阿波 说明 · 单个.pdf");
     expect(await chipOf(2)).toBe("回复 小安：@阿波 这些");
     expect(await chipOf(3)).toBe("回复 阿波：2 个附件");
   });

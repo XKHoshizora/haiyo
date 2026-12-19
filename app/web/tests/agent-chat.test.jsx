@@ -2361,6 +2361,14 @@ describe("Agents in a group (batch 2C)", () => {
     expect(mainText()).not.toMatch(/别人的 Agent 想的|推来的思考/);
   });
 
+  it("an unanswered mention explains the next step under the sender's message", async () => {
+    await openGroup(["owner_only", "paused", "unavailable"].map((reason, i) =>
+      wire(G1, i + 1, ME_ID, "@annbot", { refused: [{ agentId: OAG, reason }] })));
+    expect(storedLi(1).textContent).toContain("只回复主人，请联系主人");
+    expect(storedLi(2).textContent).toContain("已暂停，恢复后请再 @ 一次");
+    expect(storedLi(3).textContent).toContain("暂时无法回复，请问问其他群成员");
+  });
+
   it("a call of mine a limit refused: a muted line under my message names the Agent and why, from the service's `refused` on my copy; under nobody else's", async () => {
     const refused = (reason, ...agentIds) => agentIds.map((agentId) => ({ agentId, reason }));
     // What my copy of each message says: the first and the fourth were refused (the fourth names an Agent this client knows nothing

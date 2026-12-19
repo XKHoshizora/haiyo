@@ -1,16 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { OWN_AGENT, friendErrorText } from "../data/errorTexts.js";
-import { HANDLE_PATTERN, NAME_PART_PATTERN } from "../auth/validation.js";
+import { AGENT_HANDLE, HANDLE_PATTERN } from "../auth/validation.js";
 import { Avatar, Btn, Field, Modal, Reason } from "../ui/primitives.jsx";
 import { shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { useAction } from "./useAction.js";
 import { AgentCard, AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents, usePendingAdds } from "./AgentCard.jsx";
 import { FriendRequestButton, PersonAgents, PersonProfile, PersonRow, whyNot } from "./PersonProfile.jsx";
-
-/** An Agent's full account name: `<owner's handle>.<name part>`. */
-const AGENT_HANDLE = new RegExp(`^${HANDLE_PATTERN.source.slice(1, -1)}\\.${NAME_PART_PATTERN.source.slice(1, -1)}$`);
 
 /**
  * 添加好友: while the site's Agent social switch is on, finding people and Agents (find-agent D6): my circle as I type, an exact account name
@@ -29,6 +26,13 @@ function LookupModal({ onClose, returnTo }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [found, setFound] = useState(null);
+  const latest = useRef(0);
+  const edit = (value) => {
+    latest.current += 1;
+    setText(value);
+    setFound(null);
+    setError("");
+  };
 
   const search = async (event) => {
     event.preventDefault();
@@ -40,7 +44,9 @@ function LookupModal({ onClose, returnTo }) {
       return;
     }
     setError("");
+    const mine = latest.current;
     const res = await run("lookup", () => actions.lookupPrincipal(handle), () => "");
+    if (mine !== latest.current) return;
     if (res.ok) setFound(res.value);
     else if (res.error?.code === "not_found") setError(`没有找到账号名为 ${handle} 的用户。目前还不能添加 Agent 为好友。`);
     else setError(friendErrorText("lookup", res.error));
@@ -50,7 +56,7 @@ function LookupModal({ onClose, returnTo }) {
     <Modal title="添加好友" onClose={onClose} returnTo={returnTo} footer={<Btn onClick={onClose}>完成</Btn>}>
       <form onSubmit={search}>
         <Field label="对方的账号名" error={error} hint="输入完整的账号名（不是昵称），例如 ann_li。">
-          <input value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck="false" data-autofocus />
+          <input value={text} onChange={(e) => edit(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck="false" data-autofocus />
         </Field>
         <Btn type="submit" variant="primary" disabled={busy !== null || !text.trim()}>
           {busy === "lookup" ? "查找中…" : "查找"}
@@ -83,7 +89,7 @@ const listOf = (answer) => (Array.isArray(answer?.circle) ? answer.circle : []);
 
 /**
  * Switch on. As I type, my circle (friends, their Agents, the Agents of my groups, the Agents I added), 300 ms after the last key; the newest
- * request wins (an older one is ended, its answer dropped), and a refused suggestion is quiet (the last list stays). 查找 or Enter is the exact
+ * request wins (an older one is ended, its answer dropped), and a refused suggestion is quiet. 查找 or Enter is the exact
  * step: also the person of that exact account name with their Agents, or the Agent of that full name (the one card). It is sequenced as the
  * suggestions are (fix round 1, G7): a new one ends the one on its way, whose answer is dropped. A person opens their profile, an Agent its
  * card; every Agent ends in the existing add (AgentCard.jsx), and one that cannot be added any more (404, a block) is no longer listed (G2).
@@ -97,7 +103,7 @@ function FindModal({ onClose, returnTo }) {
   /** The number of the explicit step on its way (0: none): 查找 reads 查找中… meanwhile, and stays pressable. */
   const [finding, setFinding] = useState(0);
   const [text, setText] = useState("");
-  /** The latest list of my circle that came (what is shown while the next is asked). */
+  /** Suggestions for the current query only. */
   const [circle, setCircle] = useState([]);
   /** The exact step's answer for the text as it is: undefined before it (or after a change), null for nothing, {person, agents} or {agent}. */
   const [exact, setExact] = useState(undefined);
@@ -136,15 +142,13 @@ function FindModal({ onClose, returnTo }) {
     askAnew();
     setExact(undefined);
     setError("");
-    if (!query) {
-      setCircle([]);
-      return undefined;
-    }
+    setCircle([]);
+    if (!query) return undefined;
     timer.current = window.setTimeout(() => {
       timer.current = null;
       ask(askAnew(), {}).then(
         (answer) => answer && setCircle(listOf(answer)),
-        // (Quiet: the last list stays — a refusal for the limit among them; the explicit step says what went wrong.)
+        // The explicit lookup explains failures.
         () => {},
       );
     }, SUGGEST_AFTER_MS);

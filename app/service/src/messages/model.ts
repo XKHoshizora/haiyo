@@ -658,6 +658,8 @@ const wireShape = {
         kind: z.enum(["text", "file"]),
         /** For a quoted file message: its file name (an album's first; `text` is then its caption). */
         attachmentName: z.string().optional(),
+        /** Documents written by a quoted Agent. An inline picture has its own attachmentName. */
+        fileNames: z.array(z.string()).optional(),
         /** For a quoted album: how many files it holds (2 to `ATTACHMENTS_MAX`). Absent for one file. */
         attachmentCount: albumSize().optional(),
         /** The quoted message's mentions (as `mentions` below), those still inside the preview `text` (cut at 200 characters); absent when none. */
@@ -709,11 +711,10 @@ const wireShape = {
   /** An Agent's reply that set or changed timers (`timer`): their ids, for the line under it (`GET /api/conversations/:id/timers`). */
   timers: z.array(z.string()).optional(),
   /**
-   * A person's message, to its sender only (absent for everyone else, and when nothing was refused): the Agents a LIMIT kept a call of
-   * it from, and why (`call_refusals`, agents/runs.ts `recordRefusal`) — the owner's daily number for others' use reached
-   * (`others_limit`), or too often (`too_often`). In the order they were recorded.
+   * A person's message, to its sender only: which Agents could not take the call and why, in the order recorded.
+   * Private access decisions share the generic unavailable reason.
    */
-  refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often"]) })).optional(),
+  refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often", "owner_only", "paused", "unavailable"]) })).optional(),
   /**
    * External Agents (design 2026-12-01 §2.5, §8.3; S8): a message whose call(s) on an external Agent became a 留言, to the
    * person the receipt is for alone (S4 `receiptsFor`, messages/read.ts; absent for everyone else and for every message that never
