@@ -1,12 +1,12 @@
 import { displayPreview } from "../../../shared/display-fences.mjs";
-import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { FastifyBaseLogger } from "fastify";
 import { pollPreview } from "./polls.ts";
 import { cardsFor, cardText } from "./choices.ts";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
-import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
+import { companyOf, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import { UNASKED_COLUMNS, unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
@@ -1148,9 +1148,4 @@ export function createReadEvents(): ReadEvents {
       }
     },
   };
-}
-
-/** Subscribe to read-marker moves. Returns unsubscribe. */
-export function onRead(app: FastifyInstance, fn: ReadListener): () => void {
-  return app.deps.reads.onRead(fn);
 }

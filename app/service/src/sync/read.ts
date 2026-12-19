@@ -121,8 +121,6 @@ export interface SyncConversation {
   errands?: Array<{ id: string; targetId: string; state: "drafting" | "holding" | "open" }>;
 }
 
-export type { SyncPrincipal };
-
 export interface SyncView {
   /** The number on the app icon: the two numbers of the tab bar together (sync/unread.ts). */
   unreadTotal: number;

@@ -18,11 +18,6 @@ export const SEARCH: ToolSpec = {
   description: "Search this conversation's messages.",
   parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
 };
-export const READ: ToolSpec = {
-  name: "read_file",
-  description: "Read a file shared here.",
-  parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
-};
 
 export interface RanCall {
   id: string;

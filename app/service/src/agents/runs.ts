@@ -19,11 +19,10 @@ import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
 import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
-import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
-import { addDelivery, endErrand, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
+import { addDelivery, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
 import { hubControl } from "./external/contracts.ts";
 import type { EndCause, ErrandStep, ReportKind } from "../errands/types.ts";
@@ -1750,9 +1749,6 @@ async function reachAgents(
   }
   return out;
 }
-
-/** When today began, in the site's time zone (`siteDayStart`). */
-export const siteToday = (config: Pick<Config, "siteTimezone">): Date => siteDayStart(new Date(), config.siteTimezone, 0);
 
 /**
  * Whether a call in `lane` on an Agent of `ownerId` looks refused by the owner's one number now: read without the account's lock,

@@ -9,7 +9,7 @@ import { holdBlob } from "../attachments/pending.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { removeMember } from "../conversations/groups.ts";
-import type { Db, Queryable, Tx } from "../db.ts";
+import type { Db, Tx } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
@@ -631,10 +631,4 @@ export async function eraseDue(deps: EraseDeps, now: Date = new Date()): Promise
   for (const { id } of stray.rows) await leaveGroups(deps, id);
   if (erased > 0) deps.log.info({ metric: "accounts_erased", count: erased }, "accounts past their 14 days were erased");
   return erased;
-}
-
-/** Whether `personId` is erased. */
-export async function isErased(q: Queryable, personId: string): Promise<boolean> {
-  const { rows } = await q.query<{ erased: boolean }>("select erased_at is not null as erased from principals where id = $1", [personId]);
-  return rows[0]?.erased === true;
 }

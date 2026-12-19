@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { RUN_COLUMNS, toWireRun, type RunRow, type RunStatus } from "../src/agents/runs.ts";
 import { NOTHING, type RunTicket } from "../src/agents/runtime/port.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";

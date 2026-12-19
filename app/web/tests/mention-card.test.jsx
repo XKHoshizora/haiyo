@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
-import { AG1, AG2, ANN, BO, D1, G1, ME, ME_ID, PRINCIPALS, agentPrincipal, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf, wire } from "./fixtures.js";
+import { AG2, ANN, BO, D1, G1, ME, ME_ID, PRINCIPALS, agentPrincipal, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf, wire } from "./fixtures.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 const GONE = "00000000-0000-4000-8000-0000000000ee";

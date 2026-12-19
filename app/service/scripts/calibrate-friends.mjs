@@ -146,7 +146,7 @@ const wordingHash = (bench) =>
 // prompt.ts `oneLine`: every run of VERTICAL space one space, trimmed — other spaces (an ideographic one) stay as written.
 const oneLine = (text) => String(text).replace(/[\n\v\f\r\x85\p{Zl}\p{Zp}]+/gu, ' ').trim()
 const cut = (text) => Array.from(oneLine(text)).slice(0, TRANSCRIPT.chars).join('')
-/** continue.ts `latestText`. */
+/** Mirrors oneLine and shortenLatest in continue.ts. */
 function latestText(text) {
   const chars = Array.from(oneLine(text))
   return chars.length > LATEST.max ? `${chars.slice(0, LATEST.head).join('')}…${chars.slice(-LATEST.tail).join('')}` : chars.join('')

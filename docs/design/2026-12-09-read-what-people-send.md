@@ -1,6 +1,7 @@
 # Files, first slice: `read_file` reads Word, Excel, PowerPoint and old-encoding text (2026-12-09) — REVISION 3
 
 Design only. Research: `docs/research/2026-12-09-model-file-support.md` (R). Rejections: `.superpowers/sdd/2026-11-22-polish/filesdesign-attack-codex.md` (A1), `filesdesign-attack2-codex.md` (A2). Code read at `115e0263`; paths are under `app/service/src/` unless they start with `app/` or `docs/`. "Unverified" = not checked here (nothing run or installed).
+**Status, 2026-12-19:** built and shipped (see `app/service/src/agents/tools/file.ts`).
 
 ## 0. What revision 3 is
 

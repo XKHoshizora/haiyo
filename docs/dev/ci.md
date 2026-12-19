@@ -11,7 +11,7 @@ a throwaway Postgres that each job starts for itself.
 | --- | --- | --- |
 | service typecheck | `npm ci`, `npx tsc --noEmit` in `app/service` | about 1.5 min |
 | service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the suite's time, three files at a time: `npx vitest run --shard=i/6 --maxWorkers=3` | about 4 to 6 min each (expected; was 9 to 19) |
-| memory calibration check | `node scripts/calibrate-memory.mjs --check` | under 1 min |
+| memory calibration check | From `app/service`, run `node scripts/calibrate-memory.mjs --check`, `node scripts/calibrate-errands.mjs --check` and `node scripts/calibrate-friends.mjs --check --require-all` | under 1 min |
 | web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 3 min |
 | browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 4 to 6 min each |
 | browser suite (WebKit) | same suite in WebKit; only when started by hand | not on a push |
@@ -32,7 +32,7 @@ the one the acceptance database runs (`docs/acceptance/batch1/README.md` says a 
 
 ## How to read a failed run
 
-1. Open the run in the Actions tab. The red job names tell which part failed (`service tests (shard 3/4)`, `browser suite`...).
+1. Open the run in the Actions tab. The red job names tell which part failed (`service tests (shard 3/6)`, `browser suite`...).
 2. At the top of the run page, the Summary shows one table per service shard: passed, failed, skipped, total, and the
    names of the failed tests with their file.
 3. Open the job and its failing step for the full log. A skipped count above a handful is worth a look.

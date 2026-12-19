@@ -1,4 +1,4 @@
-import type { Config, ImagesConfig } from "../config.ts";
+import type { ImagesConfig } from "../config.ts";
 
 /**
  * Pictures in chat (design 2026-12-07, docs/design/2026-12-07-image-generation-in-chat.md): what the rest of the service asks of
@@ -93,6 +93,3 @@ export function quoteWith(quote: Quote, input: { pointsMicro: bigint; costMicroU
   if (n === 0 || input === null) return quote;
   return { ...quote, pointsMicro: quote.pointsMicro + BigInt(n) * input.pointsMicro, costMicroUsd: quote.costMicroUsd + BigInt(n) * input.costMicroUsd };
 }
-
-/** `Config` as these helpers read it. */
-export type ImagesOf = Pick<Config, "images">;

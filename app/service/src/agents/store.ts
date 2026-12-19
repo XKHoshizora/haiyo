@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { REASONING_LEVELS, type ProactiveLevel, type ReasoningLevel } from "../config.ts";
+import type { ProactiveLevel, ReasoningLevel } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";

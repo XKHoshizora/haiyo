@@ -620,6 +620,5 @@
   "tests/whisper-elsewhere.test.ts": 45600,
   "tests/whispers-privacy.test.ts": 7000,
   "tests/whispers.test.ts": 30000,
-  "tests/window-retry.test.ts": 100,
-  "tests/zz-probe-max.test.ts": 100
+  "tests/window-retry.test.ts": 100
 }

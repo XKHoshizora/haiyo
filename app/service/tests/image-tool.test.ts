@@ -587,7 +587,7 @@ describe("a picture not made, and a reply that then says nothing", () => {
   });
 
   it("the owner's 重试 of such a reply, meeting the same wall for the same message, tells nothing new (one whisper); another reason for that message is told; a new message is a new request", async () => {
-    const { owner, agent, g, name } = await drawingGroup("r", "retrier");
+    const { owner, g, name } = await drawingGroup("r", "retrier");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
     const asked = await say(owner, g, "@retrier 画一张便利贴");
     const wordless = async (prompt: string) => {

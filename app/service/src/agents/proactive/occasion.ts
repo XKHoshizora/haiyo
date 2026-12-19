@@ -4,7 +4,7 @@ import type { Queryable } from "../../db.ts";
 import type { Answer } from "../../judge/client.ts";
 import { handleOf } from "../../principals/store.ts";
 import { labelName } from "../runtime/prompt.ts";
-import { NEW_MARK, NOBODY, PICK, pickQuestion, type JudgeRequest, type Option } from "./candidates.ts";
+import { NEW_MARK, NOBODY, pickQuestion, type JudgeRequest, type Option } from "./candidates.ts";
 
 interface Seat {
   name: string;

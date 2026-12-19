@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
+import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";

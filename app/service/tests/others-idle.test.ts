@@ -3,7 +3,6 @@ import { stopRun } from "../src/agents/runs.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { othersUseToday } from "../src/metering/others.ts";
 import { mayThink, type ModelCall, type ModelGateway } from "../src/models/gateway.ts";
-import { api } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { OTHERS_ENV } from "./helpers/others.ts";

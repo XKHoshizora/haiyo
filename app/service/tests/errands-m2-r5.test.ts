@@ -590,7 +590,7 @@ describe("R5: Y's late reports — after done only, never after ended (lifted)",
     expect(await oweds(db, t0.errand.id)).toEqual([]);
 
     // A speaks #2 -> Y's late #2.
-    const seq2 = await say(t0.s, t0.a.id, "地点在西门。", "r5-late-a2");
+    await say(t0.s, t0.a.id, "地点在西门。", "r5-late-a2");
     const l2 = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       return lateMessage(t, t0.s, t0.a.id, config(), LIFT20);

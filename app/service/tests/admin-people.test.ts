@@ -6,7 +6,7 @@ import { setCeiling } from "../src/admin/ceilings.ts";
 import { ADMIN_READS_AT_ONCE } from "../src/admin/reads/routes.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
-import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, makePerson, parsedLines, type Owner, type Person } from "./helpers/operators.ts";
+import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner, makePerson, parsedLines, type Owner } from "./helpers/operators.ts";
 
 /**
  * B2 of the back office (docs/design/2026-12-07-admin-foundation.md §1.2 "People and accounts", §2c "Reads", §2e, §2h, §3 B): the exact

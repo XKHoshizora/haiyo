@@ -375,9 +375,7 @@ export const loader = { assign: (href) => window.location.assign(href) };
 let pendingOpen = null;
 const openWatchers = new Set();
 
-/** The path of the latest `haiyo:open` nobody has taken yet (a cold start can hear it before the app has loaded), or null. */
-export const peekOpen = () => pendingOpen;
-/** Takes it: returns the path once and forgets it. */
+/** Take the latest pending open once, including one received before the app loaded. */
 export function takeOpen() {
   const path = pendingOpen;
   pendingOpen = null;

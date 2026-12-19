@@ -1364,7 +1364,6 @@ describe("the models of a provider", () => {
 });
 
 describe("同步模型", () => {
-  const NO_LIST = (status) => `供应商有回应，但这个地址没有模型列表（${status}）。可以手动添加模型。`;
   const entry = (name, fields = {}) => ({ name, vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false, ...fields });
   const ALL = ["low", "medium", "high", "xhigh", "max"];
   const LISTING = [

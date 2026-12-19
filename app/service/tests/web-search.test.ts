@@ -10,7 +10,7 @@ import { sendFileSpec } from "../src/agents/tools/send-file.ts";
 import { activitySpec } from "../src/agents/tools/activity.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
-import { holdSearch, recordSearch, SearchRefused, SITE_SCOPE, takeFuse } from "../src/agents/tools/web/hold.ts";
+import { holdSearch, recordSearch, SITE_SCOPE, takeFuse } from "../src/agents/tools/web/hold.ts";
 import { WEB_BUSY, WEB_NO_MONEY, WEB_NO_RESULTS, WEB_NOT_SEARCHED, WEB_QUERY_PRIVATE, WEB_REFUSED, WEB_SITE_DAY, WEB_TIMEOUT, WEB_UNAVAILABLE } from "../src/agents/tools/web/tool.ts";
 import { lockAgent, type AgentRow } from "../src/agents/store.ts";
 import type { Config, WebSearchConfig } from "../src/config.ts";
@@ -24,7 +24,6 @@ import { useApp } from "./helpers/harness.ts";
 import { costOf, grant, METER_ENV, meteredAgent, OVER_USAGE, paidReply, runningRun } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { setOwnerLimit } from "./helpers/others.ts";
-import { providerBody } from "./helpers/providers.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**

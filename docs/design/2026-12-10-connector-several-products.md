@@ -4,6 +4,7 @@ Status: design for review (2026-12-10). Not built. Settles the open points left 
 `lane/extacp`: Antigravity, OpenCode, DeepSeek Harness over ACP — all new files, nothing wired) so they can be merged and each
 product opened after its own real-machine check. Builds on `2026-12-01-external-agents-design.md`, `2026-12-08-external-agents-wiring.md`
 and `2026-12-08-external-key-billing.md`.
+**Status, 2026-12-19:** built and shipped (see `app/connector/src/products/index.ts`).
 
 ## What is in the way today
 

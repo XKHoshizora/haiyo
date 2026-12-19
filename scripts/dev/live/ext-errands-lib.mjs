@@ -7,7 +7,7 @@
 export const SCENARIOS = ["R1", "AT", "R2", "R3", "R5", "R4"];
 /** Scenarios that need the key Agent (a window holding `ANTHROPIC_API_KEY`). */
 export const KEY_SCENARIOS = new Set(["R2", "R3", "R5"]);
-/** The connector's own `--model` rule (app/connector/src/main.ts `MODEL`). */
+/** The connector's own `--model` rule (app/connector/src/products/index.ts `CLAUDE_MODEL`). */
 const MODEL = /^[A-Za-z0-9._\-[\]]{1,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -302,9 +302,6 @@ export function evalR1(o) {
     notes,
   );
 }
-
-/** The launches of a window, from the connector tap's records: offers with their billing and budget. */
-export const offersOf = (records) => records.filter((r) => r.dir === "in" && r.type === "run.offer");
 
 /**
  * R2, another owner's errand to the key Agent: Y answered (the page: two answers) and Y's final was written; every launch of the key window

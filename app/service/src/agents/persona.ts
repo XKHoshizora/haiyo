@@ -185,16 +185,6 @@ export function renderProposalBlock(p: ProposedPersona): string {
 }
 
 /**
- * The text of a reply that was stopped or cut (at a limit, or at 8 000 characters) and holds no proposal, without what
- * follows its first `<af-`: it ended inside a block it never finished, and its owner never sees a tag (the stream held
- * the same part back). Trimmed at the end; possibly empty.
- */
-export function withoutUnfinishedBlock(text: string): string {
-  const at = text.indexOf("<af-");
-  return at < 0 ? text : text.slice(0, at).trimEnd();
-}
-
-/**
  * In `postAsAgent`'s transaction, under its `lockAgent`, right after the reply `messageId` was stored: the proposal it
  * carried becomes the row `id` (the id the message's body names), made against the persona version read under that
  * lock; the Agent's earlier `open` proposals are `superseded`.

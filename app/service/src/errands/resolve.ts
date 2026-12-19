@@ -602,8 +602,6 @@ export interface Selection {
   confirmed: boolean;
 }
 
-export type AskBackReason = "cap" | "many" | "several" | "outside" | "handle_failed" | "not_eligible" | "first_contact";
-
 export type Decision =
   | { outcome: "veto" }
   | { outcome: "none" }

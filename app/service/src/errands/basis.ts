@@ -28,7 +28,7 @@ import type { ErrandRow } from "./types.ts";
 
 // What is built — the constants, `Built`, `BUILT` and `toPersonBuilt` — lives in built.ts, a module that imports nothing (the prompt and the
 // tool's words read `BUILT.toPerson` without this file's imports, which reach back to them); re-exported here, the same objects.
-export { BUILT, type Built, EXTENSIONS_BUILT, STEPS_BUILT, TO_PERSON_BUILT, toPersonBuilt } from "./built.ts";
+export { BUILT, type Built, EXTENSIONS_BUILT, STEPS_BUILT, toPersonBuilt } from "./built.ts";
 import { BUILT, type Built } from "./built.ts";
 
 /**

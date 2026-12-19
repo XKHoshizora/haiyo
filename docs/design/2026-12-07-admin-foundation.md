@@ -1,6 +1,7 @@
 # The back office (运营后台) — foundation design, revision 2
 
 Status: revision 2 after an independent attack (`.superpowers/sdd/2026-11-22-polish/admin-design-attack-codex.md`, verdict REDESIGN) and the controller's rulings. No code yet. Builds on the research [2026-12-07-admin-backoffice-and-trial-points.md](../research/2026-12-07-admin-backoffice-and-trial-points.md). The owner asked on 2026-12-07 for **the foundation of a complete back office, so the first release is never torn down**. Web sources were read on 2026-12-06. The package tree was resolved the same day into a lockfile only (`npm install --package-lock-only`, nothing installed). Code facts come from this worktree.
+**Status, 2026-12-19:** built and shipped (see `app/service/src/app.ts`).
 
 **Revision 2026-12-18.** The owner removed the step-up proof because repeated prompts interrupted work and blocked testing.
 Operators enter their password and authenticator code at sign-in. Commands use that session until it ends.

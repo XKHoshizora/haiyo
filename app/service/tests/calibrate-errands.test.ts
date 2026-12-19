@@ -597,7 +597,7 @@ describe("calibrate-errands --check", () => {
 
     it("needs the classes file, written before any item, and it must be the table's classes in order — bench file there or not", () => {
       failsWith("class", (root) => rmSync(join(cal(root), "errand-route.jsonl.classes.txt")), "缺少 errand-route.jsonl.classes.txt");
-      const { root, c } = checkout({ without: ["route"] });
+      const { root } = checkout({ without: ["route"] });
       rmSync(join(cal(root), "errand-route.jsonl.classes.txt"));
       const pending = run(root, "--check");
       expect(pending.out).toContain("[route] errand-route.jsonl: missing (pending)");
@@ -2739,7 +2739,7 @@ describe("calibrate-errands --measure route", () => {
 
   it("a disputed item is in neither half: it is never sent, and the sizes are counted without it — a half short of its size must be replenished", async () => {
     // Seven items a class, the last one held out (15 held out in all).
-    const { root, c, items } = setup({}, 7, 6, [0]);
+    const { root, items } = setup({}, 7, 6, [0]);
     const { server, url, bodies } = await scriptedJudge();
     try {
       // The second labeller disagrees on one tuning `plain_question` (1 / 7): the sizes are counted without it.

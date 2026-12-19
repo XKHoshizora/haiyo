@@ -1037,7 +1037,7 @@ async function undoHearsay(t: Tx, changeId: string, agentId: string, ops: Stored
  * that is not the note's own. What undo puts back is refreshed the same way (the merged-away notes, the source).
  */
 function refreshPending(state: State, ops: StoredOp[]): void {
-  const seenOf = (kind: NoteKind, id: string, fallback: string): string => state.exact.get(id)?.seenAt ?? fallback;
+  const seenOf = (id: string, fallback: string): string => state.exact.get(id)?.seenAt ?? fallback;
   for (const s of ops) {
     if (s.op === "replace" || s.op === "merge") {
       // Written before the origin rule: its origin is cleared, as the rule would have.
@@ -1048,23 +1048,23 @@ function refreshPending(state: State, ops: StoredOp[]): void {
       // What the owner mentioned of the note while the card waited (no stale change: strength and seen time leave `updated_at` alone):
       // undo puts back what the note is now, not what it was when the card was made.
       s.strengthBefore = source.strength;
-      s.seenAtBefore = seenOf(s.kind, source.id, s.seenAtBefore ?? "");
+      s.seenAtBefore = seenOf(source.id, s.seenAtBefore ?? "");
     } else if (s.op === "merge" && source) {
       const members = [source, ...s.removed!.map((r) => state[s.kind].get(r.noteId!)).filter((n): n is Note => n !== undefined)];
       s.strengthBefore = source.strength;
-      s.seenAtBefore = seenOf(s.kind, source.id, s.seenAtBefore ?? "");
+      s.seenAtBefore = seenOf(source.id, s.seenAtBefore ?? "");
       s.strengthAfter = members.reduce((sum, n) => sum + n.strength, 0);
-      s.seenAtAfter = members.map((n) => seenOf(s.kind, n.id, "")).sort().at(-1)!;
+      s.seenAtAfter = members.map((n) => seenOf(n.id, "")).sort().at(-1)!;
       for (const r of s.removed!) {
         const n = state[s.kind].get(r.noteId!);
         if (n) {
           r.strength = n.strength;
-          r.seenAt = seenOf(s.kind, n.id, r.seenAt);
+          r.seenAt = seenOf(n.id, r.seenAt);
         }
       }
     } else if (s.op === "split" && source) {
       s.strengthBefore = source.strength;
-      s.seenAtBefore = seenOf(s.kind, source.id, s.seenAtBefore ?? "");
+      s.seenAtBefore = seenOf(source.id, s.seenAtBefore ?? "");
       for (const p of s.parts!) {
         p.strength = source.strength;
         p.seenAt = s.seenAtBefore;

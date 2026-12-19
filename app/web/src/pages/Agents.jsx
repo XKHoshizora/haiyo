@@ -5,7 +5,7 @@ import { request } from "../api/http.js";
 import * as api from "../api/routes.js";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
 import { connectedByUrl, EXTERNAL_COPY, formatAt, formatPoints, ownerOnlyLine, proactiveLevelLabel } from "../data/viewmodel.js";
-import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
+import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
 import { useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink, Field } from "../ui/primitives.jsx";
 import { ListHeader, Pills } from "./ChatList.jsx";

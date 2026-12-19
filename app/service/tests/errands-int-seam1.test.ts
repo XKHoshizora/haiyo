@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { ASK_AGENT, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_NOTES, ASK_NOTES_TO_PERSON, askAgentTool } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_NOTES_TO_PERSON, askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";

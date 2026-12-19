@@ -18,15 +18,11 @@ const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
 const NAME = "081_message_files";
-/** The migration applied after it (the errands' milestone 2): taken back first, put back with it. */
-const AFTER = "084_errands_m2";
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
-/** The two last migrations applied, the last first. */
-const lastTwo = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 2")).rows.map((r) => r.name);
 const column = async (table: string, name: string) =>
   (await db.query<{ data_type: string; is_nullable: string }>("select data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rows[0] ?? null;
 const relation = async (name: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${name}`])).rows[0]!.t !== null;

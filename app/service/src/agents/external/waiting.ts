@@ -48,11 +48,6 @@ import {
  * `owner_schedule`), and 101's trigger binds each such row to one released call of its run.
  */
 
-/**
- * A call expires this many days after it arrived (§2.4's table; the sender's line says "7 天"). 101's insert trigger derives the expiry
- * from the arrival with this number, and neither ever changes (R8).
- */
-export const WAITING_DAYS = 7;
 /** A run made by a release asks at most this many of its calls, the newest (§2.6 Overflow; the others are in the history it is shown). */
 export const ITEM_CALLS = 20;
 /**
@@ -160,15 +155,14 @@ async function receiptTargets(t: Tx, call: WaitingCall, seqs: readonly number[])
  */
 async function succeed(t: Tx, ids: readonly string[]): Promise<string[]> {
   if (ids.length === 0) return [];
-  const { rows } = await t.query<ErrandCallRow>(
+  const { rows } = await t.query<{ id: string }>(
     `with retired as (
        update external_waiting c set state = 'converted' where c.id = any($1::uuid[]) and c.state = 'released' returning c.*)
      insert into external_waiting (${SAME_CALL}, retry_of)
      select ${SAME_CALL}, id from retired order by id
-     returning ${ERRAND_CALL_COLUMNS}`,
+     returning id`,
     [[...ids]],
   );
-  await errandCallsSettled(t, rows, "waiting");
   return rows.map((r) => r.id);
 }
 
@@ -236,7 +230,7 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     }
   }
   const e = call.errand;
-  const made = await t.query<ErrandCallRow & { receipt_to: string | null }>(
+  const made = await t.query<{ receipt_to: string | null; seq: string }>(
     `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted,
                                    errand_id, errand_step, errand_report, errand_turn, errand_revision)
      select $1, $2, $3, x.seq, $4, $5, $6, $7::uuid[], x.receipt_to, $8, $9, $10, $11, $12, $13
@@ -247,7 +241,7 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
                            and o.errand_step is not distinct from $10::text and o.errand_report is not distinct from $11::text
                            and o.errand_turn is not distinct from $12::smallint and o.errand_revision is not distinct from $13::int)
       order by x.n
-     returning receipt_to, ${ERRAND_CALL_COLUMNS}`,
+     returning receipt_to, seq::text as seq`,
     [
       call.agent.id,
       call.agent.ownerId,
@@ -266,7 +260,6 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
       seqs.map((s) => to.get(s) ?? null),
     ],
   );
-  await errandCallsSettled(t, made.rows, "waiting");
   for (const r of made.rows) receiptOf(r.receipt_to, Number(r.seq));
   // T4 (S4R fix round 2): the owner's notices are NOT decided here — this transaction (a send's, a relay's, an offer's) may hold accounts,
   // and deciding them takes the Agent's row. One due per distinct sender of the calls kept, decided after commit (`storeNotices`).
@@ -605,8 +598,7 @@ export async function claimCalls(
   if (waiting.length > 0) {
     const releasing = act as ReleaseAct | "retry";
     const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, $3) returning id", [agent.ownerId, agent.id, releasing])).rows[0]!.id;
-    const released = await t.query<ErrandCallRow>(`update external_waiting set state = 'released', release_id = $2 where id = any($1::uuid[]) returning ${ERRAND_CALL_COLUMNS}`, [waiting, release]);
-    await errandCallsSettled(t, released.rows, "released");
+    await t.query(`update external_waiting set state = 'released', release_id = $2 where id = any($1::uuid[])`, [waiting, release]);
   }
   const claimed = rows.map((c): ClaimedCall => ({ ...c, state: "released", act: c.state === "waiting" ? (act as ReleaseAct | "retry") : c.release_act!, signer: agent.ownerId }));
   return { outcomes, claimed };
@@ -722,8 +714,7 @@ export async function dismissWaiting(t: Tx, ownerId: string, held: { id: string 
   await expireCalls(t, by.days, "days");
   await expireCalls(t, by.errand, "errand");
   if (by.dismissed.length > 0) {
-    const { rows } = await t.query<ErrandCallRow>(`update external_waiting set state = 'dismissed' where id = any($1::uuid[]) returning ${ERRAND_CALL_COLUMNS}`, [by.dismissed]);
-    await errandCallsSettled(t, rows, "dismissed");
+    await t.query(`update external_waiting set state = 'dismissed' where id = any($1::uuid[])`, [by.dismissed]);
   }
   return { calls: out };
 }
@@ -945,18 +936,17 @@ export async function retryLineage(q: Queryable, failedId: string, seqs: readonl
 
 /**
  * Calls `ids` expired (`why`: seven days after they arrived, or their errand stopped listening or ended) — waiting ones, or released ones
- * whose run is not made. Nothing of the errand is touched (R3): its calls are told to the one seam (`onErrandCallSettled`). Whose receipt
- * changed: each expired call's caller message (a call with no receipt reader — `receipt_to` null — none).
+ * whose run is not made. Expiry leaves the errand untouched.
+ * Each expired call with a receipt reader changes that reader's receipt for the caller's message.
  */
 async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"): Promise<ReceiptTarget[]> {
   if (ids.length === 0) return [];
-  const { rows } = await t.query<ErrandCallRow & { receipt_to: string | null }>(
+  const { rows } = await t.query<{ conversation_id: string; seq: string; receipt_to: string | null }>(
     `update external_waiting set state = 'expired', expired_why = $2
       where id = any($1::uuid[]) and (state = 'waiting' or (state = 'released' and run_id is null))
-      returning ${ERRAND_CALL_COLUMNS}, receipt_to`,
+      returning conversation_id, seq::text as seq, receipt_to`,
     [[...ids], why],
   );
-  await errandCallsSettled(t, rows, "expired");
   return rows.flatMap((r) => (r.receipt_to === null ? [] : [{ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }]));
 }
 
@@ -992,8 +982,7 @@ export async function endWaitingWhere(t: Tx, where: string, params: readonly unk
   );
   const aside = [...rows.filter((r) => r.state === "waiting").map((r) => r.id), ...successors];
   if (aside.length > 0) {
-    const set = await t.query<ErrandCallRow>(`update external_waiting set state = 'dismissed' where id = any($1::uuid[]) and state = 'waiting' returning ${ERRAND_CALL_COLUMNS}`, [aside]);
-    await errandCallsSettled(t, set.rows, "dismissed");
+    await t.query(`update external_waiting set state = 'dismissed' where id = any($1::uuid[]) and state = 'waiting'`, [aside]);
   }
   return rows.length;
 }
@@ -1004,39 +993,9 @@ export function endWaitingIn(t: Tx, conversationId: string, agentIds: readonly s
   return endWaitingWhere(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[])", [conversationId, [...agentIds]]);
 }
 
-/** What became of an errand's call to an external Agent (R3): kept waiting (a fresh call or a successor), released, ignored, expired. */
-export type ErrandCallOutcome = "waiting" | "released" | "dismissed" | "expired";
-/** An errand's call as the seam is told of it: the call, its Agent and its OWN errand tuple (fixed when it was kept). */
-export interface ErrandCall {
-  id: string;
-  agentId: string;
-  conversationId: string;
-  seq: number;
-  errand: ErrandTuple;
-}
-type ErrandCallRow = Pick<CallRow, "id" | "agent_id" | "conversation_id" | "seq" | "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision">;
-const ERRAND_CALL_COLUMNS = "id, agent_id, conversation_id, seq::text as seq, errand_id, errand_step, errand_report, errand_turn, errand_revision";
-
-/**
- * ERRAND MARKERS ARE NOT S4's (S4R fix round 1, R3). The errands' owed model is being rebuilt elsewhere (owed rows with their own ids);
- * matching a marker by kind, turn and revision from here cannot be made right (review Critical 2: an older report's call cleared a newer
- * report's marker). So S4 keeps the call's own errand tuple on its row and NEVER clears, moves or expires an errand marker: what an errand
- * needs when its call to an external Agent waits, is released, is ignored or expires is this ONE seam — a no-op here, its need written for
- * task S7 (the S4R report, "Fix round 1").
- */
-export async function onErrandCallSettled(_t: Tx, _call: ErrandCall, _outcome: ErrandCallOutcome): Promise<void> {}
-
-/** Each errand call of `rows` told to the seam with `outcome`, in the transaction that changed it (ordinary calls: nothing). */
-async function errandCallsSettled(t: Tx, rows: readonly ErrandCallRow[], outcome: ErrandCallOutcome): Promise<void> {
-  for (const r of rows) {
-    const errand = errandOf(r);
-    if (errand !== null) await onErrandCallSettled(t, { id: r.id, agentId: r.agent_id, conversationId: r.conversation_id, seq: Number(r.seq), errand }, outcome);
-  }
-}
-
 /**
  * The expiry (§2.4's table, §2.6): every waiting call seven days after it arrived → `expired` (`days`); every waiting — or released and
- * still pending — call whose errand no longer listens (or is gone) → `expired` (`errand`), its errand's marker cleared. Their senders
+ * still pending — call whose errand no longer listens (or is gone) → `expired` (`errand`). Their senders
  * read so (`receiptsFor`). For S2's sweep (every 30 s and first at boot). How many expired.
  */
 export async function expireWaiting(t: Tx): Promise<number> {

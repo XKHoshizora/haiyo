@@ -205,7 +205,7 @@ export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字�
  * them only: messages/read.ts): the fact, never a sentence of the Agent's. `no_points` carries the numbers as they were — the quote,
  * what was left of the day's allowance and the balance (points, as the usage page writes them) and when the allowance resets.
  */
-export { pictureNoteSchema, type PictureNote } from "../../messages/model.ts";
+export type { PictureNote } from "../../messages/model.ts";
 
 /**
  * IMG-14g (the owner's decision of 2026-12-08): what the OWNER alone is told when their Agent, asked in a GROUP, drew nothing for a reason

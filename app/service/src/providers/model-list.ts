@@ -5,10 +5,7 @@ import { ENDPOINT_ORDER, protocolSet, type ListedEntry, type ModelSource, type P
 import { modelLevels, type ModelLevel } from "./levels.ts";
 
 /**
- * The pure half of people's providers (docs/design/2026-12-16-admin-models-and-services.md §6): what a provider's models, its
- * interfaces and its listing snapshot ARE, read and combined without a database and without naming an owner — moved out of
- * providers/store.ts as it was, so that the site's own connections (src/site-connections.ts) read listings and models with the same
- * rules. providers/store.ts re-exports every name, so no importer changed.
+ * Personal providers and site connections use the same rules to combine model listings and interfaces.
  */
 
 /** A model's name: what the provider calls it, 1–100 characters, one line. */

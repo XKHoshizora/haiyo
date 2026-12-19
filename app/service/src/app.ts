@@ -210,9 +210,7 @@ export interface Deps {
    */
   errands: ErrandsDeps;
   /**
-   * Errands milestone 2 (errands/basis.ts): what is built — the constants (`BUILT`), which I3's flip alone lifts. Tests may lift it for a
-   * whole app (S2 fix round 2, #7): it reaches the errands service (its delivery, the sweep, the End route), the port, the hub's renders,
-   * sync and the message pages, so that every payload an owner receives is of one milestone.
+   * One set of errand build flags keeps the service, worker and client views consistent.
    */
   built: Built;
 }
@@ -374,8 +372,7 @@ export interface BuildOptions {
   /** The clock the `timer` tool counts by (src/agents/timers/tool.ts); default the wall clock. Tests fake it. */
   timersNow?: () => Date;
   /**
-   * What errands milestone 2 has built (errands/basis.ts `Built`), for the errands service and the reply worker's port alike. Default the
-   * constants (`BUILT`: clamped until I3's flip). Tests: lifted, to run a milestone-2 path through the application as it is put together.
+   * Tests can override the default build flags, which enable steps, extensions and errands to people.
    */
   errandsBuilt?: Built;
 }

@@ -11,10 +11,6 @@ import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
  * here so that all of §2 and §3 is imported from one place.
  */
 export { rootUrl, type RootAddress } from "./base-url.ts";
-export type { Protocol };
-
-/** A set of interfaces, as it is stored or answered; in `ENDPOINT_ORDER` when it comes from here. */
-export type ProtocolSet = readonly Protocol[];
 
 /** Every interface there is, in the order they are walked, listed and shown. */
 export const ENDPOINT_ORDER = ["openai_chat", "openai_responses", "anthropic", "gemini"] as const satisfies readonly Protocol[];

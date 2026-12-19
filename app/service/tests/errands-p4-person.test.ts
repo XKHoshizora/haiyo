@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
-  CONSULT_RULES,
   EXTENSION_TASK,
   extensionSystemText,
   OPENING_TASK,

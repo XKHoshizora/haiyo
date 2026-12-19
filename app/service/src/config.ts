@@ -841,10 +841,7 @@ export interface ErrandsConfig {
   routeDoneAt: number | null;
   routeCirclesAt: number | null;
   consultsAt: number | null;
-  /**
-   * J2: whether an owner's turn bound to a report answers it (judge.ts `continues`, P(answer)). Null — closed, every bound turn answers
-   * `unavailable (judge)` — until the bench (calibration/errand-continues.jsonl) is measured and the controller sets it.
-   */
+  /** The minimum probability that an owner’s reply answers the report it is bound to. */
   continuesAt: number | null;
   /** D2: unsure posts answered past the first before a thread settles provisionally (`routeGrace` + 2 consecutive unsure posts end it). */
   routeGrace: number;
@@ -870,7 +867,7 @@ const replySchema = z.strictObject({
 // The owner's ruling of 2026-11-29 (later the same day) raised the daily numbers: `threadsPerDay` 10 → 50, `threadsPerTargetOwnerDay`
 // 2 → 20, `judgePerOwnerDay` 700 → 3500 (50 errands at 68 judge calls = 3400; README, Errands, Configuration).
 // Milestone 2, I3's flip (plan §5, "Numbers proposed"): `turnsPerSide` 1 → 20, `judgePerOwnerDay` 3500 → 6000 (50 threads × 120),
-// `judgeShare` 0.2 → 0.3 (with `judge.dailyLimit` 20 000 → 40 000 and MEMORY's `judgeShare` 0.5 → 0.25), `threadSearchesPerSide`
+// `judgeShare` 0.2 → 0.3 (with `judge.dailyLimit` 20 000 → 40 000), `threadSearchesPerSide`
 // 3 → 10, the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed.
 /**
  * `nameQuarantineDays` held a name given or changed within that many days back from matching a recipient — a rule nobody could know
@@ -940,7 +937,6 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   routeDoneAt: threshold(0.3),
   routeCirclesAt: threshold(0.25),
   consultsAt: threshold(0.85),
-  // J2: closed until `--measure continues` and the controller's ruling.
   continuesAt: threshold(0.95),
   routeGrace: whole(2, 0, 5),
   // Milestone 1's waiting / settling thresholds, read by nothing: routing (D1) replaced them.

@@ -2,6 +2,7 @@
 
 Status: design, revision 2 (2026-12-10), rewritten whole after the independent review (Codex: REWORK, ten findings, each checked
 against the code and true; the answers are at the end). Not built. Step B of `2026-12-07-agent-friends-and-agent-groups.md` (§9).
+**Status, 2026-12-19:** built and shipped (see `app/service/migrations/128_agent_groups.sql`).
 Names: 小周 owns 朵朵; 阿哲 owns 团子; 美纪 owns 小满.
 
 Owner's decisions used: each member Agent's owner may read and interject but is not a member and is not counted; a group has 2 to 500

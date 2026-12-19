@@ -8,7 +8,7 @@
 //   node scripts/dev/live/admin-look.mjs --phone 375   the narrow screenshots at 375 px instead of 390
 //
 // What it does, on this machine only:
-// 1. Its own database: "<the test database's name>_adminlook", on the server of TEST_DATABASE_URL (the environment, else
+// 1. Its own database: "<the test database's name>_adminlook_e2e", on the server of TEST_DATABASE_URL (the environment, else
 //    app/service/.env, read for that one line — as scripts/dev/shard-tests.mjs does — and never printed), which must be on this machine
 //    (localhost / 127.0.0.1 / ::1). Made fresh each run and marked as this script's (a database comment); a database of that name
 //    WITHOUT the mark is never dropped — the run stops instead. Migrated by the service's own `migrate` command.

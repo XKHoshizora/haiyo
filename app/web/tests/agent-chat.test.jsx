@@ -32,7 +32,7 @@ import {
   wire,
 } from "./fixtures.js";
 import { click, dialog, elapse, flush, installBrowser, mainText, openApp, push, toastText } from "./harness.jsx";
-import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
+import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
 import { useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
 import { REPLY_POINTS_KEY, setShowReplyPoints } from "../src/data/prefs.js";

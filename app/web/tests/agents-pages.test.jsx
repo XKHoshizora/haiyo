@@ -2471,7 +2471,6 @@ describe("称呼 (how an Agent addresses its owner and others)", () => {
   const rowOfName = (name) => rows().find((li) => li.textContent.includes(name));
   const rowInput = (name) => within(rowOfName(name)).getByLabelText(`给${name}的称呼`);
   const save = () => click(inMain().getByRole("button", { name: "保存" }));
-  const answering = (rec, extra) => vi.fn(async () => ({ ...rec, ...extra }));
 
   describe("小助手怎么称呼你", () => {
     it("the create form shows only this field, with its placeholder and hint, and nothing of the list", async () => {

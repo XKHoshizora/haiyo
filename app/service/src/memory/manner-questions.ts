@@ -167,7 +167,6 @@ const OPPOSITE: Record<Wording, Asked> = {
 
 /** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
 export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en" } as const satisfies Record<string, Wording>;
-export type QuestionKind = keyof typeof PICKED;
 
 const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
 /** Where a question's answer goes into `least` as 1 − p: a yes to it speaks against. */

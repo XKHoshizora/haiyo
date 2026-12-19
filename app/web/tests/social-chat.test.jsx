@@ -70,7 +70,6 @@ const openVisitor = async (conv = visiting(), messages = [wire(SV, 1, ME_ID, "�
 };
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
 const messageList = () => document.querySelector("ol.messages");
-const nameLines = () => [...messageList().querySelectorAll(".msg-meta")].map((m) => m.textContent.replace(/\d{1,2}:\d{2}/g, "").trim());
 
 describe("the header", () => {
   it("a participant always reads the disclosure with the owner's name; the title is the Agent, and it is the page's one h2", async () => {

@@ -1,6 +1,7 @@
 # What is free each day · 2026-12-16
 
 Design only, nothing built. For the owner: [2026-12-16-free-allowance.html](2026-12-16-free-allowance.html). Prices: the repository's (1 point = $0.001; the free model 70 / 350 micro-points a token in / out, `docs/acceptance/batch2a/rulings.md`). Sizes: measured by rendering the prompt texts with the service's own functions. **How much people use a day is assumed: there is no real usage to read yet.**
+**Status, 2026-12-19:** built and shipped (see `app/service/src/site-numbers.ts`).
 
 ## 1. What a person gets
 

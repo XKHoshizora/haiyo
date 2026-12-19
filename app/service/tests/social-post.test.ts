@@ -48,7 +48,7 @@ const runOf = async (w: World) =>
   )).rows[0]!;
 const usageRecords = async (runId: string) => Number((await db.query<{ n: string }>("select count(*) as n from usage_records where run_id = $1", [runId])).rows[0]!.n);
 /** The run claimed and begun by hand, as the worker does it. */
-async function begun(w: World) {
+async function begun() {
   const ticket = (await app.agentPort.claimNext())!;
   expect(ticket).not.toBeNull();
   const prepared = await app.agentPort.begin(ticket);
@@ -137,7 +137,7 @@ describe("a social reply is posted once", () => {
   it("I1: the acknowledgement port call itself posts nothing and leaves the text with the reply (\"refused\", which leaves the stream alone)", async () => {
     const w = await world("ackport");
     await say(w.v, w.conv, "你好");
-    const ticket = await begun(w);
+    const ticket = await begun();
     expect(await app.agentPort.acknowledge(ticket, { text: "我查一下。", reasoning: "" })).toBe("refused");
     expect(await posted(w)).toEqual([]);
     expect(await runOf(w)).toMatchObject({ status: "running", interrupted: null });
@@ -149,7 +149,7 @@ describe("the post checks access and notes as they are now", () => {
   it("test 1, lane B's half: access ended by SQL mid-call: refused, cancelled/access_ended, nothing posted, the hold settled once", async () => {
     const w = await world("acc");
     await say(w.v, w.conv, "你好");
-    const ticket = await begun(w);
+    const ticket = await begun();
     await db.query("update agent_contacts set state = 'ended', end_reason = 'removed' where agent_id = $1 and subject_id = $2", [w.agent.id, w.v.id]);
     expect(await app.agentPort.post(ticket, { text: "在的", ...REPLY })).toBe("refused");
     expect(await posted(w)).toEqual([]);
@@ -162,7 +162,7 @@ describe("the post checks access and notes as they are now", () => {
   it("ring 1b: no post-time note check — a reply whose shown note is gone or changed since is posted as it is (as in a group)", async () => {
     const w = await world("notes");
     await say(w.v, w.conv, "你好");
-    const ticket = await begun(w);
+    const ticket = await begun();
     await db.query("update agent_runs set shown_notes = $2::jsonb where id = $1", [ticket.id, JSON.stringify([{ kind: "owner", id: "11111111-1111-4111-8111-111111111111", version: "2026-03-01T00:00:00.000000Z" }])]);
     expect(await app.agentPort.post(ticket, { text: "在的", ...REPLY })).toBe("posted");
     expect((await posted(w)).map((m) => m.body.text)).toEqual(["在的"]);
@@ -173,7 +173,7 @@ describe("the post checks access and notes as they are now", () => {
   it("owner_spoke: the owner's message while the reply is written: not posted, cancelled/owner_spoke, nothing queued", async () => {
     const w = await world("spoke");
     await say(w.v, w.conv, "你好");
-    const ticket = await begun(w);
+    const ticket = await begun();
     await say(w.owner, w.conv, "我来回答他");
     expect(await app.agentPort.post(ticket, { text: "在的", ...REPLY })).toBe("refused");
     expect(await posted(w)).toEqual([]);
@@ -185,7 +185,7 @@ describe("the post checks access and notes as they are now", () => {
   it("errand_ended (the errands plan's value): refused like the others, nothing half-posted", async () => {
     const w = await world("errand");
     await say(w.v, w.conv, "你好");
-    const ticket = await begun(w);
+    const ticket = await begun();
     await db.query("update agent_runs set interrupted = 'errand_ended' where id = $1", [ticket.id]);
     expect(await app.agentPort.post(ticket, { text: "在的", ...REPLY })).toBe("refused");
     expect(await posted(w)).toEqual([]);
@@ -197,7 +197,7 @@ describe("the post checks access and notes as they are now", () => {
     for (let round = 0; round < 6; round++) {
       const w = await world(`race${round}`);
       await say(w.v, w.conv, "你好");
-      const ticket = await begun(w);
+      const ticket = await begun();
       const results = await Promise.allSettled([app.agentPort.post(ticket, { text: "在的", ...REPLY }), send(w.owner, w.conv, "我来说")]);
       expect(results.every((r) => r.status === "fulfilled")).toBe(true);
       await app.agentPort.finish(ticket, { status: "cancelled" }, null, NOTHING);

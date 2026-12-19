@@ -18,7 +18,7 @@ import { cutText, jsonBytes, PUSH_PAYLOAD_BYTES } from "./preview.ts";
 
 /**
  * What a message's push says when its person chose 「只提示有新消息」 (`notificationDetail` `none`), or when nothing more can be said of
- * it to them (push/alert.ts `messageAlert` null): system wording, never a sender, a group's name or a message's text. At `full` and
+ * it to them (push/alert.ts `namedMessage` null): system wording, never a sender, a group's name or a message's text. At `full` and
  * `sender` (the person's choice, push/detail.ts) the alert says who, and at `full` what (push/alert.ts).
  */
 export const PUSH_BODY = "你有新消息";
@@ -93,7 +93,7 @@ const badged = (badge: number | undefined): { badge?: number } => (badge === und
 
 /**
  * A push's payload: the alert (by default the product's name and `PUSH_BODY`, content-free; at the person's `full` or `sender` what
- * push/alert.ts `messageAlert` says), the conversation's id to open it (`c`, what the shell turns into `haiyo:open {path: "/chat/<c>"}`)
+ * push/alert.ts `namedMessage` says), the conversation's id to open it (`c`, what the shell turns into `haiyo:open {path: "/chat/<c>"}`)
  * and to group the conversation's pushes on the phone (`thread-id`). Only the alert's two strings differ between the settings; the
  * rest is the same bytes. `aps.badge`: the person's number on the app icon (sync/unread.ts `unreadTotal`) when it was read by the time
  * the payload is made — a count, under every setting; absent when it was not (the alert never waits for it).
@@ -292,7 +292,7 @@ export interface NotifierDeps {
   /** Errands: `ERRANDS.enabled`. False: `errandReceived` pushes nothing (fix round 3, ruling 9). Default true. */
   errandsEnabled?: boolean;
   /**
-   * What a push reads a message with for its person (push/alert.ts `messageAlert`, through messages/read.ts `toWireForReaders`), and the
+   * What a push reads a message with for its person (push/alert.ts `namedMessage`, through messages/read.ts `toWireForReaders`), and the
    * switches the badge is counted under (sync/unread.ts): the app's config. Default: no site model and errands and social off (a test's
    * own notifier).
    */

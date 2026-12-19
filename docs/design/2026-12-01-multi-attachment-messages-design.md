@@ -3,6 +3,7 @@
 The owner's request (2026-12-01): a person stages several files (image, PDF, spreadsheet…) as chips above the text box,
 types 「这些都是什么文件？」 and sends everything together; an Agent addressed by it answers **once**, about all of them.
 Design only; no product code. Paths are relative to `app/service/src` (service) or `app/web/src` (web) unless given in full.
+**Status, 2026-12-19:** built and shipped (see `app/service/migrations/081_message_files.sql`).
 Revision 2 answered the first attack on revision 1 (`36b63005`, "unsound as written"); revision 3 answers the second attack
 on revision 2 (`89b49b1d`, "ready to build — yes after these changes") under the controller's rulings A–L. §12 maps both.
 

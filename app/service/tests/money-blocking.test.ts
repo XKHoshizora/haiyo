@@ -174,7 +174,6 @@ async function mostAtOnce(ownerId: string): Promise<number> {
   }
   return most;
 }
-const holdOf = async (runId: string) => BigInt((await db.query<{ hold: string }>("select hold_micro::text as hold from agent_runs where id = $1", [runId])).rows[0]!.hold);
 const balanceOf = async (ownerId: string) =>
   BigInt((await db.query<{ b: string }>("select balance_micro::text as b from accounts where principal_id = $1", [ownerId])).rows[0]!.b);
 const recordOf = async (runId: string) =>

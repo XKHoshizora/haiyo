@@ -26,7 +26,7 @@ export function emptyState(me = null) {
       opening: null,
       /** A message to scroll to and highlight once it is shown: {convId, seq, n}. */
       focus: null,
-      /** The settings page shown: "profile" or "blocks". */
+      /** The active page from SETTINGS_PAGES. */
       settingsPage: "profile",
       /** The provider form shown on the providers page: "new", a provider id, or null (the list). */
       providerId: null,

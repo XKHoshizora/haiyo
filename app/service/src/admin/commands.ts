@@ -30,7 +30,7 @@ import { CommandRefused, type Command, type CommandContext, type CommandResult, 
 import { requireOperator, type OperatorSession } from "./sessions.ts";
 
 export { CommandRefused, REASON_CATEGORIES };
-export type { Command, CommandContext, CommandResult, Registry };
+export type { Registry };
 
 /**
  * The back office's command dispatcher (docs/design/2026-12-07-admin-foundation.md §2c, §2e, §2g), task A3. Every operator action is one

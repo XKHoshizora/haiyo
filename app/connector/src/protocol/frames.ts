@@ -38,9 +38,9 @@ export type LaunchBilling = "key" | "subscription" | "owner";
 const BILLINGS: ReadonlySet<string> = new Set(["key", "subscription", "owner"]);
 
 /**
- * `run.offer` as read (contracts.ts `RunOfferFrame`). `envelope` and `mcp` may be null on a hub whose adapters are not in (hub.ts today):
- * such a run is accepted and failed `offer_incomplete` — never run. `billing` a value this connector does not know: the offer is not one
- * (never launched on a payer it may not be). `budgetUsd`: the key launch's `--max-budget-usd` (null: none).
+ * A run offer missing its envelope or MCP details is accepted and failed as `offer_incomplete` without a launch.
+ * An unknown billing value invalidates the offer.
+ * The key launch uses a non-null `budgetUsd` as `--max-budget-usd`.
  */
 export interface RunOffer {
   type: "run.offer";

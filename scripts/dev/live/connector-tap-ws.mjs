@@ -3,7 +3,6 @@
 import { openSocket as realOpen } from "../../../app/connector/src/protocol/ws.ts";
 import { noteFrame } from "./connector-tap.mjs";
 
-/** That the connector's client was handed this wrapper (the tap's own check; connector-tap.mjs `tapped`). */
 globalThis.__hyTapSocket = true;
 
 const note = (dir, text) => {

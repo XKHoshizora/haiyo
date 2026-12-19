@@ -37,7 +37,7 @@ const [prompt, runtime, loaded, toolbox, image, language, refsModule] = await Pr
 ]);
 
 /** The shipped tool spec with `images` and the shipped drawing rules (what `current` sends). */
-export const SHIPPED = Object.freeze({ spec: image.imageEditSpec, drawRules: prompt.DRAW_RULES, toolName: image.GENERATE_IMAGE });
+export const SHIPPED = Object.freeze({ spec: image.imageEditSpec, drawRules: prompt.DRAW_RULES });
 /** A number as the tool reads it (`f3` from `〔f3〕`, tools/tokens.ts `fileNumber`). */
 export const numberOf = (s) => refsModule.fileNumber(s);
 
@@ -136,5 +136,3 @@ export function buildRequest(c, variant, { now = new Date(), web = false } = {})
 
 /** The OpenAI-compatible body of `buildRequest` for `model`. */
 export const requestBody = (req, model) => chatBody({ model, system: req.system, messages: req.messages, tools: req.tools });
-
-export const DATA = Object.freeze({ AGENT, OWNER, CONVERSATION });
