@@ -138,6 +138,8 @@ function checkTree(tree, { maxElements = TREE_ELEMENTS, maxDepth = TREE_DEPTH } 
       if (chars + children[0].length > MAX_CHARS) return { ok: false };
       const kind = diagramKind(classes);
       if (kind === "ratings" || kind === "layers") rendered += extraCardElements(kind, withoutMarks(children[0]));
+      // A picture can take seven elements in place of the four for code, including its scroll area.
+      else if (kind) rendered += 3;
     }
     for (let i = children.length - 1; i >= 0; i -= 1) stack.push([children[i], depth + 1, katex]);
   }

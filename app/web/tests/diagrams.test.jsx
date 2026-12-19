@@ -2,7 +2,7 @@
 // Pictures made from source (design 2026-12-10, slice 2; ui/DiagramBlock.jsx, ui/diagramSource.js, ui/mermaidRender.js): a closed
 // `svg` or `mermaid` fence — in an Agent's text and in a person's — and an `.svg` file are shown as pictures, always through an <img>
 // whose source is a blob of SVG, never as markup in the page; 看代码 and 复制 under them; a source that is not drawn stays code with
-// one quiet line; a fence still being written is code; Mermaid is loaded only when a message needs it. jsdom draws nothing: Mermaid is
+// one quiet line; a fence still being written shows its preview; Mermaid is loaded only when a message needs it. jsdom draws nothing: Mermaid is
 // a stand-in here (its real API: tests/diagrams-mermaid.test.js), and a picture's load or failure is an event the test fires.
 import "./markdown-ready.js";
 import React from "react";
@@ -14,6 +14,7 @@ import { DIAGRAM_FAILED, DiagramBlock, SvgFile, TextWithDiagrams } from "../src/
 import { DIAGRAM_BOX, MERMAID_MAX_CHARS, SVG_MAX_BYTES, diagramBox, diagramKind, diagramParts, mermaidPicture, svgPicture, svgRoot } from "../src/ui/diagramSource.js";
 import { MERMAID_FAILED, mermaidConfig, renderMermaid, setMermaidImport } from "../src/ui/mermaidRender.js";
 import { themeState } from "../src/ui/theme.js";
+import { parseCss } from "./css-rules.js";
 import { settle, useWorkers } from "./markdown-worker.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -210,6 +211,34 @@ describe("an svg fence", () => {
 });
 
 describe("a mermaid fence", () => {
+  it("scrolls the picture in both directions without a width limit on the opener", () => {
+    const rules = parseCss(readFileSync("src/styles.css", "utf8"));
+    const rule = (selector) => rules.find((r) => r.selectors.includes(selector)).decl;
+    expect(rule(".diagram [data-diagram-scroll]")).toMatchObject({ "max-width": "100%", overflow: "auto" });
+    expect(rule(".diagram-open")).not.toHaveProperty("max-width");
+  });
+
+  it.each([[136, 940], [1120, 80]])("keeps the %i by %i drawing readable inside a bounded scroller in either theme", async (width, height) => {
+    mermaid.render.mockResolvedValue({ svg: `<svg viewBox="0 0 ${width} ${height}"><text font-size="16">图</text></svg>` });
+    const { container } = render(<DiagramBlock kind="mermaid" source={FLOW} />);
+    try {
+      for (const theme of ["light", "dark"]) {
+        act(() => themeState().set(theme));
+        await drain();
+        const button = pictureOf(container).parentElement;
+        expect(parseFloat(button.style.width)).toBe(width);
+        expect(button.style.maxWidth).toBe("");
+        expect(button.style.aspectRatio).toBe(`${width} / ${height}`);
+        expect(button.parentElement.style.maxHeight).toBe(`${DIAGRAM_BOX.maxHeight}px`);
+        expect(button.parentElement.hasAttribute("data-diagram-scroll")).toBe(true);
+        expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+        expect(button.parentElement.querySelector(".diagram-tools")).toBeNull();
+      }
+    } finally {
+      act(() => themeState().set("system"));
+    }
+  });
+
   it("is drawn by Mermaid (strict, no HTML labels, not on load, the page's theme) and shown as any picture: an <img> of a blob", async () => {
     const bubble = await showAgent(`流程：\n\n${fence("mermaid", FLOW)}`);
     expect(loads).toHaveBeenCalledTimes(1);
@@ -363,7 +392,7 @@ describe("Mermaid is loaded only when a message needs it", () => {
 });
 
 describe("a reply being written", () => {
-  it("shows a mermaid fence still open as code, and the picture once the fence is closed", async () => {
+  it("holds a mermaid preview while open and draws just once after the close", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const step = async (ms = 400) => {
       await act(async () => {
@@ -374,7 +403,9 @@ describe("a reply being written", () => {
     const open = `看图：\n\n\`\`\`mermaid\n${FLOW}`;
     const { container, rerender } = render(inBubble(<StreamingAgentText text={open} />));
     await step();
-    expect(container.querySelector(".md pre > code").textContent).toContain("graph TD");
+    expect(container.querySelector("pre")).toBeNull();
+    expect(container.querySelector('[aria-busy="true"]').textContent).toBe("图");
+    expect(loads).not.toHaveBeenCalled();
     expect(container.querySelector(".diagram, img")).toBeNull();
     rerender(inBubble(<StreamingAgentText text={`${open}\n\`\`\``} />));
     await step();
@@ -389,16 +420,93 @@ describe("a reply being written", () => {
     expect(pictureOf(container)).not.toBeNull();
   });
 
-  it("an svg fence still open is code, never a picture", async () => {
+  it("waits for the svg fence to close before making a blob", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { container } = render(inBubble(<StreamingAgentText text={`\`\`\`svg\n${DRAWING}`} />));
+    const { container, rerender } = render(inBubble(<StreamingAgentText text={`\`\`\`svg\n${DRAWING}`} />));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
     await settle();
-    expect(container.querySelector(".md pre > code").textContent).toContain("<svg");
+    expect(container.textContent).toBe("图");
     expect(container.querySelector("img, .diagram")).toBeNull();
     expect(blobs).toHaveLength(0);
+    rerender(inBubble(<StreamingAgentText text={fence("svg", DRAWING)} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await settle();
+    expect(pictureOf(container)).toBeTruthy();
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it("hides the first piece, the growing plain tail and a partial closing marker until a broken card falls back", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const open = "前\r\n  ~~~~RATINGS meta\r\n甲|6";
+    const { container, rerender } = render(<StreamingAgentText text={open} />);
+    const pending = () => {
+      expect(container.textContent).toContain("前");
+      expect(container.querySelector('[aria-busy="true"] .sk-lines')).toBeTruthy();
+      expect(container.textContent).not.toMatch(/~~~|甲|乙/);
+    };
+    pending();
+    await settle();
+    pending();
+    const more = open + "\r\n乙|很高\r\n~~~";
+    rerender(<StreamingAgentText text={more} />);
+    pending();
+    rerender(<StreamingAgentText text={more + "~\r\n后"} />);
+    pending();
+    expect(container.textContent).toContain("后");
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await settle();
+    expect(container.querySelector("pre code").textContent).toContain("甲|6");
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(container.querySelector(".diagram-note").textContent).toBe(DIAGRAM_FAILED);
+  });
+
+  it("keeps ordinary code and a closed card visible while the next card is still arriving", async () => {
+    const first = "````js\n```ratings\nabc\n```\n````\n\n" + fence("ratings", "甲|很高");
+    const { container, rerender } = render(<StreamingAgentText text={first} />);
+    await drain();
+    const list = screen.getByRole("list", { name: "评分" });
+    const open = first + "\n\n```layers\n上层\n下层";
+    rerender(<StreamingAgentText text={open} />);
+    expect(container.querySelector("pre").textContent).toContain("```ratings");
+    expect(screen.getByRole("list", { name: "评分" })).toBe(list);
+    expect(container.querySelector('[aria-busy="true"]').textContent).toBe("分层图");
+    expect(container.textContent).not.toContain("上层");
+    rerender(<AgentText text={open + "\n```"} id="posted" />);
+    expect(container.textContent).not.toContain("上层");
+    await drain();
+    expect(screen.getByRole("list", { name: "分层图" })).toBeTruthy();
+  });
+
+  it("returns a never-closed fence to ordinary code once the reply is stored", async () => {
+    const open = "```layers\n上层";
+    const { container, rerender } = render(<StreamingAgentText text={open} />);
+    await drain();
+    expect(container.textContent).toBe("分层图");
+    rerender(<AgentText text={open} id="posted" />);
+    await drain();
+    expect(container.querySelector("pre code").textContent.trim()).toBe("上层");
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it("releases the placeholder when a stop leaves the reply with an unfinished fence", async () => {
+    const text = "```ratings\n甲|较";
+    const { container, rerender } = render(<StreamingAgentText text={text} />);
+    await drain();
+    expect(container.textContent).toBe("评分");
+    rerender(<StreamingAgentText text={text} all />);
+    await drain();
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(container.querySelector("pre code").textContent.trim()).toBe("甲|较");
+  });
+
+  it("falls back to plain text for a closed fence if no worker can draw it", async () => {
+    useWorkers(() => { throw new Error("no worker"); });
+    const text = fence("ratings", "甲|较高");
+    const { container } = render(<StreamingAgentText text={text} />);
+    await drain();
+    expect(container.textContent).toBe(text);
   });
 });
 
@@ -587,6 +695,21 @@ describe("no markup is ever put into the page for a picture", () => {
 });
 
 describe("display cards", () => {
+  it("compares twelve ratings under three column and four row headers without losing reasons or the opinion", async () => {
+    const options = ["火锅", "烤肉", "外卖"];
+    const dimensions = ["主人轻松度", "丰盛度", "参与感", "性价比"];
+    const body = options.flatMap((option, i) => dimensions.map((d, j) => `${option}：${d}|${["很高", "较低", "中等"][i]}${i === 1 && j === 2 ? "|可动手" : ""}`));
+    const bubble = await showAgent(fence("ratings", body.join("\n")));
+    const table = screen.queryByRole("table", { name: "评分" });
+    expect(table).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((el) => el.textContent)).toEqual(options);
+    expect(screen.getAllByRole("rowheader").map((el) => el.textContent)).toEqual(dimensions);
+    expect(table.querySelectorAll(".rating-track i")).toHaveLength(12);
+    expect([...table.rows[3].cells].map((cell) => cell.textContent)).toEqual(["参与感", "很高", "较低可动手", "中等"]);
+    expect([...table.rows[3].querySelectorAll("i")].map((bar) => bar.style.width)).toEqual(["100%", "40%", "60%"]);
+    expect(bubble.querySelector(".display-note").textContent).toBe("这是 Agent 的看法");
+  });
+
   it("shows every rating as selectable words with an opinion and a decorative bar", async () => {
     const bubble = await showAgent(fence("ratings", "湖边|很高|近\n长街｜较高\n西山|中等\n展馆|较低\n山顶|很低"));
     const list = screen.getByRole("list", { name: "评分" });
@@ -625,7 +748,8 @@ describe("display cards", () => {
       await settle();
     };
     await step();
-    expect(container.querySelector("pre code").textContent.trim()).toBe(body);
+    expect(container.querySelector('[aria-busy="true"]').textContent).toBe(name);
+    expect(container.querySelector("pre code")).toBeNull();
     expect(screen.queryByRole("list", { name })).toBeNull();
     rerender(<StreamingAgentText text={text} />);
     await step();

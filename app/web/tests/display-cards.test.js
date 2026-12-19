@@ -13,6 +13,34 @@ describe("ratings", () => {
     expect(parseRatings(repeat("甲|中等", 12) + "\n注：看法").items).toHaveLength(12);
   });
 
+  it("matches both colons and aligns interleaved options by dimension in first-seen order", () => {
+    const { grid, items } = parseRatings("火锅 ： 主人轻松度|很高|能提前备菜\n烤肉: 成本|较低\n火锅:成本|中等\n烤肉：主人轻松度|较高");
+    expect(grid).toEqual({
+      options: ["火锅", "烤肉"],
+      rows: [
+        { dimension: "主人轻松度", ratings: [items[0], items[3]] },
+        { dimension: "成本", ratings: [items[2], items[1]] },
+      ],
+    });
+  });
+
+  it.each([
+    ["甲：快", "甲：省"],
+    ["甲：快", "乙：快"],
+    ["甲：快", "甲：省", "乙：快"],
+    ["甲：快", "甲：省", "乙：快", "乙：近"],
+    ["甲：快", "甲：省", "乙：快", "乙：省", "乙:省"],
+    ["甲：快", "甲：省", "乙：快", "乙省"],
+    ["甲：快", "甲：省", "：快", "：省"],
+    ["甲：快", "甲：", "乙：快", "乙："],
+    ["甲：快：近", "甲：省", "乙：快：近", "乙：省"],
+    ["https://a", "https://b", "http://a", "http://b"],
+  ].map((names) => [names]))("keeps ambiguous or incomplete comparisons as ordinary ratings %#", (names) => {
+    const card = parseRatings(names.map((name) => `${name}|中等`).join("\n"));
+    expect(card.grid).toBeNull();
+    expect(card.items.map((item) => item.name)).toEqual(names);
+  });
+
   it.each(["", "注：只有注", "甲", "|很高", "甲|", "甲||好", "甲|高", "甲|100%", "甲|constructor", "甲|很 高", "甲|很高|", "甲|很高|好｜坏", "甲|很高\n错", "甲|很高\n\n乙|较低", "注：前\n甲|很高", "甲|很高\n注：", "甲|很高\n注:一\n注：二", repeat("甲|很高", 13)])("rejects malformed input %# as a whole", (source) => {
     expect(parseRatings(source)).toBeNull();
   });

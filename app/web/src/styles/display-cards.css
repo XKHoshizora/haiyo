@@ -6,6 +6,7 @@
   white-space: normal; overflow-wrap: anywhere; word-break: normal;
 }
 .display-card:last-child { margin-bottom: 0; }
+.display-card[aria-busy] { width: 280px; }
 .display-card :is(.rating-list, .layer-list) { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; margin: 0; list-style: none; }
 .display-card :is(.rating-list, .layer-list) > li { margin: 0; }
 .display-card small, .display-note { display: block; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
@@ -20,6 +21,22 @@
 .rating-track i { display: block; height: 100%; border-radius: inherit; }
 .rating-list small { font-size: 13.5px; }
 
+/* Five characters for the dimension and three short headings fit the phone bubble. Extra columns
+   scroll inside the card. Table cells have the same measure inside and outside Markdown. */
+.display-card .md-table { margin: 0; }
+.display-card table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 20px; }
+.display-card table :is(th, td) {
+  min-width: 0; padding: 7px 4px; border: 0; background: none;
+  text-align: center; white-space: normal; vertical-align: top;
+}
+.display-card table th { font-weight: 600; }
+.display-card table tr > :first-child { width: 5.5em; text-align: left; padding-left: 0; vertical-align: middle; }
+.display-card table thead tr > * { padding-top: 0; }
+.display-card table tbody tr > * { border-top: 1px solid var(--line); }
+.display-card table td { color: var(--ink-2); }
+.display-card table .rating-track { height: 6px; margin: 4px 0 0; }
+.display-card table small { margin-top: 4px; }
+
 .layer-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .layer-list > li + li::before { content: ""; display: block; margin: auto; width: 1px; height: 16px; background: var(--line-strong); }
 .layer-box {
@@ -32,6 +49,6 @@
 .layer-chips span { flex: 1 1 72px; min-width: 0; font-size: 13px; background: rgba(var(--purple-rgb), 0.13); border-radius: 7px; padding: 4px 6px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .rating-list[data-grow] .rating-track i { animation: rating-grow 0.7s ease-out both; transform-origin: left; }
+  .display-card [data-grow] .rating-track i { animation: rating-grow 0.7s ease-out both; transform-origin: left; }
   @keyframes rating-grow { from { transform: scaleX(0); } }
 }

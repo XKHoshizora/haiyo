@@ -22,6 +22,26 @@ function rows(source, min, max, parse) {
   return { items, note };
 }
 
+// Only a complete comparison has an unambiguous place for every judgement. Keep the order of first
+// appearance on both axes, even when the writer goes back and forth between options.
+function ratingGrid(items) {
+  const options = new Set();
+  const dimensions = new Map();
+  for (const item of items) {
+    const parts = item.name.split(/[:：]/).map((s) => s.trim());
+    const [option, dimension] = parts;
+    if (parts.length !== 2 || !option || !dimension || dimension.startsWith("//")) return null;
+    options.add(option);
+    if (!dimensions.has(dimension)) dimensions.set(dimension, new Map());
+    const row = dimensions.get(dimension);
+    if (row.has(option)) return null;
+    row.set(option, item);
+  }
+  if (options.size < 2 || dimensions.size < 2 || items.length !== options.size * dimensions.size) return null;
+  const names = [...options];
+  return { options: names, rows: [...dimensions].map(([dimension, row]) => ({ dimension, ratings: names.map((name) => row.get(name)) })) };
+}
+
 export function parseRatings(source) {
   const card = rows(source, 1, 12, (line) => {
     const fields = columns(line);
@@ -30,7 +50,7 @@ export function parseRatings(source) {
     if (!name || !percent || fields.length > 3 || reason === "") return null;
     return { name, level, reason, percent };
   });
-  return card && { items: card.items, note: card.note || "这是 Agent 的看法" };
+  return card && { items: card.items, grid: ratingGrid(card.items), note: card.note || "这是 Agent 的看法" };
 }
 
 function parseBox(text) {
@@ -62,15 +82,20 @@ export function parseLayers(source) {
   return card && { layers: card.items, note: card.note };
 }
 
-/** The checked code and its pre with a frame and copy button cost four elements. A display card replaces them. */
+/** A card replaces four elements for code. A failed card keeps them and adds a wrapper and note. */
 export function extraCardElements(kind, source) {
   if (kind === "ratings") {
     const card = parseRatings(source);
-    return card ? 3 + card.items.reduce((n, item) => n + 6 + Number(Boolean(item.reason)), 0) - 4 : 0;
+    if (!card) return 2;
+    const { items, grid } = card;
+    const reasons = items.filter((item) => item.reason).length;
+    // The table adds a scrolling frame, header and row labels, but each judgement needs only a cell and its bar.
+    const count = grid ? 8 + grid.options.length + 2 * grid.rows.length + 3 * items.length : 3 + 6 * items.length;
+    return count + reasons - 4;
   }
   if (kind === "layers") {
     const card = parseLayers(source);
-    if (!card) return 0;
+    if (!card) return 2;
     let count = 2 + Number(Boolean(card.note));
     for (const { boxes } of card.layers) {
       count += 2;

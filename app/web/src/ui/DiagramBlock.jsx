@@ -19,7 +19,7 @@ import { MentionText } from "./MentionText.jsx";
 import { useTapToOpen } from "./tapOpen.js";
 import { useTheme } from "./theme.js";
 import { useGrowOnSize } from "./useGrowOnSize.js";
-import { SVG_MAX_BYTES, WAITING_BOX, diagramBox, diagramParts, isSvgName, svgPicture } from "./diagramSource.js";
+import { DIAGRAM_BOX, SVG_MAX_BYTES, WAITING_BOX, diagramBox, diagramParts, isSvgName, svgPicture } from "./diagramSource.js";
 import { peekMermaid, renderMermaid } from "./mermaidRender.js";
 import { formatSize } from "../data/viewmodel.js";
 import { Download } from "../icons.js";
@@ -94,8 +94,11 @@ function DiagramPicture({ picture, source, alt, name, named = false, saveUrl = n
   const id = `diagram:${useId()}`;
   const tap = useTapToOpen((node) => url && setOpener(node));
   // Its own size, or — an SVG that does not say one — the size the browser gave it once loaded (its default for a picture without one).
-  const box = diagramBox(picture?.width ? picture : loaded?.url === url ? loaded : null) ?? WAITING_BOX;
-  useGrowOnSize(box.width, box.ratio);
+  const size = picture?.width ? picture : loaded?.url === url ? loaded : null;
+  const box = diagramBox(size) ?? WAITING_BOX;
+  // A file keeps its fitted preview. In a fence the labels need the drawing's own scale, even on a phone.
+  const width = named ? box.width : size?.width ?? box.width;
+  useGrowOnSize(width, box.ratio);
   if (failedNow) return failed;
   const measure = (img) => !picture.width && setLoaded({ url, width: img.naturalWidth, height: img.naturalHeight });
   const image = { id, src: url, text: named ? name : alt, unnamed: !named, surface: true, who: from?.who ?? "", at: from?.at, atTitle: from?.atTitle, createdAt: from?.createdAt };
@@ -106,19 +109,21 @@ function DiagramPicture({ picture, source, alt, name, named = false, saveUrl = n
           <code>{source}</code>
         </CodeBlock>
       ) : (
-        <button
-          type="button"
-          className="diagram-open"
-          aria-haspopup="dialog"
-          aria-label={alt}
-          data-image={id}
-          data-waiting={url ? undefined : ""}
-          disabled={!url}
-          style={{ width: box.width, aspectRatio: box.ratio }}
-          {...tap}
-        >
-          {url && <img src={url} alt={alt} draggable={false} onLoad={(e) => measure(e.currentTarget)} onError={() => setBroken(picture.svg)} />}
-        </button>
+        <div data-diagram-scroll="" style={{ maxHeight: DIAGRAM_BOX.maxHeight }}>
+          <button
+            type="button"
+            className="diagram-open"
+            aria-haspopup="dialog"
+            aria-label={alt}
+            data-image={id}
+            data-waiting={url ? undefined : ""}
+            disabled={!url}
+            style={{ width, aspectRatio: box.ratio, maxWidth: named || !size ? "100%" : undefined }}
+            {...tap}
+          >
+            {url && <img src={url} alt={alt} draggable={false} onLoad={(e) => measure(e.currentTarget)} onError={() => setBroken(picture.svg)} />}
+          </button>
+        </div>
       )}
       <div className="diagram-tools">
         {named && <span className="diagram-name">{name}</span>}

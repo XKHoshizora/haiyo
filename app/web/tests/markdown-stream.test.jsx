@@ -208,6 +208,26 @@ describe("a reply being written", () => {
     // 6 006 characters in one piece: revealed over some 600 ms of frames.
     const BURST = `# 标题\n\n${"一二三四五六七八九十".repeat(600)}`;
 
+    it("keeps a partially revealed display fence out of the plain tail while the worker catches up", async () => {
+      const text = "# 标题\n\n```ratings\n甲|很高|" + "长".repeat(180) + "\n```\n尾";
+      const { container } = render(paced(text));
+      let sawPreview = false;
+      let answered = 0;
+      for (let i = 0; i < 60; i += 1) {
+        await advance(16);
+        expect(container.textContent).not.toContain("甲|");
+        if (container.querySelector('[aria-busy="true"]')) sawPreview = true;
+        const worker = workers[0];
+        if (worker && worker.sent.length > answered) {
+          worker.answer(answered++);
+          await settle();
+        }
+      }
+      expect(sawPreview).toBe(true);
+      expect(container.querySelector(".rating-list")).toBeTruthy();
+      expect(container.textContent).toContain("尾");
+    });
+
     it(`asks for what is shown, at most every ${STREAM_EVERY_MS} ms and one at a time, while more is revealed at every frame`, async () => {
       const { container } = render(paced(BURST));
       await settle();
