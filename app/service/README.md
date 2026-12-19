@@ -328,9 +328,9 @@ start, unlike every other variable: a chat service must not fail to boot because
 `S3_*` (optional, all-or-none), `REGISTRATION_MODE` (`invite` | `open`, default `invite`),
 `MAIL_MODE` (`outbox` | `resend`, default `outbox`; `resend` needs `MAIL_FROM`, optional `MAIL_REPLY_TO`, and a key — the back office's 外部服务, else `RESEND_API_KEY`, a secret; `MAIL_PER_ADDRESS_HOUR`, default 5; see Mail delivery below), `RATE_LIMIT_SCALE` (multiplier for every rate limit, default 1),
 `CLIENT_IP_HEADER` / `TRUST_PROXY` (where the client's address comes from; see Deployment),
-`ATTACHMENT_MAX_BYTES` (the largest file one upload may carry, default 1 GiB; 1 MiB to 5 GiB, and never more than
-`ATTACHMENT_QUOTA_BYTES`, else start-up fails naming both), `ATTACHMENT_QUOTA_BYTES` (attachment bytes one principal
-may store in all, default 20 GiB),
+`ATTACHMENT_MAX_BYTES` (the largest file one upload may carry, default 100 MiB, range 1 MiB to 5 GiB, no larger than either quota),
+`ATTACHMENT_QUOTA_BYTES` (stored attachments per person or Agent, default 2 GiB),
+`ATTACHMENT_SITE_QUOTA_BYTES` (all stored attachments including downloadable originals, default 50 GiB),
 `ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
 route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
 `GET /api/site`; set `10` only by the switch-on checklist under Deployment),
@@ -583,10 +583,10 @@ processes there are (an advisory lock and the day's outbox row). Numbers only �
 ended and failed, by `error`; replies still queued `WAIT_REPLY_MINUTES` (10) after they could start (the site's own Agents; an
 external Agent waits for its computer) and mails waiting `WAIT_MAIL_MINUTES` (60); the judgement model's calls of the day against
 `JUDGE.dailyLimit` and web search's money against `TOOLS.web.siteUsdPerDay`; mails that failed or expired; the database's size; the
-file disk's free and total bytes (`BLOB_DIR`; not with S3); new accounts; the free allowance's points used and web search's money.
+file disk's free and total bytes (`BLOB_DIR`, local storage only), stored attachment bytes and their site limit (including S3), new accounts, the free allowance's points used and web search's money.
 Push failures (log lines only) and backups (the host's) are said to be unknown. Wrong means: a reply or a mail waiting as above, a mail
 failed, failed replies at least `FAILED_MIN` (5) and `FAILED_SHARE` (20 %) of those that ended, the judgement model or web search at
-`NEAR_LIMIT` (80 %) of the day's, or less than `DISK_FREE_MIN` (10 %) of the disk free. Only with `ADMIN_ORIGIN` (owners are the back
+`NEAR_LIMIT` (80 %) of the day's, a full site attachment quota, or less than `DISK_FREE_MIN` (10 %) of the disk free. Only with `ADMIN_ORIGIN` (owners are the back
 office's). Counter `site_health` (the number of troubles and of mails, nothing else). `tests/site-health.test.ts`.
 
 **The report queue** (task B4, `src/admin/commands/reports.ts`; the list: `src/admin/reads/reports.ts`). Each row of the list is the
@@ -4584,9 +4584,10 @@ and personal providers. No host paths, credentials, model ids, user ids or count
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "minWebBuild"?: number}`.
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "attachmentMaxBytes": number, "minWebBuild"?: number}`.
 `minWebBuild` is 4 with `CHAT_CHOICES=on`, otherwise 2 with pictures in chat on (`IMAGES.enabled`), otherwise absent.
 A signed-in tab reads `/api/site` on every connection. An older build (`app/web/src/build.js`) reloads at most once in 30 s.
+`attachmentMaxBytes` tells the file picker the maximum in bytes. Until the answer arrives, the server alone checks file size.
 `attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
 default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
@@ -5504,8 +5505,8 @@ The rules (types, names, limits, deadlines, cleanup) are under Attachments below
 (`POST /api/conversations/:id/albums`).
 Errors: 404 `not_found` and 403 `cannot_send` exactly as for a send (checked before the body is read and
 again after it is stored), 400 `invalid_request` (any other shape, a broken or stalled body), 413
-`too_large` (over `ATTACHMENT_MAX_BYTES`, default 1 GiB) or `{"error":"too_large","reason":"quota"}` (over
-`ATTACHMENT_QUOTA_BYTES` stored, default 20 GiB), 429 `{"error":"rate_limited","reason":"busy"}` (3 of your uploads already
+`too_large` (over `ATTACHMENT_MAX_BYTES`, default 100 MiB) or `{"error":"too_large","reason":"quota"}` (over
+`ATTACHMENT_QUOTA_BYTES`, default 2 GiB per uploader, or `ATTACHMENT_SITE_QUOTA_BYTES`, default 50 GiB across the site), 429 `{"error":"rate_limited","reason":"busy"}` (3 of your uploads already
 in progress, from any tab: not counted; try again when one ends) or 429 `rate_limited` (200 per hour).
 
 #### `GET /api/attachments/:id`
@@ -8578,7 +8579,7 @@ posts only the text its guards read), and a friend chat is offered no tool. The 
 name's extension, from a short list (`SEND_FILE_EXTENSIONS`: Markdown, plain text, CSV, JSON, YAML, HTML, code…; no Office file,
 PDF, archive or image); the name is cleaned as an upload's is (`attachments/names.ts`). It has **no limit of its own** (design "No
 limits of its own"): how long a file is, is how much the model can write in one reply (its output limit; the reply's next request
-carries the call, so its context window too) and, as for every file the Agent holds, its quota (`ATTACHMENT_QUOTA_BYTES`); how many
+carries the call, so its context window too) and, as for every file the Agent holds, the uploader and site quotas (`ATTACHMENT_QUOTA_BYTES` and `ATTACHMENT_SITE_QUOTA_BYTES`); how many
 a reply carries is what one message carries (below); and no count of calls (`perTool` holds none for it: a call past the message's
 room writes nothing, and the reply's rounds are bounded as every reply's are).
 Each is stored as the pictures an Agent draws are — an unlinked attachment, the Agent its uploader, under its quota, `inline` false
@@ -8697,8 +8698,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   attachment row (`original_key`, `original_size`, `original_mime`) only AFTER the picture's own transaction committed, in a small
   transaction of their own that releases their journal record. The picture's step never waits on them; after it, they are waited for
   no longer than the tool has left (the same remaining time the vendor's request is cut at: the tool timer and the reply's deadline,
-  less `IMAGES.finalWordsMs`), nor past the reply's abort. Their only bound is the engine's on the answer (20 MB); they do not count
-  against the Agent's attachment quota. **The picture never fails because of its original**: its hold, its write, its lateness or its
+  less `IMAGES.finalWordsMs`), nor past the reply's abort. They count toward the site limit, in addition to the engine's 20 MB answer limit.
+  The Agent's personal quota counts only the displayed copy. **The picture never fails because of its original**: its hold, its write, its lateness or its
   naming failing (a database error included) — the picture is stored and posted without it, the original's file discarded (a late
   one once its write returns) or left to the pending-blob sweep under its hold; one WARN line `image_original_dropped` with the step
   (`hold`, `write`, `late`, `unheld`, `name`) and the error's class, no key, name or byte; nobody is told. Whoever may fetch the picture may fetch it (`GET /api/pictures/:id/original`, the same one statement), and the reply's
@@ -9778,9 +9779,15 @@ logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the
 bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
-`ATTACHMENT_MAX_BYTES` (default 1 GiB; allowed 1 MiB to 5 GiB, and never more than `ATTACHMENT_QUOTA_BYTES`): over
-it 413 `too_large`, enforced while streaming. Each person may store `ATTACHMENT_QUOTA_BYTES` of attachments in all
-(default 20 GiB), sent or not (413 `{"error": "too_large", "reason": "quota"}`). An upload is cut off after
+`ATTACHMENT_MAX_BYTES` (default 100 MiB, allowed 1 MiB to 5 GiB). The stream stops with 413 `too_large` above it.
+Each person or Agent may store `ATTACHMENT_QUOTA_BYTES` (default 2 GiB) of sent and unsent attachments.
+`ATTACHMENT_SITE_QUOTA_BYTES` (default 50 GiB) covers those same files across the site plus downloadable picture originals.
+Both quotas take positive whole numbers of bytes. Startup fails if either is smaller than the maximum file size.
+Both limits give 413 `{"error": "too_large", "reason": "quota"}`. Uploads, including recordings, check for room before
+streaming, then check the bytes kept after processing under the same transaction lock as Agent pictures and files.
+A file that exactly fills the available space fits. Concurrent uploads can stream at the same time, but the final checks
+run one at a time. Each check aggregates the attachment rows in one scan. Temporary files, avatars and Agent looks are
+outside this total. An upload is cut off after
 `UPLOAD_IDLE_TIMEOUT_MS` without body bytes (default 45 s) or `UPLOAD_TOTAL_TIMEOUT_MS` in all (default 60 minutes),
 and its partial upload deleted; the server-wide request timeout defaults to the upload total plus one minute. Uploads
 and downloads are streamed end to end (S3: multipart upload of 5 MiB parts, one in flight, about 10 MiB of memory per

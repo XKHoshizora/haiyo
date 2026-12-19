@@ -2029,7 +2029,7 @@ function stagedView(s, conv, perMessage) {
     id: i.id ?? null,
     inline: Boolean(i.inline),
     error: i.error ?? null,
-    text: i.status === "failed" ? chipFailureText(i.error) : null,
+    text: i.status === "failed" ? chipFailureText(i.error, formatSize(i.error?.maxBytes)) : null,
   }));
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;

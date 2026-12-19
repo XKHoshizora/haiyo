@@ -141,7 +141,7 @@ describe("/api/site with the switch on", () => {
 
   it("says the web build floor", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
-    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1, minWebBuild: MIN_WEB_BUILD_PICTURES });
+    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1, attachmentMaxBytes: app.deps.config.attachmentMaxBytes, minWebBuild: MIN_WEB_BUILD_PICTURES });
     expect(MIN_WEB_BUILD_PICTURES).toBe(2);
   });
 });

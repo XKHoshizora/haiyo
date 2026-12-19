@@ -1,6 +1,7 @@
 import { statfs } from "node:fs/promises";
 import { formatPoints, siteDay, siteDayStart } from "../accounts/store.ts";
 import { fuseMicroUsd, SITE_SCOPE } from "../agents/tools/web/hold.ts";
+import { usedBytes } from "../attachments/store.ts";
 import type { MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
@@ -43,6 +44,7 @@ export interface SiteHealth {
   models: { microUsd: bigint; estimated: boolean; warning: number | undefined };
   mailFailed: number;
   databaseBytes: number;
+  storage: { used: number; limit: number };
   disk: { freeBytes: number; totalBytes: number } | null;
   newAccounts: number;
   freeMicro: bigint;
@@ -58,6 +60,7 @@ export function troubles(h: SiteHealth): string[] {
   if (h.judge && h.judge.calls >= NEAR_LIMIT * h.judge.limit) out.push("判断模型的每日次数快用完了");
   if (h.search && h.search.spentMicroUsd * 10n >= h.search.fuseMicroUsd * BigInt(Math.round(NEAR_LIMIT * 10))) out.push("联网搜索的每日花费快到上限了");
   if (h.models.warning) out.push(`站点模型的花费已达到提醒金额的 ${h.models.warning}%`);
+  if (h.storage.used >= h.storage.limit) out.push("附件空间已满");
   if (h.disk && h.disk.freeBytes < DISK_FREE_MIN * h.disk.totalBytes) out.push("存文件的磁盘快满了");
   return out;
 }
@@ -66,6 +69,9 @@ const pct = (part: number, whole: number): string => (whole > 0 ? `${Math.round(
 const usd = (micro: bigint): string => `$${(Number(micro) / 1_000_000).toFixed(2)}`;
 const mb = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(0)} MB`;
 const gb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+// With a small configured quota, rounding both figures to tenths of a GB could show zero even when full.
+const storageSize = (bytes: number): string => bytes >= 1024 ** 3 ? gb(bytes) : bytes >= 1024 ** 2 ? mb(bytes) : `${bytes} B`;
 
 /** The mail (plain text, Chinese, numbers only). */
 export function healthMail(h: SiteHealth): { subject: string; body: string } {
@@ -87,7 +93,8 @@ export function healthMail(h: SiteHealth): { subject: string; body: string } {
       `邮件：发送失败 ${h.mailFailed} 封`,
       "推送：失败次数只记在日志里，这里看不到",
       `数据库：${mb(h.databaseBytes)}`,
-      h.disk ? `存文件的磁盘：剩 ${gb(h.disk.freeBytes)} / 共 ${gb(h.disk.totalBytes)}（剩 ${pct(h.disk.freeBytes, h.disk.totalBytes)}）` : "存文件的磁盘：文件在对象存储里，这里看不到用量",
+      `已用存储 ${storageSize(h.storage.used)} / 上限 ${storageSize(h.storage.limit)}`,
+      h.disk ? `存文件的磁盘：剩 ${gb(h.disk.freeBytes)} / 共 ${gb(h.disk.totalBytes)}（剩 ${pct(h.disk.freeBytes, h.disk.totalBytes)}）` : "存文件的磁盘：这里看不到磁盘余量",
       "备份：在托管商那里，这里看不到最近一次是什么时候",
       `新账号：${h.newAccounts} 个`,
       `站点模型花费${h.models.estimated ? "约" : ""} ${formatPoints(h.models.microUsd)} 美元`,
@@ -141,6 +148,7 @@ export async function readHealth(q: Queryable, config: Config, now: Date): Promi
     search: searchRow ? { searches: searchRow.searches, spentMicroUsd: BigInt(searchRow.spent), fuseMicroUsd: fuseMicroUsd(config.tools.web) } : null,
     mailFailed: counts!.mail_failed,
     databaseBytes: Number(counts!.db_bytes),
+    storage: { used: (await usedBytes(q)).site, limit: config.attachmentSiteQuotaBytes },
     disk: config.s3 ? null : await diskOf(config.blobDir),
     newAccounts: counts!.accounts,
     freeMicro: BigInt(counts!.free_micro),

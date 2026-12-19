@@ -1444,6 +1444,8 @@ const catalogRefreshSchema = z.strictObject({
   intervalMs: z.number().int().min(60_000).max(86_400_000).default(3_600_000),
 });
 
+export const DEFAULT_ATTACHMENT_MAX_BYTES = 100 * 1024 ** 2;
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_ORIGIN: z.url(),
@@ -1628,8 +1630,8 @@ const envSchema = z.object({
   }),
   /** Multiplier applied to every rate limit; tests raise it. */
   RATE_LIMIT_SCALE: z.coerce.number().positive().default(1),
-  /** Largest file one upload may carry, in bytes (1 MiB to 5 GiB; never more than the quota: checked below). */
-  ATTACHMENT_MAX_BYTES: wholeNumber(1024 ** 3, 1024 ** 2, 5 * 1024 ** 3),
+  /** The largest allowed file must fit both quotas. */
+  ATTACHMENT_MAX_BYTES: wholeNumber(DEFAULT_ATTACHMENT_MAX_BYTES, 1024 ** 2, 5 * 1024 ** 3),
   /**
    * The switch of several attachments in one message (design 2026-12-01 §3): `1` (unset or empty: the shipped value) — only today's
    * one-file send, the album route answers 409 `albums_unavailable` — or `10`: the album route takes 2 to 10. Advertised as
@@ -1649,7 +1651,9 @@ const envSchema = z.object({
    */
   SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
-  ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
+  ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(2 * 1024 ** 3),
+  /** All stored attachments across the site, including pictures' downloadable originals. */
+  ATTACHMENT_SITE_QUOTA_BYTES: z.coerce.number().int().positive().default(50 * 1024 ** 3),
   /** An upload whose client sends no body bytes for this long is cut off. */
   UPLOAD_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(45_000),
   /** An upload still receiving its body after this long is cut off. */
@@ -1944,6 +1948,7 @@ export interface Config {
   /** Largest file one upload may carry (inclusive). */
   attachmentMaxBytes: number;
   attachmentQuotaBytes: number;
+  attachmentSiteQuotaBytes: number;
   /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
   attachmentsPerMessage: 1 | 10;
   /** In-chat choices, group polls and the tap route. */
@@ -2119,10 +2124,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid configuration: PROVIDER_DEFAULT_CONTEXT_TOKENS (${e.PROVIDER_DEFAULT_CONTEXT_TOKENS}) must be more than PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS (${e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS}): nothing would be left for the conversation`,
     );
   }
-  if (e.ATTACHMENT_MAX_BYTES > e.ATTACHMENT_QUOTA_BYTES) {
-    throw new Error(
-      `Invalid configuration: ATTACHMENT_MAX_BYTES (${e.ATTACHMENT_MAX_BYTES}) must not exceed ATTACHMENT_QUOTA_BYTES (${e.ATTACHMENT_QUOTA_BYTES}): no file could be stored`,
-    );
+  for (const quota of ["ATTACHMENT_QUOTA_BYTES", "ATTACHMENT_SITE_QUOTA_BYTES"] as const) {
+    if (e.ATTACHMENT_MAX_BYTES > e[quota]) {
+      throw new Error(`Invalid configuration: ATTACHMENT_MAX_BYTES (${e.ATTACHMENT_MAX_BYTES}) must not exceed ${quota} (${e[quota]})`);
+    }
   }
   if (e.ERRANDS.crossOwner && !e.ERRANDS.enabled) {
     throw new Error("Invalid configuration: ERRANDS: crossOwner is true while enabled is false");
@@ -2237,6 +2242,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     trustProxy: e.TRUST_PROXY,
     attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
+    attachmentSiteQuotaBytes: e.ATTACHMENT_SITE_QUOTA_BYTES,
     attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
     chatChoices: e.CHAT_CHOICES,
     chatChoicesHollow: e.CHAT_CHOICES_HOLLOW,

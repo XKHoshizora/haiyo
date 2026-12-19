@@ -1454,7 +1454,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       schema: {
         params: z.object({}),
         querystring: z.object({}),
-        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), minWebBuild: z.number().int().optional() }) },
+        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), attachmentMaxBytes: z.number().int(), minWebBuild: z.number().int().optional() }) },
       },
     },
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
@@ -1465,6 +1465,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       mailDelivered: config.mailMode === "resend",
       termsRequired: config.legal.required,
       attachmentsPerMessage: config.attachmentsPerMessage,
+      attachmentMaxBytes: config.attachmentMaxBytes,
       ...(config.chatChoices === "on" ? { minWebBuild: 4 } : ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
     }),
   );

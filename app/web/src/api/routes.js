@@ -30,8 +30,8 @@ export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
 export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token}
 /**
- * No session needed. → {mailDelivered, termsRequired}: whether this site really sends mail (false: mail is only kept in its
- * outbox), and whether registration asks for the terms (false while they are drafts: `LEGAL` off).
+ * No session needed. The page learns whether mail is delivered and terms are required, how many attachments a message
+ * can carry, and the file size limit in bytes.
  */
 export const getSite = () => request("GET", "/api/site");
 export const getRecipients = () => request("GET", "/api/site/recipients", undefined, { anyAccount: true });

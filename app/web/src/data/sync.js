@@ -54,6 +54,7 @@ import {
   setPeerRead,
   setPrincipalHandle,
   setRead,
+  setSiteLimits,
   stayOf,
   unknownMembers,
 } from "./model.js";
@@ -123,17 +124,8 @@ export function httpTransport({ timers, WebSocketImpl } = {}) {
 // connection's service may say 1, or nothing), and becomes 10 only on THAT connection's answer of exactly 10; any other answer
 // (2-9, 0, 11, none, garbage), a failed ask or one still pending leave it 1.
 
-/** The one value besides 1 the service advertises (its ATTACHMENTS_MAX, with the switch on). */
-const ATTACHMENTS_ON = 10;
-
 /** The most files one message may carry here now (`model.site`), 1 until the site has said otherwise. */
 export const attachmentsPerMessage = (model) => model?.site?.attachmentsPerMessage ?? 1;
-
-/** `model` holding `value` files a message (the same model when nothing changes). */
-const withSite = (model, value) => ((model.site?.attachmentsPerMessage ?? 1) === value ? model : { ...model, site: { attachmentsPerMessage: value } });
-
-/** `model` with the site's answer `res` held: 10 for an answer of exactly 10, else 1. */
-const applySite = (model, res) => withSite(model, res?.attachmentsPerMessage === ATTACHMENTS_ON ? ATTACHMENTS_ON : 1);
 
 const isSignedOut = (err) => err?.status === 401 || err?.code === CLOSE_SESSION_ENDED;
 
@@ -265,7 +257,7 @@ export function start(
     agentNeed.models = !modelsLoaded;
     lanes = { conn: my, live: false, agents: false, runs: 0, models: false };
     // (A new connection: how many files a message may carry is 1 until this connection's own answer — "the site's limits" above.)
-    setModel(withSite(clearStreams(getModel()), 1));
+    setModel(setSiteLimits(clearStreams(getModel())));
     setStatus(fresh || back === true ? "connecting" : "reconnecting");
     let s;
     try {
@@ -298,7 +290,7 @@ export function start(
     try {
       const res = await transport.getSite();
       if (my !== conn || !alive) return;
-      const next = applySite(getModel(), res);
+      const next = setSiteLimits(getModel(), res);
       if (next !== getModel()) setModel(next);
       onSite(res);
     } catch {

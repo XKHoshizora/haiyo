@@ -181,6 +181,6 @@ describe("the web's list line agrees with the push's", () => {
 describe("/api/site while the pictures' switch is off", () => {
   it("is what it was: no `minWebBuild`", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
-    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1 });
+    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1, attachmentMaxBytes: app.deps.config.attachmentMaxBytes });
   });
 });

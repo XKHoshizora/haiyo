@@ -15,7 +15,7 @@ import { sanitizeFileName } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import type { UploadSlots } from "./slots.ts";
-import { findDownloadable, insertAttachment, quotaExceeded, usedBytes, type Downloadable } from "./store.ts";
+import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
 
 /**
@@ -296,7 +296,7 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
     const verdict = await canSend(db, conversationId, uploaderId, config);
     if (!verdict) throw notFound();
     if (!verdict.ok) throw new AppError(403, "cannot_send", { reason: verdict.reason });
-    if ((await usedBytes(db, uploaderId)) >= config.attachmentQuotaBytes) throw quotaExceeded();
+    await assertAttachmentSpace(db, config, uploaderId);
 
     // Recorded before the first byte is written, so no blob ever exists unaccounted for (pending.ts).
     const key = newBlobKey("att");
@@ -324,7 +324,6 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
         insertAttachment(
           t,
           { conversationId, uploaderId, blobKey: kept.key, name: file.name, size: kept.size, mime, inline },
-          config.attachmentQuotaBytes,
           config,
         ),
       );

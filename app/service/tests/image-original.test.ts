@@ -197,6 +197,19 @@ describe("stored with the picture", () => {
     expect(JSON.stringify(lines)).not.toMatch(/SECRET-PROMPT|橘猫/);
   });
 
+  it("keeps the picture alone when the remaining site space cannot also fit its original", async () => {
+    const w = await ownWorld("io_quota");
+    const vendor = await jpegWithGps(2000, 1000);
+    const { p } = pictures(vendor);
+    const config = { ...p.config, attachmentSiteQuotaBytes: vendor.length };
+    const out = await drawPicture({ ...p, config }, request(w));
+    expect(out.kind).toBe("made");
+    if (out.kind !== "made") return;
+    const row = (await rowOf(out.attachment.id))!;
+    expect(row.original_size).toBeNull();
+    expect(await pending()).toBe(0);
+  });
+
   it("writing the original failing never fails the picture: stored and posted as before, no original, nothing held, nobody told", async () => {
     const w = await ownWorld("io_fail");
     const vendor = await plainPng(300, 200);

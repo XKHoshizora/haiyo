@@ -25,7 +25,7 @@ import {
   refillFile,
   replaceAlbumIds,
   stagedFileOffers,
-  setSiteLimit,
+  setSiteLimits,
   setStagedItem,
   setStagedNotice,
   setStagedQuote,
@@ -90,8 +90,6 @@ import {
   stayOf,
 } from "./model.js";
 
-/** The service refuses a file over this (413 `too_large`); the client does not even try. */
-export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 /** Hits per page of either search (the service's default). */
 export const SEARCH_PAGE = 20;
 /** A hit is shown in a window of this many messages (at most), the hit being near its middle. */
@@ -556,7 +554,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * Pick, paste or drop (§5): one chip per file, in order, after those staged; each uploads at once (MAX_UPLOADS at a time). Past
-   * STAGE_MAX the rest are not staged and the conversation's notice says how many; a file over MAX_FILE_BYTES is a failed chip, never
+   * STAGE_MAX the rest are not staged and the conversation's notice says how many; a file over the site's limit is a failed chip, never
    * uploaded. Where sending is held nothing is staged. → {ok, added, ignored, text?} or {ok: false, error}.
    */
   function stage(conversationId, picked) {
@@ -568,13 +566,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const room = Math.max(0, STAGE_MAX - stagedOf(getModel(), conversationId).items.length);
     const taken = list.slice(0, room);
     const ignored = list.length - taken.length;
+    const maxBytes = getModel().site?.attachmentMaxBytes;
     const items = taken.map((file) => {
       const key = `chip-${++chips}`;
       const mime = typeof file.type === "string" && file.type !== "" ? file.type : null;
       const thumb = mime?.startsWith("image/") ? objectUrl(file) : null;
       stagedFiles.set(key, { file, thumb });
-      const tooBig = file.size > MAX_FILE_BYTES;
-      return { key, name: String(file.name ?? ""), size: file.size, mime, thumb, status: tooBig ? "failed" : "queued", progress: 0, id: null, inline: false, error: tooBig ? dropped("too_large") : null };
+      // Until the site answers, the server decides. Keep the limit that refused this file even across a reconnect.
+      const error = maxBytes != null && file.size > maxBytes ? { ...dropped("too_large"), maxBytes } : null;
+      return { key, name: String(file.name ?? ""), size: file.size, mime, thumb, status: error ? "failed" : "queued", progress: 0, id: null, inline: false, error };
     });
     setModel(stageItems(getModel(), conversationId, items));
     const text = ignored > 0 ? ignoredText(ignored, STAGE_MAX) : null;
@@ -627,13 +627,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /** The site said no to albums (404, 409 albums_unavailable): 1 a message until it is read again, now. */
   function rereadSite() {
-    setModel(setSiteLimit(getModel(), 1));
+    setModel(setSiteLimits(getModel(), { attachmentMaxBytes: getModel().site?.attachmentMaxBytes }));
     if (typeof api.getSite !== "function") return;
     const at = epoch();
     Promise.resolve()
       .then(() => api.getSite())
       .then((res) => {
-        if (at === epoch()) setModel(setSiteLimit(getModel(), res?.attachmentsPerMessage === STAGE_MAX ? STAGE_MAX : 1));
+        if (at === epoch()) setModel(setSiteLimits(getModel(), res));
       })
       .catch(() => {});
   }

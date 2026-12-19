@@ -22,7 +22,7 @@ import { closeAllSockets, connect, listen, type Push } from "./helpers/ws.ts";
 // A blob store on a temp dir that records how it is used (tests/helpers/blobs.ts).
 const { dir: blobDir, blobs, probe, files: blobFiles, putStarted } = useProbeBlobs("af-att-");
 
-// A small per-file limit for the tests (the configured one is 1 GiB by default): the size rules are the same.
+// A small per-file limit keeps the boundary tests below the default of 100 MiB.
 const LIMIT = 4 * 1024 * 1024;
 const { app, db } = useApp({ blobs, config: { attachmentMaxBytes: LIMIT } });
 afterEach(async () => {

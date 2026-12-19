@@ -773,6 +773,23 @@ describe("no picture: what the model is told, what the owner alone is shown, not
     expect([theirs.pictureNote, theirs.pictureFailed]).toEqual([undefined, true]);
   });
 
+  it("a picture that does not fit returns a tool error and the reply finishes without a picture charge", async () => {
+    const { owner, conv } = await owned("it_storage");
+    await say(owner, conv, "画一只猫");
+    // A different uploader has already used all the room. Only the recorded length matters to the quota.
+    await db.query(
+      `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
+       values ($1, $2, 'att-full', 'a.bin', $3, 'application/octet-stream', false)`,
+      [conv, owner.id, app.deps.config.attachmentSiteQuotaBytes],
+    );
+    draw();
+    gateway.reply("这次没画成。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(resultOf(gateway.calls[1]!)).toEqual({ error: IMAGE_UNAVAILABLE });
+    expect(await runOf(conv)).toEqual({ status: "done", error: null });
+    expect((await records(conv)).map((r) => [r.state, r.charged])).toEqual([["failed", "0"]]);
+  });
+
   it("the vendor refuses: the category in the model's material and on the owner's note; an error: 暂时用不了; no answer: 创作失败 — each recorded once, never retried", async () => {
     const cases: Array<[ImageOutcome, string, Record<string, unknown>, string]> = [
       [{ kind: "refused", category: "sexual" }, imageRefused("色情"), { status: "refused", category: "色情" }, "refused"],

@@ -11,7 +11,7 @@ import { reencodeImage } from "../../attachments/reencode.ts";
 import { COLUMN_TYPES, DECIMALS_MAX, problemLines, TOTAL_KINDS, XLSX_MIME, type Problem } from "../../attachments/making/table.ts";
 import { sanitizeFileName } from "../../attachments/names.ts";
 import { discardBlob, holdBlob } from "../../attachments/pending.ts";
-import { storeGenerated } from "../../attachments/store.ts";
+import { storeGenerated, type AttachmentQuotas } from "../../attachments/store.ts";
 import type { Db, Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import type { AttachmentRef } from "../../messages/model.ts";
@@ -38,7 +38,7 @@ import { SEND_FILE } from "./send-file-words.ts";
  *    uploaded one gets (`mimeOf`).
  *  - The name is cleaned as an upload's is (attachments/names.ts `sanitizeFileName`: no path, no control or bidi character).
  *  - No limit of its own (design "No limits of its own"). How long a file is: what the model can write in one reply — its own output
- *    limit — and, as for any file the Agent holds, its uploader's quota (`SendScope.quotaBytes`). How many a reply carries: what ONE
+ *    limit — and, as for any file the Agent holds, the Agent and site quotas (`SendScope.quotas`). How many a reply carries: what ONE
  *    message can carry on this site (`SendScope.perMessage`: 1, or an album's 10 — a picture the reply drew counts): past it, said
  *    plainly as that, nothing stored. Nor a count of calls: a call past the message's room is refused before anything is written, and
  *    the reply's rounds are bounded as every reply's are (runtime/loop.ts `LoopGuard`).
@@ -264,8 +264,8 @@ export { glyphsMissing } from "../../attachments/making/document.ts";
 export interface SendScope {
   /** How many attachments one message may carry on this site (`Config.attachmentsPerMessage`: 1, or an album's 10). */
   perMessage: number;
-  /** The uploader's quota, in bytes (`Config.attachmentQuotaBytes`): the Agent's, as for a picture it draws. */
-  quotaBytes: number;
+  /** The same storage limits as for a picture the Agent draws. */
+  quotas: AttachmentQuotas;
   /** The largest one file may be, in bytes (`Config.attachmentMaxBytes`): what a made file may not exceed. */
   maxBytes?: number;
   /**
@@ -541,7 +541,7 @@ async function store(
   try {
     stored = await send.locked(async (t, state) => {
       if (state.interrupted !== null) throw new NotStorable();
-      const ref = await storeGenerated(t, { conversationId: scope.conversationId, uploaderId: scope.agentId, blobKey, name: file.name, size: file.bytes.length, mime: file.mime }, send.quotaBytes, false);
+      const ref = await storeGenerated(t, { conversationId: scope.conversationId, uploaderId: scope.agentId, blobKey, name: file.name, size: file.bytes.length, mime: file.mime }, send.quotas, false);
       if (beside) await beside(t, ref.id);
       return ref;
     });
