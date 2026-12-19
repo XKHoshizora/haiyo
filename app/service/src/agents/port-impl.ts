@@ -88,7 +88,7 @@ import { settleWaitingRun } from "./external/waiting.ts";
 import { AskerRefused } from "../errands/limits.ts";
 import { addRead, ContextPlan, entryText, filesOf, contextBudget, holdsNewest, minimalTokens, partText, partTokens, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
-import { closeOfRun, openPictureMicroOfRun, retirePictures, storedOfRun } from "../images/records.ts";
+import { closeOfRun, openPictureMicroOfRun, retirePictures, storedAttachment, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { askedForLook, firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type FirstLook, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
@@ -730,6 +730,8 @@ const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, pl
  * forgotten the run.
  */
 interface RunFlags {
+  /** The owner's stop won the post lock after the worker's last check. */
+  stoppedAtPost?: true;
   choice?: Choice;
   pollPoint?: number;
   /** A reply a timer made (agents/timers): the fact it was made from, for its last turn and its post's mark. */
@@ -745,7 +747,7 @@ interface RunFlags {
     used?: readonly string[];
     card: boolean;
     /** A held answer has already had its one check, even when that timed out. */
-    held?: { checking?: AbortController; followUp?: string; unkeptAction?: string; stoppedAtPost?: true };
+    held?: { checking?: AbortController; followUp?: string; unkeptAction?: string };
     posted?: { text: string; seq: number };
     room?: number;
     keeper?: Promise<void>;
@@ -3062,6 +3064,7 @@ export class DbAgentPort implements AgentPort {
           : {
               perTool: offer.perTool,
               kinds: offer.kinds,
+              ...(offer.draw ? { settlePicture: (stopped: boolean) => this.settlePicture(run, mine, stopped) } : {}),
               checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
               ...(mine.ending?.card && (config.chatChoicesHollow === "on" || config.chatChoicesPick === "on") ? {
                 checkCard: (text, shutdown, deadline) => this.beforeCard(mine, text, shutdown, deadline),
@@ -5020,8 +5023,37 @@ export class DbAgentPort implements AgentPort {
     const flags = this.flags.get(run.id);
     // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
     if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
-    flags.streamed = true;
+    if (delta.text || delta.reasoning) flags.streamed = true;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
+  }
+
+  /**
+   * The tool only sets picture after COMMIT. Without its receipt the commit may still
+   * have succeeded. Take the store's locks and either recover the file or close the
+   * open attempt so a late store cannot commit between this decision and the post.
+   */
+  private async settlePicture(run: RunTicket, flags: RunFlags, stopped: boolean): Promise<boolean | "note"> {
+    if (!flags.picture && flags.drawing !== undefined) {
+      const picture = await this.deps.db.tx(async t => {
+        await this.lockRun(t, run);
+        const stored = await storedOfRun(t, run.id);
+        if (!stored) {
+          if (flags.drawing) await closeOfRun(t, run.id);
+          return null;
+        }
+        const attachment = stored.attachmentId && await storedAttachment(t, stored.attachmentId);
+        if (!attachment) throw new Error("stored picture has no attachment");
+        return { recordId: stored.id, attachment };
+      });
+      if (picture) flags.picture = picture;
+    }
+    if (flags.picture) {
+      delete flags.pictureNote;
+      return true;
+    }
+    if (stopped) delete flags.pictureNote;
+    else if (flags.drawing) flags.pictureNote ??= { status: "not_made" };
+    return flags.pictureNote || flags.files?.length ? "note" : false;
   }
 
   /**
@@ -5127,8 +5159,7 @@ export class DbAgentPort implements AgentPort {
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
       flags.drawing = (flags.drawing ?? 0) + 1;
-      // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
-      // it to its owner; `postAsAgent` decides where it may go alone: their own conversation.)
+      // A wordless answer may still carry the owner's note. The final decision belongs to settlePicture.
       return box
         .run(scope, call, signal)
         .finally(() => void (flags.drawing! -= 1))
@@ -5820,10 +5851,7 @@ export class DbAgentPort implements AgentPort {
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || flags?.receivedMaterial === true || flags?.activityMaterial === true || (flags?.material === true && replayed !== false);
-      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.
-      // A picture call the worker left still running after its grace (H-A) has told nothing: the run's end closes its record, so the
-      // reply is posted as one whose picture was not made — the failed card, with 重新生成.)
-      if (as === "reply" && flags !== undefined && flags.picture === undefined && flags.pictureNote === undefined && (flags.drawing ?? 0) > 0) flags.pictureNote = { status: "not_made" };
+      // The owner's note of a picture not made goes with the reply, never with its acknowledgement.
       const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
       // (And which owner message it drew for: replies that are attempts at the same picture — the owner's 重新生成.)
       const drewFor = as === "reply" && flags?.tools?.draw && (flags.picture !== undefined || flags.pictureNote !== undefined) ? { pictureFor: flags.tools.draw.triggerSeq } : {};
@@ -5997,9 +6025,9 @@ export class DbAgentPort implements AgentPort {
       }
       if (err instanceof RunNotRunning) {
         // Stop won the lock after the worker checked it. The first transaction rolled
-        // back. Submit the held words as stopped, through all the same access checks.
-        if (err.status === "stopped" && !said.stopped && flags?.ending?.held) {
-          flags.ending.held.stoppedAtPost = true;
+        // back. Submit the held words or picture as stopped through the same access checks.
+        if (err.status === "stopped" && !said.stopped && (flags?.ending?.held || (as === "reply" && flags?.picture))) {
+          flags.stoppedAtPost = true;
           return this.posting(run, { ...said, stopped: true, toolCalls: undefined }, as);
         }
         this.deps.log.warn({ runId: run.id, status: err.status }, "agent run: ended elsewhere while it was answered (another instance's recovery); its reply is not posted");
@@ -6156,7 +6184,7 @@ export class DbAgentPort implements AgentPort {
     // A social conversation is never reviewed or summarised (memory is the owner's own, and what a stranger said never becomes a note).
     // Without flags in this process (a run posted after a restart), its row says so (`Recorded.social`, S1 fix round 2, I1).
     const known = this.flags.get(run.id);
-    if (known?.ending?.held?.stoppedAtPost && end.status === "done") end = { status: "stopped" };
+    if (known?.stoppedAtPost && end.status === "done") end = { status: "stopped" };
     const friend = known?.friend !== undefined;
     let result: Recorded | null | undefined;
     try {
@@ -6531,7 +6559,10 @@ export class DbAgentPort implements AgentPort {
       // them (no message, nothing streamed to them live: `streamed`, not `progressed`, which a tool round sets too): charges nothing. What it
       // wrote went into a file nobody got. (Anything streamed was seen live, and is settled as any reply: S2.)
       const fileUndelivered = runFlags?.sendingFile === true && runFlags.streamed !== true && reply === undefined && (final.status === "failed" || final.status === "cancelled" || final.status === "stopped");
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered, log: this.deps.log });
+      // A stop before any drawing, words or file reached the owner also releases the
+      // cost of the model round that requested the picture. Capture pays only for a posted picture.
+      const stoppedDrawing = final.status === "stopped" && runFlags?.drawing !== undefined && !runFlags.streamed && reply === undefined;
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered || stoppedDrawing, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.

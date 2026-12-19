@@ -331,6 +331,14 @@ export interface ToolsConfig {
   web: WebSearchConfig;
 }
 
+/** Give the two parallel PUTs at most the usual finishing margin. A fast vendor should not leave
+ * a stalled store the rest of a multi-minute tool call. An earlier tool deadline still wins. */
+export const IMAGE_STORE_MS = 15_000;
+/** A stopped or timed-out reply still owes its owner any picture being committed. Wait once for
+ * all its calls, giving the bytes half this time so the transaction can settle in the other half. */
+export const IMAGE_SETTLE_MS = 5_000;
+export const STORE_AFTER_ABORT_MS = IMAGE_SETTLE_MS / 2;
+
 /**
  * Pictures in chat (`IMAGES`; design 2026-12-07, docs/design/2026-12-07-image-generation-in-chat.md §12; README "Agents and runs",
  * Pictures): an Agent's chat model may be offered `generate_image` in a reply to a message ITS OWNER wrote; the service sends the

@@ -176,6 +176,13 @@ export async function storedOfRun(t: Tx, runId: string): Promise<PictureRecord |
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
+/** A committed drawing whose tool answer was lost can still supply the same file to the reply or to recovery. */
+export async function storedAttachment(t: Tx, id: string): Promise<AttachmentRef | null> {
+  const file = await t.query<{ id: string; name: string; size: string; mime: string }>("select id, name, size, mime from attachments where id = $1 and message_id is null and inline", [id]);
+  const f = file.rows[0];
+  return f ? { id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime } : null;
+}
+
 /**
  * Takes `estimate` micro-USD of the site day `day`'s picture fuse for one request, unless the day's money would pass `fuse`: whether
  * this request marked 80 % of it first today, or null when it would pass. One statement: two requests racing for the fuse's last
@@ -317,14 +324,19 @@ export class PictureNotStored extends Error {
   }
 }
 
+/** A locking read waits for any in-flight store to commit or roll back. A plain read can still see `dispatched` in that interval. */
+export async function lockRecord(q: Queryable, id: string): Promise<PictureRecord | null> {
+  const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where id = $1 for update`, [id]);
+  return rows[0] ? toRecord(rows[0]) : null;
+}
+
 /**
  * The `stored` record `id`, its row locked for the rest of the transaction, when it names `attachmentId`; null otherwise. What a post
  * asks before it writes a message that carries the picture: from here to the commit nothing else can capture or discard it.
  */
 export async function lockStored(t: Tx, id: string, attachmentId: string): Promise<PictureRecord | null> {
-  const { rows } = await t.query<Row>(`select ${COLUMNS()} from image_generations where id = $1 for update`, [id]);
-  const r = rows[0];
-  return r && r.state === "stored" && r.attachment_id === attachmentId ? toRecord(r) : null;
+  const r = await lockRecord(t, id);
+  return r?.state === "stored" && r.attachmentId === attachmentId ? r : null;
 }
 
 /**
@@ -345,8 +357,7 @@ export async function capture(
   messageId: string,
   clock: Date | (() => Date),
 ): Promise<{ freeMicro: bigint; balanceMicro: bigint }> {
-  const { rows } = await t.query<Row>(`select ${COLUMNS()} from image_generations where id = $1 for update`, [id]);
-  const record = rows[0] ? toRecord(rows[0]) : null;
+  const record = await lockRecord(t, id);
   if (record === null || record.state !== "stored" || record.attachmentId === null) throw new PictureNotStored(id);
   if (!(await linkAttachment(t, record.attachmentId, messageId))) throw new Error(`picture ${id}: its attachment is already linked`);
   // (Its run's row, locked; with the free allowance the run was admitted under — what the picture was promised stays covered by it

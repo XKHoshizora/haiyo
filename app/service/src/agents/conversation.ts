@@ -25,7 +25,7 @@ import { AppError, notFound } from "../errors.ts";
 import { foundOf, lookupsOf, queriesOf, type Cite, type LookupFields, type MessageRef } from "../messages/lookups.ts";
 import { externalWire } from "../messages/principals.ts";
 import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
-import { capture, lockStored, pictureRef } from "../images/records.ts";
+import { capture, lockStored, pictureRef, storedAttachment } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
 import { claimAttachments, linkAttachments } from "../attachments/store.ts";
 import { ATTACHMENTS_MAX, FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
@@ -388,10 +388,9 @@ export async function postPictureAlone(
     if ((await placeOf(t, conversationId, agent)) === "social") return null;
     if ((await standingCalls(t, run.id)).none) return null;
   }
-  const file = await t.query<{ id: string; name: string; size: string; mime: string }>("select id, name, size, mime from attachments where id = $1 and message_id is null and inline", [record.attachmentId]);
-  const f = file.rows[0];
-  if (!f) return null;
-  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), ...(record.triggerSeq > 0 ? { pictureFor: record.triggerSeq } : {}) }, run.id);
+  const attachment = await storedAttachment(t, record.attachmentId);
+  if (!attachment) return null;
+  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef(attachment), ...(record.triggerSeq > 0 ? { pictureFor: record.triggerSeq } : {}) }, run.id);
   await capture(t, config, record.id, message.id, clock);
   return message;
 }

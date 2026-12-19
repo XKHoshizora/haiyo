@@ -1,6 +1,6 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
 import { untilAborted } from "../../until-aborted.ts";
-import { DEFAULT_TOOLS, type ToolsConfig } from "../../config.ts";
+import { DEFAULT_TOOLS, IMAGE_SETTLE_MS, type ToolsConfig } from "../../config.ts";
 import { isCard, OFFER_CHOICES } from "../../messages/card-label.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
@@ -622,7 +622,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      * A tool call of the reply stored something its post delivers by itself (`ToolOutcome.carries`: a picture): wherever the reply
      * would end with nothing posted — a failed or cut last call, the far ceiling, a stop or an answer with no words — it is posted
      * with whatever it said (`carried`), and ends `done` (`stopped` for a stop). `"note"`: it carries only the owner's note of a picture
-     * not made — posted so only for an answer with no words or a stop; a reply that fails still fails (its 重试 kept).
+     * not made, posted only for an answer with no words, or a file, also posted on a stop.
      */
     carrying: boolean | "note" = false,
   ): Promise<void> {
@@ -967,7 +967,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let acknowledged = bounds.acknowledged === true;
     /**
      * A tool call stored something the reply's post delivers by itself (`ToolOutcome.carries`): it is posted however it ends — or, only
-     * the owner's note of a picture not made (`"note"`), when it ends with no words or is stopped.
+     * the owner's note of a picture not made (`"note"`), when it ends with no words.
      */
     let carrying: boolean | "note" = false;
     /** What a call's outcome says the reply now carries (`ToolOutcome.carries`): a picture over the owner's note, never the reverse. */
@@ -975,12 +975,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (outcome.carries === true) carrying = true;
       else if (outcome.carries === "note" && carrying === false) carrying = "note";
     };
-    /**
-     * Picture calls this reply abandoned (its owner's stop, its time, the call's own timer, the service closing: IMG-2), each settling
-     * by itself — its signal aborted, its vendor request cut at once, a write of bytes in hand within half the grace — and each waited for before the reply ends (within
-     * SHUTDOWN_GRACE_MS, H1), so that a picture whose storing transaction was already under way is carried by the reply (`carry`), never
-     * left to the run's end to discard.
-     */
+    /** A drawing may still commit after a stop or timeout has cut off its answer. */
     const abandoned: Array<{ tool: string; settled: Promise<ToolOutcome | null> }> = [];
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
@@ -996,6 +991,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let rewriting = false;
     let watching = true;
     const drawn = (outcome: ToolOutcome | null): void => {
+      // A missing receipt leaves this drawing pending until the port checks what committed.
+      if (outcome === null && bounds.settlePicture) return;
       drawing--;
       if (!watching || shown === "picture") return;
       rewriting = outcome?.carries !== true && (rewriting || outcome?.retryDrawing === true);
@@ -1416,21 +1413,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       forced = next === "final" ? "spend" : guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : unusable ? "malformed" : stepsTokens >= room ? "room" : null;
     }
 
-    // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request ends at
-    // once and the write of bytes already in hand within half this grace (images/pipeline.ts STORE_AFTER_ABORT_MS: kept if the store
-    // answers by then, IMG-2), and what is left is its storing transaction under the run's lock — waited for no longer
-    // than SHUTDOWN_GRACE_MS in all (H1), the grace this worker gives any work it abandoned (its stop gives its runs as much). Neither
-    // the reply's remaining time nor the call's own timer can be that bound: at a timeout, or at the call's timer, neither has any left,
-    // and a picture a few milliseconds from stored would be left behind. One still running then is left: the run's end closes its record
-    // under the run's lock, so a storing step that comes later is refused and its file discarded — nothing is charged without the picture.
-    const settleBy = Date.now() + SHUTDOWN_GRACE_MS;
+    // There may be no reply time left. Give every abandoned drawing the same deadline,
+    // then ask the port what actually committed, even if the call failed or never answered.
+    const settleBy = Date.now() + IMAGE_SETTLE_MS;
     for (const late of abandoned) {
       const outcome = await settledBefore(late.settled, settleBy);
       if (outcome === UNSETTLED) {
-        log.warn({ runId: run.id, tool: late.tool, metric: "tool_left_unsettled" }, "agent run: a picture call it abandoned had not settled within the grace; the reply ends without it");
-        // (Its picture is not made — the run's end closes its record —: the reply carries the owner's note of it, H-A.)
-        carry({ output: null, carries: "note" });
-        // (The calls behind it are still asked: one that has settled answers at once, `settleBy` being shared — H-D.)
+        log.warn({ runId: run.id, tool: late.tool, metric: "tool_left_unsettled" }, "agent run: a picture call did not answer within the grace");
         continue;
       }
       if (outcome !== null) {
@@ -1441,7 +1430,17 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // Nothing settling after the grace may publish into a run that has ended. If the model
     // stopped at a request to rewrite, only now do we know there will be no further attempt.
     watching = false;
-    if (rewriting && drawing === 0) port.activity(run, "picture_failed");
+    if (invoked.has(GENERATE_IMAGE) && bounds.settlePicture && ending.last.why !== "shutdown") {
+      try {
+        carrying = await bounds.settlePicture(ending.last.why === "stop");
+      } catch (err) {
+        // Recovery checks the same record under the run's locks. Finishing blind could discard it.
+        log.warn({ runId: run.id, failure: err instanceof Error ? err.name : typeof err }, "agent run: could not check its picture before posting");
+        out.discard();
+        return release(run, true);
+      }
+      if (shown === "image") port.activity(run, carrying === true ? "picture" : "picture_failed");
+    } else if (rewriting && drawing === 0) port.activity(run, "picture_failed");
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     const settle = () => {

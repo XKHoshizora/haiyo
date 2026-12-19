@@ -1,18 +1,18 @@
 import { createHmac } from "node:crypto";
 import { siteDay } from "../accounts/store.ts";
 import { RunNotRunning } from "../agents/runtime/port.ts";
-import { SHUTDOWN_GRACE_MS } from "../agents/runtime/worker.ts";
 import { blobsUntil, newBlobKey, type BlobStore } from "../attachments/blob.ts";
 import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
 import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
 import { nameOriginal, OriginalUnheld, type GeneratedOriginal } from "../attachments/store.ts";
-import type { Config } from "../config.ts";
+import { IMAGE_STORE_MS, STORE_AFTER_ABORT_MS, type Config } from "../config.ts";
 import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
-import { closeRecord, dispatch, markStored, recordFor, recordInputs, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { closeRecord, dispatch, lockRecord, markStored, recordFor, recordInputs, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
 import { siteNumber } from "../site-numbers.ts";
+import { untilAborted } from "../until-aborted.ts";
 import { fuseMicroUsd, inputQuoteOf, quoteOf, quoteWith, type Quote } from "./settings.ts";
 
 /**
@@ -34,7 +34,7 @@ import { fuseMicroUsd, inputQuoteOf, quoteOf, quoteWith, type Quote } from "./se
  *  6. the blob is written under the pending-blob journal (`holdBlob` → `put`) — and — under the run's locks, the run still running and
  *     not interrupted — the unlinked attachment row (uploader: the Agent, under its quota) and `stored` are written in one transaction,
  *     which releases the journal's record. If any of it fails the blob is discarded through the journal and the record closed
- *     (`unknown` when the run is gone or interrupted, `failed` otherwise). The write is cut at the tool's own deadline (the worker's
+ *     (`unknown` when the run is gone or interrupted, `failed` otherwise). The write is cut at IMAGE_STORE_MS, the tool's own deadline (the worker's
  *     tool timer, the reply's deadline) and STORE_AFTER_ABORT_MS after the reply's abort (H1; until then a stop keeps a picture whose
  *     bytes are in hand, IMG-2): not in the store by then, the record is `unknown` and the blob's
  *     hold is left to the pending-blob sweep (the write may still land); once the bytes are in the store, the transaction is the
@@ -188,16 +188,6 @@ const safetyIdOf = (secret: string, ownerId: string): string => createHmac("sha2
 
 /** The store step refused the picture: the run is interrupted, or its record is no longer `dispatched`. */
 class NotStorable extends Error {}
-
-/**
- * How long the picture's write (and its re-encode before it) may still take after the reply's abort (its owner's stop, the service
- * closing — IMG-2: a picture whose bytes are in hand is kept): half the grace the worker gives a call it abandoned (`SHUTDOWN_GRACE_MS`,
- * waited from just after the same abort). Half, so that a store that does not answer is given up INSIDE that wait with room for the
- * call's own ending — its record closed `unknown`, the owner's note written — and the stopped reply shows the failed card; a store that
- * answers in time is the picture's, stored and carried by the stopped reply. Not the tool's own deadline alone: at a stop it may be
- * minutes away, far past the worker's wait. Whichever of the two comes first cuts the write.
- */
-export const STORE_AFTER_ABORT_MS = SHUTDOWN_GRACE_MS / 2;
 
 /** A signal that aborts `ms` after `signal` does (at once by `ms` if it already has). */
 function abortedAfter(signal: AbortSignal, ms: number): AbortSignal {
@@ -353,6 +343,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   // (Made, but the reply was aborted meanwhile: not decoded, so the breaker hears nothing of it.)
   if (req.signal.aborted) return end("unknown", { kind: "not_made" });
 
+  // A stop during encoding starts the same grace as a stop during the write.
+  const afterAbort = abortedAfter(req.signal, STORE_AFTER_ABORT_MS);
   let still: Awaited<ReturnType<typeof reencodeImage>>;
   try {
     still = await reencodeImage(outcome.bytes, { longSide: LONG_SIDE, format: "webp" });
@@ -363,18 +355,11 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return end("failed", { kind: "unavailable" });
   }
   heard("ok");
-  // (An abort while it was re-encoded does not end it: its bytes are in hand, and the write below is bounded after the abort — IMG-2.)
 
-  /**
-   * The storing step's clock (H1). `deadline`: the tool's own deadline (`deadlineIn`: the worker's tool timer and the reply's) — the
-   * request was cut `finalWordsMs` before it exactly so that the storing fits, so a store that has not answered by then is not in time
-   * for this reply. `storing`: that, or STORE_AFTER_ABORT_MS after the reply's own abort (its owner's stop, the service closing) — never
-   * the abort itself, so a stop while the picture is written keeps a store that answers in time (IMG-2) — handed to each write of the
-   * step, which the store cuts, and the picture's write is not waited for past it (`blobsUntil`). The step's clean-ups are bounded by
-   * the deadline alone.
-   */
-  const deadline = AbortSignal.timeout(Math.max(0, deadlineIn()));
-  const storing = AbortSignal.any([abortedAfter(req.signal, STORE_AFTER_ABORT_MS), deadline]);
+  // Both PUTs share the same deadline. The store receives the signal and a store that
+  // ignores it cannot hold the reply. A transaction already storing the picture may commit.
+  const deadline = AbortSignal.timeout(Math.min(IMAGE_STORE_MS, Math.max(0, deadlineIn())));
+  const storing = AbortSignal.any([afterAbort, deadline]);
   const cleanup = { db: p.db, blobs: blobsUntil(p.blobs, deadline) };
   const blobKey = newBlobKey("att");
   const blobLog: BlobLog = { error: ({ outcome }, msg) => p.log.error({ outcome }, msg) };
@@ -395,11 +380,13 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       return { ok: false, step: "hold", err };
     }
     try {
-      // (Handed the step's signal, which the store honours; its answer is waited for — nothing waits for it but `keepOriginal`, which
-      // waits no longer than its own clock — so its file is discarded only once the store has said it failed.)
+      // Keep the real completion for dropOriginal. A store ignoring the abort may
+      // still finish later, when we can safely discard its file.
+      storing.throwIfAborted();
       await p.blobs.put(originalKey, vendorBytes, { signal: storing });
     } catch (err) {
-      await discardBlob(cleanup, originalKey, blobLog);
+      // A timed-out PUT can still land. Its journal entry belongs to the sweep.
+      if (!storing.aborted) await discardBlob(cleanup, originalKey, blobLog);
       return { ok: false, step: "write", err };
     }
     return { ok: true };
@@ -443,8 +430,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       // very file — `stored`, or already moved on by recovery (`captured`: posted and paid for) — which must not be deleted. Only this
       // transaction ever sets the record's attachment, so a record of ours naming one IS the commit. Asked once; not known, the file is
       // left to the pending-blob sweep, which never deletes a blob an attachment names.
-      const after = await recordFor(p.db, key).catch(() => undefined);
-      if (after != null && after.id === record.id && after.attachmentId !== null) {
+      const after = await lockRecord(p.db, record.id).catch(() => undefined);
+      if (after != null && after.attachmentId !== null) {
         if (after.state !== "stored" && after.state !== "captured") {
           // Committed, then discarded meanwhile (its run ended): the discard retires its file; nothing here touches it.
           dropOriginal();
@@ -474,26 +461,10 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
 
   /** The original's size when the row names it, else 0 (its file discarded, or left held for the sweep). Never throws. */
   async function keepOriginal(attachmentId: string): Promise<number> {
-    // The reply was aborted before this (a stop while the picture was stored): nothing waits for the original — a listener added now
-    // would never hear an abort that already happened (H2).
-    if (req.signal.aborted) {
-      dropOriginal();
-      keptWithout("late");
-      return 0;
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
-    const written = await Promise.race([
-      originalWrite,
-      new Promise<"late">((resolve) => {
-        timer = setTimeout(() => resolve("late"), Math.max(0, timeLeft()));
-        onAbort = () => resolve("late");
-        req.signal.addEventListener("abort", onAbort, { once: true });
-      }),
-    ]);
-    clearTimeout(timer);
-    if (onAbort) req.signal.removeEventListener("abort", onAbort);
-    if (written === "late" || req.signal.aborted) {
+    // Once the picture is stored, a stop ends the wait for its original immediately.
+    const wait = AbortSignal.any([req.signal, deadline, AbortSignal.timeout(Math.max(0, timeLeft()))]);
+    const written = await untilAborted(originalWrite, wait).catch(() => null);
+    if (written === null || wait.aborted) {
       dropOriginal();
       keptWithout("late");
       return 0;
@@ -507,9 +478,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       await p.db.tx((t) => nameOriginal(t, attachmentId, original));
       return original.size;
     } catch (err) {
-      // Its COMMIT's answer may be what was lost: the row is asked once. Naming it, it is kept. Not naming it, the file is discarded.
+      // Wait for a possible COMMIT before discarding the file. A plain read can still see the old null key.
       // Not known, it is left: committed, the row names it (the sweep never deletes a named key); not, its hold stands (the sweep's).
-      const names = await p.db.query<{ original_key: string | null }>("select original_key from attachments where id = $1", [attachmentId]).then(
+      const names = await p.db.query<{ original_key: string | null }>("select original_key from attachments where id = $1 for update", [attachmentId]).then(
         (r) => r.rows[0]?.original_key === originalKey,
         () => undefined,
       );

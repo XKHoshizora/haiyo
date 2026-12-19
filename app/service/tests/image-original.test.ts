@@ -145,6 +145,36 @@ const wireOf = async (who: Actor, conv: string, seq: number) =>
   (((await api(app, who, "GET", `/api/conversations/${conv}/messages`)).json.messages ?? []) as Array<{ seq: number; attachment?: Record<string, unknown> }>).find((m) => m.seq === seq);
 
 describe("stored with the picture", () => {
+  it("a lost connection while the original's transaction commits leaves its bytes available for download", async () => {
+    const w = await ownWorld("io_committing");
+    const vendor = await plainPng(64, 64);
+    const { p } = pictures(vendor);
+    let committing: Promise<unknown> | undefined;
+    let calls = 0;
+    const tx: Db["tx"] = async fn => {
+      // The run's locks use request(w). The pipeline itself dispatches first, then names the original.
+      if (++calls === 1) return db.tx(fn);
+      let updated!: () => void;
+      const ready = new Promise<void>(resolve => { updated = resolve; });
+      committing = db.tx(async t => {
+        await fn(t);
+        updated();
+        // Another connection can still see the attachment without an original until COMMIT.
+        await new Promise(resolve => setTimeout(resolve, 300));
+      });
+      await Promise.race([ready, committing]);
+      throw new Error("Connection terminated unexpectedly");
+    };
+    const out = await drawPicture({ ...p, db: { ...app.deps.db, tx } }, request(w));
+    await committing;
+    expect(committing).toBeDefined();
+    if (out.kind !== "made") throw new Error("not made");
+    const row = await rowOf(out.attachment.id);
+    expect(row?.original_key).toBeTruthy();
+    expect((await bytesOf(row!.original_key!))?.equals(vendor)).toBe(true);
+    expect(await pending()).toBe(0);
+  });
+
   it("the vendor's bytes exactly as received, its type read from them, named by the picture's row in the same step; nothing held after", async () => {
     const w = await ownWorld("io_made");
     const vendor = await jpegWithGps(2000, 1000);
