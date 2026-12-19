@@ -73,8 +73,8 @@ export function registrationAttemptMail(signInLink: string, resetLink: string): 
  */
 export function deletionRequestedMail(signInLink: string, until: string): MailCopy {
   const subject = `你的 ${PRODUCT_NAME} 账号已申请删除`;
-  const news = `你刚刚申请删除 ${PRODUCT_NAME} 账号，所有设备都已退出登录。`;
-  const back = `${until} 之前用原来的邮箱和密码登录，就会取消删除，一切照旧。`;
+  const news = `你刚刚申请删除 ${PRODUCT_NAME} 账号，所有设备都已退出登录。未完成的托办和回复已停止。`;
+  const back = `${until} 之前用原来的邮箱和密码登录，就会取消删除，恢复账号。已停止的托办和回复需要重新发起。`;
   const final = "过了这个时间，账号和其中的内容会被彻底删除，不能恢复。";
   const notYou = "如果这不是你本人的操作，请马上登录取消删除，并修改密码。";
   return {

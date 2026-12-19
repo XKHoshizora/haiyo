@@ -399,7 +399,7 @@ describe("a new report is mailed to the site's owners", () => {
     const first = await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision, note: NOTE });
     expect(first.status).toBe(201);
     expect((await notices()).map((m) => m.body.includes("一张 Agent 形象"))).toEqual([true]);
-    expect((await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision })).json).toEqual({ id: first.json.id });
+    expect((await api(people, w.visitor, "POST", `/api/agents/${w.agent.id}/look/report`, { revision })).json).toEqual({ id: first.json.id, fresh: false });
     expect(await notices()).toHaveLength(1);
     await db.query("update operators set disabled_at = now() where id = $1", [operatorId]);
     const other = await signUp(people, `rz${w.tag}`);

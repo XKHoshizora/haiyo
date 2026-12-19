@@ -18,6 +18,8 @@ export const REPORT_REASONS = [
   ["other", "其他"],
 ];
 export const REPORT_NOTE_MAX = 500;
+/** A repeat belongs to the same pending report, even if the person added no note. */
+export const reportNotice = (result, submitted = "已提交举报") => result?.fresh === false ? "已合并到之前的举报" : submitted;
 /** Beside a message's report: whether the operator may read the message itself. */
 export const ATTACH_LINE = "附上这条消息（管理员会看到这条消息的内容）";
 
@@ -61,21 +63,22 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
       res = await run("report", () => actions.reportContent({ ...body, reason, ...extra }), text);
     }
     if (!res.ok) return;
-    dispatch({ type: "toast", text: "已提交举报" });
-    if (blockable) setOffer(blockable);
+    const notice = reportNotice(res.value);
+    dispatch({ type: "toast", text: notice });
+    if (blockable) setOffer({ id: blockable, notice });
     else onClose();
   };
 
   const block = async () => {
-    const res = await run("block", () => actions.blockPrincipal(offer), (e) => friendErrorText("block", e));
+    const res = await run("block", () => actions.blockPrincipal(offer.id), (e) => friendErrorText("block", e));
     if (res.ok) {
-      dispatch({ type: "toast", text: `已拉黑${nameOf(state, offer)}` });
+      dispatch({ type: "toast", text: `已拉黑${nameOf(state, offer.id)}` });
       onClose();
     }
   };
 
   if (offer) {
-    const who = nameOf(state, offer);
+    const who = nameOf(state, offer.id);
     return (
       <Modal
         title={`要拉黑${who}吗？`}
@@ -89,7 +92,7 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
           </>
         }
       >
-        <p>举报已经提交。拉黑后，你们不能再私聊，也不能互相申请好友；以后可以在“设置 → 拉黑”里解除。</p>
+        <p>{offer.notice}。拉黑后，你们不能再私聊，也不能互相申请好友；以后可以在“设置 → 拉黑”里解除。</p>
       </Modal>
     );
   }

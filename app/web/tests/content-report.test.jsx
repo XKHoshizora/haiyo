@@ -68,14 +68,16 @@ describe("a message's report", () => {
     expect(dialog()).toBeNull();
   });
 
-  it("unticked, the message is not attached; 不用 closes without blocking", async () => {
-    const api = routes();
+  it("a repeat with the message unticked acknowledges the merge and still offers blocking", async () => {
+    const api = routes({ reportContent: vi.fn(async () => ({ id: "r1", fresh: false })) });
     await openChat("周末小组", groupSync([wire(G1, 1, ANN, "广告")]), api);
     await rightClick(document.querySelector("li[data-msg] .bubble"));
     await click(screen.getByRole("menuitem", { name: "举报" }));
     fireEvent.click(inDialog().getByRole("checkbox", { name: /附上这条消息/ }));
     await click(inDialog().getByRole("button", { name: "提交举报" }));
     expect(api.reportContent).toHaveBeenCalledWith({ kind: "message", conversationId: G1, seq: 1, attach: false, reason: "spam" });
+    expect(toastText()).toBe("已合并到之前的举报");
+    expect(dialog().textContent).toContain("已合并到之前的举报");
     await click(inDialog().getByRole("button", { name: "不用" }));
     expect(api.blockPrincipal).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();

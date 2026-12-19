@@ -50,13 +50,13 @@ const rows = async (agentId: string) =>
   )).rows;
 
 describe("POST /api/agents/:id/look/report", () => {
-  it("a co-member reports the revision they were shown, with the social switch off: 201 {id}; one row with the note; the log has no note", async () => {
+  it("a co-member reports the revision they were shown, with the social switch off: 201 {id, fresh}; one row with the note; the log has no note", async () => {
     const w = await world();
     lines.length = 0;
     const NOTE = "NOTE_CANARY 这张图不合适";
     const res = await report(w.co, w.agent.id, { revision: w.revision, note: `  ${NOTE}  ` });
     expect(res.status).toBe(201);
-    expect(Object.keys(res.json)).toEqual(["id"]);
+    expect(res.json).toEqual({ id: expect.any(String), fresh: true });
     expect(await rows(w.agent.id)).toEqual([{ id: res.json.id, reporter_id: w.co.id, revision: w.revision, note: NOTE, handled_at: null, outcome: null }]);
     // Without a note: an empty one.
     const other = await signUp(app, `lrn${tag()}`);
@@ -67,13 +67,14 @@ describe("POST /api/agents/:id/look/report", () => {
     expect(lines.join("\n")).not.toContain("NOTE_CANARY");
   });
 
-  it("the same reporter again on the same revision: the first report's id, no second row, its note kept; a new revision is a new report", async () => {
+  it("the same reporter can add to an open report's note, and a new revision is a new report", async () => {
     const w = await world();
     const first = await report(w.co, w.agent.id, { revision: w.revision, note: "first" });
     const again = await report(w.co, w.agent.id, { revision: w.revision, note: "second" });
     expect([first.status, again.status]).toEqual([201, 201]);
     expect(again.json.id).toBe(first.json.id);
-    expect((await rows(w.agent.id)).map((r) => r.note)).toEqual(["first"]);
+    expect((await rows(w.agent.id)).map((r) => r.note)).toEqual(["first\n\n补充\nsecond"]);
+    expect(again.json.fresh).toBe(false);
     // Once the operator handled it, reporting that revision again is a new report.
     await db.query("update look_reports set handled_at = now(), outcome = 'dismissed' where id = $1", [first.json.id]);
     const third = await report(w.co, w.agent.id, { revision: w.revision });

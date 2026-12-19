@@ -329,13 +329,13 @@ test("a group's member opens the Agent's look from its member row and reports it
     await chatPane(page, title).getByRole("button", { name: "会话资料" }).click();
     return page.locator(".side-col");
   };
-  const reportFrom = async (scope, note) => {
+  const reportFrom = async (scope, note, notice) => {
     const sent = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/agents/${agent.id}/look/report`);
     await scope.getByRole("button", { name: "举报这张形象" }).click();
     const dialog = page.getByRole("dialog", { name: "举报这张形象" });
     await dialog.getByRole("textbox").fill(note);
     await dialog.getByRole("button", { name: "提交举报" }).click();
-    await expect(toast(page)).toHaveText("已举报，管理员会看");
+    await expect(toast(page)).toHaveText(notice);
     const answer = await sent;
     expect([JSON.parse(answer.request().postData() ?? "null"), answer.status()]).toEqual([{ revision: 1, note }, 201]);
   };
@@ -347,7 +347,7 @@ test("a group's member opens the Agent's look from its member row and reports it
   const picture = sheet.getByRole("button", { name: `查看${agent.name}的形象` });
   await expect(picture.locator("img")).toHaveAttribute("src", `/api/agents/${agent.id}/look/card?rev=1`);
   await expect(sheet.getByRole("button", { name: `添加${agent.name}` })).toHaveCount(0);
-  await reportFrom(sheet, "群成员资料里看到的");
+  await reportFrom(sheet, "群成员资料里看到的", "已举报，管理员会看");
 
   // From the viewer: keys typed into the note stay in the note (none is taken as the viewer's zoom or step), and the picture stays at fit.
   await picture.click();
@@ -365,11 +365,11 @@ test("a group's member opens the Agent's look from its member row and reports it
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
 
-  // The switch off: the member row is the button 「查看{name}的形象」; the viewer carries 举报这张形象 (a repeat of an open report is the first).
+  // The switch off: the member row is the button 「查看{name}的形象」; the viewer carries 举报这张形象 (the second note joins the first).
   await restartService({});
   side = await openMembers();
   await side.getByRole("button", { name: `查看${agent.name}的形象` }).click();
   await expect(viewer.locator(".viewer-img")).toHaveAttribute("src", `/api/agents/${agent.id}/look/full?rev=1`);
-  await reportFrom(viewer, "社交开关关着也能举报");
-  expect(await lookReportsOf(agent.id)).toEqual([{ reporterId: cy.id, revision: 1, note: "群成员资料里看到的", open: true }]);
+  await reportFrom(viewer, "社交开关关着也能举报", "已合并到之前的举报");
+  expect(await lookReportsOf(agent.id)).toEqual([{ reporterId: cy.id, revision: 1, note: "群成员资料里看到的\n\n补充\n社交开关关着也能举报", open: true }]);
 });

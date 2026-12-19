@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { signalLookAccess } from "../agents/look-signal.ts";
 import type { Config } from "../config.ts";
@@ -7,11 +8,11 @@ import { interruptOthersRuns } from "./agent-contacts.ts";
 
 // Reports of an Agent, and the operator's two switches on one (plan A10; design §1.3). Reports reuse `agent_reports` (075, whose
 // `target_kind` check admits a message-level report later by an additive migration). Nothing here reads a message: a report holds the
-// reporter's own note (at most 500 characters) and a pointer to the social conversation they share with the Agent, if any; the
+// reporter's own notes (at most 500 characters each) and a pointer to the social conversation they share with the Agent, if any; the
 // operator's commands print ids and prefixes, never that note.
 
 export const REPORT_REASONS = ["spam", "harassment", "privacy", "other"] as const;
-/** The far limit of a report's note, in characters: an Agent's (`POST /api/reports`) and a look's (`POST /api/agents/:id/look/report`; migration 089's check says the same). */
+/** The limit applies to each submission. Migration 168 lets the operator read them together. */
 export const REPORT_NOTE_MAX = 500;
 export type ReportReason = (typeof REPORT_REASONS)[number];
 export type ReportOutcome = "disabled" | "dismissed" | "hidden";
@@ -20,10 +21,18 @@ export type ReportOutcome = "disabled" | "dismissed" | "hidden";
  * What a report statement answers: the report's id, and whether this call made it (`fresh`) or met the open one of the same reporter and
  * target (`false`). Only a fresh report is news to the operators (src/admin/report-notice.ts).
  */
-export interface Reported {
-  id: string;
-  fresh: boolean;
-}
+export const reported = z.object({ id: z.string(), fresh: z.boolean() });
+export type Reported = z.infer<typeof reported>;
+
+// Keep the original queue category. A new reason belongs beside the new note, even if the reporter wrote nothing.
+// Append inside the upsert so two submissions arriving together cannot overwrite one another.
+export const addReportEvidence = `do update set
+  message_attached = agent_reports.message_attached or excluded.message_attached,
+  note = case when excluded.note is null and excluded.reason = agent_reports.reason then agent_reports.note
+              else concat_ws(E'\\n\\n', agent_reports.note,
+                concat_ws(E'\\n', '补充（' || case excluded.reason
+                  when 'spam' then '垃圾信息或广告' when 'harassment' then '骚扰' when 'privacy' then '泄露隐私' else '其他' end || '）',
+                  excluded.note)) end`;
 
 /**
  * A report of the Agent `agentId` by `reporterId`: the new row (`fresh`), or the open one met again; null when the Agent is not one the reporter can see
@@ -39,8 +48,8 @@ export async function reportAgent(
   reason: ReportReason,
   note: string | null,
 ): Promise<Reported | null> {
-  // One open report per reporter and Agent (fix round 1, m7): reporting again while the first waits for the operator adds no row and is
-  // answered with that report (its reason and note stay the first ones). Once it is handled, a new report is a new row.
+  // One open report per reporter and Agent (fix round 1, m7). A repeat appends evidence to that report.
+  // Once it is handled, a new report is a new row.
   // (Only for an Agent the reporter can see now: for any other the answer stays the one of an Agent that is not there.)
   // ONE statement, with no read before it (fix round 4, F7): a first report and a repeated one alike.
   const { rows } = await q.query<Reported>(
@@ -50,7 +59,7 @@ export async function reportAgent(
             $3::text, $4::text
        from principals p
       where p.id = $2::uuid and p.kind = 'agent' and ${agentSeenSql("p", "$1::uuid", config)}
-     on conflict (reporter_id, agent_id) where handled_at is null and target_kind = 'agent' do update set reason = agent_reports.reason
+     on conflict (reporter_id, agent_id) where handled_at is null and target_kind = 'agent' ${addReportEvidence}
      returning id, (xmax = 0) as fresh`,
     [reporterId, agentId, reason, note],
   );

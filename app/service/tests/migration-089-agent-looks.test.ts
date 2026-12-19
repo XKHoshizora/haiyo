@@ -67,13 +67,13 @@ describe("089: the Agent's look", () => {
     // One row per Agent; an Agent that is no principal has none.
     await expect(look(a.id)).rejects.toThrow(/duplicate key/);
     await expect(look("00000000-0000-4000-8000-000000000000")).rejects.toThrow(/foreign key/);
-    // Reports: a note of at most 500; one open report per reporter, Agent and revision; an outcome exactly when handled.
+    // Reports: since 169 multiple notes can total more than 500 characters; one open report per reporter, Agent and revision; an outcome exactly when handled.
     const r = await signUp(app, "m89_rep");
     const report = (rev: number, note = "") => db.query("insert into look_reports (reporter_id, agent_id, revision, note) values ($1, $2, $3, $4) returning id", [r.id, b.id, rev, note]);
     await report(1);
     await expect(report(1)).rejects.toThrow(/duplicate key/);
     await report(2, "x".repeat(500));
-    await bad("insert into look_reports (reporter_id, agent_id, revision, note) values ($1, $2, 3, $3)", [r.id, b.id, "x".repeat(501)]);
+    await db.query("update look_reports set note = note || $2 where reporter_id = $1 and revision = 2", [r.id, "y".repeat(500)]);
     await bad("update look_reports set outcome = 'hidden' where revision = 1 and agent_id = $1", [b.id]);
     await bad("update look_reports set handled_at = now() where revision = 1 and agent_id = $1", [b.id]);
     await db.query("update look_reports set handled_at = now(), outcome = 'superseded' where revision = 1 and agent_id = $1", [b.id]);

@@ -2195,9 +2195,9 @@ shares a conversation with the Agent now or to whom it is discoverable, with no 
 `SOCIAL.enabled` says. Everything else is the same 404, so a report tells nobody a look exists: a revision that is no longer the
 current one (replaced, removed, hidden), an Agent without a look, a look you may not see (a `private` one, a disabled Agent's, a
 blocked side's), no such Agent. One open report per reporter, Agent and revision: reporting the same revision again while the first
-waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
+waits for the operator appends the note and returns the same `id` with `fresh: false`. A new revision is a new
 report. A report made while a takedown, replacement or removal of that look is under way waits for it, and is then 404 when the
-revision is gone. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
+revision is gone. Limit: five a minute. → 201 `{id, fresh}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
 (never the note). The row is in `look_reports`. A new report (not one met again) tells the site's owners by mail, in the same transaction
 (`report_received`: Back office, the owners' notice of a report).
 
@@ -4840,7 +4840,7 @@ request on, the person is not there to anyone: `principals/active.ts` `principal
 asks — reads the request (and an erasure) as it reads an operator's disable. Nobody can find them (lookup, search), send them a friend
 request, add them to a group, name them in a mention, reach them by an errand, call or talk to their Agents (reach: their owner is gone); a
 direct chat with them answers `canSend` `{ok: false, reason: "account_closed"}`. What they said where others are stays. **A sign-in within
-14 days brings everything back**: the session hook withdraws the request before the session is made (`src/accounts/withdraw.ts`); what the
+14 days restores account access**: the session hook withdraws the request before the session is made (`src/accounts/withdraw.ts`); what the
 request ended (replies, errands) stays ended. After the 14 days the request is final: a sign-in withdraws nothing and is refused 401
 `account_deleted` (the sign-in says the account no longer exists), as is one of an id on the erasure list. An operator's disable is separate and wins: a disabled person who asked cannot sign in, and the
 back office's person page shows the request with both dates (`deletion`, `deleting`) and has no command for it.
@@ -5824,9 +5824,9 @@ stands (the other person's, a block's): one answer.
 blocked, or one that is discoverable to them (the rule of its avatar); for any other id, a deleted or disabled Agent a stranger cannot
 find, or a person, the answer is the 404 of an Agent that is not there. The row (`agent_reports`, `target_kind` `agent`) keeps the
 reporter's note (trimmed; none when it is empty) and the social conversation they share with the Agent, if they have one. One open report per
-reporter and Agent: reporting it again while the first waits for the operator adds no row and answers with that report's `id`. A new report
+reporter and Agent. A repeat appends the new reason and note to the same material, keeping the original queue category and `id` (`fresh: false`). A new report
 (not one met again) tells the site's owners by mail, in the same transaction (`report_received`: Back office, the owners' notice of a
-report). Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
+report). Limit: five a minute. → 201 `{id, fresh}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
 operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed`:
 ids' prefixes, the Agent's handle, the reason, whether there is a note; never the note) and turns an Agent off and on with
 `agent:disable <full handle>` / `agent:enable <full handle>`: a disabled Agent is gone to everyone but its owner. That is one fact, `gone`,
@@ -5850,8 +5850,8 @@ can read now (the visibility rule), not their own, not removed. Anything else �
 is the same 404 as a target that does not exist. `attach`: the reporter attaches the message reported; only then can an operator read its
 words (查看举报材料, recorded; the one message, nothing around it). The row is in `agent_reports` (`target_kind` `person` | `group` |
 `message`; a message's writer in `person_id`, or in `agent_id` for an Agent's). One open report per reporter and target: reported again while
-it waits, the same report's `id`. A new report tells the site's owners by mail (Back office, the owners' notice of a report). The reported
-person is never told who reported, nor that anyone did. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`. Counter `content_reported`
+it waits, the same report's `id` with `fresh: false`. As for an Agent, new reasons and notes are appended. A message attached on any submission stays attached. A new report tells the site's owners by mail (Back office, the owners' notice of a report). The reported
+person is never told who reported, nor that anyone did. Limit: five a minute. → 201 `{id, fresh}`; 404 `not_found`. Counter `content_reported`
 (the kind and the reason, never the note).
 
 #### `POST /api/agents/:id/persona-facts/:seq`

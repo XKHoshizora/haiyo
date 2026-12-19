@@ -20,6 +20,7 @@ import { OthersUsePage } from "./OthersUse.jsx";
 import { AppearanceSetting } from "./AppearanceSetting.jsx";
 import { ChevronLeft, ChevronRight } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
+import { undoDeletionText } from "../auth/deletion.js";
 import { useSession } from "../auth/AuthRoot.jsx";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
@@ -304,43 +305,30 @@ function HandleForm({ account }) {
 }
 
 /**
- * 删除账号 (accounts/deletion.ts; the owner's rulings of 2026-12-16, after WeChat's 注销): what goes and what stays, in four plain lines,
- * before anything is asked; then the password. Once done, every device of mine is signed out (this one too, after the person has read until
- * when a sign-in brings it back).
+ * 删除账号 (accounts/deletion.ts; the owner's rulings of 2026-12-16, after WeChat's 注销): what goes and what stays, including work that ends immediately,
+ * before anything is asked. AuthRoot shows the receipt after the service signs out every device.
  */
 export const DELETE_LINES = [
   "你的账号、Agent、记忆和保险箱、点数、模型服务的密钥、形象，以及只有你能看到的聊天、图片和文件，都会被删除。",
   "你在群里和别人聊天时说过的话会留下，别人仍能看到，名字显示为“已注销用户”。",
   "提交后，所有设备立刻退出登录；别人搜不到你，也不能再给你发消息或叫你的 Agent。",
-  "14 天内用原来的邮箱和密码登录，就会取消删除，一切照旧；14 天后彻底删除，不能恢复。",
+  "未完成的托办和回复都会立即停止。",
+  `${undoDeletionText()}14 天后彻底删除，不能恢复。`,
 ];
 
-function DeleteAccount({ onDone }) {
-  const { actions } = useStore();
+function DeleteAccount() {
+  const session = useSession();
   const { busy, run } = useAction();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [until, setUntil] = useState(null);
   const submit = async (event) => {
     event?.preventDefault();
     if (busy !== null || !password) return;
     setError("");
-    const res = await run("delete", () => settled(actions.deleteAccount(password)), () => "");
-    if (!res.ok) {
-      if (res.error?.code !== "busy_here") setError(refusalText(res.error));
-      return;
-    }
-    setUntil(res.value);
+    const res = await run("delete", () => settled(session.deleteAccount(password)), () => "");
+    if (!res.ok && res.error?.code !== "busy_here") setError(refusalText(res.error));
   };
-  if (until !== null) {
-    const day = dayText(until);
-    return (
-      <Modal title="已申请删除账号" onClose={onDone} footer={<Btn variant="primary" onClick={onDone}>好</Btn>}>
-        <p>{day ? `${day}之前用原来的邮箱和密码登录，就会取消删除。` : "14 天内用原来的邮箱和密码登录，就会取消删除。"}所有设备都已退出登录。</p>
-      </Modal>
-    );
-  }
   return (
     <>
       <Btn variant="danger" onClick={() => setOpen(true)}>删除账号</Btn>
@@ -398,7 +386,7 @@ function ProfilePage() {
         {signOut && (
           <div className="stack-actions row-actions">
             <Btn variant="danger" onClick={signOut}>退出登录</Btn>
-            <DeleteAccount onDone={signOut} />
+            <DeleteAccount />
           </div>
         )}
       </div>

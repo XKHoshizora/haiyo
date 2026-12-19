@@ -183,7 +183,7 @@ describe("举报这张形象", () => {
   });
 
   it("bound to the revision shown when it was pressed: a picture replaced meanwhile is not the one reported", async () => {
-    const reportAgentLook = vi.fn(async () => ({ ok: true }));
+    const reportAgentLook = vi.fn(async () => ({ id: "r1", fresh: false }));
     const app = await openVisitor({ api: { reportAgentLook } });
     await openChat("小帮手");
     await click(lookButton());
@@ -193,6 +193,7 @@ describe("举报这张形象", () => {
     const report = [...document.querySelectorAll('[role="dialog"]')].at(-1);
     await click(within(report).getByRole("button", { name: "提交举报" }));
     expect(reportAgentLook).toHaveBeenCalledWith(AGB, { revision: 3 });
+    expect(toastText()).toBe("已合并到之前的举报");
   });
 
   it("refused because that picture is gone (404): its sentence, and the dialog stays", async () => {
