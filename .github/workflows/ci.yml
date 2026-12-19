@@ -7,17 +7,25 @@ name: Verify
 on:
   push:
     branches: ["**"]
-    paths-ignore:
-      - "docs/**"
-      - ".superpowers/**"
-      - "**/*.md"
-      - "app/ios/**"
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!.superpowers/**"
+      - "!**/*.md"
+      - "!app/ios/**"
+      - "THIRD-PARTY-NOTICES.md"
+      - "app/web/src/vendor/**"
+      - "app/web/src/assets/model-brands/**"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - ".superpowers/**"
-      - "**/*.md"
-      - "app/ios/**"
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!.superpowers/**"
+      - "!**/*.md"
+      - "!app/ios/**"
+      - "THIRD-PARTY-NOTICES.md"
+      - "app/web/src/vendor/**"
+      - "app/web/src/assets/model-brands/**"
   workflow_dispatch:
     inputs:
       webkit:
@@ -130,6 +138,75 @@ jobs:
       # Agent friends' two benches (CONTINUE, START): whole, and the wordings the service's.
       - run: node scripts/calibrate-friends.mjs --check --require-all
         working-directory: app/service
+
+  notices:
+    name: third-party notices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/*/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: app/service
+      - run: npm ci --ignore-scripts
+        working-directory: app/web
+      - run: npm ci --ignore-scripts
+        working-directory: app/admin
+      - run: npm ci --ignore-scripts
+        working-directory: app/connector
+      - run: npm ci --ignore-scripts
+        working-directory: app/dsh-plugin
+      - run: node --test scripts/notices.test.mjs
+      - run: node scripts/generate-notices.mjs --check
+
+  connector:
+    name: connector tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app/connector
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            app/connector/package-lock.json
+            app/web/package-lock.json
+      # The download test builds the connector with the web client's Rolldown.
+      - run: npm ci
+        working-directory: app/web
+      - run: npm ci
+      - run: npm test
+
+  dsh-plugin:
+    name: DSH plugin tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app/dsh-plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            app/dsh-plugin/package-lock.json
+            app/web/package-lock.json
+      # The bundle suite needs dist/ and the build uses the web client's Rolldown.
+      - run: npm ci
+        working-directory: app/web
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
 
   web:
     name: web lint, tests, build

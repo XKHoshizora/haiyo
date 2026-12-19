@@ -7,8 +7,7 @@ import { after, describe, it } from "node:test";
 import type { ChildProcess } from "node:child_process";
 import { ClaudeProduct } from "../src/products/claude.ts";
 import { EMPTY_REMINDER, type RunHandle } from "../src/products/product.ts";
-import { killTree } from "../src/proc.ts";
-import { ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, TOKEN, until } from "./helpers.ts";
+import { ENVELOPE_STDIN, envelope, fakeClaude, killFakeTree, mcp, removeDir, SITE, tempDir, TOKEN, waitForFake } from "./helpers.ts";
 
 const win = process.platform === "win32";
 /** A parent environment full of what must never reach the product: keys, tokens, endpoints, a git dir, node options. */
@@ -96,7 +95,7 @@ function setup(scenario: Parameters<typeof fakeClaude>[0], o: { replyMs?: number
   const fake = fakeClaude(scenario);
   const root = join(tempDir("hy-root-"), "hy");
   dirs.push(fake.dir, dirname(root));
-  const product = new ClaudeProduct({ binary: fake.command, root, site: SITE, model: "sonnet", env: PARENT, ...o });
+  const product = new ClaudeProduct({ binary: fake.command, root, site: SITE, model: "sonnet", env: PARENT, killTree: killFakeTree, ...o });
   return { fake, root, product };
 }
 const run = (n: number) => ({ offerId: `00000000-0000-4000-8000-00000000000${n}`, runId: `10000000-0000-4000-8000-00000000000${n}`, attempt: 1, envelope: envelope(), mcp: mcp() });
@@ -202,7 +201,7 @@ describe("the launch block, every launch", () => {
   it("a run killed during its first launch is never launched again — nor one whose kill lands as that launch ends empty (the first's cost kept)", async () => {
     const hanging = setup({ init: GOOD_INIT, texts: ["", "x"], hang: true });
     const h = hanging.product.start(run(1));
-    await until(() => hanging.fake.records()[0]?.stdin != null, "the first launch has the message");
+    await waitForFake(h, () => hanging.fake.records()[0]?.stdin != null, "the first launch has the message");
     h.kill("cancel");
     assert.deepEqual(await h.done, { ok: false, code: "cancelled" });
     assert.equal(hanging.fake.records().length, 1);
@@ -211,7 +210,7 @@ describe("the launch block, every launch", () => {
     let ending: RunHandle | null = null;
     const racing = setup({ init: GOOD_INIT, texts: ["proven", "", "x"], cost: 0.25 });
     assert.equal((await racing.product.start(run(1)).done).ok, true);
-    const racer = new ClaudeProduct({ binary: racing.fake.command, root: racing.root, site: SITE, model: "sonnet", env: PARENT, killTree: async (c) => (ending?.kill("cancel"), killTree(c)) });
+    const racer = new ClaudeProduct({ binary: racing.fake.command, root: racing.root, site: SITE, model: "sonnet", env: PARENT, killTree: async (c) => (ending?.kill("cancel"), killFakeTree(c)) });
     ending = racer.start(run(2));
     assert.deepEqual(await ending.done, { ok: false, code: "cancelled", costUsd: 0.25 });
     assert.equal(racing.fake.records().length, 2);

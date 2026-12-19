@@ -2,10 +2,44 @@
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ChildProcess } from "node:child_process";
+import { killTree } from "../src/proc.ts";
 import { PROBE_SYSTEM } from "../src/products/claude.ts";
+import type { RunHandle } from "../src/products/product.ts";
 import type { Envelope, RunMcp } from "../src/protocol/frames.ts";
 
 export const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.mjs");
+
+/**
+ * A restricted Windows account can stop its own child by handle even when taskkill /T is denied.
+ * Stand in for just that command. The fake's child exits on pipe EOF and the tests check both pids.
+ * POSIX still exercises the real process group kill, including descendants with no pipe to the parent.
+ */
+export function killFakeTree(child: ChildProcess): Promise<boolean> {
+  if (process.platform !== "win32") return killTree(child);
+  return killTree(child, {
+    taskkill: async () => {
+      if (!child.killed && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      return 0;
+    },
+  });
+}
+
+/** A cold launch also runs a probe. Fail immediately if the run ended, and never leave a hanging fake on a failed wait. */
+export async function waitForFake(handle: RunHandle, ready: () => boolean, what: string): Promise<void> {
+  let ended: string | undefined;
+  void handle.done.then((result) => { ended = result.ok ? "success" : result.code; });
+  try {
+    await until(() => {
+      if (ended !== undefined) throw new Error(`Run ended before ${what}: ${ended}`);
+      return ready();
+    }, what, 30_000);
+  } catch (error) {
+    handle.kill("cancel");
+    await handle.done;
+    throw error;
+  }
+}
 
 export interface FakeScenario {
   init: { tools: string[]; mcp_servers: unknown[]; memory_paths?: unknown; apiKeySource?: string } | null;

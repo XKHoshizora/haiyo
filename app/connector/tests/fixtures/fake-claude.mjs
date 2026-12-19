@@ -92,19 +92,23 @@ rec.stdinBeforeInit = chunks.length > 0 || ended;
 save();
 
 if (scenario.child) {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  // On Windows the fake owns its child through an open pipe. It cannot leave an orphan if taskkill is denied.
+  const child = process.platform === "win32"
+    ? spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] })
+    : spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   rec.childPid = child.pid;
   save();
 }
 const init = () => {
   if (scenario.init !== null) emit({ type: "system", subtype: "init", session_id: "00000000-0000-4000-8000-000000000000", ...scenario.init });
 };
-if (!scenario.initAfterStdin) init();
-
+// The connector stops a probe as soon as it sees init. Record the probe's input before publishing that event.
+const initLast = rec.probe || scenario.initAfterStdin;
+if (!initLast) init();
 await end;
-if (scenario.initAfterStdin) init();
 rec.stdin = Buffer.concat(chunks).toString("utf8");
 save();
+if (initLast) init();
 if (scenario.hang) {
   setInterval(() => {}, 1000);
 } else {

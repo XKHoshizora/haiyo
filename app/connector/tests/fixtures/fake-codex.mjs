@@ -237,7 +237,10 @@ if (argv.length === 1 && argv[0] === "login") {
   rec.stdin = Buffer.concat(chunks).toString("utf8");
   save();
   if (scenario.child) {
-    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    // On Windows the fake owns its child through an open pipe. It cannot leave an orphan if taskkill is denied.
+    const child = process.platform === "win32"
+      ? spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] })
+      : spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     rec.childPid = child.pid;
     save();
   }
@@ -250,8 +253,8 @@ if (argv.length === 1 && argv[0] === "login") {
     setInterval(() => {}, 1000);
   } else if (scenario.fail || !accepted) {
     emit({ type: "error", message: "synthetic failure" });
-    emit({ type: "turn.failed", error: { message: "synthetic failure" } });
     done(1);
+    emit({ type: "turn.failed", error: { message: "synthetic failure" } });
   } else {
     if (scenario.slowMs) await new Promise((r) => setTimeout(r, scenario.slowMs));
     if (scenario.toolCall) {
@@ -270,8 +273,9 @@ if (argv.length === 1 && argv[0] === "login") {
     const loaded = planted();
     const text = loaded.length > 0 ? [said, ...loaded].join(" ").trim() : said;
     if (!scenario.silent) emit({ type: "item.completed", item: { id: "item_3", type: "agent_message", text } });
-    emit({ type: "turn.completed", usage: { input_tokens: 350, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 5, reasoning_output_tokens: 0 } });
+    // The connector can kill exec on the final event. Save t1 first so the next launch can check the order.
     done(0);
+    emit({ type: "turn.completed", usage: { input_tokens: 350, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 5, reasoning_output_tokens: 0 } });
   }
 } else {
   done(2, "");

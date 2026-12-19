@@ -6,26 +6,25 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { killTree } from "../src/proc.ts";
 import { FIXED_ENV, launchEnv } from "../src/cli/claude.ts";
 import { proxyHosts } from "../src/proxy.ts";
 import { ClaudeProduct, PROBE_LINE, PROBE_SYSTEM } from "../src/products/claude.ts";
 import { resolveProgram, settingsSources } from "../src/products/proof.ts";
 import { appendFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
+import { alive, ENVELOPE_STDIN, envelope, fakeClaude, killFakeTree, mcp, removeDir, SITE, tempDir, until, waitForFake, type FakeScenario } from "./helpers.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
 const env = { ...process.env } as Record<string, string>;
-function setup(scenario: FakeScenario, o: { replyMs?: number; killTree?: typeof killTree } = {}) {
+function setup(scenario: FakeScenario, o: { replyMs?: number; killTree?: typeof killFakeTree } = {}) {
   const fake = fakeClaude(scenario);
   return { fake, product: productOf(fake, o) };
 }
 /** A product (another window's, as it were: a fresh run root) on the same fake — the same executable, so whatever it proved stands. */
-function productOf(fake: ReturnType<typeof fakeClaude>, o: { replyMs?: number; killTree?: typeof killTree } = {}): ClaudeProduct {
+function productOf(fake: ReturnType<typeof fakeClaude>, o: { replyMs?: number; killTree?: typeof killFakeTree } = {}): ClaudeProduct {
   const root = join(tempDir("hy-root-"), "hy");
   dirs.push(fake.dir, dirname(root));
-  return new ClaudeProduct({ binary: fake.command, root, site: SITE, model: "sonnet", env, ...o });
+  return new ClaudeProduct({ binary: fake.command, root, site: SITE, model: "sonnet", env, killTree: killFakeTree, ...o });
 }
 const run = { offerId: "00000000-0000-4000-8000-000000000001", runId: "10000000-0000-4000-8000-000000000001", attempt: 1, envelope: envelope(), mcp: mcp() };
 const TOOLS = ["mcp__haiyo__read_more", "mcp__haiyo__read_attachment"];
@@ -102,7 +101,7 @@ describe("the tree kill", () => {
   it("on cancel: the product and the process it started are both gone; the run ends cancelled", async () => {
     const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, hang: true, child: true });
     const h = product.start(run);
-    await until(() => fake.records()[0]?.childPid != null && fake.records()[0]?.stdin !== null, "running, its child started");
+    await waitForFake(h, () => fake.records()[0]?.childPid != null && fake.records()[0]?.stdin !== null, "running, its child started");
     const rec = fake.records()[0]!;
     assert.ok(alive(rec.pid) && alive(rec.childPid!));
     h.kill("cancel");
@@ -115,7 +114,8 @@ describe("the tree kill", () => {
     const { fake, product: proving } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, text: "proven" });
     assert.equal((await proving.start(run).done).ok, true);
     fake.scenario({ init: { tools: TOOLS, mcp_servers: SHIM }, hang: true, child: true });
-    const h = productOf(fake, { replyMs: 1_500 }).start(run);
+    // Windows also reads the registry before launch and again before sending stdin, even for a proven program.
+    const h = productOf(fake, { replyMs: process.platform === "win32" ? 8_000 : 1_500 }).start(run);
     assert.deepEqual(await h.done, { ok: false, code: "timeout" });
     const rec = fake.records()[1]!;
     assert.ok(rec.childPid !== null);
@@ -127,9 +127,9 @@ describe("the tree kill", () => {
     assert.equal((await proving.start(run).done).ok, true);
     fake.scenario({ init: { tools: TOOLS, mcp_servers: SHIM }, hang: true, child: true });
     // The real kill (nothing is left behind), reported as not confirmed.
-    const product = productOf(fake, { killTree: async (c) => (await killTree(c), false) });
+    const product = productOf(fake, { killTree: async (c) => (await killFakeTree(c), false) });
     const h = product.start(run);
-    await until(() => fake.records()[1]?.childPid != null && fake.records()[1]?.stdin !== null, "running, its child started");
+    await waitForFake(h, () => fake.records()[1]?.childPid != null && fake.records()[1]?.stdin !== null, "running, its child started");
     const rec = fake.records()[1]!;
     h.kill("cancel");
     assert.deepEqual(await h.done, { ok: false, code: "kill_failed" });
@@ -258,7 +258,7 @@ describe("the proof before any message (review BLOCK 1: words of other people ne
   });
 
   it("a probe whose processes could not be seen gone ends the run kill_failed, and nothing is launched", async () => {
-    const { fake, product } = setup({ init: GOOD, text: "x" }, { killTree: async (c) => (await killTree(c), false) });
+    const { fake, product } = setup({ init: GOOD, text: "x" }, { killTree: async (c) => (await killFakeTree(c), false) });
     assert.deepEqual(await product.start(run).done, { ok: false, code: "kill_failed" });
     assert.deepEqual(kinds(fake), ["probe"]);
   });
@@ -266,7 +266,7 @@ describe("the proof before any message (review BLOCK 1: words of other people ne
   it("a run cancelled while its probe runs is never launched", async () => {
     const { fake, product } = setup({ init: null, hang: true });
     const h = product.start(run);
-    await until(() => fake.probes().length === 1, "probing");
+    await waitForFake(h, () => fake.probes().length === 1, "probing");
     h.kill("cancel");
     assert.deepEqual(await h.done, { ok: false, code: "cancelled", costUsd: 0 });
     assert.deepEqual(fake.records(), []);
