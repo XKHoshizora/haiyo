@@ -1,4 +1,5 @@
 // The push socket: a one-time ticket, then a WebSocket on the page's own origin (app/service/README.md, "Socket").
+import { defaultTimers } from "../timers.js";
 
 /** We send `{"type":"ping"}` this often; the service answers `{"type":"pong"}`. */
 export const PING_MS = 25_000;
@@ -6,13 +7,6 @@ export const PING_MS = 25_000;
 export const CLOSE_STALE = 4900;
 /** A socket that has not opened this long after it was made is given up (an iOS WebSocket can hang in CONNECTING after the app came back). */
 export const CONNECT_MS = 15_000;
-
-const defaultTimers = {
-  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: (id) => globalThis.clearTimeout(id),
-  setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
-  clearInterval: (id) => globalThis.clearInterval(id),
-};
 
 /** The socket closed before it opened; `code` is its close code. */
 export class SocketClosedError extends Error {

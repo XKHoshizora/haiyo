@@ -2,6 +2,7 @@
 // Errands (托办), W1: A's card in A's own conversation with X (plan "The web: every screen state, final copy"; wire: app/service/README.md
 // "Errands", `errand` `system.card`). System wording only: the opening is X's, drawn whole and as plain text; every other word is the plan's.
 import "./markdown-ready.js";
+import { SITE_FREE, openCardChat } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
@@ -22,7 +23,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const SITE_FREE = { source: "site", id: "free-1" };
 const E1 = "00000000-0000-4000-8000-00000000e001";
 const E2 = "00000000-0000-4000-8000-00000000e002";
 const Y = "00000000-0000-4000-8000-0000000000b9";
@@ -62,17 +62,8 @@ function errandApi(over = {}) {
   };
 }
 
-async function openChat(messages, { api = {}, social = { enabled: true } } = {}) {
-  const record = agentOf(AG1, { model: SITE_FREE });
-  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
-  const app = await openApp({
-    sync: () => ({ ...syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]), social }),
-    api: errandApi(api),
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
-  });
-  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-  return app;
+function openChat(messages, { api = {}, social } = {}) {
+  return openCardChat(messages, errandApi(api), social);
 }
 
 const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);

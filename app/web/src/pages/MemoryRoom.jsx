@@ -3,13 +3,13 @@
 // is given to the model only in my own conversation with the Agent, and in the group a note began in. Each row saves itself (as AgentAppellations' rows do): nothing here has a
 // 保存 for the room as a whole.
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { roomCountFullText } from "../data/errorTexts.js";
+import { ROOM_FULL, roomCountFullText } from "../data/errorTexts.js";
 import { storedWeight, weight } from "../data/memoryWeight.js";
 import { useStore } from "../data/store.jsx";
 import { formatAt } from "../data/viewmodel.js";
 import { Lock, Pencil, Trash2 } from "../icons.js";
 import { Btn, IconBtn, Tag } from "../ui/primitives.jsx";
-import { isEscape } from "../ui/keys.js";
+import { useConfirmClick } from "../ui/useConfirmClick.js";
 import { useRowWrite } from "./useAction.js";
 
 /** `已用 N%` of a room: rounded, never above 100. */
@@ -129,30 +129,8 @@ export function StaleLine({ memory }) {
  * seconds, on blur and on Escape. `icon` shows the trash can while idle, otherwise the word.
  */
 export function DeleteButton({ onDelete, disabled, describedBy, icon = false }) {
-  const [sure, setSure] = useState(false);
-  useEffect(() => {
-    if (!sure) return undefined;
-    const timer = setTimeout(() => setSure(false), 4000);
-    return () => clearTimeout(timer);
-  }, [sure]);
-  const click = () => {
-    if (!sure) return setSure(true);
-    setSure(false);
-    onDelete();
-  };
-  const common = {
-    type: "button",
-    disabled,
-    "aria-describedby": describedBy,
-    onClick: click,
-    onBlur: () => setSure(false),
-    onKeyDown: (e) => {
-      if (!sure || !isEscape(e)) return;
-      // (The Esc is spent here: a dialog round the button does not close as well.)
-      e.preventDefault();
-      setSure(false);
-    },
-  };
+  const { sure, handlers } = useConfirmClick(onDelete);
+  const common = { type: "button", disabled, "aria-describedby": describedBy, ...handlers };
   if (sure) {
     return (
       <button {...common} className="btn btn-danger btn-sm" aria-label="确定删除">
@@ -174,7 +152,6 @@ export function DeleteButton({ onDelete, disabled, describedBy, icon = false }) 
 /** Whether a text needs more of the room than is left (`left`, in weight, as the service counts it). No number is shown: a count of characters would be wrong for mixed text. */
 const tooLong = (text, left) => storedWeight(text) > left;
 const TOO_LONG = "这条太长了，这个房间装不下。";
-const ROOM_FULL = "这个房间装不下了，先删掉或合并几条。";
 
 /** The add row at the top of a room: a box, 放进保险箱 (the note is made in the vault, as a lock of the owner) and 添加; what was typed stays when the service refuses it. */
 function AddRow({ agentId, left, full, memory, inputRef }) {

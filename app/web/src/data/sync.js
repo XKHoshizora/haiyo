@@ -19,6 +19,7 @@
 // replies (`GET …/runs`) are loaded when asked (`request({groupRuns})`: the group was opened, or the connection came
 // back while it is open), and on a reconnect for every group holding any — on the same few lanes as the runs above, once
 // at a time per group; one that fails is tried once more, then its replies being written are shown as unknown.
+import { defaultTimers } from "../timers.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
@@ -76,13 +77,6 @@ export const REPLACED_JITTER_MS = 30_000;
 export const RUN_FETCHES = 3;
 /** A run that could not be fetched is tried once more after this long. */
 export const RUN_RETRY_MS = 3000;
-
-const defaultTimers = {
-  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: (id) => globalThis.clearTimeout(id),
-  setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
-  clearInterval: (id) => globalThis.clearInterval(id),
-};
 
 /** conversation id → its lastSeq, for the conversations held. */
 function lastSeqsOf(model) {
@@ -834,8 +828,7 @@ export function start(
     retryTimer = timers.setTimeout(connect, wait);
   }
 
-  function halt() {
-    alive = false;
+  function clearConnection() {
     conn += 1;
     if (retryTimer !== null) timers.clearTimeout(retryTimer);
     retryTimer = null;
@@ -849,21 +842,16 @@ export function start(
     working = false;
   }
 
+  function halt() {
+    alive = false;
+    clearConnection();
+  }
+
   /** Lets the socket go and plans nothing: the same as `halt` except that `resume()` can start again. */
   function pause() {
     if (!alive || paused) return;
     paused = true;
-    conn += 1;
-    if (retryTimer !== null) timers.clearTimeout(retryTimer);
-    retryTimer = null;
-    safeClose(socket);
-    socket = null;
-    buffer = [];
-    need = freshNeeds();
-    agentNeed = freshAgentNeeds();
-    lanes = null;
-    clearRunRetries();
-    working = false;
+    clearConnection();
     liveSince = null;
     setStatus("idle");
   }

@@ -1,7 +1,9 @@
+import { recentlyReloaded } from "./reloadGuard.js";
+import { sessionStorageForTab } from "./sessionStorage.js";
 import { WEB_BUILD } from "./build.js";
 
-/** A reload for an old build is tried at most once in this long (as a stale chunk's: a page that stays old cannot reload in a loop). */
-export const RELOAD_GUARD_MS = 30 * 1000;
+export { RELOAD_GUARD_MS } from "./reloadGuard.js";
+
 const KEY = "stale-build-reload";
 
 /** Whether the site's answer (`GET /api/site`) names a build floor above this bundle's: only a whole number does. */
@@ -12,14 +14,8 @@ export const buildTooOld = (site) => Number.isInteger(site?.minWebBuild) && site
  * Asked by the sync engine with each connection's site answer: at load and at every reconnect (a switch-on restarts the service, which
  * closes every socket). Whether it reloaded.
  */
-export function reloadForBuild({ storage = safeStorage(), now = () => Date.now(), reload = () => window.location.reload() } = {}) {
-  let last = 0;
-  try {
-    last = Number(storage?.getItem(KEY)) || 0;
-  } catch {
-    /* no storage: nothing is remembered, so nothing is risked below */
-  }
-  if (last && now() - last < RELOAD_GUARD_MS) return false;
+export function reloadForBuild({ storage = sessionStorageForTab(), now = () => Date.now(), reload = () => window.location.reload() } = {}) {
+  if (recentlyReloaded(storage, KEY, now)) return false;
   try {
     if (!storage) return false;
     storage.setItem(KEY, String(now()));
@@ -28,12 +24,4 @@ export function reloadForBuild({ storage = safeStorage(), now = () => Date.now()
   }
   reload();
   return true;
-}
-
-function safeStorage() {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
-  }
 }

@@ -63,3 +63,5 @@ export const levelCeilingText = (points) => `这一档单条回复最多约 ${fo
  * `othersOwnKeyPoints`): counted, not an "at most" — a web search it makes is charged besides.
  */
 export const ownKeyText = (points) => `按 ${formatPoints(points)} 点计，联网搜索另计`;
+
+export const RESTORED_DEALINGS = "恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。";

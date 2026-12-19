@@ -71,11 +71,15 @@ export const cardNames = (state, conv, card) => {
  */
 export function errandCardOf(conv, errandId, event = "errand") {
   if (typeof errandId !== "string") return null;
+  return findHeldCard(conv, errandId, event, (card) => Boolean(card));
+}
+
+function findHeldCard(conv, errandId, event, matches) {
   const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
   for (const list of lists) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const m = list[i];
-      if (m.kind === "system" && m.system?.event === event && m.system.errandId === errandId && m.system.card) return m.system.card;
+      if (m.kind === "system" && m.system?.event === event && m.system.errandId === errandId && matches(m.system.card)) return m.system.card;
     }
   }
   return null;
@@ -250,14 +254,8 @@ function useFirstHint(who, errandId, holding) {
 
 /** The latest ending line held for errand `errandId` in `conv` (its code), or null. */
 function endingCodeOf(conv, errandId) {
-  const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
-  for (const list of lists) {
-    for (let i = list.length - 1; i >= 0; i -= 1) {
-      const m = list[i];
-      if (m.kind === "system" && m.system?.event === "errand_line" && m.system.errandId === errandId && ENDING_LINES.has(m.system.card?.code)) return m.system.card.code;
-    }
-  }
-  return null;
+  const card = findHeldCard(conv, errandId, "errand_line", (item) => ENDING_LINES.has(item?.code));
+  return card?.code ?? null;
 }
 
 /** Which group of the list a note is in: what A typed, what is in the 保险箱, the rest of the memory. */

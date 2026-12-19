@@ -1,9 +1,10 @@
+import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
 import { formatPoints } from "../data/viewmodel.js";
 import { FRIEND_USE_HEADING, friendUseLine, groupUseLine } from "../data/friendCopy.js";
-import { othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
+import { RESTORED_DEALINGS, othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
@@ -32,13 +33,7 @@ function LimitSentence({ limit, ownKeyPoints, resetsAt, onSave }) {
   const stored = useRef(limit);
   const running = useRef(false);
   const again = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useMounted();
   // What the service says follows only a box nobody has touched.
   useEffect(() => {
     stored.current = limit;
@@ -244,7 +239,7 @@ export function OthersUsePage({ back }) {
             <p className="muted">
               停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。
               {/* (Adding again is only possible, and only needed for a conversation with the Agent, while the switch is on.) */}
-              {social && "恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。"}
+              {social && RESTORED_DEALINGS}
             </p>
             {stopped.length === 0 ? (
               <p className="muted">现在没有停止往来的人。</p>

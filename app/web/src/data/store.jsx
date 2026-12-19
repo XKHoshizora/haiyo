@@ -1,3 +1,4 @@
+import { defaultTimers } from "../timers.js";
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import * as routes from "../api/routes.js";
 import { navAtStart } from "../state/location.js";
@@ -60,13 +61,6 @@ function startingState() {
   const empty = emptyState();
   return { ...empty, nav: { ...empty.nav, ...navAtStart() } };
 }
-
-const defaultTimers = {
-  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
-  clearTimeout: (id) => globalThis.clearTimeout(id),
-  setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
-  clearInterval: (id) => globalThis.clearInterval(id),
-};
 
 /**
  * The model, the sync engine and the actions behind the store. Nothing talks to the service until

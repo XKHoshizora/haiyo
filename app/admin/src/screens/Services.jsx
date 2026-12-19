@@ -247,8 +247,7 @@ export function ServicesScreen() {
   );
 }
 
-/** 更换 / 填写: one hidden field for this use's key. Only secret.set carries it, and storage omits it. */
-function SetKeyDialog({ row, onReceipt, onClose }) {
+function KeyDialog({ row, onReceipt, onClose, ...fields }) {
   const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";
   return (
     <CommandDialog
@@ -258,6 +257,20 @@ function SetKeyDialog({ row, onReceipt, onClose }) {
       title={`${verb}密钥：${row.label}`}
       fixedReason="other"
       secretFields={["value"]}
+      {...fields}
+      consequence={SET_CONSEQUENCE}
+      submitText={() => "保存"}
+      receiptLine={(r) => `已换上新密钥${r.receipt.result.last4 ? ` ····${r.receipt.result.last4}` : ""} · ${operationShort(r.receipt.operationId)}`}
+      onReceipt={onReceipt}
+      onClose={onClose}
+    />
+  );
+}
+
+/** 更换 / 填写: one hidden field for this use's key. Only secret.set carries it, and storage omits it. */
+function SetKeyDialog({ row, onReceipt, onClose }) {
+  return (
+    <KeyDialog row={row} onReceipt={onReceipt} onClose={onClose}
       initialValues={{ value: "" }}
       fields={
         <Form.Item
@@ -277,11 +290,6 @@ function SetKeyDialog({ row, onReceipt, onClose }) {
       }}
       // A use that reads a deployment key other uses read too: this changes it alone.
       preview={row.sharedLabels.length > 0 ? () => <Typography.Text>{onlyThisUse(row.label)}</Typography.Text> : null}
-      consequence={SET_CONSEQUENCE}
-      submitText={() => "保存"}
-      receiptLine={(r) => `已换上新密钥${r.receipt.result.last4 ? ` ····${r.receipt.result.last4}` : ""} · ${operationShort(r.receipt.operationId)}`}
-      onReceipt={onReceipt}
-      onClose={onClose}
     />
   );
 }
@@ -338,15 +346,8 @@ function pushValueOf(v) {
  * after a receipt or a refusal. The service checks the pair and names the one that is wrong.
  */
 function SetPushKeyDialog({ row, onReceipt, onClose }) {
-  const verb = row.source === "table" || row.source === "variable" ? "更换" : "填写";
   return (
-    <CommandDialog
-      command="secret.set"
-      danger="site-key"
-      target={row.slot}
-      title={`${verb}密钥：${row.label}`}
-      fixedReason="other"
-      secretFields={["value"]}
+    <KeyDialog row={row} onReceipt={onReceipt} onClose={onClose}
       clearFields={["keyId", "p8"]}
       initialValues={{ keyId: "", p8: "" }}
       fields={
@@ -363,11 +364,6 @@ function SetPushKeyDialog({ row, onReceipt, onClose }) {
         const value = pushValueOf(v);
         return value === null ? null : { slot: row.slot, value };
       }}
-      consequence={SET_CONSEQUENCE}
-      submitText={() => "保存"}
-      receiptLine={(r) => `已换上新密钥${r.receipt.result.last4 ? ` ····${r.receipt.result.last4}` : ""} · ${operationShort(r.receipt.operationId)}`}
-      onReceipt={onReceipt}
-      onClose={onClose}
     />
   );
 }

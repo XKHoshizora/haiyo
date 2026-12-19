@@ -4,6 +4,7 @@
 // device (`?kbd=auto` clears it), `?kbdebug=1` / `?kbdebug=0` the readout alike. "old": the composer exactly as before design 3 (2516c519) — another field
 // on the follow-the-viewport path (the shell follows the visible part's top too), no lift, `.app` 100dvh everywhere, 发送 `disabled`, the pickers absolute.
 // "plain": no frame, no lift, only the home indicator's padding dropped while the root is shorter than with the keyboard closed.
+import { installKeyboardViewport } from "./viewport.js";
 import React from "react";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -258,21 +259,7 @@ function setup(search) {
   history.replaceState(null, "", "/");
   startKbdFlags(search, memoryStorage());
   resetComposerKeyboard();
-  for (const key of Object.keys(listeners)) delete listeners[key];
-  vv = {
-    scale: 1,
-    offsetLeft: 0,
-    offsetTop: 0,
-    width: 402,
-    height: 874,
-    addEventListener: (type, fn) => (listeners[type] ??= new Set()).add(fn),
-    removeEventListener: (type, fn) => listeners[type]?.delete(fn),
-  };
-  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 874 });
-  window.scrollTo = vi.fn();
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((fn) => setTimeout(() => fn(Date.now()), 16));
-  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => clearTimeout(id));
+  vv = installKeyboardViewport(listeners);
 }
 function teardown() {
   cleanup();

@@ -6,7 +6,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { LOOK_NOT_SAVED, LOOK_TEXT } from "../data/errorTexts.js";
 import { Btn, Notice } from "../ui/primitives.jsx";
-import { LOOK_SIDE, PICK_ACCEPT } from "../ui/avatarCrop.js";
+import { IMAGE_UNREADABLE, LOOK_SIDE, PICK_ACCEPT } from "../ui/avatarCrop.js";
 import { shrinkLook } from "../ui/avatarImage.js";
 import { AgentLook } from "./LookPicture.jsx";
 import { usePhotoPicker } from "./usePhotoPicker.js";
@@ -25,9 +25,6 @@ export const LOOK_COPY = Object.freeze({
   writing: "正在看图写描述…",
   filled: "已填入新的描述，保存后才会生效。",
 });
-
-/** A picture this browser could not open (the avatar's sentence, when the decoder gave none). */
-const LOOK_UNREADABLE = "这张图片无法读取，请换一张。";
 
 /**
  * Before creation (design 2026-12-13): one choice held by the form, either the shrunk picture or a press at the price shown.
@@ -52,7 +49,7 @@ export function CreateLook({ name, choice, profile, value, onChange, disabled })
       onChange({ file: await shrinkLook(picked) });
     } catch (problem) {
       picker.unreadable();
-      picker.setError(problem?.text ?? LOOK_UNREADABLE);
+      picker.setError(problem?.text ?? IMAGE_UNREADABLE);
       onChange(null);
     }
   };
@@ -64,7 +61,7 @@ export function CreateLook({ name, choice, profile, value, onChange, disabled })
     <div className="look-field">
       {file && preview && <span className="look-picture"><img alt="形象预览" src={preview} /></span>}
       <div className="stack-actions row-actions">
-        <input ref={picker.inputRef} type="file" accept={PICK_ACCEPT} hidden aria-label="选择形象图片" onChange={picker.choose} />
+        <LookInput picker={picker} />
         <Btn ref={picker.browseRef} disabled={busy} onClick={() => {
           if (value?.points) onChange(null);
           picker.browse();
@@ -320,7 +317,7 @@ export function LookField({ agent, disabled = false, onOwnChange, canDraw = true
         } catch (problem) {
           // (In the avatar's sentences; a photo of the shell's picker that could not be read: the next press opens the file input.)
           picker.unreadable();
-          throw Object.assign(new Error("look_unreadable"), { text: problem?.text ?? LOOK_UNREADABLE, local: true });
+          throw Object.assign(new Error("look_unreadable"), { text: problem?.text ?? IMAGE_UNREADABLE, local: true });
         }
         setSending({ step: "sending", progress: 0 });
         onOwnChange?.(true);
@@ -363,7 +360,7 @@ export function LookField({ agent, disabled = false, onOwnChange, canDraw = true
     <div className="look-field">
       {picture && <AgentLook agentId={agent.id} name={agent.name} revision={look.revision} mine />}
       <div className="stack-actions row-actions">
-        <input ref={picker.inputRef} type="file" accept={PICK_ACCEPT} hidden aria-label="选择形象图片" onChange={picker.choose} />
+        <LookInput picker={picker} />
         <Btn ref={picker.browseRef} disabled={disabled || busy !== null} onClick={picker.browse}>
           {picture ? "更换形象" : "上传形象"}
         </Btn>
@@ -447,4 +444,8 @@ export function LookDescription({ agent, value, onChange, line, onRewrite, rewri
       </p>
     </div>
   );
+}
+
+function LookInput({ picker }) {
+  return <input ref={picker.inputRef} type="file" accept={PICK_ACCEPT} hidden aria-label="选择形象图片" onChange={picker.choose} />;
 }

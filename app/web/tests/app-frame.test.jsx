@@ -5,40 +5,18 @@
 // shell is fixed to the visible part — its top, its height — and marked `data-keyboard`; panned, it follows; a pinch zoom or the keyboard gone leaves the
 // stylesheet's own box. The composer's own design-3 path: composer-keyboard.test.jsx. The events of a frame are written once, before the next paint
 // (`fire` waits for that frame).
+import { setupViewport } from "./viewport.js";
 import React, { useRef } from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useShellFrame } from "../src/ui/composerKeyboard.js";
 import { screenFrameFor, useVisibleLayer } from "../src/ui/visualViewport.js";
 import { kbdMode, resetKbdFlags, startKbdFlags } from "../src/ui/kbdFlags.js";
 import { memoryStorage } from "./kbd-helpers.js";
 
-let vv;
-const listeners = {};
 afterEach(() => resetKbdFlags());
-beforeEach(() => {
-  for (const key of Object.keys(listeners)) delete listeners[key];
-  vv = {
-    scale: 1,
-    offsetLeft: 0,
-    offsetTop: 0,
-    width: 402,
-    height: 874,
-    addEventListener: (type, fn) => (listeners[type] ??= new Set()).add(fn),
-    removeEventListener: (type, fn) => listeners[type]?.delete(fn),
-  };
-  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 874 });
-});
-afterEach(() => {
-  cleanup();
-  delete window.visualViewport;
-});
-const frame = () => act(() => new Promise((done) => requestAnimationFrame(() => done())));
-const fire = async (type) => {
-  listeners[type]?.forEach((fn) => fn());
-  await frame();
-};
+const viewport = setupViewport();
+const { listeners, frame, fire } = viewport;
 
 /** AppShell.jsx's wiring of the shell, by the mode read at startup. */
 function Shell() {
@@ -66,7 +44,7 @@ describe.each([
     render(<Shell />);
     expect(shell().getAttribute("style") ?? "").toBe("");
     expect(shell().hasAttribute("data-keyboard")).toBe(false);
-    vv.height = 520;
+    viewport.vv.height = 520;
     await fire("resize");
     expect(shell().style.position).toBe("fixed");
     expect(shell().style.top).toBe("0px");
@@ -75,16 +53,16 @@ describe.each([
     expect(shell().hasAttribute("data-frame")).toBe(true);
     expect(shell().hasAttribute("data-keyboard")).toBe(true);
     // The candidate bar takes 44px more.
-    vv.height = 476;
+    viewport.vv.height = 476;
     await fire("resize");
     expect(shell().style.height).toBe("476px");
     // Safari pans the visible part down to the field by the whole keyboard: the shell's top follows, and it is still the keyboard (fix round 1, #2).
-    vv.offsetTop = 398;
+    viewport.vv.offsetTop = 398;
     await fire("scroll");
     expect(shell().style.top).toBe("398px");
     expect(shell().hasAttribute("data-keyboard")).toBe(true);
-    vv.height = 874;
-    vv.offsetTop = 0;
+    viewport.vv.height = 874;
+    viewport.vv.offsetTop = 0;
     await fire("resize");
     expect(shell().style.position).toBe("");
     expect(shell().style.height).toBe("");
@@ -98,7 +76,7 @@ describe.each([
     const watcher = new MutationObserver((records) => writes.push(...records));
     watcher.observe(shell(), { attributes: true });
     // The keyboard opens: resize and scroll arrive together, twice — nothing is written until the frame.
-    vv.height = 520;
+    viewport.vv.height = 520;
     for (let i = 0; i < 2; i += 1) {
       listeners.resize.forEach((fn) => fn());
       listeners.scroll.forEach((fn) => fn());
@@ -122,7 +100,7 @@ describe.each([
 
   it("a pinch-zoomed page leaves the shell alone (no counter-scale of the whole app)", async () => {
     render(<Shell />);
-    Object.assign(vv, { scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 });
+    Object.assign(viewport.vv, { scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 });
     await fire("resize");
     expect(shell().style.transform).toBe("");
     expect(shell().style.position).toBe("");
@@ -132,7 +110,7 @@ describe.each([
   it("Android, the window resized by the keyboard (resizes-content): the visible part is all of it, nothing is written", async () => {
     render(<Shell />);
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 538 });
-    vv.height = 538;
+    viewport.vv.height = 538;
     await fire("resize");
     expect(shell().style.position).toBe("");
     expect(shell().hasAttribute("data-frame")).toBe(false);
@@ -141,7 +119,7 @@ describe.each([
 
   it("Android, only the visual viewport shrunk (Chrome's default resizes-visual): framed like iOS, keyboard marked (fix round 1, #1)", async () => {
     render(<Shell />);
-    vv.height = 538;
+    viewport.vv.height = 538;
     await fire("resize");
     expect(shell().style.position).toBe("fixed");
     expect(shell().style.top).toBe("0px");

@@ -1,6 +1,7 @@
+import { useMounted } from "../ui/lifecycle.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { commonErrorText } from "../data/errorTexts.js";
+import { commonErrorText, socialErrorText } from "../data/errorTexts.js";
 
 /** An action's answer (`{ok, value}` or `{ok: false, error, text}`) as a value, or the refusal thrown (for `run`). */
 export async function settled(pending) {
@@ -19,14 +20,8 @@ export const refusalText = (error) => error?.text ?? commonErrorText(error);
 export function useAction() {
   const { dispatch } = useStore();
   const [busy, setBusy] = useState(null);
-  const alive = useRef(true);
+  const alive = useMounted();
   const running = useRef(null);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const run = useCallback(
     async (key, work, textFor) => {
       if (running.current !== null) return { ok: false, error: { code: "busy_here" } };
@@ -141,4 +136,13 @@ export function useNow() {
   const [now, setNow] = useState(() => (clock.shown.size > 0 ? clock.now : Date.now()));
   useEffect(() => showClock(setNow), []);
   return now;
+}
+
+/** Social actions can update a local list after the server accepts the change. */
+export function socialAction(run, dispatch, reload) {
+  return async (key, work, done) => {
+    const res = await run(key, work, (e) => socialErrorText(e));
+    if (res.ok && done) dispatch({ type: "toast", text: done });
+    if (res.ok && reload) await reload();
+  };
 }

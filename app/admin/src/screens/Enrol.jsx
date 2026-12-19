@@ -1,3 +1,4 @@
+import { useAuthSubmit } from "../kit/useAuthSubmit.js";
 import { useState } from "react";
 import { Alert, Button, Card, Checkbox, Form, Input, QRCode, Space, Steps, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
@@ -25,20 +26,7 @@ export function EnrolScreen() {
   const refresh = useRefreshSession();
   const [enrolment, setEnrolment] = useState(null);
   const [saved, setSaved] = useState(false);
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-
-  const run = (fn) => async (values) => {
-    setError(null);
-    setBusy(true);
-    try {
-      await fn(values);
-    } catch (err) {
-      setError(err?.line ?? String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { busy, error, run } = useAuthSubmit();
   const onPassword = run(async ({ password }) => setEnrolment(await startEnrolment(api, { password })));
   const onCode = run(async ({ code }) => {
     await verifyCode(api, { code: code.trim() });

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Checkbox, Descriptions, Drawer, Flex, Input, Radio, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "../kit/api.js";
+import { newOperationId, useApi } from "../kit/api.js";
 import { AUDIENCES, KEY_NEEDED, KEY_PREFIXES, NO_LINK_FOR_ME, operationShort, priceUnknownLine, recipientLine, replyLine, tierHint, tierOptions, trialLine } from "../kit/copy.js";
 import { useNarrow } from "../kit/narrow.js";
 
@@ -32,6 +32,22 @@ export function useSite() {
 export function useReread() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: SITE });
+}
+
+export function useSiteDrawer() {
+  const site = useSite();
+  const reread = useReread();
+  const api = useApi();
+  const run = (name, input) => api.command(name, { operationId: newOperationId(), input, reasonCategory: "other" });
+  const { message } = AntApp.useApp();
+  const [drawer, setDrawer] = useState(null);
+  const close = () => setDrawer(null);
+  const done = () => {
+    setDrawer(null);
+    void reread();
+  };
+  const connection = drawer?.kind === "connection" ? site.data?.connections.find((c) => c.id === drawer.id) : null;
+  return { site, reread, run, message, drawer, setDrawer, close, done, connection };
 }
 
 /** A drawer as wide as a phone, or 480 px beside the page. */

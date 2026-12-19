@@ -4,6 +4,7 @@
 // keeps top 0 and only its height follows the visible part; a reveal scroll is undone once per occurrence and counted; the focus leaving the area gives the
 // full height back at once (a press inside the footer is followed to its click first). jsdom lays nothing out: the field's box is given (`boxOf`), its top at
 // the shell's foot, moved up by the lift as a transform would move it.
+import { installViewport } from "./viewport.js";
 import React, { useRef, useState } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,18 +18,7 @@ const FIELD_HEIGHT = 64;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   resetComposerKeyboard();
-  for (const key of Object.keys(listeners)) delete listeners[key];
-  vv = {
-    scale: 1,
-    offsetLeft: 0,
-    offsetTop: 0,
-    width: 402,
-    height: 874,
-    addEventListener: (type, fn) => (listeners[type] ??= new Set()).add(fn),
-    removeEventListener: (type, fn) => listeners[type]?.delete(fn),
-  };
-  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 874 });
+  vv = installViewport(listeners);
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 402 });
   // window.scrollTo pans the visual viewport back (what the platform does, its scroll event included); jsdom has none.
   window.scrollTo = vi.fn(() => {

@@ -21,6 +21,8 @@ export const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.4, 0.3];
  * (`MAX_PICK_PIXELS`), which a 20 MB file can still claim.
  */
 export const PICK_ACCEPT = "image/*";
+/** A picture this browser could not open (the avatar's sentence, when the decoder gave none). */
+export const IMAGE_UNREADABLE = "这张图片无法读取，请换一张。";
 /** The names of pictures, for a file the browser gives no type for (or types as plain bytes). */
 const PICTURE_NAME = /\.(png|jpe?g|webp|heic|heif|avif|gif|bmp|tiff?)$/i;
 /** The types that say nothing of what the file is: the name is asked then. */

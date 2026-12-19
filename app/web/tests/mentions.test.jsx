@@ -2,10 +2,11 @@
 // A mention carries who it means (Task M). The composer keeps each mention picked from the @ list as a tag — its range
 // of the box's text and the id picked — through every edit, and sends it with the message (`mentions`); a stored
 // message shows its mentions as tags over their ranges. The web never reads mention text to decide who is meant.
+import { setupChatBrowser, flush } from "./chat-browser.js";
 import React from "react";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { ADDRESS_PATTERN, addressRanges, afterEdit, capped, cleanWithMentions, editOf, inAddress, mentionSegments, mentionsIn, retag, settleEdits, typedNames, withoutAddressed, withoutStale } from "../src/data/mentions.js";
@@ -16,25 +17,7 @@ import { ANN, BO, D1, G1, ME, ME_ID, PRINCIPALS, apiError, direct, emptySocial, 
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = () => {};
-});
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
-  history.replaceState(null, "", "/");
-});
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
-
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 6; i += 1) await vi.advanceTimersByTimeAsync(0);
-  });
+setupChatBrowser();
 
 /** D1 with 小安; G1 with 小安 and 阿波 (or the `principals` given), each with `messages`; `api`: replaces calls. */
 async function openApp({ principals = PRINCIPALS, messages = [], api: over = {} } = {}) {

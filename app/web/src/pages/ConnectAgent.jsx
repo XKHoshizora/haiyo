@@ -17,7 +17,7 @@ import * as api from "../api/routes.js";
 import { PRODUCT_NAME } from "../brand.js";
 import { agentErrorText, commonErrorText } from "../data/errorTexts.js";
 import { EXTERNAL_COPY, externalFailureLine, productLabel } from "../data/viewmodel.js";
-import { agentName as agentNameProblem, namePart as namePartProblem } from "../auth/validation.js";
+import { AGENT_HANDLE_HINT, agentName as agentNameProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { Btn, Field, Notice, focusInvalid } from "../ui/primitives.jsx";
 import { ChevronLeft } from "../icons.js";
 import { AvatarEditor } from "./AvatarEditor.jsx";
@@ -135,6 +135,8 @@ const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows �
 const keyAsked = (vendor) =>
   `运行后会请你粘贴 ${vendor} API key（输入时不显示）。第一次用这个 key 回复成功后，这个 key 会${KEPT_WHERE}；以后运行这一行不用再粘贴。`;
 
+const COPY_FAILED = "没能复制。请选中上面这一行，手动复制。";
+
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
   local: "在我电脑上运行的",
@@ -158,7 +160,7 @@ export const CONNECT_COPY = Object.freeze({
   restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在电脑上打开终端，运行下面这一行（不用配对码）：`,
   copy: "复制",
   copied: "已复制。",
-  copyFailed: "没能复制。请选中上面这一行，手动复制。",
+  copyFailed: COPY_FAILED,
   codeValid: "配对码 10 分钟内有效，只能用一次。",
   waiting: "等电脑那边运行这一行…",
   expired: "配对码已过期。请重新获取配对码，再在电脑上运行新的一行。",
@@ -384,7 +386,7 @@ export const CLOUD_COPY = Object.freeze({
   listHow: "用一个网址连接，电脑上不用装东西。",
   copy: "复制网址",
   copied: "已复制。",
-  copyFailed: "没能复制。请选中上面这一行，手动复制。",
+  copyFailed: COPY_FAILED,
   open: (product) => `打开 ${product}`,
   /** The last step, after the vendor's own: Haiyo's page (auth/ConnectPage.jsx). */
   then: `然后会回到 ${PRODUCT_NAME}，在那里选一位 Agent，就连好了。`,
@@ -912,7 +914,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
             <Field label="名称" error={shown("name")}>
               <input value={f.name} onChange={set("name")} autoComplete="off" placeholder="例如：我的代码助手" />
             </Field>
-            <Field label="账号名" hint="2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改" error={shown("handle")}>
+            <Field label="账号名" hint={AGENT_HANDLE_HINT} error={shown("handle")}>
               <NamePartInput
                 prefix={`${state.account?.handle ?? ""}.`}
                 value={f.handle}

@@ -42,16 +42,18 @@ export async function addApi(person, groupId, principalId) {
 }
 
 /**
+ * With apiOnly, skip non-API responses before reading their bodies.
  * Everything `context`'s pages receive from now on: every HTTP response body and every WebSocket frame, as text.
  * `frames` is the list of frames so far; `all()` waits for the bodies still being read and joins bodies and frames;
  * `api()` is the bodies of the service's answers (`/api/…`), each `url\nbody`.
  */
-export function recordTraffic(context) {
+export function recordTraffic(context, { apiOnly = false } = {}) {
   const bodies = [];
   const frames = [];
   const reading = [];
   const watch = (page) => {
     page.on("response", (response) => {
+      if (apiOnly && !new URL(response.url()).pathname.startsWith("/api/")) return;
       reading.push(
         response.body().then(
           (body) => bodies.push(`${response.url()}\n${body.toString("utf8")}`),
@@ -71,6 +73,7 @@ export function recordTraffic(context) {
     },
     async api() {
       await Promise.all(reading);
+      if (apiOnly) return bodies;
       return bodies.filter((b) => new URL(b.slice(0, b.indexOf("\n"))).pathname.startsWith("/api/"));
     },
   };

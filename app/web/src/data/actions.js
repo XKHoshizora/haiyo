@@ -792,42 +792,27 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return deliverAlbum(clientTxn);
   }
 
-  /**
-   * 编辑 on a failed album: the lookup first (an earlier attempt may have been stored: it becomes the message); else, when the composer
-   * is empty, the album goes back into it (model.js `refillAlbum`). → {ok, sent?} or {ok: false, error} (`composer_busy`: it holds
-   * something; the lookup's own failure: nothing is known, nothing returns).
-   */
-  async function reviseAlbum(clientTxn) {
+  /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
+  async function reviseUpload(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (!p || p.status !== "failed") return { ok: false, error: dropped("not_found") };
-    const token = tokenFor(p.conversationId);
-    const found = await lookup(p.conversationId, clientTxn, token);
-    if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
-    if (found.message) return { ...albumSent(clientTxn, found.message), sent: true };
-    if (found.error) return { ok: false, error: found.error };
-    if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
-    setModel(refillAlbum(getModel(), clientTxn, keptFile));
-    sweepFiles();
-    return { ok: true };
-  }
-
-  /**
-   * 编辑 on a failed staged file (a stale mention, or its upload swept): as an album's — the lookup first, then, into an empty composer,
-   * its chip (its File kept for a new upload), its quote, caption and mentions (model.js `refillFile`; fix round 1, F5-F6).
-   */
-  async function reviseFile(clientTxn) {
-    const p = getModel().pending[clientTxn];
-    if (!p || p.status !== "failed" || !p.attachment) return { ok: false, error: dropped("not_found") };
+    if (p?.status !== "failed" || (!p.attachments && !p.attachment)) return { ok: false, error: dropped("not_found") };
     const token = tokenFor(p.conversationId);
     const found = await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
     if (found.message) {
+      if (p.attachments) return { ...albumSent(clientTxn, found.message), sent: true };
       setModel(markFound(getModel(), clientTxn, found.message));
       files.delete(clientTxn);
       return { ok: true, sent: true };
     }
     if (found.error) return { ok: false, error: found.error };
     if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
+    if (p.attachments) {
+      setModel(refillAlbum(getModel(), clientTxn, keptFile));
+      sweepFiles();
+      return { ok: true };
+    }
+    // Keep a staged file for another upload, together with its quote, caption and mentions.
     const file = files.get(clientTxn);
     files.delete(clientTxn);
     const key = `chip-${++chips}`;
@@ -898,6 +883,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     }
   }
 
+  function historyFailure(err, token, conversationId) {
+    const error = errorOf(err);
+    if (token.epoch === epoch() && error.status === 401) signedOut();
+    if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
+    return { ok: false, error };
+  }
+
   /** `conversation id#window number` → {promise} of the older-history request in flight (window 0: the held messages). */
   const olderInFlight = new Map();
   /** Loads the page before the oldest message shown (the window's, when one is open); one request at a time per list. */
@@ -925,10 +917,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         setModel(applyWhispers(next, whispers));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };
       } catch (err) {
-        const error = errorOf(err);
-        if (token.epoch === epoch() && error.status === 401) signedOut();
-        if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
-        return { ok: false, error };
+        return historyFailure(err, token, conversationId);
       } finally {
         if (olderInFlight.get(key) === entry) olderInFlight.delete(key);
       }
@@ -965,10 +954,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         const now = getModel().windows[conversationId];
         return { ok: true, loaded: now ? now.messages.length - had : page.messages.length, attached: !now };
       } catch (err) {
-        const error = errorOf(err);
-        if (token.epoch === epoch() && error.status === 401) signedOut();
-        if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
-        return { ok: false, error };
+        return historyFailure(err, token, conversationId);
       } finally {
         if (newerInFlight.get(key) === entry) newerInFlight.delete(key);
       }
@@ -1058,10 +1044,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       setModel(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers));
       return { ok: true };
     } catch (err) {
-      const error = errorOf(err);
-      if (token.epoch === epoch() && error.status === 401) signedOut();
-      if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
-      return { ok: false, error };
+      return historyFailure(err, token, conversationId);
     }
   }
 
@@ -1938,9 +1921,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     reviseFailed: (clientTxn) => {
       const p = getModel().pending[clientTxn];
-      if (p?.attachments) return reviseAlbum(clientTxn);
-      // A staged file comes back the same way (F5-F6); a text as before.
-      if (p?.file) return reviseFile(clientTxn);
+      if (p?.attachments || p?.file) return reviseUpload(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).

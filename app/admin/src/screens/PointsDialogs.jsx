@@ -12,6 +12,31 @@ import { formatPoints, positiveMicro, signed, toMicro } from "../kit/points.js";
 const pointsInput = (v) => String(v.points ?? "").trim();
 const receiptLine = (r) => r.receipt.result.message;
 
+function pointsFields(person, limit, overLimit) {
+  return {
+    initialValues: { points: "" },
+    fields: (
+      <Form.Item
+        label="点数"
+        name="points"
+        rules={[
+          {
+            validator: (_, v) => {
+              const micro = positiveMicro(v);
+              if (micro === null) return Promise.reject(new Error(INVALID_POINTS));
+              if (limit !== null && micro > limit) return Promise.reject(new Error(overLimit));
+              return Promise.resolve();
+            },
+          },
+        ]}
+      >
+        <Input inputMode="decimal" autoComplete="off" style={{ width: 200 }} />
+      </Form.Item>
+    ),
+    toInput: (v) => (positiveMicro(pointsInput(v)) === null ? null : { principalId: person.id, points: pointsInput(v) }),
+  };
+}
+
 /** 发放点数: §3's dialog. */
 export function GrantDialog({ person, onReceipt, onClose }) {
   const left = person.grantLeft === null ? null : toMicro(person.grantLeft);
@@ -22,26 +47,7 @@ export function GrantDialog({ person, onReceipt, onClose }) {
       danger="money"
       target={person.id}
       title={`给 @${person.handle} 发放点数`}
-      initialValues={{ points: "" }}
-      fields={
-        <Form.Item
-          label="点数"
-          name="points"
-          rules={[
-            {
-              validator: (_, v) => {
-                const micro = positiveMicro(v);
-                if (micro === null) return Promise.reject(new Error(INVALID_POINTS));
-                if (left !== null && micro > left) return Promise.reject(new Error(`这个数超过了今天还能发放的 ${person.grantLeft} 点`));
-                return Promise.resolve();
-              },
-            },
-          ]}
-        >
-          <Input inputMode="decimal" autoComplete="off" style={{ width: 200 }} />
-        </Form.Item>
-      }
-      toInput={(v) => (positiveMicro(pointsInput(v)) === null ? null : { principalId: person.id, points: pointsInput(v) })}
+      {...pointsFields(person, left, `这个数超过了今天还能发放的 ${person.grantLeft} 点`)}
       preview={(v) => {
         const micro = positiveMicro(pointsInput(v));
         return (
@@ -69,26 +75,7 @@ export function TakeBackDialog({ person, onReceipt, onClose }) {
       danger="money"
       target={person.id}
       title={`从 @${person.handle} 收回点数`}
-      initialValues={{ points: "" }}
-      fields={
-        <Form.Item
-          label="点数"
-          name="points"
-          rules={[
-            {
-              validator: (_, v) => {
-                const micro = positiveMicro(v);
-                if (micro === null) return Promise.reject(new Error(INVALID_POINTS));
-                if (micro > most) return Promise.reject(new Error(`现在最多能收回 ${person.unreserved} 点，其余已被正在进行的回复占用`));
-                return Promise.resolve();
-              },
-            },
-          ]}
-        >
-          <Input inputMode="decimal" autoComplete="off" style={{ width: 200 }} />
-        </Form.Item>
-      }
-      toInput={(v) => (positiveMicro(pointsInput(v)) === null ? null : { principalId: person.id, points: pointsInput(v) })}
+      {...pointsFields(person, most, `现在最多能收回 ${person.unreserved} 点，其余已被正在进行的回复占用`)}
       preview={(v) => {
         const micro = positiveMicro(pointsInput(v));
         return (

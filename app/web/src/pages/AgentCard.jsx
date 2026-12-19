@@ -1,9 +1,10 @@
 // The one card of someone else's Agent (find-agent D9): its face, account name, owner and intro, the disclosure that the owner reads the chat,
 // and 添加{name} (the existing add, POST /api/agent-contacts: let in at once, or a request that waits). Every way of finding an Agent ends in
 // it: the add dialog's search, a person's Agents, a group's member (by its id, D1), a share link (`/a/<id>`, D2). Taken out of the add dialog.
+import { useCloseWhenDisabled } from "../ui/lifecycle.js";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { commonErrorText, friendErrorText, socialErrorText } from "../data/errorTexts.js";
+import { OWN_AGENT, commonErrorText, friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { searchedEntries } from "../data/model.js";
 import { isMyAgent, lookRevisionFor, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
@@ -31,7 +32,7 @@ const ownerNameOf = (state, agent) => remarkOf(state.people[agent.ownerId]) ?? (
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {
-  if (agent.ownerId === state.account?.id) return "你自己的 Agent 不用添加。";
+  if (agent.ownerId === state.account?.id) return OWN_AGENT;
   // My own row only: one of my Agents' (an errand's grant, its waiting request) is not my add (review #6 of lane friends-default).
   const row = myOwnAgentRows(state).find((r) => r.agentId === agent.id);
   if (row?.state === "live") return `你已经添加过${shownNameOf(state, agent)}了。`;
@@ -289,11 +290,7 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
   }, [actions, agentId, profile, mine, forget]);
   // The answer with the 备注名 saved on its card since: the title names it as the card does (an Agent this page does not hold).
   const [shown, remarkSaved] = useSavedProfile(card?.profile ?? null);
-  const closeNow = useRef(onClose);
-  closeNow.current = onClose;
-  useEffect(() => {
-    if (!on) closeNow.current();
-  }, [on]);
+  useCloseWhenDisabled(on, onClose);
 
   if (!on) return null;
   const live = () => {

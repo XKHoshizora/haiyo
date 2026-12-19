@@ -4,6 +4,7 @@
 // chain limit; a failed reply; leaving with its owner, taken out by the creator, deleted. Then the day's other changes:
 // message times, the two-step provider form, a model's 高级 panel, and the paced reveal of a reply in an Agent's own
 // conversation with its thinking line. Screenshots (E2E_SHOTS=1) go to docs/acceptance/batch2c/shots/.
+import { recordTraffic } from "./support/tools.mjs";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
 import {
@@ -240,41 +241,6 @@ test("a member calls the Agent with @ (its account name goes in); both see 正�
 });
 
 // --- 3. what a member never receives ----------------------------------------------------------------------------------
-
-/**
- * Everything `context`'s pages receive from now on: every HTTP response body and every WebSocket frame, as text.
- * `all()` waits for the bodies still being read.
- */
-function recordTraffic(context) {
-  const bodies = [];
-  const frames = [];
-  const reading = [];
-  const watch = (page) => {
-    page.on("response", (response) => {
-      reading.push(
-        response.body().then(
-          (body) => bodies.push(`${response.url()}\n${body.toString("utf8")}`),
-          () => {},
-        ),
-      );
-    });
-    page.on("websocket", (ws) => ws.on("framereceived", (frame) => frames.push(typeof frame.payload === "string" ? frame.payload : frame.payload.toString("utf8"))));
-  };
-  context.on("page", watch);
-  for (const page of context.pages()) watch(page);
-  return {
-    frames,
-    async all() {
-      await Promise.all(reading);
-      return [...bodies, ...frames].join("\n");
-    },
-    /** The bodies of the service's answers (`/api/…`), each `url\nbody`, once every one has been read. */
-    async api() {
-      await Promise.all(reading);
-      return bodies.filter((b) => new URL(b.slice(0, b.indexOf("\n"))).pathname.startsWith("/api/"));
-    },
-  };
-}
 
 test("a member never receives the Agent's persona, its model or its thinking: not on any page they can open, not in any response or socket frame", async ({ people }) => {
   const ann = await people.member("Ann");

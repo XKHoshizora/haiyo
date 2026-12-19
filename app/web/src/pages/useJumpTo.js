@@ -1,6 +1,8 @@
 import { useCallback, useRef } from "react";
 import { useStore } from "../data/store.jsx";
 
+export const JUMP_FAILED = "没能打开这条消息，请稍后再试";
+export const MESSAGE_GONE = "这条消息已经看不到了";
 /** Answers that need no word: something newer replaced the request, or the session ended. */
 const QUIET = ["stale", "stopped", "superseded"];
 
@@ -26,7 +28,7 @@ export function useJumpTo() {
         const file = typeof attachmentId === "string" && attachmentId !== "" ? { attachmentId } : {};
         dispatch({ type: "nav", patch: { focus: { convId: conversationId, seq, n: counter.current, ...file } } });
       } else if (!QUIET.includes(res.error?.code)) {
-        dispatch({ type: "toast", text: res.error?.code === "not_found" ? "这条消息已经看不到了" : "没能打开这条消息，请稍后再试" });
+        dispatch({ type: "toast", text: res.error?.code === "not_found" ? MESSAGE_GONE : JUMP_FAILED });
       }
     },
     [dispatch, actions],

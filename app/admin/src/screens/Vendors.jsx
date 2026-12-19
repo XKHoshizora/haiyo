@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { App as AntApp, Button, Flex, Tag, Typography } from "antd";
-import { newOperationId, useApi } from "../kit/api.js";
+import { Button, Flex, Tag, Typography } from "antd";
 import { VENDORS_LINE, operationShort } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
-import { AddVendorDrawer, ConnectionDrawer, Loading, useReread, useSite } from "./SiteParts.jsx";
+import { AddVendorDrawer, ConnectionDrawer, Loading, useSiteDrawer } from "./SiteParts.jsx";
 
 /**
  * 供应商 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): the vendors the site buys models from — each with where its key
@@ -13,20 +12,10 @@ import { AddVendorDrawer, ConnectionDrawer, Loading, useReread, useSite } from "
  */
 
 export function VendorsScreen() {
-  const site = useSite();
-  const reread = useReread();
-  const api = useApi();
-  const run = (name, input) => api.command(name, { operationId: newOperationId(), input, reasonCategory: "other" });
-  const { message } = AntApp.useApp();
-  const [drawer, setDrawer] = useState(null);
+  const { site, reread, run, message, drawer, setDrawer, close, done, connection } = useSiteDrawer();
   const [moving, setMoving] = useState(null);
   if (!site.data) return <Loading query={site} />;
   const page = site.data;
-  const close = () => setDrawer(null);
-  const done = () => {
-    setDrawer(null);
-    void reread();
-  };
   const labelOf = (id) => page.models.find((m) => m.id === id)?.label ?? id;
   const moveIn = async (token) => {
     setMoving(token);
@@ -79,7 +68,6 @@ export function VendorsScreen() {
         ),
     },
   ];
-  const connection = drawer?.kind === "connection" ? page.connections.find((c) => c.id === drawer.id) : null;
   return (
     <div>
       <Flex align="center" justify="space-between" wrap gap={8} style={{ margin: "16px 0 8px" }}>

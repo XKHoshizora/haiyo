@@ -13,10 +13,9 @@
 //   frm W H kb D     the shell's inline frame written (1) or not (0), its height (-: none); data-keyboard on the shell (1/0)
 //   net N            the safety net's reveal resets (this page's life)
 //   t MS rz R        ms since the last focusin (-: none yet); visualViewport resize events since that focusin
-import { composerKeyboardState } from "./composerKeyboard.js";
+import { editable, composerKeyboardState } from "./composerKeyboard.js";
 import { kbdForced, kbdMode, watchKbdMode } from "./kbdFlags.js";
 
-const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
 const n = (v, digits = 0) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "-");
 
 /** The readout's lines now. `since`: {focusAt, resizes}. */

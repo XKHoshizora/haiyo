@@ -1,3 +1,4 @@
+import { pad } from "../data/date.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { setShowReplyPoints, useShowReplyPoints } from "../data/prefs.js";
 import { useStore } from "../data/store.jsx";
@@ -12,7 +13,6 @@ import { useOthersUse } from "./useOthersUse.js";
 const ENDED = new Set(["done", "failed", "stopped", "cancelled"]);
 const TIERS = { free: "免费档" };
 
-const pad = (n) => String(n).padStart(2, "0");
 /** An instant in the browser's local time: "11月17日 00:00". */
 function localTime(iso) {
   const ms = Date.parse(iso);

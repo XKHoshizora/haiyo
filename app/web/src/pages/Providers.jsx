@@ -1,3 +1,4 @@
+import { chars } from "./agentProfile.js";
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_LEVELS, modelLevels, providerAbilities } from "../data/model.js";
@@ -11,7 +12,7 @@ import { levelLabel, sendableLevels, unlistedLevels } from "./ModelPicker.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { brandOfProvider } from "../ui/modelBrands.js";
 import { ModelMarks, abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
-import { DETECTION_WORDS, INTERFACE_NAMES, interfaceName, modelUnavailableText, noModelList, routeChangeText, unlistedText } from "../data/errorTexts.js";
+import { KEY_AGAIN, DETECTION_WORDS, INTERFACE_NAMES, interfaceName, modelUnavailableText, noModelList, routeChangeText, unlistedText } from "../data/errorTexts.js";
 import OFFICIAL from "../../../shared/official-endpoints.json";
 
 /**
@@ -137,8 +138,8 @@ export function suggestedAddresses(main) {
   return undefined;
 }
 
-/** The service never sends a saved key to another origin than the one it was saved for. */
-const KEY_AGAIN = "接口地址换了域名，需要重新填写密钥。";
+const INVALID_ADDRESS = "接口地址的格式不对，例如 https://api.openai.com/v1";
+const UNSAVED_CONNECTION = "新的接口地址或密钥还没保存";
 const KEY_CLEARED = "为了安全，刚才填写的密钥已经清空，请重新填写。";
 /** Editing, after a refused save that carried a new key: saving again must not quietly keep the old one. */
 const KEY_NOT_SAVED = "上次填写的密钥没有保存，请重新填写；如果不想更换，点“保留原密钥”。";
@@ -207,7 +208,6 @@ const BASIS_WORDS = { owner: "你选的", kept: "原来的接口", declared: "�
 /** A migration's pin (the interface it had before several interfaces) while it is the only one. */
 const MIGRATION_BASIS = "原来的接口";
 
-const chars = (text) => [...text].length;
 const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 /** What the service refuses in a one-line name: control characters, line breaks included. */
 const CONTROL = /\p{Cc}/u;
@@ -237,12 +237,12 @@ function addressProblem(text) {
   try {
     url = new URL(value);
   } catch {
-    return "接口地址的格式不对，例如 https://api.openai.com/v1";
+    return INVALID_ADDRESS;
   }
   if (url.protocol !== "https:") return "接口地址需要以 https:// 开头";
   if (url.username || url.password) return "接口地址里不能包含用户名或密码";
   // (Whether the service takes it does not depend on the interface type.)
-  if (storedBaseUrl("openai_chat", value) === null) return "接口地址的格式不对，例如 https://api.openai.com/v1";
+  if (storedBaseUrl("openai_chat", value) === null) return INVALID_ADDRESS;
   return "";
 }
 
@@ -954,7 +954,7 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggesti
           <Btn small aria-label={`清除：${name}`} onClick={onClearOwn}>清除</Btn>
         )}
         {test && (
-          <Btn small aria-label={`测试：${name}`} disabled={test.busy !== null || test.disabled} reason="新的接口地址或密钥还没保存" onClick={tested.test}>
+          <Btn small aria-label={`测试：${name}`} disabled={test.busy !== null || test.disabled} reason={UNSAVED_CONNECTION} onClick={tested.test}>
             {test.busy === busyKey ? "测试中…" : "测试"}
           </Btn>
         )}
@@ -1701,7 +1701,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const syncButton = (
-    <Btn ref={syncRef} small disabled={busy !== null || unsaved} reason="新的接口地址或密钥还没保存" onClick={openSync}>
+    <Btn ref={syncRef} small disabled={busy !== null || unsaved} reason={UNSAVED_CONNECTION} onClick={openSync}>
       同步模型
     </Btn>
   );

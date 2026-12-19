@@ -203,6 +203,7 @@ export function ContactCard() {
   const request = requestWith(state, id);
   const lapsed = rel !== null && rel !== "friend" && isPast(request?.expiresAt, now);
   const blocked = iBlocked(state, id);
+  const blockedNote = blocked ? <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p> : null;
   const blockedByThem = blockedMe(state, id);
   const handle = who.handle.replace(/^@/, "");
   const applyReason = blocked ? "你已拉黑对方，需先解除拉黑" : blockedByThem ? "对方拉黑了你，无法发送申请" : "";
@@ -247,7 +248,7 @@ export function ContactCard() {
           <div className="contact-main">
             {blocked ? (
               <>
-                <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p>
+                {blockedNote}
                 <Btn variant="primary" className="contact-go" onClick={() => setDialog("block")}>
                   解除拉黑
                 </Btn>
@@ -328,7 +329,7 @@ export function ContactCard() {
           {/* (A blocked friend's 解除拉黑 is the main action above; anyone else's is here, with what it means.) */}
           {blocked && rel !== "friend" && (
             <>
-              <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p>
+              {blockedNote}
               <button type="button" className="quiet-action" aria-label={`解除拉黑${who.name}`} onClick={() => setDialog("block")}>
                 解除拉黑
               </button>

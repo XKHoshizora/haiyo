@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // A mention in a message (src/ui/MentionText.jsx, MentionCard.jsx): the current display name on a tint, the reader's own
 // stronger, a card on hover / focus / tap, a gone account muted without a card; and what the web sends is unchanged.
+import { setupChatBrowser, flush } from "./chat-browser.js";
 import React from "react";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { AG2, ANN, BO, D1, G1, ME, ME_ID, PRINCIPALS, agentPrincipal, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf, wire } from "./fixtures.js";
@@ -12,25 +13,7 @@ import { AG2, ANN, BO, D1, G1, ME, ME_ID, PRINCIPALS, agentPrincipal, direct, em
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 const GONE = "00000000-0000-4000-8000-0000000000ee";
 
-beforeAll(() => {
-  Element.prototype.scrollIntoView = () => {};
-});
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
-  history.replaceState(null, "", "/");
-});
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-});
-
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 6; i += 1) await vi.advanceTimersByTimeAsync(0);
-  });
+setupChatBrowser();
 
 // 阿波 is a person, 小助 is an Agent of 小安 (shared in the group), 小安 is a person; GONE is nobody the app knows.
 const PEOPLE = [...PRINCIPALS, { ...agentPrincipal(AG2, "ann.xiaozhu", "小助"), ownerId: ANN }];

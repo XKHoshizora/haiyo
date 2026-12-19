@@ -57,7 +57,7 @@ const shells = new Set();
 const tell = (what) => shells.forEach((fn) => fn(what));
 
 const zoomed = (vv) => Boolean(vv) && Math.abs(vv.scale - 1) >= 0.01;
-const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
+export const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
 const widthKey = () => Math.round(window.innerWidth);
 /** Inside the iOS app's own shell (shell/bridge.js `startShell` marks <html data-shell>), which may size its web view to the keyboard. */
 const inNativeShell = () => document.documentElement.hasAttribute("data-shell");

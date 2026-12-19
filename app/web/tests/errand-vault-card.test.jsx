@@ -2,10 +2,12 @@
 // Errands (托办), W2: the vault card — 「这些在保险箱里，这次可能用得上：」, each note with 说 / 不说, 都说 / 都不说, and what came of each (wire:
 // app/service/README.md "Errands", the `errand_vault` event's `system.card`, sent to the asking owner alone). System wording only.
 import "./markdown-ready.js";
+import { SITE_FREE, openCardChat } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
 import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
-import { click, installBrowser, openApp, push } from "./harness.jsx";import { parseCss, read, rulesFor } from "./css-rules.js";
+import { click, installBrowser, openApp, push } from "./harness.jsx";
+import { parseCss, read, rulesFor } from "./css-rules.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -14,7 +16,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const SITE_FREE = { source: "site", id: "free-1" };
 const E1 = "00000000-0000-4000-8000-00000000e001";
 const Y = "00000000-0000-4000-8000-0000000000b9";
 const target = { id: Y, handle: "xiaomi", displayName: "小米", avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波", intro: "", field: "" };
@@ -33,22 +34,13 @@ const vaultCard = (seq, card = {}) =>
   notice(A1, seq, "保险箱里有几条这次可能用得上", { event: "errand_vault", actorId: AG1, errandId: E1, revision: 0, card: { notes: VAULT_NOTES, open: true, ...card } });
 const BASE = [wire(A1, 1, ME_ID, "让小助手跟小米说说我的情况"), wire(A1, 2, AG1, "好。"), errandCard];
 
-async function openChat(messages, { api = {}, social = { enabled: true } } = {}) {
-  const record = agentOf(AG1, { model: SITE_FREE });
-  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
-  const app = await openApp({
-    sync: () => ({ ...syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]), social }),
-    api: {
-      sayErrandNote: vi.fn(async () => ({ applied: true })),
-      sayErrandNotes: vi.fn(async () => ({ applied: true })),
-      listProviders: vi.fn(async () => ({ providers: [] })),
-      ...api,
-    },
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
-  });
-  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-  return app;
+function openChat(messages, { api = {}, social } = {}) {
+  return openCardChat(messages, {
+    sayErrandNote: vi.fn(async () => ({ applied: true })),
+    sayErrandNotes: vi.fn(async () => ({ applied: true })),
+    listProviders: vi.fn(async () => ({ providers: [] })),
+    ...api,
+  }, social);
 }
 
 const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);

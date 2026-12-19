@@ -3,10 +3,11 @@
 // downloads) is drawn as the normal reply with a file card for each under its words, each card the one link that downloads it; files
 // alone draw no empty bubble; the list's line for such a reply is 「[文件]」.
 import "./markdown-ready.js";
+import { openReplyChat as openChat, row } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
-import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
-import { click, installBrowser, openApp } from "./harness.jsx";
+import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
+import { installBrowser } from "./harness.jsx";
 import { toView } from "../src/data/viewmodel.js";
 import * as M from "../src/data/model.js";
 
@@ -20,20 +21,6 @@ afterEach(() => {
 const idOf = (n) => `00000000-0000-4000-8000-0000000e${String(n).padStart(4, "0")}`;
 const file = (n, name, mime) => ({ id: idOf(n), name, size: 1200, inline: false, mime });
 const still = (n) => ({ id: idOf(n), name: "图片.webp", size: 900, inline: true, mime: "image/webp" });
-
-async function openChat(messages) {
-  const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
-  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq });
-  const app = await openApp({
-    sync: () => syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]),
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, models: () => MODELS },
-    api: { listProviders: vi.fn(async () => ({ providers: [] })) },
-  });
-  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-  return app;
-}
-const row = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
 
 describe("the reply's bubble", () => {
   it("draws a file card for each file under the reply's words, each a link that downloads it under its own name", async () => {

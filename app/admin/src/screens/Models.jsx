@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, Radio, Select, Space, Tag, Typography } from "antd";
-import { newOperationId, useApi } from "../kit/api.js";
+import { useApi } from "../kit/api.js";
 import { AUDIENCES, JOBS, MODELS_LINE, NO_LINK_FOR_ME, operationShort, priceUnknownLine, recipientLine, replyLine, siteSpendLine, tierHint, tierLabel, tierOptions, trialLine } from "../kit/copy.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { commandLabel, formatTime } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
-import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useSite } from "./SiteParts.jsx";
+import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useSiteDrawer } from "./SiteParts.jsx";
 
 /**
  * 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1): the models people may choose — each with its vendor, 免费 or
@@ -17,19 +17,9 @@ import { AddVendorDrawer, ConnectionDrawer, Loading, SiteDrawer, useReread, useS
  */
 
 export function ModelsScreen() {
-  const site = useSite();
-  const reread = useReread();
-  const api = useApi();
-  const run = (name, input) => api.command(name, { operationId: newOperationId(), input, reasonCategory: "other" });
-  const { message } = AntApp.useApp();
-  const [drawer, setDrawer] = useState(null);
+  const { site, reread, run, message, drawer, setDrawer, close, done, connection } = useSiteDrawer();
   if (!site.data) return <Loading query={site} />;
   const page = site.data;
-  const close = () => setDrawer(null);
-  const done = () => {
-    setDrawer(null);
-    void reread();
-  };
 
   const undo = async (m) => {
     try {
@@ -126,7 +116,6 @@ export function ModelsScreen() {
   ];
 
   const model = drawer?.kind === "model" ? page.models.find((m) => m.id === drawer.id) : null;
-  const connection = drawer?.kind === "connection" ? page.connections.find((c) => c.id === drawer.id) : null;
   return (
     <div>
       <Flex align="center" justify="space-between" wrap gap={8} style={{ margin: "16px 0 8px" }}>

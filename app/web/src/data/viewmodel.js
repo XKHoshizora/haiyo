@@ -1,6 +1,7 @@
 // Model → the state shape the prototype's pages and selectors read (people, agents, convs, order,
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
+import { pad } from "./date.js";
 import { displayPreview } from "../../../shared/display-fences.mjs";
 import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { PRODUCT_NAME } from "../brand.js";
@@ -11,21 +12,25 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
 
-const pad = (n) => String(n).padStart(2, "0");
+const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
+
+function localDays(now) {
+  const n = new Date(now);
+  const daysAgo = (k) => new Date(n.getFullYear(), n.getMonth(), n.getDate() - k).getTime();
+  return { n, daysAgo };
+}
 
 /** The prototype's time labels: today "HH:MM", yesterday "昨天", this year "M月D日", else "YYYY/M/D". */
 export function formatAt(ms, now) {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  const n = new Date(now);
-  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
-  const yesterday = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1).getTime();
-  if (ms >= today) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (ms >= yesterday) return "昨天";
+  const d = dateAt(ms);
+  if (!d) return "";
+  const { n, daysAgo } = localDays(now);
+  if (ms >= daysAgo(0)) return clock(d);
+  if (ms >= daysAgo(1)) return "昨天";
   if (d.getFullYear() === n.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`;
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -38,13 +43,11 @@ const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
  * "11月15日 23:05", an earlier year "2025年11月15日 23:05". (The conversation list keeps `formatAt`.)
  */
 export function formatMessageAt(ms, now) {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  const n = new Date(now);
-  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
-  const yesterday = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1).getTime();
-  if (ms >= today) return clock(d);
-  if (ms >= yesterday) return `昨天 ${clock(d)}`;
+  const d = dateAt(ms);
+  if (!d) return "";
+  const { n, daysAgo } = localDays(now);
+  if (ms >= daysAgo(0)) return clock(d);
+  if (ms >= daysAgo(1)) return `昨天 ${clock(d)}`;
   const day = `${d.getMonth() + 1}月${d.getDate()}日 ${clock(d)}`;
   return d.getFullYear() === n.getFullYear() ? day : `${d.getFullYear()}年${day}`;
 }
@@ -54,21 +57,20 @@ export function formatMessageAt(ms, now) {
  * "星期三 23:05", earlier this year "11月15日 23:05", an earlier year "2025年11月15日 23:05". Local, 24-hour.
  */
 export function formatTimeLine(ms, now) {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  const n = new Date(now);
-  const day = (k) => new Date(n.getFullYear(), n.getMonth(), n.getDate() - k).getTime();
-  if (ms >= day(0)) return clock(d);
-  if (ms >= day(1)) return `昨天 ${clock(d)}`;
-  if (ms >= day(6)) return `星期${WEEKDAYS[d.getDay()]} ${clock(d)}`;
+  const d = dateAt(ms);
+  if (!d) return "";
+  const { n, daysAgo } = localDays(now);
+  if (ms >= daysAgo(0)) return clock(d);
+  if (ms >= daysAgo(1)) return `昨天 ${clock(d)}`;
+  if (ms >= daysAgo(6)) return `星期${WEEKDAYS[d.getDay()]} ${clock(d)}`;
   const date = `${d.getMonth() + 1}月${d.getDate()}日 ${clock(d)}`;
   return d.getFullYear() === n.getFullYear() ? date : `${d.getFullYear()}年${date}`;
 }
 
 /** A message bubble's tooltip, the full form: "2026年11月17日 星期二 23:05". */
 export function formatMessageTitle(ms) {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
-  const d = new Date(ms);
+  const d = dateAt(ms);
+  if (!d) return "";
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${WEEKDAYS[d.getDay()]} ${clock(d)}`;
 }
 
@@ -79,8 +81,6 @@ const timeOf = (iso) => {
 
 /** An errand card's states before its opening leaves (data/errandCopy.js: drafting, holding). */
 const ERRAND_WAITING = new Set(["drafting", "holding"]);
-/** What an errand writes into the visited owner's own chat (the service's one sentence each): shown in the list as news. */
-const ERRAND_NEWS = new Set(["errand_received", "errand_line", "errand_vault"]);
 
 /**
  * Which message the conversation list shows, dates and sorts by. An acknowledgement is already there in the chat, even while
@@ -95,7 +95,7 @@ export function rowMessage(messages) {
   const system = newest.system;
   if (system?.event === "persona_fact" && system.card?.answer == null && system.card?.expired !== true) return newest;
   if (system?.event === "errand" && ERRAND_WAITING.has(system.card?.state)) return newest;
-  if (ERRAND_NEWS.has(system?.event) && typeof newest.text === "string" && newest.text) return newest;
+  if (ERRAND_UNREAD.has(system?.event) && typeof newest.text === "string" && newest.text) return newest;
   return messages.findLast((m) => !m.hidden && m.kind !== "system") ?? newest;
 }
 
@@ -882,6 +882,24 @@ function errandThreads(model) {
 /** What a message an operator removed reads as, to everybody (the service's `removed`). */
 export const REMOVED_TEXT = "已被管理员移除";
 
+function messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, content) {
+  const created = timeOf(m.createdAt);
+  return {
+    id: `m${m.seq}`,
+    seq: m.seq,
+    from: m.senderId === null || m.senderId === undefined ? null : alias(m.senderId),
+    ...content,
+    at: formatMessageAt(created, now),
+    atTitle: formatMessageTitle(created),
+    atLine: formatTimeLine(created, now),
+    createdAt: m.createdAt,
+    // Read by the other side: the peer of a direct chat, or the Agent of its conversation.
+    status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
+    replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
+    quote: quoteView(m.replyTo, alias, proposalAt),
+  };
+}
+
 function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
@@ -901,20 +919,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     text = said ?? "";
   }
   const view = {
-    id: `m${m.seq}`,
-    seq: m.seq,
-    from: m.senderId === null || m.senderId === undefined ? null : alias(m.senderId),
-    kind,
-    text,
-    caption: attachment ? m.text ?? "" : null,
-    at: formatMessageAt(timeOf(m.createdAt), now),
-    atTitle: formatMessageTitle(timeOf(m.createdAt)),
-    atLine: formatTimeLine(timeOf(m.createdAt), now),
-    createdAt: m.createdAt,
-    // Read by the other side: the peer of a direct chat, or the Agent of its conversation.
-    status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
-    replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
-    quote: quoteView(m.replyTo, alias, proposalAt),
+    ...messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, { kind, text, caption: attachment ? m.text ?? "" : null }),
     attachment,
     system,
     // An Agent's reply: its reasoning (shown folded) and which model and level it used (`via`), only when it is mine
@@ -1055,19 +1060,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
 function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread }) {
   const caption = typeof m.caption === "string" ? m.caption : "";
   const view = {
-    id: `m${m.seq}`,
-    seq: m.seq,
-    from: m.senderId === null || m.senderId === undefined ? null : alias(m.senderId),
-    kind: "album",
-    text: albumWords(caption, files.length),
-    caption,
-    at: formatMessageAt(timeOf(m.createdAt), now),
-    atTitle: formatMessageTitle(timeOf(m.createdAt)),
-    atLine: formatTimeLine(timeOf(m.createdAt), now),
-    createdAt: m.createdAt,
-    status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
-    replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
-    quote: quoteView(m.replyTo, alias, proposalAt),
+    ...messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, { kind: "album", text: albumWords(caption, files.length), caption }),
     attachment: null,
     attachments: files.map((a, i) => ({ ...attachmentView(a), index: i + 1 })),
     system: null,
@@ -1102,8 +1095,8 @@ export const runActive = (status, external = false) => (external ? status === "r
  * group's row asks too — W2) and its message not here yet.
  */
 export const isReplying = (run, external = false) => Boolean(run) && !run.posted && runActive(run.status, external);
-/** How a reply in a group ended that its owner is told of, though it did not fail: halted, or its Agent taken out. */
-const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
+/** Show the owner these group cancellations without offering a retry. */
+export const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
 /**
  * One row of a group's Agent replies (model.js `groupRuns`), or null when there is nothing to show:
@@ -2089,14 +2082,17 @@ export function placeWhispers(messages, whispers, { complete, toEnd, bubble = nu
  */
 export function searchHitView(wireMessage, { meId, now }) {
   const { m, files } = readFiles(wireMessage);
+  const identity = {
+    key: `${m.conversationId}:${m.seq}`,
+    conversationId: m.conversationId,
+    seq: m.seq,
+    from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
+  };
   if (files) {
     const { text: caption, mentions } = displayPreview(m.caption, mentionsIn(m.caption, m.mentions));
     const names = files.map((f) => f.name);
     return {
-      key: `${m.conversationId}:${m.seq}`,
-      conversationId: m.conversationId,
-      seq: m.seq,
-      from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
+      ...identity,
       file: true,
       // An album (W6): its files' names and its caption; `hitText` puts the names the search matched first.
       files: names,
@@ -2112,10 +2108,7 @@ export function searchHitView(wireMessage, { meId, now }) {
   const { text: words, mentions } = displayPreview(m.kind === "tap" ? m.tap?.preview : m.text, mentionsIn(m.text, m.mentions));
   const text = [attachment?.name, words, m.card?.preview ?? m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
   return {
-    key: `${m.conversationId}:${m.seq}`,
-    conversationId: m.conversationId,
-    seq: m.seq,
-    from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
+    ...identity,
     file: Boolean(attachment),
     text,
     // An Agent's reply that carries a picture: the list says 「[图片]」 before its words (`text` stays the words: the mentions' ranges).

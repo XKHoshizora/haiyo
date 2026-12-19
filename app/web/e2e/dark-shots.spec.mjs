@@ -5,6 +5,7 @@
 // DARK_SHOTS names a folder (nothing is written otherwise, and never outside it): `<screen>-<size>-<light|dark>.png`. On the way it
 // checks the theme for real, under the page's real Content-Security-Policy: the ground and the class each theme gives the page, the
 // browser's theme-color, and 外观 › 深色 kept across a reload on a light system. Seeded people and Agents only (generated names, fake keys).
+import { prepareErrand } from "./support/errands.mjs";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,7 +13,7 @@ import { test, expect } from "./support/fixtures.mjs";
 import { befriend, grantPoints, sendApi } from "./support/accounts.mjs";
 import { agentMessagesWith, chatPane, messageList, openChat, sendFile, sendText } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
-import { addWebSources, settleNames } from "./support/db.mjs";
+import { addWebSources } from "./support/db.mjs";
 import { E2E_DATABASE, SERVICE_DIR, e2eDatabaseUrl } from "./support/env.mjs";
 import { png } from "./support/files.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
@@ -248,19 +249,7 @@ test("the screens, light and dark, at 390 and 1280", async ({ people }) => {
   expect(await page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBeNull();
 
   // ── The errand card (errands.spec.mjs's first run, up to the card held with its countdown): taken while it is held.
-  expect((await bo.request.put(`/api/agents/${y.id}/contact-policy`, { data: { policy: "contacts", picked: false, picks: [] } })).status()).toBe(200);
-  const added = await ann.request.post("/api/agent-contacts", { data: { agentId: y.id } });
-  expect(added.status()).toBe(201);
-  const social = (await added.json()).conversationId;
-  await sendApi(ann, social, "你好");
-  await expect
-    .poll(
-      async () => ((await (await ann.request.get(`/api/conversations/${social}/messages`)).json()).messages ?? []).some((m) => m.senderId === y.id && m.kind === "text"),
-      { message: "Y's reply to 你好", timeout: 30_000 },
-    )
-    .toBe(true);
-  await modelStub.quiet(4_000);
-  expect(await settleNames([ann.id, bo.id, x.id, y.id])).toBe(4);
+  await prepareErrand(ann, bo, x, y);
   await modelStub.callTools([{ name: "ask_agent", input: {} }], SMALL);
   await modelStub.reply("好，我去跟阿默说。", SMALL);
   await modelStub.reply("阿默你好, 我主人对花生过敏. 麻烦转告小林, 买食物的时候留意一下.", SMALL);

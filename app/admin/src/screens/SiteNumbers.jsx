@@ -22,7 +22,7 @@ import {
   searchesLine,
 } from "../kit/copy.js";
 import { formatTime } from "../kit/format.js";
-import { formatPoints, toMicro } from "../kit/points.js";
+import { POINTS, formatPoints, toMicro } from "../kit/points.js";
 
 /**
  * 每日额度 (docs/design/2026-12-16-free-allowance.md §4): one row per number the back office may change over the deployment's — the free
@@ -41,7 +41,6 @@ import { formatPoints, toMicro } from "../kit/points.js";
  */
 
 const NUMBERS = ["site-numbers"];
-const POINTS = /^[0-9]{1,12}(?:\.[0-9]{1,6})?$/;
 
 /** A number typed for `row`: its micro-points when it is digits (whole points for a daily amount) within the row's range, else null. */
 export function numberOf(text, row) {

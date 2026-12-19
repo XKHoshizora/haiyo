@@ -3,6 +3,7 @@
 // fact about someone, worded as the plan says, with 「移到“关于我”」 and 「不用」; an answered or over card shows its answer and offers no button.
 // System UI text: never the Agent's voice.
 import "./markdown-ready.js";
+import { SITE_FREE, openCardChat } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, D1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, direct, notice, syncOf, wire, ME_ID } from "./fixtures.js";
@@ -15,7 +16,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const SITE_FREE = { source: "site", id: "free-1" };
 const SENTENCE = "主人住在杭州滨江区。";
 const BASE = [wire(A1, 1, AG1, "你好，我是小助手"), wire(A1, 2, ME_ID, "你好")];
 
@@ -32,17 +32,8 @@ const fact = (seq, card = { answer: null, expired: false, sentence: SENTENCE }, 
     ...extra,
   });
 
-async function openChat(messages, { api = {}, social = { enabled: true } } = {}) {
-  const record = agentOf(AG1, { model: SITE_FREE });
-  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
-  const app = await openApp({
-    sync: () => ({ ...syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]), social }),
-    api: { answerPersonaFact: vi.fn(async () => ({ ok: true, moved: true })), listProviders: vi.fn(async () => ({ providers: [] })), ...api },
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
-  });
-  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-  return app;
+function openChat(messages, { api = {}, social } = {}) {
+  return openCardChat(messages, { answerPersonaFact: vi.fn(async () => ({ ok: true, moved: true })), listProviders: vi.fn(async () => ({ providers: [] })), ...api }, social);
 }
 
 const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);

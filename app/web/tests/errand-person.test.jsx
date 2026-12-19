@@ -5,9 +5,10 @@
 // question has ended. A's side: the preview card for a friend in A–X (name, @handle, 好友, the same countdown / 撤回 / 立即发送), its link to
 // S, the three new lines; in S, A is an observer with no chip and the banner says where the thread is. Fixtures stand in for the wire.
 import "./markdown-ready.js";
+import { H, AGB, S, SA, E1, E0, QUESTION, personFixtures, opening, baseApi, openPersonChat } from "./person-errand.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, elapse, flush, inMain, installBrowser, openApp } from "./harness.jsx";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
@@ -23,81 +24,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const H = 3600_000;
-const AGB = "00000000-0000-4000-8000-0000000000b6"; // BO's Agent 小帮手 (X, when I am P)
-const S = "00000000-0000-4000-8000-000000006001"; // P (me) with BO's AGB
-const SA = "00000000-0000-4000-8000-000000006002"; // ANN (P) with my AG1, as I (A) watch it
-const E1 = "00000000-0000-4000-8000-00000000e601";
-const E0 = "00000000-0000-4000-8000-00000000e600"; // an earlier card in the same S
-const QUESTION = "小周你好，阿波想问你这周末要不要一起去旅行？";
-
-/** S's `errand` for a person errand (the wire of etp-P2-report "Exact wire shapes"), me the person asked. */
-const personErrand = (fields = {}) => ({
-  id: E1,
-  state: "open",
-  initiatorId: AGB,
-  targetId: ME_ID,
-  nextSide: null,
-  idle: false,
-  listening: false,
-  // (One life §6: `close` — null while open; to P only "closed" once it closed. No `consulting` on a person errand.)
-  close: null,
-  targetKind: "person",
-  ownerId: BO,
-  ownerName: "阿波",
-  agentName: "小帮手",
-  expiresAt: new Date(NOW + 72 * H).toISOString(),
-  ...fields,
-});
-const PEOPLE = [...PRINCIPALS, { ...agentPrincipal(AGB, "bo.helper", "小帮手"), ownerId: BO }, { ...agentPrincipal(AG1), ownerId: ME_ID }];
-/** S as P (me) reads it: P and X speak, A (BO) watches. */
-const sOf = (fields = {}) => ({
-  id: S,
-  type: "agent_social",
-  title: null,
-  myRole: "speaker",
-  closed: false,
-  canSend: { ok: true },
-  social: { participants: [ME_ID, AGB], agents: [{ id: AGB, ownerId: BO }] },
-  members: [
-    { id: ME_ID, role: "speaker", isCreator: false },
-    { id: AGB, role: "speaker", isCreator: false },
-    { id: BO, role: "observer", isCreator: false },
-  ],
-  lastSeq: 1,
-  readSeq: 1,
-  unread: 0,
-  errand: personErrand(),
-  ...fields,
-});
-const opening = (seq = 1, id = E1, text = QUESTION) => wire(S, seq, AGB, text, { errand: { id }, errandReplyOf: id });
-
-function baseApi(over = {}) {
-  return {
-    getModels: vi.fn(async () => MODELS),
-    listProviders: vi.fn(async () => ({ providers: [] })),
-    getUsage: vi.fn(async () => usageOf()),
-    listAgents: vi.fn(() => new Promise(() => {})),
-    getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })),
-    declineErrand: vi.fn(async () => ({ ok: true })),
-    endErrand: vi.fn(async () => ({ ok: true })),
-    withdrawErrand: vi.fn(async () => ({ ok: true })),
-    sendErrandNow: vi.fn(async () => ({ outcome: "posted", card: null })),
-    ...over,
-  };
-}
-
-/** The app with S in my list, as P; S opened. `env.convs` is what a later fetch of S answers. */
-async function openAsP(conv = sOf(), messages = [opening()], { api = {} } = {}) {
-  const env = { convs: [conv] };
-  const app = await openApp({
-    sync: () => ({ ...syncOf([agentConv(A1, AG1), ...env.convs], messages, PEOPLE), social: { enabled: true } }),
-    api: baseApi(api),
-    handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
-  });
-  await click(screen.getByText("小帮手", { selector: ".list-col .row-name" }));
-  return { ...app, env };
-}
+const { personErrand, sOf } = personFixtures();
+const openAsP = (conv = sOf(), ...args) => openPersonChat(conv, ...args);
 
 const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
 const questionCard = (seq = 1) => li(seq)?.querySelector(".errand-question") ?? null;

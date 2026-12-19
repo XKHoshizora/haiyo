@@ -80,6 +80,23 @@ function hitLine(state, hit, q) {
   return hitText(hit, q, drawnTextOf(state, { text: hit.caption, mentions: hit.mentions, from: hit.from }));
 }
 
+function HitBody({ state, hit, q, title, showSender = false }) {
+  return (
+    <span className="row-body">
+      <span className="row-top">
+        <span className="row-name">{title}</span>
+        <time>{hit.at}</time>
+      </span>
+      <span className="row-sub">
+        <span className="row-preview">
+          {showSender && hit.from ? `${senderName(state, hit.from)}：` : ""}
+          <Highlight text={excerpt(hitLine(state, hit, q), q)} q={q} />
+        </span>
+      </span>
+    </span>
+  );
+}
+
 /** A hit of the global search: the conversation, the sender and the text with the match emphasised (an album's: the files it matched first). */
 export function GlobalHitRow({ hit, q, onPick }) {
   const { state } = useStore();
@@ -89,18 +106,7 @@ export function GlobalHitRow({ hit, q, onPick }) {
     <li>
       <button type="button" className="row" onClick={() => onPick(hit)}>
         <ConvAvatar conv={conv} size={48} />
-        <span className="row-body">
-          <span className="row-top">
-            <span className="row-name">{convTitle(state, conv)}</span>
-            <time>{hit.at}</time>
-          </span>
-          <span className="row-sub">
-            <span className="row-preview">
-              {hit.from ? `${senderName(state, hit.from)}：` : ""}
-              <Highlight text={excerpt(hitLine(state, hit, q), q)} q={q} />
-            </span>
-          </span>
-        </span>
+        <HitBody state={state} hit={hit} q={q} title={convTitle(state, conv)} showSender />
       </button>
     </li>
   );
@@ -113,17 +119,7 @@ export function ChatHitRow({ hit, q, onPick }) {
     <li>
       <button type="button" className="row slim" onClick={() => onPick(hit)}>
         <Avatar id={hit.from} size={40} />
-        <span className="row-body">
-          <span className="row-top">
-            <span className="row-name">{senderName(state, hit.from)}</span>
-            <time>{hit.at}</time>
-          </span>
-          <span className="row-sub">
-            <span className="row-preview">
-              <Highlight text={excerpt(hitLine(state, hit, q), q)} q={q} />
-            </span>
-          </span>
-        </span>
+        <HitBody state={state} hit={hit} q={q} title={senderName(state, hit.from)} />
       </button>
     </li>
   );
