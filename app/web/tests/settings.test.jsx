@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Settings (profile, avatar, blocked people), avatars on screen, the Agent empty state, the lazy application shell.
+import { dateTimeText } from "../src/data/errorTexts.js";
 import { PRODUCT_NAME } from "../src/brand.js";
 import React from "react";
 import { readFileSync } from "node:fs";
@@ -613,13 +614,14 @@ describe("the adjust dialog and the page it belongs to", () => {
 
 describe("删除账号 (the profile page)", () => {
   const open = async (deleteAccount) => {
-    await openApp({ sync: baseSync, api: { deleteAccount } });
+    const { transport } = await openApp({ sync: baseSync, api: { deleteAccount } });
     await goSettings();
     fireEvent.click(inMain().getByRole("button", { name: "删除账号" }));
     await flush();
+    return transport;
   };
 
-  it("says in four plain lines what goes and what stays before it asks for the password; nothing is sent without one", async () => {
+  it("explains what goes, what stays and what stops immediately before it asks for the password; nothing is sent without one", async () => {
     const deleteAccount = vi.fn();
     await open(deleteAccount);
     const box = within(dialog());
@@ -627,10 +629,55 @@ describe("删除账号 (the profile page)", () => {
     expect(box.getByText(/名字显示为“已注销用户”/)).toBeTruthy();
     expect(box.getByText(/所有设备立刻退出登录/)).toBeTruthy();
     expect(box.getByText(/14 天内用原来的邮箱和密码登录，就会取消删除/)).toBeTruthy();
+    expect(dialog().textContent).not.toContain("一切照旧");
+    expect(dialog().textContent).toMatch(/托办.*回复.*立即停止/);
+    expect(dialog().textContent).toMatch(/恢复账号.*重新发起/);
     expect(dialogButton("删除账号").disabled).toBe(true);
     fireEvent.click(dialogButton("取消"));
     await flush();
     expect(deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it("a session close before the deletion response leaves the receipt on the signed-out page", async () => {
+    const pending = deferred();
+    const transport = await open(() => pending.promise);
+    fireEvent.change(within(dialog()).getByLabelText("密码"), { target: { value: "right-password" } });
+    fireEvent.click(dialogButton("删除账号"));
+    await act(async () => transport.socket.drop(4001));
+    await flush();
+    expect(Boolean(screen.queryByText(/登录已失效/))).toBe(false);
+    expect(screen.queryByText(/已申请删除账号/)).toBeNull();
+    const finalAt = "2026-12-30T09:00:00.000Z";
+    await act(async () => pending.resolve({ ok: true, finalAt }));
+    await flush();
+    expect(globalThis.location.pathname).toBe("/signin");
+    expect(screen.getByText(/已申请删除账号/)).toBeTruthy();
+    expect(document.body.textContent).toContain(dateTimeText(finalAt));
+    expect(document.body.textContent).toMatch(/登录.*取消删除/);
+    expect(Boolean(screen.queryByText(/登录已失效/))).toBe(false);
+  });
+
+  it("a lost response after revocation neither claims success nor asks the person to sign in", async () => {
+    const pending = deferred();
+    const transport = await open(() => pending.promise);
+    fireEvent.change(within(dialog()).getByLabelText("密码"), { target: { value: "right-password" } });
+    fireEvent.click(dialogButton("删除账号"));
+    await act(async () => transport.socket.drop(4001));
+    await act(async () => pending.reject(apiError(0, "network")));
+    await flush();
+    expect(screen.getByText(/请查看邮件/)).toBeTruthy();
+    expect(screen.queryByText(/登录已失效|已申请删除账号/)).toBeNull();
+  });
+
+  it("a refused deletion leaves a later expiry visible", async () => {
+    const transport = await open(async () => { throw apiError(403, "wrong_password"); });
+    fireEvent.change(within(dialog()).getByLabelText("密码"), { target: { value: "wrong" } });
+    fireEvent.click(dialogButton("删除账号"));
+    await flush();
+    await act(async () => transport.socket.drop(4001));
+    await flush();
+    expect(screen.getByText(/登录已失效/)).toBeTruthy();
+    expect(screen.queryByText(/已申请删除账号/)).toBeNull();
   });
 
   it("a wrong password is said under the box; the right one ends with the date a sign-in still brings it back", async () => {
@@ -647,6 +694,10 @@ describe("删除账号 (the profile page)", () => {
     fireEvent.click(dialogButton("删除账号"));
     await flush();
     expect(deleteAccount).toHaveBeenLastCalledWith("right-password");
-    expect(within(dialog()).getByText(/之前用原来的邮箱和密码登录，就会取消删除。所有设备都已退出登录。/)).toBeTruthy();
+    expect(globalThis.location.pathname).toBe("/signin");
+    expect(screen.getByText(/已申请删除账号/)).toBeTruthy();
+    expect(screen.queryByText(/登录已失效/)).toBeNull();
+    expect(document.body.textContent).toContain(dateTimeText("2026-12-30T09:00:00.000Z"));
+    expect(document.body.textContent).toMatch(/取消删除.*恢复账号.*重新发起/);
   });
 });

@@ -160,6 +160,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "169_report_additions":
+    "169's Down restores the 500-character checks on agent_reports.note and look_reports.note. It refuses to roll back if a combined note is longer. No evidence is removed.",
   "165_drop_unused_columns":
     "165's Down restores the retired columns with nulls or defaults and an empty refused_agent_calls table. It cannot recover the discarded history or site_model_overrides. Back up site_versions before rolling back past 155. Undo before 164.",
   "164_mail_notice_key": "Drops mail_outbox.notice_key and its unique index. Already queued notices remain but cannot prevent repeats. Undo before 163.",

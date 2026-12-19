@@ -5,6 +5,7 @@ import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/pri
 import { fieldOf, messageFor, verifyMessage } from "./errors.js";
 import { clearResetToken, navigate, takeResetToken, takeReturn } from "./router.js";
 import * as rules from "./validation.js";
+import { undoDeletionText } from "./deletion.js";
 import { AuthPage } from "../ui/AuthPage.jsx";
 import { LegalLink, LegalLinks } from "../legal/LegalLinks.jsx";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../legal/versions.js";
@@ -196,7 +197,7 @@ function FormBody({ form, submitLabel, children }) {
   );
 }
 
-export function SignIn({ api, onSignedIn, expired }) {
+export function SignIn({ api, onSignedIn, expired, deletion }) {
   const mailDelivered = useMailDelivered(api);
   const form = useAuthForm({
     noMail: mailDelivered === false,
@@ -220,7 +221,11 @@ export function SignIn({ api, onSignedIn, expired }) {
         </>
       }
     >
-      {expired && <Notice tone="pause">登录已失效，请重新登录。</Notice>}
+      {deletion?.unknown ? (
+        <Notice tone="pause">无法确认删除申请是否成功，请查看邮件。如果已申请删除，14 天内登录会取消删除。</Notice>
+      ) : deletion ? (
+        <Notice>已申请删除账号，所有设备都已退出登录。{undoDeletionText(deletion.finalAt)}</Notice>
+      ) : expired && <Notice tone="pause">登录已失效，请重新登录。</Notice>}
       <FormBody form={form} submitLabel="登录">
         <Field label="邮箱" error={form.errors.email}>
           <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} {...form.bind("email")} />

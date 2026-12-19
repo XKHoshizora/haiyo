@@ -199,7 +199,7 @@ export const deleteAgentLook = (agentId, revision) => request("DELETE", withQuer
  * with the form: `patchAgent(id, {lookDescription, lookRevision})`, 409 look_changed when the picture changed since.
  */
 export const draftAgentLook = (agentId) => request("POST", `/api/agents/${seg(agentId)}/look/draft`);
-/** 举报这张形象: body {revision (the one shown), note?} (design §5: one open report per reporter, Agent and revision). */
+/** 举报这张形象: body {revision (the one shown), note?} → {id, fresh} (one open report per reporter, Agent and revision). */
 export const reportAgentLook = (agentId, body) => request("POST", `/api/agents/${seg(agentId)}/look/report`, body);
 /**
  * The look's picture of one size — `card` (the card, the 资料 tab, 会话资料) or `full` (the viewer) — at the revision the reader may
@@ -334,11 +334,11 @@ export const listAgentFriends = () => request("GET", "/api/agent-friends");
 export const putBar = (personId) => request("PUT", `/api/bars/${seg(personId)}`);
 /** 恢复往来 (my own bar only) → {ok: true}. */
 export const deleteBar = (personId) => request("DELETE", `/api/bars/${seg(personId)}`);
-/** body: {agentId, reason: "spam" | "harassment" | "privacy" | "other", note?} → 201 {id}. */
+/** body: {agentId, reason: "spam" | "harassment" | "privacy" | "other", note?} → 201 {id, fresh}. */
 export const reportAgent = (body) => request("POST", "/api/reports", body);
 /**
  * Reports a person, a group or one message (migration 150): `{kind: "person", personId}` | `{kind: "group", conversationId}` |
- * `{kind: "message", conversationId, seq, attach}`, each with `reason` and an optional `note` → {id}; 404 not_found.
+ * `{kind: "message", conversationId, seq, attach}`, each with `reason` and an optional `note` → {id, fresh}; 404 not_found.
  */
 export const reportContent = (body) => request("POST", "/api/reports/content", body);
 /** Answers the persona-fact card at message `seq` → {ok: true, moved}; 409 answered | expired. */

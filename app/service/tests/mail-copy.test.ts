@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   RESET_PASSWORD_TTL_SECONDS,
   VERIFY_EMAIL_TTL_SECONDS,
+  deletionRequestedMail,
   registrationAttemptMail,
   resetPasswordMail,
   verifyEmailMail,
@@ -13,6 +14,15 @@ const IGNORE = "如果这不是你本人的操作，请忽略这封邮件。";
 const NOT_REGISTERED = "如果你没有注册 Haiyo，请不要点击链接，直接忽略这封邮件。";
 
 describe("mail copy", () => {
+  test("both versions of the deletion email explain which work will not resume after sign-in", () => {
+    const mail = deletionRequestedMail("http://localhost:5173/signin", "12月30日 18:00");
+    for (const copy of [mail.body, mail.html]) {
+      expect(copy.includes("一切照旧")).toBe(false);
+      expect(copy.includes("12月30日 18:00") && copy.includes("取消删除") && copy.includes("恢复账号")).toBe(true);
+      expect(copy.includes("托办") && copy.includes("回复") && copy.includes("重新发起")).toBe(true);
+    }
+  });
+
   test("the verification mail is plain Simplified Chinese: link on its own line, validity, do-not-click line", () => {
     const url = "http://localhost:5173/api/auth/verify-email?token=abc&callbackURL=http%3A%2F%2Flocalhost%3A5173%2Fverify";
     const m = verifyEmailMail(url);

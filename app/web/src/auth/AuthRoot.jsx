@@ -16,7 +16,7 @@ const ConnectPage = lazy(() => import("./ConnectPage.jsx").then((m) => ({ defaul
 
 const SessionContext = createContext(null);
 
-/** `{ signOut() → Promise<{ok, error?}> }`, or null outside the sign-in gate (render tests). */
+/** Session-ending actions, or null outside the sign-in gate (render tests). */
 export const useSession = () => useContext(SessionContext);
 
 /**
@@ -46,7 +46,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     setAccount(null);
     pushSessionEnded(); // (In the iOS shell: the badge goes; a no-op in a browser.)
     forgetDrafts(); // (What was typed in a form, an API key among it, does not outlive the session: gone at sign-out, not at the next shell.)
-    setSession((s) => (s.status === "out" ? s : { status: "out", expired: wasExpired && s.status === "in" }));
+    setSession((s) => (s.status === "out" ? s : { status: "out", expired: wasExpired && s.status === "in", deletion: s.deletion }));
   }, []);
 
   const confirm = useCallback(
@@ -166,7 +166,24 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     signingOut.current = false;
     return { ok: true };
   }, [api, end]);
-  const sessionApi = useMemo(() => ({ signOut }), [signOut]);
+  // The service ends the session before returning the deadline. A socket close can unmount Settings
+  // first, so keep the request and its receipt here. An answer for a retired account must do nothing.
+  const deleteAccount = useCallback(async (password) => {
+    const pending = { pending: true };
+    setSession((s) => ({ ...s, deletion: pending }));
+    const result = await box.layer.actions.deleteAccount(password);
+    if (box.layer.isRetired?.()) return result;
+    if (result.ok) end(false);
+    setSession((s) => {
+      if (s.deletion !== pending) return s;
+      if (result.ok) return { ...s, expired: false, deletion: { finalAt: result.value } };
+      // If the connection died after revocation we cannot tell whether the request committed.
+      if (s.status === "out" && result.error?.status !== 401) return { ...s, expired: false, deletion: { unknown: true } };
+      return { ...s, deletion: null };
+    });
+    return result;
+  }, [box, end]);
+  const sessionApi = useMemo(() => ({ signOut, deleteAccount }), [signOut, deleteAccount]);
 
   // A public page opens whatever the session is doing, also when the service cannot be reached.
   const decision = session.status === "failed" && route.name !== "legal" ? { view: "failed" } : decide(route, session.status);
@@ -232,7 +249,8 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       // form whose submit waits for ever on an answer refused for the account before (T2 fix 4, U2).
       return <AcceptTerms key={`${accountId.current ?? ""}:${box.id}`} api={api} onAccepted={accepted} onSignOut={signOut} />;
     case "signin":
-      return <SignIn api={api} expired={session.expired} onSignedIn={confirm} />;
+      if (session.deletion?.pending) return <Loading />;
+      return <SignIn api={api} expired={session.expired} deletion={session.deletion} onSignedIn={confirm} />;
     case "register":
       return <Register api={api} />;
     case "verify":

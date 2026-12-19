@@ -22,7 +22,7 @@ import { socialOnSql } from "../social/reach.ts";
 import { parseStanding, type ExternalStanding } from "./external/authority.ts";
 import { PRODUCTS, standingSql, type Product } from "./external/kind.ts";
 import { detachForDelete } from "./external/pairing.ts";
-import { REPORT_NOTE_MAX } from "../social/reports.ts";
+import { reported, REPORT_NOTE_MAX } from "../social/reports.ts";
 import type { LookAudience } from "../sync/hub.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { drawingOnMessage } from "../images/records.ts";
@@ -1044,7 +1044,7 @@ export function registerAgentRoutes(
   // 举报这张形象 (design §5): a report of revision `revision` — the one the reporter was shown — of the look, with an optional note (the
   // report's far limit, as POST /api/reports). Whoever may see that revision now may report it, the social switch on or off; anything
   // else (another revision, no look, a look not theirs to see, no Agent) is the same 404, so a report tells nobody a look exists. One
-  // open report per reporter, Agent and revision: a repeat is answered with the first. Five a minute, as POST /api/reports. Never the note in a log.
+  // open report per reporter, Agent and revision: a repeat adds to the first. Five a minute, as POST /api/reports. Never the note in a log.
   const lookReportLimit = perPrincipalLimit(app, 5);
   api.post(
     "/api/agents/:id/look/report",
@@ -1053,7 +1053,7 @@ export function registerAgentRoutes(
         params: idParams,
         querystring: empty,
         body: z.object({ revision: z.number().int().min(1).max(2_147_483_647), note: userText(0, REPORT_NOTE_MAX).optional() }),
-        response: { 201: z.object({ id: z.string() }) },
+        response: { 201: reported },
       },
     },
     async (req, reply) => {
@@ -1067,7 +1067,7 @@ export function registerAgentRoutes(
       });
       if (made === null) throw notFound();
       req.log.info({ metric: "look_reported" }, "a look was reported");
-      return reply.code(201).send({ id: made.id });
+      return reply.code(201).send(made);
     },
   );
 

@@ -55,7 +55,7 @@ describe("POST /api/reports", () => {
     const NOTE = "NOTE_CANARY 他一直发广告";
     const mine = await report(w.visitor, { agentId: w.agent.id, reason: "spam", note: NOTE });
     expect(mine.status).toBe(201);
-    expect(Object.keys(mine.json)).toEqual(["id"]);
+    expect(mine.json).toEqual({ id: expect.any(String), fresh: true });
     // A stranger sees it by its handle (discoverable): reported with no conversation. A group-mate would too.
     const found = await report(w.stranger, { agentId: w.agent.id, reason: "other" });
     expect(found.status).toBe(201);
@@ -262,7 +262,8 @@ describe("one open report per reporter and Agent (fix round 1, m7)", () => {
     expect(first.status).toBe(201);
     const again = await report(w.visitor, { agentId: w.agent.id, reason: "harassment", note: "二" });
     expect([again.status, again.json.id]).toEqual([201, first.json.id]);
-    expect((await reports(w.agent.id)).map((r) => [r.reporter_id, r.reason, r.note])).toEqual([[w.visitor.id, "spam", "一"]]);
+    expect((await reports(w.agent.id)).map((r) => [r.reporter_id, r.reason, r.note])).toEqual([[w.visitor.id, "spam", "一\n\n补充（骚扰）\n二"]]);
+    expect(again.json.fresh).toBe(false);
     expect((await report(w.owner, { agentId: w.agent.id, reason: "other" })).status).toBe(201);
     expect(await reports(w.agent.id)).toHaveLength(2);
     await db.query("update agent_reports set handled_at = now(), outcome = 'dismissed' where id = $1", [first.json.id]);
@@ -316,15 +317,18 @@ describe("reports:list and reports:close", () => {
     expect(await reach(db, w.visitor.id, w.agent.id, "social", on)).toBe("gone");
   }, TIMEOUT);
 
-  it("two reports of one Agent by one person at the same moment are one open report (review 2, n4: the index decides, not the read before the insert)", async () => {
+  it("concurrent submissions by one reporter keep every note on one open report", async () => {
     const owner = await signUp(app, "rpt2o");
     const visitor = await signUp(app, "rpt2v");
     const agent = (await mustCreateAgent(app, owner, { handle: "rpt2y", name: "rpt2y" })) as { id: string };
     await seedSocial(app, { owner, agentId: agent.id, visitor });
-    const both = await Promise.all([1, 2, 3, 4].map(() => api(app, visitor, "POST", "/api/reports", { agentId: agent.id, reason: "spam" })));
+    const both = await Promise.all([1, 2, 3, 4].map((i) => api(app, visitor, "POST", "/api/reports", { agentId: agent.id, reason: "spam", note: String(i) })));
     expect(both.map((r) => r.status)).toEqual([201, 201, 201, 201]);
     expect(new Set(both.map((r) => r.json.id)).size).toBe(1);
-    expect((await db.query("select 1 from agent_reports where reporter_id = $1 and agent_id = $2", [visitor.id, agent.id])).rowCount).toBe(1);
+    const notes = await reports(agent.id);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].note.match(/\d/g)?.sort()).toEqual(["1", "2", "3", "4"]);
+    expect(both.filter((r) => r.json.fresh)).toHaveLength(1);
     await expect(db.query("insert into agent_reports (reporter_id, target_kind, agent_id, reason) values ($1, 'agent', $2, 'spam')", [visitor.id, agent.id])).rejects.toThrow(/agent_reports_one_open_idx/);
   });
 
@@ -366,7 +370,6 @@ describe("reports:list and reports:close", () => {
     expect(texts).toHaveLength(1);
     expect(await reportAgent(counted as never, on, visitor.id, agent.id, "harassment", "第二次")).toEqual({ id: made!.id, fresh: false });
     expect(texts).toHaveLength(2);
-    // The open report keeps its first reason and note.
-    expect((await db.query("select reason, note from agent_reports where id = $1", [made!.id])).rows).toEqual([{ reason: "spam", note: "第一次" }]);
+    expect((await db.query("select reason, note from agent_reports where id = $1", [made!.id])).rows).toEqual([{ reason: "spam", note: "第一次\n\n补充（骚扰）\n第二次" }]);
   });
 });

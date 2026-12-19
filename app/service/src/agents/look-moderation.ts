@@ -20,7 +20,7 @@ import { lockAgent } from "./store.ts";
  * A report of revision `revision` of Agent `agentId`'s look by `reporterId` (`note`: already checked, possibly empty): the report, made
  * now (`fresh`) or the open one met again (social/reports.ts `Reported`), or null — the same for everything else alike — when that is not the current revision of a look the reporter may see now
  * (`lookSeenSql`: its owner, or a co-member or discoverer with no block either way), or there is no such look or Agent. ONE statement:
- * a repeat while the first report of that revision is open adds nothing and is answered with the first (its note kept), as an
+ * a repeat while the first report of that revision is open adds the new note to that report, as an
  * Agent's report is (`reportAgent`); once handled, a report is a new row. Not gated by the social switch (it only widens who may see).
  * The look's row is read `for share`: a takedown, replacement or removal under way (its lock `for update`) is waited for and then
  * found — that revision gone, no report — so no report is left open on a revision a takedown already closed (review LOOK-13).
@@ -36,7 +36,10 @@ export async function reportLook(
        from agent_looks lk
       where lk.agent_id = $2::uuid and lk.revision = $3::int and ${lookSeenSql({ look: "lk", viewer: "$1::uuid", socialOn: socialOnSql(config) })}
       for share of lk
-     on conflict (reporter_id, agent_id, revision) where handled_at is null do update set note = look_reports.note
+     on conflict (reporter_id, agent_id, revision) where handled_at is null do update
+       set note = case when excluded.note = '' then look_reports.note
+                       when look_reports.note = '' then excluded.note
+                       else look_reports.note || E'\\n\\n补充\\n' || excluded.note end
      returning id, (xmax = 0) as fresh`,
     [o.reporterId, o.agentId, o.revision, o.note],
   );

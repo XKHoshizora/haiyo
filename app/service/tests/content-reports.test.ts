@@ -54,6 +54,24 @@ async function proven(owner: Owner, name: string, input: Record<string, unknown>
 const mails = async (kind: string) => (await db.query<{ recipient: string; body: string }>("select recipient, body from mail_outbox where kind = $1 order by id", [kind])).rows;
 
 describe("POST /api/reports/content", () => {
+  it("a repeat adds both full notes, a changed reason and the message to the same material, even after a later bare report", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const target = { kind: "message", conversationId: w.g, seq: Number(await say(w.c, w.g, "MESSAGE_CANARY")) };
+    const first = await reportContent(w.b, { ...target, attach: false, note: "甲".repeat(500) });
+    const again = await reportContent(w.b, { ...target, attach: true, reason: "privacy", note: "乙".repeat(500) });
+    await reportContent(w.b, { ...target, attach: false });
+    const id = first.json.id;
+    const op = randomUUID();
+    await proven(owner, "report.material", { reportId: id }, op);
+    const { json } = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${op}`);
+    expect(json.message?.text === "MESSAGE_CANARY").toBe(true);
+    expect(json.note.startsWith("甲".repeat(500)) && json.note.includes("泄露隐私") && json.note.endsWith("乙".repeat(500))).toBe(true);
+    expect(first.json.fresh).toBe(true);
+    expect(again.json).toEqual({ id, fresh: false });
+    expect(await mails("report_received")).toHaveLength(1);
+  }, 120_000);
+
   it("a person they share a group with: 201, one row, the owners told; again while open, the same report; a stranger, oneself, nobody: 404", async () => {
     const o = await enrolledOwner(app, db);
     void o;
@@ -69,7 +87,11 @@ describe("POST /api/reports/content", () => {
 
   it("a group they are in: 201; one they are not in: 404", async () => {
     const w = await world();
-    expect((await reportContent(w.c, { kind: "group", conversationId: w.g })).status).toBe(201);
+    const first = await reportContent(w.c, { kind: "group", conversationId: w.g });
+    expect(first.status).toBe(201);
+    const repeat = await reportContent(w.c, { kind: "group", conversationId: w.g, reason: "privacy" });
+    expect((await db.query("select note from agent_reports where id = $1", [first.json.id])).rows[0].note).toContain("泄露隐私");
+    expect(repeat.json).toEqual({ id: first.json.id, fresh: false });
     expect((await reportContent(w.stranger, { kind: "group", conversationId: w.g })).status).toBe(404);
   }, 120_000);
 

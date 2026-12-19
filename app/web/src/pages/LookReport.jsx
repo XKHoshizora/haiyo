@@ -1,11 +1,11 @@
 // 举报这张形象 (design 2026-12-07 §5): anyone but its owner who is shown an Agent's look can report that picture — the revision they were
-// shown, with a note if they like. One open report per reporter, Agent and revision (the service keeps the first); an administrator looks.
+// shown, with a note if they like. One open report per reporter, Agent and revision; an administrator looks.
 // Not Agent social's report (ReportModal.jsx): no reason to choose, and it is offered whether the site's social switch is on or off.
 import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { lookReportErrorText } from "../data/errorTexts.js";
 import { Btn, Modal } from "../ui/primitives.jsx";
-import { REPORT_NOTE_MAX } from "./ReportModal.jsx";
+import { REPORT_NOTE_MAX, reportNotice } from "./ReportModal.jsx";
 import { useAction } from "./useAction.js";
 
 /** What a report taken says (design §5). */
@@ -23,7 +23,7 @@ export function LookReport({ agentId, name, revision, onClose, returnTo }) {
   const submit = async () => {
     const res = await run("report", () => actions.reportAgentLook(agentId, revision, note.trim()), lookReportErrorText);
     if (!res.ok) return;
-    dispatch({ type: "toast", text: LOOK_REPORTED });
+    dispatch({ type: "toast", text: reportNotice(res.value, LOOK_REPORTED) });
     onClose();
   };
   return (

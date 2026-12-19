@@ -86,6 +86,7 @@ describe("POST /api/me/delete", () => {
     const mail = (await db.query<{ body: string }>("select body from mail_outbox where recipient = $1 and kind = 'account_deletion'", [w.p.email])).rows;
     expect(mail).toHaveLength(1);
     expect(mail[0]!.body).toContain("取消删除");
+    expect(mail[0]!.body.includes("重新发起")).toBe(true);
   });
 
   it("from then on nobody can find them, write to them in their direct chat, or have their Agent answer; the group keeps what they said", async () => {
@@ -105,7 +106,7 @@ describe("POST /api/me/delete", () => {
     expect(read.json.messages.some((m: { text?: string }) => m.text === "大家好")).toBe(true);
   });
 
-  it("a sign-in within the 14 days brings everything back", async () => {
+  it("a sign-in within the 14 days restores access to the account and its conversations", async () => {
     const w = await world();
     expect((await del(w.p, w.p.password)).status).toBe(200);
     const res = await signIn(app, w.p.email, w.p.password);
