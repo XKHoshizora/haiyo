@@ -79,7 +79,7 @@ describe("every ending of an errand run makes one outcome", () => {
   });
 
   // Fix round 2, ruling 5 (the review's I2, "fixed with a new problem"): the switch's bulk ending trusted a queued run's errand_id alone.
-  // M1-REMOVAL: A foreign ticket is left queued by the participant filter. The intended cleanup result needs confirmation.
+  // M1-REMOVAL / hardening ERR-STRANDED: with inconsistent ownership the foreign queued run is left queued and can never be claimed while social is off; the victim errand correctly stays open.
   it.skip("the social switch off trusts no errand_id alone: a queued social run of an Agent no party to the errand leaves that errand open", async () => {
     const victim = await answerDue(await signUp(app, "Fv"));
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [victim.run]);

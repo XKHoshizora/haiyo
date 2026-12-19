@@ -760,7 +760,7 @@ export async function interruptRuns(
         [e.id, agent.id],
       );
       // (R1S, S2: a late one refused re-derives B's later words — under the cap, else told; a caller with no configuration: told.)
-      const late = { clamp: { turnsPerSide: 1 }, ...(config ? { config } : {}) };
+      const late = config ? { config } : undefined;
       for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report, side: e.side }, late);
       await refuseReports(t, row, late, e.side);
       touched.push(e.id);

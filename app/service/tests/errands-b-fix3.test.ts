@@ -9,6 +9,7 @@ import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
 import { lateMessage } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { oweds, queueTurn, readErrand, stopListening, takeOwed } from "../src/errands/store.ts";
+import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -423,25 +424,39 @@ describe("ruling 1: a report's post re-checks access", () => {
     expect((await readErrand(db, e.errand.id))!.listeningUntil).toBe(null);
   });
 
-  // M1-REMOVAL: Revoking access cancels the late report but leaves listening_until set.
-  it.skip("a late report whose access ended at its post writes nothing and owes nothing more; the thread no longer listens", async () => {
+  it("revoking access during a late report stops listening and delivers a refusal before the sweep clears the cutoff", async () => {
     const r = rig();
     const a = await signUp(app, "Al");
     const b = await signUp(app, "Bl");
     const e = await settled(a, b, { final: "written" });
     await says(b, e.s!, "周日上午也可以。");
+    const before = (await readErrand(db, e.errand.id))!;
+    expect(before.initiatorLate).toBe(0);
     const held = r.gateway.hang();
     const running = r.worker.runOnce();
     await held.reached;
+    const owed = await db.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'late'", [e.errand.id]);
     await db.query("update agent_contacts set state = 'ended', end_reason = 'removed' where agent_id = $1 and subject_id = $2", [e.y, e.x]);
     held.release("对方后来说周日上午也可以。");
     expect(await running).toBe(true);
+    expect(owed.rowCount).toBe(1);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "final"]]);
     expect(await reportRuns(e.errand.id)).toEqual([["done", null, "final"], ["cancelled", "access_ended", "late"]]);
     const row = (await readErrand(db, e.errand.id))!;
-    expect([row.state, row.initiatorOwed, row.listeningUntil, row.initiatorLate]).toEqual(["done", null, null, 0]);
-    // The final's own done line only: nothing is added for a late report that is not written.
-    expect(await linesOf(e.errand.id)).toEqual(["done"]);
+    expect([row.state, row.initiatorOwed, row.initiatorLate]).toEqual(["done", null, before.initiatorLate]);
+    expect(await linesOf(e.errand.id)).toEqual(["done", "late_spent"]);
+    const refusal = await db.query(
+      `select d.code, d.message_id is not null as delivered
+         from errand_obligations o join errand_deliveries d on d.id = o.refusal_line_id
+        where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'late'`,
+      [e.errand.id],
+    );
+    expect(refusal.rows).toEqual([{ code: "late_spent", delivered: true }]);
+    // The refusal needs the cutoff to check for earlier words. It already excludes new arrivals.
+    const cutoff = await db.query("select listening_until <= clock_timestamp() as stopped from errands where id = $1", [e.errand.id]);
+    expect(cutoff.rows).toEqual([{ stopped: true }]);
+    await sweep({ db, config: r.config, log: app.log, post: async () => {}, notesPass: () => {}, now: () => row.listeningUntil!.getTime() + 1 });
+    expect((await readErrand(db, e.errand.id))!.listeningUntil).toBeNull();
     expect(await r.worker.runOnce()).toBe(false);
   });
 });

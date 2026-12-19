@@ -9,13 +9,14 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { seedDone, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway } from "./helpers/models.ts";
 
 /**
  * Endings through the real routes and sweep.
  * Each ending is committed through its own route (or the sweep) at each moment of a thread's life — the opening run queued, the opening run
  * running, the opening held in its window, Y's answer queued, Y's answer running, X's final report running — and then, whatever the moment:
  *  - each errand has reached its closing state,
- *  - no run of the errand is still queued, and every run still running is marked to stop (its post, refused by the claim, writes nothing);
+ *  - a lifetime deadline leaves an answer for the worker to refuse at admission or at its post. Other endings stop the exchange immediately,
  *  - nothing is posted in S after the ending, also once the sweep has run twice;
  *  - A and B each have at most one closing line, held until the report when required,
  * and the lock order holds (no deadlock: every ending answers). The restart matrix and the races are the lanes' own (errands-b-endings,
@@ -23,7 +24,8 @@ import { useApp } from "./helpers/harness.ts";
  * a restart would run it, and must change nothing more.
  */
 const ERRANDS = { enabled: true, crossOwner: true, sweepMs: 3_600_000, holdSeconds: 10, threadSearchesPerSide: 3 };
-const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify(ERRANDS) }, { social: { enabled: true } }), agentWorker: false });
+const gateway = scriptedGateway();
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify(ERRANDS) }, { social: { enabled: true } }), models: gateway, agentWorker: false });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
 
 type Moment = "opening queued" | "opening running" | "in the window" | "answer queued" | "answer running" | "report running";
@@ -84,7 +86,7 @@ async function at(moment: Moment): Promise<SeededErrand> {
 }
 
 /** The endings, each through its own route (or the sweep), and the moments it applies at. */
-const ENDINGS: Array<{ deadline?: boolean; name: string; when: (m: Moment) => boolean; end: (e: SeededErrand) => Promise<void> }> = [
+const ENDINGS: Array<{ name: string; when: (m: Moment) => boolean; end: (e: SeededErrand) => Promise<void> }> = [
   { name: "B's 停止往来 of A", when: () => true, end: async () => void expect((await api(app, b, "PUT", `/api/bars/${a.id}`)).status).toBe(200) },
   { name: "B blocks X", when: () => true, end: async (e) => void expect((await api(app, b, "PUT", `/api/blocks/${e.x}`)).status).toBe(200) },
   { name: "A blocks B", when: () => true, end: async () => void expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200) },
@@ -104,7 +106,7 @@ const ENDINGS: Array<{ deadline?: boolean; name: string; when: (m: Moment) => bo
   { name: "B pauses Y", when: (m) => m.startsWith("answer"), end: async (e) => void expect((await api(app, b, "POST", `/api/agents/${e.y}/pause`, {})).status).toBe(200) },
   { name: "A pauses X", when: (m) => m.startsWith("opening") || m === "report running", end: async (e) => void expect((await api(app, a, "POST", `/api/agents/${e.x}/pause`, {})).status).toBe(200) },
   { name: "the switch off (the sweep)", when: () => true, end: async () => void (await sweepWith({ enabled: false })) },
-  { deadline: true, name: "the deadline (the sweep, 73 hours on)", when: (m) => m.startsWith("answer") || m === "report running", end: async () => void (await sweepWith({}, 73 * 3_600_000)) },
+  { name: "the deadline (the sweep, 73 hours on)", when: (m) => m === "report running", end: async () => void (await sweepWith({}, 73 * 3_600_000)) },
 ];
 
 async function sweepWith(errands: Record<string, unknown> = {}, laterMs = 0): Promise<void> {
@@ -123,44 +125,81 @@ const facts = async (e: SeededErrand) => ({
   linesB: Number((await db.query<{ n: string }>("select count(*) as n from errand_deliveries where errand_id = $1 and kind = 'line' and owner_id = $2", [e.errand.id, b.id])).rows[0]!.n),
 });
 
+async function checkEnding(e: SeededErrand, moment: Moment, messages: number, state: "done" | "ended") {
+  await app.deps.errands.idle();
+  const after = await facts(e);
+  expect(after.errand.state).toBe(state);
+  // Closure may queue a final. No further exchange between the Agents is allowed.
+  expect(after.queued).toBe(0);
+  if (moment !== "report running") expect(after.runningUnmarked).toBe(0);
+  // Nothing posted in S.
+  expect(after.inS).toBe(messages);
+  // Closing notices wait for a final after opening. Earlier endings are delivered immediately.
+  expect(after.linesA.length).toBeLessThanOrEqual(1);
+  for (const l of after.linesA) {
+    if (!l.delivered) {
+      expect(moment.startsWith("answer")).toBe(true);
+      expect((await db.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.errand.id])).rowCount).toBe(1);
+    }
+  }
+  if (moment.startsWith("answer")) expect(after.linesB).toBeLessThanOrEqual(1);
+  else expect(after.linesB).toBe(0);
+  // A restart's sweeps change nothing more.
+  await sweepWith();
+  await sweepWith();
+  const again = await facts(e);
+  expect(again).toEqual(after);
+}
+
 describe("the endings matrix: every ending at every stage", () => {
   for (const ending of ENDINGS) {
     for (const moment of MOMENTS.filter(ending.when)) {
-      const check = async () => {
+      it(`${ending.name}, ${moment}`, async () => {
         const e = await at(moment);
         const before = await facts(e);
         await ending.end(e);
-        await app.deps.errands.idle();
-        const after = await facts(e);
-        // Nothing live any more: a live errand ended; a done one stays done (its listening ends with the report run's end, engine.ts).
-        expect([moment, after.errand.state]).toEqual([moment, moment === "report running" || ending.deadline ? "done" : "ended"]);
-        // Closure may queue a final. No further exchange between the Agents is allowed.
-        expect(after.queued).toBe(0);
-        if (moment !== "report running") expect(after.runningUnmarked).toBe(0);
-        // Nothing posted in S.
-        expect(after.inS).toBe(before.inS);
-        // Closing notices wait for a final after opening. Earlier endings are delivered immediately.
-        expect(after.linesA.length).toBeLessThanOrEqual(1);
-        for (const l of after.linesA) {
-          if (!l.delivered) {
-            expect(moment.startsWith("answer")).toBe(true);
-            expect((await db.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.errand.id])).rowCount).toBe(1);
-          }
-        }
-        if (moment.startsWith("answer")) expect(after.linesB).toBeLessThanOrEqual(1);
-        else expect(after.linesB).toBe(0);
-        // A restart's sweeps change nothing more.
-        await sweepWith();
-        await sweepWith();
-        const again = await facts(e);
-        expect(again).toEqual(after);
-      };
-      if (ending.deadline && moment.startsWith("answer")) {
-        // M1-REMOVAL: The lifetime fuse settles the thread but leaves the queued or running answer unmarked.
-        it.skip(`${ending.name}, ${moment}`, check);
-      } else {
-        it(`${ending.name}, ${moment}`, check);
-      }
+        await checkEnding(e, moment, before.inS, moment === "report running" ? "done" : "ended");
+      });
     }
   }
+});
+
+describe("the lifetime deadline during an answer", () => {
+  const answer = async (e: SeededErrand) =>
+    (await db.query("select status, error, interrupted from agent_runs where errand_id = $1 and errand_step = 'answer'", [e.errand.id])).rows;
+
+  async function expire(e: SeededErrand, status: "queued" | "running") {
+    await sweepWith({}, 73 * 3_600_000);
+    expect((await db.query("select state, fuse from errands where id = $1", [e.errand.id])).rows).toEqual([{ state: "done", fuse: "hours" }]);
+    expect(await answer(e)).toEqual([{ status, error: null, interrupted: null }]);
+  }
+
+  it("refuses the queued answer at admission without a model call or a new message", async () => {
+    const e = await at("answer queued");
+    const before = await facts(e);
+    const calls = gateway.calls.length;
+    await expire(e, "queued");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls.length).toBe(calls);
+    expect(await answer(e)).toEqual([{ status: "cancelled", error: "access_ended", interrupted: null }]);
+    await checkEnding(e, "answer queued", before.inS, "done");
+  });
+
+  it("lets an admitted answer finish but refuses its post on the settled thread", async () => {
+    const e = await at("answer queued");
+    const before = await facts(e);
+    const calls = gateway.calls.length;
+    const held = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    try {
+      await held.reached;
+      await expire(e, "running");
+    } finally {
+      held.release("OK");
+      expect(await running).toBe(true);
+    }
+    expect(gateway.calls.length).toBe(calls + 1);
+    expect(await answer(e)).toEqual([{ status: "cancelled", error: "errand_ended", interrupted: "errand_ended" }]);
+    await checkEnding(e, "answer running", before.inS, "done");
+  });
 });

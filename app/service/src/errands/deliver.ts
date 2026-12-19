@@ -381,8 +381,7 @@ async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow, late
 }
 
 /**
- * What re-deriving a late report at its discharge needs (engine.ts `LateCtx`): the cap, from the configuration the outbox runs with — and
- * the lifetime its queue holds counted work to (store.ts `fuseBlockedSql`; flip review: absent, 72 is read whatever is configured).
+ * Discharge uses the late report cap. Only queueing the resulting work needs the turn and lifetime limits.
  */
 interface LateCap {
   lateReports?: number;
@@ -418,7 +417,7 @@ async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; ow
   const row = gone.rows[0];
   if (row === undefined) return false;
   const { deriveLate } = await import("./engine.ts");
-  return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } }, clamp: liftedClamp(late) });
+  return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } } });
 }
 
 /**
@@ -441,10 +440,10 @@ async function dischargeTold(t: Tx, d: DeliveryRow & { owed_key: string }, late:
   const row = told.rows[0];
   if (row === undefined || row.kind !== "late") return false;
   const { deriveLate } = await import("./engine.ts");
-  return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } }, clamp: liftedClamp(late) });
+  return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } } });
 }
 
-/** The clamp of a report obligation's discharge: reports go by obligation (an obligation named by its report exists only then). */
+/** Apply the outbox's turn and lifetime limits when taking newly owed work. */
 const liftedClamp = (late: LateCap) => ({ turnsPerSide: late.turnsPerSide ?? 1, ...(late.lifetimeHours === undefined ? {} : { lifetimeHours: late.lifetimeHours }) });
 
 /**

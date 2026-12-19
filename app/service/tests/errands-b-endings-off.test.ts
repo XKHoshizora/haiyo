@@ -63,7 +63,7 @@ describe("with errands off, a bulk path that cancels a queued errand run gives i
     expect((await runOf(due.run))!.status).toBe("cancelled");
   });
 
-  // M1-REMOVAL: A foreign ticket is left queued by the participant filter. The intended cleanup result needs confirmation.
+  // M1-REMOVAL / hardening ERR-STRANDED: with inconsistent ownership the foreign queued run is left queued and can never be claimed while social is off; the victim errand correctly stays open.
   it.skip("the social switch's ending trusts no errand_id alone: a queued social run of an Agent that is no party to the errand changes nothing", async () => {
     const victim = await answerDue(await signUp(app, "Fv"), await signUp(app, "Fw"));
     // Y's own answer out of the way: only the foreign run names the errand now.

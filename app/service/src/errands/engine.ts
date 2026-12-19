@@ -737,13 +737,11 @@ async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: nu
 }
 
 /**
- * R1S (S2), R5: what re-deriving a late report after a discharge needs — the cap (`lateReports`), the clamp, and which side (`side`,
- * default `"initiator"`). A caller without the configuration (a test's pause) passes none: the cap is then 0, so words past the endpoint
- * are TOLD (`late_spent` for A, nothing for B), never owed beyond a cap nobody gave.
+ * A discharge can owe another late report up to the configured cap. Without an explicit side, deriveLate
+ * checks which sides were discharged at this endpoint. Without a configured cap it allows no further reports.
  */
 export interface LateCtx {
   config?: { errands: { lateReports: number } };
-  clamp?: QueueClamp;
   side?: Side;
 }
 
@@ -869,11 +867,10 @@ export async function endCancelled(
     // late report ticket cancelled here (a switch off) is recorded REFUSED on its obligation, with its line (`refuseReport`) — on a `done`
     // errand and on an `ended` one alike — never dropped. The owner's button asks for the final again once the switch is back.
     if (e.state === "done" || e.state === "ended") {
-      // (Re-deriving a late one reads only `built`: nothing is queued here, so no turn cap is needed.)
       for (const r of mine) {
         if (r.id === undefined || !isReportOfParty(r, e)) continue;
         const side: Side = r.agent_id === e.initiatorId ? "initiator" : "target";
-        const late: LateCtx = { clamp: { turnsPerSide: 1 }, side, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
+        const late: LateCtx = { side, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
         await refuseReport(t, e, { id: r.id, report: r.errand_report as "final" | "late", side }, late);
       }
       continue;
@@ -987,7 +984,7 @@ export const runEnded = (async (
           // its errand did not admit as it is (`no_access`, unmarked: an interim begun after its thread settled) changes nothing of them.
           // (The run's id: the port hands it in once reports go by obligation; without it, no mark is known — nothing is closed.)
           const marked = run.id === undefined ? { rows: [] } : await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id]);
-          if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e, { clamp, ...(config ? { config } : {}) });
+          if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e, config ? { config } : undefined);
           break;
         }
         const admits = run.report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
@@ -1013,7 +1010,8 @@ export const runEnded = (async (
           if (e.conversationId !== null) queued = await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId: e.conversationId }, clamp);
           break;
         }
-        // A stored report run can predate its report kind. Explicit finals and late reports retry in reportEnded.
+        // Migration 079 requires a kind on stored report tickets. The port routes initiator finals and late reports
+        // through reportEnded, so this non-interim retry is only a fallback for direct callers of runEnded.
         const r = await again();
         if (r !== "spent" && r !== "deferred") queued = r;
         break;
@@ -1086,8 +1084,7 @@ export async function reportEnded(
   const owedOfSide = async () =>
     (await takeOwed(t, { agentId, conversationId: e.conversationId! }, clamp)) ??
     (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId! }) : null);
-  // (R1S, S2: what a late one's refusal re-derives with — the cap, this side and this clamp.)
-  const late: LateCtx = { clamp, side, ...(config ? { config } : {}) };
+  const late: LateCtx = { side, ...(config ? { config } : {}) };
   const page = await t.query<{ paged: boolean }>(
     "select (errand_basis is not null and errand_thread_seq < covers_seq) as paged from agent_runs where id = $1",
     [run.id],

@@ -215,7 +215,7 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
         const e = await lockForEnding(t, h);
         if (!e || e.state !== "done" || (e.initiatorOwed === null && e.targetOwed === null)) return false;
         // A refusal stays recorded until delivery.
-          await refuseReports(t, e, { config: deps.config, clamp: clampOf(deps) });
+          await refuseReports(t, e, { config: deps.config });
           // (R1S, migration 084's trigger: the target's side's report obligations — Y's reports, R5 — are never deleted here: they stay owed
           // for R5's refusal with its line to B. R2 carried C5: one with NO endpoint (a legacy row) too — null reads "through the errand's
           // end", never "nothing owed". Anything else of that side goes, as before.)
