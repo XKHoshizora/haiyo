@@ -194,8 +194,8 @@ describe("invite codes good for several sign-ups", () => {
   });
 
   test.each(["used", "revoked"])("a proved address can register again with the same handle after its code was %s", async (reason) => {
-    const code = await createInvite(db, { ttlHours: 1 });
-    const next = await createInvite(db, { ttlHours: 1 });
+    const code = (await makeInvite(db, { ttlHours: 1 })).code;
+    const next = (await makeInvite(db, { ttlHours: 1 })).code;
     expect(await register(code, "retry")).toEqual(CREATED);
     const old = await mailLink(app, "ivretry@example.test", "verify_email");
     if (reason === "used") expect(OK((await join(code, "last")).to)).toBe(true);
@@ -211,14 +211,14 @@ describe("invite codes good for several sign-ups", () => {
   });
 
   test("verification without a redirect frees the same handle when the code is spent", async () => {
-    const code = await createInvite(db, { ttlHours: 1 });
+    const code = (await makeInvite(db, { ttlHours: 1 })).code;
     expect(await register(code, "direct")).toEqual(CREATED);
     const link = new URL(await mailLink(app, "ivdirect@example.test", "verify_email"), "http://localhost");
     link.searchParams.delete("callbackURL");
     expect(OK((await join(code, "other")).to)).toBe(true);
     const answer = await api(app, null, "GET", link.pathname + link.search);
     expect(answer).toEqual({ status: 400, json: { error: "invite_used_up" } });
-    expect(await register(await createInvite(db, { ttlHours: 1 }), "direct")).toEqual(CREATED);
+    expect(await register((await makeInvite(db, { ttlHours: 1 })).code, "direct")).toEqual(CREATED);
   });
 
   test("a code revoked between sign-up and verification refuses the verification; accounts made stay", async () => {
@@ -332,7 +332,7 @@ describe("invite codes good for several sign-ups", () => {
   });
 
   test("a verification mail resent after 23 hours still works when the sweep runs three hours later", async () => {
-    const code = await createInvite(db, { ttlHours: 48 });
+    const code = (await makeInvite(db, { ttlHours: 48 })).code;
     expect(await register(code, "resend")).toEqual(CREATED);
     const age = (hours: number) =>
       db.query("update pending_invites set created_at = created_at - make_interval(hours => $1) where code_hash = $2", [hours, hashInviteCode(code)]);

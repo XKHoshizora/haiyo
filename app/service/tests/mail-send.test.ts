@@ -591,7 +591,7 @@ describe("a per-address cap on mail", () => {
     (await db.query<{ deliver: boolean; status: string; last_error: string | null }>("select deliver, status, last_error from mail_outbox where recipient = $1 and kind = $2 order by id", [email, kind])).rows;
 
   test("only a queued verification mail extends the pending sign-up", async () => {
-    const inviteCode = await createInvite(db, { ttlHours: 48 });
+    const inviteCode = (await makeInvite(db, { ttlHours: 48 })).code;
     const credentials = { email: "pending@example.test", password: "correct horse battery" };
     const registration = { inviteCode, ...credentials, displayName: "Guest", handle: "pending", ...TERMS };
     expect((await api(app, null, "POST", "/api/register", registration)).status).toBe(201);
