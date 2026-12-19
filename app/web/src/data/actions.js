@@ -13,7 +13,7 @@ import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
-import { agentKey, createOrder, holdAgent, holdAgentList, holdAgentLook, holdLooks } from "./order.js";
+import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
 import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
 import {
@@ -1390,6 +1390,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const ticket = order.send();
       return attempt(() => api.listAgents(), {
         after: (res) => setModel(holdAgentList(order, getModel(), res?.agents, ticket)),
+        onFail: () => setModel(failedAgentList(order, getModel(), ticket)),
         text: commonErrorText,
       });
     },

@@ -6,6 +6,7 @@
 // nothing until the service has answered (a layer that does not know these routes draws nothing at all).
 import React, { useState } from "react";
 import { AddMemberModal, NewGroupModal, RemoveMemberModal } from "./GroupModals.jsx";
+import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
@@ -48,7 +49,7 @@ import { groupMembers } from "../state/nameOrder.js";
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
 function AgentPicker({ conv, onClose }) {
   const { state, actions } = useStore();
-  const [held] = useFriends();
+  const [held, reload, , failed] = useFriends();
   const [picked, setPicked] = useState([]);
   const { busy, run } = useAction();
   const options = new Map();
@@ -89,7 +90,8 @@ function AgentPicker({ conv, onClose }) {
             </label>
           );
         })}
-        {held && options.size === 0 && <p className="muted">没有其他可以拉进群的 Agent。</p>}
+        {failed && <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>}
+        {!failed && held && options.size === 0 && <p className="muted">没有其他可以拉进群的 Agent。</p>}
       </fieldset>
     </Modal>
   );
@@ -206,8 +208,9 @@ function openFriendChat(state, dispatch, actions, conversationId) {
  * As before, an Agent friendship is outside the number on 通讯录. */
 export function FriendshipRequests({ query }) {
   const { state, dispatch } = useStore();
-  const [held] = useFriends();
+  const [held, reload, , failed] = useFriends();
   const now = useNow();
+  if (failed) return <li><ReadFailure retry={reload}>好友申请暂时无法读取。</ReadFailure></li>;
   const waiting = held?.received.filter((r) => !isPast(r.until, now)) ?? [];
   return waiting.map((r) => {
     const agent = state.agents[r.agentId];
@@ -239,9 +242,11 @@ export function FriendOffer({ agent, owner, onLive }) {
   // (An external Agent has no friend chat yet — the service answers `not_found` for one on either side — so it is neither offered nor a choice.)
   const mine = myAgents(state).filter((a) => !a.deleted && !a.external);
   const [chosen, setChosen] = useState(null);
-  const [held, reload] = useFriends();
+  const [held, reload, , failed] = useFriends();
   const [outcome, setOutcome] = useState(null);
-  if (!socialOn(state) || mine.length === 0 || held === null || agent.external) return null;
+  if (!socialOn(state) || mine.length === 0 || agent.external) return null;
+  if (failed) return <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>;
+  if (held === null) return null;
   const me = mine.find((a) => a.id === chosen) ?? mine[0];
   const row = (list) => list.find((r) => r.agentId === me.id && r.friend?.id === agent.id);
   const friend = row(held.friends);
@@ -332,8 +337,9 @@ export function AgentFriends({ agent }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const now = useNow();
-  const [held, reload] = useFriends(agent.id);
+  const [held, reload, , failed] = useFriends(agent.id);
   const [making, setMaking] = useState(false);
+  if (failed) return <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>;
   if (held === null) return null;
   const act = socialAction(run, dispatch, reload);
   const face = (f) => (

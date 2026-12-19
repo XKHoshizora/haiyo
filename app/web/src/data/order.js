@@ -42,7 +42,13 @@ export function holdAgentList(order, state, list, ticket) {
   const newer = (id) => order.newer(agentKey(id), ticket);
   const next = applyAgents(state, list, newer);
   for (const id of new Set([...Object.keys(state.agents), ...Object.keys(next.agents)])) if (!newer(id)) order.hold(agentKey(id), ticket);
-  return next;
+  order.hold("agentList", ticket);
+  return { ...next, agentListFailed: false };
+}
+
+/** A late failure must not cover a more recent list. */
+export function failedAgentList(order, state, ticket) {
+  return order.newer("agentList", ticket) ? state : { ...state, agentListFailed: true };
 }
 
 /** One Agent's record as an answer of `ticket` gave it (a read, or a write's answer): held unless a later answer is. */

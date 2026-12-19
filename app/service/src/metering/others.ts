@@ -103,20 +103,26 @@ export async function othersLimitOf(q: Queryable, config: LimitConfig, ownerId: 
  * No lock: under the caller's, or advisory.
  */
 export async function othersUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date, lane?: OthersLane): Promise<bigint> {
-  const { rows } = await q.query<{ n: string }>(
-    `select ((select coalesce(sum(u.free_micro + u.balance_micro), 0)
+  return (await othersUsage(q, config, ownerId, now, lane)).used;
+}
+
+/** Show the settled part of the very same measure. Nominal chains consume allowance only. */
+export async function othersUsage(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date, lane?: OthersLane) {
+  const { rows } = await q.query<{ charged: string; nominal: string }>(
+    `select (select coalesce(sum(u.free_micro + u.balance_micro), 0)
                 from usage_records u join agent_runs r on r.id = u.run_id
-               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and r.purpose = 'reply' and r.lane = any($4::text[]))
-           + ${chainsCountSql(
+               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and r.purpose = 'reply' and r.lane = any($4::text[]))::text as charged,
+            ${chainsCountSql(
              `select coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost
                 from agent_runs r
                where r.owner_id = $1 and r.purpose = 'reply' and r.lane = any($4::text[]) and ${countsNominalSql("r")}
                  and r.admitted_at >= $2 and r.admitted_at < $3`,
              "$5",
-           )})::text as n`,
+            )}::text as nominal`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), lane ? [lane] : OTHERS_LANES, OWN_KEY_NOMINAL_MICRO.toString()],
   );
-  return BigInt(rows[0]!.n);
+  const charged = BigInt(rows[0]!.charged);
+  return { used: charged + BigInt(rows[0]!.nominal), charged };
 }
 
 /**

@@ -233,7 +233,7 @@ describe("messages", () => {
     const v = toView(M.applySync(M.initial(), sync), { now: NOW });
     expect(v.convs[A1].messages.map((m) => [m.text, Boolean(m.hidden)])).toEqual([
       // (An event without the instant it works again — one stored before task TZ: no time, and nothing that is not true in every zone.)
-      ["别人用你的 Agent 已经花到每天上限 1,500.5 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。", false],
+      ["访客已用完每天的额度 1,500.5 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。", false],
       // (A number that is not one: the service's own sentence.)
       ["服务端句子", false],
     ]);
@@ -245,16 +245,16 @@ describe("messages", () => {
     const system = { event: "others_limit_reached", actorId: AG1, agentId: AG1, points: "300", resetsAt: "2026-12-08T00:00:00.000Z" };
     const now = Date.parse("2026-12-07T20:00:00Z");
     const said = (timeZone) => noticeText(system, "服务端句子", () => "x", { now, timeZone });
-    expect(said("Asia/Tokyo")).toBe("别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，12月8日 09:00 恢复；已经在回复的会照常回完。");
-    expect(said("America/Los_Angeles")).toBe("别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，12月7日 16:00 恢复；已经在回复的会照常回完。");
+    expect(said("Asia/Tokyo")).toBe("访客已用完每天的额度 300 点，先不回复别人，12月8日 09:00 恢复；已经在回复的会照常回完。");
+    expect(said("America/Los_Angeles")).toBe("访客已用完每天的额度 300 点，先不回复别人，12月7日 16:00 恢复；已经在回复的会照常回完。");
     // An instant that is not one: the words without a time.
     expect(noticeText({ ...system, resetsAt: "明天" }, "服务端句子", () => "x", { now, timeZone: "Asia/Tokyo" })).toBe(
-      "别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。",
+      "访客已用完每天的额度 300 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。",
     );
     // Through the view: this browser's own clock.
     const sync = syncOf([agentConv(A1, AG1, { lastSeq: 1 })], [notice(A1, 1, "服务端句子", system)], [...PRINCIPALS, agentPrincipal(AG1)]);
     const v = toView(M.applySync(M.initial(), sync), { now: NOW });
-    expect(v.convs[A1].messages[0].text).toBe(`别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，${dateTimeText(system.resetsAt)} 恢复；已经在回复的会照常回完。`);
+    expect(v.convs[A1].messages[0].text).toBe(`访客已用完每天的额度 300 点，先不回复别人，${dateTimeText(system.resetsAt)} 恢复；已经在回复的会照常回完。`);
   });
 
   it("task TZ (8b): the used-up allowance reminder says when it comes back from the instant it carries, in the viewer's own clock (a traveller reads her clock now); one without it shows its stored words", () => {

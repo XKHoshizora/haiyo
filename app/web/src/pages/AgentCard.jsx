@@ -4,15 +4,17 @@
 import { useCloseWhenDisabled } from "../ui/lifecycle.js";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { OWN_AGENT, commonErrorText, friendErrorText, socialErrorText } from "../data/errorTexts.js";
+import { OWN_AGENT, friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { searchedEntries } from "../data/model.js";
 import { isMyAgent, lookRevisionFor, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
+import { ReadFailure } from "./ReadFailure.jsx";
 import { useAction } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { FriendOffer } from "./AgentFriends.jsx";
+import { useVisitRequest } from "./useVisitRequest.js";
 import { daysLeft } from "./untilText.js";
 import { AgentLook } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
@@ -158,7 +160,8 @@ export function AgentCard({ agent: answer, onLive, onBusy, label, onRemarkSaved 
   const { busy, run } = useAction();
   const { cannot, drop } = useOfferedAgents();
   /** What adding came to: "requested" (waiting for its owner); a let-in one opens the chat and closes the dialog. */
-  const [outcome, setOutcome] = useState(null);
+  const { row, pending: outcome, acknowledge } = useVisitRequest(state, agent.id);
+  const chat = row?.state === "live" && row.conversationId;
 
   const add = async () => {
     onBusy?.(true);
@@ -175,7 +178,7 @@ export function AgentCard({ agent: answer, onLive, onBusy, label, onRemarkSaved 
       } else {
         // The outcome is said twice at most: a short toast, and one notice that says what happens next (the line under the button is left out then).
         dispatch({ type: "toast", text: "申请已发送" });
-        setOutcome({ days: daysLeft(res.value?.until ?? "", Date.now()) ?? 7 });
+        acknowledge({ days: daysLeft(res.value?.until ?? "", Date.now()) ?? 7 });
       }
     } finally {
       // (The parent's own state: it settles even when this card is no longer drawn, G4.)
@@ -183,7 +186,7 @@ export function AgentCard({ agent: answer, onLive, onBusy, label, onRemarkSaved 
     }
   };
 
-  const reason = outcome ? "" : whyNotAgent(state, agent);
+  const reason = outcome || chat ? "" : whyNotAgent(state, agent);
   const owner = ownerNameOf(state, agent) || "Agent 的主人";
   const external = externalOfCard(state, agent);
   // The name I am shown (my 备注名 for it, when I gave one; its own then under it: `RealNameLine`).
@@ -218,9 +221,16 @@ export function AgentCard({ agent: answer, onLive, onBusy, label, onRemarkSaved 
       <RemarkRow id={agent.id} profile={agent} onSaved={saved} />
       {outcome && <Notice tone="ok">{`已发给${owner}，等对方同意。${outcome.days} 天没有回应会自动取消。`}</Notice>}
       <div className="agent-found-actions">
-        <Btn variant="primary" disabled={Boolean(reason) || outcome !== null || busy !== null} reason={reason} onClick={add}>
-          {busy === "add" ? "处理中…" : `添加${name}`}
-        </Btn>
+        {chat ? (
+          <Btn variant="primary" onClick={() => {
+            onLive?.();
+            openAgentChat(state, dispatch, actions, chat);
+          }}>发消息</Btn>
+        ) : (
+          <Btn variant="primary" disabled={Boolean(reason) || outcome !== null || busy !== null} reason={reason} onClick={add}>
+            {busy === "add" ? "处理中…" : `添加${name}`}
+          </Btn>
+        )}
       </div>
       <Reason>{reason}</Reason>
       {/* Agent friends: one of my own Agents may be its friend (pages/AgentFriends.jsx) — another act than adding it for myself. */}
@@ -261,16 +271,19 @@ export function AgentRow({ agent, onOpen }) {
  * An Agent's card in a sheet of its own, over the page or the dialog it was opened from (its title is the Agent's name). `profile`: the
  * service's answer in hand already (a search's row); else the card is asked by `agentId` (a group's member) — and until it answers, or when
  * the service says it is not to be found by me, only what the member list had (`name`, the picture, the Agent tag) is shown: no button, no
- * owner, no reason (D1); a card refused for its limit (429) is drawn the same, and asked again the next time the sheet opens. My own Agent:
+ * owner, no reason (D1); a temporary refusal keeps the card open for another try. My own Agent:
  * its face, nothing asked. `onLive()`: as the card's (this sheet closes first on a let-in). It shares the marks of the dialog it was opened
  * from, else keeps its own (`OfferedScope`); a fresh card answer offers the Agent again. The site's switch turned off closes the sheet (G5).
  */
-export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive, returnTo = null }) {
-  const { state, actions } = useStore();
+export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive, returnTo = null, shared = false }) {
+  const { state, actions, dispatch } = useStore();
+  const close = useRef(onClose);
+  close.current = onClose;
+  const [attempt, setAttempt] = useState(0);
   const mine = isMyAgent(state, agentId);
   const on = socialOn(state);
   const { marks, forget } = useOfferedAgents();
-  /** null while asked; {profile}, {face: true} (mine, or not to be found by me), or {error: sentence}. */
+  /** null while asked; {profile}, {face: true} (mine, or not to be found by me), or {error: true}. */
   const [card, setCard] = useState(() => (profile ? { profile } : mine ? { face: true } : null));
   const [adding, onBusy] = usePendingAdds();
   useEffect(() => {
@@ -282,12 +295,20 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
         forget([agentId]);
         setCard({ profile: answer });
       },
-      (error) => alive && setCard(error?.status === 404 || error?.status === 429 ? { face: true } : { error: commonErrorText(error) }),
+      (error) => {
+        if (!alive) return;
+        if (error?.status !== 404) setCard({ error: true });
+        else if (!shared) setCard({ face: true });
+        else {
+          close.current();
+          dispatch({ type: "toast", text: friendErrorText("lookup", error) });
+        }
+      },
     );
     return () => {
       alive = false;
     };
-  }, [actions, agentId, profile, mine, forget]);
+  }, [actions, agentId, profile, mine, forget, attempt, dispatch, shared]);
   // The answer with the 备注名 saved on its card since: the title names it as the card does (an Agent this page does not hold).
   const [shown, remarkSaved] = useSavedProfile(card?.profile ?? null);
   useCloseWhenDisabled(on, onClose);
@@ -310,7 +331,7 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
               </AgentFace>
             </WithLook>
             {/* (A member of mine to see, its card not to be found by me: still mine to name — the service lets me, as I see it there.) */}
-            {card !== null && <RemarkRow id={agentId} />}
+            {card?.face && <RemarkRow id={agentId} />}
           </>
         )}
         {card === null && (
@@ -318,7 +339,7 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
             正在读取…
           </p>
         )}
-        {card?.error && <Notice tone="warn">{card.error}</Notice>}
+        {card?.error && <ReadFailure retry={() => { setCard(null); setAttempt((n) => n + 1); }}>名片暂时无法读取。</ReadFailure>}
       </Modal>
     </OfferedScope>
   );
@@ -331,42 +352,13 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
  * is asked or drawn: the address was the chat list, as before.
  */
 export function SharedAgent() {
-  const { state, dispatch, actions } = useStore();
+  const { state, dispatch } = useStore();
   const id = state.nav.agentCard;
-  const loaded = state.loaded === true;
   const on = socialOn(state);
-  const mine = Boolean(id) && isMyAgent(state, id);
-  const [profile, setProfile] = useState(null);
-  const drop = () => {
-    setProfile(null);
-    dispatch({ type: "nav", patch: { agentCard: null } });
-  };
-  const dropNow = useRef(drop);
-  dropNow.current = drop;
+  const drop = useCallback(() => dispatch({ type: "nav", patch: { agentCard: null } }), [dispatch]);
   useEffect(() => {
-    if (!id || !loaded) return undefined;
-    if (!on) {
-      dropNow.current();
-      return undefined;
-    }
-    if (mine) return undefined;
-    let alive = true;
-    actions.agentCard(id).then(
-      (answer) => alive && setProfile(answer),
-      (error) => {
-        if (!alive) return;
-        dropNow.current();
-        // (A refusal for the card route's limit reads as one not to be found, and nothing is kept of it: the link asks again when opened again.)
-        dispatch({ type: "toast", text: friendErrorText("lookup", error?.status === 429 ? { code: "not_found" } : error) });
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [id, loaded, on, mine, actions, dispatch]);
-
-  if (!id || !loaded || !on) return null;
-  if (mine) return <AgentSheet key={id} agentId={id} name={nameOf(state, id)} onClose={drop} />;
-  if (!profile || profile.id !== id) return null;
-  return <AgentSheet key={id} agentId={id} profile={profile} onClose={drop} />;
+    if (id && state.loaded && !on) drop();
+  }, [id, state.loaded, on, drop]);
+  if (!id || !state.loaded || !on) return null;
+  return <AgentSheet key={id} shared agentId={id} name={isMyAgent(state, id) ? nameOf(state, id) : "Agent"} onClose={drop} />;
 }

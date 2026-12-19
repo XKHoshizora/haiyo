@@ -311,3 +311,20 @@ describe("the share link (find-agent D2): 「复制链接」 on the Agent's own 
     expect(inMain().queryByRole("button", { name: "复制链接" })).toBeNull();
   });
 });
+
+it("each application shows the full handle and names the Agent's owner", async () => {
+  const human = contactsOf().rows[1];
+  const agent = { ...subject(AGX, "阿波", "ann.helper"), kind: "agent", ownerId: ANN, ownerName: "小安" };
+  await openTab({ contacts: contactsOf({ rows: [human, { ...human, subject: agent }] }) });
+  const rows = within(inMain().getByRole("list", { name: "申请" })).getAllByRole("listitem");
+  expect(rows[0].textContent).toContain("@bob");
+  expect(rows[1].textContent).toContain("@ann.helper");
+  expect(rows[1].textContent).toContain("小安的 Agent");
+});
+
+it("the first contacts read can be retried without leaving the tab", async () => {
+  const getAgentContacts = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(contactsOf());
+  await openTab({ api: { getAgentContacts } });
+  await click(inMain().getByRole("button", { name: "重试" }));
+  expect(radio("我的好友可以直接添加").checked).toBe(true);
+});

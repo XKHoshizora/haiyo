@@ -1,6 +1,7 @@
 // The contacts page's rows of Agent social (plan A11a): the Agents I let in or asked (聊天, 移除; 「等主人同意」), and the requests waiting on
 // my own Agents (同意, 拒绝). Nothing is drawn while the site's switch is off. What it shows is `state.agentContacts`, which the `social`
 // fetch keeps (data/sync.js); every action asks for that fetch again, so a row's end shows without a reload.
+import { ContactHandle } from "./ContactHandle.jsx";
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
@@ -169,8 +170,8 @@ export function AgentContactRows({ query }) {
           <span className="row-body">
             <span className="row-top">
               <span className="row-name">{shownNameOf(state, w.subject)}</span>
-              {w.subject.kind === "agent" && <Tag>Agent</Tag>}
             </span>
+            <ContactHandle subject={w.subject} />
             <span className="row-sub">
               <span className="row-preview">
                 想加你的{nameOf(state, w.agentId)} · {untilText(w.until, now)}

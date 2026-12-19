@@ -141,7 +141,7 @@ for (const [size, contextOptions] of SIZES) {
     await expect(peopleList.getByRole("link", { name: bo.displayName })).toBeVisible();
     await expect(peopleList.getByRole("link", { name: dan.displayName })).toBeVisible();
     // Today's use of the one number (each person's row says what they used, by points).
-    await expect(main.getByText(/今天别人花了 [0-9.]+ 点/).first()).toBeVisible();
+    await expect(main.getByText(/今天已用额度 [0-9.]+ 点/).first()).toBeVisible();
     await expect(main.getByText("现在没有停止往来的人。")).toBeVisible();
     await expect(main.getByRole("button", { name: /停止往来|恢复往来/ })).toHaveCount(0);
     await expect(main.locator("h2")).toHaveCount(1);
@@ -275,7 +275,7 @@ for (const [size, contextOptions] of SIZES) {
     await ann.page.goto("/agents");
     const list = ann.page.locator(".list-col");
     const notice = list.locator(".others-notice");
-    await expect(notice).toContainText("别人用你的 Agent，每天合计最多花 300 点。");
+    await expect(notice).toContainText("别人用你的 Agent，每天共用额度 300 点。");
     await expect(notice.getByRole("link", { name: "查看和修改" })).toBeVisible();
     // (On a narrow screen the button sits under the text, not beside a squeezed column.)
     const [textBox, buttonBox] = [await notice.locator(".notice-body").boundingBox(), await notice.getByRole("button", { name: "知道了" }).boundingBox()];

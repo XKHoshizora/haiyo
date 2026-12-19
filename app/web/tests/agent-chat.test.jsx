@@ -126,7 +126,7 @@ describe("the owner's notice when others' use of my Agents reached my number tod
     await openAgentChat({ messages: [...BASE, reached] });
     const line = storedLi(3);
     // (When it works again: the instant the notice carries, in this browser's clock — task TZ.)
-    expect(line.textContent).toContain(`别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
+    expect(line.textContent).toContain(`访客已用完每天的额度 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
     await click(within(line).getByRole("link", { name: "查看和修改" }));
     expect(window.location.pathname).toBe("/settings/others");
   });
@@ -1401,6 +1401,17 @@ describe("the status line of a failed reply", () => {
       expect(statusLine().textContent, code).not.toMatch(/检查密钥|检查地址/);
       expect(within(statusLine()).queryByRole("button", { name: "重试" }) !== null, code).toBe(retryable);
     }
+  });
+
+  it("a paid greeting refused for lack of balance offers the free model while allowance remains", async () => {
+    await openAgentChat({
+      agent: { model: SITE_PAID, persona: "" },
+      messages: [],
+      run: runOf(R1, "failed", { error: "no_quota", greets: true, retryable: false }),
+      api: { getUsage: vi.fn(async () => usageOf()) },
+    });
+    await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
+    expect(pickerRows().some((row) => rowName(row) === SITE_MODELS[0].label)).toBe(true);
   });
 
   it("no_quota keeps its notice and opens the other models with 不花点数 first", async () => {
@@ -3089,4 +3100,16 @@ describe("switching the model on a phone (at most 600 px wide): the selector's o
     expect(patchAgent).toHaveBeenCalledWith(AG1, { model: { source: "provider", providerId: P1, model: "plain" }, reasoning: "none" });
     expect(pickerPanel()).toBeNull();
   });
+});
+
+it("an empty conversation checks a silent paid hello before inviting the owner to write", async () => {
+  await openAgentChat({
+    agent: { model: SITE_PAID, persona: "测试" },
+    messages: [],
+    run: runOf(R1, "cancelled", { greets: true }),
+    api: { getUsage: vi.fn(async () => usageOf()) },
+  });
+  expect(mainText()).not.toContain("说点什么吧");
+  expect(mainText()).toContain("余额不足");
+  expect(within(statusLine()).getByRole("button", { name: "换一个模型" })).toBeTruthy();
 });

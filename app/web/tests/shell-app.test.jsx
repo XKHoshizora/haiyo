@@ -413,6 +413,19 @@ describe("settings, when notifications are off for the app", () => {
   );
   const LINE = /通知已关闭/;
 
+  it("a granted permission with failed delivery registration has a working retry", async () => {
+    await enterShell();
+    const api = apiOf({ registerPushDevice: vi.fn().mockRejectedValue(new Error("offline")) });
+    mount(api);
+    await screen.findByTestId("app");
+    render(settings());
+    const notice = await screen.findByText(/新消息提醒没能开启/);
+    api.registerPushDevice.mockResolvedValue({});
+    fireEvent.click(notice.closest('[role="alert"]').querySelector("button"));
+    await waitFor(() => expect(api.registerPushDevice).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(/新消息提醒没能开启/)).toBeNull();
+  });
+
   it("says so in one quiet line (no banner, no dialog) when the system refused them", async () => {
     await enterShell({ hello: { ...HELLO, push: "denied" } });
     render(settings());

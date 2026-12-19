@@ -99,12 +99,12 @@ describe("registering", () => {
     expect(api.registerPushDevice).toHaveBeenCalledTimes(1);
   });
 
-  it("a POST that fails is not repeated and does not throw", async () => {
+  it("a failed POST retries once without repeating the permission request", async () => {
     await shellOf();
     const api = fakePushApi([], { registerPushDevice: vi.fn(async () => Promise.reject(Object.assign(new Error("x"), { status: 500 }))) });
     await expect(push.registerPush(api)).resolves.toBeUndefined();
     await push.registerPush(api);
-    expect(api.registerPushDevice).toHaveBeenCalledTimes(1);
+    expect(api.registerPushDevice).toHaveBeenCalledTimes(2);
   });
 
   it("a shell version that is not one printable line is left out of the body", async () => {
@@ -405,4 +405,15 @@ describe("the icon's number", () => {
     await push.registerPush(fakePushApi());
     push.setBadge(4);
   });
+});
+
+it("a temporary registration failure can recover before the first resume", async () => {
+  const shell = await shellOf({ hello: { ...HELLO, push: "notDetermined" } });
+  const api = fakePushApi();
+  api.registerPushDevice.mockRejectedValueOnce(new Error("offline"));
+  await push.registerPush(api);
+  expect(api.registerPushDevice).toHaveBeenCalledTimes(2);
+  expect(shell.named("push.register")).toHaveLength(1);
+  await push.pushOnResume(api);
+  expect(api.registerPushDevice).toHaveBeenCalledTimes(2);
 });

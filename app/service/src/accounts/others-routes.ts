@@ -4,7 +4,7 @@ import { z } from "zod";
 import { listOwnedAgents } from "../agents/store.ts";
 import { onSnapshot, type Queryable } from "../db.ts";
 import { perPrincipalLimit } from "../limits.ts";
-import { friendChatsByFriend, OWN_KEY_NOMINAL_MICRO, othersByPerson, othersLimitOf, othersUseToday } from "../metering/others.ts";
+import { friendChatsByFriend, OWN_KEY_NOMINAL_MICRO, othersByPerson, othersLimitOf, othersUsage, othersUseToday } from "../metering/others.ts";
 import { requirePrincipal } from "../session.ts";
 import { ensureAccount, formatPoints, MICRO_PER_POINT, nextSiteMidnight, pointsBetween } from "./store.ts";
 
@@ -19,6 +19,7 @@ const person = z.object({ id: z.string(), handle: z.string(), displayName: z.str
 const useResponse = z.object({
   limit: z.string(),
   used: z.string(),
+  charged: z.string(),
   proactive: z.string(),
   ownKeyPoints: z.string(),
   reached: z.boolean(),
@@ -115,7 +116,7 @@ export function registerOthersRoutes(app: FastifyInstance): void {
       // One connection, one query at a time. The one measure admission decides by (metering/others.ts `othersUseToday`): `reached`
       // is exactly what refuses the next reply for others.
       const limit = await othersLimitOf(t, config, me.id, now);
-      const used = await othersUseToday(t, config, me.id, now);
+      const { used, charged } = await othersUsage(t, config, me.id, now);
       // Of it, what the Agents' proactive replies used (no caller: in the total and in no person's row).
       const proactive = await othersUseToday(t, config, me.id, now, "proactive");
       const byPerson = await othersByPerson(t, config, me.id, now);
@@ -129,6 +130,7 @@ export function registerOthersRoutes(app: FastifyInstance): void {
             } }),
         limit: formatPoints(limit),
         used: formatPoints(used),
+        charged: formatPoints(charged),
         proactive: formatPoints(proactive),
         ownKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         reached: used >= limit,

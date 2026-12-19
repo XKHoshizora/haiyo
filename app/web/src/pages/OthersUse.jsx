@@ -16,7 +16,7 @@ import { useOthersUse } from "./useOthersUse.js";
 const POINTS_WRONG = "点数请填 1 到 100000 的数";
 
 /**
- * 「别人用我的 Agent，每天合计最多花我 [300] 点」: the owner's one number. The box owns its draft: a number typed (or being typed) is never
+ * 「别人用我的 Agent，每天共用额度 [300] 点」: the owner's one number. The box owns its draft: a number typed (or being typed) is never
  * overwritten by an answer of the service, only a box nobody has touched follows the stored number. It is saved on Enter or when it loses
  * the focus, and only when it is a number of its kind (anything else is refused in place, under the sentence, and nothing is sent). Saves
  * go one at a time: one asked for during another runs when that ends, with what is shown by then, so none is dropped and what is stored is
@@ -81,15 +81,15 @@ function LimitSentence({ limit, ownKeyPoints, resetsAt, onSave }) {
     event.preventDefault();
     commit();
   };
-  const own = typeof ownKeyPoints === "string" ? `用你自己的模型密钥时不扣点，每条回复${ownKeyText(ownKeyPoints)}。` : "";
+  const own = typeof ownKeyPoints === "string" ? `「不花点数」的模型和自带密钥的模型不扣本站点数，每条回复${ownKeyText(ownKeyPoints)}。接入的 Agent 用密钥或由服务商付费时也计入额度，费用更高时按实际用量算。` : "";
   return (
     <div className="others-limit-sentence">
       <p>
-        <span>别人用我的 Agent，每天合计最多花我</span>
+        <span>别人用我的 Agent，每天共用额度</span>
         <span className="others-unit">
           <input
             className="others-number"
-            aria-label="每天最多花的点数"
+            aria-label="每天的访客额度"
             aria-describedby={hintId}
             aria-invalid={error === POINTS_WRONG ? true : undefined}
             inputMode="decimal"
@@ -188,10 +188,12 @@ export function OthersUsePage({ back }) {
 
         <h3>今天</h3>
         <p className="others-today">
-          今天别人花了 {formatPoints(use.used)} 点
+          今天已用额度 {formatPoints(use.used)} 点
           {typeof proactive === "string" && formatPoints(proactive) !== "0" && `（其中主动回复 ${formatPoints(proactive)} 点）`}
           <span className={`others-state others-state-${othersStateOf(use)}`}> <span className="others-keep">· {othersStateText(use)}</span></span>
         </p>
+
+        {typeof use.charged === "string" && <p>实际扣点 {formatPoints(use.charged)} 点（含免费额度）</p>}
 
         <h3>今天谁用过</h3>
         {byPerson.length === 0 ? (
@@ -205,7 +207,7 @@ export function OthersUsePage({ back }) {
                   <Avatar id={row.person.id} size={40} />
                   <div className="member-body">
                     <strong><PersonLink person={row.person} linked={social} /></strong>
-                    <p className="muted">@{row.person.handle} · 花了 {formatPoints(row.points)} 点</p>
+                    <p className="muted">@{row.person.handle} · 已用额度 {formatPoints(row.points)} 点</p>
                   </div>
                 </li>
               ))}
@@ -225,7 +227,7 @@ export function OthersUsePage({ back }) {
                     <strong>{row.group
                       ? groupUseLine(shownNameOf(state, row.agent), row.group.title)
                       : friendUseLine(shownNameOf(state, row.agent), shownNameOf(state, row.friend), row.friend.ownerName)}</strong>
-                    <p className="muted">花了 {formatPoints(row.points)} 点</p>
+                    <p className="muted">已用额度 {formatPoints(row.points)} 点</p>
                   </div>
                 </li>
               ))}
@@ -270,7 +272,7 @@ export function OthersUsePage({ back }) {
         <div>
           <h2>{SETTINGS_PAGE_NAMES.others}</h2>
           {/* (With the site's Agent social switch off nobody chats with someone else's Agent: only what does happen is said.) */}
-          <p className="muted">{socialOn(state) ? "别人在群里 @ 你的 Agent、和你的 Agent 聊天，花的点都算在你这里。" : "别人在群里 @ 你的 Agent，花的点都算在你这里。"}</p>
+          <p className="muted">{socialOn(state) ? "别人在群里 @ 你的 Agent、和你的 Agent 聊天，都算在访客额度里。" : "别人在群里 @ 你的 Agent，都算在访客额度里。"}</p>
         </div>
       </header>
       <div className="page-body">{body}</div>

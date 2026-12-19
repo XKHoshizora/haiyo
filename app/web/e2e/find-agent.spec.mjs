@@ -19,7 +19,7 @@ const tall = async (locator) => {
 };
 /** The dialogs open now: the top one is the last. */
 const topDialog = (page) => page.getByRole("dialog").last();
-const waiting = (owner) => `已发给${owner.displayName}，等对方同意。7 天没有回应会自动取消。`;
+const waiting = (owner) => `已经申请过了，在等${owner.displayName}同意。`;
 
 test.beforeAll(async () => {
   if (!canControlService) return;

@@ -105,7 +105,7 @@ function OthersUseSection() {
       <h3>别人用我的 Agent</h3>
       {use && (
         <p>
-          今天别人花了 {formatPoints(use.used)} 点，每天最多 {formatPoints(use.limit)} 点 · {othersStateText(use)}
+          今天已用额度 {formatPoints(use.used)} 点，每天最多 {formatPoints(use.limit)} 点 · {othersStateText(use)}
         </p>
       )}
       <p>

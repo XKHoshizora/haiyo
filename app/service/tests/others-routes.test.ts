@@ -45,7 +45,7 @@ describe("GET /api/me/others-use", () => {
     const resetsAt = nextSiteMidnight(new Date(), app.deps.config.siteTimezone).toISOString();
     expect(answered).toEqual({
       status: 200,
-      json: { limit: "300", used: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false, resetsAt },
+      json: { limit: "300", used: "0", charged: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false, resetsAt },
     });
   });
 
@@ -57,7 +57,7 @@ describe("GET /api/me/others-use", () => {
     await reply({ agent: a!, ownerId: owner.id, lane: "proactive", micro: 1_000_000n });
     await reply({ agent: a!, ownerId: owner.id, lane: "own", micro: 50_000_000n, caller: owner.id });
     await seedRun(db, { ownerId: owner.id, agent: a!, lane: "others", hold: 500_000n, admittedAt: new Date() });
-    expect((await use(owner)).json).toMatchObject({ limit: "300", used: "4", proactive: "1", reached: false });
+    expect((await use(owner)).json).toMatchObject({ limit: "300", used: "4", charged: "4", proactive: "1", reached: false });
     const put = await api(app, owner, "PUT", "/api/me/others-limits", { points: "4.2" });
     expect([put.status, put.json]).toEqual([200, { points: "4.2" }]);
     // The running reply's hold is no use: 4 settled is under 4.2.

@@ -295,7 +295,7 @@ async function renderNoticeDetail(
     // they work again is the event's `resetsAt`, which the web says in its viewer's clock (task TZ); these words name no time and no 今天,
     // which is not the accounting day for most of the world.
     case "others_limit_reached":
-      return { text: `别人用你的 Agent 已经花到每天上限 ${e.points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。` };
+      return { text: `访客已用完每天的额度 ${e.points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。` };
     case "agent_quieted":
       return { text: `「${n(e.agentId)}」暂时不主动发言，需要时可以 @ 一下` };
     // The disclosure of a social conversation (system UI text, in no Agent's voice): who watches it. Two owners: their names joined by 、.

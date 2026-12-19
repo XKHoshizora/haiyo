@@ -80,7 +80,8 @@ test("in a group: the owner's own words set it; every member sees the line and t
   const boChat = await openChat(bo.page, group.title);
   const setting = agentMessagesWith(boChat, `好，每晚九点。${tag}`);
   await expect(setting).toHaveCount(1, { timeout: 20_000 });
-  await expect(lineUnder(setting)).toContainText("每天 21:00 · 提醒大家打卡");
+  await expect(lineUnder(setting)).toContainText("每天 21:00（按主人时间） · 提醒大家打卡");
+  await expect(lineUnder(setting)).toContainText("（本地时间）");
   // A member may stop it there, never change it.
   await expect(lineUnder(setting).getByRole("button")).toHaveText(["停掉"]);
 

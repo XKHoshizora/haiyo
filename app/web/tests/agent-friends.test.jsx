@@ -483,6 +483,26 @@ describe("Agent groups", () => {
     expect(inMain().getByText(/已申请/)).toBeTruthy();
   });
 
+  it("a declined visit no longer waits for approval", async () => {
+    const app = await open({ groups: true, api: {
+      openAgentContact: vi.fn(async () => ({ state: "needs_approval" })),
+      addAgentContact: vi.fn(async () => ({ state: "requested" })),
+    } });
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    await click(screen.getByRole("button", { name: "发起群聊" }));
+    const modal = within(screen.getByRole("dialog", { name: "发起群聊" }));
+    await click(modal.getByRole("checkbox", { name: /团子/ }));
+    await click(modal.getByRole("button", { name: "打开对话" }));
+    await click(inMain().getByRole("button", { name: "申请对话" }));
+    app.transport.handlers.agentContacts = () => ({
+      mine: [{ agentId: TUAN, state: "ended", since: new Date().toISOString(), until: null, ended: "declined", conversationId: null }],
+      waiting: [],
+    });
+    await push(app.transport, { type: "social" });
+    await flush();
+    expect(inMain().getByRole("button", { name: "申请对话" }).disabled).toBe(false);
+  });
+
   it("the Agent page opens the same picker with my Agent already checked and a suggested title", async () => {
     const createGroup = vi.fn(async () => ({ id: CHAT }));
     await openOthersTab({ groups: true, api: { createGroup } });
@@ -719,4 +739,19 @@ it("contacts leads to the waiting friendship on my Agent's page without adding i
   expect(Boolean(link)).toBe(true);
   await click(link);
   expect(Boolean(inMain().queryByRole("list", { name: "好友申请" }))).toBe(true);
+});
+
+it("the Agent's friends can be read again after a temporary failure", async () => {
+  const getAgentFriends = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValue(friendsOf());
+  await openOthersTab({ api: { getAgentFriends } });
+  await click(inMain().getByRole("button", { name: "重试" }));
+  expect(inMain().getByRole("region", { name: "小助手的好友" })).toBeTruthy();
+});
+
+it("a failed incoming friendship list offers a retry", async () => {
+  const listAgentFriends = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValue(friendsOf());
+  await open({ api: { listAgentFriends } });
+  await click(rail(/^通讯录/));
+  await click(within(document.querySelector(".list-col")).getByRole("button", { name: "重试" }));
+  expect(listAgentFriends).toHaveBeenCalledTimes(2);
 });

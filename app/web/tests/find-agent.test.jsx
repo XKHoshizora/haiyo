@@ -295,6 +295,22 @@ describe("the one Agent card (D9): every way of finding an Agent ends in it", ()
     expect(top().getByRole("button", { name: "添加厨师" }).disabled).toBe(true);
   });
 
+  it.each(["live", "ended"])("an open application follows the owner's decision (%s)", async (state) => {
+    const api = routes();
+    api.addAgentContact.mockResolvedValueOnce({ state: "requested", until: new Date(NOW + 7 * 86_400_000).toISOString() });
+    const app = await openCard(api);
+    await click(top().getByRole("button", { name: "添加厨师" }));
+    app.transport.handlers.agentContacts = () => ({
+      mine: [{ agentId: AGG, state, conversationId: state === "live" ? SC : null, since: new Date(NOW).toISOString(), until: null, ended: state === "ended" ? "declined" : null }],
+      waiting: [],
+    });
+    await push(app.transport, { type: "social" });
+    await flush();
+    expect(top().queryByText(/等对方同意/)).toBeNull();
+    if (state === "ended") expect(top().getByRole("button", { name: "添加厨师" }).disabled).toBe(false);
+    else expect(top().getByRole("button", { name: "发消息" })).toBeTruthy();
+  });
+
   it("let in at once: 「已添加」, both dialogs close and that new conversation opens", async () => {
     const api = routes();
     const app = await openCard(api);
@@ -493,7 +509,7 @@ describe("a person's profile (D10): name, account name, how we stand, and their 
     expect(top().getByRole("button", { name: "添加安安" })).toBeTruthy();
   });
 
-  it("when the exact step is refused (429) the person is shown without the Agent list and without an error", async () => {
+  it("a rate-limited profile keeps the person and retries the Agent list", async () => {
     const api = routes();
     await open({ api });
     await openAdd();
@@ -503,9 +519,9 @@ describe("a person's profile (D10): name, account name, how we stand, and their 
     api.searchPrincipals.mockRejectedValueOnce(apiError(429, "rate_limited"));
     await click(within(inDialog().getByRole("list", { name: "好友" })).getByRole("button", { name: /小安/ }));
     expect(top().getByRole("heading", { name: "小安" })).toBeTruthy();
-    expect(top().queryByRole("list", { name: "小安的 Agent" })).toBeNull();
-    expect(dialogs().at(-1).querySelector('[role="alert"]')).toBeNull();
-    expect(toastText()).toBeNull();
+    api.searchPrincipals.mockResolvedValueOnce({ circle: [], exact: { person: CIRCLE[0], agents: [CIRCLE[1]] } });
+    await click(top().getByRole("button", { name: "重试" }));
+    expect(top().getByRole("list", { name: "小安的 Agent" })).toBeTruthy();
   });
 
   it("the contact card of a friend lists their Agents too", async () => {
@@ -575,17 +591,13 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().queryByTestId("social-disclosure")).toBeNull();
   });
 
-  it("a card refused for its limit (429) is drawn as one not to be found: the member list's face, nothing more, and asked again next time", async () => {
+  it("a rate-limited member card can be read again in place", async () => {
     const api = routes({ agentCard: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) });
     await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
     await click(within(memberRow("厨师")).getAllByRole("button")[0]);
-    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭", "备注名未设置"]);
-    expect(dialogs().at(-1).querySelector('[role="alert"]')).toBeNull();
-    expect(dialogs().at(-1).textContent).not.toMatch(/主人|频繁/);
-    await click(top().getByRole("button", { name: "关闭" }));
     api.agentCard.mockResolvedValueOnce(profile(AGG, "bo.cook", "厨师", BO, "阿波"));
-    await click(within(memberRow("厨师")).getAllByRole("button")[0]);
+    await click(top().getByRole("button", { name: "重试" }));
     expect(api.agentCard).toHaveBeenCalledTimes(2);
     expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
   });
@@ -694,16 +706,14 @@ describe("a share link /a/<id> (D2, D3)", () => {
     expect(dialogs()).toHaveLength(0);
   });
 
-  it("a card refused for its limit (429) reads as one not to be found, and opening the link again asks again", async () => {
+  it("a rate-limited share link stays open and retries the original card", async () => {
     history.replaceState(null, "", `/a/${AGG}`);
     const api = routes({ agentCard: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) });
     await open({ api });
-    expect(toastText()).toBe("没有找到这个账号。");
-    expect(dialogs()).toHaveLength(0);
-    cleanup();
-    history.replaceState(null, "", `/a/${AGG}`);
+    expect(toastText()).toBeNull();
+    expect(top().getByRole("alert").textContent).toContain("名片暂时无法读取");
     api.agentCard.mockResolvedValueOnce(profile(AGG, "bo.cook", "厨师", BO, "阿波"));
-    await open({ api });
+    await click(top().getByRole("button", { name: "重试" }));
     expect(api.agentCard).toHaveBeenCalledTimes(2);
     expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
   });

@@ -217,6 +217,7 @@ describe("the contacts page", () => {
     const live = within(rowOf("小帮手"));
     expect(live.getByRole("button", { name: "聊天" })).toBeTruthy();
     expect(screen.getByText("等主人同意")).toBeTruthy();
+    expect(rowOf("阿波").textContent).toContain("@bo");
     const wait = within(rowOf("阿波"));
     await click(wait.getByRole("button", { name: "同意" }));
     expect(api.approveAgentContact).toHaveBeenCalledWith(AG1, BO);

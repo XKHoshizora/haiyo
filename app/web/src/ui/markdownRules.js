@@ -104,7 +104,7 @@ export const isKatexRootClass = (name) => name === "katex" || name === "katex-di
  * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
-  `active app appellation-rows apply-box approvals attachment-image auth-card auth-foot auth-form auth-head auth-page auth-submit avatar
+  `active agent-detail app appellation-rows apply-box approvals attachment-image auth-card auth-foot auth-form auth-head auth-page auth-submit avatar
   avatar-adjust avatar-dot avatar-editor avatar-fallback avatar-frame avatar-img avatar-stage avatar-stage-note avatar-stage-picture avatar-zoom back badge blocker blocks-rows boxed brand-mark brand-name btn btn-danger cite
   btn-primary btn-sm btn-text bubble card card-actions card-head card-title chat chat-head chat-head-actions chat-search
   chat-title check checks compact composer composer-hint composer-input composer-resize composer-row composer-tools

@@ -409,9 +409,9 @@ describe("creating an Agent", () => {
       expect(list().textContent).toContain("你好，我是 MyBot。");
     });
 
-    it("a set-up greeting that failed (or was refused: no points) replaces the line with the failed-reply line, which says that any message starts the set-up — no 重试, no animation left", async () => {
+    it("a set-up greeting that failed at the provider replaces the line with the failed-reply line, which says that any message starts the set-up — no 重试, no animation left", async () => {
       const app = await created();
-      await runPush(app, { status: "failed", error: "no_quota", retryable: false });
+      await runPush(app, { status: "failed", error: "provider_rejected", retryable: false });
       expect(list().querySelector("li.greeting-wait")).toBeNull();
       expect(list().querySelector("li.streaming")).toBeNull();
       const failed = list().querySelector("li.run-status");
@@ -427,7 +427,7 @@ describe("creating an Agent", () => {
 
     it("an Agent that answers only when called: its failed set-up greeting says to call it — an ordinary message would start nothing", async () => {
       const app = await created({ replyMode: "mention" });
-      await runPush(app, { status: "failed", error: "no_quota", retryable: false });
+      await runPush(app, { status: "failed", error: "provider_rejected", retryable: false });
       const failed = list().querySelector("li.run-status");
       expect(failed.textContent).toContain("在消息里 @MyBot，就会开始设定。");
       expect(failed.textContent).toContain(greetingFailedNext("MyBot", true));
@@ -3472,4 +3472,31 @@ describe("联网搜索 (only while the site offers web search)", () => {
     await openEditOf({ webSearch: true }, { ...MODELS, webSearchAvailable: true, webSearchPoints: "<b>1</b>" });
     expect(inMain().getByText("搜索词会发给外部的搜索服务。").id).toBe(sw().getAttribute("aria-describedby"));
   });
+});
+
+it("a short landscape screen scrolls the Agent header away with the content", async () => {
+  await openAgents({ agents: [agentOf(AG1)] });
+  await openRow("小助手");
+  const page = inMain().getByRole("region", { name: "Agent 管理" });
+  const css = parseCss(read("src/styles.css"));
+  const decl = (selector) => Object.assign({}, ...rulesFor(css, selector, "(max-height: 480px)").map((r) => r.decl));
+  expect(page.matches(".agent-detail")).toBe(true);
+  expect(decl(".agent-detail")["overflow-y"]).toBe("auto");
+  expect(decl(".agent-detail > .page-body")).toMatchObject({ flex: "none", overflow: "visible" });
+});
+
+it("a failed Agent list and the incomplete detail share one retry", async () => {
+  const listAgents = vi.fn().mockRejectedValueOnce(apiError(503, "busy")).mockResolvedValue({ agents: [agentOf(AG1)] });
+  await openApp({
+    sync: () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1)]),
+    api: formApi({ listAgents }),
+    handlers: { agents: () => { throw apiError(503, "busy"); }, models: () => MODELS },
+  });
+  await goAgents();
+  expect(inList().getByRole("button", { name: "重试" })).toBeTruthy();
+  await openRow("小助手");
+  await click(inMain().getByRole("button", { name: "重试" }));
+  expect(listAgents).toHaveBeenCalledTimes(2);
+  expect(inMain().getByRole("tab", { name: "资料" })).toBeTruthy();
+  expect(inList().queryByRole("button", { name: "重试" })).toBeNull();
 });

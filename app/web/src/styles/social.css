@@ -261,3 +261,5 @@
 @media (pointer: coarse) {
   .agent-friend-offer .btn, .agent-friends .btn, .friend-chat-bar .btn { min-height: 44px; }
 }
+
+.contact-handle { display: block; overflow-wrap: anywhere; font-size: 13px; }

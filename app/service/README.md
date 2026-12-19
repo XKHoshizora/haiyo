@@ -1911,10 +1911,10 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   read from its reply (`helloLine`). The answer carries the run, queued (`greeting`, a Run with `greets: true`), so the
   client shows it being written at once; you are pushed the run, it streams as any reply, and its message is unread for
   you like any. Not queued (no model, over your replies a minute): no `greeting`, and the client shows its own hint in the
-  empty conversation (和 {name} 说点什么吧。). When a hello cannot be made (no money, the model service down) the run ends
-  `cancelled` with no error (no failure, no 重试): there is simply no Agent message. When a set-up greeting cannot be made
+  empty conversation (和 {name} 说点什么吧。). When a hello cannot be made the run ends `cancelled` with no error.
+  For a paid model the empty chat checks the current balance and offers a model change if a free choice is available. When a set-up greeting cannot be made
   the run ends `failed` as it failed, `retryable: false` (a greeting is never retried): the client shows its failed-reply
-  line, saying that any message of yours starts the set-up. `personaVersion` is 1 when a persona was given. An Agent with
+  line, pointing to a model change or balance for insufficient points, or inviting a message to start the set-up otherwise. `personaVersion` is 1 when a persona was given. An Agent with
   no persona interviews you about who it should be and proposes a persona (Persona proposals, below).
 
 #### `POST /api/agents/draft-persona`
@@ -4113,7 +4113,7 @@ not changed. What was read is stored as the listing snapshot, a new revision. �
 "vision", "pdf", "reasoning", "chat", "known", "label"?, "contextTokens"?, "reasoningLevels"?, "reportedTools"?,
 "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "added", "via"?, "unavailable"?, "declared"?}], "source":
 "upstream" | "sibling" | "catalogue", "unlisted": [interfaces], "listingRev"}`: every name once, by the order of the
-addresses (their first interface in `ENDPOINT_ORDER`) and then of each list, at most 500 entries. `added`: the provider's
+addresses (their first interface in `ENDPOINT_ORDER`) and then of each list, the complete discovery snapshot (up to 1 000 entries). `added`: the provider's
 saved `models` already has that name. `via`, or `unavailable` with `declared`: how the model would be called once the
 sync is applied (a saved model with its stored choice and the sources it would keep; a new one with this listing's
 sources). `unlisted`: the interfaces whose address gave no list. `listingRev`: the revision to send back with the `PATCH`
@@ -5771,7 +5771,7 @@ passes it: the approval is then answered 409 `not_requested`, as for a block mad
 
 #### `DELETE /api/agent-contacts/:agentId/:subjectId`
 
-*Session: required.* Ends an access (ring 1a): by the owner it is `removed` (a live row), by the subject `left` (a live or waiting one). → 200 `{"ok": true}`; 404 `not_found` for anyone
+*Session: required.* Ends only the named subject's access (ring 1a): by the owner it is `removed` (a live row), by the subject `left` (a live or waiting one). → 200 `{"ok": true}`; 404 `not_found` for anyone
 else and for a row that is not there or ended already. Only while `ERRANDS.enabled`: a subject that is an Agent may also be withdrawn by its
 owner (`left`: 撤回申请 of an errand's request); with errands off that owner is answered 404 as anyone else.
 
@@ -5884,7 +5884,7 @@ changed and the card can be answered again); 422 `note_refused`. Limit: 30 a min
 
 #### `GET /api/me/others-use`
 
-*Session: required.* Live whatever `SOCIAL.enabled` says (step L). Limit: 60 a minute. → 200 `{"limit", "used", "proactive",
+*Session: required.* Live whatever `SOCIAL.enabled` says (step L). Limit: 60 a minute. → 200 `{"limit", "used", "charged", "proactive",
 "ownKeyPoints", "reached": boolean, "byPerson": [{"person": {"id", "handle", "displayName", "avatarVersion"}, "points"}], "stopped":
 [{"person": {…}, "since"}], "notice": boolean}`: what others' use of your Agents has used today, against your one number (Agents and
 runs, The owner's number for others' use). Every amount is a string of points, as money is on the wire. Nobody but you is ever shown
@@ -5893,7 +5893,8 @@ any of it (a visitor or co-member never learns your number, their use or what is
 - `limit`: your number, else `OTHERS.pointsPerDay` (`"300"`): one per owner, for all your Agents together (never multiplied by their
   number) and for both lanes others cause (calls on your Agents, and replies nobody asked for).
 - `used`: others' use today, the one measure admission decides by (`othersUseToday`): what those replies were charged, settled, plus
-  `ownKeyPoints` (`"6"`) for each reply chain on your own provider key admitted today — counted, never charged. What running replies
+  at least `ownKeyPoints` (`"6"`) per admitted chain on your own key, a zero-priced site model, or an external Agent billed by key or vendor.
+  The reported cost counts when higher. `charged` is the settled part alone (free allowance and balance). What running replies
   hold is not in it. `proactive` is the part of it your Agents' replies nobody asked for are (no caller: in no `byPerson` row).
 - `reached`: `used` has reached `limit`: the next reply for others is refused (its sender reads why on their message, and you are told
   once a day in the Agent's own conversation).
@@ -5907,7 +5908,7 @@ any of it (a visitor or co-member never learns your number, their use or what is
   too and the profile also offers 停止往来 (with it off they are plain names, and no profile offers a new stop). The page itself has neither control.
 - `notice`: true while you have a live Agent that was made before migration 074 ran, have not seen the one-time notice (`POST /api/me/others-limits/seen`) and your account row is older
   than that moment (the row is made at your first Agent, metered reply or grant, not at sign-up; an owner who joined after the change is
-  told nothing about a change they never had). The web says “别人用你的 Agent，每天合计最多花 {limit} 点。” with a link to the page.
+  told nothing about a change they never had). The web says “别人用你的 Agent，每天共用额度 {limit} 点。” with a link to the page.
 
 #### `PUT /api/me/others-limits`
 

@@ -16,6 +16,7 @@ import { LabLogo } from "../ui/LabLogo.jsx";
 import { convTitle, groupCounts, isMyAgent, myAgents, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { refusalText, settled, useAction } from "./useAction.js";
+import { ReadFailure } from "./ReadFailure.jsx";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { LearnedStrip } from "./LearnedStrip.jsx";
@@ -605,7 +606,7 @@ export function AgentsList() {
   // An Agent known only by name (its record not loaded, e.g. the list failed on this connection): asked for once more
   // when the page opens (only then: the connection loads the list by itself).
   useEffect(() => {
-    if (unloaded) actions.loadAgents();
+    if (unloaded || state.agentListFailed) actions.loadAgents();
   }, []);
   const row = (a) => (
     <li key={a.id}>
@@ -630,7 +631,7 @@ export function AgentsList() {
                   <LabLogo lab={modelLab(state, a.model)} size={16} />
                   {modelLabel(state, a.model) ?? "未选择模型"}
                 </>
-              ) : "正在读取…"}</span>
+              ) : state.agentListFailed ? "资料暂时无法读取" : "正在读取…"}</span>
           </span>
         </span>
       </button>
@@ -651,9 +652,10 @@ export function AgentsList() {
       {othersStateOf(use) === "reached" && <p className="list-note others-reached" role="status">{othersStateText(use)}</p>}
       <p className="list-note">这里只列出你拥有的 Agent。</p>
       <ul className="rows agent-rows">
+        {state.agentListFailed && <li><ReadFailure retry={actions.loadAgents}>Agent 列表暂时无法读取。</ReadFailure></li>}
         {live.map(row)}
         {agents.length === 0 && !state.loaded && <LoadingRow />}
-        {live.length === 0 && state.loaded && <li className="rows-empty">还没有 Agent，点右上角的“+”创建一个</li>}
+        {live.length === 0 && state.loaded && !state.agentListFailed && <li className="rows-empty">还没有 Agent，点右上角的“+”创建一个</li>}
         {/* The entry stays where it is: the deleted Agents open below it (so it never moves away from the press, and keeps the focus). */}
         {gone.length > 0 && (
           <li key="gone-toggle">
@@ -719,7 +721,7 @@ function Conversations({ agent }) {
 function AgentMemory({ agent }) {
   const memory = useMemoryRoom(agent.id);
   const { room, failure } = memory;
-  if (!room) return failure ? <p className="field-msg" role="alert">{failure}</p> : <p className="muted">正在读取…</p>;
+  if (!room) return failure ? <ReadFailure retry={memory.reload}>{failure}</ReadFailure> : <p className="muted">正在读取…</p>;
   return (
     <>
       <LearnedStrip agent={agent} memory={memory} />
@@ -836,7 +838,7 @@ function AgentDetail({ agent }) {
   const thinks = agentThinks(state, agent);
 
   return (
-    <section className="page" aria-label="Agent 管理">
+    <section className="page agent-detail" aria-label="Agent 管理">
       <button type="button" className="back only-mobile" onClick={up}>
         <ChevronLeft size={20} aria-hidden="true" /> 返回我的 Agent
       </button>
@@ -878,7 +880,7 @@ function AgentDetail({ agent }) {
       </header>
       {!agent.loaded ? (
         <div className="page-body">
-          <p className="muted">正在读取资料…</p>
+          {state.agentListFailed ? <ReadFailure retry={actions.loadAgents}>资料暂时无法读取。</ReadFailure> : <p className="muted">正在读取资料…</p>}
         </div>
       ) : (
         <>
@@ -945,7 +947,7 @@ function AgentDetail({ agent }) {
             {tab === "convs" && <Conversations agent={agent} />}
             {tab === "activity" && live && <AgentActivity key={agent.id} agent={agent} />}
             {tab === "timers" && live && <AgentTimers key={agent.id} agent={agent} />}
-            {tab === "memory" && live && <AgentMemory agent={agent} />}
+            {tab === "memory" && live && <AgentMemory key={agent.id} agent={agent} />}
             {tab === "others" && othersOn && <AgentOthersTab key={agent.id} agent={agent} />}
             {tab === "waiting" && waitingOn && <WaitingList key={agent.id} agent={agent} />}
           </div>
