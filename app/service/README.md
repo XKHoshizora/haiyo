@@ -5327,8 +5327,8 @@ owner also removes their Agent.
 
 #### `POST /api/conversations/:id/messages/:seq/recall`
 
-*Session: required.* Send `{}` to recall your own text, picture, file, recording or album in a direct chat, a group or your own
-Agent conversation. The service must receive the request before two minutes have elapsed since sending.
+*Session: required.* Send `{}` to recall your own text, picture, file, recording or album in any conversation you can still see,
+including a visitor chat or an errand thread. The service must receive the request before two minutes have elapsed since sending.
 Returns `200 {"ok":true}`, including repeats after a successful recall. At or after two minutes a first attempt
 returns 409 `recall_expired`. Missing, invisible or ineligible messages (including cards, taps, desk records,
 system notices and other senders' messages) return 404 `not_found`.

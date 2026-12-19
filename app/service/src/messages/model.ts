@@ -148,7 +148,7 @@ export interface AttachmentRef {
    * pictures, in the order the Agent listed them, that THIS reader can see (each fetched as any attachment). Absent when it was drawn
    * from words, and when the reader can see none of them.
    */
-  from?: Array<{ id: string; name: string }>;
+  from?: Array<{ id: string; name: string; seq: number }>;
   /**
    * ON THE WIRE ONLY, never stored in a body: a workbook an Agent's reply made (design 2026-12-16 §3; migration 160) — its first sheet's
    * first rows, as its card shows them under it. Absent on every other file.
@@ -597,7 +597,7 @@ const wireAttachmentSchema = z.object({
   /** An Agent's reply picture whose original is kept (migration 094): its size and type; download `GET /api/pictures/:id/original`. */
   original: z.object({ size: z.number(), type: z.string() }).optional(),
   /** An Agent's reply picture made from pictures: those of them this reader can see, in order (small on the picture's card). */
-  from: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+  from: z.array(z.object({ id: z.string(), name: z.string(), seq: z.number().int().positive() })).optional(),
   /**
    * A file an Agent's reply made: a workbook's first rows of its first sheet, already as they show; a Word file's or a PDF's title and
    * first lines (and a PDF's pages). Small under its card.

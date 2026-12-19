@@ -449,21 +449,23 @@ it("updating an old choice during a reply leaves its stream and group status alo
   expect(box.model.runs[A1].posted).toBe(true);
 });
 
-it("a recall missed offline also clears a held message older than the newest 30 on reconnect", async () => {
+it("a removal missed offline clears the held copy from the sync's list, without reading messages one by one", async () => {
   const room = group(G1, { lastSeq: 31, readSeq: 31 });
-  const recent = wire(G1, 1, ANN, "needle", { createdAt: new Date().toISOString() });
+  const recent = wire(G1, 1, ANN, "needle", { createdAt: new Date(0).toISOString() });
   const latest = range(G1, 2, 31);
-  const t = fakeTransport({
-    sync: () => syncOf([room], [recent, ...latest]),
-    message: () => ({ message: { ...recent, removed: true, recalled: true, text: "" } }),
-  });
+  const t = fakeTransport({ sync: () => syncOf([room], [recent, ...latest]) });
   const { box, timers } = run(t);
   await settle();
-  t.handlers.sync = () => syncOf([room], latest);
+  box.model.windows[G1] = { messages: [recent] };
+  t.handlers.sync = () => ({ ...syncOf([room], latest), removed: [{ conversationId: G1, seq: 1, recalled: true }, { conversationId: G1, seq: 2 }, { conversationId: "unknown", seq: 9 }] });
   t.socket.drop(1006);
   timers.advance(timers.delays()[0]);
   await settle();
-  expect(box.model.messages[G1][0]).toMatchObject({ recalled: true, text: "" });
+  expect(box.model.messages[G1][0]).toMatchObject({ seq: 1, removed: true, recalled: true, text: "" });
+  expect(box.model.messages[G1][1]).toMatchObject({ seq: 2, removed: true, text: "" });
+  expect(box.model.messages[G1][1].recalled).toBeUndefined();
+  expect(box.model.windows[G1].messages[0]).toMatchObject({ removed: true, recalled: true, text: "" });
+  expect(t.agentLog.filter(([kind]) => kind === "message")).toEqual([]);
 });
 
 it("reconnecting refreshes old and detached polls once in each group, including closed results", async () => {

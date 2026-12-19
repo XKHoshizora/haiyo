@@ -1,5 +1,5 @@
 import { holdBlob } from "../attachments/pending.ts";
-import { isAgentGroup, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
+import { lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { notDesk } from "./model.ts";
@@ -8,8 +8,7 @@ import { forgetRemovedContext } from "./removed.ts";
 /** The conversation lock orders recalls with sends, membership changes and summary writes.
  * Use the transaction start on the same clock as created_at so waiting on the lock costs the sender no time. */
 export async function recallMessage(t: Tx, senderId: string, conversationId: string, seq: number): Promise<boolean> {
-  const conversation = await lockConversation(t, conversationId);
-  if (!conversation || (conversation.type === "agent_social" && !(await isAgentGroup(t, conversationId)))) throw notFound();
+  if (!(await lockConversation(t, conversationId))) throw notFound();
   const { rows } = await t.query<{ id: string; recalled: boolean; expired: boolean }>(
     `select m.id, m.body -> 'recalled' = 'true'::jsonb as recalled,
             now() >= m.created_at + interval '2 minutes' as expired

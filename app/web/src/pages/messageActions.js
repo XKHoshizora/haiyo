@@ -127,7 +127,7 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
     for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });
   }
   const expiresAt = Date.parse(msg.createdAt) + 120_000;
-  if (conv?.id && (["human", "agent", "group"].includes(conv.type) || conv.social?.kind === "group") && msg.from === ME && canReply(msg) &&
+  if (conv?.id && msg.from === ME && canReply(msg) &&
       Number.isSafeInteger(msg.seq) && !msg.card && msg.tap === undefined && !msg.desk && serverNow() < expiresAt) {
     out.push({
       id: "recall", label: "撤回", icon: Undo2, expiresAt,

@@ -22,7 +22,6 @@
 import { defaultTimers } from "../timers.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
-import { serverNow } from "../api/serverClock.js";
 import { openSocket } from "../api/socket.js";
 import { createOrder, holdAgent, holdAgentGone, holdAgentList, lookKey } from "./order.js";
 import {
@@ -174,7 +173,6 @@ export function start(
   let retryTimer = null;
   let attempt = 0;
   let liveSince = null;
-  let disconnectedAt = null;
   let buffering = true;
   let buffer = [];
   /**
@@ -362,24 +360,19 @@ export function start(
       return;
     }
     const before = getModel();
-    setModel(applySync(before, res));
+    // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read:
+    // the service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push.
+    setModel((res.removed ?? []).reduce((m, r) => applyRemoved(m, r.conversationId, r.seq, r.recalled === true), applySync(before, res)));
     // Agent conversations: the run of each new one (of every one, the first time on this connection), the Agent of
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
     const after = getModel();
-    const refreshed = new Set(res.messages.map(m => `${m.conversationId}:${m.seq}`));
     for (const conv of Object.values(after.conversations)) {
       // Poll answers never advance a conversation's sequence. Even a closed
       // card outside the sync window can have changed when a voter left.
       if (agentNeed.cardsAll) {
         const held = [...(after.messages[conv.id] ?? []), ...(after.windows[conv.id]?.messages ?? [])];
         const polls = new Set(held.filter(m => m.card?.mode).map(m => m.seq));
-        // A sender could have recalled a recent message while this tab was offline. Reuse the poll
-        // refresh queue for any such rows that have already slid out of the newest 30.
-        for (const m of held) {
-          if (disconnectedAt !== null && !m.removed && (m.kind === "text" || m.kind === "file") &&
-              Date.parse(m.createdAt) + 120_000 > disconnectedAt && !refreshed.has(`${conv.id}:${m.seq}`)) polls.add(m.seq);
-        }
         if (polls.size) agentNeed.polls.set(conv.id, polls);
       }
       if (conv.type !== "agent") continue;
@@ -826,7 +819,6 @@ export function start(
   function retry(delay = null) {
     if (!alive || paused) return;
     if (liveSince !== null && now() - liveSince >= STABLE_MS) attempt = 0;
-    if (liveSince !== null) disconnectedAt = serverNow();
     liveSince = null;
     setStatus("reconnecting");
     let wait = delay;
@@ -861,7 +853,6 @@ export function start(
     if (!alive || paused) return;
     paused = true;
     clearConnection();
-    if (liveSince !== null) disconnectedAt = serverNow();
     liveSince = null;
     setStatus("idle");
   }

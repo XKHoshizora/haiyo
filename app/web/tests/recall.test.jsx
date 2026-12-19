@@ -46,6 +46,12 @@ it("offers recall only on my sent ordinary messages and expires even in an open 
   expect(offered({})).toBe(false);
 });
 
+it.each([["a visitor chat", [ME_ID, "agent"]], ["an errand thread", ["agent", "other"]]])("offers recall on my own ordinary line in %s", (_, participants) => {
+  const conv = { id: G1, type: "agent_social", social: { participants } };
+  const msg = { ...sent(), from: "me", status: "sent" };
+  expect(messageActions({ state: {}, conv, msg, actions: {} }).some(a => a.id === "recall")).toBe(true);
+});
+
 it("one tap immediately replaces my message and preview with a quiet line and a failed recall gives the original back", async () => {
   const pending = deferred();
   const recallMessage = vi.fn(() => pending.promise);

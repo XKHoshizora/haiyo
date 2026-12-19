@@ -7,14 +7,19 @@ import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { wave } from "./helpers/audio.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
+import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, issueTicket, tryConnect } from "./helpers/ws.ts";
 
 const gateway = scriptedGateway();
 const { blobs } = useProbeBlobs("af-recall-");
-const { app, db } = useApp({ env: { ...SITE_ENV, ATTACHMENTS_PER_MESSAGE: "10" }, blobs, models: gateway, agentWorker: false });
+const { app, db } = useApp({
+  env: { ...SITE_ENV, ATTACHMENTS_PER_MESSAGE: "10", ERRANDS: JSON.stringify({ enabled: true }) },
+  config: SOCIAL_ON, blobs, models: gateway, agentWorker: false,
+});
 afterEach(async () => { await closeAllSockets(); });
 
 const recall = (who: Actor, id: string, seq: number) => api(app, who, "POST", `/api/conversations/${id}/messages/${seq}/recall`, {});
@@ -70,6 +75,24 @@ it("only the sender can recall a direct message, and a repeat still succeeds aft
   expect(await messageAlert(db, app.deps.config, b.id, id, seq, "full")).toBeNull();
 }, 120000);
 
+it("a visitor can recall their own file in a chat with someone else's Agent", async () => {
+  const owner = await signUp(app, "recallowner");
+  const visitor = await signUp(app, "recallvisitor");
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+  const { conversationId: id } = await seedSocial(app, { owner, agentId: agent.id, visitor });
+  const attachmentId = await upload(visitor, id, "note.txt", "file");
+  const seq = await send(visitor, id, "caption", { attachmentId });
+  expect((await recall(owner, id, seq)).status).toBe(404);
+  expect((await recall(visitor, id, seq)).status).toBe(200);
+});
+
+it("a person can recall their own line in an errand thread", async () => {
+  const a = await signUp(app, "recallerrand");
+  const { s } = await seedErrand(app, { a, state: "open" });
+  const seq = await send(a, s!, "interjection");
+  expect((await recall(a, s!, seq)).status).toBe(200);
+});
+
 it("every member gets the same empty row and a recalled quote on push, sync, catch-up and history", async () => {
   const a = await signUp(app, "recallc");
   const b = await signUp(app, "recalld");
@@ -93,6 +116,8 @@ it("every member gets the same empty row and a recalled quote on push, sync, cat
       expect(JSON.stringify(messages).includes("recallgroupneedle")).toBe(false);
     }
     expect((await api(app, who, "GET", `/api/conversations/${id}/search?q=recallgroupneedle`)).json.messages).toHaveLength(0);
+    // A client that was away reads the removal in its next sync, however old the message is by then.
+    expect((await api(app, who, "GET", "/api/sync")).json.removed).toContainEqual({ conversationId: id, seq, recalled: true });
   }
 }, 120000);
 
@@ -138,3 +163,19 @@ it("an Agent's later context, quotes and summary input omit recalled words and f
   const placed = await readPlaced(db, reader, 0, last, 50);
   expect(placed.some(m => m.seq === seq || m.seq === queued)).toBe(false);
 }, 120000);
+
+it("a sync lists a recent removal only to those who could see the message, and not an old one", async () => {
+  const a = await signUp(app, "replaya");
+  const b = await signUp(app, "replayb");
+  const c = await signUp(app, "replayd");
+  const late = await signUp(app, "replayc");
+  const id = await group(app, a, "replay", [b, c]);
+  const seq = await send(a, id, "gone");
+  await befriend(app, a, late);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: late.id })).status).toBe(201);
+  expect((await recall(a, id, seq)).status).toBe(200);
+  expect((await api(app, b, "GET", "/api/sync")).json.removed).toEqual([{ conversationId: id, seq, recalled: true }]);
+  expect((await api(app, late, "GET", "/api/sync")).json.removed).toBeUndefined();
+  await db.query("update messages set removed_at = now() - interval '8 days' where conversation_id = $1 and seq = $2", [id, seq]);
+  expect((await api(app, b, "GET", "/api/sync")).json.removed).toBeUndefined();
+});
