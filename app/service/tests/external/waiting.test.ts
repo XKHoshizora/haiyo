@@ -5,7 +5,7 @@ import {
   createWaitingSeam,
   dismissWaiting,
   ENVELOPE_ITEMS,
-  expireWaiting,
+  expireDue,
   ITEM_CALLS,
   leaveWaiting,
   listWaiting,
@@ -870,7 +870,7 @@ describe("a released call's run, its end, and the one active run of a pair", () 
         expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
         expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
         t = await pastExpiry(t, a.id);
-        expect(await expireWaiting(t)).toBe(0);
+        expect((await expireDue(t)).expired).toBe(0);
         expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
         expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("gone");
       });
@@ -956,10 +956,10 @@ describe("expiry: each call its own seven days, never renewed; never silently un
       // Both arrived six days ago. b is ignored before its days are over.
       await age(t, "agent_id = $1", [w.x.id], "6 days");
       await dismiss(t, w, [b.id]);
-      expect(await expireWaiting(t)).toBe(0);
+      expect((await expireDue(t)).expired).toBe(0);
       expect((await receiptsFor(t, w.ned.id, w.g))[0]!.text).toBe("外接助手 暂时不能自动回复，已告诉 主人甲。");
       t = await pastExpiry(t, a.id, b.id);
-      expect(await expireWaiting(t)).toBe(1);
+      expect((await expireDue(t)).expired).toBe(1);
       expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state, c.why])).toEqual([
         [a.id, "expired", "days"],
         [b.id, "dismissed", null],
@@ -1056,7 +1056,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
         if (act === "dismiss") expect((await dismiss(t, w, [id])).calls[0]!.outcome).toBe("dismissed");
         else if (act === "expire") {
           await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
-          expect(await expireWaiting(t)).toBe(1);
+          expect((await expireDue(t)).expired).toBe(1);
         } else {
           const run = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
           expect(await runOf(t, run)).toMatchObject({ calls: [seq], covers: since, step: "report" });
@@ -1085,7 +1085,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
         [more.seq, "expired", ended],
       ];
       expect(await lines()).toEqual(both);
-      expect(await expireWaiting(t)).toBe(1);
+      expect((await expireDue(t)).expired).toBe(1);
       expect(await lines()).toEqual(both);
     });
   });
@@ -1262,9 +1262,9 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     await withExt(async (t) => {
       const { e, seq } = await lateReport(t, w);
       expect(await marker(t, e.errand.id)).toBe("late");
-      expect(await expireWaiting(t)).toBe(0);
+      expect((await expireDue(t)).expired).toBe(0);
       await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
-      expect(await expireWaiting(t)).toBe(1);
+      expect((await expireDue(t)).expired).toBe(1);
       expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand" }]);
       expect(await marker(t, e.errand.id)).toBe("late");
       expect(await receiptsFor(t, w.mia.id, e.s!)).toEqual([{ seq, agentId: w.x.id, state: "expired", text: WAITING_COPY.expiredErrand("外接助手") }]);
@@ -1442,7 +1442,7 @@ describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call 
         await fail(t, run1);
         await settleWaitingRun(t, run1);
         t = await pastExpiry(t, a.id);
-        if (swept) expect(await expireWaiting(t)).toBe(1);
+        if (swept) expect((await expireDue(t)).expired).toBe(1);
         const before = await runsOfX(t, w);
         expect(await appError(t, () => retryRun(t, w.owner.id, w.g, run1, configWith(seam)))).toEqual([409, "nothing_to_retry"]);
         expect([await runsOfX(t, w), await queuedOfX(t, w), await askedBy(t, w, a.seq)]).toEqual([before, 0, 0]);
@@ -1646,7 +1646,7 @@ describe("the review of 2026-12-16: nothing left behind, also in a group and for
       );
       expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
       expect(await waitingForEnvelope(t, w.x.id)).toEqual([]);
-      await expireWaiting(t);
+      await expireDue(t);
       expect(await openCalls(t, w)).toEqual([]);
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: a.seq, agentId: w.x.id, state: "waiting", text: WAITING_COPY.receipt("外接助手", "主人甲") }]);
     });

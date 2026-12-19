@@ -451,6 +451,14 @@ export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { 
   );
 }
 
+export async function hasActiveRun(t: Tx, agentId: string, conversationId: string): Promise<boolean> {
+  const active = await t.query(
+    "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
+    [agentId, conversationId],
+  );
+  return (active.rowCount ?? 0) > 0;
+}
+
 /**
  * The run the oldest RUNNABLE errand owes of Agent `agentId` in conversation `conversationId`, queued and its marker cleared in this
  * transaction. Candidates are only errands whose state admits their marker and, for `opening`, `rewrite` and `extension`, whose notes pass
@@ -482,11 +490,7 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   const e = toErrand(rows[0]);
   const side: Side = e.initiatorId === at.agentId ? "initiator" : "target";
   let marker = (side === "initiator" ? rows[0].take_initiator : rows[0].take_target) as Owed;
-  const active = await t.query(
-    "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
-    [at.agentId, at.conversationId],
-  );
-  if ((active.rowCount ?? 0) > 0) return null;
+  if (await hasActiveRun(t, at.agentId, at.conversationId)) return null;
   // A fresh supplement goes first. If P invalidated its draft, take P's counted step before paying for
   // another draft, including when the sweep takes it. A withdrawal can reuse the same revision.
   if (marker === "extension" && isPerson(e) && e.nextSide === "initiator" && e.initiatorTurns < (clamp.turnsPerSide ?? 1)) {
@@ -935,6 +939,7 @@ function toOwed(r: Raw): OwedRow {
 const OWED_COLUMNS = "o.errand_id, o.side, o.kind, o.revision, o.upto_seq::text as upto_seq, o.tries, o.refused_at, o.created_at";
 
 /** What errand `errandId` owes, every obligation: the initiator's side first, each side by rank (`OWED_RANK`). */
+// Test seam: Inspect every obligation, including those that a worker cannot claim.
 export async function oweds(q: Queryable, errandId: string): Promise<OwedRow[]> {
   const { rows } = await q.query(
     `select ${OWED_COLUMNS} from errand_owed o where o.errand_id = $1 order by o.side, array_position(${RANK_SQL}, o.kind)`,
@@ -979,6 +984,7 @@ export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boo
  * line. R2S (D2): the refusal is NOT its discharge — the obligation is discharged, and a late one's later words re-derived (C2), in the
  * transaction that stores that line in the owner's chat (deliver.ts `storeDelivery`); `_late` is no longer read here.
  */
+// Test seam: Exercise delivery and retry of a refusal for one specific obligation.
 export async function refuseOwed(
   t: Tx,
   runId: string,
@@ -1077,8 +1083,7 @@ export async function queueSummary(t: Tx, errandId: string, side: Side): Promise
   if (shown.rows[0]?.summary !== "refused") return null;
   const agentId = s === "initiator" ? e.initiatorId : e.targetId;
   const ownerId = s === "initiator" ? e.ownerId : e.targetOwnerId;
-  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agentId, e.conversationId]);
-  if ((active.rowCount ?? 0) > 0) return null;
+  if (await hasActiveRun(t, agentId, e.conversationId)) return null;
   const inserted = await t.query<RunRow>(
     `with o as (select o.upto_seq, o.revision from errand_obligations o where o.errand_id = $4 and o.side = $6 and o.kind = 'final'),
           c as (select coalesce((select upto_seq from o), (select end_seq from errands where id = $4),
@@ -1115,6 +1120,7 @@ export async function readExtension(q: Queryable, errandId: string, revision: nu
 }
 
 /** The extensions not posted yet (`staged`, `passed`), oldest first: the sweep re-runs a `staged` one's notes pass (S6). */
+// Test seam: Inspect pending revisions independently of the sweep schedule.
 export async function unpostedExtensions(q: Queryable): Promise<ExtensionRow[]> {
   const { rows } = await q.query(`select ${EXTENSION_COLUMNS} from errand_extensions x where x.state <> 'posted' order by x.created_at, x.errand_id`);
   return rows.map(toExtension);

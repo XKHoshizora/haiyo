@@ -1,3 +1,4 @@
+import { subscribe } from "../listeners.ts";
 import type { FastifyBaseLogger } from "fastify";
 
 export type SocialListener = (principalIds: string[]) => void | Promise<void>;
@@ -13,8 +14,7 @@ export function createSocialEvents(): SocialEvents {
   const listeners = new Set<SocialListener>();
   return {
     on(fn) {
-      listeners.add(fn);
-      return () => void listeners.delete(fn);
+      return subscribe(listeners, fn);
     },
     emit(principalIds, log) {
       for (const fn of [...listeners]) {

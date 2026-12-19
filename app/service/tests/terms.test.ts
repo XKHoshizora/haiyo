@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, test } from "vitest";
 import { buildApp } from "../src/app.ts";
-import { createInvite, hashInviteCode } from "../src/auth/invites.ts";
+import { makeInvite, hashInviteCode } from "../src/auth/invites.ts";
 import { LEGAL_VERSIONS } from "../src/legal.ts";
 import { api, cookieHeaderFrom, mailLink, signIn, signUp } from "./helpers/actors.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
@@ -20,7 +20,7 @@ const { app, db } = useApp({ env: { LEGAL: JSON.stringify({ required: true }) } 
 const ACCEPTED = { termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, adult: true };
 
 const registerBody = async (over: Record<string, unknown> = {}) => ({
-  inviteCode: await createInvite(db, { ttlHours: 1 }),
+  inviteCode: (await makeInvite(db, { ttlHours: 1 })).code,
   email: `t${Math.random().toString(36).slice(2, 10)}@example.test`,
   password: "a good long password",
   displayName: "Terms",

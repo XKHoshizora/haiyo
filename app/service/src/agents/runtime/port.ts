@@ -213,7 +213,7 @@ export interface Estimated {
  * provider's list or called through none of its provider's interfaces (unavailable), its provider gone, a site model no
  * longer configured (models/resolve.ts `resolveModel` null); no
  * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
- * interface it was called through (models/gateway.ts `interfaceRefusal`); permanent, never retried by itself.
+ * interface it was called through (models/gateway.ts `refusalOf`); permanent, never retried by itself.
  */
 export type RunErrorCode =
   | "provider_rejected"

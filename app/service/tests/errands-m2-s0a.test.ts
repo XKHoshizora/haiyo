@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { ERRAND_LINES, renderNotice } from "../src/conversations/system.ts";
 import type { Tx } from "../src/db.ts";
-import { deliverPending, noticeWithAskNames, storeAskNames } from "../src/errands/deliver.ts";
+import { deliverPending, noticeDetailWithAskNames, storeAskNames } from "../src/errands/deliver.ts";
 import {
   addExtension,
   addReport,
@@ -91,7 +91,7 @@ describe("the 14 new line codes (§4)", () => {
       const e = { event: "errand_line", actorId: s.x, errandId: s.errand.id, code, n: 0 } as Extract<SystemEvent, { event: "errand_line" }>;
       const now = await renderNotice(db, s.own, e);
       expect([code, now]).not.toEqual([code, "托办有了新进展"]);
-      expect([code, await noticeWithAskNames(db, e)]).toEqual([code, now]);
+      expect([code, (await noticeDetailWithAskNames(db, e))?.text ?? null]).toEqual([code, now]);
       if (code in want) expect([code, now]).toEqual([code, want[code]]);
     }
     for (const code of NEW_CODES) expect(Object.hasOwn(ERRAND_LINES, code), code).toBe(true);

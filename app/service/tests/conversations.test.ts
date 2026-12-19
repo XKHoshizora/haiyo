@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { onMembershipChanged, onMessages } from "../src/conversations/events.ts";
 import { canSend, listMembers, visibleJoin } from "../src/conversations/store.ts";
 import type { StoredMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -365,17 +364,17 @@ describe("canSend and change events", () => {
     const changes: Array<[string, string[]]> = [];
     const committed: Array<[number, number]> = [];
     const offs = [
-      onMessages(app, async (msgs) => {
+      app.deps.conversations.onMessages(async (msgs) => {
         seen.push(...msgs);
         // After commit: the rows are visible from another connection.
         const n = await count("select count(*) n from messages where id = any($1::bigint[])", [msgs.map((m) => m.id)]);
         committed.push([msgs.length, n]);
       }),
-      onMembershipChanged(app, (id, ids) => void changes.push([id, [...ids].sort()])),
-      onMessages(app, () => {
+      app.deps.conversations.onMembershipChanged((id, ids) => void changes.push([id, [...ids].sort()])),
+      app.deps.conversations.onMessages(() => {
         throw new Error("boom");
       }),
-      onMembershipChanged(app, async () => {
+      app.deps.conversations.onMembershipChanged(async () => {
         throw new Error("async boom");
       }),
     ];

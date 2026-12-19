@@ -1,3 +1,4 @@
+import { CONSULTS_LIMIT } from "./route.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import {
   errandActCovers,
@@ -22,7 +23,7 @@ import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { closePerson, type How } from "./person-close.ts";
-import { addDelivery, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, hasActiveRun, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -135,9 +136,6 @@ export interface RoutedPost {
   nextAdmissible?: NextAdmissible;
 }
 
-/** D2: a side's unanswered consultations that settle the thread provisionally. A rule of the design, not a configured number. */
-export const CONSULTS_SETTLE = 2;
-
 /** D2: the four confident outcomes (each resets `unsure_run`); the rest are unsure (bounded continuation). */
 const CONFIDENT: ReadonlySet<RouteOutcome> = new Set(["reply", "owner", "done", "circles"]);
 
@@ -234,7 +232,7 @@ export async function stopForBudget(
  * The claim has counted the post and written its routing counters. Apply the first condition
  * that applies (D2's pre-emption: an End, privacy and the budget were met before the claim):
  *   1. the far fuse — either side's counted acts at `turnsPerSide` → settled `fuse_turns` (with or without a route: D3 is no routing);
- *   2. consultations — either side's at `CONSULTS_SETTLE` → settled provisionally;
+ *   2. consultations — either side's at `CONSULTS_LIMIT` → settled provisionally;
  *   3. the grace — `unsure_run` at `routeGrace` + 2 → settled provisionally;
  *   4. a confident `done` or `circles` → settled, except that either with an unanswered consultation leaves the thread idle;
  *   5. each consultation owes the writer's interim at its run's end (Y also leaves B's `asks_you` at the message's seq). Unless
@@ -293,7 +291,7 @@ export async function postTurn(
     ? fuseMet(e, cap, config.errands.lifetimeHours)
     : routing === undefined
       ? null
-      : e.initiatorConsults >= CONSULTS_SETTLE || e.targetConsults >= CONSULTS_SETTLE
+      : e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT
         ? "provisional"
         : e.unsureRun >= grace! + 2
           ? "provisional"
@@ -505,6 +503,7 @@ export async function ownerInThread(
 }
 
 /** Owe the initiator's final for a thread that opened and try to queue it. */
+// Test seam: Isolate an initiator obligation without also starting the target's final.
 export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null) return null;
@@ -571,11 +570,7 @@ export async function takeTargetReport(t: Tx, at: { agentId: string; conversatio
   );
   const row = rows[0];
   if (!row) return null;
-  const active = await t.query(
-    "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
-    [at.agentId, at.conversationId],
-  );
-  if ((active.rowCount ?? 0) > 0) return null;
+  if (await hasActiveRun(t, at.agentId, at.conversationId)) return null;
   if (row.upto_seq === null) {
     await t.query(
       `update errand_owed o set upto_seq = case when o.kind = 'final' then coalesce(e.end_seq, s.seq) else s.seq end
@@ -608,6 +603,7 @@ export async function takeTargetReport(t: Tx, at: { agentId: string; conversatio
  * by obligation (`oweFinal`: at `end_seq`, once, never after Y's final is written, cross-owner only — a same-owner thread has X's final
  * alone) and queued when Y has no run in S (`takeOwed` ?? `takeTargetReport`). Same-owner, or never opened: null, writes nothing.
  */
+// Test seam: Exercise the target's queue and same-owner exclusion independently.
 export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null || e.ownerId === e.targetOwnerId) return null;
@@ -1486,7 +1482,7 @@ async function nextPage(t: Tx, runId: string): Promise<QueuedTurn | null> {
  *   act `owner_errand` (§2.3: the opening and redraft, the steps, the reports — "the owner starts an errand"), signed by the owner, in the
  *   run's own identity (caller, lane, whose message, errand turn: "Identity kept" — a late report keeps its errand's);
  * - someone else's errand (an incoming errand's answer or report): the Agent's standing now (`standingKind`: `key` or `hosted`), signed by
- *   nobody — none in a reduced form or on a subscription, and then nothing is written (the ask refuses such a target, `askAgent`).
+ *   nobody — none in a reduced form or on a subscription, and then nothing is written (the ask refuses such a target, `askForAgent`).
  * One row per sequence the run answers (`call_seqs`), else one for the last message it covers (`covers_seq`; an opening, a step and a
  * report answer no call). True when rows were written; false (nothing written) for a run that serves no errand, has rows already, is no
  * longer queued, or that nothing authorises.
@@ -1555,8 +1551,7 @@ export async function retryLostTurn(t: Tx, ownerId: string, agentId: string, con
   const e = await lockErrand(t, r.errand_id);
   if (!e) return undefined;
   const side: Side = r.agent_id === e.initiatorId ? "initiator" : "target";
-  const live = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [r.agent_id, conversationId]);
-  if ((live.rowCount ?? 0) > 0) throw new AppError(409, "busy_run");
+  if (await hasActiveRun(t, r.agent_id, conversationId)) throw new AppError(409, "busy_run");
   if (e.state !== "open" || e.nextSide !== side || e.idleSince === null) throw new AppError(409, "nothing_to_retry");
   const queued = await requeueOnce(t, e.id, side, r.step, { ...clamp, free: true });
   if (queued === "deferred" || queued === "spent") throw new AppError(409, "nothing_to_retry");

@@ -157,6 +157,11 @@ export async function endMemoryCalls(): Promise<void> {
   while (underWay.size > 0) await Promise.allSettled([...underWay]);
 }
 
+/** Reviews and hearsay use the same output budget. Each caller decides how to handle an unanswered call. */
+export function reviewCall(deps: MemoryCallDeps, ownerId: string, input: { system: string; user: string }, closing: AbortSignal, report: MemoryCallReport) {
+  return memoryCall(deps, ownerId, { system: input.system, user: input.user, maxOutputTokens: deps.config.memory.reviewMaxOutputTokens }, closing, report);
+}
+
 /**
  * One metered model call for `ownerId`; the model's text, trimmed, or null — after settling whatever was used — when
  * there is no model to call (none configured, its key unset), the memory allowance is spent, the owner already has as many

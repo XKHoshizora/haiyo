@@ -5,7 +5,7 @@ import type { RunScope } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import type { Tx } from "../src/db.ts";
-import { askAgent, createAskTool } from "../src/errands/ask.ts";
+import { askForAgent, createAskTool } from "../src/errands/ask.ts";
 import { deliver, errandWireOf, storeAskNames } from "../src/errands/deliver.ts";
 import { continuationOf } from "../src/errands/extension.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
@@ -234,7 +234,7 @@ describe("askPerson (the real one behind P1's seam)", () => {
       judge,
       log,
       askPerson: async (deps, ask) => {
-        const won = await askAgent(deps, { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId, maxSeq: seq, callSeqs: [seq], strong: true });
+        const won = await askForAgent(deps, { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId, maxSeq: seq, callSeqs: [seq], strong: true });
         expect(won.state).toBe("started");
         return askPerson(deps, ask);
       },

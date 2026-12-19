@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { askAgent, type AskDeps } from "../src/errands/ask.ts";
+import { askForAgent, type AskDeps } from "../src/errands/ask.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { lockPairs } from "../src/social/pair.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -12,7 +12,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
 
 
 /**
- * Errands, lane A, A3 (docs/design/2026-11-28-errands-plan.md; "The opening run in A's own conversation", 1): `askAgent`, the one
+ * Errands, lane A, A3 (docs/design/2026-11-28-errands-plan.md; "The opening run in A's own conversation", 1): `askForAgent`, the one
  * transaction an ask writes in. It writes the errand `drafting` with the opening owed and nothing else anywhere: no conversation, no
  * membership, no row for X on Y, no run — B's every response is as it was.
  */
@@ -61,7 +61,7 @@ async function askingRun(owner: Actor, x: AgentOf, text = "让对方帮忙看看
 
 async function ask(owner: Actor, x: AgentOf, y: AgentOf, o: { deps?: AskDeps; strong?: boolean } = {}) {
   const r = await askingRun(owner, x);
-  return askAgent(o.deps ?? deps(), {
+  return askForAgent(o.deps ?? deps(), {
     ownerId: owner.id,
     agentId: x.id,
     targetId: y.id,
@@ -84,7 +84,7 @@ beforeEach(async () => {
   b = await signUp(app, "bob");
 });
 
-describe("askAgent", () => {
+describe("askForAgent", () => {
   test("started: the errand drafting, the opening owed, the instruction and A's card; no S, no pair, no membership, no row, no run — B's responses unchanged", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");
@@ -213,7 +213,7 @@ describe("askAgent", () => {
     const asking = (targetId: string) => ({ ownerId: a.id, agentId: x.id, targetId, ownConversationId: x.own, runId: run.runId, maxSeq: run.seq, callSeqs: [run.seq], strong: true });
     const hidden = counting();
     const unknown = counting();
-    const got = [await within(askAgent(hidden.d, asking(y.id))), await within(askAgent(unknown.d, asking("00000000-0000-4000-8000-000000000000")))];
+    const got = [await within(askForAgent(hidden.d, asking(y.id))), await within(askForAgent(unknown.d, asking("00000000-0000-4000-8000-000000000000")))];
     release();
     await blocker;
     expect(got).toEqual([{ state: "not_named" }, { state: "not_named" }]);
@@ -292,7 +292,7 @@ describe("askAgent", () => {
       await t.query("update agents set paused = true where principal_id = $1", [x.id]);
     });
     await holding;
-    const asked = askAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true }).then(
+    const asked = askForAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true }).then(
       (out) => ({ out, err: null as Error | null }),
       (err: Error) => ({ out: null, err }),
     );
@@ -345,7 +345,7 @@ describe("askAgent", () => {
     let starts = 0;
     const counting: AskDeps = { ...deps(), started: () => void starts++ };
     const one = { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true };
-    const both = await Promise.all([askAgent(counting, one), askAgent(counting, one)]);
+    const both = await Promise.all([askForAgent(counting, one), askForAgent(counting, one)]);
     expect(both.map((o) => o.state)).toEqual(["started", "started"]);
     expect(await count("errands")).toBe(1);
     expect(starts).toBe(1);
@@ -356,8 +356,10 @@ describe("askAgent", () => {
     const y = await agentOf(a, "ya");
     const r = await askingRun(a, x);
     const one = { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true };
-    const first = await askAgent(deps(), one);
-    expect(await askAgent(deps(), one)).toEqual(first);
+    const first = await askForAgent(deps(), one);
+    const { stored, ...again } = await askForAgent(deps(), one);
+    expect(again).toEqual(first);
+    expect(stored).toMatchObject({ outcome: first.state, matched_id: y.id });
     expect(await count("errands")).toBe(1);
     expect(await count("errand_instructions")).toBe(1);
   });

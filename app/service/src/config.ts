@@ -609,6 +609,12 @@ const externalSchema = z.strictObject({
 /** Whether this site hands out its connector (`ExternalSwitch.download`, and external Agents on at all). */
 export const connectorHandedOut = (s: ExternalSwitch): boolean => s.enabled && s.download === true;
 
+const imageBaseUrl = z
+  .url()
+  .refine((u) => u.startsWith("https://"), "must be an https address")
+  .nullable()
+  .default(null);
+
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),
   model: z
@@ -616,11 +622,7 @@ const imagesSchema = z.strictObject({
       id: z.string().min(1).max(64).default("gpt-image-2.6-sunburst"),
       label: z.string().min(1).max(100).default("gpt-image-2.6-sunburst"),
       vendor: z.string().min(1).max(40).default("OpenAI"),
-      baseUrl: z
-        .url()
-        .refine((u) => u.startsWith("https://"), "must be an https address")
-        .nullable()
-        .default(null),
+      baseUrl: imageBaseUrl,
       // As a site model's (`SITE_MODELS[].apiKeyEnv`): the NAME of the environment variable that holds the key — the operator names
       // the one the site's gateway already uses.
       apiKeyEnv: keyVariable.nullable().default(null),
@@ -646,11 +648,7 @@ const imagesSchema = z.strictObject({
   }),
   edit: defaulted({
     engine: z.enum(["gemini", "openai"]).nullable().default(null),
-    baseUrl: z
-      .url()
-      .refine((u) => u.startsWith("https://"), "must be an https address")
-      .nullable()
-      .default(null),
+    baseUrl: imageBaseUrl,
     apiKeyEnv: keyVariable.nullable().default(null),
     model: z.string().min(1).max(200).nullable().default(null),
     // (The same ranges as one picture's own price and cost, from 0.)
@@ -658,9 +656,6 @@ const imagesSchema = z.strictObject({
     inputCostMicroUsd: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   }),
 });
-
-/** `IMAGES` unset: every default (off, nothing priced). */
-export const DEFAULT_IMAGES: Readonly<ImagesConfig> = Object.freeze(imagesSchema.parse({}));
 
 const toolsSchema = z.strictObject({
   enabled: z.boolean().default(true),

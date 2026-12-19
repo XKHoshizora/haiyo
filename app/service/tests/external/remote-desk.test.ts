@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { personDisable } from "../../src/admin/commands/people.ts";
 import type { CommandContext } from "../../src/admin/registry.ts";
-import { exchangeDesk, expireDesk, resendTxn } from "../../src/agents/external/desk.ts";
+import { exchangeDesk, expireDesk } from "../../src/agents/external/desk.ts";
 import { resetTopic } from "../../src/agents/conversation.ts";
 import { lockAgent } from "../../src/agents/store.ts";
 
@@ -107,10 +107,10 @@ describe("a command can only be the plain text of one fresh owner send", () => {
     await call(owner, "POST", base + "/topic", {});
     expect((await view()).jobs[0]).toMatchObject({ state: "topic", resent: false });
     // A key naming the line alone (another chat's line of the same number) is not this line's resend.
-    expect(resendTxn(agent.conversationId, first.json.message.seq)).toBe(`resend-${agent.conversationId}-${first.json.message.seq}`);
+    const resend = `resend-${agent.conversationId}-${first.json.message.seq}`;
     await send(`resend-${first.json.message.seq}`, { fresh: undefined });
     expect((await view()).jobs[0]).toMatchObject({ state: "topic", resent: false });
-    const again = () => send(resendTxn(agent.conversationId, first.json.message.seq), { text: first.json.message.text });
+    const again = () => send(resend, { text: first.json.message.text });
     const made = await again();
     expect(made.status).toBe(201);
     expect(made.json.message.desk).toBe(true);
@@ -118,7 +118,7 @@ describe("a command can only be the plain text of one fresh owner send", () => {
     expect(repeat.status).toBe(200);
     expect(repeat.json.message.seq).toBe(made.json.message.seq);
     expect(await count()).toBe(2);
-    expect((await view()).jobs.map((j: any) => [j.requestId, j.state, j.resent])).toEqual([["one", "topic", true], [resendTxn(agent.conversationId, first.json.message.seq), "waiting", false]]);
+    expect((await view()).jobs.map((j: any) => [j.requestId, j.state, j.resent])).toEqual([["one", "topic", true], [resend, "waiting", false]]);
   });
 });
 

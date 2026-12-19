@@ -7,4 +7,4 @@
  * `weightOf` and `cutToWeight` and nothing else counts memory text.
  */
 
-export { cutToWeight, TOKENS_PER_WEIGHT, weight, weightOf } from "../metering/tokens.ts";
+export { cutToWeight, weight, weightOf } from "../metering/tokens.ts";

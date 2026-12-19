@@ -296,6 +296,10 @@ function countRule(size: { owner: number; self: number }, steps: ReadonlyArray<{
 type Candidate = { index: number; op: "remove" | "lock" | "replace"; note: Note; text: string; growth: number };
 type AddStep = { index: number; op: Extract<Op, { op: "add" }>; text: string };
 
+function allowed(who: Who, kind: NoteKind): boolean {
+  return who.kinds.has(kind) && (kind === "self" || who.sharedNotes);
+}
+
 /**
  * What the operations would do to the rooms as they stand. A change is judged by its net effect: every remove and every
  * shrinking replace is counted first (they free room), then every growth (a growing replace or an add) in the order the
@@ -305,13 +309,12 @@ type AddStep = { index: number; op: Extract<Op, { op: "add" }>; text: string };
  * list in op order. Nothing is written.
  */
 function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadNote>, opts: ApplyOpts): { stored: StoredOp[]; full: boolean; unlocks: string[] } {
-  const allowed = (kind: NoteKind): boolean => who.kinds.has(kind) && (kind === "self" || who.sharedNotes);
   // The in-place ops of an answer stand or fall together (the room check of one counts on the space another frees): when one names a note that changed (or is
   // gone) since the review read it, none of them is applied — what the model wrote was about a note that is no longer there.
   const moved = ops.some((op) => {
     if (op.op !== "replace" && op.op !== "remove" && op.op !== "lock") return false;
     const target = refs.get(op.ref);
-    if (!target || target.updatedAt === undefined || !allowed(target.kind)) return false;
+    if (!target || target.updatedAt === undefined || !allowed(who, target.kind)) return false;
     const now = state[target.kind].get(target.id);
     return now === undefined || now.updatedAt.getTime() !== target.updatedAt.getTime();
   });
@@ -327,13 +330,13 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     // (Nor does a `manner`, which is about no note at all: memory/manners.ts.)
     if (op.op === "seen" || op.op === "merge" || op.op === "used" || op.op === "manner") return;
     if (op.op === "add") {
-      if (!allowed(op.kind)) return;
+      if (!allowed(who, op.kind)) return;
       const text = modelNote(op.text);
       if (text !== null && !opts.duplicates.has(text) && !opts.duplicates.has(op.text)) adds.push({ index, op, text });
       return;
     }
     const target = refs.get(op.ref);
-    if (!target || !allowed(target.kind)) return;
+    if (!target || !allowed(who, target.kind)) return;
     const note = state[target.kind].get(target.id);
     if (!note) return;
     if (op.op === "unlock") {
@@ -581,11 +584,10 @@ export interface DreamApplyOpts {
  * every part of a split vault note, is in the vault; no op takes a note out of it. Nothing is written.
  */
 function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { kind: NoteKind; id: string }>, opts: DreamApplyOpts): { stored: StoredOp[]; full: boolean; noRoom: number } {
-  const allowed = (kind: NoteKind): boolean => who.kinds.has(kind) && (kind === "self" || who.sharedNotes);
   const touched = new Set<string>();
   const noteOf = (ref: string): Note | null => {
     const target = refs.get(ref);
-    if (!target || !allowed(target.kind)) return null;
+    if (!target || !allowed(who, target.kind)) return null;
     const note = state[target.kind].get(target.id);
     if (!note || touched.has(note.id) || state.exact.get(note.id)?.updatedAt !== opts.read.get(note.id)) return null;
     return note;
@@ -682,7 +684,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
 
   // An open note that is new since the last dream and that no op touched is locked on a vault verdict; the owner's own choice is final.
   for (const kind of ["owner", "self"] as const) {
-    if (!allowed(kind)) continue;
+    if (!allowed(who, kind)) continue;
     for (const note of state[kind].values()) {
       const verdict = opts.resorted.get(note.id);
       if (!verdict?.vault || touched.has(note.id) || note.vault || note.vaultBy === "owner" || state.exact.get(note.id)?.updatedAt !== opts.read.get(note.id)) continue;
@@ -879,6 +881,21 @@ function fitsRoom(room: { owner: number; self: number }, size: number, kind: Not
   return false;
 }
 
+/** Splits and removals restore the original fields, but compute strength and last seen time separately. */
+function originalNote(s: StoredOp) {
+  return {
+    id: s.noteId!,
+    text: s.before!,
+    vault: s.vaultBefore!,
+    vaultBy: s.vaultByBefore!,
+    unsure: s.unsureBefore!,
+    origin: s.origin!,
+    originConversationId: s.originConversationId,
+    createdAt: s.createdAt!,
+    updatedAt: s.updatedAtBefore!,
+  };
+}
+
 /** The keys of a stored op that name a conversation a note or an entry points at (a note's origin before and after, a hearsay entry's group). */
 const POINTING_KEYS = new Set(["originConversationId", "originBefore", "originAfter", "conversationId"]);
 
@@ -948,15 +965,7 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
       const seen = [s.seenAtBefore, ...s.parts!.map((p) => state.exact.get(p.noteId!)?.seenAt ?? p.seenAt)].filter((x): x is string => x != null).sort().at(-1)!;
       for (const p of s.parts!) await deleteNote(t, at, p.noteId!);
       await restoreNote(t, at, {
-        id: s.noteId!,
-        text: s.before!,
-        vault: s.vaultBefore!,
-        vaultBy: s.vaultByBefore!,
-        unsure: s.unsureBefore!,
-        origin: s.origin!,
-        originConversationId: s.originConversationId,
-        createdAt: s.createdAt!,
-        updatedAt: s.updatedAtBefore!,
+        ...originalNote(s),
         ...(s.strengthBefore != null ? { strength: s.strengthBefore + gained } : {}),
         seenAt: seen,
       });
@@ -977,15 +986,7 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
       });
     } else if (s.op === "remove") {
       await restoreNote(t, at, {
-        id: s.noteId!,
-        text: s.before!,
-        vault: s.vaultBefore!,
-        vaultBy: s.vaultByBefore!,
-        unsure: s.unsureBefore!,
-        origin: s.origin!,
-        originConversationId: s.originConversationId,
-        createdAt: s.createdAt!,
-        updatedAt: s.updatedAtBefore!,
+        ...originalNote(s),
         ...(s.strengthBefore != null ? { strength: s.strengthBefore } : {}),
         ...(s.seenAtBefore != null ? { seenAt: s.seenAtBefore } : {}),
       });

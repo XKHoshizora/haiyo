@@ -175,11 +175,17 @@ export function storedZip(entries: ReadonlyArray<{ name: string; data: Uint8Arra
     offset += local.length + data.length;
   }
   const directory = Buffer.concat(centrals);
+  const end = directoryEnd(entries.length, directory.length, offset);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+/** End record for a single classic ZIP directory with no comment. */
+export function directoryEnd(count: number, size: number, offset: number): Buffer {
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(size, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  return end;
 }

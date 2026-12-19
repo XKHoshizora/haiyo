@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { onMembershipChanged, onMessages } from "../src/conversations/events.ts";
-import { canDirectSend } from "../src/social/blocks.ts";
-import { onSocialChanged } from "../src/social/routes.ts";
+import { canDirectSend } from "../src/social/relations.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -200,9 +198,9 @@ describe("blocks", () => {
     const notices: number[] = [];
     const changed: string[] = [];
     const offs = [
-      onSocialChanged(app, (ids) => void social.push(ids)),
-      onMessages(app, (ms) => void notices.push(...ms.map((m) => m.seq))),
-      onMembershipChanged(app, (id) => void changed.push(id)),
+      app.deps.social.on((ids) => void social.push(ids)),
+      app.deps.conversations.onMessages((ms) => void notices.push(...ms.map((m) => m.seq))),
+      app.deps.conversations.onMembershipChanged((id) => void changed.push(id)),
     ];
     try {
       expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
@@ -259,7 +257,7 @@ describe("id canonicalisation", () => {
   it("accept, reject and withdraw work with upper-case request ids; listeners get lower-case principal ids", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const seen: string[][] = [];
-    const off = onSocialChanged(app, (ids) => void seen.push(ids));
+    const off = app.deps.social.on((ids) => void seen.push(ids));
     try {
       const r1 = (await send(a, b)).json.id;
       expect((await decide(b, upper(r1), "reject")).status).toBe(200);
@@ -380,20 +378,20 @@ describe("concurrency", () => {
   });
 });
 
-describe("onSocialChanged", () => {
+describe("Social change subscriptions", () => {
   it("fires after commit with both principals and survives failing listeners", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const seen: string[][] = [];
     const visible: number[] = [];
-    const off = onSocialChanged(app, async (ids) => {
+    const off = app.deps.social.on(async (ids) => {
       seen.push(ids);
       // After commit: the new row is visible from a separate connection.
       visible.push(await count("select count(*) n from friend_requests where status = 'pending'"));
     });
-    const offSync = onSocialChanged(app, () => {
+    const offSync = app.deps.social.on(() => {
       throw new Error("boom");
     });
-    const offAsync = onSocialChanged(app, async () => {
+    const offAsync = app.deps.social.on(async () => {
       throw new Error("async boom");
     });
 

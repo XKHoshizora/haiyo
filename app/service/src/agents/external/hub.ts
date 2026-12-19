@@ -84,6 +84,25 @@ const FENCED = `r.offer_id = $1 and r.status = 'running' and r.producer = 'exter
 const NEVER_LAUNCHED: ReadonlySet<string> = new Set(["offer_incomplete", "key_missing", "run_root", "product_missing", "not_logged_in"]);
 const fenceParams = (s: Session, ref: RunRef): unknown[] => [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null];
 
+/** Both acceptance and renewal must lock the current connection before the run for this exact offer. */
+async function lockOfferedRun(t: Tx, s: Session, ref: RunRef, status: "queued" | "running"): Promise<string | null> {
+  const conn = await t.query(
+    "select 1 from external_connections xc where xc.id = $1 and xc.generation = $2 and xc.socket_seq = $3 and xc.revoked_at is null for share",
+    [s.connectionId, s.generation, s.socketSeq],
+  );
+  if ((conn.rowCount ?? 0) === 0) return null;
+  const fenced = await t.query<{ id: string }>(
+    `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
+      where r.offer_id = $1 and r.status = $6 and r.producer = 'external' and r.generation = $3
+        and xa.connection_id = $2
+        and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
+        and not ${runPartyDisabledSql("r")}
+      for update of r`,
+    [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null, status],
+  );
+  return fenced.rows[0]?.id ?? null;
+}
+
 /** `slots` 1–4, default 2 (§4.4): read from the client's capabilities. */
 export const SLOTS = { min: 1, max: 4, fallback: 2 } as const;
 /** The preparer this hub prepares as (`agent_runs.prepared_by`): stable, so a restarted hub takes back the runs it prepared. */
@@ -507,21 +526,8 @@ export class ExternalHub implements HubControl {
    */
   async accept(s: Session, ref: RunRef): Promise<void> {
     const accepted = await this.deps.db.tx(async (t) => {
-      const conn = await t.query(
-        "select 1 from external_connections xc where xc.id = $1 and xc.generation = $2 and xc.socket_seq = $3 and xc.revoked_at is null for share",
-        [s.connectionId, s.generation, s.socketSeq],
-      );
-      if ((conn.rowCount ?? 0) === 0) return null;
-      const fenced = await t.query<{ id: string }>(
-        `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
-          where r.offer_id = $1 and r.status = 'queued' and r.producer = 'external' and r.generation = $3
-            and xa.connection_id = $2
-            and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
-            and not ${runPartyDisabledSql("r")}
-          for update of r`,
-        [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
-      );
-      if (!fenced.rows[0]) return null;
+      const id = await lockOfferedRun(t, s, ref, "queued");
+      if (!id) return null;
       // (EI-10) Who processes THIS run, as its Agent's latest self-check read it now: '' when it was unread (the company line's fallback,
       // conversations/system.ts `processorOf`), so a run accepted unread never borrows a processor read later.
       const { rows } = await t.query<RunRow & { owner_id: string; conversation_id: string; lease_until: Date }>(
@@ -532,7 +538,7 @@ export class ExternalHub implements HubControl {
                 outcome_at_deadline = 'agent_no_answer'
           where r.id = $1 and r.offered_at > clock_timestamp() - make_interval(secs => $4) and r.deadline_at > clock_timestamp()
           returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id, r.lease_until`,
-        [fenced.rows[0].id, DEADLINES.leaseSeconds, DEADLINES.replySeconds, DEADLINES.offerSeconds, s.socketSeq],
+        [id, DEADLINES.leaseSeconds, DEADLINES.replySeconds, DEADLINES.offerSeconds, s.socketSeq],
       );
       return rows[0] ?? null;
     });
@@ -552,25 +558,12 @@ export class ExternalHub implements HubControl {
     const stale: string[] = [];
     for (const ref of refs) {
       const lease = await this.deps.db.tx(async (t) => {
-        const conn = await t.query(
-          "select 1 from external_connections xc where xc.id = $1 and xc.generation = $2 and xc.socket_seq = $3 and xc.revoked_at is null for share",
-          [s.connectionId, s.generation, s.socketSeq],
-        );
-        if ((conn.rowCount ?? 0) === 0) return null;
-        const fenced = await t.query<{ id: string }>(
-          `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
-            where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = $3
-              and xa.connection_id = $2
-              and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
-              and not ${runPartyDisabledSql("r")}
-            for update of r`,
-          [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
-        );
-        if (!fenced.rows[0]) return null;
+        const id = await lockOfferedRun(t, s, ref, "running");
+        if (!id) return null;
         const { rows } = await t.query<{ lease_until: Date }>(
           `update agent_runs set lease_until = clock_timestamp() + make_interval(secs => $2), socket_seq = $3, progressed = true
             where id = $1 and lease_until > clock_timestamp() and deadline_at > clock_timestamp() returning lease_until`,
-          [fenced.rows[0].id, DEADLINES.leaseSeconds, s.socketSeq],
+          [id, DEADLINES.leaseSeconds, s.socketSeq],
         );
         return rows[0]?.lease_until ?? null;
       });

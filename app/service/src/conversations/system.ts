@@ -117,6 +117,9 @@ const NAMES_EXTERNAL = `select p.id, p.display_name, ${externalOfSql("p")} as ex
 
 type NamedRow = { id: string; display_name: string; external?: ExternalOf | null };
 
+const errandNameSql = (p: string) =>
+  `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;
+
 /** One external Agent already in a group when a later joiner joined: its first-open `external_processor` disclosure (§3.5; S8). */
 export interface LaterJoinerDisclosure {
   agentId: string;
@@ -150,21 +153,6 @@ export async function laterJoinerDisclosures(q: Queryable, conversationId: strin
 }
 
 /**
- * The company lines of the external Agents among `ids` (§3.5), in the order given; none for an in-site Agent or a person. One statement.
- * When `savedNames` is supplied, uses the saved ask-time name for each id instead of its current `principals.display_name`.
- * For an errand's card (`errand_received`, errands/deliver.ts — S7's): the line beside the initiator or the recipient.
- */
-export async function externalLines(q: Queryable, ids: readonly string[], savedNames?: ReadonlyMap<string, string>): Promise<string[]> {
-  if (ids.length === 0) return [];
-  const { rows } = await q.query<NamedRow>(`select p.id, p.display_name, ${externalOfSql("p")} as external from principals p where p.id = any($1::uuid[])`, [[...ids]]);
-  const by = new Map(rows.map((r) => [r.id, r]));
-  return ids.flatMap((id) => {
-    const r = by.get(id);
-    return r?.external ? [companyLine(savedNames?.get(id) ?? r.display_name, r.external)] : [];
-  });
-}
-
-/**
  * S8 disclosure formatter for `errand_received` (for S7 `errands/deliver.ts:108` when rendering with saved ask names): appends the company
  * line(s) for any external initiator/target using `savedNames` (retaining the names saved at ask time even if renamed since; `null` omits a
  * deleted Agent) and returns `system.external` metadata. With S8's switch off: returns `{ text: sentence }` with zero queries.
@@ -176,8 +164,6 @@ export async function discloseErrandReceived(
   savedNames?: { x: string | null; y: string | null },
 ): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] }> {
   if (externalWire() === null) return { text: sentence };
-  const name = (p: string) =>
-    `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;
   const { rows } = await q.query<{
     x_id: string;
     y_id: string;
@@ -187,7 +173,7 @@ export async function discloseErrandReceived(
     y_ext: ExternalOf | null;
   }>(
     `select e.initiator_id as x_id, e.target_id as y_id,
-            ${savedNames === undefined ? `${name("px")} as x, ${name("py")} as y` : "null::text as x, null::text as y"},
+            ${savedNames === undefined ? `${errandNameSql("px")} as x, ${errandNameSql("py")} as y` : "null::text as x, null::text as y"},
             ${externalOfSql("px")} as x_ext, ${externalOfSql("py")} as y_ext
        from errands e
        join principals px on px.id = e.initiator_id
@@ -430,8 +416,6 @@ async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text:
             ? ERRAND_LINES[e.code]!
             : ERRAND_LINE_OTHER;
   if (!/\{[ABXY]\}/.test(template)) return { text: template };
-  const name = (p: string) =>
-    `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;
   // S8 (its switch on): B's card says what an external initiator or recipient is (§3.5), the line beside each — read by the same statement.
   const lined = e.event === "errand_received" && externalWire() !== null;
   const { rows } = await q.query<{
@@ -444,7 +428,7 @@ async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text:
     x_ext?: ExternalOf | null;
     y_ext?: ExternalOf | null;
   }>(
-    `select ${name("pa")} as a, ${name("pb")} as b, ${name("px")} as x, ${name("py")} as y${lined ? `, e.initiator_id as x_id, e.target_id as y_id, ${externalOfSql("px")} as x_ext, ${externalOfSql("py")} as y_ext` : ""}
+    `select ${errandNameSql("pa")} as a, ${errandNameSql("pb")} as b, ${errandNameSql("px")} as x, ${errandNameSql("py")} as y${lined ? `, e.initiator_id as x_id, e.target_id as y_id, ${externalOfSql("px")} as x_ext, ${externalOfSql("py")} as y_ext` : ""}
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals pb on pb.id = e.target_owner_id
@@ -479,7 +463,7 @@ async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text:
  * notice (its event and sentence travel to every reader of the conversation). `external` carries the agreed `{agentId, product, processor}`
  * metadata W2 renders from. `at`: the change (`external_agents.processor_at`, as `exactTs` prints it), what makes it once per conversation.
  */
-export interface ExternalProcessorEvent {
+interface ExternalProcessorEvent {
   event: "external_processor";
   actorId: string;
   agentId: string;
@@ -498,6 +482,7 @@ export interface ExternalProcessorEvent {
  * itself is stored even when the company does not change. An Agent that is not external: nothing. Returns the notices posted, for the
  * caller to publish after commit. Lock order: the Agent's `external_agents` row alone (its own transaction), then each conversation alone.
  */
+// Test seam: Exercise the reserved processor-change transaction and its once-only notices.
 export async function discloseProcessor(db: Db, agentId: string, processor: string | null): Promise<StoredMessage[]> {
   const change = await db.tx(async (t) => {
     const { rows } = await t.query<{ product: Product; processor: string | null; at: string | null }>(

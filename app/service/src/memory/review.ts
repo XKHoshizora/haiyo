@@ -120,7 +120,7 @@ const nothingNew = (used: boolean, manner: boolean): string =>
   `大多数对话都没有新的内容要记，没有适用的操作才输出 {"ops":[]}（主人又提到已记下的事实仍用 seen${used ? "，助手用上新笔记仍用 used" : ""}${manner ? "，主人嫌助手的说法仍用 manner" : ""}）。`;
 
 /**
- * The system text. The review call's user message is JSON (`reviewInput`), so what is said in the conversation or written
+ * The system text. The review call's user message is JSON (`readReview`), so what is said in the conversation or written
  * in a note is only ever an escaped string: it can never become another entry or another speaker. In a group the text
  * offers `add` and `seen` and nothing else (and says nothing of the other operations: they are not applied there).
  *
@@ -393,11 +393,6 @@ export async function readReview(
     input: { system, user, refs, existing, upToSeq, said, turns, ownerAt: owner.map((m) => m.at), more, replies, manners },
     seen,
   };
-}
-
-/** `readReview`'s input alone: null when there is no owner message to look at. */
-export async function reviewInput(...args: Parameters<typeof readReview>): Promise<ReviewInput | null> {
-  return (await readReview(...args)).input;
 }
 
 export { linesOf } from "./lines.ts";

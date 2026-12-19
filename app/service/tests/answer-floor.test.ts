@@ -3,7 +3,7 @@ import { once } from "node:events";
 import net from "node:net";
 import { describe, expect, test, vi } from "vitest";
 import { ANSWER_FLOOR, holdUntilFloor, startAnswerClock } from "../src/auth/answer-floor.ts";
-import { createInvite } from "../src/auth/invites.ts";
+import { makeInvite } from "../src/auth/invites.ts";
 import { api, signUp, TERMS } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { atRealPasswordCost } from "./helpers/password-cost.mjs";
@@ -102,7 +102,7 @@ describe("answer floor", () => {
     let n = 0;
     const register = (email: string) => async () => {
       const i = n++;
-      const inviteCode = await createInvite(db, { ttlHours: 1 });
+      const inviteCode = (await makeInvite(db, { ttlHours: 1 })).code;
       const t0 = performance.now();
       const res = await api(app, null, "POST", "/api/register", { inviteCode, email, password: "a good long password", displayName: "Floor", handle: `floor_${i}`, ...TERMS });
       const dt = performance.now() - t0;
@@ -162,7 +162,7 @@ describe("answer floor", () => {
     const owner = await signUp(app, "late_owner");
     let n = 0;
     const register = (email: string) => async () => {
-      const inviteCode = await createInvite(db, { ttlHours: 1 });
+      const inviteCode = (await makeInvite(db, { ttlHours: 1 })).code;
       const body = { inviteCode, email, password: "a good long password", displayName: "Late", handle: `late_${n++}`, ...TERMS };
       const { status, ms } = await lateBody("/api/register", body);
       expect(status).toBe(201);

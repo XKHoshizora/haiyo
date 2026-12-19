@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { onSessionEnded, runInTransaction, switchablePool } from "../src/auth/auth.ts";
-import { createInvite, hashInviteCode } from "../src/auth/invites.ts";
+import { makeInvite, hashInviteCode } from "../src/auth/invites.ts";
 import { api, cookieHeaderFrom, mailLink, signIn, signUp, TERMS } from "./helpers/actors.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { atRealPasswordCost } from "./helpers/password-cost.mjs";
@@ -23,7 +23,7 @@ describe("accounts", () => {
     });
   }
 
-  const invite = (ttlHours = 1) => createInvite(db, { ttlHours });
+  const invite = async (ttlHours = 1) => (await makeInvite(db, { ttlHours })).code;
   const count = async (sql: string, params: unknown[] = []) =>
     Number((await db.query<{ n: string }>(sql, params)).rows[0]!.n);
 

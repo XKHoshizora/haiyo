@@ -47,7 +47,7 @@ function today(config: Pick<Config, "siteTimezone">, now: Date): [Date, Date] {
  * owner's too) that reached `open` in the site day of `now` — `opened_at` in it, whatever they became since — together with the threads
  * PROMISED (ruling h of fix round 2: an errand `drafting` or `holding`, which may still open), at `threadsPerDay` or more, or those toward
  * that target owner's Agents at `threadsPerTargetOwnerDay` or more. A thread withdrawn or ended `private` never opened and is not counted.
- * One statement; the ask reads it again under A's account row before it writes the draft (`askAgent`), so the last unit of a day is
+ * One statement; the ask reads it again under A's account row before it writes the draft (`askForAgent`), so the last unit of a day is
  * promised once.
  */
 export async function threadsReached(
@@ -159,6 +159,7 @@ const STOPS: Record<LimitCause, { cause: EndCause; side?: Side; a: LineCode | nu
 };
 
 /** End with the specific limit visible only to the affected owner. */
+// Test seam: Force a particular limit under the ending locks without exhausting a real allowance.
 export async function stopByLimit(t: Tx, errandId: string, cause: LimitCause): Promise<EndedRuns | null> {
   const s = STOPS[cause];
     // S6 K3 (S5 re-review #6; D12): `end_seq` is frozen holding S's row — End's order, conversation → both Agents → the errand — so a speaker

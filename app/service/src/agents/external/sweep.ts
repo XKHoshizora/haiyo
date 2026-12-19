@@ -4,7 +4,7 @@ import type { Db, Queryable, Tx } from "../../db.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
 import { asksOf, incomingErrands, leaveAsks, type Ask, type ExternalSeam, type WaitingNotice } from "./authority.ts";
-import type { CancelReason } from "./contracts.ts";
+import { OFFER_EXPIRES_SECONDS, type CancelReason } from "./contracts.ts";
 import { byUrlSql, vendorPays } from "./kind.ts";
 import { sweepWaiting } from "./waiting.ts";
 
@@ -26,7 +26,7 @@ import { sweepWaiting } from "./waiting.ts";
 /** §2.4's numbers. */
 export const DEADLINES = {
   /** Local, offered, not accepted: the offer holds this long (S3's `OFFER_EXPIRES_SECONDS`), then it is offered again. */
-  offerSeconds: 60,
+  offerSeconds: OFFER_EXPIRES_SECONDS,
   /** At most this many offers while online; then only the next `ready` offers it again. */
   offersOnline: 3,
   /** Local, accepted: the lease a heartbeat renews. */

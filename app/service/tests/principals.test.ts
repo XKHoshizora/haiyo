@@ -132,11 +132,11 @@ describe("display name", () => {
   });
 
   it("follows the same rule on registration", async () => {
-    const { createInvite } = await import("../src/auth/invites.ts");
+    const { makeInvite } = await import("../src/auth/invites.ts");
     let n = 0;
     const register = async (displayName: string) =>
       api(app, null, "POST", "/api/register", {
-        inviteCode: await createInvite(app.deps.db, { ttlHours: 1 }),
+        inviteCode: (await makeInvite(app.deps.db, { ttlHours: 1 })).code,
         email: `reg${++n}@example.test`,
         password: "a good password",
         displayName,

@@ -4,7 +4,7 @@ import { runDreamJob } from "../src/memory/dream.ts";
 import { languageRule, MEMORY_LANGUAGES, MEMORY_LANGUAGE_CODES } from "../src/memory/language.ts";
 import type { PipelineDeps } from "../src/memory/pipeline.ts";
 import { createReviewer } from "../src/memory/reviewer.ts";
-import { reviewInput } from "../src/memory/review.ts";
+import { readReview } from "../src/memory/review.ts";
 import { weight } from "../src/memory/weight.ts";
 import { siteDay } from "../src/accounts/store.ts";
 import { settled } from "../src/memory/stats.ts";
@@ -138,7 +138,7 @@ describe("the review's system text", () => {
     const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
     const conv = group ? w.g : w.agent.conversationId;
     await say(w.owner, conv, "我喜欢茶");
-    const input = await reviewInput(db, agent, conv, 0, { kinds: new Set(["owner", "self"]), config: app.deps.config, now: new Date() });
+    const input = (await readReview(db, agent, conv, 0, { kinds: new Set(["owner", "self"]), config: app.deps.config, now: new Date() })).input;
     return input!.system;
   }
 

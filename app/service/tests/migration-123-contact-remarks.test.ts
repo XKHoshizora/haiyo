@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
-import { messageAlert } from "../src/push/alert.ts";
+import { namedMessage } from "../src/push/alert.ts";
 import { api, group, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
@@ -112,7 +112,7 @@ describe("123: 备注名", () => {
       expect(social.status).toBe(200);
       expect(nameOf(social.json.friends, friend.id)?.remark).toBeUndefined();
       expect((await api(app, owner, "GET", `/api/principals/lookup?handle=${friend.handle}`)).json).toEqual(expect.not.objectContaining({ remark: expect.anything() }));
-      expect(await messageAlert(db, app.deps.config, owner.id, g, seq, "full")).toEqual({ title: "备注", body: "m123_friend：你好" });
+      expect(await namedMessage(db, app.deps.config, owner.id, g, seq, "full")).toMatchObject({ title: "备注", body: "m123_friend：你好" });
       await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());
       expect(await rows()).toEqual([]);

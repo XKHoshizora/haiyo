@@ -139,20 +139,7 @@ export function classOver(parts: readonly Part[], run: string, cls: PayClass): b
 }
 
 /**
- * A later round raising a run's part of class `cls` by `x` (v3 §3): never refused — promised what fits the unscaled room,
- * the rest over. "ok" (another round may follow) only when, after the raise, the run's parts of that class carry no over
- * at all — a reply that started alone past its pot, or went "final" once, stays "final" even for a round asking nothing
- * more (third attack V3-I1); else "final" (it is the reply's last).
- */
-export function round(pots: Pots, parts: readonly Part[], o: { run: string; cls: PayClass; x: bigint }): { answer: "ok" | "final"; add: Part } {
-  const promised = min(o.x, room(pots, parts, o.cls));
-  const over = o.x - promised;
-  const answer = over === 0n && classOver(parts, o.run, o.cls) === 0n ? "ok" : "final";
-  return { answer, add: { run: o.run, cls: o.cls, promised, over } };
-}
-
-/**
- * `extend`'s two targets mapped onto `round` (third attack V3-I1, minor 4): the run's model part of class `cls`, holding
+ * `extend`'s two targets for a later round (third attack V3-I1, minor 4): the run's model part of class `cls`, holding
  * `held` now (promised and over), would be raised to `ok` (another round: so far, the next call's most and the renewed
  * room for a last call) or to `final` (so far and the next call's most: the reply's last). When tools are `allowed`
  * (`TOOLS.maxPoints` and the lane budgets, the caller's), the raise to `ok` fits whole in the room and the run's class
@@ -274,6 +261,7 @@ export function settle(pots: Pots, parts: readonly Part[], run: string, charges:
  * (`B` up to B⁺), or null when none exists: the constructive one of v3 §2's proof (single-pot classes on their pots, then
  * `AB` allowance first). What the invariant tests check after every step.
  */
+// Test seam: Check feasibility independently of the admission algorithm after each operation.
 export function split(pots: Pots, parts: readonly Part[]): { A: bigint; B: bigint } | null {
   let a = 0n;
   let b = 0n;

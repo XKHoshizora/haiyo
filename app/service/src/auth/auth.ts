@@ -1,3 +1,4 @@
+import { subscribe } from "../listeners.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -191,8 +192,7 @@ export function createSessionEvents(): SessionEvents {
   const listeners = new Set<SessionEndedListener>();
   return {
     on(fn) {
-      listeners.add(fn);
-      return () => void listeners.delete(fn);
+      return subscribe(listeners, fn);
     },
     emit(principalId, sessionId, log) {
       for (const fn of [...listeners]) {

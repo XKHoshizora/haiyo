@@ -1,3 +1,4 @@
+import { addressKey, originOf } from "./base-url.ts";
 import { z } from "zod";
 import { PROTOCOLS, type Protocol } from "../config.ts";
 import { userText } from "../schemas.ts";
@@ -77,15 +78,19 @@ const learnedOn = z.strictObject({
   reply: observation.optional(),
   refused: observation.optional(),
 });
+export const modelFields = {
+  name: modelName,
+  vision: z.boolean().optional(),
+  pdf: z.boolean().optional(),
+  reasoning: z.boolean().optional(),
+  contextTokens: z.number().int().min(CONTEXT_TOKENS.min).max(CONTEXT_TOKENS.max).optional(),
+  reasoningLevels: modelLevels.optional(),
+  tools: z.boolean().optional(),
+};
+
 export const storedModel = z
   .strictObject({
-    name: modelName,
-    vision: z.boolean().optional(),
-    pdf: z.boolean().optional(),
-    reasoning: z.boolean().optional(),
-    contextTokens: z.number().int().min(CONTEXT_TOKENS.min).max(CONTEXT_TOKENS.max).optional(),
-    reasoningLevels: modelLevels.optional(),
-    tools: z.boolean().optional(),
+    ...modelFields,
     interface: protocolEnum.optional(),
     interfaceBy: z.enum(["owner", "migration", "kept"]).optional(),
     // A source that is not whole is left out; the model stays.
@@ -188,16 +193,6 @@ export function providerInterfaces(p: Pick<ProviderRow, "mainUrl" | "baseAsTyped
   return { baseUrl: p.mainUrl, baseAsTyped: p.baseAsTyped, endpoints: p.endpoints.map((e) => ({ protocol: e.protocol, baseUrl: e.override })) };
 }
 
-/** The origin of an http(s) address as the URL parser writes it; null for anything else. */
-export function originOf(address: string): string | null {
-  try {
-    const url = new URL(address);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
 // --- the listing snapshot (design §5) ------------------------------------------------------------------------------
 
 /** One address a listing read: the interfaces it serves, and whether it gave a list. */
@@ -221,16 +216,6 @@ export const snapshotSchema = z.object({
 /** The interfaces whose address gave no list in `snapshot` (`unlisted`), in `ENDPOINT_ORDER`. */
 export function unlistedOf(snapshot: ListingSnapshot): Protocol[] {
   return protocolSet(snapshot.reads.filter((r) => !r.listed).flatMap((r) => r.protocols));
-}
-
-/** An address as compared: origin and path without trailing slashes; the text itself when it is no URL. */
-export function addressKey(address: string): string {
-  try {
-    const url = new URL(address);
-    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-  } catch {
-    return address;
-  }
 }
 
 /**

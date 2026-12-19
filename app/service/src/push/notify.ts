@@ -176,8 +176,6 @@ export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: R
  */
 export type WaitingRequest = { friendRequestId: string } | { agentId: string; subjectId: string } | { friendshipId: string };
 
-export { countsForPush };
-
 /** What has been counted since the last `flush` (README "Push notifications", Counters in the log). */
 export interface PushStats {
   /** Pushes APNs took. */

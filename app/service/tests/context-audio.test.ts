@@ -4,7 +4,7 @@ import { buildContext, fileKey, type LoadedContext } from "../src/agents/context
 import { ownerTurn } from "../src/agents/port-impl.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import type { Protocol } from "../src/config.ts";
-import { estimateTokens } from "../src/metering/prices.ts";
+import { estimateTokens } from "../src/metering/tokens.ts";
 import { memo, wave } from "./helpers/audio.ts";
 
 const state = {

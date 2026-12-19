@@ -1735,7 +1735,7 @@ export async function loadGroupTitle(q: Queryable, conversationId: string): Prom
 }
 
 /**
- * The group a run of `agent` answers in, for its system text (`groupSystemPrompt`): its title; the other Agents in it
+ * The group a run of `agent` answers in, for its system text (`groupSystemText`): its title; the other Agents in it
  * now (`inGroupNow`: current members, not deleted — a deleted one is leaving), in the order they joined, at most
  * `GROUP_AGENTS_NAMED` named; and whom its roster can list (`LoadedScene.members`), each with who they are to the Agent
  * by account and what its owner wants them called — its owner `agents.owner_appellation`, anyone else their

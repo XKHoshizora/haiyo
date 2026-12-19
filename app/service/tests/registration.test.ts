@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { signJWT } from "better-auth/crypto";
 import { lockAccountEmail } from "../src/auth/accounts.ts";
-import { createInvite, hashInviteCode } from "../src/auth/invites.ts";
+import { makeInvite, hashInviteCode } from "../src/auth/invites.ts";
 import { api, mailLink, signIn, signUp, TERMS } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -12,7 +12,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe("registering an e-mail that already has an account", () => {
   const { app, db } = useApp();
 
-  const invite = () => createInvite(db, { ttlHours: 1 });
+  const invite = async () => (await makeInvite(db, { ttlHours: 1 })).code;
   const register = (body: Record<string, unknown>) =>
     api(app, null, "POST", "/api/register", { password: PASSWORD, displayName: "Probe", ...TERMS, ...body });
   const count = async (sql: string, params: unknown[] = []) => Number((await db.query<{ n: string }>(sql, params)).rows[0]!.n);
@@ -200,7 +200,7 @@ describe("registering an e-mail that already has an account", () => {
     const owner = await signUp(app, "race_owner");
     await pending("race_pending@example.test", "race_pending");
     for (let round = 0; round < 4; round++) {
-      const code = await createInvite(db, { ttlHours: 1, uses: 8 });
+      const { code } = await makeInvite(db, { ttlHours: 1, uses: 8 });
       const emails = [owner.email, "race_pending@example.test", ...Array.from({ length: 6 }, (_, i) => `race${round}_${i}@example.test`)];
       const handles = emails.map((_, i) => `race${round}_${i}`);
       const results = await Promise.all(emails.map((email, i) => register({ inviteCode: code, email, handle: handles[i] })));

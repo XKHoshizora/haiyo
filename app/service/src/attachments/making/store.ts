@@ -1,3 +1,4 @@
+import { isRecord } from "../../record.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import type { DocumentPreview, MadeDocument } from "./document.ts";
 import { COLUMN_TYPES, TOTAL_KINDS, type Preview, type Table } from "./table.ts";
@@ -16,7 +17,6 @@ export async function nameMade(t: Tx, attachmentId: string, made: Made, preview:
   await t.query("update attachments set made = $2::jsonb, preview = $3::jsonb where id = $1", [attachmentId, JSON.stringify(made), JSON.stringify(preview)]);
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCell = (v: unknown): boolean => v === null || typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
 
 /** Whether `v` is a structure `nameMade` writes. */

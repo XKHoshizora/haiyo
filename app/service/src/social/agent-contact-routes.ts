@@ -1,3 +1,4 @@
+import { requireSocial } from "./require-social.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -46,11 +47,6 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
   // A report: five a minute (it writes a row the operator reads).
   const reportLimit = perPrincipalLimit(app, 5);
   const cardLimit = perPrincipalLimit(app, 30);
-
-  /** Every lane-A route answers 404 while the site's switch is off; after the session (and the terms) have been asked. */
-  const requireSocial = (): void => {
-    if (!config.social.enabled) throw notFound();
-  };
 
   /**
    * After commit: the errands an ending of access ended `declined` (errands A13a) to `AfterCommit` — A's line delivered from the outbox,
@@ -140,7 +136,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       const view = await contactsOfAgent(db, me.id, req.params.id);
       if (!view) throw notFound();
       return view;
@@ -164,7 +160,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       const { dryRun, ...next } = req.body;
       const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true }));
       if (dryRun !== true) {
@@ -181,7 +177,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     { schema: { params: z.object({ personId: uuidParam }), querystring: empty, response: { 200: z.object({ ok: z.literal(true), ended: z.number() }) } } },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       await barLimit(req, me.id);
       const other = req.params.personId;
       if (other === me.id) throw new AppError(400, "invalid_request");
@@ -252,7 +248,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     },
     async (req, reply) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       await addLimit(req, me.id);
       const outcome = await db.tx((t) => addContact(t, config, me.id, req.body.agentId));
       if ("refused" in outcome) {
@@ -296,7 +292,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       // (An owner's Agents' requests only while errands are on: errands A13b, fix round 5 item 4.)
       return contactsOf(db, me.id, { agentSubjects: config.errands.enabled });
     },
@@ -307,7 +303,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     { schema: { params: pairParams, querystring: empty, response: { 200: live } } },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       const { agentId, subjectId } = req.params;
       const result = await db.tx((t) => approveContact(t, me.id, agentId, subjectId));
       if ("refused" in result) throw result.refused === "not_found" ? notFound() : new AppError(409, "not_requested");
@@ -322,7 +318,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     { schema: { params: pairParams, querystring: empty, response: { 200: ok } } },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       const { agentId, subjectId } = req.params;
       const result = await db.tx((t) => declineContact(t, me.id, agentId, subjectId, config));
       if ("refused" in result) throw result.refused === "not_found" ? notFound() : new AppError(409, "not_requested");
@@ -336,7 +332,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     { schema: { params: pairParams, querystring: empty, response: { 200: ok } } },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       const { agentId, subjectId } = req.params;
       const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled }));
       if (!ended) throw notFound();
@@ -359,7 +355,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     },
     async (req, reply) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       await reportLimit(req, me.id);
       const note = req.body.note?.trim();
       // An Agent the reporter cannot see is the answer of one that is not there (the avatar rule): nothing tells them apart.
@@ -387,7 +383,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     },
     async (req) => {
       const me = await requirePrincipal(req);
-      requireSocial();
+      requireSocial(config);
       await cardLimit(req, me.id);
       const { moved } = await answerPersonaFact(db, config, me.id, req.params.id, req.params.seq, req.body.move);
       if (moved) app.realtime.pushAgentChanged(me.id, req.params.id);

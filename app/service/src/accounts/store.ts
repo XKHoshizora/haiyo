@@ -118,6 +118,15 @@ export async function ensureAccount(t: Tx, ownerId: string): Promise<void> {
   await t.query("insert into accounts (principal_id) values ($1) on conflict do nothing", [ownerId]);
 }
 
+/** A missing account reads as free with no balance. Viewing it must never create a row. */
+export async function readAccount(q: Queryable, ownerId: string): Promise<{ tier: string; balanceMicro: bigint }> {
+  const { rows } = await q.query<{ tier: string; balance_micro: string }>(
+    "select tier, balance_micro::text from accounts where principal_id = $1",
+    [ownerId],
+  );
+  return { tier: rows[0]?.tier ?? "free", balanceMicro: BigInt(rows[0]?.balance_micro ?? "0") };
+}
+
 /** Locks the owner's account row for this transaction (creating it first) and returns what it holds. */
 export async function lockAccount(t: Tx, ownerId: string): Promise<{ tier: string; balanceMicro: bigint }> {
   await ensureAccount(t, ownerId);

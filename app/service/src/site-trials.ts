@@ -115,7 +115,7 @@ export function trialOf(id: string, operatorId: string, now = Date.now()): Trial
 /** Forgets a trial once a command stored what it tried (its key leaves this process's memory but for the hold of the stored row). */
 export const endTrial = (id: string): void => void trials.delete(id);
 
-/** Forgets every trial (tests). */
+// Test seam: Isolate the process-wide trial store between cases.
 export const clearTrials = (): void => trials.clear();
 
 const originOf = (address: string): string => new URL(address).origin;

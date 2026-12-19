@@ -131,7 +131,7 @@ const ASKED = "帮我问问小周这周末要不要一起旅行";
 
 describe("a friend is a candidate", () => {
 
-  test("a friend by name: judged (who = the name), askPerson with the right person, stored as askAgent stores a selected Agent; counted without text", async () => {
+  test("a friend by name: judged (who = the name), askPerson with the right person, stored as askForAgent stores a selected Agent; counted without text", async () => {
     await befriend(app, a, zhou);
     const { runId, seq, got } = await turn(ASKED);
     expect(got).toEqual({ state: "started", named: [zhouNamed()] });
@@ -361,7 +361,7 @@ describe("what the model is shown", () => {
 });
 
 describe("an ask that names only Agents is decided as before", () => {
-  test("an Agent named, a friend not: one judgement (the Agent's), askAgent, askPerson never", async () => {
+  test("an Agent named, a friend not: one judgement (the Agent's), askForAgent, askPerson never", async () => {
     await befriend(app, a, zhou);
     await agentOf(a, "amo", "阿默");
     await db.query("update principals set name_changed_at = now() - interval '30 days'");

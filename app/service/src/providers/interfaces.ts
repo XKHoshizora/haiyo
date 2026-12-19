@@ -1,16 +1,13 @@
 import { PROTOCOLS, type Protocol } from "../config.ts";
-import { DEFAULT_VERSION, namesVersion, type RootAddress } from "./base-url.ts";
+import { addressKey, originOf, DEFAULT_VERSION, namesVersion, type RootAddress } from "./base-url.ts";
 import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
 
 /**
  * One provider, several interfaces (docs/design/2026-12-04-provider-endpoints.md §2, §3): the pure rules every other
  * part uses — what each interface's address is, which interface a model is called through, and where a saved key may
  * be sent. Nothing here reads the database, the network or the clock, and nothing here logs.
- *
- * `rootUrl` lives beside `providerBaseUrl` in base-url.ts, with which it shares the version rule; it is re-exported
- * here so that all of §2 and §3 is imported from one place.
  */
-export { rootUrl, type RootAddress } from "./base-url.ts";
+export type { RootAddress } from "./base-url.ts";
 
 /** Every interface there is, in the order they are walked, listed and shown. */
 export const ENDPOINT_ORDER = ["openai_chat", "openai_responses", "anthropic", "gemini"] as const satisfies readonly Protocol[];
@@ -195,26 +192,6 @@ const FAMILY_PREFERENCE: Readonly<Record<ModelFamily, readonly Protocol[]>> = {
   google: ["gemini", "openai_chat", "openai_responses", "anthropic"],
   other: ["openai_chat", "openai_responses", "anthropic", "gemini"],
 };
-
-/** The origin of an http(s) URL as the URL parser writes it; null for a text that is no URL, or a scheme no request goes to. */
-function originOf(address: string): string | null {
-  try {
-    const url = new URL(address);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
-/** An address as it is compared with another: origin and path without trailing slashes; the text itself when it is no URL. */
-function addressKey(address: string): string {
-  try {
-    const url = new URL(address);
-    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-  } catch {
-    return address;
-  }
-}
 
 /** Whether a listing at `source`'s address is a listing at `effective`: the same address for a "list" source, the same origin for a "sibling" one. */
 function listsAt(source: ModelSource, effective: string): boolean {

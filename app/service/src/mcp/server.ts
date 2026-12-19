@@ -45,7 +45,7 @@ import { fileNumber } from "../agents/tools/refs.ts";
  *   kept in `agent_runs.fetched` under the run's row lock. The blob is read OUTSIDE any transaction; the allowance is charged after it,
  *   under the lock, against what was actually served (a fetch that no longer fits is refused then, and recorded).
  * - `ask_agent`: only when `mayAsk` allowed it at preparation (`agent_runs.may_ask`); once a reply (`OVER_CAP`); `not_now` after any
- *   earlier tool result of the run — the in-site tool itself (`askAgentTool`), over the errands' ask (`AskTool`, S7's `askFromRun`: a
+ *   earlier tool result of the run — the in-site tool itself (`askAgentTool`), over the errands' ask (`AskTool`, S7's `askOfExternalRun`: a
  *   seam), called outside any transaction.
  * Any other name is `UNUSABLE`, as a tool not offered is in-site. Every call answered for a fenced run is counted on its row
  * (`RunLedger.results`). LOCK ORDER: the run's row alone (`fenceRun(…, lock)`), then the clock. Nothing here logs a token, a ref's file
@@ -87,7 +87,7 @@ export interface RunMcpDeps {
   now?: () => Date;
   /** The renderer (`DbAgentPort.readMore()`); absent: `read_more` is `UNUSABLE`. */
   readMore?: ReadMore;
-  /** The errands' ask for an external run (S7's `askFromRun`, `AskTool`'s shape); absent: `ask_agent` is `UNUSABLE`. */
+  /** The errands' ask for an external run (S7's `askOfExternalRun`, `AskTool`'s shape); absent: `ask_agent` is `UNUSABLE`. */
   ask?: AskTool;
   /** The profile a product's runs are planned with (`profileOf`). */
   profile?: (product: Product) => ExternalProfile;

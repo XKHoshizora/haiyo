@@ -257,8 +257,6 @@ export const pictureUnknown = (ref: string): string => `![…](${ref}) 里的 ${
 export const pictureNotSeen = (ref: string): string => `${ref} 现在看不到了，放不进文档。`;
 export const pictureNotPicture = (ref: string): string => `${ref} 不是图片，放不进文档。`;
 export const pictureUnreadable = (ref: string): string => `${ref} 这张图片读不出来，放不进文档。`;
-/** A PDF whose characters its fonts cannot draw (a colour emoji, a script they lack). */
-export { glyphsMissing } from "../../attachments/making/document.ts";
 
 /** What a run that may send files gives its tool call (port-impl.ts `tool`): the site's limits and the run's own hands. */
 export interface SendScope {

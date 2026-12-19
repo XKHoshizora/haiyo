@@ -92,3 +92,12 @@ export async function endUnreachable(t: Tx, a: string, b: string, on = true): Pr
   }
   return out;
 }
+
+/** Both opening and closing a person errand check the initiator before looking up the recipient. */
+export async function initiatorState(q: Queryable, agentId: string) {
+  const { rows } = await q.query<{ paused: boolean; deleted: boolean; disabled: boolean }>(
+    "select paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = $1",
+    [agentId],
+  );
+  return rows[0];
+}

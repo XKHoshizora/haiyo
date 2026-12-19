@@ -9,7 +9,7 @@ import { applyDream, vaultKey, type AppliedOp, type DreamOp, type StoredOp } fro
 import { memoryCall, memoryChoice, memoryModel, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { convertSystem, languageName, languageRule, type ConvertJob, type ConvertResult, type MemoryLanguage } from "./language.ts";
-import { MAX_OPS, parseAnswer } from "./ops.ts";
+import { hasExactly, MAX_OPS, operationList, parseAnswer } from "./ops.ts";
 import { dreamLines } from "./lines.ts";
 import { announce, errInfo, inLockedAgent, memoryNotice, reviewableAgent, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
 import { todayIn } from "./review.ts";
@@ -206,11 +206,6 @@ function convertInput(notes: ReadonlyArray<ExactNote>, kind: NoteKind, language:
 /** The most notes a dream's merge takes besides the one it writes into: four in all. */
 const MERGE_FROM_MAX = 3;
 
-const hasExactly = (o: Record<string, unknown>, keys: string[]): boolean => {
-  const own = Object.keys(o);
-  return own.length === keys.length && keys.every((k) => Object.hasOwn(o, k));
-};
-
 function one(raw: unknown, refs: ReadonlySet<string>): DreamOp | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
@@ -251,10 +246,7 @@ function one(raw: unknown, refs: ReadonlySet<string>): DreamOp | null {
  */
 export function parseDreamOps(answer: string, refs: ReadonlySet<string>, only: { max?: number; ops?: ReadonlyArray<DreamOp["op"]> } = {}): DreamOp[] {
   try {
-    const parsed = parseAnswer(answer);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
-    const list = (parsed as { ops?: unknown }).ops;
-    if (!Array.isArray(list)) return [];
+    const list = operationList(answer);
     const named = new Set<string>();
     const ops: DreamOp[] = [];
     for (const raw of list.slice(0, only.max ?? MAX_OPS)) {

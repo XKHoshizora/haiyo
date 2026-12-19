@@ -3,9 +3,9 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { isRunEnd, NOTHING } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
-import { fitNotes, groupSystemPrompt, groupSystemText, labelSafe, notesPassage, passageBudget, systemPrompt, systemText, systemTokens, type PromptNotes } from "../src/agents/runtime/prompt.ts";
-import { estimateTokens } from "../src/metering/prices.ts";
-import { TOKENS_PER_WEIGHT, weight } from "../src/memory/weight.ts";
+import { fitNotes, groupSystemText, labelSafe, notesPassage, passageBudget, systemPrompt, systemText, systemTokens, type PromptNotes } from "../src/agents/runtime/prompt.ts";
+import { estimateTokens, TOKENS_PER_WEIGHT } from "../src/metering/tokens.ts";
+import { weight } from "../src/memory/weight.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import type { Note } from "../src/memory/store.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -15,7 +15,7 @@ import { scriptedGateway } from "./helpers/models.ts";
 
 /**
  * The notes an Agent may see in a conversation, in the system text of every run (README "An Agent's memory"): the
- * passage `notesPassage` writes, where `systemPrompt` and `groupSystemPrompt` put it, what the port reads for it
+ * passage `notesPassage` writes, where `systemPrompt` and `groupSystemText` put it, what the port reads for it
  * (`notesFor`'s answer, nothing more), and that the whole text — the passage too — is what the mark check and the
  * context budget are made against.
  */
@@ -217,8 +217,8 @@ describe("the system text", () => {
     expect(systemPrompt(agent, { displayName: "甲" }, NOW, "normal", ZONE, EMPTY)).toBe(plain);
     const onboarding = systemPrompt({ ...agent, persona: "" }, { displayName: "甲" }, NOW, "onboarding", ZONE);
     expect(systemPrompt({ ...agent, persona: "" }, { displayName: "甲" }, NOW, "onboarding", ZONE, notes)).toBe(onboarding);
-    const grouped = groupSystemPrompt(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab");
-    expect(groupSystemPrompt(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, EMPTY)).toBe(grouped);
+    const grouped = groupSystemText(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab").text;
+    expect(groupSystemText(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, EMPTY).text).toBe(grouped);
   });
 
   it("with memory on, the Agent's own conversation is told it has memory: one fixed passage before the persona and the notes, also with no notes yet; it is text that is not the passage, and systemTokens counts it", () => {
@@ -260,7 +260,7 @@ describe("the system text", () => {
     expect(systemTokens(onboarding) - estimateTokens(aboutOn(interview))).toBeLessThanOrEqual(added);
     expect(systemPrompt({ ...off, persona: "" }, { displayName: "甲" }, NOW, "onboarding", ZONE)).toBe(interview);
     const gOn = { ...gAgent, memory: true };
-    expect(groupSystemPrompt(gOn, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes)).toBe(groupSystemPrompt(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes));
+    expect(groupSystemText(gOn, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes).text).toBe(groupSystemText(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes).text);
   });
 
   it("in the owner's conversation the passage follows the persona", () => {
@@ -270,8 +270,8 @@ describe("the system text", () => {
   });
 
   it("in a group it follows the other Agents and comes before what it must never reveal, which then adds the notes it was not given", () => {
-    const plain = groupSystemPrompt(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab");
-    const text = groupSystemPrompt(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes);
+    const plain = groupSystemText(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab").text;
+    const text = groupSystemText(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes).text;
     const passage = notesPassage(notes, "group", ZONE);
     const others = "- 阿杰（@other_bot）：查资料";
     expect(text.indexOf(others)).toBeLessThan(text.indexOf(passage));
@@ -698,8 +698,10 @@ describe("the context budget counts the notes passage as fitNotes does: in weigh
     expect(systemTokens(own)).toBe(estimateTokens(own.rest) + weight(own.passage) * TOKENS_PER_WEIGHT);
     // In a group the persona comes after the passage: the same.
     const scene = { title: "群", agents: [], more: false, people: [], morePeople: false };
-    const grouped = groupSystemText({ name: "A", handle: "a_bot", persona }, { displayName: "主人" }, scene, NOW, ZONE, "k7f2ab", false, notes);
-    expect(grouped.text).toBe(groupSystemPrompt({ name: "A", handle: "a_bot", persona }, { displayName: "主人" }, scene, NOW, ZONE, "k7f2ab", false, notes));
+    const renderGroup = () => groupSystemText({ name: "A", handle: "a_bot", persona }, { displayName: "主人" }, scene, NOW, ZONE, "k7f2ab", false, notes);
+    const grouped = renderGroup();
+    expect(renderGroup().text).toBe(grouped.text);
+    expect(systemTokens(grouped)).toBe(estimateTokens(grouped.rest) + weight(grouped.passage) * TOKENS_PER_WEIGHT);
     expect(grouped.passage).toBe(notesPassage(notes, "group", ZONE, labelSafe("主人")));
     expect(grouped.text.replace(grouped.passage, "")).toBe(grouped.rest);
     expect(grouped.rest).toContain(persona);

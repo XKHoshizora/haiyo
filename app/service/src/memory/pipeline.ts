@@ -13,7 +13,7 @@ import type { Judge } from "../judge/client.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import type { ModelGateway } from "../models/gateway.ts";
 import { applyDream, applyOps, discardPendingOf, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
-import { memoryCall, type MemoryCallReport } from "./call.ts";
+import { reviewCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
 import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
@@ -25,7 +25,7 @@ import { markUsed, type UseClaim } from "./used.ts";
 import { bumpNotes, stampsOf } from "./write.ts";
 
 /**
- * One review, start to finish (the scheduler, reviewer.ts, decides when): the input (`reviewInput`), one metered call
+ * One review, start to finish (the scheduler, reviewer.ts, decides when): the input (`readReview`), one metered call
  * (`memoryCall`), the answer as safe operations (`parseOps`), the duplicate test and the vault sorting for what they add
  * (outside any transaction), then one transaction that applies them (`applyOps`), moves `reviewed_seq` and writes the
  * owner's notice, and the notice's announcement after commit.
@@ -361,13 +361,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
 
   const report: MemoryCallReport = { answered: false };
   count(db, "review_run");
-  let answer = await memoryCall(
-    { db, models: deps.models, config, log, inFlight: deps.inFlight },
-    agent.ownerId,
-    { system: input.system, user: input.user, maxOutputTokens: config.memory.reviewMaxOutputTokens },
-    ctx.closing,
-    report,
-  );
+  let answer = await reviewCall(deps, agent.ownerId, input, ctx.closing, report);
   // Charged for an answer that cannot be used: reviewed all the same (nothing is asked again for the same words).
   if (answer === null && report.answered) answer = "";
   // No answer at all: no model or allowance to call on, the call failed, or the service is stopping (that one is no failure).

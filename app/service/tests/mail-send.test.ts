@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { buildApp } from "../src/app.ts";
-import { createInvite } from "../src/auth/invites.ts";
+import { makeInvite } from "../src/auth/invites.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "../src/auth/mail-copy.ts";
 import { BACKOFF_SECONDS, REFUSED_PAUSE_MS, createMailSender, mailCounts } from "../src/auth/mail-sender.ts";
 import { mailPolicy, sendMail, type MailKind, type MailPolicy } from "../src/auth/mailer.ts";
@@ -419,7 +419,7 @@ describe("mail is really sent", () => {
 
   test("a registration answers as ever while delivery is down: the mail is only queued", async () => {
     script = Array.from({ length: 3 }, () => ({ status: 500 }));
-    const code = await createInvite(db, { ttlHours: 1 });
+    const { code } = await makeInvite(db, { ttlHours: 1 });
     const res = await api(app, null, "POST", "/api/register", { inviteCode: code, email: "new@example.test", password: "correct horse battery", displayName: "New", handle: "new_one", ...TERMS });
     expect(res).toEqual({ status: 201, json: { ok: true } });
     expect(seen).toHaveLength(0);

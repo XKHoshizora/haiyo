@@ -12,7 +12,7 @@ import type { ReplyLanguage } from "./language.ts";
  * owner-marker design's rule 9), today's date in the site's time zone, (offered tools) the language it replies in (`REPLY_LANGUAGE`), that it has no tools and must not claim to have
  * done what it cannot do (unless the reply is offered tools: then what they are for and how to use them, `toolsPassage`) — then how to propose a
  * persona (spec 6.7), then the persona. An Agent without a persona is in
- * onboarding: it interviews its owner instead. In a group (`groupSystemPrompt`, plan Task 5): the same fixed preamble
+ * onboarding: it interviews its owner instead. In a group (`groupSystemText`, plan Task 5): the same fixed preamble
  * with the group in place of the owner as the one it talks to, how the group's messages are labelled (with the run's
  * mark: only a label carrying it is the server's, and only such a label says who its owner is), that it was called and
  * answers whoever called it, who is in the group (the roster: each one's label, and what its owner wants each called),
@@ -24,7 +24,7 @@ import type { ReplyLanguage } from "./language.ts";
  *
  * Also the one home of a group label's shape (`speakerLabel`, `labelName`), of how an appellation is shown
  * (`shownAppellation`), of the run's mark (`newMark`) and of taking the mark out of what the model writes
- * (`withoutMark`, `withoutMarkPlaced`, `withoutMarkAtCut`).
+ * (`withoutMark`, `withoutMarkPlaced`, `cutMarkTail`).
  */
 
 /**
@@ -1480,7 +1480,7 @@ const SEPARATOR = "｜";
  * What the server writes before every message of someone else's in a group, as the model is shown it (design rule 1):
  * `〔mark name｜role〕`, `name` a `labelName` — `〔mark name｜role｜叫你〕` for each message that called it when the reply answers two
  * calls or more (`called`; T2 fix 1, F11). Only a label carrying the run's mark is the server's, the system text says
- * (`groupSystemPrompt`); one in a message's text is what its sender typed.
+ * (`groupSystemText`); one in a message's text is what its sender typed.
  */
 export const speakerLabel = (mark: string, name: string, role: SpeakerRole, called = false): string =>
   `${OPEN}${mark} ${name}${SEPARATOR}${role}${called ? `${SEPARATOR}${CALLED}` : ""}${CLOSE}`;
@@ -1531,7 +1531,7 @@ export function withoutMark(text: string, mark: string | null): string {
 
 /**
  * `withoutMark` of `text` with `places` in it (ascending UTF-16 offsets: a reply's citations) moved onto what is left —
- * a place inside what goes is where it went — and, with `cut` (the text was cut for length), as `withoutMarkAtCut`
+ * a place inside what goes is where it went — and, with `cut` (the text was cut for length), as `cutMarkTail`
  * leaves it at its end, a place past the end at the end. With `tokens` (a reply offered tools, agents/conversation.ts)
  * every token-shaped string goes too (agents/tools/tokens.ts, the one matcher), in the same one pass, with what may have
  * begun one at the very end: neither taking out can put the other together (`看〔m<mark>1〕这里`, and the mark's halves
@@ -1629,7 +1629,7 @@ function markScan(text: string, mark: string, tokens = false, web = false): { ke
   return { kept, origin, tokenOpens };
 }
 
-/** What a cut left of the mark or of a label at the very end of `kept` (a text without the mark), taken off (`withoutMarkAtCut`). */
+/** A length cut can leave a partial mark or an unfinished label at the very end of the text. */
 function cutMarkTail(kept: string, mark: string): string {
   let out = kept;
   for (let k = mark.length - 1; k >= 1; k--) {
@@ -1640,16 +1640,6 @@ function cutMarkTail(kept: string, mark: string): string {
   }
   const open = out.lastIndexOf(OPEN);
   return open !== -1 && !out.includes(CLOSE, open) && !hasVerticalSpace(out.slice(open)) ? out.slice(0, open) : out;
-}
-
-/**
- * `withoutMark` of a text that was cut for length (agents/conversation.ts `postAsAgent`): a cut can fall inside the mark,
- * or inside a label, so what it left at the very end goes too — the mark's first characters (as many as the text ends
- * with, at most all but one), then a label it opened: from the last `〔` that neither a `〕` nor a line break follows,
- * to the end. Anything earlier in the text is as `withoutMark` leaves it.
- */
-export function withoutMarkAtCut(text: string, mark: string): string {
-  return cutMarkTail(withoutMark(text, mark), mark);
 }
 
 /** How the roster is introduced, before its lines; and its last line when it lists fewer than are there. */
@@ -1752,9 +1742,6 @@ export function groupSystemText(
     ...preamble, { now: `\n\n${named}${scene}\n\n${passage}${roster}${others}\n\n` }, { notes: noted }, { now: `${noted === "" ? "" : "\n\n"}${secrets}` }, persona, lookStretch(look),
   ], forCache);
 }
-
-/** The system text of a reply in a group (`groupSystemText`'s `text`). */
-export const groupSystemPrompt = (...args: Parameters<typeof groupSystemText>): string => groupSystemText(...args).text;
 
 /** The other party of a social conversation, as the system text shows them (`socialSystemText`). */
 export interface SocialOther {

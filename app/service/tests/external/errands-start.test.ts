@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { describe, expect, it } from "vitest";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import { type AskDeps, askAgent, createAskTool } from "../../src/errands/ask.ts";
+import { type AskDeps, askForAgent, createAskTool } from "../../src/errands/ask.ts";
 import { INTENT_QUESTION } from "../../src/errands/judge.ts";
 import type { AskPerson, PersonAsk } from "../../src/errands/to-person.ts";
 import { insertMessage } from "../../src/messages/model.ts";
@@ -74,7 +74,7 @@ describe("A's further words to an open thread (an extension for an in-site X)", 
     const seq = await say(e.own, a.id, "再补充一句：最好是中午。");
     const runId = await askingRun(e.own, e.x, a.id, seq);
     const deps: AskDeps = { db, config: config(), log };
-    const out = await askAgent(deps, { ownerId: a.id, agentId: e.x, targetId: e.y, ownConversationId: e.own, runId, maxSeq: seq, callSeqs: [seq], strong: true });
+    const out = await askForAgent(deps, { ownerId: a.id, agentId: e.x, targetId: e.y, ownConversationId: e.own, runId, maxSeq: seq, callSeqs: [seq], strong: true });
     const staged = (await db.query("select 1 from errand_extensions where errand_id = $1", [e.errand.id])).rowCount ?? 0;
     const stored = (await db.query("select 1 from errand_instructions where own_conversation_id = $1 and max_seq = $2", [e.own, seq])).rowCount ?? 0;
     return { state: out.state, staged, stored };

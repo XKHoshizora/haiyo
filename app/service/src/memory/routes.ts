@@ -1,4 +1,4 @@
-import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { personZone } from "../accounts/zone.ts";
@@ -479,15 +479,19 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   // The owner's two answers to what their Agent has noticed of how they like to be spoken to: it is so (from the next reply), or it is
   // not — which is also how one in force is taken back. Nothing is asked and no model is called. Only while the page can show it (the
   // setting "on", the Agent's memory on): a page left open from before is refused as one that is gone is, and nothing is written or counted.
-  const mannersLive = (agent: { memory: boolean }): boolean => config.memory.learn.manner === "on" && agent.memory;
+  const mannerSchema = { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } };
+  async function mannerAgent(req: FastifyRequest, id: string) {
+    const me = await requirePrincipal(req);
+    const agent = await ownAgent(me.id, id);
+    if (config.memory.learn.manner !== "on" || !agent.memory) throw notFound();
+    await writeLimit(req, me.id);
+    return agent;
+  }
   api.post(
     "/api/agents/:id/manners/:mannerId/confirm",
-    { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
+    { schema: mannerSchema },
     async (req) => {
-      const me = await requirePrincipal(req);
-      const agent = await ownAgent(me.id, req.params.id);
-      if (!mannersLive(agent)) throw notFound();
-      await writeLimit(req, me.id);
+      const agent = await mannerAgent(req, req.params.id);
       if (!(await db.tx((t) => startManner(t, agent.id, req.params.mannerId, config.memory.learn.mannerAt)))) throw notFound();
       count(db, "manner_yes");
       return { ok: true as const };
@@ -495,12 +499,9 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   );
   api.delete(
     "/api/agents/:id/manners/:mannerId",
-    { schema: { params: mannerParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
+    { schema: mannerSchema },
     async (req) => {
-      const me = await requirePrincipal(req);
-      const agent = await ownAgent(me.id, req.params.id);
-      if (!mannersLive(agent)) throw notFound();
-      await writeLimit(req, me.id);
+      const agent = await mannerAgent(req, req.params.id);
       const was = await db.tx((t) => forgetManner(t, agent.id, req.params.mannerId));
       if (was === null) throw notFound();
       count(db, was === "active" ? "manner_undone" : "manner_no");

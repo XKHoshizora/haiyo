@@ -47,7 +47,7 @@ let errand: SeededErrand;
 let a: Actor;
 let committed = 0;
 
-/** Lane A's `askAgent` (stub): the instruction, the errand owing its opening, its notes pass done at revision 0. */
+/** Lane A's `askForAgent` (stub): the instruction, the errand owing its opening, its notes pass done at revision 0. */
 const ask: ErrandsDeps["ask"] = async (run) => {
   await db.tx(async (t) => {
     const seq = Number((await t.query<{ s: string }>("select coalesce(max(seq), 0)::text as s from messages where conversation_id = $1", [run.conversationId])).rows[0]!.s);

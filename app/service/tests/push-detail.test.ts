@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { ensureSocial } from "../src/conversations/store.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
-import { messageAlert } from "../src/push/alert.ts";
+import { namedMessage } from "../src/push/alert.ts";
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { DEFAULT_NOTIFICATION_DETAIL, getNotificationDetail } from "../src/push/detail.ts";
 import { PUSH_BODY, REQUEST_PUSH_BODY } from "../src/push/notify.ts";
@@ -282,29 +282,29 @@ describe("what a push never carries", () => {
     expect(requests()).toEqual([]);
   });
 
-  test("what the receiver cannot read in the app gives no words: a message that is not there (deleted), one they cannot see, an errand's report that is not theirs — messageAlert says nothing (today's payload is sent)", async () => {
+  test("what the receiver cannot read in the app gives no words: a message that is not there (deleted), one they cannot see, an errand's report that is not theirs — namedMessage says nothing (today's payload is sent)", async () => {
     const owner = await signUp(app, "nd_never_o");
     const other = await signUp(app, "nd_never_x");
     const agent = (await mustCreateAgent(app, owner, { handle: "ndneverbot" })) as { id: string; conversationId: string };
     const read = app.deps.config;
     const seq = await posted(agent.conversationId, agent.id, { text: "CANARY-SEEN" });
-    expect(await messageAlert(db, read, owner.id, agent.conversationId, seq, "full")).toEqual({ title: expect.stringMatching(/^Bot \d+$/), body: "CANARY-SEEN" });
+    expect(await namedMessage(db, read, owner.id, agent.conversationId, seq, "full")).toMatchObject({ title: expect.stringMatching(/^Bot \d+$/), body: "CANARY-SEEN" });
     // Not there: a seq never written, or a message deleted before its push went.
-    expect(await messageAlert(db, read, owner.id, agent.conversationId, seq + 50, "full")).toBeNull();
+    expect(await namedMessage(db, read, owner.id, agent.conversationId, seq + 50, "full")).toBeNull();
     await db.query("delete from messages where conversation_id = $1 and seq = $2", [agent.conversationId, seq]);
-    expect(await messageAlert(db, read, owner.id, agent.conversationId, seq, "full")).toBeNull();
+    expect(await namedMessage(db, read, owner.id, agent.conversationId, seq, "full")).toBeNull();
     // Not theirs to read: someone outside the conversation.
     const seq2 = await posted(agent.conversationId, agent.id, { text: "CANARY-NOT-YOURS" });
-    expect(await messageAlert(db, read, other.id, agent.conversationId, seq2, "full")).toBeNull();
-    expect(await messageAlert(db, read, other.id, agent.conversationId, seq2, "sender")).toBeNull();
+    expect(await namedMessage(db, read, other.id, agent.conversationId, seq2, "full")).toBeNull();
+    expect(await namedMessage(db, read, other.id, agent.conversationId, seq2, "sender")).toBeNull();
     // An errand's report (转述) is its owner's alone: to anyone else nothing, whatever their access.
     const g = await group(app, owner, "g", [other, await signUp(app, "nd_never_c")]);
     expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
     const seq3 = await posted(g, agent.id, { text: "CANARY-REPORT", report: true });
-    expect(await messageAlert(db, read, other.id, g, seq3, "full")).toBeNull();
+    expect(await namedMessage(db, read, other.id, g, seq3, "full")).toBeNull();
     // A system notice: never its internals.
     const seq4 = await posted(g, owner.id, { event: "group_renamed", actorId: owner.id, title: "CANARY-NOTICE", text: "CANARY-NOTICE" }, { kind: "system" });
-    expect(await messageAlert(db, read, other.id, g, seq4, "full")).toBeNull();
+    expect(await namedMessage(db, read, other.id, g, seq4, "full")).toBeNull();
   });
 
   test("an Agent's acknowledgement is still not pushed; an Agent's social reply is not pushed to the observing owner (as ever)", async () => {

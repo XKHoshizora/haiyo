@@ -1,3 +1,4 @@
+import { directoryEnd } from "../reading/zip.ts";
 import { deflateRawSync, crc32 } from "node:zlib";
 import { PLAIN_DECIMAL } from "./decimal.ts";
 import { cellText, columnLetters, formatsOf, isoOfSerial, languageOf, readLink, shownValue, titleShown, wordsOf, type Checked, type ColumnType, type Format as TableFormat, type TotalKind } from "./table.ts";
@@ -416,12 +417,7 @@ export function zipOf(entries: ReadonlyArray<{ name: string; data: Buffer }>): B
     offset += 30 + nameBytes.length + packed.length;
   }
   const directory = Buffer.concat(central);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
+  const end = directoryEnd(entries.length, directory.length, offset);
   return Buffer.concat([...out, directory, end]);
 }
 

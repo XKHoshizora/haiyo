@@ -26,7 +26,7 @@ export interface PersonAsk {
   maxSeq: number;
   callSeqs: readonly number[];
   /**
-   * R-k, as `askAgent`'s (`Ask.redecide`): the decision made again IN askPerson's transaction from the rows as they are then (the friends
+   * R-k, as `askForAgent`'s (`Ask.redecide`): the decision made again IN askPerson's transaction from the rows as they are then (the friends
    * re-read too). When it is not `{ outcome: "person", id: personId }` nothing is written and it is answered `unreachable` (P2 fix round 1,
    * A: a person once selected is never re-selected).
    */
@@ -103,20 +103,20 @@ async function heldReason(t: Tx, e: { id: string; revision: number }): Promise<"
 }
 
 /**
- * `askPerson` (P2; design Revision 2, R2-3, R2-6, R2-8; build notes N4, N9): A's ask, through X, of person P — built beside `askAgent`
+ * `askPerson` (P2; design Revision 2, R2-3, R2-6, R2-8; build notes N4, N9): A's ask, through X, of person P — built beside `askForAgent`
  * (ask.ts) and sharing its pieces (the instruction's lock, the pair locks, `threadsReached`, `stageExtension`, `storeAskNames`, the card).
  * ONE transaction, THE LOCK ORDER:
  *   1. the instruction's lock (`lockInstruction`: only copies of this instruction take it);
  *   2. the pair advisory locks of (A, P) and (X, P) (`lockPairs`, in their own order — what an unfriending, a block or a bar between them
  *      holds while it ends A's person errands, person-reach.ts `endUnreachable`);
- *   3. A's own conversation `for key share` (the inserts' foreign keys, as `askAgent`);
+ *   3. A's own conversation `for key share` (the inserts' foreign keys, as `askForAgent`);
  *   4. S's row `for update`, when P and X have one (`social_pairs`);
  *   5. X's `agents` row `for update` (P has none: a person);
  *   6. an extended errand's row (`lockErrand`), after the Agent's row and before the account;
  *   7. A's account (`lockAccounts`).
  * Then:
  *  - an instruction stored already → its outcome, nothing written;
- *  - X deleted, paused, disabled by the operator or not A's → throws (as `askAgent`);
+ *  - X deleted, paused, disabled by the operator or not A's → throws (as `askForAgent`);
  *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unreachable`, nothing written (fix round 1, A: P is never
  *    re-selected, and nobody else is selected in P's place);
  *  - `personReach(A, X, P)` not `ok` → `unreachable`, whatever failed (no reason leaves it; the tool stores it);
@@ -256,7 +256,7 @@ export const askPerson: AskPerson = async (deps, ask) => {
 };
 
 /**
- * The instruction of a person's ask as `askAgent` stores a selected Agent's, in the caller's transaction (P2's `askPerson`, under the
+ * The instruction of a person's ask as `askForAgent` stores a selected Agent's, in the caller's transaction (P2's `askPerson`, under the
  * instruction's lock): `outcome` with `errandId` and `revision` (0 for `started`, R + 1 for `extended`), `matched_id` P's principal id
  * (079's foreign key is to `principals`: a human is allowed), and the record. A row stored already for the instruction: nothing written.
  * Returns whether this call wrote it.

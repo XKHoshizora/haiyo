@@ -15,7 +15,7 @@ import { retryRun } from "../../src/agents/runs.ts";
 import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import { askFromRun, createAskTool } from "../../src/errands/ask.ts";
+import { askOfExternalRun, createAskTool } from "../../src/errands/ask.ts";
 import type { QueueClamp } from "../../src/errands/basis.ts";
 import { errandAsks } from "../../src/errands/engine.ts";
 import { INTENT_QUESTION } from "../../src/errands/judge.ts";
@@ -390,7 +390,7 @@ describe("incoming errands as the form and the standing let them (§4.5, §2.3; 
   });
 });
 
-describe("askFromRun (§4.4): the MCP `ask_agent` of an external run — once a reply, never after another tool's result", () => {
+describe("askOfExternalRun (§4.4): the MCP `ask_agent` of an external run — once a reply, never after another tool's result", () => {
   /** A's external X (owner_only, subscription) running in A's own conversation on A's message naming A's in-site 阿默; its run token. */
   async function asking(): Promise<{ token: string; runId: string; xId: string; yId: string }> {
     const k = tag();
@@ -426,7 +426,7 @@ describe("askFromRun (§4.4): the MCP `ask_agent` of an external run — once a 
   async function server(): Promise<FastifyInstance> {
     const { config } = world();
     const s = Fastify();
-    registerRunMcp(s, { db, blobs: app.deps.blobs, log: quiet, ask: askFromRun({ db, judge, config, log: quiet as unknown as FastifyBaseLogger }) });
+    registerRunMcp(s, { db, blobs: app.deps.blobs, log: quiet, ask: askOfExternalRun(db, createAskTool({ db, judge, config, log: quiet as unknown as FastifyBaseLogger })) });
     await s.ready();
     return s;
   }
@@ -465,11 +465,11 @@ describe("askFromRun (§4.4): the MCP `ask_agent` of an external run — once a 
     expect(await errandsOf(f.xId)).toBe(0);
   });
 
-  it("a run that is not running (ended, or never accepted) asks nothing: askFromRun refuses it (the MCP answers it as unusable)", async () => {
+  it("a run that is not running (ended, or never accepted) asks nothing: askOfExternalRun refuses it (the MCP answers it as unusable)", async () => {
     const { config } = world();
     const f = await asking();
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [f.runId]);
     const run = (await db.query<{ conversation_id: string; owner_id: string }>("select conversation_id, owner_id from agent_runs where id = $1", [f.runId])).rows[0]!;
-    await expect(askFromRun({ db, judge, config, log: quiet as unknown as FastifyBaseLogger })({ runId: f.runId, agentId: f.xId, ownerId: run.owner_id, conversationId: run.conversation_id })).rejects.toThrow();
+    await expect(askOfExternalRun(db, createAskTool({ db, judge, config, log: quiet as unknown as FastifyBaseLogger }))({ runId: f.runId, agentId: f.xId, ownerId: run.owner_id, conversationId: run.conversation_id })).rejects.toThrow();
   });
 });

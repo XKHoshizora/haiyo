@@ -160,9 +160,7 @@ export class ReplyStream {
    * begun one goes and the rest goes out, as does what was held for a `<` that began no block; then everything pending.
    */
   end(): void {
-    this.settle();
-    if (!this.held) this.release(this.shown.length);
-    this.flush();
+    this.flushNow();
   }
 
   /**

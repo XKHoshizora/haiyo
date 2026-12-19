@@ -1,3 +1,4 @@
+import { isRecord } from "../../../record.ts";
 import { webUrlOf } from "../../../messages/lookups.ts";
 import { keyNow, type KeySource } from "../../../site-keys.ts";
 import { cleanSnippet, cleanTitle } from "./text.ts";
@@ -107,8 +108,6 @@ async function cappedText(res: Response, max: number): Promise<string | null> {
   }
   return new TextDecoder("utf-8", { fatal: false }).decode(all);
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** An age the vendor gave, when it is one: a string of at most 40 characters that parses as a date. */
 const ageOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? v : undefined);

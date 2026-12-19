@@ -249,24 +249,14 @@ export async function storeAskNames(t: Queryable, errandId: string): Promise<voi
   );
 }
 
-/**
- * The text of an errand notice with the names its errand was asked with (`storeAskNames`) — conversations/system.ts's sentences
- * (`ERRAND_LINES`, the one table), an Agent deleted since named `某人` as system.ts does; null when the errand has no names stored (system.ts
- * renders it then, with the names now). B's card (`errand_received`) is lined as `noticeDetailWithAskNames` lines it, so this sentence is
- * the card's whole text, switch on or off.
- */
-export async function noticeWithAskNames(t: Queryable, e: ErrandNoticeEvent): Promise<string | null> {
-  return (await noticeDetailWithAskNames(t, e))?.text ?? null;
-}
-
 type ErrandNoticeEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
 
 /**
- * `noticeWithAskNames` and what B's card says of an external initiator or recipient (EI-6, design §3.5 ruling I): its sentence through
+ * The ask-time sentence and what B's card says of an external initiator or recipient (EI-6, design §3.5 ruling I): its sentence through
  * conversations/system.ts's ONE formatter `discloseErrandReceived`, with the names saved at the ask (a deleted Agent: no line), which also
  * gives the card's `system.external`. With S8's switch off the formatter adds no statement and the text is the sentence alone.
  */
-async function noticeDetailWithAskNames(t: Queryable, e: ErrandNoticeEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] } | null> {
+export async function noticeDetailWithAskNames(t: Queryable, e: ErrandNoticeEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] } | null> {
   const asked = await askedSentence(t, e);
   if (asked === null) return null;
   if (e.event !== "errand_received") return { text: asked.sentence };

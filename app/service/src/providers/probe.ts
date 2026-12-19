@@ -203,7 +203,7 @@ function ownerOf(value: unknown, holdsKey: (text: string) => boolean): string | 
 }
 
 /** Whether a failed answer says "no model list here" (404, 405) or gave something that is not one (a 200 that did not parse). */
-const notOffered = (err: ProviderCallError): boolean =>
+export const notOffered = (err: ProviderCallError): boolean =>
   err.code === "provider_unavailable" && (err.upstreamStatus === 404 || err.upstreamStatus === 405 || err.upstreamStatus === 200);
 
 /** Whether a parsed answer has a model list at all (an empty one is a list). */

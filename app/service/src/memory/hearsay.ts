@@ -8,7 +8,7 @@ import type { StoredMessage } from "../messages/model.ts";
 import { handleOf } from "../principals/store.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { applyHearsay, type NewHearsay } from "./apply.ts";
-import { allowanceRefuses, memoryCall, type MemoryCallReport } from "./call.ts";
+import { allowanceRefuses, reviewCall, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { parseAnswer, sameKey } from "./ops.ts";
 import { announce, errInfo, inLockedAgent, inSocial, kindsFor, reviewableAgent, runReview, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
@@ -444,13 +444,7 @@ async function hearsay(deps: PipelineDeps, agent: Agent, conversationId: string,
   }
 
   const report: MemoryCallReport = { answered: false };
-  const answer = await memoryCall(
-    { db, models: deps.models, config, log, inFlight: deps.inFlight },
-    agent.ownerId,
-    { system: input.system, user: input.user, maxOutputTokens: config.memory.reviewMaxOutputTokens },
-    ctx.closing,
-    report,
-  );
+  const answer = await reviewCall(deps, agent.ownerId, input, ctx.closing, report);
   // Refused by the allowance (spent since the look above, by another memory call of the owner's): no call was made, so no slot of the
   // hour and no `hearsay_call`, and no try; the flags wait for the next site day, as above.
   if (answer === null && report.refused === true && !ctx.closing.aborted) return untilTheAllowance(deps, ctx);

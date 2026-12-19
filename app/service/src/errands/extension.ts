@@ -12,7 +12,7 @@ import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, lockContacts, lockForPost, lockMemoryOf, queueClamp } from "./basis.ts";
 import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, shownFields, type GuardDeps, type GuardItem } from "./guard.ts";
-import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
+import type { AfterCommit, ExtensionCited } from "./seams.ts";
 import {
   addDelivery,
   addExtension,
@@ -762,9 +762,4 @@ export async function recoverExtension(
  */
 export async function endLostExtension(t: Tx, errandId: string): Promise<EndedRuns | null> {
   return endErrand(t, errandId, "unavailable", { cause: "lost", side: "initiator" });
-}
-
-/** The `AcceptExtension` seam over `deps` (service.ts wires it: a written need of S3). */
-export function createAcceptExtension(deps: ExtensionDeps): AcceptExtension {
-  return (runId, cleanedText, cited) => acceptExtension(deps, runId, cleanedText, cited);
 }

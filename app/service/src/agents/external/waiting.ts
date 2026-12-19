@@ -36,7 +36,7 @@ import {
  * - its sender reads ONE neutral receipt (`receiptsFor`), the same whatever the owner's device state or billing;
  * - the owner releases it (让它处理 / 全部让它处理 / a schedule tick: `releaseWaiting`, `releaseAllNow`) — exactly the calls named, by id,
  *   that still wait —, or ignores it (`dismissWaiting`); a release is refused in a reduced form (仅主人, unconfined: 409 `owner_only`);
- * - unreleased, it expires seven days after it arrived, or when its errand stops listening (`expireWaiting`), and its sender reads so.
+ * - unreleased, it expires seven days after it arrived, or when its errand stops listening (`expireDue`), and its sender reads so.
  *
  * THE UNIT IS THE CALL (S4R): migration 101's `external_waiting` keeps one row per call — its identity, its errand tuple and its expiry
  * fixed when it is kept (the table refuses any change of them, and any renewal), its state moving forward only: waiting → released |
@@ -669,6 +669,7 @@ export async function releaseWaiting(
  * now. The same refusals as `releaseWaiting`, read under the Agent's row; for an in-site Agent (decided from `held`) nothing at all.
  * For S2's tick.
  */
+// Test seam: Exercise scheduled release over the entire waiting set in one transaction.
 export async function releaseAllNow(
   t: Tx,
   ownerId: string,
@@ -997,13 +998,9 @@ export function endWaitingIn(t: Tx, conversationId: string, agentIds: readonly s
  * The expiry (§2.4's table, §2.6): every waiting call seven days after it arrived → `expired` (`days`); every waiting — or released and
  * still pending — call whose errand no longer listens (or is gone) → `expired` (`errand`). Their senders
  * read so (`receiptsFor`). For S2's sweep (every 30 s and first at boot). How many expired.
+ * Also return each changed caller message once for the receipt push.
  */
-export async function expireWaiting(t: Tx): Promise<number> {
-  return (await expireDue(t)).expired;
-}
-
-/** `expireWaiting`, and whose receipt it changed (each caller message once: two Agents' calls on one message are one push). */
-async function expireDue(t: Tx): Promise<{ expired: number; receipts: ReceiptTarget[] }> {
+export async function expireDue(t: Tx): Promise<{ expired: number; receipts: ReceiptTarget[] }> {
   // A call whose Agent is no longer in its conversation — one a departure left behind before 2026-12-16, or that any path missed — is
   // ended as a departure ends it (`endWaitingWhere`); its sender's receipt does not change (the neutral line), so nothing is pushed.
   await endWaitingWhere(t, `not ${STILL_THERE("r")}`, []);
@@ -1070,7 +1067,7 @@ async function noticesLeftUnmade(q: Queryable): Promise<WaitingNotice[]> {
 }
 
 /**
- * S2's sweep of the 留言: the runs that ended settled (`settleEndedRuns`) and the expiry (`expireWaiting`) in one transaction, then each
+ * S2's sweep of the 留言: the runs that ended settled (`settleEndedRuns`) and the expiry (`expireDue`) in one transaction, then each
  * pair with a released call still pending and no active run: its run made (`startPendingIn`) under its conversation's row. What was made,
  * to announce after commit. After the expiry's commit, each expired call's caller is pushed their message again (EI-9: the receipt reads
  * 已过期 without a reload), through the seam's push when it is one `createWaitingSeam` made.

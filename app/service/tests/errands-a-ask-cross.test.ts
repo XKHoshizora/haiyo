@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { siteDayStart } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
-import { askAgent, type AskDeps } from "../src/errands/ask.ts";
+import { askForAgent, type AskDeps } from "../src/errands/ask.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -64,7 +64,7 @@ async function askingRun(owner: Actor, x: AgentOf): Promise<{ runId: string; seq
 
 async function ask(owner: Actor, x: AgentOf, y: AgentOf, d: AskDeps = deps()) {
   const r = await askingRun(owner, x);
-  return askAgent(d, { ownerId: owner.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+  return askForAgent(d, { ownerId: owner.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
 }
 
 const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(`select count(*)::int as n from ${sql}`, params)).rows[0]!.n;
@@ -129,15 +129,15 @@ describe("step 3: what B's policy gives X", () => {
     const y = await agentOf(b, "yb");
     await policy(y.id, "ask");
     const r = await askingRun(a, x);
-    // askAgent alone, as the tool calls it: nothing runs after it (the process may die right here).
-    const got = await askAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+    // askForAgent alone, as the tool calls it: nothing runs after it (the process may die right here).
+    const got = await askForAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
     expect(got.state).toBe("needs_approval");
     expect((await db.query("select outcome, matched_id, call_seqs::text[] as seqs from errand_instructions where own_conversation_id = $1 and max_seq = $2", [x.own, r.seq])).rows).toEqual([
       { outcome: "needs_approval", matched_id: y.id, seqs: [String(r.seq)] },
     ]);
     // B approves; the same instruction asked again (a retry of the run): its stored outcome, no errand.
     await db.query("update agent_contacts set state = 'live', basis = 'approved' where agent_id = $1 and subject_id = $2", [y.id, x.id]);
-    const again = await askAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+    const again = await askForAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
     expect(again.state).toBe("needs_approval");
     expect(await count("errands")).toBe(0);
   });
@@ -306,7 +306,7 @@ describe("A's daily numbers (threads that reached open today)", () => {
       for (let i = 0; i < 9; i++) await openedThread(x, z, c.id, "today");
       const [r1, r2] = await Promise.all([askingRun(a, x), askingRun(a, x2)]);
       const one = (xx: AgentOf, yy: AgentOf, r: { runId: string; seq: number }) =>
-        askAgent(deps(), { ownerId: a.id, agentId: xx.id, targetId: yy.id, ownConversationId: xx.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+        askForAgent(deps(), { ownerId: a.id, agentId: xx.id, targetId: yy.id, ownConversationId: xx.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
       const got = await Promise.all([one(x, y, r1), one(x2, w, r2)]);
       expect(got.map((g) => g.state).sort()).toEqual(["limit", "started"]);
       expect(await count("errands where state = 'drafting'")).toBe(1);

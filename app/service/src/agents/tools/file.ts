@@ -1,3 +1,4 @@
+import { cleanToolText } from "./clean.ts";
 import { readingLauncher } from "../../attachments/reading/gate.ts";
 import { extract, takeSlot, type Launcher, type ReadFailure } from "../../attachments/reading/launch.ts";
 import { DOCX_MIME, PDF_MIME, shownContent } from "../../attachments/making/document.ts";
@@ -9,7 +10,7 @@ import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine, readPrefix } from "../context.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER_CHAR } from "../runtime/context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
-import { TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
+import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
 import { fileNumber } from "./refs.ts";
 
@@ -231,7 +232,7 @@ function paged(
   const max = deps.config.tools.resultMaxWeight;
   // In a group the run's mark is taken out; the rest is shown as it is (what looks like a citation in it is what someone
   // wrote). `from` and `next` count the file's own characters.
-  const clean = (s: string): string => withoutMark(s, scope.place !== "own" ? scope.mark : null);
+  const clean = cleanToolText(scope);
   const name = clean(found.name);
   const page = (n: number): Page => {
     const next = n < rest.length || more ? from + n : null;

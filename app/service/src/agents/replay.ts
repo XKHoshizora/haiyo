@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { choiceInput, isCard, OFFER_CHOICES, pollInput, pollTime, START_POLL } from "../messages/card-label.ts";
@@ -85,9 +86,12 @@ export const INPUT_MAX_WEIGHT = 256;
  * A placeholder result, as JSON text, weighs at most this, and a real one (an excerpt) at most `REAL_RESULT_MAX_WEIGHT`,
  * by construction (checked by tests/replay.test.ts).
  */
+// Test seam: Replay tests pin the size budget of a stored result independently of the encoder.
 export const RESULT_MAX_WEIGHT = 100;
+// Test seam: Replay tests check the larger budget for a real result.
 export const REAL_RESULT_MAX_WEIGHT = 340;
 /** An `ask_agent` result with its reports (`ASK_REPORTS_MAX` × (`ASK_REPORT_MAX_WEIGHT` + its kind) + the sentence and the rest). */
+// Test seam: Replay tests check the separate budget for an ask result.
 export const ASK_REAL_RESULT_MAX_WEIGHT = 800;
 /** The most sites a web search's placeholder names, and the longest a site is (whole labels from the right). */
 export const SITES_MAX = 3;
@@ -193,7 +197,6 @@ const drawingsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.fil
 const cappedIn = (calls: ReadonlyArray<{ name: string }>): number =>
   calls.length - asksIn(calls) - calls.filter((c) => c.name === SEND_FILE || c.name === GENERATE_IMAGE || isCard(c.name)).length - lookupsIn(calls);
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (n: unknown, max: number): n is number => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= max;
 
 /**

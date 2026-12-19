@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ABILITY_KEYS, abilitiesOf, inferModelHints, makerFamily, mergedAbilities, modelHints, type ModelFamily } from "../src/providers/hints.ts";
+import { abilitiesOf, inferModelHints, makerFamily, modelHints, type ModelFamily } from "../src/providers/hints.ts";
+import { ABILITY_KEYS, mergedAbilities } from "../src/providers/hint-index.ts";
 import { abilitiesIn, entryOf, hintsOf, pick, SNAPSHOT, type SnapshotEntry } from "./helpers/catalog.ts";
 import { expectLinear, LOADED_TIMEOUT_MS } from "./helpers/linear.ts";
 

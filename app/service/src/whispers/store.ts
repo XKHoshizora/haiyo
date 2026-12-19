@@ -420,7 +420,7 @@ function detailRefusal(value: unknown, depth: number, seen: { values: number }):
  * The body as it is stored, a refusal (a body that is one in shape but cannot be kept), or null when it is no body at all:
  * not an object, a text that is no string or empty once cleaned, buttons that are not a subset of `tell` and `dismiss`, each once.
  */
-function checkBody(raw: unknown): { body: WhisperBody } | { refused: Refusal } | null {
+export function checkBody(raw: unknown): { body: WhisperBody } | { refused: Refusal } | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const { text, actions, detail } = raw as Record<string, unknown>;
   if (typeof text !== "string" || !Array.isArray(actions)) return null;
@@ -445,26 +445,14 @@ function checkBody(raw: unknown): { body: WhisperBody } | { refused: Refusal } |
 }
 
 /**
- * A whisper's body as it is stored, or null when it is none or cannot be kept: the text cleaned as notices and notes are
- * (`cleanText`: one line, no invisible format or control characters, trimmed), not empty and at most `WHISPER_TEXT_MAX`
- * weight; the buttons a subset of `tell` and `dismiss`, each once; `detail` kept as its JSON says it (absent when it has
- * none), at most `WHISPER_DETAIL_MAX` bytes of JSON, nested at most 6 deep, at most 200 values. No string in the text or
- * the detail (keys too) may hold U+0000 or a lone surrogate (Postgres would refuse it). Nothing else of what is given is kept.
- */
-export function whisperBody(raw: unknown): WhisperBody | null {
-  const checked = checkBody(raw);
-  return checked && "body" in checked ? checked.body : null;
-}
-
-/**
  * A new open whisper of `ownerId` about their Agent `agentId` in `conversationId`, after the conversation's last seq —
  * under the conversation's row (taken here, `lockConversation`) and then the Agent's (`for share`, so a delete in flight is
  * waited for and then seen), so no message, leaving, delete or answer comes between that seq, the checks and the insert.
  * Null, and nothing stored, unless the conversation exists, `ownerId` is a current member of it, and `agentId` is their
  * Agent (not deleted) and a current member of it too. Null too — before anything is read or written, so the caller's
  * transaction goes on — for a body that cannot be kept (too long a text, too large or deep a detail, a string Postgres
- * would refuse: `whisperBody`), with one warning on `log` that names the kind and nothing of the body. A body that is no
- * body at all (`whisperBody`'s shape) or an unknown kind is the caller's mistake: it throws. The caller pushes it to the
+ * would refuse: `checkBody`), with one warning on `log` that names the kind and nothing of the body. A body that is no
+ * body at all (`checkBody`'s shape) or an unknown kind is the caller's mistake: it throws. The caller pushes it to the
  * owner once committed (`Hub.pushWhisper`).
  */
 export async function createWhisper(

@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import { keyNow, type KeySource } from "../site-keys.ts";
 import { fitInput, InputUnusable } from "./fit.ts";
 
@@ -87,7 +88,6 @@ export const OPENAI_INPUT_MAX_BYTES = 50 * 1024 * 1024;
 const OPENAI_INPUT_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
 const EXTENSION: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
-export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 export const count = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
 
 /** One of the vendor's moderation categories as kept: lower case, its letters, digits and `/ _ -` only, at most 30 characters; else dropped. */
@@ -152,7 +152,20 @@ export async function cappedText(res: Response, max: number): Promise<string | n
 }
 
 /** Strict base64 (the standard alphabet, padded or not): what a vendor's `b64_json` is. */
-export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** Start the deadline before resolving the key or preparing any input pictures. */
+export function startImageRequest(source: KeySource, timeoutMs: number, log: ImageEngineLog, model: string, inputs: number) {
+  const started = performance.now();
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const key = keyNow(source);
+  if (key === null) {
+    const failure = { kind: "failed", reason: "account" } as const;
+    said(log, model, failure, { http: undefined, ms: 0, inputs });
+    return { failure };
+  }
+  return { started, timeout, key };
+}
 
 /**
  * The adapter for OpenAI's Image API. The request, as documented for its image models:
@@ -197,17 +210,11 @@ export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
   return {
     model: id,
     async generate(prompt, { signal, timeoutMs, safetyId, inputs = [] }) {
-      const started = performance.now();
-      const timeout = AbortSignal.timeout(timeoutMs);
+      const request = startImageRequest(o.apiKey, timeoutMs, o.log, id, inputs.length);
+      if (request.failure) return request.failure;
+      const { started, timeout, key } = request;
       let out: ImageOutcome;
       let http: number | undefined;
-      // The key as it is now. None (it was cleared since the reply was offered the tool): nothing is sent — the site's account to mend.
-      const key = keyNow(o.apiKey);
-      if (key === null) {
-        out = { kind: "failed", reason: "account" };
-        said(o.log, id, out, { http, ms: 0, inputs: inputs.length });
-        return out;
-      }
       try {
         const res = await fetch(inputs.length > 0 ? editUrl : url, {
           method: "POST",
@@ -272,23 +279,35 @@ export function said(log: ImageEngineLog, model: string, out: ImageOutcome, o: {
 
 /** A 200's body: the first picture's bytes and the usage, or why there is none. */
 function read(text: string, maxDecoded: number): ImageOutcome {
+  const parsed = imageBody(text);
+  if ("failure" in parsed) return parsed.failure;
+  const { body } = parsed;
+  const first = Array.isArray(body.data) ? body.data[0] : undefined;
+  const b64 = isRecord(first) && typeof first.b64_json === "string" ? first.b64_json : "";
+  const u = isRecord(body.usage) ? body.usage : null;
+  const input = u ? count(u.input_tokens) : null;
+  const output = u ? count(u.output_tokens) : null;
+  const total = u ? count(u.total_tokens) : null;
+  return decodedImage(b64, maxDecoded, input, output, total);
+}
+
+/** A malformed reply and a valid JSON reply without a picture have different outcomes. */
+export function imageBody(text: string): { body: Record<string, unknown> } | { failure: ImageOutcome } {
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    return { kind: "failed", reason: "bad_json" };
+    return { failure: { kind: "failed", reason: "bad_json" } };
   }
-  const first = isRecord(body) && Array.isArray(body.data) ? body.data[0] : undefined;
-  const b64 = isRecord(first) && typeof first.b64_json === "string" ? first.b64_json : "";
+  return isRecord(body) ? { body } : { failure: { kind: "failed", reason: "no_image" } };
+}
+
+export function decodedImage(b64: string, maxDecoded: number, input: number | null, output: number | null, total: number | null): ImageOutcome {
   if (b64 === "" || !BASE64.test(b64)) return { kind: "failed", reason: "no_image" };
   // (Checked before decoding: 4 characters are 3 bytes.)
   if (Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0) > maxDecoded) return { kind: "failed", reason: "too_large" };
   const bytes = Buffer.from(b64, "base64");
   if (bytes.length === 0) return { kind: "failed", reason: "no_image" };
-  const u = isRecord(body) && isRecord(body.usage) ? body.usage : null;
-  const input = u ? count(u.input_tokens) : null;
-  const output = u ? count(u.output_tokens) : null;
-  const total = u ? count(u.total_tokens) : null;
   // (Each count kept as given: `output_tokens` alone is still what a picture's price is measured from.)
   const usage = { ...(input !== null ? { inputTokens: input } : {}), ...(output !== null ? { outputTokens: output } : {}), ...(total !== null ? { totalTokens: total } : input !== null && output !== null ? { totalTokens: input + output } : {}) };
   return { kind: "made", bytes, ...(Object.keys(usage).length > 0 ? { usage } : {}) };

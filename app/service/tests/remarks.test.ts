@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createInvite } from "../src/auth/invites.ts";
-import { messageAlert, requestAlert } from "../src/push/alert.ts";
+import { makeInvite } from "../src/auth/invites.ts";
+import { namedMessage, requestAlert } from "../src/push/alert.ts";
 import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -137,14 +137,14 @@ describe("named to its owner alone", () => {
     await setRemark(a, c.id, "阿C");
     const read = app.deps.config;
     const plain = await say(b, g, "在吗");
-    expect(await messageAlert(db, read, a.id, g, plain, "full")).toEqual({ title: "推送", body: "阿B：在吗" });
-    expect(await messageAlert(db, read, c.id, g, plain, "full")).toEqual({ title: "推送", body: "rmk_push_b：在吗" });
-    expect(await messageAlert(db, read, a.id, g, plain, "sender")).toEqual({ title: "推送", body: "阿B：发来一条消息" });
+    expect(await namedMessage(db, read, a.id, g, plain, "full")).toMatchObject({ title: "推送", body: "阿B：在吗" });
+    expect(await namedMessage(db, read, c.id, g, plain, "full")).toMatchObject({ title: "推送", body: "rmk_push_b：在吗" });
+    expect(await namedMessage(db, read, a.id, g, plain, "sender")).toMatchObject({ title: "推送", body: "阿B：发来一条消息" });
     // c mentions b: the stored text names b by b's own name; a's push draws the mention as a's own 备注名, b's as written.
     const text = "@rmk_push_b 看这个";
     const mentioned = await say(c, g, text, { mentions: [{ id: b.id, start: 0, length: "@rmk_push_b".length }] });
-    expect(await messageAlert(db, read, a.id, g, mentioned, "full")).toEqual({ title: "推送", body: "阿C：@阿B 看这个" });
-    expect(await messageAlert(db, read, b.id, g, mentioned, "full")).toEqual({ title: "推送", body: "rmk_push_c：@rmk_push_b 看这个" });
+    expect(await namedMessage(db, read, a.id, g, mentioned, "full")).toMatchObject({ title: "推送", body: "阿C：@阿B 看这个" });
+    expect(await namedMessage(db, read, b.id, g, mentioned, "full")).toMatchObject({ title: "推送", body: "rmk_push_c：@rmk_push_b 看这个" });
     // A friend request from someone the reader named already.
     const d = await signUp(app, "rmk_push_d");
     await setRemark(a, d.id, "阿D");
@@ -193,7 +193,7 @@ describe("whose it is", () => {
   it("goes with the account it names: one never verified, replaced by a new registration of its address, takes the remarks on it along", async () => {
     const a = await signUp(app, "rmk_gone_a");
     const register = async (handle: string) =>
-      api(app, null, "POST", "/api/register", { inviteCode: await createInvite(db, { ttlHours: 1 }), email: "rmk_gone@example.test", password: "a long enough password", displayName: handle, handle, ...TERMS });
+      api(app, null, "POST", "/api/register", { inviteCode: (await makeInvite(db, { ttlHours: 1 })).code, email: "rmk_gone@example.test", password: "a long enough password", displayName: handle, handle, ...TERMS });
     expect((await register("rmk_gone_old")).status).toBe(201);
     const old = (await db.query<{ id: string }>("select id from principals where handle = 'rmk_gone_old'")).rows[0]!.id;
     expect((await setRemark(a, old, "未验证的人")).json.remark).toBe("未验证的人");
