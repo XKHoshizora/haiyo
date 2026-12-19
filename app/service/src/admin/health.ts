@@ -1,12 +1,12 @@
 import { statfs } from "node:fs/promises";
 import { formatPoints, siteDay, siteDayStart } from "../accounts/store.ts";
 import { fuseMicroUsd, SITE_SCOPE } from "../agents/tools/web/hold.ts";
-import { sendMail, type MailPolicy } from "../auth/mailer.ts";
+import type { MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { siteModelSpend, spendWarnings } from "../metering/site-spend.ts";
-import { activeOwnerEmails } from "./owners.ts";
+import { mailOwners } from "./owners.ts";
 
 /**
  * The daily health mail to the site's active owners (docs/design/2026-12-16-public-trial-readiness.md; the owner's ruling of 2026-12-16):
@@ -181,9 +181,7 @@ export async function mailSiteHealth(db: Db, config: Config, policy: MailPolicy,
     await t.query("select pg_advisory_xact_lock(hashtextextended('site_health', 0))");
     const sent = await t.query("select 1 from mail_outbox where kind = 'site_health' and created_at >= $1 limit 1", [siteDayStart(now, config.siteTimezone, 0)]);
     if ((sent.rowCount ?? 0) > 0) return 0;
-    let n = 0;
-    for (const email of await activeOwnerEmails(t)) if (await sendMail(t, "site_health", email, mail.subject, mail.body, policy)) n++;
-    return n;
+    return mailOwners(t, "site_health", mail, { ...policy, day: today });
   });
   checked = today;
   log.info({ metric: "site_health", troubles: wrong.length, mails: written }, "the daily health mail was considered");

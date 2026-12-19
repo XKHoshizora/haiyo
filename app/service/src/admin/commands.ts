@@ -3,7 +3,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
-import type { Db } from "../db.ts";
+import { siteDay } from "../accounts/store.ts";
+import type { Db, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { clientIp } from "../limits.ts";
 import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, takeAuditId, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
@@ -13,12 +14,14 @@ import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, agentEnable, materialGrant, messageHide, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
-import { connectionKey, connectionMoveIn, connectionRetire, connectionSave, sitePublish, siteRestore } from "./commands/site.ts";
+import { connectionKey, connectionMoveIn, connectionRetire, connectionSave, mailNewCompanies, sitePublish, siteRestore } from "./commands/site.ts";
 import { siteNumberClear, siteNumberSet } from "./commands/site-numbers.ts";
 import { publishSite } from "../site-config.ts";
 import { republishSiteNumbers } from "../site-numbers.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
+import { ACTION_LINES, actionMail } from "./mail.ts";
+import { mailOwners } from "./owners.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
@@ -119,6 +122,30 @@ function checkResult(command: Command, out: CommandResult): void {
   for (const v of Object.values(out.once ?? {})) if (receipt.includes(v)) throw new Error(`${command.name}'s receipt holds what is answered once`);
 }
 
+/** A failed outbox insert aborts a Postgres transaction until it rolls back to a savepoint. Keep the effect and its receipt. */
+async function tellOwners(t: Tx, env: DispatchEnv, row: AuditRow, receipt: Receipt, companies: string[] = []) {
+  const template = Object.hasOwn(ACTION_LINES, row.command) ? ACTION_LINES[row.command] : undefined;
+  if (!template && !companies.length) return;
+  await t.query("savepoint owner_notice");
+  try {
+    const policy = { ...env.mailPolicy, log: env.log, day: siteDay(row.at, env.config.siteTimezone) };
+    const line = template?.(row, receipt.result);
+    let action: ReturnType<typeof actionMail> | undefined;
+    if (line) {
+      const { rows } = await t.query<{ email: string }>(
+        `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.id = $1`, [row.actor],
+      );
+      action = actionMail(line, rows[0]!.email, receipt);
+    }
+    if (companies.length) await mailNewCompanies(t, companies, policy, action?.details);
+    else if (action) await mailOwners(t, "operator_action", action, policy);
+  } catch {
+    await t.query("rollback to savepoint owner_notice");
+    env.log.warn({ metric: "owner_notice_failed", command: row.command }, "the command succeeded but its owner notice could not be queued");
+  }
+  await t.query("release savepoint owner_notice");
+}
+
 /**
  * Runs the command `name` of `registry` for the operator session `s` with the request `body` (see above). Never throws for a refusal:
  * it answers `{status, body: {error}}`. An unexpected failure is recorded as `failed` and thrown (the route answers 500).
@@ -208,6 +235,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       const receipt: Receipt = { operationId: opId, command: command.name, at: row.at.toISOString(), auditId: row.id, result: out.result };
       await storeReceipt(t, opId, row.id, receipt);
       await logSecurity(t, { event: "command", code: "ok", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
+      await tellOwners(t, env, row, receipt, out.newCompanies);
       return { row, receipt, replayed: false, ...(out.once === undefined ? {} : { once: out.once }) };
     });
   } catch (err) {

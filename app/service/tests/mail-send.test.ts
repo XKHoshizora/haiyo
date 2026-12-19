@@ -70,6 +70,25 @@ describe("mail is really sent", () => {
   const due = (id: string) => db.query("update mail_outbox set next_attempt_at = now() where id = $1", [id]);
   const secondsAhead = (d: Date): number => Math.round((d.getTime() - Date.now()) / 1000);
 
+  test("one notice reaches each address once even when two writers race, and unkeyed mail can repeat", async () => {
+    const send = (to: string, key?: string) => sendMail(db, "site_alert", to, "Subject", "Body", OPEN, undefined, key);
+    const key = "spend:2026-12-19:80";
+    expect((await Promise.all([send(TO, key), send(TO.toUpperCase(), key)])).sort()).toEqual([false, true]);
+    expect(await send(TO, key)).toBe(false);
+    expect(await send("another@example.test", key)).toBe(true);
+    expect(await send(TO)).toBe(true);
+    expect(await send(TO)).toBe(true);
+  });
+
+  test("site alerts and operator actions last a day and bypass the cap, while operator notices still stop at it", async () => {
+    for (const kind of ["site_alert", "operator_action", "operator_notice"] as const) {
+      const send = () => sendMail(db, kind, TO, "Subject", "Body", { deliver: true, perAddressHour: 1 });
+      expect(await send()).toBe(true);
+      expect(await send()).toBe(kind !== "operator_notice");
+    }
+    expect((await db.query("select 1 from mail_outbox where expires_at = created_at + interval '24 hours'")).rowCount).toBe(5);
+  });
+
   test("a queued mail is delivered: provider call as documented, row sent with the provider's id, no memory counter touched", async () => {
     const id = await queue();
     expect((await row(id)).status).toBe("queued");

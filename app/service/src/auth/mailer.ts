@@ -18,7 +18,9 @@ export type MailKind =
   | "report_received"
   | "account_deletion"
   | "content_removed"
-  | "site_health";
+  | "site_health"
+  | "site_alert"
+  | "operator_action";
 
 /** How long a mail is worth sending: until the link in it stops working (the routes' own constants); a mail with no such link, a day. */
 const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
@@ -40,6 +42,8 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   content_removed: 7 * 24 * 60 * 60,
   // The daily health mail (src/admin/health.ts): tomorrow's says the next day's numbers; one older than a day tells nothing new.
   site_health: 24 * 60 * 60,
+  site_alert: 24 * 60 * 60,
+  operator_action: 24 * 60 * 60,
 };
 
 /**
@@ -80,24 +84,30 @@ export async function sendMail(
   policy: MailPolicy,
   /** The HTML version, sent next to `body` (Resend's `html` beside `text`). Rows written before it existed have none and go out as text only. */
   html?: string,
+  /** Only the first writer for this address and notice succeeds, even across processes. */
+  noticeKey?: string,
 ): Promise<boolean> {
   const write = async (t: Queryable): Promise<boolean> => {
-    // After any lock of the registration path (the address's account lock is always taken first), never before.
-    await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`mail-cap:${recipient.toLowerCase()}:${kind}`]);
-    const recent = await t.query<{ n: number }>(
-      "select count(*)::int as n from mail_outbox where lower(recipient) = lower($1) and kind = $2 and created_at > now() - interval '1 hour'",
-      [recipient, kind],
-    );
-    if (policy.deliver && (recent.rows[0]?.n ?? 0) >= policy.perAddressHour) {
-      policy.log?.warn({ metric: "mail_capped", kind }, "a mail over the hourly cap for its address was not written");
-      return false;
+    // The owners' alerts are bounded by their daily keys, and action notices by the commands themselves.
+    if (policy.deliver && kind !== "site_alert" && kind !== "operator_action") {
+      // After any lock of the registration path (the address's account lock is always taken first), never before.
+      await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`mail-cap:${recipient.toLowerCase()}:${kind}`]);
+      const recent = await t.query<{ n: number }>(
+        "select count(*)::int as n from mail_outbox where lower(recipient) = lower($1) and kind = $2 and created_at > now() - interval '1 hour'",
+        [recipient, kind],
+      );
+      if ((recent.rows[0]?.n ?? 0) >= policy.perAddressHour) {
+        policy.log?.warn({ metric: "mail_capped", kind }, "a mail over the hourly cap for its address was not written");
+        return false;
+      }
     }
-    await t.query(
-      `insert into mail_outbox (recipient, kind, subject, body, html, deliver, status, expires_at)
-       values ($1, $2, $3, $4, $5, $6, 'queued', now() + make_interval(secs => $7))`,
-      [recipient, kind, subject, body, html ?? null, policy.deliver, EXPIRES_AFTER_SECONDS[kind]],
+    const inserted = await t.query(
+      `insert into mail_outbox (recipient, kind, subject, body, html, deliver, status, expires_at, notice_key)
+       values ($1, $2, $3, $4, $5, $6, 'queued', now() + make_interval(secs => $7), $8)
+       ${noticeKey === undefined ? "" : "on conflict do nothing"}`,
+      [recipient, kind, subject, body, html ?? null, policy.deliver, EXPIRES_AFTER_SECONDS[kind], noticeKey ?? null],
     );
-    return true;
+    return inserted.rowCount === 1;
   };
   const pool = q as Partial<Db>;
   return typeof pool.tx === "function" ? pool.tx(write) : write(q);

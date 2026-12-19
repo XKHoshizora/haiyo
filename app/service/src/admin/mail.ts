@@ -1,5 +1,10 @@
+import { NUMBERS, REASONS } from "../../../shared/admin-copy.mjs";
 import { PRODUCT_NAME } from "../brand.ts";
+import { formatPoints } from "../accounts/store.ts";
 import { RESET_PASSWORD_TTL_SECONDS } from "../auth/mail-copy.ts";
+import { isSiteNumberName } from "../site-numbers.ts";
+import type { AuditRow } from "./audit.ts";
+import type { Receipt } from "./operations.ts";
 
 /**
  * The back office's mails (docs/design/2026-12-07-admin-foundation.md §2d, §3): plain text, Chinese — the operators', to the operator's own
@@ -119,4 +124,72 @@ export function operatorNoticeMail(what: "password_set" | "recovered"): { subjec
     subject: `${PRODUCT_NAME} 运营后台：你的登录有变化`,
     body: ["你好，", line, "如果这不是你本人的操作，请立刻联系站点所有者。"].join("\n"),
   };
+}
+
+export function modelAlertMail(id: string, failed: number, reason: string) {
+  return {
+    subject: `${PRODUCT_NAME} 运营后台：站点模型的回复接连失败`,
+    body: [
+      "你好，",
+      `过去 15 分钟，站点模型 ${id} 有 ${failed} 条回复失败，没有一条成功。`,
+      `最常见的原因：${reason}。`,
+      "请登录运营后台，到「模型与功能」查看。",
+    ].join("\n"),
+  };
+}
+
+export function spendAlertMail(share: number, amount: number, spent: { microUsd: bigint; estimated: boolean }) {
+  return {
+    subject: `${PRODUCT_NAME} 运营后台：今天站点模型的花费已达到提醒金额的 ${share}%`,
+    body: [
+      "你好，",
+      `站点模型每天的提醒金额是 ${amount} 美元，今天已达到这个金额的 ${share}%。`,
+      `今天到目前为止花了 ${formatPoints(spent.microUsd)} 美元${spent.estimated ? "（估算）" : ""}。`,
+      "这只是提醒，站点不会因此拒绝任何人。",
+    ].join("\n"),
+  };
+}
+
+type ActionLine = (row: AuditRow, result: Receipt["result"]) => string | null;
+
+const pointsLine = (action: string): ActionLine => ({ fields, reasonCategory }) => {
+  // A reversal can go either way and can be partial. Only the audited movement has its sign.
+  const delta = BigInt(String(fields.amountMicro));
+  const reason = REASONS.find(r => r.value === reasonCategory)!.label;
+  return `${action}：${delta > 0n ? "+" : ""}${formatPoints(delta)} 点。原因：${reason}。`;
+};
+
+const numberLine: ActionLine = ({ fields }, result) => {
+  if (result.unchanged || fields.before === fields.after || !isSiteNumberName(result.name)) return null;
+  return `「${NUMBERS[result.name].label}」从 ${fields.from} 起生效：${formatPoints(BigInt(String(fields.before)))} → ${formatPoints(BigInt(String(fields.after)))} 点。`;
+};
+
+// Several connections can have the same vendor id (in particular, every custom address is "other").
+const vendor = (result: Receipt["result"]) => `供应商 ${result.vendor}（连接 ${result.connection}）`;
+const addedKey: ActionLine = (_, result) => result.keyStored ? `${vendor(result)} 新增了一把密钥。` : null;
+
+/** Only these effects are mailed. Never interpolate a receipt message, key suffix, display name or case reference. */
+export const ACTION_LINES: Readonly<Record<string, ActionLine>> = {
+  "secret.set": ({ fields }) => `服务 ${fields.slot} 的密钥已更换。`,
+  "secret.clear": ({ fields }) => fields.wasSet ? `服务 ${fields.slot} 的密钥已清除。` : null,
+  "connection.key": (_, result) => `${vendor(result)} 的密钥已更换。`,
+  "connection.save": addedKey,
+  "connection.moveIn": addedKey,
+  "connection.retire": (_, result) => result.keyRemoved ? `${vendor(result)} 的密钥已清除。` : null,
+  "account.grant": pointsLine("发放点数"),
+  "account.takeBack": pointsLine("收回点数"),
+  "account.reverse": pointsLine("撤销一笔点数操作"),
+  "siteNumber.set": numberLine,
+  "siteNumber.clear": numberLine,
+};
+
+export function actionMail(line: string, actor: string, receipt: Receipt) {
+  const details = [
+    line,
+    `操作人：${actor}`,
+    `时间：${receipt.at}`,
+    `操作编号：${receipt.auditId}`,
+    "如果不是你们中的某一位做的，请立刻登录运营后台查看，并按运营手册重设密码（operator:recover）。",
+  ].join("\n");
+  return { subject: `${PRODUCT_NAME} 运营后台：有一项新操作`, body: `你好，\n${details}`, details };
 }

@@ -107,12 +107,10 @@ interface Step {
 }
 
 /** The receipt and the audit fields of `step` on `n`, and the after-commit publish. */
-function done(ctx: CommandContext, n: SiteNumberName, step: Step, wrote: boolean, now: Date) {
-  if (wrote) {
-    ctx.afterCommit(async () => {
-      await ctx.services?.siteNumbers?.publish();
-    });
-  }
+function done(ctx: CommandContext, n: SiteNumberName, step: Step, now: Date, unchanged = false) {
+  ctx.afterCommit(async () => {
+    await ctx.services?.siteNumbers?.publish();
+  });
   const ref = `number:${n}`;
   const pending = step.from !== siteDay(now, ctx.config.siteTimezone);
   return {
@@ -125,6 +123,7 @@ function done(ctx: CommandContext, n: SiteNumberName, step: Step, wrote: boolean
       // When it takes effect, as an instant: the next reset for a daily amount; null at once.
       at: pending ? midnightAfter(siteDay(now, ctx.config.siteTimezone), ctx.config.siteTimezone).toISOString() : null,
       entry: step.entry,
+      ...(unchanged ? { unchanged: true } : {}),
     },
     targetIds: [ref],
     fields: { before: step.before.toString(), after: step.after.toString(), from: step.from },
@@ -167,8 +166,10 @@ export const siteNumberSet: Command<{ name: SiteNumberName; expected: SiteNumber
       const from = nextDay(now, ctx.config.siteTimezone);
       step = { kind: "set", entry: { value: input.value, from, earlier: stored }, before, after: value, from };
     }
+    // A second submission can schedule exactly what was already waiting, even when it differs from today.
+    const unchanged = canonical(entry) === canonical(step.entry);
     await writeSiteNumber(t, n, step.entry, await ctx.auditId());
-    return done(ctx, n, step, true, now);
+    return done(ctx, n, step, now, unchanged);
   },
 };
 
@@ -204,6 +205,6 @@ export const siteNumberClear: Command<{ name: SiteNumberName; expected: SiteNumb
       }
     }
     await writeSiteNumber(t, n, step.entry, await ctx.auditId());
-    return done(ctx, n, step, true, now);
+    return done(ctx, n, step, now);
   },
 };

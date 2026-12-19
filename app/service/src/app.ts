@@ -130,6 +130,7 @@ import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
 import { mailSiteHealth } from "./admin/health.ts";
+import { mailModelAlerts, mailSpendAlert } from "./admin/alerts.ts";
 import { registerAdminClient } from "./admin/files.ts";
 import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
@@ -443,7 +444,7 @@ export async function changeSweep(
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
   // ... and once a site day, the health mail to the owners when something is wrong or it is Monday (src/admin/health.ts).
   if (config.admin) {
-    await mailSiteHealth(deps.db, config, mailPolicy(config), log).catch((err: unknown) =>
+    await mailSiteHealth(deps.db, config, mailPolicy(config, log), log).catch((err: unknown) =>
       log.warn({ code: (err as { code?: string }).code }, "the daily health mail failed; trying again next interval"),
     );
   }
@@ -1256,6 +1257,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       if (agentPort.ledger) await reconciled();
       await copyFirstLooks();
       await watchSiteSpend().catch((err: unknown) => app.log.warn({ metric: "site_spend_unread", code: (err as { code?: string }).code }, "site models: today's spending could not be read; the next sweep reads it again"));
+      if (config.admin) {
+        const policy = mailPolicy(config, app.log);
+        await mailModelAlerts(deps.db, config, policy).catch(() => app.log.warn({ metric: "model_alert_failed" }, "the next sweep will retry model alerts"));
+        await mailSpendAlert(deps.db, config, policy).catch(() => app.log.warn({ metric: "spend_alert_failed" }, "the next sweep will retry the spending alert"));
+      }
       return released;
     },
   };

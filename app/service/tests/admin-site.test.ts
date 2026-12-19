@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
+import { mailModelAlerts, mailSpendAlert } from "../src/admin/alerts.ts";
+import { setCeiling } from "../src/admin/ceilings.ts";
+import { mailPolicy } from "../src/auth/mailer.ts";
 import { lookWriterModel } from "../src/agents/look-writer.ts";
 import { memoryModel } from "../src/memory/call.ts";
 import { resolveModel } from "../src/models/resolve.ts";
@@ -36,7 +40,7 @@ const LISTED = ["gpt-4.1-mini", "glm-4.7-flash", "mystery-1"];
 let stub: ProtocolStub;
 /** The deployment: one model at the stub, its key in a variable a judgement channel reads too (to be moved in, then given a new key). */
 const configured: { siteModels: Array<Record<string, unknown>> } = { siteModels: [] };
-const env = { ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000", SHARED_DEPLOY_KEY: SHARED, JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/ask", apiKeyEnv: "SHARED_DEPLOY_KEY" }] }) };
+const env = { ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000", FREE_DAILY_POINTS: "200", SHARED_DEPLOY_KEY: SHARED, JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/ask", apiKeyEnv: "SHARED_DEPLOY_KEY" }] }) };
 
 /** A Chat Completions stream that says `text`. */
 const sentence = (text: string): string =>
@@ -338,8 +342,8 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect(saved.json.receipt.result.recipients).toEqual([new URL(stub.baseUrl).host]);
     expect((await command(owner.b, "connection.save", input, operationId)).json.replayed).toBe(true);
     const mails = await db.query<{ recipient: string; correct: boolean }>(
-      "select recipient, body not like '%6 小时%' and strpos(body, $1) > 0 as correct from mail_outbox where kind = 'operator_notice' and body like '%也会发给%' order by recipient",
-      [new URL(stub.baseUrl).host],
+      "select recipient, body not like '%6 小时%' and strpos(body, $1) > 0 and body like '%历史版本%' and body like '%新增%' as correct from mail_outbox where kind = 'operator_action' and body like '%也会发给%' order by recipient",
+      [saved.json.receipt.result.connection],
     );
     expect(mails.rows.map((m) => m.recipient)).toEqual([OWNER_EMAIL, "second@example.test"]);
     expect(mails.rows.every((m) => m.correct)).toBe(true);
@@ -355,6 +359,7 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     const saved = await command(owner.b, "connection.save", input);
     expect(saved.status).toBe(200);
     expect(saved.json.receipt.result.recipients).toEqual([]);
+    expect((await db.query("select 1 from mail_outbox where kind = 'operator_action' and body like '%新增%'")).rowCount).toBe(1);
     const other = await signUp(people, "siteother");
     const ids = async (who: typeof me) => (await api(people, who, "GET", "/api/models")).json.siteModels.map((m: { id: string }) => m.id);
     const modelId = saved.json.receipt.result.models[0];
@@ -626,6 +631,151 @@ describe("a key changed, a route moved in, a connection taken back", () => {
     expect((await readLive(db))!.body.models).toEqual([]);
     expect((await site(owner.b)).versions.at(-1)).toEqual({ id: "0", at: null, command: null });
     expect((await site(owner.b)).connections).toEqual([]);
+  });
+});
+
+describe("what owners hear after a command", () => {
+  const slot = "chat_models:SHARED_DEPLOY_KEY";
+  const notices = async () => (await db.query<{ recipient: string; subject: string; body: string; kind: string }>(
+    `select recipient, subject, body, kind from mail_outbox
+      where kind in ('operator_action', 'site_alert') or (kind = 'operator_notice' and body like '%也会发给%') order by id`,
+  )).rows;
+
+  it("three replies with a key refused by the local vendor produce one alert on the next minute sweep", async () => {
+    const { b } = await enrolledOwner(app, db);
+    const person = await signUp(people, "alertsender");
+    const id = "deploy/chat";
+    const agent = await mustCreateAgent(people, person, { model: { source: "site", id } });
+    expect((await command(b, "secret.set", { slot, value: REFUSED })).status).toBe(200);
+    for (let n = 1; n <= 3; n++) {
+      const sent = await api(people, person, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "test-marker", clientTxn: randomUUID() });
+      expect(sent.status).toBe(201);
+      expect(await app.agentWorker.runOnce()).toBe(true);
+    }
+    expect((await db.query("select 1 from agent_runs where status = 'failed' and source = 'site' and model = $1 and error = 'provider_rejected'", [id])).rowCount).toBe(3);
+    await app.staleRunSweep.run();
+    await app.staleRunSweep.run();
+    const rows = (await notices()).filter(r => r.kind === "site_alert");
+    expect(rows.length).toBe(1);
+    expect(rows[0]!.body.includes(id)).toBe(true);
+    expect([REFUSED, "test-marker", "部署的模型"].some(word => rows[0]!.body.includes(word))).toBe(false);
+  });
+
+  it("every owner including the actor hears each change once, without anyone's words or any part of a key", async () => {
+    const { b, operatorId } = await enrolledOwner(app, db);
+    const me = await makePerson(db, "owner_handle_marker");
+    const { id: principalId } = await makePerson(db, "handle_marker");
+    await db.query("update operators set name = 'name-marker', linked_principal_id = $2, link_confirmed_at = now() where id = $1", [operatorId, me.id]);
+    await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified")
+      values ('second', 'second', 'second@example.test', true), ('off', 'off', 'off@example.test', true)`);
+    await db.query("insert into operators (login_id, name, role, disabled_at) values ('second', 'second', 'owner', null), ('off', 'off', 'owner', now())");
+    await setCeiling(db, "owner", 1000_000_000n);
+    const secret = "secret-marker-wQ7Z";
+    const changedKey = "replacement-marker-Q8rT";
+    const post = (name: string, input: object, operationId = randomUUID()) =>
+      b.call("POST", `/api/admin/commands/${name}`, { operationId, input, reasonCategory: "compensation", caseRef: "note-marker" });
+    let count = 0;
+    async function change(name: string, input: object, words: string[]) {
+      const op = randomUUID();
+      const answer = await post(name, input, op);
+      expect(answer.status, name).toBe(200);
+      const { result, auditId, at } = answer.json.receipt;
+      expect((await post(name, input, op)).json.replayed).toBe(true);
+      const rows = await notices();
+      count += 2;
+      expect(rows.length, name).toBe(count);
+      const pair = rows.slice(-2);
+      expect(pair.map(r => r.recipient).sort()).toEqual([OWNER_EMAIL, "second@example.test"]);
+      for (const r of pair) {
+        expect(r.kind).toBe("operator_action");
+        for (const word of [...words, OWNER_EMAIL, at, `操作编号：${auditId}`, "operator:recover"]) expect(r.body.includes(word), name).toBe(true);
+      }
+      return result;
+    }
+
+    await change("secret.set", { slot, value: secret }, [slot, "更换"]);
+    await change("secret.clear", { slot }, [slot, "清除"]);
+    expect((await post("secret.clear", { slot })).status).toBe(200);
+    expect((await post("secret.set", { slot, value: "short" })).status).toBe(400);
+    expect((await post("invite.create", {})).status).toBe(200);
+    expect((await notices()).length).toBe(count);
+
+    const grant = await change("account.grant", { principalId, points: "30" }, ["+30 点", "补偿问题"]);
+    const take = await change("account.takeBack", { principalId, points: "7" }, ["-7 点", "补偿问题"]);
+    await change("account.reverse", { principalId, entryId: grant.ledgerId }, ["-23 点", "补偿问题"]);
+    await change("account.reverse", { principalId, entryId: take.ledgerId }, ["+7 点", "补偿问题"]);
+    const config = app.deps.config;
+    const day = siteDay(new Date(), config.siteTimezone);
+    const number = { name: "freeDaily", day, expected: null };
+    const set = await change("siteNumber.set", { ...number, value: 300_000_000 }, ["每人每天的免费点数", "200 → 300"]);
+    expect((await notices()).at(-1)!.body.includes(set.from)).toBe(true);
+    expect((await post("siteNumber.set", { ...number, expected: set.entry, value: 300_000_000 })).status).toBe(200);
+    await change("siteNumber.clear", { ...number, expected: set.entry, action: "withdraw" }, ["300 → 200", day]);
+    expect((await post("siteNumber.set", { ...number, value: 200_000_000 })).status).toBe(200);
+
+    const trialId = await connected(b);
+    const saved = await change("connection.save", { trialId, expected: null, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] },
+      ["other", "新增", "也会发给", "历史版本"]);
+    const connection = saved.connection;
+    const another = await trial(b, { connection });
+    const id = another.json.trial.id;
+    expect((await tryIt(b, id, "mystery-1")).json.ok).toBe(true);
+    expect((await post("connection.save", { trialId: id, expected: saved.version, models: [{ model: "mystery-1", tier: "none", audience: "me" }] })).status).toBe(200);
+    const key = await trial(b, { connection, key: changedKey });
+    await change("connection.key", { connection, expected: 1, trialId: key.json.trial.id }, ["other", "更换"]);
+    const version = async () => (await site(b)).version;
+    expect((await post("site.restore", { expected: await version(), version: "0" })).status).toBe(200);
+    await change("connection.retire", { connection, expected: await version() }, ["other", "清除"]);
+    await change("connection.moveIn", { route: (await site(b)).routes[0].token, expected: await version() }, ["other", "新增"]);
+    expect((await post("site.publish", { expected: await version(), models: [{ id: "deploy/chat", label: "label-marker" }] })).status).toBe(200);
+    expect((await notices()).length).toBe(count);
+
+    const now = new Date();
+    await db.query(`insert into agent_runs (purpose, owner_id, status, source, model, charge_to, error, finished_at)
+      select 'draft', $1, 'failed', 'site', 'deploy/chat', 'balance', 'provider_rejected', $2 from generate_series(1, 3)`, [principalId, now]);
+    await db.query(`insert into usage_records (owner_id, purpose, source, model, cost_micro, free_micro, outcome, created_at)
+      values ($1, 'reply', 'site', 'deploy/chat', 1000000000, 1000000000, 'done', $2)`, [principalId, now]);
+    expect(await mailModelAlerts(db, config, mailPolicy(config), now)).toBe(2);
+    expect(await mailSpendAlert(db, { ...config, siteModelsWarnUsdPerDay: 1 }, mailPolicy(config), now)).toBe(2);
+    const forbidden = [secret, secret.slice(-4), changedKey, changedKey.slice(-4), KEY, KEY.slice(-4), "handle_marker", "label-marker", "name-marker", "note-marker", new URL(stub.baseUrl).host];
+    for (const row of await notices()) {
+      expect(forbidden.some(word => row.subject.includes(word) || row.body.includes(word))).toBe(false);
+    }
+  });
+
+  it("moving in and retiring a connection without a key changes no key and sends no mail", async () => {
+    const { b } = await enrolledOwner(app, db);
+    const route = (await site(b)).routes[0].token;
+    const key = vi.spyOn(app.deps.siteKeys, "siteKey").mockReturnValue(null);
+    try {
+      const move = await command(b, "connection.moveIn", { route, expected: null });
+      const { keyStored, connection, version } = move.json.receipt.result;
+      expect(keyStored).toBe(false);
+      const restore = await command(b, "site.restore", { expected: version, version: "0" });
+      const retire = await command(b, "connection.retire", { connection, expected: restore.json.receipt.result.version });
+      expect(retire.json.receipt.result.keyRemoved).toBe(false);
+      expect((await notices()).length).toBe(0);
+    } finally {
+      key.mockRestore();
+    }
+  });
+
+  it("a mail insert that aborts the savepoint still leaves the key, audit and replayable receipt committed", async () => {
+    const { b } = await enrolledOwner(app, db);
+    const operationId = randomUUID();
+    const save = () => command(b, "secret.set", { slot, value: KEY }, operationId);
+    await db.query("alter table mail_outbox add constraint reject_action check (kind <> 'operator_action')");
+    const warning = vi.spyOn(app.log, "warn");
+    try {
+      expect((await save()).status).toBe(200);
+      expect(warning).toHaveBeenCalledWith({ metric: "owner_notice_failed", command: "secret.set" }, expect.any(String));
+    } finally {
+      warning.mockRestore();
+      await db.query("alter table mail_outbox drop constraint reject_action");
+    }
+    expect((await save()).json.replayed).toBe(true);
+    expect((await db.query("select 1 from site_secrets s join admin_audit a on s.audit_id = a.id where a.operation_id = $1 and a.outcome = 'ok'", [operationId])).rowCount).toBe(1);
+    expect((await notices()).length).toBe(0);
   });
 });
 

@@ -1,3 +1,5 @@
+import { NUMBERS, REASONS, TRIAL_LINES } from "../../../shared/admin-copy.mjs";
+
 /**
  * The back office's fixed copy (plain Simplified Chinese, each line saying what is true or what to do next). The design's own strings
  * (docs/design/2026-12-07-admin-foundation.md §2g, §3 "Exact strings") are word for word; a refusal the service words itself
@@ -13,12 +15,7 @@ export const CHECKING = "发出去了没有还不确定，正在核对……";
 export const operationShort = (operationId) => `操作号 ${String(operationId).slice(0, 4)}…`;
 
 /** The reason categories a command takes (app/service/src/admin/audit.ts REASON_CATEGORIES), as §2g names them. */
-export const REASONS = [
-  { value: "trial", label: "试用补充" },
-  { value: "compensation", label: "补偿问题" },
-  { value: "test", label: "测试" },
-  { value: "other", label: "其他" },
-];
+export { REASONS };
 export const reasonLabel = (value) => REASONS.find((r) => r.value === value)?.label ?? value ?? "";
 
 /** §3: the case reference's hint (`[A-Za-z0-9-]{1,32}`, app/service/src/admin/audit.ts CASE_REF). */
@@ -161,16 +158,6 @@ export const JOBS = [
   { key: "look", label: "描述 Agent 的样子", hint: "要会看图" },
 ];
 /** A trial's or a key's outcome, in the page's words (app/service/src/site-trials.ts TrialRefusal). */
-const TRIAL_LINES = {
-  key_refused: "这家供应商不认这个密钥，请检查有没有复制完整",
-  unreachable: "连不上这家供应商，请稍后再试",
-  address_refused: "这个地址不能用：要以 https:// 开头，而且不能是内网地址",
-  nothing_answers: "这个地址没有回答，请检查地址和密钥",
-  model_refused: "供应商说这个模型不能用",
-  no_key: "这家供应商还没有密钥，请先换一把",
-  trial_gone: "试过的结果已经过期（10 分钟），请再试一次",
-  key_needed_again: "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥",
-};
 export const trialLine = (r) => (r.error === "key_of_other_vendor" ? `这是 ${r.vendor} 的密钥，没有发出去。请改成接 ${r.vendor}。` : (TRIAL_LINES[r.error] ?? `出错了（${r.error}），请稍后再试`));
 /** Known prefixes, checked in the browser before anything is sent (the service checks again: app/service/src/site-vendors.ts). */
 export const KEY_PREFIXES = [
@@ -205,13 +192,6 @@ export const recipientLine = (vendor) => `大家用它聊天时，内容会发�
  */
 export const SITE_NUMBERS_LINE = "改每天的数量，从下次恢复时起生效，今天谁的点数都不变，在那之前可以撤回；改价格，从下一条回复起生效，已经开始的回复仍按开始时的价格。";
 /** The numbers by the service's names (app/service/src/site-numbers.ts SITE_NUMBER_NAMES): what each is, and one line of what it does. */
-const NUMBERS = {
-  freeDaily: { label: "每人每天的免费点数", hint: "每个人每天免费用的点数，用完后再从余额扣。" },
-  othersDaily: { label: "别人每天最多能用多少", hint: "别人用某人的 Agent，每天合计最多花掉这个人多少点；本人在自己的设置里改过的，按本人的。" },
-  memoryDaily: { label: "记忆整理，站点每天出", hint: "每个人的 Agent 整理记忆，每天由站点出的点数，不占本人的免费点数。" },
-  searchPrice: { label: "联网搜索一次", hint: "每次搜索扣的点数。" },
-  picturePrice: { label: "画一张图", hint: "每张图扣的点数。" },
-};
 export const numberLabel = (name) => NUMBERS[name]?.label ?? name;
 export const numberHint = (name) => NUMBERS[name]?.hint ?? "";
 /** Why a number is not in use now, or cannot be changed here. */

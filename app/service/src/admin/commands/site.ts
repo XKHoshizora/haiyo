@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { sendMail } from "../../auth/mailer.ts";
+import type { MailPolicy } from "../../auth/mailer.ts";
 import { PRODUCT_NAME } from "../../brand.ts";
 import type { Config, SiteModel } from "../../config.ts";
 import type { Tx } from "../../db.ts";
@@ -14,7 +14,9 @@ import { modelRecipients } from "../../recipient-terms.ts";
 import { holdShapeOf, pricesFit, onShelf } from "../../site-models.ts";
 import { bodyOf, deploymentRoutes, insertConnection, lockSite, moveIn, pinnedJobs, readSite, writeVersion } from "../../site-store.ts";
 import { endTrial, priceOf, pricesKnown, priceUnclear, trialOf, type Trial } from "../../site-trials.ts";
+import { siteVendors } from "../../site-vendors.ts";
 import { checkNewOffers } from "../site-offers.ts";
+import { mailOwners } from "../owners.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
@@ -96,7 +98,7 @@ async function liveAsSeen(t: Tx, ctx: CommandContext, expected: string | null) {
  * deployment's: moving it in makes nobody new), and the models of the jobs.
  */
 function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connections: readonly SiteConnection[]) {
-  const names = new Map<string, string>();
+  const names = new Map<string, { name: string; mail: string }>();
   const makers = new Map<string, string>();
   const add = (m: SiteModel) => {
     const host = new URL(m.baseUrl).host;
@@ -104,7 +106,11 @@ function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connec
     // (A moved-in route is still the deployment's recipient, by its host: moving it in makes nobody new.)
     const moved = !connection || connection.variable !== null;
     const key = moved ? `host:${host}` : `connection:${connection.id}`;
-    names.set(key, moved || connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`);
+    const name = moved || connection.name === new URL(m.baseUrl).hostname ? host : `${connection.name}（${host}）`;
+    // The page may show a typed address. Only an address and name from the fixed vendor list belong in mail.
+    const tile = siteVendors().find(v => v.base === m.baseUrl);
+    const mail = tile ? (moved ? host : `${tile.name}（${host}）`) : connection ? `供应商连接 ${connection.id}` : `站点模型 ${m.id} 的供应商`;
+    names.set(key, { name, mail });
     for (const maker of modelRecipients(m.baseUrl, m.model).slice(1)) makers.set(maker.company, key);
   };
   return { names, makers, list, jobs, collect(used: Set<string>) {
@@ -115,29 +121,29 @@ function recipientsOf(list: readonly SiteModel[], jobs: SiteBody["jobs"], connec
   } };
 }
 
-/** Notify every active owner of new recipients on the same transaction as the change. */
-async function newRecipients(t: Tx, ctx: CommandContext, before: ReturnType<typeof recipientsOf>, after: ReturnType<typeof recipientsOf>): Promise<string[]> {
+/** Keep the page's receipt and give the dispatcher only fixed names and ids for the notice. */
+async function newRecipients(t: Tx, ctx: CommandContext, before: ReturnType<typeof recipientsOf>, after: ReturnType<typeof recipientsOf>) {
   checkNewOffers(ctx.config, before, after);
   const used = await inUse(t);
   before.collect(used);
   after.collect(used);
   const added = [...after.names].filter(([k]) => !before.names.has(k)).map(([, name]) => name);
   // A relay already in use can introduce another maker without changing its own address.
-  for (const [maker, key] of after.makers) if (before.names.has(key) && !before.makers.has(maker)) added.push(maker);
-  added.sort();
-  if (added.length === 0) return added;
-  const { rows } = await t.query<{ email: string }>(
-    `select u.email from public.operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by u.email`,
-  );
+  for (const [maker, key] of after.makers) if (before.names.has(key) && !before.makers.has(maker)) added.push({ name: maker, mail: maker });
+  return { recipients: added.map(a => a.name).sort(), newCompanies: added.map(a => a.mail).sort() };
+}
+
+/** A connection's first public offer and its new key are one event, even when the notice cap is full. */
+export async function mailNewCompanies(t: Tx, added: string[], policy: MailPolicy, action?: string) {
   const subject = `${PRODUCT_NAME} 运营后台：大家的话会多发给一家公司`;
   const body = [
     "你好，",
     `从现在起，大家和 Agent 的对话也会发给 ${added.join("、")}。`,
     `这是刚刚在 ${PRODUCT_NAME} 运营后台的「供应商」或「模型与功能」里做的改动。`,
     "如果这不是你们中的某一位做的，请立刻登录后台，在「模型与功能」的「历史版本」里恢复到之前的一版，并联系站点所有者。",
+    ...(action ? [action] : []),
   ].join("\n");
-  for (const r of rows) await sendMail(t, "operator_notice", r.email, subject, body, ctx.mailPolicy);
-  return added;
+  await mailOwners(t, action ? "operator_action" : "operator_notice", { subject, body }, policy);
 }
 
 /** The operator's own account (confirmed link), or null. */
@@ -267,12 +273,13 @@ export const connectionSave: Command<{ trialId: string; expected: string | null;
       rows.push(await storeSiteKey(t, ctx.config.providerKeySecret, { slot: connection.slot, value: trial.key, auditId }));
     }
     const after = buildSite(deploymentOf(ctx.config), next, connectionsAfter).models;
-    const recipients = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, next.jobs, connectionsAfter));
+    const { recipients, newCompanies } = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, next.jobs, connectionsAfter));
     const versionId = await writeVersion(t, next, auditId);
     ctx.afterCommit(() => endTrial(trial.id));
     publishAfter(ctx, rows);
     return {
-      result: { connection: id, models: entries.map((e) => e.id), version: versionId, recipients },
+      result: { connection: id, vendor, keyStored: rows.length > 0, models: entries.map((e) => e.id), version: versionId, recipients },
+      newCompanies,
       targetIds: [`connection:${id}`],
       fields: { models: entries.length },
     };
@@ -315,7 +322,7 @@ export const connectionKey: Command<{ connection: string; trialId: string; expec
     await t.query("update site_connections set key_origins = $3, revision = revision + 1, updated_at = now(), audit_id = $2 where id = $1", [connection.id, auditId, trial.keyOrigins]);
     ctx.afterCommit(() => endTrial(trial.id));
     publishAfter(ctx, rows);
-    return { result: { connection: connection.id, last4: rows[0]!.last4, slots: rows.length, revision: connection.revision + 1 }, targetIds: [`connection:${connection.id}`], fields: { slots: rows.length } };
+    return { result: { connection: connection.id, vendor: connection.vendor, last4: rows[0]!.last4, slots: rows.length, revision: connection.revision + 1 }, targetIds: [`connection:${connection.id}`], fields: { slots: rows.length } };
   },
 };
 
@@ -338,7 +345,11 @@ export const connectionMoveIn: Command<{ route: string; expected: string | null 
     // everything still answers; a route that read the same variable keeps a copy of its own.
     const moved = await moveIn(t, ctx.config, ctx.services?.siteKeys, body, route, await ctx.auditId());
     publishAfter(ctx, moved.rows);
-    return { result: { connection: moved.connection.id, models: route.models, version: moved.version }, targetIds: [`connection:${moved.connection.id}`], fields: { models: route.models.length } };
+    return {
+      result: { connection: moved.connection.id, vendor: moved.connection.vendor, keyStored: moved.rows.length > 0, models: route.models, version: moved.version },
+      targetIds: [`connection:${moved.connection.id}`],
+      fields: { models: route.models.length },
+    };
   },
 };
 
@@ -359,7 +370,7 @@ export const connectionRetire: Command<{ connection: string; expected: string | 
     // Its own key goes with it.
     const cleared = (await clearSiteKey(t, connection.slot)) ? [connection.slot] : [];
     publishAfter(ctx, [], cleared);
-    return { result: { connection: connection.id }, targetIds: [`connection:${connection.id}`], fields: {} };
+    return { result: { connection: connection.id, vendor: connection.vendor, keyRemoved: cleared.length > 0 }, targetIds: [`connection:${connection.id}`], fields: {} };
   },
 };
 
@@ -498,11 +509,11 @@ export const sitePublish: Command<{
         }
       }
     }
-    const recipients = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, jobs, connections));
+    const { recipients, newCompanies } = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, jobs, connections));
     const versionId = await writeVersion(t, next, await ctx.auditId());
     if (input.trialId !== undefined) ctx.afterCommit(() => endTrial(input.trialId!));
     publishAfter(ctx);
-    return { result: { version: versionId, changed, recipients }, targetIds: [], fields: { changed } };
+    return { result: { version: versionId, changed, recipients }, newCompanies, targetIds: [], fields: { changed } };
   },
 };
 
@@ -560,9 +571,9 @@ export const siteRestore: Command<{ expected: string; version: string }> = {
         priceForTier(m.model, m.tier, m);
       }
     }
-    const recipients = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, next.jobs, connections));
+    const { recipients, newCompanies } = await newRecipients(t, ctx, recipientsOf(list, pinnedJobs(body.jobs, ctx.config), connections), recipientsOf(after, next.jobs, connections));
     const versionId = await writeVersion(t, next, await ctx.auditId());
     publishAfter(ctx);
-    return { result: { version: versionId, restored: input.version, kept: kept.map((e) => e.id), recipients }, targetIds: [], fields: { kept: kept.length } };
+    return { result: { version: versionId, restored: input.version, kept: kept.map((e) => e.id), recipients }, newCompanies, targetIds: [], fields: { kept: kept.length } };
   },
 };

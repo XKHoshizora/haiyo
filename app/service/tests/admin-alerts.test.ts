@@ -1,0 +1,147 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { bootstrapOwner } from "../src/admin/operators.ts";
+import { mailModelAlerts, mailSpendAlert } from "../src/admin/alerts.ts";
+import { mailPolicy } from "../src/auth/mailer.ts";
+import { useApp } from "./helpers/harness.ts";
+import { ADMIN_ENV, clearOperators, makePerson, OWNER_EMAIL } from "./helpers/operators.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+
+const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, SITE_TIMEZONE: "Asia/Tokyo", SITE_MODELS_WARN_USD_PER_DAY: "1" }, agentWorker: false });
+const now = new Date("2026-12-18T14:58:00Z");
+const midnight = new Date("2026-12-18T15:00:00Z");
+const warn = vi.fn();
+const policy = () => mailPolicy(app.deps.config, { warn });
+const models = (at = now) => mailModelAlerts(db, app.deps.config, policy(), at);
+const spend = (at = now) => mailSpendAlert(db, app.deps.config, policy(), at);
+const alerts = async () => (await db.query<{ notice_key: string; body: string }>("select notice_key, body from mail_outbox where kind = 'site_alert' order by id")).rows;
+let ownerId: string;
+
+beforeEach(async () => {
+  await clearOperators(db);
+  await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "owner-sentinel" });
+  ownerId = (await makePerson(db, "handle_sentinel")).id;
+  warn.mockClear();
+});
+
+async function run(model: string, error: string | null, count: number, at = now, source = "site", status = error ? "failed" : "done") {
+  await db.query(
+    `insert into agent_runs (purpose, owner_id, status, source, model, charge_to, error, finished_at)
+     select 'draft', $1, $2, $3, $4, case when $3 = 'site' then 'balance' end, $5, $6 from generate_series(1, $7::int)`,
+    [ownerId, status, source, model, error, at, count],
+  );
+}
+
+async function spent(points: number, at = now, estimated = false) {
+  await db.query(
+    `insert into usage_records (owner_id, purpose, source, model, cost_micro, free_micro, outcome, created_at, estimated)
+     values ($1, 'reply', 'site', 'fast', $2, $2, 'done', $3, $4)`,
+    [ownerId, points * 1_000_000, at, estimated],
+  );
+}
+
+it("three failures without a success name the model and the commonest cause once each site day", async () => {
+  await run("fast", "provider_rejected", 2);
+  await run("fast", "provider_unavailable", 1, new Date(now.getTime() - 901_000));
+  await run("fast", "model_refused", 3, now, "provider");
+  await run("fast", "rate_limited", 3);
+  await run("fast", "insufficient_points", 3);
+  await run("fast", "provider_rejected", 3, now, "site", "stopped");
+  await run("thinker", "provider_unavailable", 3);
+  await run("thinker", null, 1);
+  expect(await models()).toBe(0);
+  await run("fast", "model_refused", 1);
+  expect(await models()).toBe(1);
+  expect(await models()).toBe(0);
+  expect(await models(midnight)).toBe(1);
+  const rows = await alerts();
+  expect(rows.map(r => r.notice_key)).toEqual(["model:fast:2026-12-18", "model:fast:2026-12-19"]);
+  expect(rows.every(r => ["fast", "15 分钟", "3 条", "不认这个密钥", "模型与功能"].every(word => r.body.includes(word)))).toBe(true);
+  expect(await models(new Date(now.getTime() + 86_400_000))).toBe(0);
+});
+
+it("address and model failures count, while a done run on another model cannot hide them", async () => {
+  await run("fast", null, 1);
+  await run("thinker", "address_not_allowed", 1);
+  await run("thinker", "thinking_exhausted", 1);
+  await run("thinker", "provider_unavailable", 1);
+  expect(await models()).toBe(1);
+});
+
+it("a missing key can end a reply before admission, but a missing personal model never counts", async () => {
+  const agent = (await db.query("insert into principals (kind, handle, display_name, owner_id) values ('agent', 'alert_bot', 'A', $1) returning id", [ownerId])).rows[0].id;
+  const group = (await db.query("insert into conversations (type, creator_id, title) values ('group', $1, 'G') returning id", [ownerId])).rows[0].id;
+  await db.query("insert into agents (principal_id, model_source, site_model_id) values ($1, 'site', 'fast')", [agent]);
+  await db.query(
+    `insert into agent_runs (purpose, owner_id, agent_id, conversation_id, status, error, covers_seq, finished_at)
+     select 'reply', $1, $2, $3, 'failed', 'model_gone', n, $4 from generate_series(1, 3) n`,
+    [ownerId, agent, group, now],
+  );
+  await run("fast", "model_gone", 3, now, "provider");
+  expect(await models()).toBe(0);
+  const key = vi.spyOn(app.deps.siteKeys, "siteKey").mockReturnValue(null);
+  try {
+    expect(await models()).toBe(1);
+    const rows = await alerts();
+    expect(rows.map(r => r.notice_key)).toEqual(["model:fast:2026-12-18"]);
+    expect(rows[0]!.body.includes("还没有密钥")).toBe(true);
+  } finally {
+    key.mockRestore();
+  }
+});
+
+it("spending warns first at 80 then at 100, with an estimate only when the reader reports one", async () => {
+  await spent(799);
+  expect(await spend()).toBe(0);
+  await spent(1);
+  expect(await spend()).toBe(1);
+  expect(await spend()).toBe(0);
+  await spent(230, now, true);
+  expect(await spend()).toBe(1);
+  expect(await spend()).toBe(0);
+  const rows = await alerts();
+  expect(rows.map(r => r.notice_key)).toEqual(["spend:2026-12-18:80", "spend:2026-12-18:100"]);
+  expect(rows[0]!.body.includes("估算")).toBe(false);
+  expect(["100%", "1 美元", "1.03 美元", "估算", "不会因此拒绝任何人"].every(word => rows[1]!.body.includes(word))).toBe(true);
+});
+
+it("crossing both lines at once writes just the higher one, and an unset amount reads nothing", async () => {
+  await spent(1000);
+  expect(await spend()).toBe(1);
+  expect(await spend()).toBe(0);
+  expect((await alerts()).map(r => r.notice_key)).toEqual(["spend:2026-12-18:100"]);
+  const query = vi.fn(() => { throw new Error("unexpected read"); });
+  expect(await mailSpendAlert({ query }, { ...app.deps.config, siteModelsWarnUsdPerDay: null }, policy(), now)).toBe(0);
+  expect(query).not.toHaveBeenCalled();
+});
+
+it("a site without an active owner logs once a site day and retries when an owner returns", async () => {
+  await db.query("update operators set disabled_at = now()");
+  await run("fast", "provider_rejected", 3);
+  await spent(1000);
+  expect(await models()).toBe(0);
+  expect(await spend()).toBe(0);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(await models(midnight)).toBe(0);
+  expect(warn).toHaveBeenCalledTimes(2);
+  await db.query("update operators set disabled_at = null");
+  expect(await models(midnight)).toBe(1);
+});
+
+it("a failed model mail does not stop the minute sweep, suppress spending or prevent a retry", async () => {
+  // As in the reply worker, the database dates the run. The application clock can be ahead of it.
+  const at = (await db.query<{ at: Date }>("select now() as at")).rows[0]!.at;
+  await run("fast", "provider_rejected", 3, at);
+  await spent(1000, new Date());
+  await db.query("alter table mail_outbox add constraint fail_model check (notice_key not like 'model:%')");
+  const warning = vi.spyOn(app.log, "warn");
+  try {
+    await app.staleRunSweep.run();
+    expect(warning).toHaveBeenCalledWith({ metric: "model_alert_failed" }, expect.any(String));
+    expect((await alerts()).map(r => r.notice_key.split(":")[0])).toEqual(["spend"]);
+  } finally {
+    warning.mockRestore();
+    await db.query("alter table mail_outbox drop constraint fail_model");
+  }
+  await app.staleRunSweep.run();
+  expect((await alerts()).map(r => r.notice_key.split(":")[0])).toEqual(["spend", "model"]);
+});

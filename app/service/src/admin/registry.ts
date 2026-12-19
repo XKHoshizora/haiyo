@@ -91,6 +91,8 @@ export interface CommandResult {
   targetIds: string[];
   /** The audit row's declared fields, exactly the command's `audit` names. */
   fields: Record<string, FieldValue>;
+  /** New recipients of people's words, with custom addresses identified only by id in mail. */
+  newCompanies?: string[];
   /** Answered ONCE, beside the receipt, to the operator who made it (a new invite code): never stored, audited or logged. */
   once?: Record<string, string>;
 }
