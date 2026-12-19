@@ -16,6 +16,39 @@ What it changes is who decides: the owner can now add an operator himself, on a 
 operator can do. The gates stay on the hardening list for production with their reason; on the acceptance site (test data only) a
 second operator exists already by the owner's yes.
 
+## After review, 2026-12-19 (these rulings win over the text below)
+
+The review (`.work/operators/review.md`) found the draft's reuse and lifecycle claims imprecise. Rulings, each the simplest that holds:
+
+1. **Transaction.** The operators' auth instance owns its own transaction (`op.inTransaction`); passing it to the dispatcher joins
+   nothing. For these four commands the dispatcher runs its whole body (binding, effect, audit, receipt, notices) inside
+   `op.inTransaction` instead of `db.tx`: one shared callback, two ways to open the transaction.
+2. **What is lifted.** Only the effects: `createOperator(t, op, {email, name})` (login without password, `operators` row, setup link,
+   `requireSetupMailQueued`) and `voidCredentials(t, op, operatorId)` (sessions, factors, password, old links, new setup link, the
+   notice). `bootstrapOwner` keeps its empty-table rule and `recoverOwner` its lookup and owner check; both keep their `maintenance`
+   audit rows and call the lifted effects.
+3. **Refusals.** `OperatorRefused` is translated to `CommandRefused` with operator-specific sentences (`operator_exists`,
+   `own_account` → 「不能停用或重置你自己」, `last_owner`, `no_such_operator`, `operator_disabled`). Addresses are trimmed and
+   lower-cased; a concurrent duplicate ends as `operator_exists`, not a 500.
+4. **Disabling is complete.** `changeOperator` also deletes the operator's `reset-password:` verifications. Setting a password is
+   refused for a disabled operator.
+5. **Restore is only restore.** It makes the operator active; nothing else. An operator who has no password (never finished setup, or
+   was reset) is shown as 还没设置密码 and the row's action is 重新发送设置邮件, which is `operator.reset`. No merged command.
+6. **One at a time.** The four commands take one advisory lock before anything else, so two owners acting on each other are decided
+   in order; the loser gets a controlled refusal (whichever applies), and one usable owner always remains.
+7. **An invitation is not yet an owner for mail.** `activeOwnerEmails` returns only owners who have set a password. Until then an
+   added address gets its setup mail and nothing else: a typo'd address learns nothing about the site.
+8. **The affected operator's address** is resolved by id when the owners' notice is written, and is in the mail only: audit fields
+   and receipts keep ids and states.
+9. **Mail guarantees, as they are:** the setup mail is required (no row, no command); the owners' notice and the affected operator's
+   notice are best effort and never fail the command; a replay sends nothing.
+10. **No "last signed in"**: nothing durable records it. The table shows name, login mail, 状态, added when.
+11. **Setting a password in a browser signed in as somebody else** signs that session out first, so the new operator lands on the
+    sign-in page as promised.
+
+To hardening (not built): pending dialog requests in the tab's storage are not scoped to the acting operator; two-person approval above
+an amount once a second money-capable operator exists in production (with the two gates above).
+
 ## The whole of it
 
 **One role for now: 所有者.** The other four roles in code hold no permission, so an operator of such a role could do nothing; they are
@@ -23,7 +56,7 @@ not offered. A narrower role is designed when a real person with a narrower job 
 So: an operator added here can do everything the owner can, and the page says so before adding.
 
 **A page 管理员** (menu, with `operators.manage`): a table of every operator — name, login mail, 状态 (正常 / 已停用 / 还没设置密码),
-added when, last signed in — with 「我」 on one's own row, and one button 添加管理员.
+added when — with 「我」 on one's own row, and one button 添加管理员.
 
 **Four commands**, through the dispatcher like every other (audited, replay-safe, one transaction):
 
