@@ -7,6 +7,7 @@ export const HANDLE_WRONG = "账号名为 3 到 24 位小写字母、数字或�
 export const HANDLE_PATTERN = /^[a-z0-9_]{3,24}$/;
 /** An Agent's name part (family names): its handle is `<owner's handle>.<name part>`. */
 export const NAME_PART_PATTERN = /^[a-z0-9_]{2,24}$/;
+export const AGENT_HANDLE = new RegExp(`^${HANDLE_PATTERN.source.slice(1, -1)}\\.${NAME_PART_PATTERN.source.slice(1, -1)}$`);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**

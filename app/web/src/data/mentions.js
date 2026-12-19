@@ -5,7 +5,7 @@
 // ranges of the mentions picked from the @ list right while the text around them is edited, and maps them onto the text
 // as it is sent.
 
-import { MESSAGE_DROPPED } from "../auth/validation.js";
+import { AGENT_HANDLE, MESSAGE_DROPPED } from "../auth/validation.js";
 
 /** The most mentions one message carries (the service's `MENTION_LIMIT`). */
 export const MENTION_LIMIT = 20;
@@ -405,6 +405,9 @@ export function typedNames(text, tags, people) {
   const found = [];
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
     if (skip.some(([a, b]) => at >= a && at < b) || word.test(text[at - 1] ?? "")) continue;
+    // Leave a dotted handle intact for the service. An inferred tag over the owner would hide the whole token.
+    const handle = /^@(\w+\.\w+)/.exec(text.slice(at))?.[1];
+    if (handle && AGENT_HANDLE.test(handle.toLowerCase())) continue;
     const name = names.find((n) => text.startsWith(n, at + 1) && !(word.test(n.at(-1)) && word.test(text[at + 1 + n.length] ?? "")));
     if (name === undefined || byName.get(name) === null) continue;
     found.push({ id: byName.get(name), start: at, length: name.length + 1 });

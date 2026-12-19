@@ -7,7 +7,7 @@ import { currentMembership, lockForWrite, peekConversation, type ConversationTyp
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
-import { FAILED_PICTURE, notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { FAILED_PICTURE, notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent, type WireMessage } from "../messages/model.ts";
 import { drawingRuns, recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
@@ -1365,13 +1365,8 @@ export interface CallerLimited {
   conversationId: string;
 }
 
-/**
- * Why a LIMIT refused a call of a person's message on an Agent, as its sender alone is told on their copy of it (`call_refusals`,
- * migration 077; messages/read.ts `refused`): the owner's one number for others' use reached (`others_limit`), or too often — the
- * caller's calls a minute, the owner's others' replies a minute (`too_often`). A refusal for access (a block, a stop, removed,
- * owner-only, paused) is never one: it stays quiet.
- */
-export type RefusalReason = "others_limit" | "too_often";
+/** Reasons recorded on the sender's copy alone (call_refusals, migrations 077 and 167). */
+export type RefusalReason = NonNullable<WireMessage["refused"]>[number]["reason"];
 
 /** A message whose sender is told, after commit, that a limit refused a call of it: their copy is pushed to them again (`Hub.pushRefused`). */
 export interface Refused {
@@ -1428,7 +1423,7 @@ export function noneTold(): Told {
 }
 
 /**
- * Records that a LIMIT refused the calls of the messages at `seqs` of `conversationId` on Agent `agentId` (`reason`), for the person
+ * Records what refused the calls of the messages at `seqs` of `conversationId` on Agent `agentId` (`reason`), for the person
  * each is for alone (`call_refusals.sender_id`): a person's message's sender; for an Agent's message (a relay), the person behind it
  * (`behind`, the call's caller: limits redesign C-d) — none when nobody is, and then nothing is recorded for it. One row per (message,
  * Agent), the first refusal kept. Returns whom to push the message to again after commit (none for what was recorded already).
@@ -1801,8 +1796,8 @@ export async function budgetReachedWith(
 /**
  * A person's message in a group (plan rulings 6–8; Task M): no stored mention (`mentionedIds`; a file's caption is its
  * text, read at send) → nothing, not even a query. Otherwise one query finds, among those it means, the group's current
- * Agent members whose owner and the sender have no block between them, in either direction (`blocks`, read as a send reads it and
- * as a direct chat reads it: neither of the two calls the other's Agents, nor spends the other's points); each, in id order, is locked (`lockAgent` on the group, whose row the send already holds) and called unless it is
+ * Agent members. A private access refusal is shown only as unavailable. Each accessible Agent, in id order, is
+ * locked (`lockAgent` on the group, whose row the send already holds) and called unless it is
  * deleted, paused or has no model, or only its owner may call it (`groupMentions` `owner`) and this is someone else's
  * message. `replyMode` plays no part in a group. Someone else's message is then held to the owner's one number for others'
  * use (`refusedByOthersLimit`, decided in `reachAgents` under the accounts' locks for each call whose number looks reached):
@@ -1818,15 +1813,14 @@ async function triggerInGroup(t: Tx, conversationId: string, message: StoredMess
 /** A person's calls, whether named in the send or recognised afterwards. The caller holds the group lock.
  * The targets are separate from the stored mentions so a continuation needs no fictional @ range. */
 export async function callInGroup(
-  t: Tx, conversationId: string, message: Pick<StoredMessage, "senderId" | "seq" | "kind">, called: readonly string[], config: RunLimits,
+  t: Tx, conversationId: string, message: Pick<StoredMessage, "senderId" | "seq" | "kind"> & Partial<Pick<StoredMessage, "mentions">>, called: readonly string[], config: RunLimits,
 ): Promise<Triggered> {
   if (called.length === 0) return noneTriggered();
-  const { rows } = await t.query<{ id: string }>(
-    `select p.id from memberships m
+  const { rows } = await t.query<{ id: string; refused: boolean }>(
+    `select p.id, ${refusedInGroup("$3::uuid", "p.id")} as refused from memberships m
        join principals p on p.id = m.principal_id
        join agents a on a.principal_id = p.id
       where m.conversation_id = $1 and m.left_seq is null and p.kind = 'agent' and p.id = any($2::uuid[])
-        and not ${refusedInGroup("$3::uuid", "p.id")}
       order by p.id`,
     [conversationId, called, message.senderId],
   );
@@ -1834,13 +1828,25 @@ export async function callInGroup(
   const calls: Call[] = [];
   // The calls whose owner's number looks reached: decided in `reachAgents`, under the accounts' locks.
   const doubtful: Call[] = [];
-  for (const { id } of rows) {
+  // An inferred continuation has no mention. Never announce a reply the sender did not request.
+  const refuse = async (id: string, reason: RefusalReason) => {
+    if (message.mentions?.some((m) => m.id === id)) told.refused.push(...await recordRefusal(t, conversationId, [message.seq], id, reason));
+  };
+  for (const { id, refused } of rows) {
+    if (refused !== false) {
+      await refuse(id, "unavailable");
+      continue;
+    }
     const agent = await lockAgent(t, id, conversationId, config.external?.standingSql);
     // An external Agent (only with the external seam): its standing comes with the row just locked (`standingOf`: no statement), and it
     // is able to reply while bound (`canReply`), not by a model.
     const standing = standingOf(agent, config.external);
-    if (agent.deleted || agent.paused || !canReply(agent)) continue;
-    if (agent.groupMentions === "owner" && message.senderId !== agent.ownerId) continue;
+    const reason = agent.deleted ? "unavailable" : agent.groupMentions === "owner" && message.senderId !== agent.ownerId ? "owner_only"
+      : agent.paused ? "paused" : !canReply(agent) ? "unavailable" : null;
+    if (reason) {
+      await refuse(id, reason);
+      continue;
+    }
     const by = callerOf(agent.ownerId, message.senderId);
     // The sender asks (Task 10b): what the reply is shown starts no earlier than their joining.
     ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : calls).push({ agent, by, askers: [message.senderId], standing, typed: message.kind === "text" || message.kind === "file" });

@@ -149,7 +149,7 @@ describe("a message's menu (pages/messageActions.js), every old kind", () => {
     expect(ids(messageActions)).toEqual(atBase.map(([what, list]) => [what, what.startsWith("a file") ? ["reply:回复", ...list] : list]));
   });
 
-  it("回复 hands the composer the message as de3c6525 did — a picture's caption mentions excepted (T3 fix round 1: the reply chip shows its name)", () => {
+  it("回复 keeps a picture's caption and its mentions separate from the file name", () => {
     const { view } = world();
     const msgs = view.convs[G1].messages;
     const target = (f, msg) => {
@@ -160,9 +160,9 @@ describe("a message's menu (pages/messageActions.js), every old kind", () => {
     expect(target(messageActionsAtBase, msgs[1])).toBe(msgs[1]);
     expect(target(messageActions, msgs[1])).toBe(msgs[1]);
     expect(target(messageActions, msgs[4])).toBe(msgs[4]);
-    const picture = { ...msgs[3], mentions: [mention(ANN, 0, 1)] };
+    const picture = { ...msgs[3], caption: "@小安 看这个", mentions: [mention(ANN, 0, 3)] };
     expect(target(messageActionsAtBase, picture)).toBe(picture);
-    expect(target(messageActions, picture)).toEqual({ ...picture, mentions: [] });
+    expect(target(messageActions, picture)).toEqual({ ...picture, kind: "file", text: picture.caption, attachmentName: png.name });
   });
 });
 

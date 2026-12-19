@@ -277,10 +277,12 @@ describe("failures", () => {
     expect(within(li).getByRole("button", { name: "移除 a.txt" })).toBeTruthy();
   });
 
-  it("too_large with reason quota: the storage is full (重试 once there is room again)", async () => {
+  it("full storage offers removal and never suggests retrying the same file", async () => {
     const li = await failWith(apiError(413, "too_large", "quota"));
-    expect(within(li).getByText("附件空间不足，请稍后重试")).toBeTruthy();
-    expect(within(li).getByRole("button", { name: "重试 a.txt" })).toBeTruthy();
+    expect(within(li).getByText("附件空间已满，请移除这个附件")).toBeTruthy();
+    expect(within(li).queryByRole("button", { name: /重试/ })).toBeNull();
+    expect(within(li).getByRole("button", { name: "移除 a.txt" })).toBeTruthy();
+    expect(document.querySelector(".composer").textContent).not.toContain("重试");
   });
 
   it("rate_limited: too often, retry offered", async () => {

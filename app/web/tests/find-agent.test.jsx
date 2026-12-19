@@ -140,7 +140,7 @@ describe("the add dialog searches as I type: my circle only", () => {
     expect(inDialog().queryByText("安安")).toBeNull();
   });
 
-  it("a refused suggestion (429) is quiet: the last list stays, nothing is said", async () => {
+  it("a refused suggestion never leaves an earlier query actionable", async () => {
     const api = routes();
     await open({ api });
     await openAdd();
@@ -153,7 +153,7 @@ describe("the add dialog searches as I type: my circle only", () => {
     await elapse(300);
     await flush();
     expect(suggestCalls(api)).toHaveLength(2);
-    expect(inDialog().getByText("安安")).toBeTruthy();
+    expect(inDialog().queryByText("安安")).toBeNull();
     expect(dialog().querySelector('[role="alert"]')).toBeNull();
     expect(toastText()).toBeNull();
   });

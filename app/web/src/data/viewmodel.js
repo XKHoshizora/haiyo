@@ -121,6 +121,7 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
     text: replyTo.text || ((replyTo.kind ?? "text") === "text" && proposalAt(replyTo.seq) ? PROPOSAL_ONLY : replyTo.text ?? ""),
     kind: replyTo.kind ?? "text",
     attachmentName: replyTo.attachmentName ?? null,
+    ...(Array.isArray(replyTo.fileNames) ? { fileNames: replyTo.fileNames } : {}),
     // A quoted reply that carries a picture (a TEXT message the service names a file of): 「[图片]」 goes before its words.
     ...((replyTo.kind ?? "text") === "text" && typeof replyTo.attachmentName === "string" ? { picture: true } : {}),
     // A quote of an album (2-10 files): how many it has (its `text` is then the caption alone); absent for one file.
@@ -265,7 +266,7 @@ function originalOf(a) {
 const albumFiles = (m) => readFiles(m).files;
 
 /** What an album reads as where its words are shown outside its bubble (the reply chip): its caption, or how many files it has. */
-const albumWords = (caption, n) => caption || `${n} 个附件`;
+export const albumWords = (caption, n) => caption || `${n} 个附件`;
 
 function systemView(system, alias) {
   if (!system) return null;
@@ -778,14 +779,17 @@ function kindOf(kind, attachment) {
   return "text";
 }
 
-/** Why a limit kept a call of my message from an Agent (`refused[].reason`, the service's), as the line under it says it. */
+/** Why an Agent could not answer my message (`refused[].reason`, the service's), as the line under it says it. */
 const REFUSED_TEXTS = {
   others_limit: "这个 Agent 今天不能再回复别人了",
   too_often: "太频繁，稍后再试",
+  owner_only: "只回复主人，请联系主人",
+  paused: "已暂停，恢复后请再 @ 一次",
+  unavailable: "暂时无法回复，请问问其他群成员",
 };
 
 /**
- * The lines under my message some of whose calls a limit refused (`refused`, on my copy alone): one a reason, in the order the reasons
+ * The lines under my message for calls that were refused (`refused`, on my copy alone): one a reason, in the order the reasons
  * first come, each the names this client knows of its Agents joined with 、 in 「」 before it (「」 are for real names), and how many
  * more there are when some are not known (「…」和另外 N 个 Agent) — or the reason alone when none is. A reason this client does not know
  * says nothing.
@@ -1258,11 +1262,9 @@ function pendingBaseView(p, { held, alias, now }) {
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
           // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
           ...(!quoted.card?.preview && pictureOf(quoted) ? { picture: true } : {}),
-          // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
-          // quote carries neither and reads exactly as before albums (its words as typed).
-          ...(quotedAlbum
-            ? { attachmentCount: quotedAlbum.length, mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })) }
-            : {}),
+          ...(quotedAlbum ? { attachmentCount: quotedAlbum.length } : {}),
+          ...(quoted.kind === "file" && (quotedAlbum || quoted.mentions?.length) ? { mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })) } : {}),
+          ...(quoted.files?.length ? { fileNames: replyFilesOf(quoted).map((file) => file.name) } : {}),
         }
       : null,
     attachment,
@@ -2028,7 +2030,7 @@ function stagedView(s, conv, perMessage) {
   const failed = items.filter((i) => i.status === "failed").length;
   let block = null;
   if (done + failed < items.length) block = uploadingText(done, items.length);
-  else if (failed > 0) block = failedChipsText(failed);
+  else if (failed > 0) block = failedChipsText(failed, items);
   else if (items.length > 1 && items.length > perMessage) block = ONE_FILE_ONLY_TEXT;
   const quote = s.quote === null ? null : [...(conv.window?.messages ?? []), ...conv.messages].find((m) => m.seq === s.quote) ?? null;
   return { quoteSeq: s.quote, quote, items, count: items.length, done, failed, block, ready: items.length > 0 && block === null, notice: s.notice ?? null };

@@ -57,7 +57,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
 
   // A refresh can take a row away between picking and submitting. Never turn the remainder into a different
   // group or a private chat. For a complete selection only the service can decide who may share the audience.
-  const problem = picked.length !== chosen.length ? "成员有变化，请重新选择。" : "";
+  const problem = picked.length !== chosen.length ? "成员有变化，请重新选择。"
+    : !groups && agents.length >= 2 && !people.length ? "请再选一位好友。" : "";
   const toggle = (id) => {
     setError("");
     const ids = chosen.map((p) => p.id);
@@ -307,7 +308,7 @@ export function LeaveModal({ conv, onLeave, onClose, busy }) {
       locked={busy}
       footer={<Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>}
     >
-      <p>一起退出后，你将看不到群里的消息。Agent 留下，你还能旁观、发言，随时加入群聊。</p>
+      <p>一起退出后，你将看不到群里的消息。Agent 留下，你还能旁观和发言，也可以尝试重新加入。</p>
       <LeaveNotice conv={conv} together />
       <div className="stack-actions">
         <Btn variant="danger" disabled={busy} onClick={() => onLeave(false)}>我和我的 Agent 一起退出</Btn>

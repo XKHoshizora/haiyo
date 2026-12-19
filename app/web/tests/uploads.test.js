@@ -178,9 +178,19 @@ describe("retrying a staged file after rejoining the conversation", () => {
     expect(last(G1)).toMatchObject({ status: "sending", upload: { phase: "uploading" } });
     up.fail(2, apiError(413, "too_large", "quota"));
     await again;
-    expect(last(G1)).toMatchObject({ status: "failed", error: { code: "too_large", reason: "quota" } });
+    expect(last(G1)).toMatchObject({ status: "failed", error: { code: "too_large", reason: "quota" }, offers: ["revise", "discard"] });
     expect(actions.cancelUpload("tx-1")).toEqual({ ok: true });
     expect(messages(G1)).toHaveLength(2);
+  });
+
+  it("editing a re-upload after a full quota returns the failed chip to the composer", async () => {
+    const { actions, up, api, staged } = await staleSends();
+    api.sentByTxn = vi.fn(async () => { throw apiError(404, "not_found"); });
+    const send = actions.retrySend("tx-1");
+    up.fail(1, apiError(413, "too_large", "quota"));
+    await send;
+    await expect(actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(staged(G1).items[0]).toMatchObject({ status: "failed", error: { reason: "quota" } });
   });
 
   it("cannot_send on re-upload fails the file and shows the hold", async () => {

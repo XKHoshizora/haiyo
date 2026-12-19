@@ -306,14 +306,18 @@ describe("Agent groups", () => {
     expect(row()).toBeUndefined();
   });
 
-  it("a refused join keeps me watching and leaves the button available", async () => {
-    const joinGroup = vi.fn(async () => { throw apiError(403, "forbidden"); });
+  it.each([
+    ["group_full", "群聊已满，有空位后再加入。"],
+    ["blocked", "你拉黑了群里的成员，请先解除拉黑。"],
+    ["forbidden", "暂时无法加入，你可以继续旁观和发言。"],
+  ])("a refused join keeps me watching and explains the next step for %s", async (code, words) => {
+    const joinGroup = vi.fn(async () => { throw apiError(403, code); });
     const chat = group();
     await open({ groups: true, chat, api: { joinGroup } });
     await click(within(document.querySelector(".list-col")).getByText(chat.title));
     await click(screen.getByRole("button", { name: "加入群聊" }));
     expect(joinGroup).toHaveBeenCalledTimes(1);
-    expect(toastText()).toContain("加入");
+    expect(toastText()).toBe(words);
     expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
     expect(screen.getByRole("button", { name: "加入群聊" }).disabled).toBe(false);
   });

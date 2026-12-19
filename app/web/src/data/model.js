@@ -59,7 +59,7 @@ import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
 import { openingOf, personErrandFields } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
-import { lostFilesText } from "./uploadErrors.js";
+import { lostFilesText, retryHopeless } from "./uploadErrors.js";
 
 /**
  * Conversations whose Agents' replies are held per Agent (`groupRuns`) and whose others' Agents lose their private fields: a group, and a
@@ -1488,8 +1488,8 @@ export function refillAlbum(state, clientTxn, kept = () => true) {
   const items = p.attachments
     .filter((a) => refused.get(a.id) !== "sent" && refused.get(a.id) !== "not_yours" && !(refused.get(a.id) === "expired" && !kept(a.key)))
     .map((a) =>
-      refused.get(a.id) === "expired"
-        ? { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
+      refused.has(a.id)
+        ? { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "failed", progress: 0, id: null, inline: false, error: refused.get(a.id) === "too_large" ? p.error : { code: "expired", reason: null, status: 0 } }
         : { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "done", progress: 1, id: a.id, inline: Boolean(a.inline), error: null },
     );
   const next = refillWith(state, p, items);
@@ -1509,7 +1509,7 @@ function refillWith(state, p, items) {
  * 400 (its upload was swept: the service says only `invalid_request`) —, else 重试 (fix round 1, F5-F6).
  */
 export function stagedFileOffers(error) {
-  return error?.code === "bad_mentions" || error?.code === "invalid_request" ? ["revise", "discard"] : ["retry", "discard"];
+  return retryHopeless(error) || error?.code === "bad_mentions" || error?.code === "invalid_request" ? ["revise", "discard"] : ["retry", "discard"];
 }
 
 /**
@@ -1518,8 +1518,9 @@ export function stagedFileOffers(error) {
  */
 export function refillFile(state, clientTxn, { key, mime = null, thumb = null }) {
   const p = state.pending[clientTxn];
-  if (!p?.file || !p.attachment || p.status !== "failed") return state;
-  const { name, size } = p.attachment;
+  if (!p?.file || p.status !== "failed") return state;
+  const { name, size } = p.attachment ?? p.file;
+  if (!p.attachment) return refillWith(state, p, [{ key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: p.error }]);
   const item =
     p.error?.code === "invalid_request"
       ? { key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
@@ -1533,7 +1534,7 @@ export function refillFile(state, clientTxn, { key, mime = null, thumb = null })
  */
 export function albumOffers(error) {
   const code = error?.code;
-  const revise = code === "albums_unavailable" || code === "not_found" || code === "bad_mentions" || code === "attachment_unavailable" || error?.status === 404;
+  const revise = retryHopeless(error) || code === "albums_unavailable" || code === "not_found" || code === "bad_mentions" || code === "attachment_unavailable" || error?.status === 404;
   return revise ? ["revise", "discard"] : ["retry", "discard"];
 }
 

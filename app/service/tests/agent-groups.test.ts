@@ -321,7 +321,7 @@ it("a block across the audience refuses a join without changing the seat or tell
   for (const watcher of [a, b]) {
     const refused = await join(watcher, id);
     expect(refused.status).toBe(403);
-    expect(refused.json).toEqual({ error: "forbidden" });
+    expect(refused.json).toEqual({ error: watcher === b ? "blocked" : "forbidden" });
   }
   expect(await group(b, id)).toMatchObject({ lastSeq: before.lastSeq, myRole: "observer", seatVersion: 1 });
   expect((await api(app, b, "DELETE", `/api/blocks/${x}`)).status).toBe(200);

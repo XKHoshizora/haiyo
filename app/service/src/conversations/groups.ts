@@ -148,17 +148,21 @@ async function promote(t: Tx, c: ConversationRow, member: Membership, actorId: s
   const principalId = member.principalId;
   const members = await currentMembers(t, c.id);
   if (!members.some((m) => m.ownerId === principalId)) throw forbidden();
-  if (members.filter((m) => m.role === "speaker").length >= MAX_GROUP_MEMBERS) throw forbidden();
+  const joining = actorId === principalId;
+  if (members.filter((m) => m.role === "speaker").length >= MAX_GROUP_MEMBERS) {
+    throw joining ? new AppError(403, "group_full") : forbidden();
+  }
   const audience = members.map((m) => m.principalId);
   // Nobody new reads here. Only a block between this person (or an Agent of theirs here) and someone here refuses the seat: two
   // others' falling-out since they sat together breaks up no group, so it may not shut the door on a third either.
   const mine = [principalId, ...members.filter((m) => m.ownerId === principalId).map((m) => m.principalId)];
-  const blocked = await t.query(
-    `select 1 from blocks where (blocker_id = any($1::uuid[]) and blocked_id = any($2::uuid[]))
-        or (blocked_id = any($1::uuid[]) and blocker_id = any($2::uuid[])) limit 1`,
-    [mine, audience],
+  // Only the person joining can learn about their own block, even if someone else blocked them too.
+  const blocked = await t.query<{ own: boolean }>(
+    `select blocker_id = $3 as own from blocks where (blocker_id = any($1::uuid[]) and blocked_id = any($2::uuid[]))
+        or (blocked_id = any($1::uuid[]) and blocker_id = any($2::uuid[])) order by own desc limit 1`,
+    [mine, audience, principalId],
   );
-  if (blocked.rowCount) throw forbidden();
+  if (blocked.rowCount) throw joining && blocked.rows[0]?.own ? new AppError(403, "blocked") : forbidden();
   await t.query(
     `update memberships set role = 'speaker', seat_version = seat_version + 1, attention_after_seq = $2, removed = false
       where id = $1`, [member.id, c.seq],

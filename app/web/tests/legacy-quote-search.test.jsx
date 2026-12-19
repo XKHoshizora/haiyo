@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// Several attachments in one message (design 2026-12-01 §4.4): a caption's mentions are drawn as @name in a pending reply's quote of an
-// ALBUM and in an album's search hits — and nowhere else. A legacy message (a text, a one-file message) quoted by a reply being sent, and
-// a legacy search hit in either search, read byte for byte as on the code before albums (40fd7def). This file uses only what existed
-// there (fixtures.js, harness.jsx, no albums.js), so that it passes on 40fd7def as it passes now.
+// A pending quote keeps a file's caption with mentions drawn as in the bubble. Plain text and search hits keep their earlier forms.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
@@ -60,13 +57,13 @@ async function chatHitRow(m, q) {
   return document.querySelector(".search-hits .row-preview").innerHTML;
 }
 
-describe("a pending reply's quote of a legacy message reads as before albums", () => {
+describe("a pending reply's quote of a legacy message", () => {
   it("a text: its words as typed (the handle, not @name), after the sender", async () => {
     expect(await quoteOfPendingReplyTo(TEXT())).toBe("小安@bo 这些");
   });
 
-  it("a one-file message: the file's name", async () => {
-    expect(await quoteOfPendingReplyTo(ONE_FILE())).toBe("小安单个.pdf");
+  it("a one-file message keeps its caption and file name", async () => {
+    expect(await quoteOfPendingReplyTo(ONE_FILE())).toBe("小安@阿波 这些 · 单个.pdf");
   });
 });
 

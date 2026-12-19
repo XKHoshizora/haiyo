@@ -595,10 +595,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** 重试 on a failed chip: its file uploads again (a new upload; the old one, if it was stored, is swept). */
   function retryStaged(conversationId, key) {
     const item = stagedOf(getModel(), conversationId).items.find((i) => i.key === key);
-    // (A file over the limit would fail the same way; a full quota may have room again after the sweep, and a file that could not be
-    // read may be readable now — a folder fails again at reading, F9.)
-    const hopeless = retryHopeless(item?.error) && item?.error?.reason !== "quota";
-    if (!item || item.status !== "failed" || hopeless || !stagedFiles.has(key)) {
+    if (!item || item.status !== "failed" || retryHopeless(item.error) || !stagedFiles.has(key)) {
       return { ok: false, error: dropped("not_found") };
     }
     uploadChip(conversationId, key);
@@ -691,6 +688,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
     // The uploads that went through replace their ids even when another failed: 重试 then uploads only what is still missing (F8).
     setModel(replaceAlbumIds(getModel(), clientTxn, new Map(targets.flatMap((a, i) => (results[i].attachment ? [[a.id, results[i].attachment]] : [])))));
+    // A rejected re-upload needs editing. Keep which chips failed so that successful uploads survive the edit.
+    const rejected = results.find((r) => retryHopeless(r.error));
+    if (rejected) {
+      const ids = targets.flatMap((a, i) => results[i].error ? [{ id: a.id, state: retryHopeless(results[i].error) ? "too_large" : "expired" }] : []);
+      return failed(clientTxn, p.conversationId, token, { ...rejected.error, ids });
+    }
     const bad = results.find((r) => r.error);
     if (bad) return failed(clientTxn, p.conversationId, token, bad.error);
     return deliverAlbum(clientTxn, { reuploaded: true });
@@ -795,7 +798,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
   async function reviseUpload(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (p?.status !== "failed" || (!p.attachments && !p.attachment)) return { ok: false, error: dropped("not_found") };
+    if (p?.status !== "failed" || (!p.attachments && !p.attachment && !(p.file && retryHopeless(p.error)))) return { ok: false, error: dropped("not_found") };
     const token = tokenFor(p.conversationId);
     const found = await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };

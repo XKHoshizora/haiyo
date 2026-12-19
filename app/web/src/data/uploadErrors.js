@@ -1,7 +1,7 @@
 // Why a file could not be sent, in the words the timeline and the toasts use. Input: {code, reason, status}
 // as `ApiError`s and the unsent entries carry them.
 
-const NO_SPACE = "附件空间不足，请稍后重试";
+const NO_SPACE = "附件空间已满，请移除这个附件";
 
 export function failureText(error) {
   const code = error?.code;
@@ -32,8 +32,7 @@ export const retryHopeless = (error) => error?.code === "too_large" || error?.st
 /** Why a staged file's chip failed, short, under its name. */
 export function chipFailureText(error, limit) {
   const code = error?.code;
-  if (code === "too_large" && error?.reason === "quota") return NO_SPACE;
-  if (code === "too_large" || error?.status === 413) return limit ? `超过 ${limit}` : failureText(error);
+  if (retryHopeless(error)) return limit && error?.reason !== "quota" ? `超过 ${limit}` : failureText(error);
   if (code === "unreadable") return "读不出这个文件（是文件夹吗？）";
   // Another tab of mine holds the three upload places (`busy`): tried again by itself; this is said once that has not helped.
   if (code === "rate_limited" && error?.reason === "busy") return "同时上传的文件太多，稍后重试";
@@ -74,4 +73,4 @@ export const ignoredText = (n, max) => `一条消息最多 ${max} 个附件，�
 /** Why 发送 waits: files still uploading (done of all). */
 export const uploadingText = (done, all) => `附件还在上传（${done}/${all}）`;
 /** Why 发送 waits: files whose upload failed. */
-export const failedChipsText = (n) => `有 ${n} 个附件上传失败：重试或移除后再发送`;
+export const failedChipsText = (n, items) => items.some((i) => retryHopeless(i.error)) ? `有 ${n} 个附件上传失败，请移除后再发送` : `有 ${n} 个附件上传失败：重试或移除后再发送`;

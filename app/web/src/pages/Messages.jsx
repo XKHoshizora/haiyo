@@ -5,9 +5,9 @@ import { DeskLine } from "./Desk.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
+import { isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { socialOn, supervisorLabel } from "../state/social.js";
-import { EXTERNAL_COPY, namesAgent, replyPoints, withPictureLabel } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText } from "../data/uploadErrors.js";
@@ -25,7 +25,7 @@ import { PictureWaitBox, usePictureArrival } from "../ui/PictureWait.jsx";
 import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { canReply, messageActions, replyTarget } from "./messageActions.js";
+import { canReply, messageActions, quoteWords, replyTarget } from "./messageActions.js";
 import { useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -55,11 +55,7 @@ import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
 function Quote({ quote, onJump }) {
   const { state } = useStore();
   if (!quote.visible) return <blockquote><span>引用的消息不在你的可见范围内</span></blockquote>;
-  // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
-  // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
-  const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
-  // (A quoted reply that carries a picture: 「[图片]」 before its words.)
-  const words = quote.kind !== "file" ? (quote.picture ? withPictureLabel(drawn()) : drawn()) : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
+  const words = quoteWords(state, quote);
   return (
     <blockquote>
       <button type="button" onClick={onJump}>

@@ -71,6 +71,12 @@ describe("typedNames: a member's name typed in full is that member", () => {
     expect(of("你好@画图测试帮我画，@Ann 也看看")).toEqual([["b", "@画图测试"], ["c", "@Ann"]]);
     expect(of("@画图，来")).toEqual([["a", "@画图"]]);
   });
+  it("leaves full Agent handles for the service and still recognizes a name before a full stop", () => {
+    expect(of("@Ann.bot 你好，@Ann.")).toEqual([["c", "@Ann"]]);
+    expect(of("@Ann.bot 你好")).toEqual([]);
+    expect(typedNames("@A.B", [], [{ id: "initials", name: "A.B" }])).toEqual([{ id: "initials", start: 0, length: 4 }]);
+    expect(of("@Ann.bot", [{ id: "c", start: 0, length: 4 }])).toEqual([]);
+  });
   it("not a longer word, a name two share, code, an address, a tag, or an e-mail", () => {
     expect(of("@Annabel 和 x@Ann")).toEqual([]);
     expect(of("@小周 在吗")).toEqual([]);
@@ -80,6 +86,15 @@ describe("typedNames: a member's name typed in full is that member", () => {
 });
 
 describe("the composer: a mention picked from the @ list is a tag meaning the one picked", () => {
+  it("Enter sends a typed mention followed by Chinese punctuation when the picker has no match", async () => {
+    const { api } = await openApp();
+    await openChat("周末小组");
+    edit("@阿波，天气？");
+    expect(screen.getByText("没有匹配的成员")).toBeTruthy();
+    press("Enter");
+    expect(sentBody(api)?.mentions).toEqual([{ id: BO, start: 0, length: 3 }]);
+  });
+
   it("picking a member inserts a tag of their name; it is sent with their id and its range", async () => {
     const { api } = await openApp();
     await openChat("周末小组");
