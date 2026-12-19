@@ -46,7 +46,9 @@ The mail: the model's **id** (labels are free text typed by an operator and stay
 minutes, the commonest reason in plain words (`copy` already has them for the page), and 「模型与功能」 as the place to look. It does
 not say who answers instead: with a working stand-in replies end `done` and there is no mail.
 
-A model nobody uses for 15 minutes mails nobody: no person was failed. A missing key fails the run like any other reason and is counted.
+A model nobody uses for 15 minutes mails nobody: no person was failed. A failed reply whose automatic retry was answered or is still
+on its way is not counted. A reply that never reached a model (no key) records no model and is **not** counted (as built, after the
+code review): the page shows a missing key, and clearing one mails its own notice.
 
 **The day's spending reached the amount.** `spendWarnings(spent, config.siteModelsWarnUsdPerDay)` each minute, independent of the log
 line's own memory (`siteSpendWatch` keeps logging as it does). For the highest share reached: key `spend:<site day>:<share>`. If 80 and 100 are both new, only the 100 mail is written; a later read finds 100's key
@@ -71,6 +73,7 @@ real: 如果不是你们中的某一位做的，请立刻登录运营后台查�
 back office does not have.
 
 `connection.save` that also adds a company: the existing new-company mail gains the key line and is the only mail of that command.
+That mail names the company as it always has (the connection's name and host): an owner must recognise who it is.
 
 **Not covered, on purpose:** the maintenance CLI (`credits:grant`, `ceiling:set`, `operator:bootstrap`, `operator:recover`): it runs on
 the host with the deployment's own access, outside the back office's sessions; `operator:recover` already mails. Operator management
