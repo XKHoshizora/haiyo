@@ -55,7 +55,7 @@ was asked), then starts one service on
 judgement stub as its judgement model (`E2E_JUDGE`, so `proactiveAvailable` is true; `PROACTIVE={"debounceMs":300}`). That service
 is the test-only entry `app/service/tests/helpers/e2e-server.ts`, run with `tsx` (`NODE_ENV=test`, and only on a
 database named `…_e2e`): the production entry (`dist/server.js`) cannot call a plain-http loopback address, by design.
-The local helper calls `createInvite()` for a single-use invite valid for one hour. Mail and points use the service CLI (`inbox:list`, `credits:grant`). The restart spec
+The local helper calls `makeInvite()` for a single-use invite valid for one hour. Mail and points use the service CLI (`inbox:list`, `credits:grant`). The restart spec
 stops and starts that process, and the specs script the model stub and read the judgement stub, through a control endpoint
 of the runner (127.0.0.1, random port and token). Teardown stops the service and the stubs and deletes the temporary directory; a service left by a
 crashed run is stopped by the next run. `E2E_SHOTS=1` also saves the acceptance screenshots
