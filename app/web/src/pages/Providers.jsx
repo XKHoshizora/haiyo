@@ -1645,8 +1645,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (apiKey) patch.apiKey = apiKey;
     // A test since the provider was opened may now have proved an alternative. The server checks the stored
     // evidence under lock even on an otherwise empty save and asks before moving any live Agent.
-    if (refusedModel && !unsaved) {
-      patch.repair = testedRepair?.model === refusedModel.name ? testedRepair : { model: refusedModel.name };
+    // Always name the one model under repair: another edit in the same save must not let a second refused model move.
+    if (refusedModel) {
+      patch.repair = !unsaved && testedRepair?.model === refusedModel.name ? testedRepair : { model: refusedModel.name };
     }
     if (Object.keys(patch).length === 0) {
       // (After 保留原密钥 the owner made a choice: it is confirmed, quietly, rather than met with nothing.)

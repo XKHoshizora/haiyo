@@ -2187,16 +2187,13 @@ function heldReplyAfter(state, conversationId, since) {
  */
 export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress, gistAt } = {}) {
   const conv = state.conversations[conversationId];
-  // A greeting can start before the create answer or the first snapshot. It always starts at seq zero.
-  if (!conv && !(ordered && run?.greets === true)) return state;
+  if (!conv) return state;
   if (run !== null && !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
   const prev = state.runs[conversationId] ?? null;
   let next = run === null ? null : wireRun(run);
   if (next && next.status === "failed" && state.dismissed[conversationId] === next.id) next = null;
   if (!ordered && prev && !prev.joined && (next === null || next.id !== prev.id)) return state;
-  // There is just one greeting. Even a run learned from another tab is newer.
-  if (next?.greets && prev && prev.id !== next.id) return state;
-  const from = next?.greets ? 0 : typeof since === "number" ? since : conv.lastSeq;
+  const from = typeof since === "number" ? since : conv.lastSeq;
   let placed = false;
   if (next && prev && prev.id === next.id) {
     if (runRank(next.status) < runRank(prev.status)) return state;
@@ -2211,7 +2208,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   }
   if (placed) {
     next.since = from;
-    if (conv && !next.posted && heldReplyAfter(state, conversationId, from)) next.posted = true;
+    if (!next.posted && heldReplyAfter(state, conversationId, from)) next.posted = true;
   }
   if (next && ordered && !next.joined && next.status === "running" && isActivity(activity)) next.activity = activity;
   // A GET of this same running reply has no live fields. It may have left before the drawing even started.
@@ -2227,7 +2224,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   // A provisional place lives only on the ordered run. The last committed one stays on the conversation,
   // so a failed attempt, a disconnect or an ordinary tool push cannot erase it. Keep gist out of ACTIVITIES:
   // that list is shared with groups, including the slots of Agents belonging to other people.
-  if (conv?.type === "agent" && next?.status === "running" && !next.joined) {
+  if (conv.type === "agent" && next?.status === "running" && !next.joined) {
     if (!ordered && prev?.id === next.id && prev.tidyingAt) next.tidyingAt = prev.tidyingAt;
     if (ordered && Number.isSafeInteger(gistAt) && gistAt > 0) {
       if (activity === "gist") next.tidyingAt = gistAt;
@@ -2248,8 +2245,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
  */
 export function noteGreeting(state, conversationId, run) {
   if (typeof conversationId !== "string" || !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
-  const conv = state.conversations[conversationId];
-  if (conv) return conv.lastSeq === 0 ? applyRun(state, conversationId, run, { ordered: false }) : state;
+  if (state.conversations[conversationId]) return applyRun(state, conversationId, run, { ordered: false });
   return { ...state, greetings: { ...(state.greetings ?? {}), [conversationId]: run } };
 }
 

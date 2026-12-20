@@ -276,7 +276,8 @@ export interface NotKept {
   why: "rule" | "full";
 }
 
-/** Only a delivered reply started since confirmation can have acknowledged this version.
+/** Only a delivered reply started since confirmation can have acknowledged this version (one stopped after its words
+ * appeared counts: saying it twice is worse than not at all).
  * The card itself may be older than several intervening answers. Read this with the locked run.
  * Older schemas used during recovery have no confirmation time. */
 export const missedConfirmationSql = `, exists (
@@ -289,7 +290,7 @@ export const missedConfirmationSql = `, exists (
         where r.conversation_id = agent_runs.conversation_id and r.agent_id = p.agent_id
           and r.started_at >= (to_jsonb(p)->>'confirmed_at')::timestamptz
           and r.triggered_by = 'human' and r.errand_id is null and r.follow_up_of is null
-          and r.status = 'done' and m.body->>'text' <> ''
+          and r.status in ('done', 'stopped') and m.body->>'text' <> ''
      )
 ) as missed_confirmation`;
 
