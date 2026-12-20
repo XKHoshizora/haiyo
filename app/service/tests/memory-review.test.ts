@@ -1650,8 +1650,11 @@ describe("less of the Agent's own words, and destructive ops need the owner's", 
     expect(notices[0].system).toMatchObject({ lines: ["锁进了保险箱：住在上海", "记住了：养了一只猫"], pending: false, status: "applied" });
     // A card that asks first speaks in the future: 记住 must never sit under a line that says something was forgotten.
     expect(notices[1].system).toMatchObject({ lines: ["要忘掉：喜欢喝茶"], pending: true, status: "pending", unlock: false });
-    const rows = (await db.query("select status, jsonb_array_length(ops) as n from memory_changes order by created_at")).rows;
-    expect(rows).toEqual([{ status: "applied", n: 2 }, { status: "pending", n: 1 }]);
+    // Both changes share the transaction's timestamp. Each notice identifies its own change.
+    const rows = (await db.query("select id, status, jsonb_array_length(ops) as n from memory_changes")).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual({ id: notices[0].system.changeId, status: "applied", n: 2 });
+    expect(rows).toContainEqual({ id: notices[1].system.changeId, status: "pending", n: 1 });
     // Their yes applies it.
     const path = `/api/agents/${w.agent.id}/memory/changes/${notices[1].system.changeId}/confirm`;
     expect((await api(app, w.owner, "POST", path)).status).toBe(200);

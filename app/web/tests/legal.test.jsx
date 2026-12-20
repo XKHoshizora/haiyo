@@ -273,6 +273,7 @@ describe("the public pages", () => {
     mount({ ...pending(), getRecipients });
     expect(await screen.findByText("正在读取名单…")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/站点模型的服务商名称|names of the site models' providers|本サービスのモデルの提供者名/);
+    await waitFor(() => expect(getRecipients).toHaveBeenCalledTimes(1));
     await act(async () => finish({ recipients: [
       { company: "OpenAI", country: "美国", purposes: ["聊天", "画图"], trainsOnApiContent: "no", termsUrl: "https://openai.com/policies/services-agreement/" },
       { company: "relay.co.uk", country: null, purposes: ["聊天"], trainsOnApiContent: "unknown", termsUrl: null },

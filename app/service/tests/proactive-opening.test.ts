@@ -162,7 +162,8 @@ describe("when a group gains its Agents", () => {
     `select r.not_before as at, extract(epoch from r.not_before - c.created_at)::float8 as seconds
        from conversations c join agent_runs r on r.conversation_id = c.id where c.id = $1`, [id],
   )).rows[0];
-  const arrive = (id: string) => db.query("update agent_runs set not_before = now() - interval '1 second' where conversation_id = $1 and not_before is not null", [id]);
+  // Keep the delayed opening marked, but make it due even when the database clock is ahead of the worker's.
+  const arrive = (id: string) => db.query("update agent_runs set not_before = 'epoch' where conversation_id = $1 and not_before is not null", [id]);
 
   it("with a person seated the maker's chosen Agent waits one to three minutes from creation and a replay never redraws the wait", async () => {
     const owner = await person(), other = await mixed(owner);
