@@ -390,10 +390,12 @@ const NORMAL = "主人让你根据对话更新或修改人格设定时，整理�
  * The names follow the interface, never the language the Agent speaks: the owner looks for the words on the screen. (The interface is
  * Chinese only today; once it is translated these two names come from the owner's interface language.)
  */
-const CONFIRMED_SETTINGS = "设定已经生效了，以后随时可以在你的 Agent 页面的「资料」里点「编辑」修改。（「资料」和「编辑」是界面上的按钮名：不管你用哪种语言说话，这两个词都照原样写，不要翻译。）";
+const CONFIRMED_SETTINGS = "设定已经生效了，以后随时可以在你的 Agent 页面的「资料」里点「编辑」修改。";
+const SCREEN_NAMES = "「资料」和「编辑」是界面上显示的按钮名，这两个词要逐字照写；即使你在用别的语言说话，也不要把它们翻译或换成别的字。";
 export const CONFIRMED_LINE =
-  `主人刚刚确认了你的设定提议，新的设定已经生效。用你自己的口吻，只发一条简短的消息告诉主人：${CONFIRMED_SETTINGS}不要再写设定提议。`;
-export const CONFIRMED_REMINDER = `主人确认过你的设定提议。照常回答这次的请求，用自己的话顺带告诉主人：${CONFIRMED_SETTINGS}`;
+  `主人刚刚确认了你的设定提议，新的设定已经生效。用你自己的口吻，只发一条简短的消息告诉主人：${CONFIRMED_SETTINGS}${SCREEN_NAMES}不要再写设定提议。`;
+export const CONFIRMED_REMINDER =
+  `主人已经点了确认，你之前的设定提议已经生效，不是还在等确认。先照常回答这次的请求，再在同一条回复里用自己的话告诉主人：${CONFIRMED_SETTINGS}${SCREEN_NAMES}`;
 /** And the turn it answers (the owner's 确认 posts nothing): what is so, in the system's voice. */
 export const CONFIRMED_TURN = "（主人刚刚点了确认，设定提议已经生效。）";
 
