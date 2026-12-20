@@ -46,7 +46,7 @@ it.each([false, true])("recalling an earlier line during a review discards the c
   expect((await db.query("select 1 from owner_notes where owner_id = $1", [owner.id])).rowCount).toBe(0);
 });
 
-it.each(["during", "after"])("recall %s hearsay extraction leaves only the other speaker's entry and notice line", async (when) => {
+it.each(["during", "after"])("recall %s hearsay extraction leaves nothing of the recalled line: during, nothing is written and the other flag waits; after, the other speaker's entry stays", async (when) => {
   const { mia, third, g, agent } = await world("yre");
   const text = randomUUID().slice(0, 8);
   const first = await say(mia, g, text);
@@ -68,7 +68,8 @@ it.each(["during", "after"])("recall %s hearsay extraction leaves only the other
     expect((await speakers()).length).toBe(2);
     await recall(mia, g, first);
   }
-  expect(await speakers()).toEqual([third.id]);
+  expect(await speakers()).toEqual(when === "during" ? [] : [third.id]);
+  if (when === "during") expect((await db.query("select seq::int from memory_flags where agent_id = $1 and kind = 'hearsay'", [agent.id])).rows).toEqual([{ seq: next }]);
   expect((await db.query("select 1 from memory_changes where agent_id = $1 and strpos(ops::text, $2) > 0", [agent.id, text])).rowCount).toBe(0);
   expect((await db.query("select 1 from messages where conversation_id = $1 and strpos(body::text, $2) > 0", [agent.conversationId, text])).rowCount).toBe(0);
 });

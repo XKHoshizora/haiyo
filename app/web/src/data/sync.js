@@ -203,6 +203,8 @@ export function start(
       // Until the snapshot arrives, remember which chats opened while waiting. Only those
       // need a single read if they fall outside the service's window.
       batch: new Map(),
+      // Agent chats the last snapshot left out (older than its window): each gets its own read the first time it is opened.
+      omitted: new Set(),
       cardsAll: false,
       runs: new Set(),
       runTries: new Map(),
@@ -510,8 +512,11 @@ export function start(
       const answer = answers?.[id];
       if (answer) model = applyRunAnswer(model, id, answer);
       else if (opened && answers) askForChat(id);
-      else if (holdsGroupRuns(model.conversations[id]?.type)) model = markGroupRunsUnknown(model, id, { joinedOnly: true });
-      else if (model.runs[id]?.joined) model = markRunUnknown(model, id);
+      else {
+        if (answers && model.conversations[id]?.type === "agent") agentNeed.omitted.add(id);
+        if (holdsGroupRuns(model.conversations[id]?.type)) model = markGroupRunsUnknown(model, id, { joinedOnly: true });
+        else if (model.runs[id]?.joined) model = markRunUnknown(model, id);
+      }
     }
     batch.clear();
     if (model !== getModel()) setModel(model);
@@ -947,8 +952,9 @@ export function start(
         agentNeed.cards.add(agent);
       }
       if (openRun) {
+        // A chat the snapshot answered is current by pushes: only one it left out, or a group (as before), is read on opening.
         if (agentNeed.batch.has(openRun)) agentNeed.batch.set(openRun, true);
-        else askForChat(openRun);
+        else if (getModel().conversations[openRun]?.type !== "agent" || agentNeed.omitted.delete(openRun)) askForChat(openRun);
       }
       if (run) agentNeed.runs.add(run);
       if (groupRuns) agentNeed.groupRuns.add(groupRuns);

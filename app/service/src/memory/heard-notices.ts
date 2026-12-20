@@ -91,14 +91,16 @@ export async function forgetSpeakers(t: Tx, ids: string[], erasedName: string): 
  */
 export async function forgetHeard(t: Tx, heard: Heard, replacement: string, lineAfter: string): Promise<NoticeChanged[]> {
   const params = [heard.conversationId, heard.speakerId, heard.saidAt];
-  const same = (op: Record<string, unknown>) => op.conversationId === heard.conversationId && op.speakerId === heard.speakerId && op.saidAt === heard.saidAt;
-  for (const c of await changesWith(t, "o ->> 'conversationId' = $1 and o ->> 'speakerId' = $2 and o ->> 'saidAt' = $3", params)) {
+  // The moment is written two ways (an add's `toISOString`, a drop's `exactTs`): compared as a moment, never as a string.
+  const at = Date.parse(heard.saidAt);
+  const same = (op: Record<string, unknown>) => op.conversationId === heard.conversationId && op.speakerId === heard.speakerId && typeof op.saidAt === "string" && Date.parse(op.saidAt) === at;
+  for (const c of await changesWith(t, "o ->> 'conversationId' = $1 and o ->> 'speakerId' = $2 and (o ->> 'saidAt')::timestamptz = $3::timestamptz", params)) {
     const ops = c.ops.map((op) => (same(op) ? { ...op, text: replacement } : op));
     await t.query("update memory_changes set ops = $2::jsonb where id = $1", [c.id, JSON.stringify(ops)]);
   }
   return rewriteNotices(t, {
-    heardMatch: (h) => h.conversationId === heard.conversationId && h.speakerId === heard.speakerId && h.saidAt === heard.saidAt,
-    heardFilter: "h ->> 'conversationId' = $1 and h ->> 'speakerId' = $2 and h ->> 'saidAt' = $3",
+    heardMatch: (h) => h.conversationId === heard.conversationId && h.speakerId === heard.speakerId && Date.parse(h.saidAt) === at,
+    heardFilter: "h ->> 'conversationId' = $1 and h ->> 'speakerId' = $2 and (h ->> 'saidAt')::timestamptz = $3::timestamptz",
     heardParams: params,
     rewrite: () => lineAfter,
   });

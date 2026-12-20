@@ -676,6 +676,11 @@ describe("Agents never hold up or break the connection (M4)", () => {
     }
     expect(runCalls(t)).toEqual([A2]);
     expect(box.model.runs[A2]).toBeNull();
+    // Moving between chats afterwards reads nothing again: the snapshot answered one, the single read the other.
+    engine.request({ openRun: A1 });
+    engine.request({ openRun: A2 });
+    await settle();
+    expect(runCalls(t)).toEqual([A2]);
   });
 
   it("a GET .../run answer older than this connection's pushes changes nothing", async () => {
