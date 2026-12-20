@@ -386,7 +386,11 @@ const NORMAL = "主人让你根据对话更新或修改人格设定时，整理�
  * text ends with this, so that it says in its own words that the settings are in effect and where they are changed (the Agent page's
  * 资料 tab, its 编辑 button: the names the web app shows) — never a fixed sentence posted as the Agent (principle P2).
  */
-const CONFIRMED_SETTINGS = "设定已经生效了，以后随时可以在你的 Agent 页面的「资料」里点「编辑」修改。";
+/**
+ * The names follow the interface, never the language the Agent speaks: the owner looks for the words on the screen. (The interface is
+ * Chinese only today; once it is translated these two names come from the owner's interface language.)
+ */
+const CONFIRMED_SETTINGS = "设定已经生效了，以后随时可以在你的 Agent 页面的「资料」里点「编辑」修改。（「资料」和「编辑」是界面上的按钮名：不管你用哪种语言说话，这两个词都照原样写，不要翻译。）";
 export const CONFIRMED_LINE =
   `主人刚刚确认了你的设定提议，新的设定已经生效。用你自己的口吻，只发一条简短的消息告诉主人：${CONFIRMED_SETTINGS}不要再写设定提议。`;
 export const CONFIRMED_REMINDER = `主人确认过你的设定提议。照常回答这次的请求，用自己的话顺带告诉主人：${CONFIRMED_SETTINGS}`;
