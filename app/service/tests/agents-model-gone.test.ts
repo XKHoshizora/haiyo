@@ -104,10 +104,16 @@ describe("modelUsable, the owner's view of whether the Agent's model is there to
     expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }] })).status).toBe(200);
     expect(pushed).not.toHaveBeenCalled();
     // Putting it back pushes it again.
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }] })).status).toBe(200);
+    await restore(w);
     expect(pushed.mock.calls).toEqual([[w.owner.id, w.agent.id]]);
   });
 });
+
+async function restore(w: Awaited<ReturnType<typeof providerAgent>>) {
+  const path = `/api/providers/${w.provider}`;
+  const models = [{ name: "keep-1" }, { name: "gone-1" }];
+  expect((await api(app, w.owner, "PATCH", path, { models })).status).toBe(200);
+}
 
 describe("a model that comes back", () => {
   it("while it is gone a retry is refused (409 model_gone); once it is back the failed reply says retryable, the retry is taken and the reply is answered", async () => {
@@ -119,7 +125,7 @@ describe("a model that comes back", () => {
     expect(await latestRun()).toMatchObject({ status: "failed", error: "model_gone", retryable: false });
     expect(await api(app, w.owner, "POST", `/api/conversations/${w.agent.conversationId}/runs/retry`, { runId: await latestRunId(db, w.agent.conversationId) })).toEqual({ status: 409, json: { error: "model_gone" } });
 
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }], confirm: true })).status).toBe(200);
+    await restore(w);
     expect((await view(w.owner, w.agent.id)).modelUsable).toBe(true);
     expect(await latestRun()).toMatchObject({ status: "failed", error: "model_gone", retryable: true });
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.agent.conversationId}/runs/retry`, { runId: await latestRunId(db, w.agent.conversationId) })).status).toBe(201);
@@ -140,7 +146,7 @@ describe("a model that comes back", () => {
     const mine = async () => (await api(app, w.owner, "GET", `/api/conversations/${g}/runs`)).json.runs[0].run;
     expect(await mine()).toMatchObject({ error: "model_gone", retryable: false });
     expect(await api(app, w.owner, "POST", `/api/conversations/${g}/runs/retry`, { runId: await latestRunId(db, g, w.agent.id) })).toEqual({ status: 409, json: { error: "model_gone" } });
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }], confirm: true })).status).toBe(200);
+    await restore(w);
     expect(await mine()).toMatchObject({ error: "model_gone", retryable: true });
   });
 });

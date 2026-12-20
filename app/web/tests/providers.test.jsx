@@ -2153,6 +2153,52 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     expect(detectLine()).toContain(`Anthropic Messages ${words}`);
   });
 
+  it("tests the chosen refused model and shows only its own fresh proof without losing edits", async () => {
+    const refused = { via: "anthropic", basis: "kept", interface: "anthropic", interfaceBy: "kept", refused: true };
+    const provider = relayOf({
+      endpoints: [ep("openai_chat"), ep("anthropic")],
+      models: [m("first", { ...refused, replied: ["openai_chat"] }), m("second", refused)],
+    });
+    const app = await openEdit(provider);
+    await openInterfaces();
+    const choose = inMain().getByRole("combobox", { name: "测试模型" });
+    fireEvent.change(choose, { target: { value: "second" } });
+    const row = () => interfaceRow("OpenAI Chat Completions").textContent;
+    expect(row().includes("最近调用成功")).toBe(false);
+    app.api.listProviders.mockResolvedValueOnce({ providers: [{ ...provider, models: provider.models.map((model) => ({ ...model, replied: ["openai_chat"] })) }] });
+    type("名称", "edited");
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
+    expect(app.api.testProvider.mock.calls[0][1] === "second").toBe(true);
+    expect(row().includes("最近调用成功")).toBe(true);
+    expect(inMain().getByLabelText("名称").value === "edited").toBe(true);
+    fireEvent.change(choose, { target: { value: "first" } });
+    expect(row().includes("用时")).toBe(false);
+    fireEvent.change(choose, { target: { value: "second" } });
+    await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+    expect(app.api.testProvider.mock.calls[1][1] === "second").toBe(true);
+  });
+
+  it("refreshes the open editor when the current model is refused during a test", async () => {
+    const provider = relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")], models: [m("target", { via: "anthropic" })] });
+    const app = await openEdit(provider);
+    await openInterfaces();
+    app.api.testProvider.mockResolvedValueOnce({ ok: false, error: "model_refused", protocol: "anthropic" });
+    app.api.listProviders.mockResolvedValueOnce({ providers: [{ ...provider, models: [{ ...provider.models[0], refused: true }] }] });
+    await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
+    expect(app.api.testProvider.mock.calls[1][1] === "target").toBe(true);
+  });
+
+  it("does not test saved settings over an unsaved change to the model being tested", async () => {
+    const app = await openEdit(relayOf());
+    await openInterfaces();
+    const row = within(modelRow("gpt-6-sol"));
+    await click(row.getByRole("button", { name: /高级/ }));
+    fireEvent.change(row.getByLabelText("上下文容量"), { target: { value: "32000" } });
+    await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+    expect(app.api.testProvider).toHaveBeenCalledTimes(0);
+  });
+
   it("after a permanent refusal the other interface can answer that model before a save offers repair", async () => {
     const provider = relayOf({
       endpoints: [ep("openai_chat"), ep("anthropic")],
@@ -2165,7 +2211,21 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
     expect(testProvider.mock.calls[0].slice(0, 3)).toEqual([P1, "gpt-6-sol", "openai_chat"]);
     await save();
-    expect(patchProvider).toHaveBeenCalledWith(P1, {});
+    expect(patchProvider).toHaveBeenCalledWith(P1, { repair: { model: "gpt-6-sol", protocol: "openai_chat" } });
+  });
+
+  it("a test answered by thinking alone shows the connection works but does not name that interface for the repair", async () => {
+    const provider = relayOf({
+      endpoints: [ep("openai_chat"), ep("anthropic")],
+      models: [m("gpt-6-sol", { via: "anthropic", basis: "kept", interface: "anthropic", interfaceBy: "kept", refused: true })],
+    });
+    const testProvider = vi.fn(async () => ({ ok: true, mode: "chat", protocol: "openai_chat", latencyMs: 4, proved: false }));
+    const patchProvider = vi.fn(async () => provider);
+    await openEdit(provider, { testProvider, patchProvider });
+    await openInterfaces();
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
+    await save();
+    expect(patchProvider).toHaveBeenCalledWith(P1, { repair: { model: "gpt-6-sol" } });
   });
 
   it("editing, 检测接口 asks with the saved key (only an address typed over the saved one is sent), or with a new key typed; it ticks nothing", async () => {
@@ -2337,7 +2397,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
   });
 
   describe("route_change: the one question before a save that sends a live Agent's turns elsewhere", () => {
-    const CHANGES = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", url: `${RELAY}/v1/messages` }, to: { protocol: "openai_chat", url: `${RELAY}/v1/chat/completions`, state: "unverified" } }];
+    const CHANGES = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", url: `${RELAY}/v1/messages`, state: "unverified" }, to: { protocol: "openai_chat", url: `${RELAY}/v1/chat/completions`, state: "unverified" } }];
     const QUESTION = "保存后，下面的 Agent 之后的对话会发到新的接口或地址：Sol（gpt-6-sol）：Anthropic Messages · https://relay.example/v1/messages → OpenAI Chat Completions · https://relay.example/v1/chat/completions（未验证）。确定保存吗？";
     const refusingOnce = () => {
       const patchProvider = vi.fn(async (_id, patch) => ({ ...relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] }), ...(patch.apiKey ? { keyLast4: patch.apiKey.slice(-4) } : {}) }));
@@ -2351,6 +2411,27 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await save();
     };
 
+    it("asks for a new test if the proposed move disappears before confirmation", async () => {
+      const patchProvider = refusingOnce();
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [] }));
+      await tickChatAndSave(patchProvider);
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(dialog() === null).toBe(true);
+      expect(mainText().includes("重新测试")).toBe(true);
+    });
+
+    it("confirms only the destinations shown, including after the server replaces a stale question", async () => {
+      const patchProvider = refusingOnce();
+      const changed = [{ ...CHANGES[0], to: { ...CHANGES[0].to, url: `${RELAY}/other/v1/chat/completions`, state: "recent" } }];
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: changed }));
+      await tickChatAndSave(patchProvider);
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(dialog().textContent.includes("/other/")).toBe(true);
+      expect(patchProvider.mock.calls[1][1].confirm === true).toBe(false);
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(patchProvider.mock.calls[2][1].confirm[0].to.url).toBe(changed[0].to.url);
+    });
+
     it("asks it with the Agents and where they go; 保存 sends the same save again with confirm", async () => {
       const patchProvider = refusingOnce();
       await tickChatAndSave(patchProvider);
@@ -2360,7 +2441,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(within(dialog().querySelector(".modal-foot")).getAllByRole("button").map((b) => b.textContent)).toEqual(["取消", "保存"]);
       await click(within(dialog()).getByRole("button", { name: "保存" }));
       expect(patchProvider).toHaveBeenCalledTimes(2);
-      expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], confirm: true });
+      expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], confirm: CHANGES });
       expect(dialog()).toBeNull();
       expect(toastText()).toBe("供应商已保存");
     });
@@ -2387,7 +2468,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(keyBox().value).toBe("");
       expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
       await click(within(dialog()).getByRole("button", { name: "保存" }));
-      expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], apiKey: NEW_KEY, confirm: true });
+      expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], apiKey: NEW_KEY, confirm: CHANGES });
       expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
     });
 
@@ -2464,7 +2545,8 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
 
     it("cancelling the route question after 完成 returns to 同步模型 on the form, even though the first dialog is gone", async () => {
       const patchProvider = vi.fn(async () => provider());
-      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [] }));
+      const changes = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: null, to: { protocol: "openai_chat", origin: RELAY } }];
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes }));
       await openSync({ listProviderModels: vi.fn(async () => answer(3)), patchProvider });
       await done();
       const opener = inMain().getByRole("button", { name: "同步模型", hidden: true });
@@ -2482,7 +2564,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await done();
       expect(dialog().querySelector(".modal-body").textContent).toContain("Sol（gpt-6-sol）：Anthropic Messages · relay.example → OpenAI Chat Completions · relay.example");
       await click(within(dialog()).getByRole("button", { name: "保存" }));
-      expect(patchProvider).toHaveBeenLastCalledWith(P1, { listingRev: 3, confirm: true });
+      expect(patchProvider).toHaveBeenLastCalledWith(P1, { listingRev: 3, confirm: changes });
       expect(dialog()).toBeNull();
     });
 
@@ -2583,7 +2665,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         await addBlend();
         await done();
         await click(within(dialog()).getByRole("button", { name: "保存" }));
-        expect(patchProvider.mock.calls[1][1]).toEqual({ models: [SOL, BLEND], listingRev: 3, confirm: true });
+        expect(patchProvider.mock.calls[1][1]).toEqual({ models: [SOL, BLEND], listingRev: 3, confirm: changes });
         expect(dialog()).toBeNull();
         expect(mainText()).toContain(RELISTED);
         expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);

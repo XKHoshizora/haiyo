@@ -357,6 +357,52 @@ describe("after 确认", () => {
     expect((await runsOf(conv)).at(-1)).toMatchObject({ status: "done", confirms: true });
   });
 
+  it.each(["owner first", "failed", "paused", "no model", "minute", "older card", "delivered", "superseded"])("only the next owner reply carries a missed confirmation (%s)", async (when) => {
+    const { owner, agent, id, conv } = await proposed();
+    if (when === "older card") await answered(owner, conv, SAID);
+    if (when === "paused") await db.query("update agents set paused = true where principal_id = $1", [agent.id]);
+    if (when === "no model") await db.query("update agents set model_source = null, site_model_id = null where principal_id = $1", [agent.id]);
+    const limit = app.deps.config.agentRunsPerMinute;
+    try {
+      if (when === "minute") app.deps.config.agentRunsPerMinute = 1;
+      expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    } finally {
+      app.deps.config.agentRunsPerMinute = limit;
+    }
+    if (when === "no model") await db.query("update agents set model_source = 'site', site_model_id = $2 where principal_id = $1", [agent.id, FAST.id]);
+    if (when === "superseded") await db.query("update agents set persona_version = persona_version + 1 where principal_id = $1", [agent.id]);
+    if (when === "paused") await db.query("update agents set paused = false where principal_id = $1", [agent.id]);
+    if (when === "failed" || when === "delivered") {
+      if (when === "failed") gateway.fail("provider_rejected", { status: 401 });
+      else gateway.reply(SAID);
+      expect(await app.agentWorker.runOnce()).toBe(true);
+    }
+    const reminds = () => callsHere().at(-1)!.system.includes("设定已经生效");
+    await answered(owner, conv, SAID);
+    expect(reminds()).toBe(when !== "delivered" && when !== "superseded");
+    expect(callsHere().at(-1)!.system.includes(CONFIRMED_LINE)).toBe(false);
+    await answered(owner, conv, SAID);
+    expect(reminds()).toBe(false);
+  });
+
+  it("a confirmation between posting the proposal and finishing its run gets one reply", async () => {
+    const { owner, agent, conv } = await owned();
+    expect((await say(owner, conv, SAID)).status).toBe(201);
+    const ticket = (await app.agentPort.claimNext())!;
+    const plan = await app.agentPort.begin(ticket);
+    if (!("inputChars" in plan)) throw new Error("Expected a reply plan");
+    const text = proposal();
+    await app.agentPort.post(ticket, { text, reasoning: "", stopped: false, truncated: false });
+    const id = (await lastFromAgent(owner, conv, agent.id)).proposal.id;
+    expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    await app.agentPort.finish(ticket, { status: "done" }, null, { inputChars: plan.inputChars, outputChars: text.length });
+    expect((await runsOf(conv)).at(-1)).toMatchObject({ status: "queued", confirms: true });
+    gateway.reply(SAID);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(callsHere().at(-1)!.system.includes(CONFIRMED_LINE)).toBe(true);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+  });
+
   it("the owner writing first: the confirmation gives way (cancelled) and the message gets an ordinary reply; a failure ends quietly", async () => {
     const a = await proposed();
     expect((await confirm(a.owner, a.agent.id, a.id)).status).toBe(200);

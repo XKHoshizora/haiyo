@@ -330,6 +330,57 @@ describe("PATCH: interfaces, overrides, the model's interface, and their errors 
 });
 
 describe("route_change (§6)", () => {
+  it("a repair saves just the model and interface tested even when other routes also answered", async () => {
+    const owner = await signUp(app, "onerepair");
+    const models = [{ name: "first" }, { name: "second" }];
+    const p = await mustCreate(owner, { baseUrl: root(), interfaces: ["anthropic"], models });
+    await patch(owner, p.id, { interfaces: ["anthropic", "openai_chat", "openai_responses"] });
+    const test = (model: string, protocol: string) => api(app, owner, "POST", `/api/providers/${p.id}/test`, { model, protocol });
+    for (const { name } of models) {
+      stub.answer((_req, res) => send(res, 400, { error: { code: "model_not_supported", type: "new_api_error" } }));
+      expect((await test(name, "anthropic")).json.error).toBe("model_refused");
+      stub.answer(aggregator);
+      expect((await test(name, "openai_chat")).json.ok).toBe(true);
+    }
+    expect((await test("second", "openai_responses")).json.ok).toBe(true);
+    const missing = await patch(owner, p.id, { repair: { model: "first", protocol: "openai_responses" } });
+    expect(missing.status).toBe(409);
+    expect(missing.json.changes).toEqual([]);
+    const saved = await patch(owner, p.id, { repair: { model: "second", protocol: "openai_responses" } });
+    expect(saved.status).toBe(200);
+    expect(saved.json.models.map((m: { via: string }) => m.via)).toEqual(["anthropic", "openai_responses"]);
+  });
+
+  it("a confirmation cannot move a conversation to a different proven interface", async () => {
+    const owner = await signUp(app, "routeproof");
+    const model = "gpt-6-sol";
+    const p = await mustCreate(owner, { baseUrl: root(), interfaces: ["anthropic"], models: [{ name: model }] });
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: p.id, model } });
+    const test = (protocol: string) => api(app, owner, "POST", `/api/providers/${p.id}/test`, { model, protocol });
+    expect((await patch(owner, p.id, { interfaces: ["anthropic", "openai_chat", "openai_responses"] })).status).toBe(200);
+    stub.answer((_req, res) => send(res, 400, { error: { code: "model_not_supported", type: "new_api_error" } }));
+    expect((await test("anthropic")).json.error).toBe("model_refused");
+    stub.answer(aggregator);
+    expect((await test("openai_responses")).json.ok).toBe(true);
+    const first = await patch(owner, p.id, {});
+    expect(first.json.changes[0].to.protocol).toBe("openai_responses");
+    expect((await test("openai_chat")).json.ok).toBe(true);
+    const stale = await patch(owner, p.id, { confirm: true });
+    expect(stale.status).toBe(409);
+    expect(stale.json.changes[0].to.protocol).toBe("openai_chat");
+    expect((await stored(p.id)).models[0]!.interface).toBe("anthropic");
+    expect((await patch(owner, p.id, { confirm: first.json.changes })).status).toBe(409);
+    expect((await patch(owner, p.id, { confirm: stale.json.changes })).status).toBe(200);
+  });
+
+  it("shows the path the Anthropic SDK actually uses for the bare official address with a trailing hash", async () => {
+    const owner = await signUp(app, "barepath");
+    const p = await mustCreate(owner, { baseUrl: root(), interfaces: ["anthropic"], models: [{ name: STUB_MODEL }] });
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: p.id, model: STUB_MODEL } });
+    const result = await patch(owner, p.id, { baseUrl: "https://api.anthropic.com#", apiKey: KEY });
+    expect(result.json.changes[0].to.url).toBe("https://api.anthropic.com/v1/messages");
+  });
+
   it("a save that would move a live Agent's next turn is 409 with the Agents and nothing is written; with confirm it is saved", async () => {
     const owner = await signUp(app, "rout");
     const p = await mustCreate(owner, { protocol: "anthropic", baseUrl: `${root()}/v1`, models: [{ name: "gpt-6-sol" }, { name: "idle" }] });
@@ -350,7 +401,7 @@ describe("route_change (§6)", () => {
     expect((await patch(owner, p.id, { baseUrl: `${origin}/team/v1` })).json.changes[0].to.url).toBe(`${origin}/team/v1/messages`);
     expect((await patch(owner, p.id, { name: "Renamed", models: [{ name: "gpt-6-sol" }, { name: "idle", vision: true }] })).status).toBe(200);
 
-    const saved = await patch(owner, p.id, { ...move, confirm: true });
+    const saved = await patch(owner, p.id, { ...move, confirm: refused.json.changes });
     expect(saved.status).toBe(200);
     expect(saved.json.models[0]).toMatchObject({ name: "gpt-6-sol", via: "openai_chat" });
     expect(await endpointRows(p.id)).toEqual([{ protocol: "anthropic", base_url: null }, { protocol: "openai_chat", base_url: null }]);

@@ -15,7 +15,7 @@ import { lockStanding } from "../external/kind.ts";
 import { settleWaitingRun } from "../external/waiting.ts";
 import { closeOfRun, retirePictures } from "../../images/records.ts";
 import { timedRunEnded } from "../timers/store.ts";
-import { turnText } from "../conversation.ts";
+import { queueConfirmation, turnText } from "../conversation.ts";
 import { NOTHING, type Estimated, type RunEnd, type RunTicket, type Usage } from "../runtime/port.ts";
 import {
   consumeIdle,
@@ -432,11 +432,12 @@ export const settlementMethods = {
       }
       if (still) await still(t);
       // Its reply (its acknowledgement, if it posted one, is not: `ack:<run id>`).
-      const said = await t.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and sender_id = $2 and client_txn = $3", [
-        run.conversationId,
-        run.agentId,
-        run.id,
-      ]);
+      const said = await t.query<{ seq: string; confirmed: number | null }>(
+        `select m.seq::text, p.base_persona_version + 1 as confirmed from messages m
+           left join persona_proposals p on p.message_id = m.id and p.agent_id = m.sender_id and p.status = 'confirmed'
+          where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3`,
+        [run.conversationId, run.agentId, run.id],
+      );
       const reply = said.rows[0];
       // An external report run whose report row already committed stands as `done`, never `agent_lost` (as `recoverRun` treats reports).
       const reported = external && reply === undefined && errand !== null && state.rows[0].errand_step === "report" && state.rows[0].errand_report !== null && (await reportWritten(t, run.id));
@@ -523,6 +524,10 @@ export const settlementMethods = {
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
       const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, retryEnd, owedHere);
       const next = (retried !== null && "retry" in retried) || ext?.skipDeferred ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
+      // The card was already visible while this run still held the slot. A waiting owner message goes first.
+      if (!next.run && !ext?.skipDeferred && reply?.confirmed === agent.personaVersion) {
+        next.run = await queueConfirmation(t, agent, config);
+      }
       return {
         ended,
         next,

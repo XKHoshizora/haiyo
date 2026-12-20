@@ -70,6 +70,8 @@ const apiKey = z
   .trim()
   .regex(/^[\x21-\x7e]{8,1000}$/);
 const protocolEnum = z.enum(PROTOCOLS);
+// Older clients sent a boolean. It cannot identify which destinations the owner actually saw.
+const confirmation = z.union([z.boolean(), z.array(z.unknown())]).optional().transform((value) => Array.isArray(value) ? value : false as const);
 /** The interfaces a provider has (1–4); each once is what is kept (`protocolSet`). */
 const interfaceList = z.array(protocolEnum).max(PROTOCOLS.length);
 const modelInput = z
@@ -165,7 +167,8 @@ const failed = (failure: ProviderCallError, protocol?: Protocol): CallFailure =>
 const testBody = z.object({ model: modelName.optional(), protocol: protocolEnum.optional() }).nullish();
 /** The test's call to a model: one short message, no thinking, a tiny answer, a short deadline. */
 export const CHAT_TEST = { text: "hi", maxOutputTokens: 16, timeoutMs: 15_000 } as const;
-const testPassed = z.object({ ok: z.literal(true), mode: z.enum(["chat", "list"]), protocol: protocolEnum, latencyMs: z.number().int().min(0) });
+/** `proved`: a chat test that got words back, which is what a repair of a refused model needs (a list, or thinking alone, is not). */
+const testPassed = z.object({ ok: z.literal(true), mode: z.enum(["chat", "list"]), protocol: protocolEnum, latencyMs: z.number().int().min(0), proved: z.boolean().optional() });
 /** Milliseconds since `started` (a `performance.now()`), whole. */
 const since = (started: number): number => Math.max(0, Math.round(performance.now() - started));
 
@@ -489,7 +492,8 @@ export function registerProviderRoutes(
           /** Applying a sync (design §5): the revision of the listing the owner chose from. */
           listingRev: z.number().int().min(0).optional(),
           /** The owner saw the destination changes (`route_change`) and saves them (design §6). */
-          confirm: z.boolean().optional(),
+          confirm: confirmation,
+          repair: z.strictObject({ model: modelName, protocol: protocolEnum.optional() }).optional(),
         }),
         response: { 200: providerView },
       },
@@ -514,8 +518,8 @@ export function registerProviderRoutes(
               : { overrides: onceEach(b.overrides)!.map((o) => ({ protocol: o.protocol, baseUrl: o.baseUrl === null ? null : storedOverride(o.protocol, o.baseUrl) })) }),
             ...(b.models === undefined ? {} : { models: b.models }),
             ...(b.listingRev === undefined ? {} : { listingRev: b.listingRev }),
-            // Not confirmed (absent or false): a save that would move a live Agent is 409 `route_change`.
-            confirm: b.confirm === true,
+            confirm: b.confirm,
+            repair: b.repair,
           },
           secret,
         );
@@ -630,12 +634,15 @@ export function registerProviderRoutes(
         for await (const event of events) {
           if (event.type === "text" && event.delta.trim()) answered = true;
           if (event.type === "finish") {
-            if (answered) await remember("reply");
+            if (answered) {
+              await remember("reply");
+              return { ok: true as const, mode: "chat" as const, protocol, latencyMs: since(started), proved: true };
+            }
             break;
           }
         }
       } catch (err) {
-        // A model that spent its 16 tokens thinking did answer: the connection works.
+        // A model that spent its 16 tokens thinking did answer: the connection works. It proves no route, though.
         if (!(err instanceof ModelError && err.code === "thinking_exhausted")) {
           const failure = chatFailure(err, protocol);
           if (failure.error === "model_refused") await remember("refused");
@@ -643,7 +650,7 @@ export function registerProviderRoutes(
           return failure;
         }
       }
-      return { ok: true as const, mode: "chat" as const, protocol, latencyMs: since(started) };
+      return { ok: true as const, mode: "chat" as const, protocol, latencyMs: since(started), proved: false };
     },
   );
 
@@ -720,7 +727,7 @@ export function registerProviderRoutes(
       schema: {
         params: idParams,
         querystring: empty,
-        body: z.strictObject({ confirm: z.boolean().optional() }).nullish(),
+        body: z.strictObject({ confirm: confirmation }).nullish(),
         response: { 200: z.object({ listed: z.array(z.string()), provider: providerView }) },
       },
     },
@@ -745,7 +752,7 @@ export function registerProviderRoutes(
         // Under the row lock: a snapshot read at addresses it no longer has, or with a key saved again since, is listing_stale.
         const provider = await mergeListedModels(t, me.id, req.params.id, listed, {
           listing: snapshot,
-          confirm: req.body?.confirm === true,
+          confirm: req.body?.confirm ?? false,
           keyStamp: target.keyStamp,
         });
         return { provider, affected: await movedAgents(t, req.params.id, before, provider) };

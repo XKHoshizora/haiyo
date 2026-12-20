@@ -454,7 +454,11 @@ test("a provider of one interface with a GPT model sent there, as the migration 
   await question.getByRole("button", { name: "保存", exact: true }).click();
   await expect(question).toBeHidden();
   await expect(toast(page, "供应商已保存")).toBeVisible();
-  expect(patches[2]).toEqual({ ...patches[1], confirm: true });
+  expect(patches[2]).toEqual({ ...patches[1], confirm: [expect.objectContaining({
+    model,
+    from: expect.objectContaining({ protocol: "anthropic", url: `${stubOrigin}/v1/messages` }),
+    to: { protocol: "openai_chat", url: `${stubOrigin}/v1/chat/completions`, state: "unverified" },
+  })] });
   await expect(providerRow(section, name)).toContainText("OpenAI Chat Completions、Anthropic Messages · ");
 
   // After: the GPT model goes through Chat by explicit choice, the Agent unchanged.

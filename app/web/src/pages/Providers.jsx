@@ -406,11 +406,11 @@ function TestResult({ result }) {
 
 /**
  * 测试连接 of a saved provider (its saved address and key), through the caller's `run` so it waits for the other actions (as
- * `key`): with `model` (its first saved model) one tiny real call to it, else its model list is asked for; through `protocol`
+ * `key`): with `model` one tiny real call to it, else its model list is asked for; through `protocol`
  * when given (one of its interfaces, design §11), else as the service chooses. `clear()` drops the result (and the answer of a
  * test still on its way), once it may no longer be about what is shown.
  */
-function useConnectionTest(providerId, model, run, protocol = undefined, key = "test") {
+function useConnectionTest(providerId, model, run, protocol = undefined, key = "test", onAnswer) {
   const { actions } = useStore();
   const [result, setResult] = useState(null);
   const generation = useRef(0);
@@ -422,8 +422,18 @@ function useConnectionTest(providerId, model, run, protocol = undefined, key = "
     clear();
     const mine = generation.current;
     const chat = typeof model === "string" && model !== "";
-    const res = await run(key, () => settled(actions.testProvider(providerId, chat ? model : undefined, protocol)), () => "");
+    const res = await run(key, async () => {
+      const answer = await actions.testProvider(providerId, chat ? model : undefined, protocol);
+      // A test can replace a refusal or retire a previous reply. Only the service knows what it recorded.
+      if (chat && (answer.ok || answer.error?.code === "model_refused")) {
+        const fresh = await actions.loadProviders();
+        if (!fresh.ok && answer.ok) throw fresh;
+      }
+      return settled(answer);
+    }, () => "");
     if (generation.current !== mine) return;
+    // Thinking alone shows the connection works but proves no route (`proved`).
+    if (chat && (res.ok || res.error?.error?.code === "model_refused")) onAnswer?.(res.ok && res.value?.proved !== false);
     if (res.ok) setResult({ ok: true, mode: res.value?.mode === "chat" ? "chat" : "list", model: chat ? model : null, latencyMs: res.value?.latencyMs });
     else if (res.error?.code !== "busy_here") setResult({ ok: false, chat, error: res.error?.error ?? null, text: refusalText(res.error) });
   };
@@ -910,9 +920,9 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggesti
   const name = protocolLabel(protocol);
   const lastId = useId();
   const busyKey = `test:${protocol}`;
-  const tested = useConnectionTest(test?.providerId ?? null, test?.model, test?.run ?? noRun, protocol, busyKey);
+  const tested = useConnectionTest(test?.providerId ?? null, test?.model, test?.run ?? noRun, protocol, busyKey, test?.onAnswer);
   const { clear } = tested;
-  useEffect(() => clear(), [stamp, clear]);
+  useEffect(() => clear(), [stamp, clear, test?.model, test?.disabled, address]);
   const path = REQUEST_PATH[protocol] ?? "";
   // Before a tick, show the one destination the tick would choose. Keep the whole table: an interface absent from
   // a known vendor's list is different from a relay we know nothing about. A tick by hand cannot supply a missing
@@ -954,7 +964,7 @@ function InterfaceRow({ protocol, ticked, last, own, ownError, address, suggesti
           <Btn small aria-label={`清除：${name}`} onClick={onClearOwn}>清除</Btn>
         )}
         {test && (
-          <Btn small aria-label={`测试：${name}`} disabled={test.busy !== null || test.disabled} reason={UNSAVED_CONNECTION} onClick={tested.test}>
+          <Btn small aria-label={`测试：${name}`} disabled={test.busy !== null || test.disabled} reason={test.reason} onClick={tested.test}>
             {test.busy === busyKey ? "测试中…" : "测试"}
           </Btn>
         )}
@@ -1090,14 +1100,18 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setRevDone(false);
   };
   /**
-   * A save the service answered 409 `route_change` (design §6), held while its question is open: `{patch, kind}`. In a ref, never
+   * A save the service answered 409 `route_change` (design §6), held while its question is open: `{patch, kind, proposed}`. In a ref, never
    * in React state and never drawn: a new key it carries is sent again on 保存 and dropped on 取消.
    */
   const pendingSave = useRef(null);
   const [question, setQuestion] = useState(null);
   /** A change of it drops every 测试 result shown (they were about what was saved and typed before). */
   const [testStamp, setTestStamp] = useState(0);
-  const clearTests = () => setTestStamp((n) => n + 1);
+  const [testedRepair, setTestedRepair] = useState(null);
+  const clearTests = () => {
+    setTestedRepair(null);
+    setTestStamp((n) => n + 1);
+  };
   /**
    * Counts the owner's edits of the form (and the page being left): a detection, or a first save waiting for one, is about the
    * form as it was when it was asked; an edit since makes its answer stale, and nothing typed after it left is combined with it.
@@ -1273,8 +1287,22 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   // A new interface has no routed model to try. When the relay refused one on its current interface, let 测试
   // ask for an actual answer from that same model here, without sending the conversation. A listing alone
   // cannot prove a repair. An explicit 高级 choice remains the owner's, even on a refusal.
-  const refusedModel = editing && provider.models.find((m) => m.refused && m.interfaceBy !== "owner");
-  const testModelFor = (p) => refusedModel && refusedModel.via !== p ? refusedModel.name : testModelOf(provider, p);
+  const [repairName, setRepairName] = useState(null);
+  const refusedModels = editing ? provider.models.filter((m) => m.refused && m.interfaceBy !== "owner" && models.some((row) => row.name === m.name && !row.iface)) : [];
+  const refusedModel = refusedModels.find((m) => m.name === repairName) ?? refusedModels[0];
+  const testFor = (p) => {
+    if (!editing || !savedTicks.includes(p)) return null;
+    const model = refusedModel?.name ?? testModelOf(provider, p);
+    const row = models.find((m) => m.name === model);
+    const changed = model !== undefined && (!row || listChanged([wireModel(row)], provider.models.filter((m) => m.name === model)));
+    const onAnswer = (ok) => {
+      // A later call supersedes the old probe, including a probe that failed.
+      setDetection((cur) => cur?.found ? { ...cur, found: cur.found.filter((d) => d.protocol !== p) } : cur);
+      if (refusedModel) setTestedRepair(ok && p !== refusedModel.via ? { model, protocol: p } : null);
+    };
+    const reason = unsaved || keyCleared ? UNSAVED_CONNECTION : changed ? "请先保存模型设置，再测试。" : "";
+    return { providerId: provider.id, model, run, busy, disabled: Boolean(reason), reason, onAnswer };
+  };
 
   /**
    * The own addresses of the ticked interfaces, for a detection with the typed key (§4: to the typed addresses only), each as its row
@@ -1328,7 +1356,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const result = probeFor(p);
     if (result !== "not_detected") return result;
     const endpoint = saved.find((e) => e.protocol === p);
-    if (!key.given && endpoint && endpoint.baseUrl === rowAddress(p) && provider.models.some((m) => m.replied?.includes(p))) return "recent";
+    const replied = refusedModel ? refusedModel.replied?.includes(p) : provider?.models.some((m) => m.replied?.includes(p));
+    if (!key.given && endpoint && endpoint.baseUrl === rowAddress(p) && replied) return "recent";
     return result;
   };
 
@@ -1544,10 +1573,18 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (res.error?.code === "busy_here") return undefined;
     const code = res.error?.error?.code;
     if (code === "route_change") {
-      pendingSave.current = { patch, kind };
+      const proposed = res.error.error.changes ?? [];
+      if (proposed.length === 0) {
+        if ("apiKey" in patch) setKeyCleared(true);
+        if (kind === "sync") closeSync();
+        setRefusal({ code, text: "接口已变，请重新测试。" });
+        void actions.loadProviders();
+        return undefined;
+      }
+      pendingSave.current = { patch, kind, proposed };
       // Detection belongs to this edit only. A different model's success can light up the interface row but
       // must never vouch for this model in the question. Its own real reply comes from the service.
-      const changes = (res.error.error.changes ?? []).map((change) => {
+      const changes = proposed.map((change) => {
         const to = change.to;
         if (!to?.url || to.state === "recent") return change;
         const address = rowAddress(to.protocol);
@@ -1608,7 +1645,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (apiKey) patch.apiKey = apiKey;
     // A test since the provider was opened may now have proved an alternative. The server checks the stored
     // evidence under lock even on an otherwise empty save and asks before moving any live Agent.
-    if (Object.keys(patch).length === 0 && !refusedModel) {
+    if (refusedModel && !unsaved) {
+      patch.repair = testedRepair?.model === refusedModel.name ? testedRepair : { model: refusedModel.name };
+    }
+    if (Object.keys(patch).length === 0) {
       // (After 保留原密钥 the owner made a choice: it is confirmed, quietly, rather than met with nothing.)
       if (keptKey.current) dispatch({ type: "toast", text: KEY_KEPT });
       forgetDraft(draftKey);
@@ -1625,7 +1665,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const confirmQuestion = async () => {
     const held = pendingSave.current;
     if (!held) return;
-    const res = await run("confirm", () => settled(actions.patchProvider(provider.id, { ...held.patch, confirm: true })), () => "");
+    const res = await run("confirm", () => settled(actions.patchProvider(provider.id, { ...held.patch, confirm: held.proposed })), () => "");
     if (!res.ok && res.error?.code === "busy_here") return;
     pendingSave.current = null;
     setQuestion(null);
@@ -1754,6 +1794,13 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
               {detectionLine}
             </p>
           )}
+          {refusedModels.length > 1 && (
+            <Field label="测试模型">
+              <select value={refusedModel.name} disabled={busy !== null} onChange={(e) => { clearTests(); setRepairName(e.target.value); }}>
+                {refusedModels.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
+              </select>
+            </Field>
+          )}
           {refusedModel && <p className="field-hint">供应商拒绝了当前接口上的 {refusedModel.name}。可以在其他接口点“测试”，收到回复后点“保存”来更换接口。</p>}
           {detectStop && <p className="field-msg" role="alert">{detectStop}</p>}
         </div>
@@ -1783,7 +1830,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
                   address={rowAddress(p)}
                   suggestions={suggestions}
                   detected={detectedFor(p)}
-                  test={editing && savedTicks.includes(p) ? { providerId: provider.id, model: testModelFor(p), run, busy, disabled: unsaved } : null}
+                  test={testFor(p)}
                   stamp={testStamp}
                   onTick={() => toggleTick(p)}
                   onOpenOwn={() => openOwn(p)}

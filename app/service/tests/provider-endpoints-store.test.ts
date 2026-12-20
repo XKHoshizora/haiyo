@@ -562,8 +562,9 @@ describe("fix round 1", () => {
     expect(made.status).toBe(201);
     await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model: "gpt-6" }, persona: "简短。" });
     const edit = { baseUrl: "https://elsewhere.example.org/v1", apiKey: "sk-another-key-0000WXYZ" };
-    expect(await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, edit)).toMatchObject({ status: 409, json: { error: "route_change" } });
-    const moved = await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, { ...edit, confirm: true });
+    const asked = await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, edit);
+    expect(asked).toMatchObject({ status: 409, json: { error: "route_change" } });
+    const moved = await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, { ...edit, confirm: asked.json.changes });
     expect(moved.status).toBe(200);
     // The same edit from a caller that offers the confirmation is asked.
     expect(await refusal(update(owner, made.json.id, { main: { url: "https://third.example.net", asTyped: false }, apiKey: "sk-third-key-0000QRST", confirm: false }))).toMatchObject({

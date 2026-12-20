@@ -1,5 +1,6 @@
 import { addressKey, originOf } from "./base-url.ts";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { lockAccount } from "../accounts/store.ts";
 import type { Protocol } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -24,6 +25,7 @@ import {
   type RouteObservation,
 } from "./model-list.ts";
 import {
+  derivedBaseUrl,
   effectiveBaseUrl,
   ENDPOINT_ORDER,
   isProtocol,
@@ -295,12 +297,10 @@ export interface ProviderPatch {
   models?: ModelPatch[];
   /** Applying a sync (design §5): the revision of the listing snapshot the owner chose from. Not the stored one: 409 `listing_stale`. */
   listingRev?: number;
-  /**
-   * The destination changes the edit makes (design §6): `true`, the owner confirmed them; `false`, not yet — an edit that would
-   * move a live Agent is 409 `route_change`. Absent: not asked — the caller cannot offer the confirmation (today's PATCH, whose
-   * body has no `confirm`), so the check is not made; it begins with the route that sends `confirm` (T5).
-   */
-  confirm?: boolean;
+  /** HTTP callers supply the changes they saw, or false. Only internal edits may skip the question. */
+  confirm?: boolean | unknown[];
+  /** Only this refused model, through the interface just tested when one is given. */
+  repair?: { model: string; protocol?: Protocol };
 }
 
 /**
@@ -335,8 +335,8 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
   }
   const interfaces = providerInterfaces({ mainUrl: main.url, baseAsTyped: main.asTyped, endpoints });
   models = keepRoutes(current, interfaces, models.map((m) => validObservations(m, endpoints, patch.apiKey === undefined ? undefined : null)), patch);
-  if (patch.confirm === false) {
-    await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces, models });
+  if (patch.confirm !== undefined && patch.confirm !== true) {
+    await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces, models }, patch.confirm);
   }
 
   const name = patch.name ?? current.name;
@@ -370,7 +370,7 @@ export async function mergeListedModels(
   ownerId: string,
   id: string,
   names: string[],
-  opts: { listing?: ListingSnapshot; confirm?: boolean; keyStamp?: string } = {},
+  opts: { listing?: ListingSnapshot; confirm?: ProviderPatch["confirm"]; keyStamp?: string } = {},
 ): Promise<ProviderRow> {
   const current = await lockOwnedProvider(t, ownerId, id);
   if (opts.listing !== undefined && !snapshotFits(opts.listing, current.endpoints)) throw new AppError(409, "listing_stale");
@@ -384,9 +384,9 @@ export async function mergeListedModels(
     models.push({ name });
   }
   if (opts.listing !== undefined) models = keepRoutes(current, providerInterfaces(current), applyListing(models, opts.listing));
-  if (opts.confirm === false) {
+  if (opts.confirm !== undefined && opts.confirm !== true) {
     const interfaces = providerInterfaces(current);
-    await refuseRouteChanges(t, id, { interfaces, models: current.models }, { interfaces, models });
+    await refuseRouteChanges(t, id, { interfaces, models: current.models }, { interfaces, models }, opts.confirm);
   }
   if (opts.listing !== undefined) await storeListing(t, ownerId, id, opts.listing, opts.keyStamp);
   await t.query("update providers set models = $2::jsonb where id = $1", [id, JSON.stringify(models)]);
@@ -456,7 +456,9 @@ export async function readListing(q: Queryable, ownerId: string, id: string): Pr
  */
 function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models: ProviderModel[], patch: ProviderPatch = {}): ProviderModel[] {
   const before = providerInterfaces(current);
-  return models.map((model) => {
+  const { repair } = patch;
+  let matched = !repair?.protocol;
+  const kept = models.map((model): ProviderModel => {
     const saved = current.models.find((m) => m.name === model.name);
     if (!saved) return model;
     const { interface: pin, interfaceBy, ...automatic } = model;
@@ -471,9 +473,10 @@ function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models
     // Never replay a turn elsewhere on failure. A later save can offer a repair (with the same confirmation
     // as any other destination change) only after this model was permanently refused AND actually answered
     // on an enabled alternative. An explicit owner choice above wins even over this evidence.
-    if (model.learned?.[via]?.refused) {
-      const proven = repliedOn(model).filter((p) => p !== via);
+    if (model.learned?.[via]?.refused && (!repair || repair.model === model.name)) {
+      const proven = repliedOn(model).filter((p) => p !== via && (!repair?.protocol || p === repair.protocol));
       if (proven.length > 0) {
+        matched = true;
         const preferred = modelRoute(automatic, interfaces).via;
         return { ...automatic, interface: preferred && proven.includes(preferred) ? preferred : proven[0]!, interfaceBy: "kept" };
       }
@@ -486,6 +489,9 @@ function keepRoutes(current: ProviderRow, interfaces: ProviderInterfaces, models
     // history on an unrelated edit; the owner can still clear it with an explicit null.
     return interfaceBy === "migration" && enabled && interfaces.endpoints.length > 1 ? model : automatic;
   });
+  // A later refusal can retire the requested proof. Never substitute another interface for it.
+  if (!matched) throw routeChange([]);
+  return kept;
 }
 
 // --- destination changes (design §6) -------------------------------------------------------------------------------
@@ -503,7 +509,8 @@ function requestUrl(address: string, protocol: Protocol, model: string): string 
   switch (protocol) {
     case "openai_chat": return `${base}/chat/completions`;
     case "openai_responses": return `${base}/responses`;
-    case "anthropic": return `${base}/messages`;
+    // The SDK normalizes the bare official origin even when a trailing hash suppressed our version suffix.
+    case "anthropic": return `${base === "https://api.anthropic.com" ? derivedBaseUrl(base, false, protocol) : base}/messages`;
     case "gemini": return new URL(`${base}/${model.includes("/") ? model : `models/${model}`}:streamGenerateContent?alt=sse`).href;
   }
 }
@@ -575,13 +582,16 @@ async function liveAgents(q: Queryable, providerId: string): Promise<Array<{ id:
   return rows;
 }
 
+const routeChange = (changes: RouteChange[]) => new AppError(409, "route_change", { changes } as unknown as ErrorDetails);
+
 /** 409 `route_change` with the changes when the edit from `before` to `after` would move a live Agent of provider `providerId`. */
-async function refuseRouteChanges(q: Queryable, providerId: string, before: RouteState, after: RouteState): Promise<void> {
+async function refuseRouteChanges(q: Queryable, providerId: string, before: RouteState, after: RouteState, confirmed: false | unknown[]): Promise<void> {
   // Availability changes still refresh the Agent in other sessions. Only a move between two real destinations
   // can send the conversation somewhere else; removing a model or making one callable is not such a move.
   const changes = destinationChanges(before, after, await liveAgents(q, providerId)).filter((c) => c.from && c.to);
-  // The changes are nested records; the error body carries them as they are (errors.ts sends details as JSON).
-  if (changes.length > 0) throw new AppError(409, "route_change", { changes } as unknown as ErrorDetails);
+  // Recompute under the provider lock. A test, another edit or a new Agent can change the question while it is open.
+  if (confirmed === false ? changes.length === 0 : isDeepStrictEqual(confirmed, changes)) return;
+  throw routeChange(changes);
 }
 
 // --- what is learned (design §8) -----------------------------------------------------------------------------------

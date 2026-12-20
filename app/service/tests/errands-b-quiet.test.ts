@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { missedConfirmationSql } from "../src/agents/persona.ts";
 import { recentSql } from "../src/agents/activity.ts";
 import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
@@ -331,6 +332,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],
   ["retry_of, follow_up_of, auto_attempt", "retry_of, auto_attempt", "the run also says whether this turn follows an announcement"],
   ["case when m.client_txn = r.id::text and r.follow_up_of is null then r.attachment_coverage end as attachment_coverage, ", "", "the owner's history reads each posted answer's file record on the same page"],
+  [shapeOf(missedConfirmationSql), "", "A reply plan reads the current confirmation on the locked run."],
+  [
+    "select m.seq::text, p.base_persona_version + ? as confirmed from messages m left join persona_proposals p on p.message_id = m.id and p.agent_id = m.sender_id and p.status = ? where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3",
+    "select seq::text from messages where conversation_id = $1 and sender_id = $2 and client_txn = $3",
+    "Settlement also reads a confirmation that arrived before the proposal run ended.",
+  ],
   [" and r.follow_up_of is null", "", "a person's next message cannot fold into a follow-up"],
   ["case when m.sender_id = $1 then m.body ->> ? end as unkept, ", "", "read the correction with the Agent's words"],
   // Agent deliveries are text messages even when they carry files. The same own_files column now

@@ -72,7 +72,7 @@ describe("测试连接 with a model: one tiny real call through the gateway", ()
       const p = await provider(owner, { name: protocol, protocol, models: [{ name: STUB_MODEL }] });
       stub.requests.length = 0;
       const res = await testOf(owner, p.id, { model: STUB_MODEL });
-      expect([protocol, res.status, res.json]).toEqual([protocol, 200, { ok: true, mode: "chat", protocol, latencyMs: expect.any(Number) }]);
+      expect([protocol, res.status, res.json]).toEqual([protocol, 200, { ok: true, mode: "chat", protocol, latencyMs: expect.any(Number), proved: true }]);
       expect(stub.requests.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${path}`]);
       const [req] = stub.requests;
       const body = req!.body;
@@ -119,14 +119,16 @@ describe("测试连接 with a model: one tiny real call through the gateway", ()
     expect(new Set(stub.requests.map((r) => `${r.method} ${r.path}`))).toEqual(new Set(["GET /v1/models"]));
   });
 
-  it("a model that spends its 16 tokens thinking did answer: ok", async () => {
+  it("a model that spends its 16 tokens thinking did answer: ok, though it proves no route", async () => {
     const owner = await signUp(app, "pondering");
     const p = await provider(owner, { models: [{ name: STUB_MODEL, reasoning: true }] });
     const chunk = (delta: object, finish: string | null = null) =>
       `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: STUB_MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const usage = { id: "c", object: "chat.completion.chunk", created: 1, model: STUB_MODEL, choices: [], usage: { prompt_tokens: 3, completion_tokens: 16, total_tokens: 19, completion_tokens_details: { reasoning_tokens: 16 } } };
     stub.answer((_req, res) => send(res, 200, `${chunk({ role: "assistant", content: "" })}${chunk({ reasoning_content: "Hmm" })}${chunk({}, "length")}data: ${JSON.stringify(usage)}\n\ndata: [DONE]\n\n`, "text/event-stream"));
-    expect((await testOf(owner, p.id, { model: STUB_MODEL })).json).toMatchObject({ ok: true, mode: "chat" });
+    expect((await testOf(owner, p.id, { model: STUB_MODEL })).json).toMatchObject({ ok: true, mode: "chat", proved: false });
+    const read = await api(app, owner, "GET", "/api/providers");
+    expect(read.json.providers[0].models[0].replied).toBeUndefined();
   });
 
   it("a failure is answered as the model list's: the code, the upstream's status, and detail with that status only (the gateway keeps no text)", async () => {

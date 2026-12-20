@@ -1226,7 +1226,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           if (bounds.checkCard && !invoked.size && !cardOffered && !deliveryClaims(out.text).claimed) {
             const check = bounds.checkCard(withoutDeliveryLabels(cleanModelText(out.text)), shutdown, patient ? Math.min(deadline, ceiling) : deadline);
             const repair = await check.catch(() => null);
-            if (repair) await repairCard(repair);
+            // Even a failed tool or transport must not turn a completed reply into a failed run.
+            if (repair) await repairCard(repair).catch(() => {});
             if (port.shouldStop(run)) ending = { last: { finished: null, failure: null, why: "stop" } };
           }
         }

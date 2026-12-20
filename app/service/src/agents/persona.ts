@@ -276,6 +276,23 @@ export interface NotKept {
   why: "rule" | "full";
 }
 
+/** Only a delivered reply started since confirmation can have acknowledged this version.
+ * The card itself may be older than several intervening answers. Read this with the locked run.
+ * Older schemas used during recovery have no confirmation time. */
+export const missedConfirmationSql = `, exists (
+  select 1 from persona_proposals p
+   where p.agent_id = agent_runs.agent_id and p.status = 'confirmed' and p.base_persona_version = $2
+     and to_jsonb(p)->>'confirmed_at' is not null
+     and not exists (
+       select 1 from agent_runs r join messages m
+         on m.conversation_id = r.conversation_id and m.sender_id = r.agent_id and m.client_txn = r.id::text
+        where r.conversation_id = agent_runs.conversation_id and r.agent_id = p.agent_id
+          and r.started_at >= (to_jsonb(p)->>'confirmed_at')::timestamptz
+          and r.triggered_by = 'human' and r.errand_id is null and r.follow_up_of is null
+          and r.status = 'done' and m.body->>'text' <> ''
+     )
+) as missed_confirmation`;
+
 /** What a confirmed card says of the items not written (`persona_proposals.not_kept`), in the confirm's transaction. */
 export async function recordNotKept(t: Tx, proposalId: string, notKept: readonly NotKept[]): Promise<void> {
   if (notKept.length > 0) await t.query("update persona_proposals set not_kept = $2::jsonb where id = $1", [proposalId, JSON.stringify(notKept)]);
@@ -325,7 +342,7 @@ export async function confirmProposal(t: Tx, ownerId: string, agentId: string, p
   }
   const items = [...new Set(about.map((a) => a.data!))];
   await t.query(
-    `update persona_proposals set status = 'confirmed', persona = $2, intro = $3, field = $4, appellation = $5, about = $6::jsonb, kept_appellation = $7
+    `update persona_proposals set status = 'confirmed', confirmed_at = clock_timestamp(), persona = $2, intro = $3, field = $4, appellation = $5, about = $6::jsonb, kept_appellation = $7
       where id = $1`,
     [
       proposal.id,

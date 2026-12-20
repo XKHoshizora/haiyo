@@ -23,6 +23,25 @@ function loaded({ agents = [agentOf()], extra = [] } = {}) {
 
 const view = (state) => toView(state, { now: NOW });
 
+describe("a greeting across tabs", () => {
+  const greeting = (status) => ({ ...runOf(R1, status), greets: true });
+
+  it("keeps a running greeting and its stream before the new conversation arrives", () => {
+    let s = M.applyRun(M.initial(), A1, greeting("running"));
+    s = M.applyDelta(s, { conversationId: A1, runId: R1, text: "1" });
+    s = M.noteGreeting(s, A1, greeting("queued"));
+    s = M.applySync(s, syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal()]));
+    expect(s.runs[A1]?.status).toBe("running");
+    expect(s.streams[R1]?.text.length).toBe(1);
+  });
+
+  it("a late create answer cannot resurrect a greeting after another tab has moved on", () => {
+    const s = M.applyRun(loaded(), A1, runOf(R2, "running"), { ordered: false });
+    expect(M.noteGreeting(s, A1, greeting("queued")) === s).toBe(true);
+    expect(M.applyRun(s, A1, greeting("running")) === s).toBe(true);
+  });
+});
+
 describe("the owner's one conversation at the desk and on the web", () => {
   it("a web reply between two desk turns stays the only unread message even when marking the chat read fails", () => {
     // A desk turn arrives as two ordinary pushes. Moving the marker over the second turn would lose the web reply in between.

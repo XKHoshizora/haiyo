@@ -142,6 +142,8 @@ export interface RunState {
   greets: boolean;
   /** The reply queued as its owner confirmed a proposal (`agent_runs.confirms`, conversation.ts `queueConfirmation`): told to say the settings are in effect. */
   confirms: boolean;
+  /** Only read when planning an answer in the owner's conversation (persona.ts `missedConfirmationSql`). */
+  missed_confirmation?: boolean;
   /** Whose call it answers (`agent_runs.caller_id`): a social run's one visitor; null when not known. */
   caller_id: string | null;
   /** An automatic retry (runs.ts `scheduleAutoRetry`): the run of its original call; null for an original. */

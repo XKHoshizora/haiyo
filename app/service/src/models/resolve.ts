@@ -173,7 +173,8 @@ export function providerAudio(id: string, model: ProviderModel, interfaces: Prov
 export const routeOf = (call: Pick<ModelCall, "upstreamId" | "protocol" | "model">): string => `${call.upstreamId ?? ""} ${call.protocol} ${call.model}`;
 
 /**
- * Each of `models`' route as `resolveModel` would call it (`routeOf`), read as `modelsUsable` reads it — without opening any key;
+ * Each model's route for retry comparison, read without opening any key. A reply supersedes a refusal at the same
+ * address. A new key alone does not: the store retires both observations when the key changes.
  * null for one that is not there to call (`modelsUsable` false). One read of the owner's providers when any model is a provider's.
  */
 export async function modelRoutes(q: Queryable, config: RouteConfig, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
@@ -188,7 +189,10 @@ export async function modelRoutes(q: Queryable, config: RouteConfig, ownerId: st
     const listed = provider ? listedOn(provider.models, m.model) : undefined;
     if (listed && config.providerDefaultMaxOutputTokens !== undefined && providerContext(config, listed) <= config.providerDefaultMaxOutputTokens) return null;
     const route = provider && listed ? providerRoute(listed, providerInterfaces(provider)) : null;
-    return route ? routeOf({ upstreamId: providerUpstream(m.providerId, route.via, route.baseUrl), protocol: route.via, model: listed!.name }) : null;
+    if (!route || !listed) return null;
+    const id = routeOf({ upstreamId: providerUpstream(m.providerId, route.via, route.baseUrl), protocol: route.via, model: listed.name });
+    const reply = listed.learned?.[route.via]?.reply;
+    return reply ? `answered ${reply.at} ${id}` : id;
   });
 }
 

@@ -252,8 +252,9 @@ describe("resolveModel", () => {
     // Its address changed: another upstream, so what the old one refused (src/models/gateway.ts `Refusals`) is not
     // carried over to it.
     const moved = { baseUrl: "https://api.example.com/v2beta" };
-    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, moved)).status).toBe(409);
-    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { ...moved, confirm: true })).status).toBe(200);
+    const asked = await api(app, owner, "PATCH", `/api/providers/${provider.id}`, moved);
+    expect(asked.status).toBe(409);
+    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { ...moved, confirm: asked.json.changes })).status).toBe(200);
     expect((await resolveModel(db, config(), deep))?.call).toMatchObject({
       baseUrl: "https://api.example.com/v2beta",
       upstreamId: `provider:${provider.id}:gemini@https://api.example.com/v2beta`,

@@ -1493,7 +1493,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
-| 409 | `route_change` | A provider edit or refresh that would change where a live Agent's next turn goes, sent without `"confirm": true`; `changes` lists them (Model providers). Nothing was written |
+| 409 | `route_change` | A provider edit or refresh needs confirmation of the current `changes` (Model providers). Nothing was written |
 | 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit, or the key saved again, overtook. List again (Model providers) |
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
@@ -2457,8 +2457,8 @@ crosses it is refused 409 `stale_whisper`). Only ever on its owner's wire. `rese
 upstream its call went to (a site model's id; or the provider, the interface and that interface's address), the protocol
 and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` is
 `retryable` again once the Agent's model would now be called another way — another model, another interface, or another
-address for that interface — and not while it is the same; a run from before the provider-interfaces migration has no
-route and stays not retryable (Deployment).
+address for that interface — or once that same model answers there with the current key. Changing the key alone
+proves nothing. A run from before the provider-interfaces migration has no route and stays not retryable (Deployment).
 
 **In a group.** What an Agent's replies there show is decided per reader from its **latest run in the group during its
 current stay** (a run covering a message after it last joined; nothing is stored per member). Its owner sees that Run.
@@ -3930,10 +3930,13 @@ sources. Saving the key again clears the stored snapshot and keeps the revision 
 
 **Destination changes are confirmed** (`destinationChanges`, `src/providers/store.ts`). When a PATCH or refresh
 would send a live Agent's conversations to a different request URL, including a different path at the same origin,
-it answers 409 `route_change` without writing anything until confirmed with `"confirm": true`. Each change lists
+it answers 409 `route_change` without writing anything. Show the changes and repeat the edit with the returned
+`changes` array as `confirm`. The service compares it under the provider lock. A boolean cannot confirm a destination.
+If the changes differ, the service returns the new list with 409. An empty list means the proposed move no longer
+applies. Refresh the provider before trying again. Each change lists
 `model`, its `agents` (id and name, oldest first), and `from` and `to`, each with `protocol`, full streaming `url` and
-`state` (`recent` or `unverified`). The form also knows the result of a probe at the address under edit. Availability
-changes refresh the affected Agents but send no conversation to a second address, so do not ask for confirmation.
+`state` (`recent` or `unverified`). Availability changes (a model taken off the list or put back) refresh the
+affected Agents but send no conversation to a second address, so they do not ask for confirmation.
 
 **What a gateway operator can do.** List each model's interfaces in `GET /v1/models` as `supported_endpoint_types`, as New
 API and One API do: `{"id": "claude-sonnet-5-5", "owned_by": "anthropic", "supported_endpoint_types": ["anthropic",
@@ -4038,8 +4041,10 @@ interfaces it has, and every interface an override with an address is given for)
 "baseUrl": string | null}]`: an interface's own address, or `null` to follow the main address again; each interface
 once, each in the resulting set); `models` (replaces the list; a model given without `tools` keeps its stored `tools`, and
 one without `interface` its stored choice — the migration's pin included; what was learned and where it was listed
-stay); `listingRev` (apply a sync: Listings and sync, above); `confirm` (`true`: the destination changes were shown and
-are saved). Under the rules of creation. → 200 Provider. 404 comes first: someone else's provider is 404 whatever the
+stay); `listingRev` (apply a sync: Listings and sync, above); `confirm` (the destination changes shown to the owner).
+The form sends `repair` with the refused `model` and, after a successful test, the tested `protocol`. Only that model
+can move automatically. If the requested interface has lost its proof, the service returns 409 `route_change`.
+Under the rules of creation. → 200 Provider. 404 comes first: someone else's provider is 404 whatever the
 body. Then, in this order, each with nothing written:
 - 400 `invalid_request`: an empty set of interfaces, an override outside the set, or an override that is not an address
   a provider can have;
@@ -4047,9 +4052,8 @@ body. Then, in this order, each with nothing written:
   saved key was not entered for (Where the saved key may go);
 - 409 `listing_stale`: `listingRev` is not the stored revision, there is no snapshot, or the snapshot was read at other
   addresses than the provider has after this edit;
-- 409 `route_change` with `changes`: the edit would change where a live Agent's next turn goes, and the body does not
-  say `"confirm": true` (Destination changes are confirmed, above). Taking off the list a model a live Agent uses is
-  such a change: confirmed, those Agents keep it as their model, say `modelUsable: false` (Agent), and their replies fail
+- 409 `route_change` with `changes` when the edit needs confirmation (Destination changes are confirmed, above).
+  Taking a model off the list leaves it on the Agents using it. They say `modelUsable: false` (Agent), and their replies fail
   `model_gone` until you choose another (or put the model back);
 - 409 `name_taken`.
 
@@ -4075,7 +4079,8 @@ model may have — one tiny real call to that model through the gateway, the way
 `protocol`, else the interface the model is called through (`via`; an unavailable model with no `protocol` is 400
 `invalid_request`): no system text, one user message `hi`, reasoning `none` (with the thinking switch when the saved
 model resolves to `reasoning`), an output limit of 16 tokens, given up after 15 s → 200 `{"ok": true, "mode": "chat",
-"protocol", "latencyMs"}` (a model that spent those 16 tokens thinking did answer: that is a success too). It names its
+"protocol", "latencyMs", "proved"}` (a model that spent those 16 tokens thinking did answer: that is a success too, with
+`proved: false` — only a finished reply with text is remembered as proof that the interface serves the model). It names its
 upstream as a reply does (`provider:<id>:<interface>@<address>`), so what the gateway remembers an upstream refused is
 shared with replies. `latencyMs`: how long the call took, whole milliseconds. The call costs no points, as any provider
 model's: nothing is admitted, held, metered or recorded (no usage record, no run).
@@ -4249,7 +4254,7 @@ for that step: `docs/dev/ci.md`, Limits) and no other secret.
 
 #### `POST /api/providers/:id/models/refresh`
 
-*Session: required.* Body: none, `{}` or `{"confirm": true | false}`. List and apply in one (for API clients; the web
+*Session: required.* Body: none, `{}` or `{"confirm": changes}`. List and apply in one (for API clients; the web
 uses `…/models/list` and a `PATCH`). Every interface address is read as `…/models/list` reads it, but without sibling
 listings or the catalogue, and each answer is read once. The model names (`data[].id`, or `models[].name` without the
 `models/` prefix for Gemini; the one page the endpoint returns) are merged into `models`: models already there keep
@@ -4262,7 +4267,7 @@ failure; it counts as an address that gave no list, so the sources it gave befor
 not hide another address's list. When no address listed: the first
 failing address's failure — 502 `provider_rejected` or `provider_unavailable`, 400 `address_not_allowed` — or, when none
 failed, `{"listed": [], "provider"}` with nothing stored; then nothing changes. 409 `route_change` (Destination changes
-are confirmed: unless `"confirm": true`) and 409 `listing_stale` (an edit changed the addresses, or the key was saved again,
+are confirmed, above) and 409 `listing_stale` (an edit changed the addresses, or the key was saved again,
 meanwhile) change nothing either.
 
 ### Calling a model

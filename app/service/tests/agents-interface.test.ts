@@ -493,7 +493,7 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     expect(ask.status).toBe(409);
     expect(ask.json.changes[0]).toMatchObject({ from: { protocol: "anthropic" }, to: { protocol: "openai_chat" } });
     expect((await read())!.models[0]!.interface).toBe("anthropic");
-    const moved = await save({ confirm: true });
+    const moved = await save({ confirm: ask.json.changes });
     expect(moved.json.models[0]).toMatchObject({ via: "openai_chat", basis: "kept", replied: ["openai_chat"] });
     expect(JSON.stringify(moved.json).includes("keyStamp")).toBe(false);
     await say(s.owner, s.conv, "你好");
@@ -668,6 +668,17 @@ describe("a reply goes through its model's interface, and a refusal there is fin
   const pinTo = (s: { owner: Actor; provider: { id: string } }, pin: Protocol) =>
     db.tx((t) => updateProvider(t, s.owner.id, s.provider.id, { models: [entry(GPT, { interface: pin })] }, secret()));
   const shown = async (s: { owner: Actor; conv: string }) => (await api(app, s.owner, "GET", `/api/conversations/${s.conv}/run`)).json.run;
+
+  it("a fresh reply after replacing the key lets the owner retry a refused turn on that same route", async () => {
+    const s = await refusedOnAnthropic("aif_retest");
+    const path = `/api/providers/${s.provider.id}`;
+    await db.tx((t) => updateProvider(t, s.owner.id, s.provider.id, { apiKey: crypto.randomUUID() }, secret()));
+    expect((await shown(s)).retryable).toBe(false);
+    answerBy(new Set());
+    expect((await api(app, s.owner, "POST", `${path}/test`, { model: GPT, protocol: "anthropic" })).json.ok).toBe(true);
+    expect((await shown(s)).retryable).toBe(true);
+    expect((await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: s.runId })).status).toBe(201);
+  });
 
   it("B2: once the owner switches the model's interface to one that serves it, 重试 is offered again and the retry runs through it", async () => {
     const s = await refusedOnAnthropic("aif_switch_if");

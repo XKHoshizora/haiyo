@@ -55,7 +55,7 @@ import { timedOfRun } from "./timers/store.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
-import { mayPropose } from "./persona.ts";
+import { mayPropose, missedConfirmationSql } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
 import { invitationAt } from "./proactive/occasion.ts";
 import { BUSY, RunNotRunning, type AgentPort, type RunEnd, type RunTicket } from "./runtime/port.ts";
@@ -64,6 +64,7 @@ import {
   TEST_TURN,
   remarksPassage,
   CONFIRMED_LINE,
+  CONFIRMED_REMINDER,
   CONFIRMED_TURN,
   DIAGRAM_LINE,
   DIAGRAM_LINE_GROUP,
@@ -396,10 +397,12 @@ export class DbAgentPort implements AgentPort {
     await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
     // A plan reads whether the only human calls were taps. External runs also need their identity for `ticketIsRow`.
-    const firstLook = withLook && this.deps.pictures && run.conversationId === agent.conversationId ? firstLookSql : "";
+    const ownPlan = withLook && run.conversationId === agent.conversationId;
+    const firstLook = ownPlan && this.deps.pictures ? firstLookSql : "";
+    const confirmation = ownPlan && agent.personaVersion > 0 && errand === null;
     const state = await t.query<RunState & Partial<RunIdentity>>(
-      `select ${RUN_STATE}${withLook ? TAP_ONLY : ""}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
-      [run.id],
+      `select ${RUN_STATE}${withLook ? TAP_ONLY : ""}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${confirmation ? missedConfirmationSql : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
+      confirmation ? [run.id, agent.personaVersion - 1] : [run.id],
     );
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
     // run's plan, `planRun`, locks it `queued`: the worker never claims it.)
@@ -686,6 +689,8 @@ export class DbAgentPort implements AgentPort {
       // offered tools (`tools`) is not told it has none; one offered none is, as always.
       // A new Agent's first reply whose owner gave it a persona: a hello, with no proposal rules (owner, 2026-12-04).
       const hello = isHello(state, agent, place);
+      // When the automatic turn gave way, answer the owner normally and acknowledge the change in that same reply.
+      const reminder = activity && !state.follow_up_of && state.missed_confirmation ? CONFIRMED_REMINDER : "";
       // Whether the reply may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): else its system text
       // has no proposal rules.
       const proposes = mayPropose(state, run.conversationId === agent.conversationId);
@@ -718,7 +723,7 @@ export class DbAgentPort implements AgentPort {
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作，所以对方点了你给出的选项来要，就可以直接发起，不用让对方再说一遍。" : "";
           // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
           const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
-          const extra = [diagrams, remarked, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
+          const extra = [diagrams, remarked, reminder, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =
