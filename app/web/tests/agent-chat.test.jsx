@@ -1812,6 +1812,8 @@ describe("the proposal card", () => {
     expect(api.confirmProposal.mock.calls[0].slice(0, 2)).toEqual([AG1, PID]);
     expect(api.confirmProposal.mock.calls[0][2]).toBeUndefined();
     expect(card().textContent).toContain("已采用");
+    // Where to change the settings is the card's to say, in the interface's words.
+    expect(card().querySelector(".proposal-in-effect").textContent).toMatch(/已生效。以后可以在.+的「资料」里点「编辑」修改。/);
     expect(cardButton("确认")).toBeNull();
   });
 

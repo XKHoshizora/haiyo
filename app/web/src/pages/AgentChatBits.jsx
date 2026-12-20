@@ -913,6 +913,10 @@ export function ProposalCard({ msg, conv }) {
         </Btn>
       )}
       {p.status === "stale" && <Reason>配置已变更，请重新生成提议</Reason>}
+      {/* Where the settings are changed is the interface's to say, in the interface's words: the Agent only says they are in effect. */}
+      {p.status === "confirmed" && !publishBlock(state, conv) && (
+        <span className="field-hint proposal-in-effect">{`已生效。以后可以在${nameOf(state, conv.agentId)}的「资料」里点「编辑」修改。`}</span>
+      )}
       {decidable && (
         <div className="card-actions">
           <Btn variant="primary" disabled={busy !== null} onClick={confirm}>

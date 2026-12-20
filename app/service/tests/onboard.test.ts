@@ -338,10 +338,10 @@ describe("the card never comes bare", () => {
 });
 
 describe("after 确认", () => {
-  it("its reply is queued and told to say in its own words that the settings are in effect and where to change them (the 资料 tab's 编辑); no tools; what it says is the model's", async () => {
+  it("its reply is queued and told to say in its own words that the settings are in effect, naming no button (the confirmed card says where to change them); no tools; what it says is the model's", async () => {
     const { owner, agent, conv, id } = await proposed();
-    expect(CONFIRMED_LINE).toContain("「资料」");
-    expect(CONFIRMED_LINE).toContain("「编辑」");
+    expect(CONFIRMED_LINE).toContain("设定已经生效");
+    expect(CONFIRMED_LINE).not.toMatch(/「资料」|「编辑」/);
     expect((await confirm(owner, agent.id, id)).status).toBe(200);
     expect((await runsOf(conv)).at(-1)).toEqual({ status: "queued", error: null, confirms: true });
     const before = callsHere().length;

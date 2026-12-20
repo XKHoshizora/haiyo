@@ -265,7 +265,7 @@ export async function createAgent(
 
 /**
  * The reply queued when its owner confirms a persona proposal (persona.ts `confirmProposal`; user test of 2026-12-04): the Agent says
- * in its own words, in one short message, that the settings are in effect and where they are changed — its run is told so
+ * in its own words, in one short message, that the settings are in effect (where they are changed is on the confirmed card) — its run is told so
  * (`agent_runs.confirms`, port-impl.ts `begin`), never a fixed sentence posted as the Agent (principle P2). Queued as the greeting is:
  * an ordinary reply of the owner's own lane covering the conversation's latest message and answering no call, quiet (a failure is
  * not shown; the owner's next message takes its place). Not queued — and nothing posted in its place — when the Agent is paused or has
