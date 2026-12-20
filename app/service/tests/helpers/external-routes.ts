@@ -57,4 +57,4 @@ export const WHEN_ADMIN_WIRED = [
 ] as const;
 
 /** A person's seat and the site's notice are available in both builds. */
-export const WITH_OR_WITHOUT_EXTERNAL = ["GET /api/runs", "GET /api/agents/:id/activity", "PUT /api/conversations/:id/mute", "POST /api/conversations/:id/join", "POST /api/conversations/:id/leave", "GET /api/site/recipients"] as const;
+export const WITH_OR_WITHOUT_EXTERNAL = ["GET /api/runs/latest", "GET /api/agents/:id/activity", "PUT /api/conversations/:id/mute", "POST /api/conversations/:id/join", "POST /api/conversations/:id/leave", "GET /api/site/recipients"] as const;

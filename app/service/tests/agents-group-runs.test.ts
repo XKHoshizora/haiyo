@@ -437,7 +437,7 @@ describe("the run push in a group", () => {
 
 // --- GET /api/conversations/:id/runs ---------------------------------------------------------------------------------
 
-describe("GET /api/runs", () => {
+describe("GET /api/runs/latest", () => {
   it("gives each current member exactly their single reads and omits everyone else's conversations", async () => {
     const { owner, member, third, leaver, stranger, g, anna, bob } = await world();
     await seedRun(anna, owner, anna.conversationId, { status: "failed", error: "provider_unavailable" });
@@ -453,13 +453,13 @@ describe("GET /api/runs", () => {
         expect(single.status).toBe(200);
         conversations[own.conversationId] = single.json;
       }
-      expect(await api(app, reader, "GET", "/api/runs")).toEqual({ status: 200, json: { conversations } });
+      expect(await api(app, reader, "GET", "/api/runs/latest")).toEqual({ status: 200, json: { conversations } });
     }
     for (const reader of [leaver, stranger]) {
       expect((await api(app, reader, "GET", `/api/conversations/${g}/runs`)).status).toBe(404);
-      expect(await api(app, reader, "GET", "/api/runs")).toEqual({ status: 200, json: { conversations: {} } });
+      expect(await api(app, reader, "GET", "/api/runs/latest")).toEqual({ status: 200, json: { conversations: {} } });
     }
-    expect((await app.inject({ method: "GET", url: "/api/runs" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/runs/latest" })).statusCode).toBe(401);
   });
 
   it("keeps the 128 most recently active conversations and leaves older ones readable on their own", async () => {
@@ -478,7 +478,7 @@ describe("GET /api/runs", () => {
        select id from extra order by created_at desc`,
       [owner.id, anna.id],
     );
-    const result = await api(app, owner, "GET", "/api/runs");
+    const result = await api(app, owner, "GET", "/api/runs/latest");
     expect(result.status).toBe(200);
     expect(Object.keys(result.json.conversations).sort()).toEqual([g, anna.conversationId, ...rows.slice(0, 126).map((r) => r.id)].sort());
     expect((await api(app, owner, "GET", `/api/conversations/${rows[127]!.id}/runs`)).status).toBe(200);

@@ -95,7 +95,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
 
   const batchAnswer = z.object({ conversations: z.record(z.string(), z.union([ownAnswer, groupAnswer])) });
   api.get(
-    "/api/runs",
+    "/api/runs/latest",
     { schema: { querystring: empty, response: { 200: batchAnswer } } },
     async (req) => {
       const me = await requirePrincipal(req);

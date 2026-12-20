@@ -271,7 +271,7 @@ export const confirmHearsay = (agentId, hearsayId) => request("POST", `/api/agen
 
 // ───────── an Agent's replies (runs) and new topics, by its conversation; in a group, by the group and the Agent
 /** Recent single-read answers keyed by conversation id, for open and reconnect. */
-export const getRuns = () => request("GET", "/api/runs");
+export const getRuns = () => request("GET", "/api/runs/latest");
 export const getRun = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/run`); // → {run: Run | null, activity?: "image" (it draws)}
 /** A group's Agent replies → {runs: [{agentId, state: "replying" | "unavailable", run?, activity?: "image"}]} (`run` only for my Agents; `activity` while it draws) */
 export const getGroupRuns = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/runs`);

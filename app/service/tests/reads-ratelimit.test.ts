@@ -11,7 +11,7 @@ describe("reads of your Agents, providers and runs", () => {
     const [a, b, c] = [await signUp(app, "reads_rl_a"), await signUp(app, "reads_rl_b"), await signUp(app, "reads_rl_c")];
     const agent = await mustCreateAgent(app, a, { model: { source: "site", id: "fast" }, persona: "简短。" });
     const g = await group(app, a, "team", [b, c]);
-    const reads = ["/api/agents", `/api/agents/${agent.id}`, "/api/providers", `/api/conversations/${agent.conversationId}/run`, `/api/conversations/${g}/runs`, "/api/runs"];
+    const reads = ["/api/agents", `/api/agents/${agent.id}`, "/api/providers", `/api/conversations/${agent.conversationId}/run`, `/api/conversations/${g}/runs`, "/api/runs/latest"];
     for (let i = 0; i < 120; i++) {
       const url = reads[i % reads.length]!;
       expect([i, url, (await api(app, a, "GET", url)).status]).toEqual([i, url, 200]);

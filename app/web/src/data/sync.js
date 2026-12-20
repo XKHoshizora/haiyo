@@ -9,7 +9,7 @@
 // path (above) and the moment it goes live are batch 1's. Every connection drops what was streamed before it (deltas
 // are not sent again) as the socket opens. Once live it loads, in the background and each on its own: my Agents (then
 // single Agents after `agent` pushes, and the proposal cards still open — on a reconnect all of them, since `agent`
-// pushes are not replayed either), one snapshot of recent runs (GET /api/runs), and on the first connection that
+// pushes are not replayed either), one snapshot of recent runs (GET /api/runs/latest), and on the first connection that
 // manages it the site's models. The snapshot is tried once more on failure, then stale replies are shown as unknown.
 // A failure there is isolated: what it was to load is loaded again by the next connection. These answers arrive while
 // pushes are applied live, so they are applied by the rules that make a late answer harmless (model.js `applyRun`).

@@ -34,7 +34,7 @@ function servedRoutes(): string[] {
 
 describe("README route reference", () => {
   it("documents the bounded run read and the single reads for older conversations", () => {
-    expect(documentedRoutes()).toContain("GET /api/runs");
+    expect(documentedRoutes()).toContain("GET /api/runs/latest");
     expect(README).toContain("128 most recently active");
   });
 
