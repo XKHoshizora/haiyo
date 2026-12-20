@@ -27,6 +27,7 @@ import { mailOwners } from "./owners.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
+import { discardRemovedFiles } from "../messages/removed.ts";
 import { requireOperator, type OperatorSession } from "./sessions.ts";
 
 export { CommandRefused, REASON_CATEGORIES };
@@ -287,8 +288,9 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
   const { config, errands, sessions } = app.deps;
-  const removed = (conversationId: string, seq: number) => {
+  const removed = (conversationId: string, seq: number, keys: string[]) => {
     if (app.hasDecorator("realtime")) void app.realtime.pushRemoved(conversationId, seq);
+    return discardRemovedFiles(app.deps, keys, app.log);
   };
   const noticeAgain = (conversationId: string, ownerId: string, seq: number) => {
     if (app.hasDecorator("realtime")) void app.realtime.pushNoticeAgain(conversationId, ownerId, seq);

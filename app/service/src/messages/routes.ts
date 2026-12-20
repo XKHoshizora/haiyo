@@ -18,6 +18,7 @@ import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema, type StoredMessage, type
 import { principalMapSchema, principalsOf } from "./principals.ts";
 import { getMessage, getSentByTxn, listMessages, markRead, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
+import { discardRemovedFiles } from "./removed.ts";
 import { decodeSearchCursor, inSearchBudget, searchAll, searchConversation } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
@@ -264,27 +265,31 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     async (req) => {
       const me = await requirePrincipal(req);
       const { id, seq } = req.params;
-      const stops = await db.tx(async (t) => {
-        if (!(await recallMessage(t, me.id, id, seq))) return null;
+      const result = await db.tx(async (t) => {
+        const removed = await recallMessage(t, me.id, id, seq);
+        if (!removed) return null;
         // Keep the conversation lock through the stop, but let the recall commit even after a SQL error.
         await t.query("savepoint recalled_calls");
         try {
-          return await recallCalls(t, id, seq, config);
+          return { ...removed, stops: await recallCalls(t, id, seq, config) };
         } catch {
           await t.query("rollback to savepoint recalled_calls");
           req.log.warn({ conversationId: id, seq }, "could not stop replies to a recalled message");
-          return [];
+          return { ...removed, stops: [] };
         }
       });
-      if (stops) {
+      if (result) {
+        const discarding = discardRemovedFiles(app.deps, result.keys, req.log);
         void app.realtime.pushRemoved(id, seq, true);
-        for (const { runId, result } of stops) {
+        for (const n of result.notices) void app.realtime.pushNoticeAgain(n.conversationId, n.ownerId, n.seq);
+        for (const { runId, result: stop } of result.stops) {
           try {
-            await afterStop(app, runId, result);
+            await afterStop(app, runId, stop);
           } catch {
             req.log.warn({ runId }, "could not deliver a stop after recall");
           }
         }
+        await discarding;
       }
       return { ok: true as const };
     },

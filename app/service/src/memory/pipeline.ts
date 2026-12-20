@@ -245,6 +245,16 @@ export async function inLockedAgent<T>(db: Db, agentId: string, work: (t: Tx, lo
   });
 }
 
+/** Check and hold the exact sources of the extraction through its write. */
+export async function standingSources(t: Tx, conversationId: string, seqs: number[]): Promise<Set<number>> {
+  const { rows } = await t.query<{ seq: string }>(
+    `select seq::text from messages where conversation_id = $1 and seq = any($2::bigint[]) and removed_at is null
+      order by messages.seq for share`,
+    [conversationId, seqs],
+  );
+  return new Set(rows.map(r => Number(r.seq)));
+}
+
 /** After commit: the notices go out to the owner (never to anyone else). A failure to announce is logged (ids, no text): they are stored. */
 export function announce(deps: Pick<PipelineDeps, "conversations" | "log">, notices: readonly StoredMessage[] | null, agentId: string): void {
   if (notices === null || notices.length === 0) return;
@@ -449,6 +459,8 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // Memory was switched off and on again while the call was under way (`memorySwitched` moved the position past what it read): what it
     // read was said before memory was switched off, and is never learned.
     if ((await reviewedSeq(t, agentId, conversationId)) >= input.upToSeq) return null;
+    // The answer can combine any of the lines. Leave the surviving ones for a fresh review.
+    if ((await standingSources(t, conversationId, [...input.sources])).size !== input.sources.size) return null;
     const ids = { ownerId: locked.ownerId, agentId };
     // Why each change, if it is a card (pending), waits for the owner (`card_shown_<reason>`); null: never a card.
     const written: Array<{ changeId: string; unlock: boolean; reason: CardReason | null }> = [];

@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { announceEnded } from "../../agents/group-leave.ts";
-import { holdBlob } from "../../attachments/pending.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
-import { forgetRemovedWords } from "../../messages/removed.ts";
+import { forgetRemovedContext, removeAttachments } from "../../messages/removed.ts";
 import { closeReport, enableAgent } from "../../social/reports.ts";
 import { contentRemovedMail } from "../mail.ts";
 import { CommandRefused, type Command } from "../registry.ts";
@@ -167,7 +166,7 @@ export const reportMaterial: Command<ReportInput> = {
 /**
  * 移除这条消息 (`message.hide {reportId}`; the owner's rulings of 2026-12-16): the message a message report names is removed for everybody,
  * in one transaction — its words and files gone (its body becomes `{"removed": true}`, every reader is shown 「已被管理员移除」, no model,
- * memory or search reads it again; its files are held for the blob sweep), every open report of that message closed `hidden`, and its
+ * memory or search reads it again; its files are discarded after commit), every open report of that message closed `hidden`, and its
  * writer told plainly by mail (an Agent's message: the Agent's owner). After commit the message is pushed again, so open chats change at
  * once.
  */
@@ -180,6 +179,12 @@ export const messageHide: Command<ReportInput> = {
   target: (input) => `report:${input.reportId}`,
   audit: { files: "int", told: "bool" },
   async run(t, ctx, input) {
+    // Order this with a reply's post just like a recall. Take the conversation before any of its reports.
+    await t.query(
+      `select c.id from conversations c join agent_reports r on r.conversation_id = c.id
+        where r.id = $1 and r.target_kind = 'message' for update of c`,
+      [input.reportId],
+    );
     const { rows } = await t.query<{ id: string; message_id: string | null; target_kind: string; handled: boolean }>(
       "select id, message_id::text, target_kind, handled_at is not null as handled from agent_reports where id = $1 for update",
       [input.reportId],
@@ -188,11 +193,7 @@ export const messageHide: Command<ReportInput> = {
     if (!report) throw new CommandRefused(404, "not_found");
     if (report.target_kind !== "message" || report.message_id === null) throw new CommandRefused(400, "not_a_message_report");
     if (report.handled) throw new CommandRefused(409, "already_handled");
-    const files = await t.query<{ blob_key: string | null; original_key: string | null }>(
-      "delete from attachments where message_id = $1 returning blob_key, original_key",
-      [report.message_id],
-    );
-    for (const f of files.rows) for (const key of [f.blob_key, f.original_key]) if (key) await holdBlob(t, key);
+    const files = await removeAttachments(t, report.message_id);
     const removed = await t.query<MessageRow>(
       `update messages m set body = '{"removed": true}'::jsonb, kind = case when m.kind = 'file' then 'text' else m.kind end, mentions = null,
               removed_at = coalesce(m.removed_at, now())
@@ -202,7 +203,7 @@ export const messageHide: Command<ReportInput> = {
     const message = removed.rows[0] ? toStored(removed.rows[0]) : null;
     // ... and from every copy of its words: a picture's record, other Agents' hearsay of it, summaries (messages/removed.ts); the memory
     // notices that changed are sent again to their owners' open pages.
-    const notices = message ? await forgetRemovedWords(t, message) : [];
+    const notices = message ? await forgetRemovedContext(t, message) : [];
     const noticeAgain = ctx.services?.noticeAgain;
     if (noticeAgain && notices.length > 0) ctx.afterCommit(() => { for (const n of notices) noticeAgain(n.conversationId, n.ownerId, n.seq); });
     await t.query(
@@ -225,12 +226,12 @@ export const messageHide: Command<ReportInput> = {
       }
       // Every reader connected now drops the copy they hold and its quotes (a message once delivered is never sent again).
       const removedPush = ctx.services?.removed;
-      if (removedPush) ctx.afterCommit(() => removedPush(message.conversationId, message.seq));
+      if (removedPush) ctx.afterCommit(() => removedPush(message.conversationId, message.seq, files.keys));
     }
     return {
-      result: { reportId: report.id, messageRemoved: message !== null, files: files.rows.length, told },
+      result: { reportId: report.id, messageRemoved: message !== null, files: files.count, told },
       targetIds: [`report:${report.id}`, ...(message?.senderId ? [`principal:${message.senderId}`] : [])],
-      fields: { files: files.rows.length, told },
+      fields: { files: files.count, told },
     };
   },
 };

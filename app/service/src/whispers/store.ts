@@ -174,7 +174,7 @@ const hitFrom = (w: string): string =>
                   and m.seq = case when jsonb_typeof(h.ref -> 'seq') = 'number' and (h.ref ->> 'seq') ~ '^[1-9][0-9]{0,15}$' then (h.ref ->> 'seq')::bigint end
    ${visibleJoin("r.reader_id")}`;
 // (Never an errand's report, `notReport`: a report is inert, and a hit on one points at nothing — for its owner's card and its told reply.)
-const HIT_READABLE = `m.kind in ('text', 'file') and jsonb_typeof(h.ref -> 'at') = 'number' and (h.ref ->> 'at') ~ '^[0-9]{1,9}$' and ${notReport("m")}`;
+const HIT_READABLE = `m.removed_at is null and m.kind in ('text', 'file') and jsonb_typeof(h.ref -> 'at') = 'number' and (h.ref ->> 'at') ~ '^[0-9]{1,9}$' and ${notReport("m")}`;
 /** SQL: one of whisper `w`'s hits can be read by its owner now (`hitFrom`). */
 const readableHitSql = (w: string): string => `exists (select 1 from ${hitFrom(w)} where ${HIT_READABLE})`;
 /** SQL: `found_elsewhere` whisper `w` reads open — stored open, not told, not telling, not a day old, a hit left to read. */

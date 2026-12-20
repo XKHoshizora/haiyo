@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { readPlaced } from "../src/agents/summary/store.ts";
+import { GENERATE_IMAGE, SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
+import { sweepPendingBlobs } from "../src/attachments/pending.ts";
 import { recallMessage } from "../src/messages/recall.ts";
 import { namedMessage } from "../src/push/alert.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -15,7 +17,7 @@ import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect, issueTicket, tryConnect } from "./helpers/ws.ts";
 
 const gateway = scriptedGateway();
-const { blobs } = useProbeBlobs("af-recall-");
+const { blobs, files: storedFiles, probe } = useProbeBlobs("af-recall-");
 const { app, db } = useApp({
   env: { ...SITE_ENV, ATTACHMENTS_PER_MESSAGE: "10", ERRANDS: JSON.stringify({ enabled: true }) },
   config: SOCIAL_ON, blobs, models: gateway, agentWorker: false,
@@ -50,7 +52,7 @@ it("the transaction clock admits 119999 milliseconds and refuses exactly 120000"
     return recallMessage(t, a.id, id, seq);
   });
   await expect(at(120000)).rejects.toMatchObject({ code: "recall_expired" });
-  expect(await at(119999)).toBe(true);
+  expect(await at(119999)).toEqual({ keys: [], notices: [] });
 });
 
 it("only the sender can recall a direct message, and a repeat still succeeds after two minutes", async () => {
@@ -124,7 +126,7 @@ it("every member gets the same empty row and a recalled quote on push, sync, cat
   }
 }, 120000);
 
-it("pictures, files, recordings and albums release all attachment rows and leave their blobs for the sweep", async () => {
+it("recalling pictures, files, recordings and albums removes the rows and bytes together", async () => {
   const a = await signUp(app, "recallf");
   const b = await signUp(app, "recallg");
   const { conversationId: id } = await befriend(app, a, b);
@@ -137,9 +139,24 @@ it("pictures, files, recordings and albums release all attachment rows and leave
     expect(row).toMatchObject({ recalled: true, kind: "text", text: "" });
     expect(row.attachment ?? row.attachments).toBeUndefined();
     expect((await db.query("select 1 from attachments where id = any($1::uuid[])", [ids])).rowCount).toBe(0);
-    expect((await db.query("select 1 from pending_blobs where key = any($1::text[])", [keys])).rowCount).toBe(ids.length);
+    expect(storedFiles().length).toBe(0);
+    expect((await db.query("select 1 from pending_blobs where key = any($1::text[])", [keys])).rowCount).toBe(0);
   }
 }, 120000);
+
+it("recall leaves only a failed deletion for the sweep", async () => {
+  const a = await signUp(app, "yre1");
+  const b = await signUp(app, "yre2");
+  const { conversationId: id } = await befriend(app, a, b);
+  const attachmentId = await upload(a, id, "1.txt", randomUUID());
+  const seq = await send(a, id, "", { attachmentId });
+  probe.failNextDeletes = 1;
+  expect((await recall(a, id, seq)).status).toBe(200);
+  expect(probe.failNextDeletes).toBe(0);
+  expect(storedFiles().length).toBe(1);
+  expect(await sweepPendingBlobs({ db, blobs }, 0)).toBe(1);
+  expect(storedFiles().length).toBe(0);
+});
 
 async function ownCall() {
   const owner = await signUp(app, "recallown");
@@ -155,6 +172,37 @@ const runState = async (run: string) => (await db.query(
 const later = async (id: string, seq: number) => (await db.query(
   "select seq from messages where conversation_id = $1 and seq > $2", [id, seq],
 )).rowCount;
+
+it.each(["before", "after"])("a reply posted %s recall keeps its words and counts but no private tool inputs", async (when) => {
+  const { owner, id, run } = await ownCall();
+  // Hyphenated identifiers can contain a standalone file reference and lose their inputs before recall.
+  const request = randomUUID().replaceAll("-", "");
+  const seq = await send(owner, id, request);
+  const ticket = (await app.agentPort.claimNext())!;
+  expect(await app.agentPort.begin(ticket)).toHaveProperty("call");
+  const text = randomUUID();
+  const stored = async () => (await db.query(
+    `select body ->> 'text' = $2 as visible, body -> 'lookups' ->> 'search' = '1' as counted,
+            body ? 'queries' as terms, body ? 'toolCalls' as trace,
+            coalesce(body #>> '{toolCalls,0,input,query}' = $4 and body #>> '{toolCalls,1,input,prompt}' = $4, false) as copied
+       from messages where conversation_id = $1 and client_txn = $3`, [id, text, run, request],
+  )).rows[0];
+  if (when === "after") expect((await recall(owner, id, seq)).status).toBe(200);
+  expect(await app.agentPort.post(ticket, {
+    text, reasoning: "", stopped: false, truncated: false, lookups: { search: 1 }, queries: [request],
+    toolCalls: [
+      { name: SEARCH_MESSAGES, round: 1, outcome: "ok", input: { query: request } },
+      { name: GENERATE_IMAGE, round: 2, outcome: "ok", input: { prompt: request } },
+    ],
+  })).toBe("posted");
+  if (when === "before") {
+    const unrelated = await send(owner, id, randomUUID());
+    expect((await recall(owner, id, unrelated)).status).toBe(200);
+    expect(await stored()).toMatchObject({ terms: true, trace: true, copied: true });
+    expect((await recall(owner, id, seq)).status).toBe(200);
+  }
+  expect(await stored()).toEqual({ visible: true, counted: true, terms: false, trace: false, copied: false });
+});
 
 it("recalling the only queued call ends the thinking row without a model call or a notice", async () => {
   const { owner, id, seq, run } = await ownCall();

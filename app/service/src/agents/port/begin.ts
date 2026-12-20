@@ -208,6 +208,7 @@ export const beginMethods = {
     const read = () => db.tx(async (t) => {
       // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
+      mine.toolSources = state.call_seqs ?? undefined;
       // A claim only takes a place on the worker. Until this read the owner may still stop the
       // announcement and anyone may write, even without calling this Agent. Both writers take
       // the conversation lock we hold. Count from the actual post, not the call it answered or

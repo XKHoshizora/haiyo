@@ -1,13 +1,12 @@
-import { holdBlob } from "../attachments/pending.ts";
 import { lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { notDesk } from "./model.ts";
-import { forgetRemovedContext } from "./removed.ts";
+import { forgetRemovedContext, removeAttachments } from "./removed.ts";
 
 /** The conversation lock orders recalls with sends, membership changes and summary writes.
  * Use the transaction start on the same clock as created_at so waiting on the lock costs the sender no time. */
-export async function recallMessage(t: Tx, senderId: string, conversationId: string, seq: number): Promise<boolean> {
+export async function recallMessage(t: Tx, senderId: string, conversationId: string, seq: number) {
   if (!(await lockConversation(t, conversationId))) throw notFound();
   const { rows } = await t.query<{ id: string; recalled: boolean; expired: boolean }>(
     `select m.id, m.body -> 'recalled' = 'true'::jsonb as recalled,
@@ -22,20 +21,17 @@ export async function recallMessage(t: Tx, senderId: string, conversationId: str
   );
   const row = rows[0];
   if (!row) throw notFound();
-  if (row.recalled) return false;
+  if (row.recalled) return null;
   if (row.expired) throw new AppError(409, "recall_expired");
 
-  // Follow message.hide's lock order and blob sweep, including every member of an album.
-  const files = await t.query<{ blob_key: string | null; original_key: string | null }>(
-    "delete from attachments where message_id = $1 returning blob_key, original_key", [row.id],
-  );
-  for (const file of files.rows) for (const key of [file.blob_key, file.original_key]) if (key) await holdBlob(t, key);
-  const removed = await t.query(
+  const { keys } = await removeAttachments(t, row.id);
+  const removed = await t.query<{ created_at: Date }>(
     `update messages set kind = 'text', body = '{"removed":true,"recalled":true}'::jsonb, mentions = null, removed_at = now()
-      where id = $1 and removed_at is null`,
+      where id = $1 and removed_at is null returning created_at`,
     [row.id],
   );
-  if (!removed.rowCount) throw notFound();
-  await forgetRemovedContext(t, { id: row.id, conversationId, seq });
-  return true;
+  const message = removed.rows[0];
+  if (!message) throw notFound();
+  const notices = await forgetRemovedContext(t, { id: row.id, conversationId, seq, senderId, createdAt: message.created_at, recalled: true });
+  return { keys, notices };
 }

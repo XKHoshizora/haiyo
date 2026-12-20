@@ -256,7 +256,11 @@ export class Hub {
         "select principal_id from memberships where conversation_id = $1 and left_seq is null and joined_seq < $2",
         [conversationId, seq],
       );
-      for (const id of this.connectedAmong(rows.map((r) => r.principal_id))) this.push(id, { type: "removed", conversationId, seq, ...(recalled ? { recalled: true as const } : {}) });
+      for (const id of this.connectedAmong(rows.map((r) => r.principal_id))) {
+        this.push(id, { type: "removed", conversationId, seq, ...(recalled ? { recalled: true as const } : {}) });
+        // A whisper elsewhere holds only a reference, but its owner may still have the excerpt open.
+        this.pushWhispersPointingInto(id, conversationId);
+      }
     } catch (err) {
       this.deps.log.error({ code: (err as { code?: string }).code, conversationId }, "a removal could not be pushed");
     }

@@ -42,6 +42,7 @@ import { withoutMarkPlaced } from "./runtime/prompt.ts";
 import {
   askersHandedDown,
   callerOf,
+  callsForRecall,
   noneTriggered,
   overLaneLimit,
   ownedAgentOf,
@@ -286,8 +287,20 @@ export async function queueConfirmation(t: Tx, agent: AgentRow, config: RunLimit
   return queued;
 }
 
+/** The private tool rounds can combine several calls. Keep the posted answer, its counts and references. */
+export async function forgetReplyInputs(t: Tx, conversationId: string, seq: number): Promise<void> {
+  await t.query(
+    `update messages m set body = m.body - 'toolCalls' - 'queries'
+       from agent_runs r join agent_conversations ac on ac.conversation_id = r.conversation_id and ac.agent_id = r.agent_id
+      where r.conversation_id = $1 and $2::bigint = any(${callsForRecall}) and ${postingRun("m", "r")}
+        and m.body ?| array['toolCalls', 'queries']`,
+    [conversationId, seq],
+  );
+}
+
 /** An Agent's reply as the worker hands it over, with what its tools looked up when they ran (messages/lookups.ts). */
 export interface AgentReply extends LookupFields {
+  toolSources?: string[];
   remembered?: true;
   text: string;
   reasoning: string;
@@ -548,7 +561,14 @@ export async function postAsAgent(
   // nor is one its Agent's pause or delete interrupted, even once the Agent is resumed (runs.ts); nor a run of another
   // conversation's, here.
   const extOn = externalWire() !== null;
+  // Both removals take this conversation lock. A folded run can still post, even after its
+  // assignment was shortened, so check the original calls before keeping any private inputs.
+  const checkInputs = own && (reply.queries?.length || reply.toolCalls?.length);
+  const inputCheck = checkInputs ? `, exists (
+    select 1 from messages s where s.conversation_id = $3 and s.seq = any(coalesce($4::bigint[], ${callsForRecall}))
+      and s.removed_at is not null) as input_removed` : "";
   const run = await t.query<{
+    input_removed?: boolean;
     status: string;
     interrupted: string | null;
     stop_asked: boolean;
@@ -568,9 +588,9 @@ export async function postAsAgent(
     producer?: "site" | "external";
   }>(
     `select status, interrupted, stop_asked, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
-            group_look_shown, errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
-       from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
-    [runId, agentId, conversationId],
+            group_look_shown, errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}${inputCheck}
+       from agent_runs r where id = $1 and agent_id = $2 and conversation_id = $3`,
+    [runId, agentId, conversationId, ...(checkInputs ? [reply.toolSources] : [])],
   );
   if (run.rows[0]?.status !== "running") throw new RunNotRunning(runId, run.rows[0]?.status ?? null);
   if (run.rows[0].errand_id !== errandId) throw new Error("postAsAgent: the run's errand is not the one its caller read");
@@ -783,12 +803,14 @@ export async function postAsAgent(
   const found = foundOf(reply.found).filter(here);
   if (found.length > 0) body.found = found;
   const queries = own ? queriesOf(searched) : [];
-  if (queries.length > 0) body.queries = queries;
   // A group keeps only the call behind a posted card. Never carry a private lookup into group history,
   // or a provisional success into a reply whose card was dropped. CONTEXT_ONLY_KEYS covers both cases.
   const trace = reply.toolCalls?.filter(c => isCard(c.name) ? !!reply.choice && config.chatChoices === "on" : own);
   const toolCalls = !ack && trace?.length ? storedToolCalls(trace, refs, maxCallsOf(config.tools)) : null;
-  if (toolCalls !== null) body.toolCalls = toolCalls;
+  if (!run.rows[0].input_removed) {
+    if (queries.length > 0) body.queries = queries;
+    if (toolCalls !== null) body.toolCalls = toolCalls;
+  }
   // An errand's turn: the atomic claim of (side, turn, revision, thread position), in this transaction, with the message (T14). Zero
   // rows — a stale run, one that read an older disclosed set, a turn made meanwhile — and nothing is posted: the run is marked
   // `errand_ended` (the mark commits), and its end queues a turn still due afresh (errands/engine.ts).

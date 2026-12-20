@@ -6,7 +6,7 @@ import { missedConfirmationSql } from "../src/agents/persona.ts";
 import { recentSql } from "../src/agents/activity.ts";
 import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { interruptRuns } from "../src/agents/runs.ts";
+import { callsForRecall, interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
@@ -278,6 +278,12 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  [
+    shapeOf(`, exists ( select 1 from messages s where s.conversation_id = $3 and s.seq = any(coalesce($4::bigint[], ${callsForRecall})) and s.removed_at is not null) as input_removed`),
+    "",
+    "Recall checks the private tool inputs' sources in the post's run read, under the existing conversation lock.",
+  ],
+  ["as errand_thread_seq from agent_runs r where id = $1", "as errand_thread_seq from agent_runs where id = $1", "The post's run is aliased for callsForRecall."],
   [
     " and (q.held_back_on is null or not exists ( select ? from agents a where a.principal_id = q.agent_id and a.model_source = ? and a.site_model_id = any($9::text[])))",
     "",

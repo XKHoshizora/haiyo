@@ -176,6 +176,8 @@ export interface PlanBasis {
  * forgotten the run.
  */
 export interface RunFlags {
+  /** A recall can shorten an assignment after admission. The post still checks all the calls the tools answered. */
+  toolSources?: string[];
   /** The owner's stop won the post lock after the worker's last check. */
   stoppedAtPost?: true;
   choice?: Choice;

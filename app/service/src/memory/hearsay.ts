@@ -11,7 +11,7 @@ import { applyHearsay, type NewHearsay } from "./apply.ts";
 import { allowanceRefuses, reviewCall, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { parseAnswer, sameKey } from "./ops.ts";
-import { announce, errInfo, inLockedAgent, inSocial, kindsFor, reviewableAgent, runReview, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
+import { announce, errInfo, inLockedAgent, inSocial, kindsFor, reviewableAgent, runReview, standingSources, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
 import { HEARD_FROM, shown, UNSPOKEN } from "./review.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
 import { nextSiteMidnight } from "../accounts/store.ts";
@@ -60,6 +60,7 @@ export interface FlagsContext extends ReviewContext {
 
 /** A flagged message that is read: who said it and when, which the entry is written with. */
 export interface HearsayCandidate {
+  seq: number;
   speakerId: string;
   /** As stored and shown to the owner: cleaned as a label's is, never empty, never `主人` or the owner's own name. */
   speakerName: string;
@@ -205,7 +206,7 @@ export async function hearsayInput(
 
   const ids = new Map(read.map((r, i) => [r.seq, `m${i + 1}`]));
   const candidates = new Map<string, HearsayCandidate>();
-  for (const r of read) candidates.set(ids.get(r.seq)!, { speakerId: r.sender_id, speakerName: speakerShown(labelSafe(r.display_name), ownerName), saidAt: r.created_at, text: said(r) });
+  for (const r of read) candidates.set(ids.get(r.seq)!, { seq: Number(r.seq), speakerId: r.sender_id, speakerName: speakerShown(labelSafe(r.display_name), ownerName), saidAt: r.created_at, text: said(r) });
   const user = JSON.stringify({
     owner: ownerName,
     window: window.map((r) => ({ ...(ids.has(r.seq) ? { id: ids.get(r.seq) } : {}), who: nameOf(r), text: said(r), owner: r.sender_id === agent.ownerId, agent: r.sender_id === agent.id })),
@@ -221,7 +222,7 @@ export async function hearsayInput(
  * checked first, then at most as many are kept as there are flagged messages. A `drop` names an existing entry by the ref
  * it was shown. Total: anything else answers nothing.
  */
-export function parseEntries(answer: string, input: Pick<HearsayInput, "candidates" | "refs" | "existing">): { entries: Array<{ from: string; text: string }>; drop: Set<string> } {
+export function parseEntries(answer: string, input: Pick<HearsayInput, "refs" | "existing"> & { candidates: ReadonlyMap<string, unknown> }): { entries: Array<{ from: string; text: string }>; drop: Set<string> } {
   const out = { entries: [] as Array<{ from: string; text: string }>, drop: new Set<string>() };
   const parsed = parseAnswer(answer);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return out;
@@ -455,15 +456,17 @@ async function hearsay(deps: PipelineDeps, agent: Agent, conversationId: string,
   if (answer === null && !report.answered) return failedTry(deps, ctx, agent.id, conversationId, "hearsay", input.seqs);
 
   const { entries, drop } = parseEntries(answer ?? "", input);
-  const fresh: NewHearsay[] = entries.map((e) => {
-    const { text: _said, ...who } = input.candidates.get(e.from)!;
-    return { conversationId, ...who, text: e.text };
-  });
+  const fresh: NewHearsay[] = [];
   const notices = await inLockedAgent(db, agent.id, async (t, locked): Promise<StoredMessage[] | null> => {
-    // The flags the call was made for are deleted first. None of them left: memory was switched off meanwhile (and on again by now:
-    // `memorySwitched` deletes every flag of the Agent, under this same lock) — what the call read was said before that, never recorded.
-    const deleted = await t.query(DELETE_FLAGS, [agent.id, conversationId, "hearsay", input.seqs]);
-    if ((deleted.rowCount ?? 0) === 0) return null;
+    // Lock messages before flags, in removal order. Each entry needs its own surviving message and flag.
+    const standing = await standingSources(t, conversationId, [...input.candidates.values()].map(c => c.seq));
+    const deleted = await t.query<{ seq: string }>(`${DELETE_FLAGS} returning seq`, [agent.id, conversationId, "hearsay", input.seqs]);
+    const kept = new Set(deleted.rows.map(r => Number(r.seq)).filter(seq => standing.has(seq)));
+    if (!kept.size) return null;
+    for (const entry of entries) {
+      const { seq, speakerId, speakerName, saidAt } = input.candidates.get(entry.from)!;
+      if (kept.has(seq)) fresh.push({ conversationId, speakerId, speakerName, saidAt, text: entry.text });
+    }
     const written = await applyHearsay(t, { ownerId: locked.ownerId, agentId: agent.id }, { conversationId: locked.conversationId, entries: fresh, drop, room: roomOf(config).hearsay });
     if (written === null) return [];
     const title = (await t.query<{ title: string | null }>("select title from conversations where id = $1", [conversationId])).rows[0]?.title ?? null;

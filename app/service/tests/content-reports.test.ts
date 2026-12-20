@@ -5,7 +5,9 @@ import { insertMessage } from "../src/messages/model.ts";
 import { COMMANDS } from "../src/admin/commands.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
 import { closeAllSockets, issueTicket, tryConnect, type TestSocket } from "./helpers/ws.ts";
 
@@ -15,7 +17,8 @@ import { closeAllSockets, issueTicket, tryConnect, type TestSocket } from "./hel
  * as a note's reading is), and 移除这条消息 — the message gone for everybody, shown as 已被管理员移除, its writer told plainly. Not gated by
  * the Agent social switch (it is off here).
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false });
+const { blobs, files } = useProbeBlobs();
+const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false, blobs });
 /** The app as the people's helpers reach it: on the user host. */
 const people = new Proxy(app, {
   get(target, prop) {
@@ -125,6 +128,23 @@ describe("POST /api/reports/content", () => {
 });
 
 describe("message.hide {reportId}", () => {
+  it("hiding a reported attachment discards its bytes after commit", async () => {
+    const owner = await enrolledOwner(app, db);
+    const { a, b, g } = await world();
+    const upload = await people.inject({
+      method: "POST", url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: a.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "1.txt", type: "application/octet-stream", data: randomUUID() }]),
+    });
+    expect(upload.statusCode).toBe(201);
+    const sent = await api(people, a, "POST", `/api/conversations/${g}/messages`, { attachmentId: upload.json().id, clientTxn: randomUUID(), text: "" });
+    expect(sent.status).toBe(201);
+    const report = await reportContent(b, { kind: "message", conversationId: g, seq: sent.json.message.seq, attach: false });
+    expect(files().length).toBe(1);
+    expect((await proven(owner, "message.hide", { reportId: report.json.id })).status).toBe(200);
+    expect(files().length).toBe(0);
+  });
+
   it.each(["choices", "vote", "signup"])("removes a %s card, answers and searchable copy in the same command even with offers off", async kind => {
     const owner = await enrolledOwner(app, db);
     const w = await world();

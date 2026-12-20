@@ -83,6 +83,8 @@ export interface ReviewInput {
   existing: string[];
   /** The newest message the review covers: reviewed up to here once it is done. */
   upToSeq: number;
+  /** Message positions for the write transaction only. An operation names no single source. */
+  sources: Set<number>;
   /** What the owner said in the review's window, oldest first, each entry as the review is shown it: what the judgement is asked about (`ownerAsked`). */
   said: string[];
   /** The write gate's whole exchange through the last owner line, null if it cannot fit. The review's request is unchanged either way. */
@@ -306,6 +308,7 @@ export async function readReview(
   // the next review, where it is read together with the owner's answer.
   const lastOwner = spoken.findLastIndex((m) => m.who === "owner");
   const shownLines = spoken.slice(0, lastOwner + 1);
+  const sources = new Set(shownLines.map(m => m.seq));
 
   const upToSeq = spoken[lastOwner]!.seq;
   // An add names no evidence line. Any of the owner's lines in this review could be the one it rests on, so never
@@ -315,6 +318,7 @@ export async function readReview(
         if (m.topic !== first.topic || Number(m.seq) > upToSeq) return [];
         const text = shown(m.text, memory.reviewMessageWeight);
         const who = m.sender_id === agent.ownerId ? "owner" : m.sender_id === agent.id ? "assistant" : "other";
+        if (memory.writeGate !== "off" && (m.picture || text !== "")) sources.add(Number(m.seq));
         if (m.picture) return [{ who, text, sent_picture: true }];
         return text === "" ? [] : [{ who, text }];
       })
@@ -352,6 +356,7 @@ export async function readReview(
   const used = !group && memory.learn.used !== "off" && notes.some((n) => n.fresh) && [...shownLines, ...after].some((m) => m.who === "agent");
   const replies = new Map<string, number>();
   const idOf = (seq: number): string => {
+    sources.add(seq);
     const id = `a${replies.size + 1}`;
     replies.set(id, seq);
     return id;
@@ -390,7 +395,7 @@ export async function readReview(
   const owner = spoken.filter((m) => m.who === "owner");
   const said = owner.map((m) => m.text);
   return {
-    input: { system, user, refs, existing, upToSeq, said, turns, ownerAt: owner.map((m) => m.at), more, replies, manners },
+    input: { system, user, refs, existing, upToSeq, sources, said, turns, ownerAt: owner.map((m) => m.at), more, replies, manners },
     seen,
   };
 }
