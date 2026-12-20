@@ -33,6 +33,11 @@ function servedRoutes(): string[] {
 }
 
 describe("README route reference", () => {
+  it("documents the bounded run read and the single reads for older conversations", () => {
+    expect(documentedRoutes()).toContain("GET /api/runs");
+    expect(README).toContain("128 most recently active");
+  });
+
   it("documents the sender's recall and the marker on a recalled quote", () => {
     expect(documentedRoutes()).toContain("POST /api/conversations/:id/messages/:seq/recall");
     expect(README).toContain("recall_expired");

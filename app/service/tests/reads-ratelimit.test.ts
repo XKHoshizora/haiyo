@@ -7,11 +7,11 @@ import { useApp } from "./helpers/harness.ts";
 const { app } = useApp({ env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1" }, agentWorker: false });
 
 describe("reads of your Agents, providers and runs", () => {
-  it("GET /api/agents, /api/agents/:id, /api/providers, /api/conversations/:id/run and a group's …/runs: 120 a minute together, then 429", async () => {
+  it("Agent, provider, single and batched run reads share 120 a minute, then answer 429", async () => {
     const [a, b, c] = [await signUp(app, "reads_rl_a"), await signUp(app, "reads_rl_b"), await signUp(app, "reads_rl_c")];
     const agent = await mustCreateAgent(app, a, { model: { source: "site", id: "fast" }, persona: "简短。" });
     const g = await group(app, a, "team", [b, c]);
-    const reads = ["/api/agents", `/api/agents/${agent.id}`, "/api/providers", `/api/conversations/${agent.conversationId}/run`, `/api/conversations/${g}/runs`];
+    const reads = ["/api/agents", `/api/agents/${agent.id}`, "/api/providers", `/api/conversations/${agent.conversationId}/run`, `/api/conversations/${g}/runs`, "/api/runs"];
     for (let i = 0; i < 120; i++) {
       const url = reads[i % reads.length]!;
       expect([i, url, (await api(app, a, "GET", url)).status]).toEqual([i, url, 200]);

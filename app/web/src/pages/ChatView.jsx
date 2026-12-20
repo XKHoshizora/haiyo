@@ -436,11 +436,10 @@ export function ChatView({ conv }) {
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
     .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
     .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
-  // A group with Agents: what their replies are now is fetched when it opens, and again when the connection comes back
-  // (the pushes of a break are not sent again).
+  // On reconnect this also covers an open chat too old for the batch.
   useEffect(() => {
-    if (hasAgents && live) actions.loadGroupRuns(conv.id);
-  }, [conv.id, hasAgents, live, actions]);
+    if ((agentChat || hasAgents) && live) actions.loadChatRuns(conv.id);
+  }, [conv.id, agentChat, hasAgents, live, actions]);
   // Files picked, pasted or dropped are staged the same way, as chips above the box until 发送 (design 2026-12-01 §5;
   // nothing is staged where sending is held), and the composer's live region says how many were added. A staged image
   // waiting for an Agent whose model cannot see images gets one line under the composer, for as long as it is staged.

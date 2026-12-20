@@ -437,6 +437,54 @@ describe("the run push in a group", () => {
 
 // --- GET /api/conversations/:id/runs ---------------------------------------------------------------------------------
 
+describe("GET /api/runs", () => {
+  it("gives each current member exactly their single reads and omits everyone else's conversations", async () => {
+    const { owner, member, third, leaver, stranger, g, anna, bob } = await world();
+    await seedRun(anna, owner, anna.conversationId, { status: "failed", error: "provider_unavailable" });
+    await seedRun(bob, member, bob.conversationId, { status: "failed", error: "busy", dismissed: true });
+    await seedRun(anna, owner, g, { status: "failed", error: "no_quota", resetsAt: RESETS_AT });
+    await seedRun(bob, member, g, { status: "running" });
+    for (const [reader, own] of [[owner, anna], [member, bob], [third, null]] as const) {
+      const groupRead = await api(app, reader, "GET", `/api/conversations/${g}/runs`);
+      expect(groupRead.status).toBe(200);
+      const conversations: Record<string, unknown> = { [g]: groupRead.json };
+      if (own) {
+        const single = await api(app, reader, "GET", `/api/conversations/${own.conversationId}/run`);
+        expect(single.status).toBe(200);
+        conversations[own.conversationId] = single.json;
+      }
+      expect(await api(app, reader, "GET", "/api/runs")).toEqual({ status: 200, json: { conversations } });
+    }
+    for (const reader of [leaver, stranger]) {
+      expect((await api(app, reader, "GET", `/api/conversations/${g}/runs`)).status).toBe(404);
+      expect(await api(app, reader, "GET", "/api/runs")).toEqual({ status: 200, json: { conversations: {} } });
+    }
+    expect((await app.inject({ method: "GET", url: "/api/runs" })).statusCode).toBe(401);
+  });
+
+  it("keeps the 128 most recently active conversations and leaves older ones readable on their own", async () => {
+    const { owner, g, anna } = await world();
+    // The oldest group has the newest activity. All the others have only their creation date.
+    await db.query("update conversations set created_at = now() - interval '1 year' where id = $1", [g]);
+    const { rows } = await db.query<{ id: string }>(
+      `with extra as (
+         insert into conversations (type, creator_id, created_at)
+         select 'group', $1, now() - n * interval '1 day' from generate_series(1, 128) n
+         returning id, created_at
+       ), members as (
+         insert into memberships (conversation_id, principal_id, role, joined_seq)
+         select id, p, 'speaker', 0 from extra cross join unnest(array[$1, $2]::uuid[]) p
+       )
+       select id from extra order by created_at desc`,
+      [owner.id, anna.id],
+    );
+    const result = await api(app, owner, "GET", "/api/runs");
+    expect(result.status).toBe(200);
+    expect(Object.keys(result.json.conversations).sort()).toEqual([g, anna.conversationId, ...rows.slice(0, 126).map((r) => r.id)].sort());
+    expect((await api(app, owner, "GET", `/api/conversations/${rows[127]!.id}/runs`)).status).toBe(200);
+  });
+});
+
 describe("GET /api/conversations/:id/runs", () => {
   it("per reader: the owner's entry carries the run, everyone else's only the state; nothing to show, no entry; in agentId order", async () => {
     const w = await world();

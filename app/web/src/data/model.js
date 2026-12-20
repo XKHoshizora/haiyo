@@ -2537,12 +2537,13 @@ export function dismissGroupRunOf(state, conversationId, agentId, runId) {
 }
 
 /** The runs of a group could not be fetched: a reply held as being written may long have ended, so it is not shown. */
-export function markGroupRunsUnknown(state, conversationId) {
+export function markGroupRunsUnknown(state, conversationId, { joinedOnly = false } = {}) {
   const slots = state.groupRuns[conversationId];
   if (!slots) return state;
   let next = null;
   for (const [agentId, slot] of Object.entries(slots)) {
-    if (!replyingSlot(slot) || slot.unknown) continue;
+    // A missing snapshot entry says nothing about a push received since reconnecting.
+    if ((joinedOnly && !slot.joined) || !replyingSlot(slot) || slot.unknown) continue;
     next ??= { ...slots };
     next[agentId] = { ...slot, unknown: true };
   }

@@ -9,16 +9,14 @@
 // path (above) and the moment it goes live are batch 1's. Every connection drops what was streamed before it (deltas
 // are not sent again) as the socket opens. Once live it loads, in the background and each on its own: my Agents (then
 // single Agents after `agent` pushes, and the proposal cards still open — on a reconnect all of them, since `agent`
-// pushes are not replayed either), the run of every Agent conversation (`GET .../run`, a few at a time; one that
-// fails is tried once more, then shown as unknown), and on the first connection that manages it the site's models.
+// pushes are not replayed either), one snapshot of recent runs (GET /api/runs), and on the first connection that
+// manages it the site's models. The snapshot is tried once more on failure, then stale replies are shown as unknown.
 // A failure there is isolated: what it was to load is loaded again by the next connection. These answers arrive while
 // pushes are applied live, so they are applied by the rules that make a late answer harmless (model.js `applyRun`).
 // `principal`, `run`, `delta` and `whisper` pushes are applied as they come.
 //
-// Agents in a group (batch 2C): a `run` push of a group is kept by (group, Agent) (model.js `applyGroupRun`); a group's
-// replies (`GET …/runs`) are loaded when asked (`request({groupRuns})`: the group was opened, or the connection came
-// back while it is open), and on a reconnect for every group holding any — on the same few lanes as the runs above, once
-// at a time per group; one that fails is tried once more, then its replies being written are shown as unknown.
+// The snapshot refreshes Agent conversations and groups with replies held across a reconnect. A chat opened
+// outside that snapshot gets its own read, as do individual changes while live.
 import { defaultTimers } from "../timers.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
@@ -102,6 +100,7 @@ export function httpTransport({ timers, WebSocketImpl } = {}) {
     listAgents: routes.listAgents,
     getAgent: routes.getAgent,
     getMessage: routes.getMessage,
+    getRuns: routes.getRuns,
     getRun: routes.getRun,
     getGroupRuns: routes.getGroupRuns,
     getModels: routes.getModels,
@@ -136,12 +135,12 @@ function safeClose(socket) {
  * `stop()` (closes the socket, cancels timers; late answers are ignored), `pause()` / `resume()` (the iOS shell's
  * `haiyo:pause` / `haiyo:resume`: let the socket go quietly, and come back through the ordinary reconnect procedure below;
  * `paused: true` in the options starts without connecting, for a page that loads in the background) and `request({sync, social,
- * conversation, agents, agent, run, groupRuns})` (ask for fresh state after an action). `order`: the order of answers about records, shared
+ * conversation, agents, agent, openRun, run, groupRuns})` (ask for fresh state after an action). `order`: the order of answers about records, shared
  * with the actions (data/order.js): the Agents' records it reads are held only when no later answer is, and a look push is the latest word.
  *
  * @param transport {connect({onEvent, onClose}) → Promise<{close()}>, getSync(), catchUp(positions),
  *   getConversation(id), getSocial(), listAgents(), getAgent(id), getMessage(conversationId, seq),
- *   getRun(conversationId), getGroupRuns(conversationId), getModels()}
+ *   getRuns(), getRun(conversationId), getGroupRuns(conversationId), getModels()}
  */
 export function start(
   transport,
@@ -201,16 +200,12 @@ export function start(
       agentIds: new Set(),
       cards: new Set(),
       polls: new Map(),
-      // Once this connection's /api/sync is in: the run of every Agent conversation (`runAll`), and on a reconnect
-      // the open cards of every Agent (`cardsAll`). `runs`: the conversations whose run to fetch; `runTries`: how
-      // often a conversation's run fetch failed on this connection.
-      runAll: false,
+      // Until the snapshot arrives, remember which chats opened while waiting. Only those
+      // need a single read if they fall outside the service's window.
+      batch: new Map(),
       cardsAll: false,
       runs: new Set(),
       runTries: new Map(),
-      // A group's Agent replies: the groups to fetch (`groupRunsHeld`: on this connection's first sync, every group
-      // holding any), those being fetched now, and how often a group's fetch failed on this connection.
-      groupRunsHeld: false,
       groupRuns: new Set(),
       groupRunsFetching: new Set(),
       groupRunTries: new Map(),
@@ -244,8 +239,6 @@ export function start(
     clearRunRetries();
     agentNeed = freshAgentNeeds();
     agentNeed.agents = true;
-    agentNeed.runAll = true;
-    agentNeed.groupRunsHeld = true;
     agentNeed.cardsAll = !fresh;
     agentNeed.models = !modelsLoaded;
     lanes = { conn: my, live: false, agents: false, runs: 0, models: false };
@@ -311,7 +304,10 @@ export function start(
       buffering = false;
       if (liveSince === null) liveSince = now();
       setStatus("live");
-      if (lanes?.conn === my) lanes.live = true;
+      if (lanes?.conn === my && !lanes.live) {
+        lanes.live = true;
+        if (agentNeed.batch.size) refreshBatch(lanes);
+      }
       pumpAgents();
     } catch (err) {
       if (my !== conn || !alive) return;
@@ -376,16 +372,13 @@ export function start(
         if (polls.size) agentNeed.polls.set(conv.id, polls);
       }
       if (conv.type !== "agent") continue;
-      if (agentNeed.runAll || !before.conversations[conv.id]) agentNeed.runs.add(conv.id);
+      if (!lanes.live) agentNeed.batch.set(conv.id, false);
+      else if (!before.conversations[conv.id]) agentNeed.runs.add(conv.id);
       if (conv.agentId && agentNeed.cardsAll) agentNeed.cards.add(conv.agentId);
       if (conv.agentId && !after.agents[conv.agentId]) agentNeed.agents = true;
     }
-    // Groups holding Agent replies from before this connection: what became of them is fetched (the open group asks
-    // for itself too).
-    if (agentNeed.groupRunsHeld) for (const id of Object.keys(after.groupRuns)) agentNeed.groupRuns.add(id);
-    agentNeed.runAll = false;
+    if (!lanes.live) for (const id of Object.keys(after.groupRuns)) agentNeed.batch.set(id, false);
     agentNeed.cardsAll = false;
-    agentNeed.groupRunsHeld = false;
   }
 
   /**
@@ -491,6 +484,44 @@ export function start(
     } finally {
       lane.agents = false;
     }
+  }
+
+  function askForChat(id) {
+    const type = getModel().conversations[id]?.type;
+    if (type === "agent") agentNeed.runs.add(id);
+    else if (holdsGroupRuns(type)) agentNeed.groupRuns.add(id);
+  }
+
+  // The pushes of a break are not replayed. Retry the whole read together so even a failure
+  // cannot turn an open into one request per conversation.
+  async function refreshBatch(lane, retry = false) {
+    const { batch } = agentNeed;
+    let answers;
+    try {
+      answers = (await transport.getRuns()).conversations;
+    } catch (err) {
+      if (lane.conn !== conn || !alive) return;
+      if (isSignedOut(err)) return laneFailed(lane, err);
+      if (!retry) return retryLater(lane.conn, () => refreshBatch(lane, true), RUN_RETRY_MS);
+    }
+    if (lane.conn !== conn || !alive) return;
+    let model = getModel();
+    for (const [id, opened] of batch) {
+      const answer = answers?.[id];
+      if (answer) model = applyRunAnswer(model, id, answer);
+      else if (opened && answers) askForChat(id);
+      else if (holdsGroupRuns(model.conversations[id]?.type)) model = markGroupRunsUnknown(model, id, { joinedOnly: true });
+      else if (model.runs[id]?.joined) model = markRunUnknown(model, id);
+    }
+    batch.clear();
+    if (model !== getModel()) setModel(model);
+    pumpAgents();
+  }
+
+  function applyRunAnswer(model, id, answer) {
+    if (holdsGroupRuns(model.conversations[id]?.type)) return applyGroupRuns(model, id, answer);
+    if (model.conversations[id]?.type !== "agent" || answer?.run === undefined) return model;
+    return applyRun(model, id, answer.run, { ordered: false, activity: answer.activity });
   }
 
   /** One fetch: an Agent conversation's run first, else a group's Agent replies. */
@@ -635,7 +666,7 @@ export function start(
     }
     if (my !== conn) return;
     agentNeed.runTries.delete(id);
-    if (res && "run" in res) setModel(applyRun(getModel(), id, res.run, { ordered: false, activity: res.activity }));
+    setModel(applyRunAnswer(getModel(), id, res));
   }
 
   function retryRunLater(my, id, group = false) {
@@ -678,7 +709,7 @@ export function start(
     }
     if (my !== conn) return;
     agentNeed.groupRunTries.delete(id);
-    setModel(applyGroupRuns(getModel(), id, res));
+    setModel(applyRunAnswer(getModel(), id, res));
   }
 
   function clearRunRetries() {
@@ -735,6 +766,7 @@ export function start(
         setModel(applyGone(model, event.id));
         need.catchup.delete(event.id);
         need.convs.delete(event.id);
+        agentNeed.batch.delete(event.id);
         agentNeed.runs.delete(event.id);
         agentNeed.groupRuns.delete(event.id);
         return;
@@ -893,9 +925,9 @@ export function start(
     /**
      * Asks for fresh state after an action; done right away when live, else on the next connection. `agents`: my
      * Agents again; `agent`: one Agent and its open proposal cards (as an `agent` push does); `run`: a conversation's
-     * run; `groupRuns`: a group's Agent replies (these four in the background, see the header).
+     * run and `groupRuns` a group's Agent replies. An `openRun` can use the connection's pending snapshot.
      */
-    request({ sync = false, social = false, conversation = null, agents = false, agent = null, run = null, groupRuns = null, retryNow = false } = {}) {
+    request({ sync = false, social = false, conversation = null, agents = false, agent = null, openRun = null, run = null, groupRuns = null, retryNow = false } = {}) {
       if (!alive) return;
       // 立即重试: the wait before the next attempt is over now (there is no socket and an attempt is only waiting for its back-off).
       if (retryNow && socket === null && retryTimer !== null) {
@@ -913,6 +945,10 @@ export function start(
       if (agent) {
         agentNeed.agentIds.add(agent);
         agentNeed.cards.add(agent);
+      }
+      if (openRun) {
+        if (agentNeed.batch.has(openRun)) agentNeed.batch.set(openRun, true);
+        else askForChat(openRun);
       }
       if (run) agentNeed.runs.add(run);
       if (groupRuns) agentNeed.groupRuns.add(groupRuns);

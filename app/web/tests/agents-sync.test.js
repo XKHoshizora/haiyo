@@ -1,7 +1,7 @@
 // The sync engine's Agent pushes (agent, principal, run, delta) and what every connection loads for Agents.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyOlder, initial } from "../src/data/model.js";
-import { RUN_FETCHES, RUN_RETRY_MS, start } from "../src/data/sync.js";
+import { RUN_RETRY_MS, start } from "../src/data/sync.js";
 import { toView } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import {
@@ -93,6 +93,7 @@ function agentsTransport(handlers = {}) {
   });
 }
 
+const batches = (t) => t.agentLog.filter((x) => x === "runs").length;
 const runCalls = (t) => t.agentLog.filter((x) => Array.isArray(x) && x[0] === "run").map((x) => x[1]);
 
 describe("every connection", () => {
@@ -104,7 +105,8 @@ describe("every connection", () => {
     await settle();
     expect(t.log).toEqual(["connect", "sync", "social"]);
     expect(t.agentLog.filter((x) => x === "agents")).toHaveLength(1);
-    expect(runCalls(t).sort()).toEqual([A1, A2].sort());
+    expect(batches(t)).toBe(1);
+    expect(runCalls(t)).toEqual([]);
     expect(t.agentLog.filter((x) => x === "models")).toHaveLength(1);
     expect(Object.keys(box.model.agents)).toEqual([AG1, AG2]);
     // Known from an answer, not from a push of this connection: shown as replying, never streamed.
@@ -132,8 +134,8 @@ describe("every connection", () => {
     expect(box.model.streams).toEqual({});
     held.resolve(agentsSync());
     await settle();
-    expect(runCalls(t).filter((id) => id === A1)).toHaveLength(2);
-    expect(runCalls(t).filter((id) => id === A2)).toHaveLength(2);
+    expect(batches(t)).toBe(2);
+    expect(runCalls(t)).toEqual([]);
     expect(box.model.runs[A2]).toMatchObject({ id: R2, status: "failed" });
     expect(t.agentLog.filter((x) => x === "agents")).toHaveLength(2);
     expect(t.agentLog.filter((x) => x === "models")).toHaveLength(1);
@@ -153,6 +155,7 @@ describe("every connection", () => {
     const { box } = run(t);
     await settle();
     expect(runCalls(t)).toEqual([]);
+    expect(batches(t)).toBe(0);
     expect(t.agentLog.filter((x) => x === "agents")).toHaveLength(1);
     t.handlers.sync = agentsSync;
     t.handlers.agents = () => ({ agents: [agentOf(AG1), agentOf(AG2, { conversationId: A2 })] });
@@ -303,13 +306,44 @@ describe("an Agent's reply in a group (batch 2C)", () => {
     t.socket.drop(1006);
     timers.advance(60_000);
     await settle();
-    expect(groupCalls(t)).toEqual([G1, G1]);
+    expect(groupCalls(t)).toEqual([G1]);
+    expect(batches(t)).toBe(2);
     expect(rows(box.model)).toEqual([]);
-    // Holding nothing now: the next reconnect does not ask.
+    // The next reconnect still reads the Agent chats in one call.
     t.socket.drop(1006);
     timers.advance(60_000);
     await settle();
-    expect(groupCalls(t)).toEqual([G1, G1]);
+    expect(groupCalls(t)).toEqual([G1]);
+    expect(batches(t)).toBe(3);
+  });
+
+  it("one reconnect read covers held groups alone and an omitted group keeps its live pushes", async () => {
+    const batch = deferred();
+    const other = "00000000-0000-4000-8000-0000000000c3";
+    const base = groupSync();
+    const first = base.conversations.find((c) => c.id === G1);
+    const t = agentsTransport({
+      sync: () => syncOf([first, { ...first, id: other }], [], base.principals),
+      runs: () => batch.promise,
+    });
+    const { box, timers, engine } = run(t);
+    await settle();
+    expect(batches(t)).toBe(0);
+    for (const id of [G1, other]) t.socket.emit({ type: "run", conversationId: id, agentId: OAG, state: "replying" });
+    t.socket.drop(1006);
+    timers.advance(60_000);
+    await settle();
+    expect(batches(t)).toBe(1);
+    engine.request({ openRun: other });
+    t.socket.emit({ type: "run", conversationId: G1, agentId: AG1, run: runOf(R1, "running") });
+    batch.resolve({ conversations: { [other]: { runs: [] } } });
+    await settle();
+    expect(groupCalls(t)).toEqual([]);
+    expect(box.model.groupRuns[other]).toBeUndefined();
+    expect(rows(box.model).map((row) => row.agentId)).toEqual([AG1]);
+    engine.request({ openRun: G1 });
+    await settle();
+    expect(groupCalls(t)).toEqual([G1]);
   });
 
   it("a fetch that fails is tried once more; failing again, the group's replying rows are hidden; a 404 checks the conversation", async () => {
@@ -502,18 +536,21 @@ describe("a run that cannot be fetched (M2)", () => {
     };
     timers.advance(60_000);
     await settle();
-    expect(runCalls(t).filter((id) => id === A1)).toHaveLength(2);
+    expect(batches(t)).toBe(2);
+    expect(runCalls(t)).toEqual([]);
     expect(toView(box.model, { now: 0 }).convs[A1].run).toMatchObject({ id: R1, status: "running" });
     expect(timers.delays()).toContain(RUN_RETRY_MS);
     timers.advance(RUN_RETRY_MS);
     await settle();
-    expect(runCalls(t).filter((id) => id === A1)).toHaveLength(3);
+    expect(batches(t)).toBe(3);
+    expect(runCalls(t)).toEqual([]);
     expect(box.model.runs[A1]).toMatchObject({ id: R1, unknown: true });
     expect(toView(box.model, { now: 0 }).convs[A1]).toMatchObject({ run: null, stream: null });
     // No third try; the next push says what it is.
     timers.advance(RUN_RETRY_MS * 10);
     await settle();
-    expect(runCalls(t).filter((id) => id === A1)).toHaveLength(3);
+    expect(batches(t)).toBe(3);
+    expect(runCalls(t)).toEqual([]);
     t.socket.emit({ type: "run", conversationId: A1, run: runOf(R1, "failed", { error: "provider_unavailable", retryable: true }) });
     expect(toView(box.model, { now: 0 }).convs[A1].run).toMatchObject({ id: R1, status: "failed" });
   });
@@ -551,8 +588,9 @@ describe("Agents never hold up or break the connection (M4)", () => {
     t.socket.emit({ type: "message", message: wire(D1, 3, ANN, "人呢") });
     expect(box.model.messages[D1].map((m) => m.seq)).toEqual([1, 2, 3]);
     expect(box.model.conversations[D1]).toMatchObject({ position: 3, unread: 2 });
-    // The runs were asked for (a few at a time), the list and the models too, all still pending.
-    expect(runCalls(t).sort()).toEqual([A1, A2].sort());
+    // The batch, the list and the models are all still pending.
+    expect(batches(t)).toBe(1);
+    expect(runCalls(t)).toEqual([]);
     expect(t.agentLog.filter((x) => x === "agents" || x === "models")).toEqual(["agents", "models"]);
   });
 
@@ -597,8 +635,8 @@ describe("Agents never hold up or break the connection (M4)", () => {
     expect(t.agentLog.filter((x) => x === "models")).toHaveLength(2);
   });
 
-  it("runs are fetched a few at a time", async () => {
-    const ids = Array.from({ length: 7 }, (_, i) => `00000000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`);
+  it("opening and reconnecting with 88 Agent conversations each take one run request", async () => {
+    const ids = Array.from({ length: 88 }, (_, i) => `00000000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`);
     const agentIds = ids.map((_, i) => `00000000-0000-4000-8000-0000000002${String(i).padStart(2, "0")}`);
     const sync = () =>
       syncOf(
@@ -606,30 +644,38 @@ describe("Agents never hold up or break the connection (M4)", () => {
         [],
         [...PRINCIPALS, ...agentIds.map((id, i) => agentPrincipal(id, `agent_${i}`, `助手${i}`))],
       );
-    const answers = [];
-    let inFlight = 0;
-    let most = 0;
-    const t = fakeTransport({
-      sync,
-      run: () => {
-        inFlight += 1;
-        most = Math.max(most, inFlight);
-        const d = deferred();
-        answers.push(d);
-        return d.promise.finally(() => {
-          inFlight -= 1;
-        });
-      },
-    });
-    run(t);
+    const t = fakeTransport({ sync });
+    const { box, timers } = run(t);
     await settle();
-    expect(answers).toHaveLength(RUN_FETCHES);
-    for (let i = 0; i < ids.length; i += 1) {
-      answers[i].resolve({ run: null });
+    expect(batches(t)).toBe(1);
+    expect(runCalls(t)).toEqual([]);
+    expect(Object.keys(box.model.runs).sort()).toEqual(ids);
+    t.socket.drop(1006);
+    timers.advance(60_000);
+    await settle();
+    expect(batches(t)).toBe(2);
+    expect(runCalls(t)).toEqual([]);
+  });
+
+  it.each([true, false])("only an opened chat outside the batch needs a single read (opened while pending %s)", async (pending) => {
+    const batch = deferred();
+    const t = agentsTransport({ runs: () => batch.promise });
+    const { box, engine } = run(t);
+    await settle();
+    engine.request({ openRun: A1 });
+    if (pending) engine.request({ openRun: A2 });
+    expect(runCalls(t)).toEqual([]);
+    batch.resolve({ conversations: { [A1]: { run: null } } });
+    await settle();
+    expect(box.model.runs[A1]).toBeNull();
+    if (!pending) {
+      expect(box.model.runs[A2]).toBeUndefined();
+      expect(runCalls(t)).toEqual([]);
+      engine.request({ openRun: A2 });
       await settle();
     }
-    expect(most).toBe(RUN_FETCHES);
-    expect(runCalls(t).sort()).toEqual([...ids].sort());
+    expect(runCalls(t)).toEqual([A2]);
+    expect(box.model.runs[A2]).toBeNull();
   });
 
   it("a GET .../run answer older than this connection's pushes changes nothing", async () => {

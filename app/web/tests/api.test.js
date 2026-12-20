@@ -79,6 +79,7 @@ const table = [
   ["confirmProposal", () => routes.confirmProposal(ID, ID2), "POST", `/api/agents/${ID}/proposals/${ID2}/confirm`, undefined],
   ["confirmProposal (edits)", () => routes.confirmProposal(ID, ID2, { persona: "改过的" }), "POST", `/api/agents/${ID}/proposals/${ID2}/confirm`, { persona: "改过的" }],
   ["discardProposal", () => routes.discardProposal(ID, ID2), "POST", `/api/agents/${ID}/proposals/${ID2}/discard`, undefined],
+  ["getRuns", () => routes.getRuns(), "GET", "/api/runs", undefined],
   ["getRun", () => routes.getRun(ID), "GET", `/api/conversations/${ID}/run`, undefined],
   ["stopRun", () => routes.stopRun(ID, ID2), "POST", `/api/conversations/${ID}/runs/${ID2}/stop`, undefined],
   ["retryRun", () => routes.retryRun(ID, ID2), "POST", `/api/conversations/${ID}/runs/retry`, { runId: ID2 }],

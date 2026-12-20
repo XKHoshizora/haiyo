@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { onSnapshot, type Queryable } from "../db.ts";
 import { notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
@@ -13,6 +14,7 @@ import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
 import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes, type RunRow, type StopResult } from "./runs.ts";
 
+const RUN_BATCH_SIZE = 128;
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
 const ok = z.object({ ok: z.literal(true) });
@@ -42,13 +44,13 @@ export async function afterStop(app: FastifyInstance, runId: string, { stopped, 
 }
 
 /**
- * The owner's view of their Agent's replies, per conversation (README "Replies"). For anyone else, and for a
- * conversation that is not an Agent's, a group or a social conversation, every route answers the JSON 404 exactly as for an id that does not
+ * The owner's view of their Agent's replies (README "Replies"). For anyone else, and for a
+ * conversation that is not an Agent's, a group or a social conversation, a single read answers the JSON 404 exactly as for an id that does not
  * exist. In a group a run's owner stops, retries and dismisses it (retry and dismiss name the Agent, `agentId`), and
  * every current member reads what they may know of the group's replies (`GET …/runs`). In a social conversation (`placeOf`) the same
  * but for retry, which is 404: the owner is there as an observer, the visitor reads the state. The one route here that is not
  * about one owner's runs: a group member's halt of Agents calling each other (`…/agents/halt`).
- * `readLimit`: the budget `GET …/run` and `GET …/runs` share with the owner's other reads of their Agents and providers.
+ * `readLimit`: the budget single and batched reads share with the owner's other reads of their Agents and providers.
  */
 export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLimit: PrincipalLimit }): void {
   const { db, config, conversations } = app.deps;
@@ -61,44 +63,87 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
    * said when the drawing began — for a page loaded or connected again since, whose waiting box would otherwise wait for the picture
    * itself. Only while the picture ledger is read.
    */
-  const drawingOf = async (run: RunRow): Promise<{ activity?: "image" }> =>
-    run.status === "running" && app.agentPort.ledger && (await drawingRuns(db, [run.id])).has(run.id) ? { activity: "image" } : {};
+  const drawingOf = async (q: Queryable, run: RunRow): Promise<{ activity?: "image" }> =>
+    run.status === "running" && app.agentPort.ledger && (await drawingRuns(q, [run.id])).has(run.id) ? { activity: "image" } : {};
 
+  const ownAnswer = z.object({ run: wireRunSchema.nullable(), activity: z.literal("image").optional() });
+  const readOwn = async (q: Queryable, readerId: string, id: string) => {
+    const agentId = await ownedAgentOf(q, readerId, id);
+    if (!agentId) return null;
+    const run = await latestRun(q, id);
+    // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
+    if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
+    if (run.status !== "failed") return { run: toWireRun(run, undefined), ...(await drawingOf(q, run)) };
+    await withRefusedRoutes(q, [run]);
+    // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
+    // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model's route.
+    if (externalWire() !== null) {
+      const seen = await readOwnedAgent(q, readerId, agentId, externalViewSql);
+      const standing = seen === null ? null : parseStanding(seen.external);
+      if (seen !== null && standing !== null) return { run: toWireRun(run, externalRoute(canReply({ model: seen.model, external: standing }))) };
+      return { run: toWireRun(run, seen ? await modelRouteOf(q, config, seen) : undefined) };
+    }
+    const agent = await readOwnedAgent(q, readerId, agentId);
+    return { run: toWireRun(run, agent ? await modelRouteOf(q, config, agent) : undefined) };
+  };
+
+  const groupEntry = z.object({ agentId: z.string(), state: z.enum(["replying", "unavailable"]), run: wireRunSchema.optional(), activity: z.literal("image").optional() });
+  const groupAnswer = z.object({ runs: z.array(groupEntry) });
+  const readGroup = async (q: Queryable, readerId: string, id: string) => ({
+    runs: await groupRuns(q, readerId, id, config, { pictures: app.agentPort.ledger }),
+  });
+
+  const batchAnswer = z.object({ conversations: z.record(z.string(), z.union([ownAnswer, groupAnswer])) });
   api.get(
-    "/api/conversations/:id/run",
-    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ run: wireRunSchema.nullable(), activity: z.literal("image").optional() }) } } },
+    "/api/runs",
+    { schema: { querystring: empty, response: { 200: batchAnswer } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      const agentId = await ownedAgentOf(db, me.id, req.params.id);
-      if (!agentId) throw notFound();
-      const run = await latestRun(db, req.params.id);
-      // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
-      if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
-      if (run.status !== "failed") return { run: toWireRun(run, undefined), ...(await drawingOf(run)) };
-      await withRefusedRoutes(db, [run]);
-      // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
-      // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model's route.
-      if (externalWire() !== null) {
-        const seen = await readOwnedAgent(db, me.id, agentId, externalViewSql);
-        const standing = seen === null ? null : parseStanding(seen.external);
-        if (seen !== null && standing !== null) return { run: toWireRun(run, externalRoute(canReply({ model: seen.model, external: standing }))) };
-        return { run: toWireRun(run, seen ? await modelRouteOf(db, config, seen) : undefined) };
-      }
-      const agent = await readOwnedAgent(db, me.id, agentId);
-      return { run: toWireRun(run, agent ? await modelRouteOf(db, config, agent) : undefined) };
+      // Membership, the latest visible activity and each single read must describe the same stay.
+      return onSnapshot(db, async (t) => {
+        const { rows } = await t.query<{ id: string; type: string }>(
+          `select c.id, c.type
+             from memberships me
+             join conversations c on c.id = me.conversation_id
+             left join messages m on m.conversation_id = c.id and m.seq = c.seq and m.seq > me.joined_seq
+            where me.principal_id = $1 and me.left_seq is null
+              and (c.type in ('agent', 'agent_social') or (c.type = 'group' and exists (
+                select 1 from memberships a join principals p on p.id = a.principal_id and p.kind = 'agent'
+                 where a.conversation_id = c.id and a.left_seq is null)))
+            order by coalesce(m.created_at, c.created_at) desc, c.id desc
+            limit $2`,
+          [me.id, RUN_BATCH_SIZE],
+        );
+        const conversations: z.infer<typeof batchAnswer>["conversations"] = {};
+        for (const { id, type } of rows) {
+          const answer = type === "agent" ? await readOwn(t, me.id, id) : await readGroup(t, me.id, id);
+          if (answer) conversations[id] = answer;
+        }
+        return { conversations };
+      });
     },
   );
 
-  // A group's replies as this member may know them: the state of each Agent's, the run of their own (runs.ts `groupRuns`).
-  const groupEntry = z.object({ agentId: z.string(), state: z.enum(["replying", "unavailable"]), run: wireRunSchema.optional(), activity: z.literal("image").optional() });
   api.get(
-    "/api/conversations/:id/runs",
-    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ runs: z.array(groupEntry) }) } } },
+    "/api/conversations/:id/run",
+    { schema: { params: idParams, querystring: empty, response: { 200: ownAnswer } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      return { runs: await groupRuns(db, me.id, req.params.id, config, { pictures: app.agentPort.ledger }) };
+      const answer = await readOwn(db, me.id, req.params.id);
+      if (!answer) throw notFound();
+      return answer;
+    },
+  );
+
+  api.get(
+    "/api/conversations/:id/runs",
+    { schema: { params: idParams, querystring: empty, response: { 200: groupAnswer } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await readLimit(req, me.id);
+      return readGroup(db, me.id, req.params.id);
     },
   );
 

@@ -242,6 +242,7 @@ export function fakeTimers() {
  * group's runs, the site models); `sockets` every socket opened.
  */
 export function fakeTransport(handlers = {}) {
+  let snapshot;
   const t = {
     log: [],
     agentLog: [],
@@ -303,7 +304,7 @@ export function fakeTransport(handlers = {}) {
     },
     getSync() {
       t.log.push("sync");
-      return Promise.resolve().then(() => t.handlers.sync());
+      return Promise.resolve().then(() => t.handlers.sync()).then((res) => (snapshot = res));
     },
     catchUp(positions) {
       t.log.push(["catchup", { ...positions }]);
@@ -332,6 +333,17 @@ export function fakeTransport(handlers = {}) {
     getMessage(conversationId, seq) {
       t.agentLog.push(["message", conversationId, seq]);
       return Promise.resolve().then(() => t.handlers.message(conversationId, seq));
+    },
+    async getRuns() {
+      t.agentLog.push("runs");
+      if (t.handlers.runs) return t.handlers.runs();
+      // Build one snapshot from the same fixtures as the individual reads.
+      const conversations = {};
+      await Promise.all(snapshot.conversations.map(async ({ id, type }) => {
+        if (type === "agent") conversations[id] = await t.handlers.run(id);
+        if (type === "group" || type === "agent_social") conversations[id] = await t.handlers.groupRuns(id);
+      }));
+      return { conversations };
     },
     getRun(conversationId) {
       t.agentLog.push(["run", conversationId]);

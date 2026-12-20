@@ -1719,8 +1719,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         onFail: staleReply(conversationId, agentId),
       });
     },
-    /** A group's Agent replies again (`GET …/runs`, in the background): the group was opened, or the connection came back. */
-    loadGroupRuns: (conversationId) => request({ groupRuns: conversationId }),
+    /** The open chat needs a single read if the connection's batch did not cover it. */
+    loadChatRuns: (conversationId) => request({ openRun: conversationId }),
     /** 让 Agent 停下: the group's Agents stop calling each other until a person speaks (its notice and runs are pushed). */
     haltAgents: (conversationId) =>
       attempt(() => api.haltAgents(conversationId), {
