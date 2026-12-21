@@ -1136,8 +1136,9 @@ export interface MemoryConfig {
   hearsayMuteMs: number;
   /**
    * What a flooding judgement does: "on" mutes a speaker who sent at least 3 of the batch's flagged messages and more than
-   * half of them (and drops the batch as abuse); "observe" (default) mutes nobody and drops nothing, and logs when it would
-   * have (`memory_mute_would`); "off" does not ask the abuse question at all.
+   * half of them (and drops the batch as abuse); "observe" mutes nobody and drops nothing, and logs when it would
+   * have (`memory_mute_would`); "off" does not ask the abuse question at all. "on" is the default since 2026-12-21: 40 samples
+   * nobody had measured (calibration/memory-hearsay-check-fresh.jsonl) gave 0 wrong mutes and 0 missed of 14 at `hearsayAbuseAt` 0.6.
    */
   hearsayMute: "off" | "observe" | "on";
   /**
@@ -1313,7 +1314,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   hearsayNewAt: probability(0.7),
   hearsayAbuseAt: probability(0.6),
   hearsayMuteMs: positive(21_600_000, 31_536_000_000),
-  hearsayMute: z.enum(["off", "observe", "on"]).default("observe"),
+  hearsayMute: z.enum(["off", "observe", "on"]).default("on"),
   listenShare: probability(0.5),
   dreamSweepMs: positive(900_000, 86_400_000),
   dreamIdleMs: positive(10_800_000, 604_800_000),
@@ -1423,7 +1424,7 @@ const optionalString = z
   .optional()
   .transform((v) => (v === undefined || v === "" ? undefined : v));
 
-const choiceCheckMode = optionalString.transform(v => v ?? "observe").pipe(z.enum(["off", "observe", "on"]));
+const choiceCheckMode = (shipped: "observe" | "on") => optionalString.transform(v => v ?? shipped).pipe(z.enum(["off", "observe", "on"]));
 const choiceCheckAt = optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.6));
 
 /** A whole number from `min` to `max` written in decimal digits; unset or empty: `fallback`. */
@@ -1640,9 +1641,13 @@ const envSchema = z.object({
     .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
     .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
   CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
-  CHAT_CHOICES_HOLLOW: choiceCheckMode,
+  // Observing: on 60 samples nobody had measured (calibration/hollow-fresh.jsonl, 2026-12-21) it found 22 of 24 and was wrong on 4 of 36,
+  // all four replies that point back at an earlier card.
+  CHAT_CHOICES_HOLLOW: choiceCheckMode("observe"),
   CHAT_CHOICES_HOLLOW_AT: choiceCheckAt,
-  CHAT_CHOICES_PICK: choiceCheckMode,
+  // On: 24 of 24 found and 2 of 66 wrong on samples nobody had measured (calibration/pick-fresh.jsonl, 2026-12-21); both wrong ones
+  // offered a choice of how to go on after bad news, which buttons do no harm to. It acts only where CHAT_CHOICES is on.
+  CHAT_CHOICES_PICK: choiceCheckMode("on"),
   CHAT_CHOICES_PICK_AT: choiceCheckAt,
   /**
    * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means off.

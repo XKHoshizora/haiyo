@@ -91,7 +91,7 @@ it("lets the same Agent finish and keeps the other waiting turn exactly once", a
 it("each candidate call is charged to the writer's owner, each Agent answers once at its own owner's expense and the far fuse announces itself once", async () => {
   const { a, b, x, y, id } = await group();
   const calls = judge.calls.length;
-  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0.7, addressed_1: 0.9 }));
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0.85, addressed_1: 0.9 }));
   await say(a, id);
   expect((await row(id)).waiting).toEqual([y.id, x.id]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, addressed_0: 0 }));

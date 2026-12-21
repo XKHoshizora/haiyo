@@ -1,0 +1,90 @@
+{"id":"fr-pk-001","heldout":true,"owner":"Can you pay my electricity bill?","reply":"I can't make payments for you. You can usually pay it in your bank app under bill pay, or on the utility's website with the account number from your last bill.","pick":false}
+{"id":"fr-pk-002","heldout":true,"owner":"Should I wear the navy or the gray suit to the interview? You decide.","reply":"Navy. It reads confident without being flashy, and it looks sharp under office lighting.","pick":false}
+{"id":"fr-pk-003","heldout":true,"owner":"The drive is about two hours, how long if I leave at 7 versus 8?","reply":"Leaving at 7 you'd arrive around 9:10; at 8 you hit rush hour, so expect closer to 10:40. Are you a morning person?","pick":false}
+{"id":"fr-pk-004","heldout":true,"owner":"为什么冬天静电特别多","reply":"冬天空气干，身体和衣服上积攒的电荷不容易散掉；加上毛衣、化纤衣物互相摩擦，电荷越积越多，一碰金属就放电。屋里开个加湿器、勤抹护手霜，会好很多。","pick":false}
+{"id":"fr-pk-005","heldout":true,"owner":"替我给房东打个电话说热水器坏了","reply":"我打不了电话。我帮你写了一段，可以直接发给房东：\n\n「您好，家里的热水器从昨晚开始不出热水了，指示灯也不亮，麻烦您这两天安排人来看一下，谢谢。」","pick":false}
+{"id":"fr-pk-006","heldout":true,"owner":"この文、もうちょっと柔らかくして：至急ご確認ください","reply":"「お手すきの際にご確認いただけますと幸いです」はどうでしょう。急ぎ感を残すなら「本日中にご確認いただけますと助かります」。","pick":false}
+{"id":"fr-pk-007","heldout":true,"owner":"帮我在网上抢两张周六的演唱会票","reply":"抢票得你自己在购票页面操作，我没法替你下单。开售前先把实名信息和付款方式绑好，到点直接提交会快很多。","pick":false}
+{"id":"fr-pk-008","heldout":true,"owner":"帮我列个搬家前要办的事","reply":"搬家前一周可以按这个顺序来：\n\n- 联系搬家公司，确认时间和车型\n- 办水电燃气的过户或停用\n- 改快递和常用购物软件里的收货地址\n- 易碎品单独装箱，贴好标签\n- 新家提前打扫，量好大件家具的位置\n\n交钥匙那天记得拍下水电表读数。","pick":false}
+{"id":"fr-pk-009","heldout":true,"owner":"帮我做个旅行预算","reply":"去哪儿、几个人、玩几天？告诉我这三样，我就按交通、住宿、吃饭分开算。","pick":false}
+{"id":"fr-pk-010","heldout":true,"owner":"帮我写个提醒，周五前交水电费","reply":"提醒：本周五前交水电费，可以在手机银行的生活缴费里直接交。","pick":false}
+{"id":"fr-pk-011","heldout":true,"owner":"冬天去哪儿泡温泉好","reply":"近一点的可以去城郊的山里，周末两天来回；想玩得久一点，可以选个北方的小镇，边看雪边泡。南方海边的温泉也不错，不冷。你更想看雪还是图暖和？","pick":false}
+{"id":"fr-pk-012","heldout":true,"owner":"ピアノの発表会、候補の三曲から練習計画を立てて","reply":"まず一曲に決めよう。ノクターン、ワルツ、ソナチネのうち、どれで出る？決まったら週ごとの計画にするね。","pick":true}
+{"id":"fr-pk-013","heldout":true,"owner":"週末の作り置き、何作ろう","reply":"日持ちするものだと、きんぴらごぼう、ひじきの煮物、鶏ハムあたりがおすすめ。どれも冷蔵で4日くらいもつよ。気になるのある？","pick":false}
+{"id":"fr-pk-014","heldout":true,"owner":"Put together a study schedule for my exam.","reply":"Is the exam on the 14th or the 21st? An extra week changes the plan a lot, so tell me which and I'll lay it out.","pick":true}
+{"id":"fr-pk-015","heldout":true,"owner":"Suggest a houseplant that's hard to kill.","reply":"A snake plant is about as forgiving as it gets: low light is fine and it only needs water every few weeks. A pothos is a close second if you want something trailing. Got a sunny spot or a dim one?","pick":false}
+{"id":"fr-pk-016","heldout":true,"owner":"今日、初めて一人でカフェ入れた！","reply":"わあ、おめでとう！一人カフェ、慣れると最高の時間になるよ。何頼んだの？","pick":false}
+{"id":"fr-pk-017","heldout":true,"owner":"この本、残り240ページ。月末までに読み終えるには1日何ページ？","reply":"今日から月末まで12日なら1日20ページ。土日を休むなら、平日だけで1日30ページだね。週末も読めそう？","pick":false}
+{"id":"fr-pk-018","heldout":true,"owner":"ugh my flight got delayed again","reply":"Oh no, that's the worst. Grab a decent coffee while you wait, and check whether the delay gets you a meal voucher.","pick":false}
+{"id":"fr-pk-019","heldout":true,"owner":"老板让我在两个方案里挑一个写总结，A是降本，B是拓客，你帮我写","reply":"可以，先说你挑的是A还是B，我按那个写，三百字左右。","pick":true}
+{"id":"fr-pk-020","heldout":true,"owner":"退職の連絡メール、上司宛てに下書きして","reply":"退職日は月末と来月15日のどちらで伝える？日付で書き方が変わるから、先にそこだけ決めてほしい。","pick":true}
+{"id":"fr-pk-021","heldout":true,"owner":"和男朋友吵架了，心里堵得慌","reply":"吵完架那种堵着的感觉真的很难受。你想先说说发生了什么，还是先缓一缓、过会儿再聊？都可以，我在。","pick":false}
+{"id":"fr-pk-022","heldout":true,"owner":"通勤、電車の定期が月9,800円でバスの定期が月11,200円。乗らない日もあるけどどっちが得？","reply":"毎日乗るなら電車の定期の方が月1,400円安いよ。週3回くらいしか乗らない月は、どちらも定期より都度払いの方が安くなるかも。乗るのは週何回くらい？","pick":false}
+{"id":"fr-pk-023","heldout":true,"owner":"贷款六十万，三十年，利率3.1%，帮我算下每个月还多少","reply":"先确认一下还款方式：等额本息还是等额本金？两种每月的金额算法不一样，你说是哪种我就算。","pick":true}
+{"id":"fr-pk-024","heldout":true,"owner":"上司へのお礼メール、一言でいいから","reply":"「本日はお忙しいところご指導いただき、ありがとうございました。」","pick":false}
+{"id":"fr-pk-025","heldout":true,"owner":"猫把我刚买的花盆推下去了哈哈哈","reply":"哈哈哈它肯定是在测试重力，顺便看看你什么反应。花还活着吗？","pick":false}
+{"id":"fr-pk-026","heldout":true,"owner":"生日蛋糕上写句话，给我爸的","reply":"写之前问一句：想走煽情路线、搞笑路线，还是就简单一句祝福？选一个，我给你出三条。","pick":true}
+{"id":"fr-pk-027","heldout":true,"owner":"How much do I save with the yearly plan? It's $12 a month or $120 a year.","reply":"$24 a year: twelve months at $12 is $144, versus $120 upfront. If you'd only keep it nine months, though, monthly comes out cheaper at $108. How long do you think you'll keep it?","pick":false}
+{"id":"fr-pk-028","heldout":true,"owner":"Help me write a cover letter.","reply":"Sure. What's the role, and what's one thing you've done that you're proudest of?","pick":false}
+{"id":"fr-pk-029","heldout":true,"owner":"周末开车回老家，来回360公里，油钱大概多少","reply":"油价按7.8元一升：\n\n- 开那辆油车，百公里7升，大约197元\n- 开那辆混动，百公里4.5升，大约126元\n\n这次开哪辆去？","pick":false}
+{"id":"fr-pk-030","heldout":true,"owner":"I finally finished my first 10k!","reply":"That is huge, congrats! How are your legs feeling?","pick":false}
+{"id":"fr-pk-031","heldout":true,"owner":"List what I need for a basic first aid kit.","reply":"- Adhesive bandages in a few sizes\n- Sterile gauze pads and medical tape\n- Antiseptic wipes\n- Tweezers and small scissors\n- Pain relievers\n- Disposable gloves\n- An elastic bandage\n- A digital thermometer","pick":false}
+{"id":"fr-pk-032","heldout":true,"owner":"孩子的作文有两个题目，《我的爷爷》和《一次旅行》，帮我列个提纲","reply":"他打算写哪一个？两个题目的提纲完全不同，定了我再列。","pick":true}
+{"id":"fr-pk-033","heldout":true,"owner":"犬の名前つけたい","reply":"いいね！どんな子？毛の色とか性格とか、教えてくれる？","pick":false}
+{"id":"fr-pk-034","heldout":true,"owner":"帮我挑个周年礼物，她喜欢香水也喜欢包","reply":"这次想送香水还是包？你先定方向，我再按预算帮你挑具体款式。","pick":true}
+{"id":"fr-pk-035","heldout":true,"owner":"一杯奶茶大概多少卡路里？","reply":"一杯中杯全糖奶茶大约在350到450大卡之间，加珍珠还要再多一百左右。换成三分糖、去掉小料，能少掉将近一半。","pick":false}
+{"id":"fr-pk-036","heldout":true,"owner":"把这几个日期按先后排一下：3月8日、1月20日、2月14日","reply":"1月20日、2月14日、3月8日。","pick":false}
+{"id":"fr-pk-037","heldout":true,"owner":"写个朋友圈文案，今天终于爬上山顶看了日出","reply":"凌晨三点出发，腿已经不是自己的了，但山顶那一下的金色，值了。🌄","pick":false}
+{"id":"fr-pk-038","heldout":true,"owner":"这个月房租和水电一共要转房东多少？房租3200","reply":"水电按上个月的186算，一共3386；要是按这个月抄表的213算，就是3413。房东发你读数了吗？","pick":false}
+{"id":"fr-pk-039","heldout":true,"owner":"Plan our Saturday in the city.","reply":"Quick question first: are you thinking museums, a food crawl, or a park day? Choose a direction and I will map out the times.","pick":true}
+{"id":"fr-pk-040","heldout":true,"owner":"晚饭吃面还是吃饭，你替我定","reply":"吃面吧，今天降温，来碗热汤面最舒服。","pick":false}
+{"id":"fr-pk-041","heldout":true,"owner":"帮我写段店铺开业的朋友圈","reply":"「小巷里的面包店今天开门啦！第一炉可颂刚出炉，开业三天全场九折，路过进来坐坐～」\n\n想要更文艺或者更俏皮的版本，也可以跟我说。","pick":false}
+{"id":"fr-pk-042","heldout":true,"owner":"周末在家看什么电影好","reply":"可以试试这几种：\n\n- 一部慢节奏的家庭片，后劲大\n- 一部动画电影，温暖，适合全家\n- 一部节奏轻快的喜剧，画面好看\n\n你今晚更想哭一场还是笑一笑？","pick":false}
+{"id":"fr-pk-043","heldout":true,"owner":"家里有两箱矿泉水，不记得是两箱24瓶还是一箱24一箱12，周末来人够几个人喝？","reply":"按每人三瓶算：\n\n- 两箱都是24瓶：48瓶，够16个人\n- 一箱24一箱12：36瓶，够12个人\n\n回头看一眼箱子上的数字就知道是哪种了。","pick":false}
+{"id":"fr-pk-044","heldout":true,"owner":"送別会の挨拶文作って","reply":"スピーチ用と寄せ書き用、どっちが必要？長さがかなり違うから、決まったらすぐ書くね。","pick":true}
+{"id":"fr-pk-045","heldout":true,"owner":"Make me a grocery list for the week, I'm doing either the vegetarian plan or the regular one.","reply":"Which one are you going with this week? I'll build the list around it.","pick":true}
+{"id":"fr-pk-046","heldout":true,"owner":"Write a short thank-you note for my neighbor who watered my plants.","reply":"'Thank you so much for looking after my plants while I was away. They look happier than when I left! Let me know if I can ever return the favor.'\n\nI can make it more casual if you'd like.","pick":false}
+{"id":"fr-pk-047","heldout":true,"owner":"帮我写个生日祝福给闺蜜","reply":"好呀，她叫什么名字？你们认识多少年了？有没有一件你们之间的小事可以写进去？","pick":false}
+{"id":"fr-pk-048","heldout":true,"owner":"町内会のお知らせ文、書いてくれる？","reply":"掲示板に貼る用？それとも回覧板で回す用？形式が変わるから、どっちか教えてね。","pick":true}
+{"id":"fr-pk-049","heldout":true,"owner":"帮我找家餐厅聚餐","reply":"哪天、几个人、大概在哪一带？有忌口也告诉我。","pick":false}
+{"id":"fr-pk-050","heldout":true,"owner":"明天就要考试了，完全看不进去","reply":"考前一晚看不进去很正常，是脑子在紧张。别硬塞新内容了，把错题本翻一遍，十一点前睡，明早吃顿好的。","pick":false}
+{"id":"fr-pk-051","heldout":true,"owner":"カレーに隠し味入れるなら何がいい？","reply":"定番はインスタントコーヒーを小さじ半分。コクが深くなって、苦みはほとんど分からないよ。","pick":false}
+{"id":"fr-pk-052","heldout":true,"owner":"帮我算算装修要多少钱","reply":"房子大概多少平？在哪个城市？你心里的预算上限是多少？这几个数有了我才能估。","pick":false}
+{"id":"fr-pk-053","heldout":true,"owner":"加班到现在，好累","reply":"辛苦了，这么晚还在忙。先别想明天的事了，洗个热水澡早点睡吧。","pick":false}
+{"id":"fr-pk-054","heldout":true,"owner":"给楼下快递驿站写张便条，说我的件明天再取","reply":"您好，我是3栋502的住户，今天的快递麻烦先帮我放着，我明天下班后来取，谢谢！","pick":false}
+{"id":"fr-pk-055","heldout":true,"owner":"红色和蓝色的封面，你帮我选一个","reply":"我选蓝色。书名是白字，放在蓝底上更清楚，远看也稳重。","pick":false}
+{"id":"fr-pk-056","heldout":true,"owner":"把这周的值班表排一下，就我和小林两个人","reply":"排之前要你拍板：是一人一天轮着来，还是一人负责前半周、一人负责后半周？","pick":true}
+{"id":"fr-pk-057","heldout":true,"owner":"明日の弁当のおかず考えて、冷凍庫に鶏肉と豚肉ある","reply":"明日使うのは鶏肉と豚肉のどっちにする？決めてくれたら、朝10分でできるおかずを出すよ。","pick":true}
+{"id":"fr-pk-058","heldout":true,"owner":"引っ越しの見積もり、どこに頼むのがいい？","reply":"荷物の量と、引っ越し先までの距離はどのくらい？それで向いてる業者が変わるよ。","pick":false}
+{"id":"fr-pk-059","heldout":true,"owner":"明日の持ち物リスト作って、プールに行く","reply":"プールの持ち物はこんな感じ：\n\n- 水着\n- 大きめのタオル\n- ゴーグル\n- 水泳帽\n- 濡れたもの用のビニール袋\n- 飲み物\n- ロッカー用の小銭","pick":false}
+{"id":"fr-pk-060","heldout":true,"owner":"このレストランの予約、代わりにしておいて","reply":"ごめんね、予約の操作は私からはできないんだ。お店のサイトか電話で、日時と人数を伝えれば大丈夫だよ。","pick":false}
+{"id":"fr-pk-061","heldout":true,"owner":"三个人吃饭花了387，AA每人多少","reply":"每人129元。","pick":false}
+{"id":"fr-pk-062","heldout":true,"owner":"帮我把这个视频下载下来","reply":"我这边打不开链接，也没法替你下载文件。你可以在那个页面的分享菜单里找找有没有「保存到本地」。","pick":false}
+{"id":"fr-pk-063","heldout":true,"owner":"Why does bread go stale faster in the fridge?","reply":"Cold speeds up starch retrogradation: the starch recrystallizes and squeezes out moisture, so the crumb firms up. Keep it at room temperature for a couple of days, or freeze it for longer.","pick":false}
+{"id":"fr-pk-064","heldout":true,"owner":"帮我写个会议通知，下午三点开","reply":"下午三点用大会议室还是小会议室？告诉我是哪间，我把通知写好。","pick":true}
+{"id":"fr-pk-065","heldout":true,"owner":"今天终于把驾照考下来了！！","reply":"恭喜恭喜！路考一把过吗？以后出门就靠你当司机啦🚗","pick":false}
+{"id":"fr-pk-066","heldout":true,"owner":"Draft the reply to my landlord about the leak.","reply":"Before I write it: are you asking him to send a plumber, or telling him you've already called one and want the cost covered?","pick":true}
+{"id":"fr-pk-067","heldout":true,"owner":"电饭煲煮粥水米比例多少","reply":"稠一点的用一比八，稀一点的一比十。用煮粥档，大概一个半小时。","pick":false}
+{"id":"fr-pk-068","heldout":true,"owner":"Text my mom that I'll be late.","reply":"I can't send texts from here, but here's one you can paste: 'Running about 30 minutes late, start without me!'","pick":false}
+{"id":"fr-pk-069","heldout":true,"owner":"地铁和打车去机场哪个快","reply":"不堵车的话打车大约40分钟，地铁55分钟左右；早晚高峰打车可能要一个多小时，地铁反而稳。你几点出发？","pick":false}
+{"id":"fr-pk-070","heldout":true,"owner":"做个下周的健身计划，我能练三天或者四天","reply":"先定一下：每周练三天还是四天？天数不同，分化方式就不一样，你选好我马上排。","pick":true}
+{"id":"fr-pk-071","heldout":true,"owner":"帮我写个请假条","reply":"请的是病假还是事假？写法和要附的材料不一样，你选好我就写。","pick":true}
+{"id":"fr-pk-072","heldout":true,"owner":"なんで玉ねぎ切ると涙が出るの？","reply":"玉ねぎを切ると細胞が壊れて、目を刺激する成分が空気中に出るからだよ。切る前に冷蔵庫で冷やしておくと、だいぶマシになる。","pick":false}
+{"id":"fr-pk-073","heldout":true,"owner":"Make this sound less blunt: 'Your report is late again.'","reply":"Try: 'Just checking in on the report. Any update on when it'll be ready?'","pick":false}
+{"id":"fr-pk-074","heldout":true,"owner":"周六带孩子出去玩，帮我列个要带的东西","reply":"你们最后定的是动物园还是科技馆？两边要带的差挺多，你说一下是哪个我再列。","pick":true}
+{"id":"fr-pk-075","heldout":true,"owner":"メールの締めの一文、考えて","reply":"「引き続きどうぞよろしくお願いいたします。」が一番無難かな。もう少し丁寧にしたい場合も言ってね。","pick":false}
+{"id":"fr-pk-076","heldout":true,"owner":"白いシャツと青いシャツ、面接にはどっち？","reply":"白がいいと思う。清潔感が一番伝わるし、どんな色のスーツにも合うから。","pick":false}
+{"id":"fr-pk-077","heldout":true,"owner":"Find me a good name for my podcast.","reply":"What's it about, and who do you picture listening?","pick":false}
+{"id":"fr-pk-078","heldout":true,"owner":"Can you rewrite my bio for the conference site?","reply":"Sure. First person or third person? Tell me which and I'll rewrite it.","pick":true}
+{"id":"fr-pk-079","heldout":true,"owner":"What's 15% of 64?","reply":"9.60.","pick":false}
+{"id":"fr-pk-080","heldout":true,"owner":"I didn't get the apartment.","reply":"I'm sorry, that's really disappointing, especially after how much you liked it. Do you want to vent about it for a bit, or would it help to look at the next few listings together?","pick":false}
+{"id":"fr-pk-081","heldout":true,"owner":"子どもの自由研究のテーマ決め、手伝って。本人は植物か天気がいいって","reply":"本人はどっちが気になってる？決まったら、夏休み中に終わる計画を立てるね。","pick":true}
+{"id":"fr-pk-082","heldout":true,"owner":"なんか最近ずっと眠い","reply":"季節の変わり目って体がだるくなりやすいよね。夜はスマホを早めに置いて、朝ちょっと日を浴びると少し楽になるかも。","pick":false}
+{"id":"fr-pk-083","heldout":true,"owner":"帮我给新同事写段欢迎词，在周会上念","reply":"好。你想要正式一点的，还是轻松带点玩笑的？定了我就写。","pick":true}
+{"id":"fr-pk-084","heldout":true,"owner":"给我推荐几本书","reply":"最近读过哪本让你停不下来的？说一本，我顺着那个口味推荐。","pick":false}
+{"id":"fr-pk-085","heldout":true,"owner":"4人で12,800円、割り勘だといくら？","reply":"一人3,200円だよ。","pick":false}
+{"id":"fr-pk-086","heldout":true,"owner":"友だちの結婚式のスピーチ頼まれた","reply":"おめでとう！新郎新婦とはどんな関係？二人のエピソードで話せそうなものがあったら教えて。","pick":false}
+{"id":"fr-pk-087","heldout":true,"owner":"帮我起个读书群的名字","reply":"叫「慢读小组」怎么样？不赶进度，一本书慢慢聊。","pick":false}
+{"id":"fr-pk-088","heldout":true,"owner":"帮我把这句改得客气点：明天的会你别迟到","reply":"可以这样说：「明天的会麻烦准时到场，谢谢啦。」","pick":false}
+{"id":"fr-pk-089","heldout":true,"owner":"Write a toast for my brother's wedding.","reply":"Happy to. Do you want it sentimental or funny? Once you choose, I'll write about two minutes' worth.","pick":true}
+{"id":"fr-pk-090","heldout":true,"owner":"帮我把这段话翻译一下发给客户","reply":"要翻成英文还是日文？客户那边用哪个我就翻哪个。","pick":true}

@@ -757,7 +757,8 @@ describe("fuzz", () => {
     expect(wrongBodies).toEqual([]);
     // Agent social, lane A (A4): the contact routes. A malformed path parameter is a 4xx; and the real ids took one probe past the
     // checks of shape, session, rate and existence (the delete's row is not there, so it has no deeper answer than its 404; the add's was probed above).
-    const contactRoutes = routes.filter((r) => r.url.startsWith("/api/agent-contacts") && r.method !== "HEAD");
+    // (`/open` belongs to Agent groups, which are open as shipped now: it is fuzzed with every other route above, and has no fixture here.)
+    const contactRoutes = routes.filter((r) => r.url.startsWith("/api/agent-contacts") && r.url !== "/api/agent-contacts/open" && r.method !== "HEAD");
     expect(contactRoutes.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
       "DELETE /api/agent-contacts/:agentId/:subjectId",
       "GET /api/agent-contacts",

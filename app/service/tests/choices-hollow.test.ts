@@ -63,9 +63,9 @@ async function work() {
   await app.agentWorker.idle();
 }
 
-it("defaults to observation with an independent probability threshold", () => {
+it("the hollow check observes and the pick check acts as shipped, each with its own probability threshold", () => {
   expect(hermetic({}).config).toMatchObject({
-    chatChoicesHollow: "observe", chatChoicesHollowAt: 0.6, chatChoicesPick: "observe", chatChoicesPickAt: 0.6,
+    chatChoicesHollow: "observe", chatChoicesHollowAt: 0.6, chatChoicesPick: "on", chatChoicesPickAt: 0.6,
   });
   expect(hermetic({ CHAT_CHOICES_HOLLOW_AT: "0.93", CHAT_CHOICES_PICK: "on", CHAT_CHOICES_PICK_AT: "0.42" }).config)
     .toMatchObject({ chatChoicesHollowAt: 0.93, chatChoicesPick: "on", chatChoicesPickAt: 0.42 });

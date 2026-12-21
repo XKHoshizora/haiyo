@@ -145,7 +145,7 @@ describe("a seeded social conversation takes a message through the write rule's 
     const { owner, v, agent } = await world();
     const seeded = await seedSocial(app, { owner, agentId: agent.id, visitor: v });
     const mine = await api(app, v, "GET", "/api/sync");
-    expect(mine.json.social).toEqual({ enabled: true });
+    expect(mine.json.social).toEqual({ enabled: true, groups: true });
     expect(mine.json.conversations.find((c: { id: string }) => c.id === seeded.conversationId)).toMatchObject({ type: "agent_social", myRole: "speaker", canSend: { ok: true } });
     const theirs = await api(app, owner, "GET", "/api/sync");
     expect(theirs.json.conversations.find((c: { id: string }) => c.id === seeded.conversationId)).toMatchObject({ type: "agent_social", myRole: "observer" });

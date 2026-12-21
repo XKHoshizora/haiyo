@@ -700,7 +700,7 @@ describe("the memory configuration", () => {
     hearsayNewAt: 0.7,
     hearsayAbuseAt: 0.6,
     hearsayMuteMs: 21_600_000,
-    hearsayMute: "observe",
+    hearsayMute: "on",
     listenShare: 0.5,
     dreamSweepMs: 900_000,
     dreamIdleMs: 10_800_000,
