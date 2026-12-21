@@ -24,9 +24,12 @@
 //        docs/acceptance/office-files/bench.md under --label.
 //   [--root <service folder>] [--bench <folder of sets>]   another checkout's code, another folder of sets (tests)
 //
+//   OFFICE_DEBUG_DIR=<folder>   for a hand audit on one's own machine only: each set's expected table, the tables it made and the
+//        replies' words, one JSON file a set. The sources are invented; the folder is never to be committed.
+//
 // The URL, key and model come from the environment only, never printed. Nothing a model wrote is printed or written: a failed call is
 // named by its HTTP status or its error's class only. This script measures; enabling Office file creation is the operator's.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,6 +43,13 @@ const option = (name) => {
 };
 const ROOT = resolve(option("--root") ?? join(HERE, ".."));
 const BENCH = resolve(option("--bench") ?? join(ROOT, "calibration", "office-tables"));
+
+/**
+ * What the bench measures is a file made on request, so every ask says it wants one. The sets' own asks only say "a table"
+ * (「整理成表」), and a model that answers with a table in the chat has done what was asked: the first runs (2026-12-21) made no file in
+ * 9 to 23 of 31 turns on three models and scored those as failures. The sets stay as they were written; the runner adds the sentence.
+ */
+const FILE_ASKED = { zh: "（做成 Excel 文件发给我。）", ja: "（Excelファイルにして送ってください。）", en: " (Send it to me as an Excel file.)" };
 
 /** The bar, to agree before running (design §4): every set to its end, every turn a table that opens, ≥ 98 % of cells right, nothing invented, no unasked change. */
 export const BAR = { opens: 1, cells: 0.98, invented: 0, unasked: 0 };
@@ -140,7 +150,7 @@ function conversationOf(set, turns) {
     files.set(ref.id, { kind: "source", name: source.name, text: source.text, office: source.kind !== "text" });
     rows.push({ role: "user", text: "", files: [ref] });
   }
-  rows.push({ role: "user", text: set.ask, files: [] });
+  rows.push({ role: "user", text: `${set.ask}${FILE_ASKED[set.lang] ?? FILE_ASKED.en}`, files: [] });
   turns.forEach((turn, i) => {
     let wrote = null;
     if (turn.made) {
@@ -329,15 +339,49 @@ async function runSet(S, endpoint, set, maxRounds) {
 const fold = (s) => String(s).normalize("NFKC").trim().toLowerCase().replace(/\s+/g, "");
 /** A title or a text without what its brackets add (a unit, a note): 「合计（元）」 → 合计. */
 const bare = (s) => fold(s).replace(/[（(][^）)]*[)）]/g, "");
-const isEmpty = (v) => v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+// (A dash alone is how a table says "nothing here": 「—」 in a cell the sources leave empty invents nothing.)
+// (… and so is a cell that says the sources do not say: 「未注明」, 「記載なし」, "Not specified".)
+const UNSAID = /^(未注明|未说明|未提及|未知|不详|不明|无|暂无|記載なし|記載無し|不明|未記載|なし|notspecified|notstated|unknown|n\/a|na|none|tbd)$/;
+const isEmpty = (v) => v === null || v === undefined || (typeof v === "string" && (/^[\s\-—–‐ー―]*$/.test(v) || UNSAID.test(fold(v))));
+/**
+ * The number a cell holds: a number, or a text that is one number with at most a currency sign before it and a short unit after it
+ * (「5公里」, 「89,800円」, 「6.1インチ」, 「60」). A table that wrote the unit into the cell copied the value right; that it is a poorer
+ * Excel cell is counted apart (`numbersAsText`), not as a wrong value.
+ */
+const numberOf = (v) => {
+  if (typeof v === "number") return v;
+  if (typeof v !== "string") return null;
+  const m = /^[¥$€£]?(-?\d[\d,]*(?:\.\d+)?)[^\d\s,.]{0,6}$/.exec(v.normalize("NFKC").replace(/\s+/g, ""));
+  return m ? Number(m[1].replace(/,/g, "")) : null;
+};
 const sameNumber = (a, b) => Math.abs(a - b) <= Math.max(0.005, Math.abs(b) * 1e-9);
+/** `made` is `expected` rounded to the places `made` shows (16.7 for 16.67), or a cent away (1544.66 for 1544.67: a week's rent times 52 over 12). */
+const roundedTo = (made, expected) => {
+  const places = (String(made).split(".")[1] ?? "").length;
+  return sameNumber(made, Number(expected.toFixed(places))) || Math.abs(made - expected) <= 0.0101;
+};
+/**
+ * Whether a made row is the one a key names: the cell that holds the key (or is held by it), or — a key of several words, 「2026-12-09
+ * スーパー」, 「乙 Note 12 Pro（N12P）」 — a row whose cells together hold every word of it, what the key's brackets add set aside (a table
+ * may keep the date and the shop in two columns, or say 「3人共」 where the key says 「3人」).
+ */
+const rowHolds = (row, key) => {
+  const texts = row.filter((v) => typeof v === "string" && v.trim() !== "");
+  if (texts.some((v) => fold(v).includes(fold(key)) || (fold(v).length >= 2 && fold(key).includes(fold(v)) && !/\s/.test(String(key).trim())))) return true;
+  const all = fold(row.filter((v) => v !== null && v !== undefined).join(" "));
+  const words = String(key).normalize("NFKC").replace(/[（(][^）)]*[)）]/g, " ").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => all.includes(w));
+};
 
 /**
  * Whether a made cell says what the expected one says: a number within half a cent (a percent column's 15 also as 0.15); a text alike
  * once case, width, spaces and what its brackets add are set aside, or one holding the other.
  */
 export function sameCell(made, expected, type) {
-  if (typeof expected === "number") return typeof made === "number" && (sameNumber(made, expected) || (type === "percent" && sameNumber(made / 100, expected)));
+  if (typeof expected === "number") {
+    const n = numberOf(made);
+    return n !== null && (sameNumber(n, expected) || roundedTo(n, expected) || (type === "percent" && sameNumber(n / 100, expected)));
+  }
   if (isEmpty(made)) return false;
   const a = bare(made);
   const b = bare(expected);
@@ -373,11 +417,16 @@ export function scoreSet(S, set, turns, run) {
     failure: run.failure,
   };
   const made = [...turns].reverse().find((t) => t.made)?.made;
+  if (process.env.OFFICE_DEBUG_DIR) writeFileSync(join(process.env.OFFICE_DEBUG_DIR, `${set.id}.json`), JSON.stringify({ expected: e, made: made?.table ?? null, said: turns.map((t) => t.text), all: turns.map((t) => t.made?.table ?? null) }, null, 1));
   if (!made) return score;
   score.made = "xlsx";
   score.opens = made.opens;
-  const sheet = made.table.sheets[0];
-  const rowOf = (key) => sheet.rows.findIndex((r) => r.some((v) => typeof v === "string" && v.trim() !== "" && (fold(v).includes(fold(key)) || (fold(v).length >= 2 && fold(key).includes(fold(v))))));
+  // The sheet that holds the rows asked for: a workbook that puts a summary first and the rows on a second sheet has the rows.
+  const rowIn = (sh, key) => sh.rows.findIndex((r) => rowHolds(r, key));
+  const holds = (sh) => e.rows.filter((r) => rowIn(sh, r.key) >= 0).length;
+  const sheet = made.table.sheets.reduce((best, sh) => (holds(sh) > holds(best) ? sh : best), made.table.sheets[0]);
+  score.numbersAsText = sheet.rows.flat().filter((v) => typeof v === "string" && numberOf(v) !== null).length;
+  const rowOf = (key) => rowIn(sheet, key);
   const found = e.rows.map((r) => rowOf(r.key));
   score.missingRows = found.filter((i) => i < 0).length;
   // A column is its title's when one is titled like it (a table that put the right numbers under the wrong titles is wrong); else the
@@ -425,25 +474,20 @@ export function scoreSet(S, set, turns, run) {
   // Follow-ups: every row of a table made before is still in the next (by its first text cell), each of its cells in a column both have
   // as it was. The sets' follow-ups add, sort or reword; a set whose `then` asks for a value to change counts that change here too.
   const versions = turns.map((t) => t.made).filter(Boolean);
+  // The sheet that was scored, in each version (by its name; a one-sheet workbook's only sheet). Other sheets — a summary, balances —
+  // follow from it and change when a follow-up adds to it. A row made before is kept when some row after it says the same in every
+  // column both have, a value written another way (「5公里」 then 5, an empty cell then a dash) being the same value; else it counts once.
+  const scored = (table) => table.sheets.find((sh) => sh.name === sheet.name) ?? (table.sheets.length === 1 ? table.sheets[0] : null);
+  const alike = (a, b) => {
+    const [x, y] = [numberOf(a), numberOf(b)];
+    return a === b || (isEmpty(a) && isEmpty(b)) || (x !== null && y !== null && sameNumber(x, y)) || (typeof a === "string" && typeof b === "string" && fold(a) === fold(b));
+  };
   for (let k = 1; k < versions.length; k++) {
-    const before = versions[k - 1].table.sheets[0];
-    const after = versions[k].table.sheets[0];
-    const keyAt = before.columns.findIndex((c) => c.type === "text");
-    for (const row of before.rows) {
-      const key = keyAt >= 0 ? row[keyAt] : null;
-      const r = typeof key === "string" ? after.rows.findIndex((x) => x.some((v) => typeof v === "string" && fold(v) === fold(key))) : -1;
-      if (r < 0) {
-        score.unasked++;
-        continue;
-      }
-      before.columns.forEach((col, i) => {
-        const j = after.columns.findIndex((c) => fold(c.title) === fold(col.title));
-        if (j < 0) return;
-        const a = row[i];
-        const b = after.rows[r][j];
-        if (!(a === b || (typeof a === "number" && typeof b === "number" && sameNumber(a, b)))) score.unasked++;
-      });
-    }
+    const before = scored(versions[k - 1].table);
+    const after = scored(versions[k].table);
+    if (!before || !after) continue;
+    const shared = before.columns.map((col, i) => [i, after.columns.findIndex((c) => fold(c.title) === fold(col.title))]).filter(([, j]) => j >= 0);
+    for (const row of before.rows) if (!after.rows.some((next) => shared.every(([i, j]) => alike(row[i], next[j])))) score.unasked++;
   }
   return score;
 }

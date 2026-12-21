@@ -32,10 +32,10 @@ const withModels = (models: unknown, extra: Record<string, string> = { TEST_UPST
 });
 
 describe("agent and metering configuration", () => {
-  test("making Office files needs an explicit deployment opt-in", () => {
-    expect(loadConfig(base).siteModelOffice).toBe("off");
-    expect(loadConfig({ ...base, SITE_MODEL_OFFICE: "" }).siteModelOffice).toBe("off");
-    expect(loadConfig({ ...base, SITE_MODEL_OFFICE: "on" }).siteModelOffice).toBe("on");
+  test("making Office files is on as shipped, and a deployment can turn it off", () => {
+    expect(loadConfig(base).siteModelOffice).toBe("on");
+    expect(loadConfig({ ...base, SITE_MODEL_OFFICE: "" }).siteModelOffice).toBe("on");
+    expect(loadConfig({ ...base, SITE_MODEL_OFFICE: "off" }).siteModelOffice).toBe("off");
     expect(() => loadConfig({ ...base, SITE_MODEL_OFFICE: "yes" })).toThrow(/SITE_MODEL_OFFICE/);
   });
 

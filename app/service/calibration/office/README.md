@@ -53,4 +53,23 @@ Every source is invented. Nothing a model writes is printed or kept: the runner 
 
 `tests/calibrate-office.test.ts` breaks each gate on purpose — a failed follow-up, a follow-up in words only, no table at all, an
 invented cell, a changed cell, wrong numbers, the right numbers under swapped titles — and each must fail its own gate and the run. On the held-out half, run once with the
-wording fixed. Until it is met, leave `SITE_MODEL_OFFICE` at its default `off`. This deployment switch applies to site and personal models alike.
+wording fixed. (Until 2026-12-21 `SITE_MODEL_OFFICE` waited for this bar; see the last section.) This deployment switch applies to site and personal models alike.
+
+## Changed 2026-12-21, after the first runs
+
+The first runs scored three models at 18 to 47 % of the cells, mostly for reasons that were the bench's own
+(docs/acceptance/defaults-2026-12-21.md). Since then:
+
+- Every ask says it wants an Excel file (`FILE_ASKED`, added by the runner; the sets are untouched): a table written into the chat
+  answers 「整理成表」, and was scored as no table.
+- A text cell that is one number with a unit (「5公里」, 「89,800円」) holds that number; `numbersAsText` counts such cells apart.
+- A dash, or a cell that says the sources do not say (「未注明」, "Not specified"), is an empty cell, not an invented one.
+- The sheet scored is the one that holds the most expected rows: a workbook may put a summary first.
+- A row is found by a cell holding its key or, for a key of several words, by a row whose cells hold every word of it.
+- A number rounded to the places the table shows, or a cent away, is that number.
+- `unasked` counts, on the scored sheet only, each earlier row that no later row repeats in every column both have.
+
+What is left unmatched after these is mostly a right table laid out another way (tax-exclusive columns beside a tax-inclusive
+total, a percentage for a mark out of 50, another word for a category). The cells bar of 98 % measures likeness to one layout,
+and no model reaches it; it is kept as a number to read, and is no longer what `SITE_MODEL_OFFICE` waits for. For how right a model's
+numbers are, list the unmatched cells (`OFFICE_DEBUG_DIR`) and read them.

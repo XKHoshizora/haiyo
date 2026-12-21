@@ -335,7 +335,7 @@ start, unlike every other variable: a chat service must not fail to boot because
 route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
 `GET /api/site`; set `10` only by the switch-on checklist under Deployment),
 `SITE_MODEL_OFFICE` (one deployment switch for Excel, Word and PDF creation with `send_file` on site and personal models alike.
-Unset, empty or `off` keeps the original text-only tool offer. Set `on` to enable all three formats. Any other value stops startup.
+Unset, empty or `on` enables all three formats (the default since 2026-12-21). `off` keeps the original text-only tool offer. Any other value stops startup.
 See Agents and runs, An Agent makes a table, and `scripts/calibrate-office.mjs`),
 `SWEEP_INTERVAL_MINUTES` (how often the server runs the attachment sweep, whole minutes, default 15, `0` turns it off, at most 1440),
 `UPLOAD_IDLE_TIMEOUT_MS` / `UPLOAD_TOTAL_TIMEOUT_MS` (an upload is cut off after this long without body bytes, default

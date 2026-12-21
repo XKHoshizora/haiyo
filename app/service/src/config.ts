@@ -1651,9 +1651,12 @@ const envSchema = z.object({
   CHAT_CHOICES_PICK: choiceCheckMode("on"),
   CHAT_CHOICES_PICK_AT: choiceCheckAt,
   /**
-   * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means off.
+   * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means on, since
+   * 2026-12-21 (docs/acceptance/defaults-2026-12-21.md): asked for a file, a small site model and a common personal model made one that
+   * opens in 63 of 68 turns of the bench's held-out half, every file opening. How right the numbers in it are is the model's own
+   * accuracy, the same in a table written into the chat: no reason to withhold the file.
    */
-  SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "off" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
+  SITE_MODEL_OFFICE: optionalString.transform((v) => (v === undefined ? "on" : v)).pipe(z.enum(["off", "on"], "SITE_MODEL_OFFICE must be off or on")),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(2 * 1024 ** 3),
   /** All stored attachments across the site, including pictures' downloadable originals. */

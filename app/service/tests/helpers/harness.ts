@@ -354,7 +354,10 @@ export function useApp(
     const quiet = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
     // The requests the tests hold word for word are the arrangement without prompt caching, unless the file's REPLY names
     // `promptCache`: the arrangement with it, the shipped one, has files of its own (tests/prompt-cache*.test.ts).
-    const config = (env?.REPLY ?? "").includes("promptCache") ? quiet : { ...quiet, reply: { ...quiet.reply, promptCache: "off" as const } };
+    const plain = (env?.REPLY ?? "").includes("promptCache") ? quiet : { ...quiet, reply: { ...quiet.reply, promptCache: "off" as const } };
+    // Nor is `send_file` offered with its Office kinds unless the file's env names SITE_MODEL_OFFICE: the tool lists the tests hold are
+    // the ones without them, and the Office kinds have files of their own (tests/send-table.test.ts, tests/send-document.test.ts).
+    const config = env?.SITE_MODEL_OFFICE !== undefined ? plain : { ...plain, siteModelOffice: "off" as const };
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
     // External Agents' rows a run that was cut short left behind (afterAll, below, clears a finished file's): the app must not be built
     // wired by them (wire.ts reads at build whether any exists). One cheap look; nothing to do on a schema below 103.
