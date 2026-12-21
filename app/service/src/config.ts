@@ -955,7 +955,8 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
  * A `null` threshold is a closed gate: the judgement is not asked and the answer is "nobody" (thresholds are set only from a measurement).
  */
 export interface FriendsConfig {
-  /** Agent groups. Closed until the whole-conversation bench has passed and the owner accepts it. Independent of the pair judgements. */
+  /** Agent groups. Open: the whole-conversation bench passed on 2026-12-21 with `groupAddressedAt` 0.8 (docs/acceptance/agent-friends/groups.md).
+   * They still need `SOCIAL.enabled`. Independent of the pair judgements. */
   groups: boolean;
   /** The old yes still reads a person's request for quiet. The three questions measured on 2026-12-15 have their own cutoffs.
    * Until whole exchanges have been measured too, count what an Agent could add to another Agent's line without queuing it. */
@@ -1021,9 +1022,11 @@ export interface FriendsConfig {
 
 export const friendsSchema = z
   .strictObject({
-    groups: z.boolean().default(false),
+    groups: z.boolean().default(true),
     groupAt: z.number().positive().max(1).default(0.5),
-    groupAddressedAt: z.number().positive().max(1).default(0.5),
+    // 0.8, measured 2026-12-21: at 0.5 a line to nobody in particular drew Agents (75 wrong turns in 828 judgements); real addresses
+    // scored 0.94 and above, the wrong ones 0.75 and below.
+    groupAddressedAt: z.number().positive().max(1).default(0.8),
     groupAddsAt: z.number().positive().max(1).default(0.85),
     groupClosingAt: z.number().positive().max(1).default(0.5),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),

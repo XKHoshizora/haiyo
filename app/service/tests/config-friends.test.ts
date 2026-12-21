@@ -17,9 +17,9 @@ const base = {
 describe("FRIENDS", () => {
   test("the defaults: half of the one number, the far fuse at 200, both judgements open (START at its measured 0.6), the friends' judge bucket as designed", () => {
     expect(loadConfig({ ...base }).friends).toEqual({
-      groups: false,
+      groups: true,
       groupAt: 0.5,
-      groupAddressedAt: 0.5,
+      groupAddressedAt: 0.8,
       groupAddsAt: 0.85,
       groupClosingAt: 0.5,
       groupTalk: "observe",

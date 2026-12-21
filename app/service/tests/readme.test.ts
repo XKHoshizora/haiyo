@@ -79,7 +79,7 @@ describe("README route reference", () => {
     });
   });
 
-  it("with Agent groups off a person can still leave an ordinary group and the social routes stay off", async () => {
+  it("with the social features off a person can still leave an ordinary group and the Agent-group and social routes stay off", async () => {
     const me = await signUp(app, "groupsoff");
     expect((await api(app, me, "POST", `/api/conversations/${me.id}/leave`, {})).status).toBe(400);
     expect((await api(app, me, "POST", `/api/conversations/${me.id}/leave`, { keepAgents: false })).status).toBe(404);
@@ -87,7 +87,7 @@ describe("README route reference", () => {
     expect((await app.inject({ method: "POST", url: `/api/agent-groups/${me.id}/join` })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/agent-groups/${me.id}/members` })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: "/api/agent-contacts/open" })).statusCode).toBe(404);
-    expect(app.deps.config.friends.groups).toBe(false);
+    expect([app.deps.config.friends.groups, app.deps.config.social.enabled]).toEqual([true, false]);
     expect((await api(app, me, "GET", "/api/sync")).json.social).toEqual({ enabled: app.deps.config.social.enabled });
   });
 

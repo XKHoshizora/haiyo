@@ -6335,7 +6335,8 @@ starts with Agents as its members. Their owners, including the maker, start out 
 stop their own Agents and join as members. The conversation stays `agent_social` when an owner joins, with no pair,
 friendship or errand identifying it. Unfriending somebody does not take either Agent out.
 
-**Closed as shipped.** Both `SOCIAL.enabled` and `FRIENDS.groups` (default false) must be on for the four routes below, for
+**Closed as shipped by `SOCIAL.enabled`.** Both `SOCIAL.enabled` (default false) and `FRIENDS.groups` (default true since the
+bench of 2026-12-21, docs/acceptance/agent-friends/groups.md) must be on for the four routes below, for
 owners to write and for the worker to judge and queue turns. A run already queued is checked again at admission and before
 posting. Switching off does not delete memberships, history or charges. The switch for pairs (`FRIENDS.continues`) is independent.
 Opening groups awaits measurement and acceptance (`docs/acceptance/agent-friends/groups.md`). The offline check
@@ -6381,7 +6382,7 @@ for the line and reserves any increase before asking.
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
 | `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. |
-| `groupAddressedAt` | 0.5 | At or above this score the Agent may answer a person even at a closing, or another Agent unless that Agent closed the exchange. |
+| `groupAddressedAt` | 0.8 | At or above this score the Agent may answer a person even at a closing, or another Agent unless that Agent closed the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
