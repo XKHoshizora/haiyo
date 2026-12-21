@@ -200,10 +200,16 @@ function AlbumCell({ msg, item, place, of }) {
   );
 }
 
-/** A sent file among several, or one an Agent handed over: an SVG is shown as its picture, anything else is its card. */
-function SentFile({ item }) {
-  const Shown = isSvgName(item.name) ? SvgFile : FileCard;
-  return <Shown name={item.name} size={item.size} mime={item.mime} url={item.url} />;
+/** A single file keeps its media player or upload card. Every file card shows its preview in the same place. */
+function SentFile({ item, msg }) {
+  const { name, size, mime, url, preview } = item;
+  if (isSvgName(name)) return <SvgFile name={name} size={size} mime={mime} url={url} upload={msg?.upload} />;
+  return (
+    <>
+      {msg ? <MediaBody msg={msg} /> : <FileCard name={name} size={size} mime={mime} url={url} />}
+      {preview && (preview.title !== undefined ? <DocumentPreview preview={preview} /> : <TablePreview preview={preview} name={name} />)}
+    </>
+  );
 }
 
 /**
@@ -290,13 +296,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   if (msg.kind === "image" || msg.kind === "file")
     return (
       <>
-        {msg.kind === "image" ? (
-          <ImageBody msg={msg} />
-        ) : isSvgName(msg.text) ? (
-          <SvgFile name={msg.text} size={msg.attachment.size} mime={msg.attachment.mime} url={msg.attachment.url} upload={msg.upload} />
-        ) : (
-          <MediaBody msg={msg} />
-        )}
+        {msg.kind === "image" ? <ImageBody msg={msg} /> : <SentFile item={msg.attachment} msg={msg} />}
         <Caption msg={msg} quote={quote} />
       </>
     );
@@ -327,7 +327,6 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
         {msg.files.map((item) => (
           <li key={item.id}>
             <SentFile item={item} />
-            {item.preview && (item.preview.title !== undefined ? <DocumentPreview preview={item.preview} /> : <TablePreview preview={item.preview} name={item.name} />)}
           </li>
         ))}
       </ul>

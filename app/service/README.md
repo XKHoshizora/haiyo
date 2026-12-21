@@ -8249,13 +8249,15 @@ what looks like one is what someone wrote.
   GB18030/GBK, Big5, Shift_JIS or EUC-KR (its first 4 MB): its visible text only — no comments, tracked deletions (of text,
   rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas — extracted
   afresh for every call by one short-lived child process
-  (empty environment, permission flags, 15 s, one at a time and four waiting per process), nothing kept between calls.
+  (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
+  The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.
+  An Agent that needs the slot stops a preview and takes its place as soon as the child exits. All four waiting places remain available.
   The first page of an Office file notes `只读了看得见的文字，批注、删掉的修订、隐藏的内容和公式都没读。`. Refusals:
   `这个文件太大了，读不了。` · `读这个文件花的时间太长，没读出来。` · `这个文件坏了，或者设了密码，读不了。` ·
   `这是旧版的 Office 文件，读不了；存成 .docx、.xlsx 或 .pptx 就能读。` · (an old container whose directory names an
   `EncryptedPackage`, or named as a modern Office file) `这个 Office 文件设了打开密码，内容是加密的，读不了；要发它的人去掉密码再发一次。` ·
   `认不出这个文件的文字编码；存成 UTF-8 就能读。` ·
-  `现在要读的文件太多，过一会儿再试。` · `现在读不了这个文件，过一会儿再试。`. Only `read_file` does this: the context, external
+  `现在要读的文件太多，过一会儿再试。` · `现在读不了这个文件，过一会儿再试。`. The context, external
   Agents' `read_attachment` and errands never start a child.
 
 A tool's own refusal (an output `{"error": …}`) is sent to the model as it is and looks nothing up (What a reply looked
@@ -8685,7 +8687,7 @@ files' names (guarded with the rest); a number in a row citing a file read in th
 1900 date system, number formats by type and decimals, a unit in its column's header, widths counting East Asian characters twice, the
 language's Office font) and read back with our own reader; one that reads differently is refused. Beside the file the structure as it
 was made — calc cells and totals in it — and the first five rows of six columns are kept (`attachments.made`, `preview`): the wire's
-`files[].preview` (one more query, only when a reply carries a file it wrote, each file only as the message that carries it),
+`files[].preview` (one query shared with uploads, each file only as the message that carries it),
 `read_file` on the file (that structure, with `MADE_NOTE`, by pages from `from` like any file), and a later reply's record of the reply
 that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
@@ -9837,6 +9839,20 @@ upload); downloads have no range support, so an interrupted one starts over. A b
 only after the upload total timeout plus a minute (Blobs nothing references, below). Until the upload's checks have
 passed, its body is under the 30-second body deadline every request starts with (see Configuration): a refused or
 signed-out upload cannot keep a connection busy.
+
+**File previews.** After storing the bytes, before taking the send locks, the upload may read the first 8,000 characters
+(`PREVIEW_CHARS`, design 2026-12-22). One 2 s deadline (`PREVIEW_WAIT_MS`) covers the blob reads and the child together.
+It uses the same reader as `read_file` above, including its 20 MiB Office limit and its in-process UTF-8 path, without the
+truncation mark. Pictures, video, audio and PDFs are skipped. If reading is off or busy, the file is refused or empty, or the
+attempt fails or times out, the upload proceeds with the card alone. There is no retry, later update or charge. Each attempt
+logs only `file_preview`, its outcome (`made`, `none`, `busy`, `off`, `slow` or `failed`) and the format when known.
+
+The attachment's own insert keeps `preview` with `made` null. The upload answer is unchanged. Once sent, the preview travels
+with the message to its readers in `attachment.preview` or `attachments[].preview` (also on the album's compatibility first
+file). Recall or removal takes it away with the file. A workbook shows the first visible sheet's first non-empty row as
+titles and up to five more rows, at most six columns and 40 characters per cell. Values are as read (0.15 for 15%).
+A document, slides or text shows a title and up to three more lines, each at most 60 characters. Uploads have no row,
+column or page counts. Existing uploads are left alone.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates

@@ -680,13 +680,16 @@ export async function toWireForReaders(
       }
     }
   }
+  // A preview travels only with the message that owns the file. All readers share one lookup for uploads and made files.
+  const files = msgs.flatMap((m) => {
+    if (!shownToAnyone.has(m.id) || m.body.removed === true) return [];
+    const attached = m.kind === "file" ? attachmentsOf(m.body) : m.kind === "text" ? replyFilesOf(m.body) : [];
+    return attached.filter((f) => !f.inline).map((f) => ({ id: f.id, messageId: m.id }));
+  });
+  const previews = await previewsOf(q, files);
   // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
   // of the Agent that drew it alone — read from the picture's record by its attachment, in one more query, only when a message here
   // carries a picture at all (no message does until the switch has been on: the queries are otherwise the ones they were).
-  // The workbooks an Agent's reply made (design 2026-12-16 §3): the first rows each one's card shows, to every reader of the reply — read
-  // from the file's own row in one more query, only when a reply here carries a file it wrote at all.
-  const written = msgs.flatMap((m) => (m.kind === "text" && shownToAnyone.has(m.id) ? replyFilesOf(m.body).map((f) => ({ id: f.id, messageId: m.id })) : []));
-  const previews = await previewsOf(q, written);
   const pictured = msgs.flatMap((m) => {
     const picture = m.kind === "text" && shownToAnyone.has(m.id) ? replyPictureOf(m.body) : null;
     return picture === null ? [] : [{ id: m.id, attachmentId: picture.id }];
@@ -876,10 +879,19 @@ export async function toWireForReaders(
         list.push(wire);
         continue;
       }
-      // A file it made: its preview, under its card (that message's own file only).
-      if (wire.files && previews.size > 0) {
-        const at = (f: { id: string }) => `${m.id}/${f.id.toLowerCase()}`;
-        wire.files = wire.files.map((f) => (previews.has(at(f)) ? { ...f, preview: previews.get(at(f))! } : f));
+      if (previews.size > 0) {
+        const withPreview = (f: AttachmentRef): AttachmentRef => {
+          const preview = previews.get(`${m.id}/${f.id.toLowerCase()}`);
+          return preview ? { ...f, preview } : f;
+        };
+        if (wire.files) wire.files = wire.files.map(withPreview);
+        if (wire.attachments) {
+          const album = wire.attachments.map(withPreview);
+          if (isAlbumFiles(album)) {
+            wire.attachments = album;
+            wire.attachment = album[0];
+          }
+        } else if (wire.kind === "file" && wire.attachment) wire.attachment = withPreview(wire.attachment);
       }
       // A reply's picture that has its original kept: its size and type, to whoever is shown the reply.
       const kept = originalOf.get(m.id);

@@ -956,14 +956,16 @@ export const PREVIEW_CELL_MAX = 40;
 export interface Preview {
   columns: string[];
   rows: string[][];
-  rowCount: number;
-  columnCount: number;
+  rowCount?: number;
+  columnCount?: number;
 }
 
-const cut = (s: string, max: number): string => {
-  const chars = Array.from(s.replace(/\n/g, " "));
+export const shortenCell = (s: string, max: number): string => {
+  const chars = Array.from(s);
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("");
 };
+
+const cut = (s: string, max: number): string => shortenCell(s.replace(/\n/g, " "), max);
 
 /** The table's words, for its language. */
 export const wordsOf = (table: Table): string[] => table.sheets.flatMap((s) => [s.name, ...s.columns.map((c) => c.title), ...s.rows.flatMap((r) => r.filter((v): v is string => typeof v === "string"))]);

@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { PREVIEW_CELL_MAX, PREVIEW_COLUMNS, PREVIEW_ROWS } from "../src/attachments/making/table.ts";
+import { isPreview } from "../src/attachments/making/store.ts";
+import { previewFromText } from "../src/attachments/reading/preview.ts";
+
+describe("the opening of a workbook", () => {
+  it("the first non-empty row is padded to the widest kept row and the next sheet never contributes", () => {
+    const page = "## 价格\n1\t\t \n3\t报价\n4\tA\\tB\tC\\nD\tE\\\\F\t\\\\n\t0.15\t6\t7\n5\t苹果\n## 其他\n1\t另一张表";
+    const preview = previewFromText("xlsx", page);
+    expect(preview).toStrictEqual({
+      columns: ["报价", "", "", "", "", ""],
+      rows: [["A\tB", "C\nD", "E\\F", "\\n", "0.15", "6"], ["苹果"]],
+    });
+    expect(isPreview(preview)).toBe(true);
+    expect(isPreview({ ...preview, rowCount: -1 })).toBe(false);
+    expect(isPreview({ ...preview, columnCount: "6" })).toBe(false);
+  });
+
+  it("a partial page has no counts and a wider row beyond the preview does not widen its titles", () => {
+    const long = "🍐".repeat(PREVIEW_CELL_MAX + 1);
+    const rows = Array.from({ length: PREVIEW_ROWS }, (_, i) => (i + 2) + "\t" + long + "\t" + i);
+    const page = ["## Sheet", "1\t" + long, ...rows, "7\t" + "x\t".repeat(PREVIEW_COLUMNS)].join("\n");
+    const cut = "🍐".repeat(PREVIEW_CELL_MAX - 1) + "…";
+    expect(previewFromText("xlsx", page)).toStrictEqual({ columns: [cut, ""], rows: rows.map((_, i) => [cut, String(i)]) });
+    expect(previewFromText("xlsx", "## Sheet\n1\tA")).toStrictEqual({ columns: ["A"], rows: [] });
+  });
+
+  it("an empty first sheet or a page with no cells gives no preview", () => {
+    for (const page of ["", "## A\n## B\n1\tB", "## A\n1\t\t\n2\t ", "## Sheet\n12"]) expect(previewFromText("xlsx", page)).toBeNull();
+  });
+});
+
+describe("the opening of a document", () => {
+  it.each(["docx", "pptx", "text"] as const)("%s shows its first four non-empty lines without slide headings or page counts", (kind) => {
+    const long = "🌏".repeat(61);
+    const text = "\r\n## 第 1 页\r\n " + long + "\n \n第一行\n## 第 12 页\n" + long + "\r最后一行\n更多";
+    const cut = "🌏".repeat(59) + "…";
+    expect(previewFromText(kind, text)).toStrictEqual({ title: cut, lines: ["第一行", cut, "最后一行"] });
+    expect(previewFromText(kind, "## 第 1 页\n \n\t")).toBeNull();
+    expect(previewFromText(kind, "## 标题")).toStrictEqual({ title: "## 标题", lines: [] });
+  });
+});

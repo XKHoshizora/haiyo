@@ -52,7 +52,7 @@ export function isMadeDocument(v: unknown): v is MadeDocument {
 export const isMade = (v: unknown): v is Made => isTable(v) || isMadeDocument(v);
 
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
-/** Whether `v` is a preview `nameMade` writes: a table's first rows, or a document's title and first lines (and a PDF's pages). */
+/** A page read from an upload tells us nothing about the size of the whole table. */
 export function isPreview(v: unknown): v is Preview | DocumentPreview {
   if (!isRecord(v)) return false;
   if (typeof v.title === "string") return strings(v.lines) && (v.pages === undefined || (Number.isSafeInteger(v.pages) && (v.pages as number) > 0));
@@ -60,10 +60,8 @@ export function isPreview(v: unknown): v is Preview | DocumentPreview {
     strings(v.columns) &&
     Array.isArray(v.rows) &&
     v.rows.every(strings) &&
-    Number.isSafeInteger(v.rowCount) &&
-    Number.isSafeInteger(v.columnCount) &&
-    (v.rowCount as number) >= 0 &&
-    (v.columnCount as number) >= 0
+    (v.rowCount === undefined || (Number.isSafeInteger(v.rowCount) && (v.rowCount as number) >= 0)) &&
+    (v.columnCount === undefined || (Number.isSafeInteger(v.columnCount) && (v.columnCount as number) >= 0))
   );
 }
 

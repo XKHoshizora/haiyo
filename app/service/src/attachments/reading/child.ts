@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { ReadKind } from "./launch.ts";
 import type { Emitter } from "./scan.ts";
 import type { Zip } from "./zip.ts";
 
@@ -8,7 +9,7 @@ import type { Zip } from "./zip.ts";
  * tests Node runs this file by stripping its types), and nothing of the service is imported but what reading needs.
  *
  * Jobs: `office` reads a .docx, .xlsx or .pptx — which one is decided by the part the zip holds, never by a name or type — and
- * answers `{ ok, end }` and the characters `[from, chars)` of its text (`end`: the text ended there), or `{ ok: false, code }`
+ * answers `{ ok, kind, end }` and the characters `[from, chars)` of its text (`end`: the text ended there), or `{ ok: false, code }`
  * (zip.ts `ReadCode`). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
  * encodings text.ts knows, the same way. `limits` reports the process's data limit (`RLIMIT_DATA`, launch.ts) as /proc/self/limits gives it (null where there is
  * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
@@ -21,7 +22,7 @@ import type { Zip } from "./zip.ts";
 
 /** The reading modules, loaded by `load`. */
 interface Readers {
-  formats: ReadonlyArray<readonly [string, (zip: Zip, out: Emitter) => Promise<void>]>;
+  formats: ReadonlyArray<readonly [string, Exclude<ReadKind, "text">, (zip: Zip, out: Emitter) => Promise<void>]>;
   scan: typeof import("./scan.ts");
   readText: (typeof import("./text.ts"))["readText"];
   readZip: (typeof import("./zip.ts"))["readZip"];
@@ -38,9 +39,9 @@ async function load(): Promise<Readers> {
   ]);
   return {
     formats: [
-      [docx.DOCX_MAIN, docx.readDocx],
-      [xlsx.XLSX_MAIN, xlsx.readXlsx],
-      [pptx.PPTX_MAIN, pptx.readPptx],
+      [docx.DOCX_MAIN, "docx", docx.readDocx],
+      [xlsx.XLSX_MAIN, "xlsx", xlsx.readXlsx],
+      [pptx.PPTX_MAIN, "pptx", pptx.readPptx],
     ],
     scan,
     readText: text.readText,
@@ -110,7 +111,7 @@ function page(job: Job): { from: number; chars: number } {
  * Runs `read` into a page: its text and whether the text ended there — not when it went on (`Stop`), nor when the bytes read were
  * only the file's beginning (`complete` false).
  */
-async function paged(r: Readers, job: Job, read: (out: Emitter) => Promise<void> | void, complete = true): Promise<void> {
+async function paged(r: Readers, job: Job, kind: ReadKind, read: (out: Emitter) => Promise<void> | void, complete = true): Promise<void> {
   const { from, chars } = page(job);
   const out = new r.scan.Emitter(from, chars);
   let end = complete;
@@ -120,14 +121,14 @@ async function paged(r: Readers, job: Job, read: (out: Emitter) => Promise<void>
     if (!(err instanceof r.scan.Stop)) throw err;
     end = false;
   }
-  answer({ ok: true, end }, out.page);
+  answer({ ok: true, kind, end }, out.page);
 }
 
 /** The office reader the zip calls for: exactly one of the three main parts. */
-function officeReader(r: Readers, zip: Zip): (zip: Zip, out: Emitter) => Promise<void> {
+function officeReader(r: Readers, zip: Zip): Readers["formats"][number] {
   const present = r.formats.filter(([main]) => zip.entries.has(main));
   if (present.length !== 1) throw new r.scan.ReadError("not_document", "none of the three formats, or more than one");
-  return present[0]![1];
+  return present[0]!;
 }
 
 /** The soft data limit (`RLIMIT_DATA`) from /proc/self/limits, in bytes; null where there is no such file or no limit. */
@@ -164,12 +165,12 @@ async function run(r: Readers): Promise<void> {
   switch (job.kind) {
     case "office": {
       const zip = r.readZip(bytes);
-      const read = officeReader(r, zip);
-      return paged(r, job, (out) => read(zip, out));
+      const [, kind, read] = officeReader(r, zip);
+      return paged(r, job, kind, (out) => read(zip, out));
     }
     case "text": {
       const complete = job.complete === true;
-      return paged(r, job, (out) => r.readText(bytes, complete, out), complete);
+      return paged(r, job, "text", (out) => r.readText(bytes, complete, out), complete);
     }
     case "limits":
       return answer({ ok: true, limit: dataLimit() });

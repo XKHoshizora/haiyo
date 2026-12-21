@@ -20,6 +20,7 @@ export interface NewAttachment {
   /** Decided by the server from the bytes. */
   mime: string;
   inline: boolean;
+  preview?: AttachmentRef["preview"] | null;
 }
 
 /** Sent and unsent together, in one scan. Downloadable originals take site space but do not use the Agent's allowance. */
@@ -70,9 +71,9 @@ async function storeAttachment(t: Tx, a: NewAttachment, config: AttachmentQuotas
   await lockSpace(t, config, a.uploaderId, a.size);
   await releaseBlob(t, a.blobKey);
   const { rows } = await t.query<{ id: string }>(
-    `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
-     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime, a.inline],
+    `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline, preview)
+     values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) returning id`,
+    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime, a.inline, a.preview ?? null],
   );
   return { id: rows[0]!.id, name: a.name, size: a.size, inline: a.inline };
 }

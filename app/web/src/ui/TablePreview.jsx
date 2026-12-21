@@ -4,9 +4,8 @@ import React from "react";
 const NUMBER = /^[+-]?[\d,]+(\.\d+)?%?$/;
 
 /**
- * The first rows of a table an Agent's reply made (design 2026-12-16 §3; the wire's `files[].preview`, data/viewmodel.js
- * `tablePreviewOf`), small and quiet under its file card: its column titles, at most five rows of six columns as they show in the file,
- * and how many rows and columns it has in all. Wider than the column, it scrolls sideways inside itself; the page never does.
+ * The first rows under a workbook's card. Only a table made here has known totals.
+ * Wider than the column, it scrolls sideways inside itself; the page never does.
  */
 export function TablePreview({ preview, name }) {
   // A column of numbers is set to the right, its title too (a column with nothing in it stays as text is).
@@ -40,16 +39,17 @@ export function TablePreview({ preview, name }) {
           </tbody>
         </table>
       </div>
-      <figcaption>
-        共 {preview.rowCount} 行 · {preview.columnCount} 列
-      </figcaption>
+      {preview.rowCount !== undefined && preview.columnCount !== undefined && (
+        <figcaption>
+          共 {preview.rowCount} 行 · {preview.columnCount} 列
+        </figcaption>
+      )}
     </figure>
   );
 }
 
 /**
- * The beginning of a Word file or a PDF an Agent's reply made (design 2026-12-16 §3; the wire's `files[].preview` with a `title`), small
- * and quiet under its card: its title, its first lines, and a PDF's pages.
+ * A document's title and first lines under its card. A PDF made here also has a page count.
  */
 export function DocumentPreview({ preview }) {
   return (

@@ -14,6 +14,10 @@ import { isMissingBlob, newBlobKey, type BlobStore, type ByteRange } from "./blo
 import { sanitizeFileName } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
+import { readingLauncher } from "./reading/gate.ts";
+import { takeSlotNow, type ReadKind } from "./reading/launch.ts";
+import { readPage } from "./reading/page.ts";
+import { previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
 import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
@@ -282,6 +286,54 @@ function stopReading(req: FastifyRequest): void {
 
 const attachmentView = z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean() });
 
+export const PREVIEW_WAIT_MS = 2_000;
+export const PREVIEW_CHARS = 8_000;
+
+/** An upload gets one chance at the reader. The same deadline covers both reads of the blob and the child. */
+async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downloadable) {
+  // The web shows an SVG by name as a drawing even when the sniffer kept its markup opaque.
+  if (file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime) || file.mime === "application/pdf") return null;
+  let kind: ReadKind | "unknown" = "unknown";
+  let outcome: "made" | "none" | "busy" | "off" | "slow" | "failed" = "failed";
+  try {
+    const launcher = readingLauncher();
+    if (!launcher) {
+      outcome = "off";
+      return null;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const slot = takeSlotNow(() => controller.abort("busy"));
+    if (!slot) {
+      outcome = "busy";
+      return null;
+    }
+    const timer = setTimeout(() => controller.abort("slow"), PREVIEW_WAIT_MS);
+    try {
+      // The upload can answer as soon as it gives up. The next child must wait for this one to exit.
+      const stopped = new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null), { once: true }));
+      const reading = readPage(blobs, file, { from: 0, chars: PREVIEW_CHARS, signal }, { launcher }).finally(slot.release);
+      const page = await Promise.race([reading, stopped]);
+      if (!page || signal.aborted) {
+        outcome = signal.reason === "busy" ? "busy" : "slow";
+        return null;
+      }
+      if (!page.ok) {
+        outcome = page.code === "failed" || page.code === "missing" ? "failed" : page.code === "timeout" ? "slow" : "none";
+        return null;
+      }
+      kind = page.kind;
+      const preview = previewFromText(kind, page.text);
+      outcome = preview ? "made" : "none";
+      return preview;
+    } finally {
+      clearTimeout(timer);
+    }
+  } finally {
+    req.log.info({ metric: "file_preview", outcome, kind });
+  }
+}
+
 export function registerAttachmentRoutes(app: FastifyInstance): void {
   const { db, config, blobs, uploads } = app.deps;
 
@@ -318,14 +370,11 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
       // S3-2). Every other file is the person's document, kept as sent.
       const kept = inline ? await withoutMetadata({ db, blobs }, key, file.size, req.log) : { key, size: file.size };
       blobKey = kept.key;
+      const storedFile = { blobKey, name: file.name, size: kept.size, mime, inline };
+      // Even a failure logging the attempt must stay out of the cleanup that discards a failed upload's bytes.
+      const preview = await uploadPreview(req, blobs, storedFile).catch(() => null);
       // The right to send may have gone while the bytes streamed: re-checked under the send locks.
-      const stored = await db.tx((t) =>
-        insertAttachment(
-          t,
-          { conversationId, uploaderId, blobKey: kept.key, name: file.name, size: kept.size, mime, inline },
-          config,
-        ),
-      );
+      const stored = await db.tx((t) => insertAttachment(t, { conversationId, uploaderId, ...storedFile, preview }, config));
       return reply.code(201).send(stored);
     } catch (err) {
       await discardBlob({ db, blobs }, blobKey, req.log);

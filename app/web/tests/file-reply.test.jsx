@@ -6,6 +6,7 @@ import "./markdown-ready.js";
 import { openReplyChat as openChat, row } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
+import { album } from "./albums.js";
 import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
 import { installBrowser } from "./harness.jsx";
 import { toView } from "../src/data/viewmodel.js";
@@ -74,6 +75,26 @@ describe("the views built from the wire", () => {
   const model = (messages) =>
     M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]);
 
+  it("a person's file keeps a valid opening and drops malformed lines, cells or counts", () => {
+    const preview = { title: "草案", lines: ["第一段"] };
+    const table = { columns: ["名称"], rows: [["苹果"]] };
+    const attached = (n, p) => ({ ...file(n, "文档", "application/octet-stream"), preview: p });
+    const messages = [
+      wire(A1, 1, ME_ID, "", { kind: "file", attachment: attached(1, preview) }),
+      album(A1, 2, ME_ID, [
+        attached(2, table),
+        attached(3, { ...preview, lines: [null] }),
+        attached(4, { ...table, rows: [[42]] }),
+        attached(5, { ...table, columnCount: -1 }),
+        attached(6, { ...table, rowCount: null }),
+      ]),
+    ];
+    const [one, many] = toView(model(messages), { now: Date.now() }).convs[A1].messages;
+    expect(one.attachment.preview).toStrictEqual(preview);
+    expect(many.attachments[0].preview).toStrictEqual(table);
+    for (const item of many.attachments.slice(1)) expect(item).not.toHaveProperty("preview");
+  });
+
   it("a reply with files stays kind `text` with `files` (downloads only, as many as a message carries: no count of their own); a reply without any has no such key", () => {
     const many = [1, 2, 3, 4, 5].map((n) => file(n, `第${n}份.txt`, "text/plain"));
     const view = toView(model([wire(A1, 1, AG1, "写好了", { files: [file(1, "周报.md", "text/markdown"), still(2), { id: 7 }] }), wire(A1, 2, AG1, "只有字"), wire(A1, 3, AG1, "很多", { files: many })]), { now: Date.now() });
@@ -83,6 +104,43 @@ describe("the views built from the wire", () => {
     expect("picture" in a).toBe(false);
     expect("files" in b).toBe(false);
     expect(c.files.map((f) => f.name)).toEqual(["第1份.txt", "第2份.txt", "第3份.txt", "第4份.txt", "第5份.txt"]);
+  });
+});
+
+describe("previews under sent files", () => {
+  it("the same opening appears once under a single file, an album file and an Agent's file", async () => {
+    const preview = { title: "草案", lines: ["第一段"] };
+    const note = (n) => ({ ...file(n, "草案.docx", "application/octet-stream"), preview });
+    await openChat([
+      wire(A1, 1, ME_ID, "看一下", { kind: "file", attachment: note(1) }),
+      album(A1, 2, ME_ID, [file(2, "合同.pdf", "application/pdf"), note(3)]),
+      wire(A1, 3, AG1, "写好了", { files: [note(4)] }),
+    ]);
+    const opening = row(1).querySelector(".doc-preview");
+    expect(opening.querySelector("strong").textContent).toBe(preview.title);
+    for (const seq of [1, 2, 3]) {
+      const li = row(seq);
+      expect(li.querySelectorAll(".doc-preview")).toHaveLength(1);
+      const card = li.querySelector('a[download="草案.docx"]');
+      const shown = li.querySelector(".doc-preview");
+      expect(card.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(shown.outerHTML).toBe(opening.outerHTML);
+    }
+    expect(row(2).querySelector(".album-files li:first-child .doc-preview")).toBeNull();
+  });
+
+  it("a workbook without both counts shows the table alone, even when it is the album's first file", async () => {
+    const preview = { columns: ["报价", ""], rows: [["A", "0.15"]] };
+    const book = { ...file(1, "报价.xlsx", "application/octet-stream"), preview };
+    await openChat([
+      album(A1, 1, ME_ID, [book, file(2, "合同.pdf", "application/pdf")]),
+      wire(A1, 2, ME_ID, "", { kind: "file", attachment: { ...book, id: idOf(3), preview: { ...preview, rowCount: 1 } } }),
+    ]);
+    for (const seq of [1, 2]) {
+      expect(row(seq).querySelectorAll(".table-preview")).toHaveLength(1);
+      expect(row(seq).querySelector(".table-preview td.cell-num").textContent).toBe("0.15");
+      expect(row(seq).querySelector(".table-preview figcaption")).toBeNull();
+    }
   });
 });
 

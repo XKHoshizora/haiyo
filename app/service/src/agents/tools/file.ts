@@ -1,14 +1,12 @@
 import { cleanToolText } from "./clean.ts";
-import { readingLauncher } from "../../attachments/reading/gate.ts";
-import { extract, takeSlot, type Launcher, type ReadFailure } from "../../attachments/reading/launch.ts";
+import { FILE_READ_MAX_CHARS, readPage, type PageFailure } from "../../attachments/reading/page.ts";
 import { DOCX_MIME, PDF_MIME, shownContent } from "../../attachments/making/document.ts";
 import { madeOf } from "../../attachments/making/store.ts";
 import { modelView, XLSX_MIME } from "../../attachments/making/table.ts";
 import { findDownloadable, type Downloadable } from "../../attachments/store.ts";
 import { weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
-import { askerLine, readPrefix } from "../context.ts";
-import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER_CHAR } from "../runtime/context.ts";
+import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
@@ -25,14 +23,13 @@ import { fileNumber } from "./refs.ts";
  *
  * Where reading is on (attachments/reading/gate.ts; design 2026-12-09), a file that is not UTF-8 text is also read when it is
  * a Word, Excel or PowerPoint file or text in an old encoding: its visible text, extracted afresh by a child process for every
- * call (attachments/reading), nothing kept between calls. Only this tool does so — the context, external Agents' MCP tools
+ * call (attachments/reading), nothing kept between calls. Uploads share the reader. The context, external Agents' MCP tools
  * and errands never start a child. Each refusal is one plain fact for the model.
  */
 
 export const READ_FILE = "read_file";
 
-/** Characters of a file the tool reads into at most (`from` may not go past them). */
-export const FILE_READ_MAX_CHARS = 1_000_000;
+export { FILE_READ_MAX_CHARS };
 
 // The fixed sentences the model is answered with.
 export const NO_SUCH_FILE = "没有这个文件编号。";
@@ -66,8 +63,14 @@ export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的�
 export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。要在它的基础上改，就把整篇改好，用 send_file 发一个新的 .docx 或 .pdf，from 写这个文件的编号；图片照样写成 ![说明](编号)。";
 /** The types of a file an Agent may have made here (send-file.ts). */
 const MADE_MIMES: ReadonlySet<string> = new Set([XLSX_MIME, DOCX_MIME, PDF_MIME]);
-/** What each failure of a reading child tells the model; `not_document` is what any file that is not text was always told. */
-const FAILED_AS: Readonly<Record<ReadFailure, string>> = {
+/** What each refusal of the reader tells the model; `not_document` is what any file that is not text was always told. */
+const FAILED_AS: Readonly<Record<PageFailure, string>> = {
+  missing: FILE_MISSING,
+  off: OFFICE_OFF,
+  old: OLD_OFFICE,
+  encrypted: ENCRYPTED_OFFICE,
+  busy: BUSY,
+  not_seen: FILE_NOT_SEEN,
   too_big: TOO_BIG,
   damaged: DAMAGED,
   not_document: CANNOT_READ,
@@ -75,28 +78,6 @@ const FAILED_AS: Readonly<Record<ReadFailure, string>> = {
   timeout: TOO_SLOW,
   failed: NOT_NOW,
 };
-/** A zip's first bytes (every .docx, .xlsx and .pptx), and an old Office file's (.doc, .xls, .ppt). */
-const ZIP_START = [0x50, 0x4b, 0x03, 0x04];
-const OLE_START = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-const startsWith = (bytes: Uint8Array, start: readonly number[]) => start.every((b, i) => bytes[i] === b);
-
-/** The stream an encrypted Word, Excel or PowerPoint file keeps its package in (MS-OFFCRYPTO), as an old container's directory names it. */
-const ENCRYPTED_PACKAGE = Buffer.from("EncryptedPackage\0", "utf16le");
-/** The names of a modern Office file: one in the old container is, as Office writes them, encrypted. */
-const MODERN_OFFICE_NAME = /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i;
-
-/**
- * Whether an old Office container (`OLE_START`) is an encrypted modern Office file: a directory entry of the bytes read so far — 128
- * bytes each, from the first sector (byte 512) on — names the stream `EncryptedPackage` (its name's length in bytes after it, a stream
- * by type); or else its name is a modern Office file's.
- */
-function encryptedOffice(head: Uint8Array, name: string): boolean {
-  const bytes = Buffer.from(head.buffer, head.byteOffset, head.byteLength);
-  for (let at = 512; at + 128 <= bytes.length; at += 128) {
-    if (bytes.readUInt16LE(at + 64) === ENCRYPTED_PACKAGE.length && bytes[at + 66] === 2 && bytes.subarray(at, at + ENCRYPTED_PACKAGE.length).equals(ENCRYPTED_PACKAGE)) return true;
-  }
-  return MODERN_OFFICE_NAME.test(name);
-}
 
 /**
  * `read_file` as every request is offered it: since design 2026-12-09 it names Word, Excel and PPT, in the 288 bytes of its text
@@ -174,7 +155,7 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // A group: this group, after its asker's line; a social conversation: this conversation, all it can see; the own conversation: any
   // file its Agent may read in a conversation that is not a social one. One statement decides it (attachments/store.ts
   // `findDownloadable`, `notSocial`): the own conversation's `read_file` cannot be made to read a stranger's file by any number it is handed.
-  // Asked again, as it is then, when a call waited for the reading child (`readOther`): the asker's line is read afresh, so one who left
+  // Asked again, as it is then, when a call waited for the reading child (`readPage`): the asker's line is read afresh, so one who left
   // and joined again while the call waited is not shown a file from before their new joining.
   const visible = (): Promise<Downloadable | null> => visibleFile(deps, scope, attachmentId);
   const found = await visible();
@@ -197,21 +178,12 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
 
   const max = deps.config.tools.resultMaxWeight;
   const chars = Math.min(FILE_READ_MAX_CHARS, from + 3 * max + 1);
-  const got = await readPrefix(deps.blobs, found.blobKey, Math.min(found.size, chars * UTF8_MAX_BYTES_PER_CHAR), { probe: startsLikeText, signal });
-  if (got === null) return { output: { error: FILE_MISSING } };
-  const text = fileText(got.data, got.complete, chars);
-  if (text === null) {
-    const launcher = readingLauncher();
-    // Off (the start-up check has not passed here): what the description promises of Word, Excel and PowerPoint is said not to hold.
-    if (launcher === null) return { output: { error: startsWith(got.data, ZIP_START) || startsWith(got.data, OLE_START) ? OFFICE_OFF : CANNOT_READ } };
-    const read = { attachmentId, found, head: got.data, from, chars, recheck: visible };
-    const other = await readOther(deps, launcher, read, signal);
-    if ("error" in other) return { output: { error: other.error } };
-    return paged(deps, scope, read, Array.from(other.text), !other.end, other.visibleOnly ? VISIBLE_ONLY : "");
-  }
-  const shown = Array.from(text.text);
-  // `fileText` marks a text it cut (or whose bytes were cut) after the characters of the file it shows.
-  return paged(deps, scope, { attachmentId, found, from }, shown.slice(0, text.chars).slice(from), shown.length > text.chars, "");
+  const page = await readPage(deps.blobs, found, { from, chars, signal }, {
+    recheck: visible,
+    onChild: (code, ms) => deps.log.info({ attachmentId, code, ms }, "read_file: a reading child"),
+  });
+  if (!page.ok) return { output: { error: FAILED_AS[page.code] } };
+  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, page.kind === "text" ? "" : VISIBLE_ONLY);
 }
 
 /**
@@ -258,55 +230,4 @@ function paged(
   // was delivered, runtime/context.ts `withReads`). A page that holds no character credits nothing (T4 part 4, item A).
   const credit = scope.creditsFiles && low > 0 ? { credit: { id: attachmentId, from, to: from + low, total: shownPage.next === null ? from + low : null } } : {};
   return { output: shownPage, ...credit };
-}
-
-interface OtherRead {
-  attachmentId: string;
-  found: Downloadable;
-  /** The bytes today's read got (at least its first bytes). */
-  head: Uint8Array;
-  from: number;
-  /** The characters `[from, chars)` are what the page may show. */
-  chars: number;
-  /** `findDownloadable` again, as the call first asked it — the asker's line read again too. */
-  recheck: () => Promise<Downloadable | null>;
-}
-
-/**
- * A file that is not UTF-8 text, read in a child (design 2026-12-09 §1 steps 3–6): the bytes already read decide — a zip is a Word,
- * Excel or PowerPoint job if it is stored at no more than `CALL_ATTACHMENT_MAX_BYTES` (larger: too big, and the blob is not opened
- * again), an old Office file is refused as such (an encrypted modern one as encrypted: `encryptedOffice`), anything else is a text job on the file's first `FILE_READ_MAX_CHARS` ×
- * `UTF8_MAX_BYTES_PER_CHAR` bytes whatever its size. Then the one child slot; a call that waited for it asks again whether the Agent
- * may see the file. The text the child gives must be what `fileText` keeps, and no longer than the page asked: anything else is a
- * failure of ours. One log line per child: the attachment, how it went, how long it took — never a word of the file.
- */
-async function readOther(deps: ToolDeps, launcher: Launcher, read: OtherRead, signal: AbortSignal): Promise<{ error: string } | { text: string; end: boolean; visibleOnly: boolean }> {
-  const { attachmentId, found, head, from, chars } = read;
-  if (startsWith(head, OLE_START)) return { error: encryptedOffice(head, found.name) ? ENCRYPTED_OFFICE : OLD_OFFICE };
-  const office = startsWith(head, ZIP_START);
-  if (office && found.size > CALL_ATTACHMENT_MAX_BYTES) return { error: TOO_BIG };
-  const slot = await takeSlot(signal);
-  if (slot === null) return { error: BUSY };
-  try {
-    if (slot.waited && (await read.recheck()) === null) return { error: FILE_NOT_SEEN };
-    let bytes: { data: Buffer; complete: boolean } | null;
-    try {
-      bytes = await readPrefix(deps.blobs, found.blobKey, office ? found.size : Math.min(found.size, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR), { signal });
-    } catch (err) {
-      if (signal.aborted) throw err;
-      return { error: NOT_NOW };
-    }
-    if (bytes === null) return { error: FILE_MISSING };
-    // A stored Office file longer than its record says is none of the file's doing.
-    if (office && !bytes.complete) return { error: NOT_NOW };
-    const started = Date.now();
-    const out = await extract(launcher, office ? { kind: "office", from, chars } : { kind: "text", from, chars, complete: bytes.complete }, bytes.data, signal);
-    const trusted = out.ok && (out.text === "" || fileText(Buffer.from(out.text, "utf8"), true, Number.MAX_SAFE_INTEGER)?.text === out.text) && Array.from(out.text).length <= chars - from;
-    deps.log.info({ attachmentId, code: !out.ok ? out.code : trusted ? "ok" : "untrusted", ms: Date.now() - started }, "read_file: a reading child");
-    if (!out.ok) return { error: FAILED_AS[out.code] };
-    if (!trusted) return { error: NOT_NOW };
-    return { text: out.text, end: out.end, visibleOnly: office };
-  } finally {
-    slot.release();
-  }
 }

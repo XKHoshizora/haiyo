@@ -132,7 +132,10 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
 }
 
 function attachmentView(a) {
-  return a ? { id: a.id, name: a.name, size: a.size, inline: Boolean(a.inline), url: attachmentUrl(a.id), mime: typeof a.mime === "string" ? a.mime : null } : null;
+  if (!a) return null;
+  const mime = typeof a.mime === "string" ? a.mime : null;
+  const preview = a.inline || /^(image|audio|video)\//.test(mime) ? null : tablePreviewOf(a.preview);
+  return { id: a.id, name: a.name, size: a.size, inline: Boolean(a.inline), url: attachmentUrl(a.id), mime, ...(preview ? { preview } : {}) };
 }
 
 // ───────── several files in one message (an album: design 2026-12-01 §4.4)
@@ -202,15 +205,11 @@ const replyFilesOf = (m) =>
     ? m.files
         .filter((a) => isFile(a) && !a.inline)
         .slice(0, ALBUM_MAX)
-        .map((a) => {
-          const preview = tablePreviewOf(a.preview);
-          return preview ? { ...attachmentView(a), preview } : attachmentView(a);
-        })
+        .map(attachmentView)
     : [];
 
 /**
- * A Word file or a PDF an Agent's reply made (design 2026-12-16 §3: the wire's `files[].preview` with a `title`): its title, at most three
- * first lines and a PDF's pages — `{title, lines, pages?}`; null for anything else.
+ * A document's title and at most three lines. A PDF made here also has a page count.
  */
 function documentPreviewOf(p) {
   if (!strings(p.lines) || (p.pages !== undefined && !(Number.isSafeInteger(p.pages) && p.pages > 0))) return null;
@@ -222,20 +221,19 @@ const PREVIEW_ROWS = 5;
 const PREVIEW_COLUMNS = 6;
 const strings = (v) => Array.isArray(v) && v.every((s) => typeof s === "string");
 /**
- * A table an Agent's reply made (design 2026-12-16 §3: the wire's `files[].preview`): its first rows, already as they show, and how many
- * rows and columns it has — `{columns, rows, rowCount, columnCount}`; null for none or anything else.
+ * Only a table made here comes with counts. An upload's first rows may end partway through the sheet.
  */
 function tablePreviewOf(p) {
   if (p && typeof p === "object" && typeof p.title === "string") return documentPreviewOf(p);
   if (!p || typeof p !== "object" || !strings(p.columns) || !Array.isArray(p.rows) || !p.rows.every(strings)) return null;
-  if (!Number.isSafeInteger(p.rowCount) || !Number.isSafeInteger(p.columnCount) || p.rowCount < 0 || p.columnCount < 0) return null;
+  if ([p.rowCount, p.columnCount].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) return null;
   if (p.columns.length === 0) return null;
   const width = Math.min(p.columns.length, PREVIEW_COLUMNS);
   return {
     columns: p.columns.slice(0, width),
     rows: p.rows.slice(0, PREVIEW_ROWS).map((row) => Array.from({ length: width }, (_, i) => row[i] ?? "")),
-    rowCount: p.rowCount,
-    columnCount: p.columnCount,
+    ...(p.rowCount === undefined ? {} : { rowCount: p.rowCount }),
+    ...(p.columnCount === undefined ? {} : { columnCount: p.columnCount }),
   };
 }
 

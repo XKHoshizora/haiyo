@@ -3,17 +3,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { BLOB_READ_TIMEOUT_MS } from "../src/agents/context.ts";
+import { docx, encode, pptx, shape, xlsx } from "./fixtures/reading/make.ts";
 import { KNOWN_GOOD_TEXT, notStarted, readingLauncher, startReading, type ReadingStart } from "../src/attachments/reading/gate.ts";
 import {
   CHILD_DEADLINE_MS,
   CHILD_MEMORY_BYTES,
+  callsWaiting,
   childCommand,
   childOptions,
   childrenStarted,
   childScript,
+  extract,
   LIMIT_LINE,
   runChild,
   takeSlot,
+  takeSlotNow,
   WAITING_MAX,
   type ChildJob,
   type ChildOutcome,
@@ -146,6 +150,40 @@ describe("the launcher", () => {
 });
 
 describe("one child at a time", () => {
+  it("an Agent stops a preview, takes its place on release and leaves four places for other Agents", async () => {
+    let stops = 0;
+    const preview = takeSlotNow(() => stops++)!;
+    expect(takeSlotNow(() => {})).toBeNull();
+    let handed = false;
+    const first = takeSlot(never()).then((s) => {
+      handed = true;
+      return s!;
+    });
+    const waiting = Array.from({ length: WAITING_MAX }, () => takeSlot(never()));
+    expect(await takeSlot(never())).toBeNull();
+    expect([stops, handed, callsWaiting()]).toEqual([1, false, WAITING_MAX]);
+    expect(takeSlotNow(() => {})).toBeNull();
+    preview.release();
+    const next = await first;
+    expect(takeSlotNow(() => {})).toBeNull();
+    next.release();
+    for (const call of waiting) (await call)!.release();
+    takeSlotNow(() => {})!.release();
+  });
+
+  it("an Agent that gives up while the preview stops leaves its place to the next one", async () => {
+    const preview = takeSlotNow(() => {})!;
+    const ac = new AbortController();
+    const first = takeSlot(ac.signal);
+    const second = takeSlot(never());
+    ac.abort(new Error("gone"));
+    await expect(first).rejects.toThrow("gone");
+    expect(callsWaiting()).toBe(0);
+    expect(takeSlotNow(() => {})).toBeNull();
+    preview.release();
+    (await second)!.release();
+  });
+
   it("with one running and four waiting the next call is busy; a slot is handed on in order; a waiting call that aborts leaves the queue", async () => {
     expect(WAITING_MAX).toBe(4);
     const first = (await takeSlot(never()))!;
@@ -175,6 +213,29 @@ describe("one child at a time", () => {
     const again = (await takeSlot(never()))!;
     expect(again.waited).toBe(false);
     again.release();
+  });
+});
+
+describe("the format the child read", () => {
+  it("the real child names each format even when the first page ends early", async () => {
+    const files = {
+      docx: docx("<w:p><w:r><w:t>标题</w:t></w:r></w:p>"),
+      xlsx: xlsx({ sheets: [{ name: "表", xml: '<sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData>' }] }),
+      pptx: pptx([shape(["标题", "正文"])]),
+      text: encode("春节期间，很多人会回家和家人团聚。这个问题我们下周再讨论，先把方案写清楚。图书馆周末开放时间延长到晚上九点。", "gb18030"),
+    };
+    for (const [kind, bytes] of Object.entries(files)) {
+      const job: ChildJob = kind === "text" ? { kind: "text", from: 0, chars: 1, complete: true } : { kind: "office", from: 0, chars: 1 };
+      expect(await extract(unbounded(childScript()), job, bytes, never())).toMatchObject({ ok: true, kind, end: false });
+    }
+  });
+
+  it("a missing, unknown or mismatched format cannot pass for a page", async () => {
+    for (const kind of [undefined, "zip", "text"]) {
+      const header = JSON.stringify({ ok: true, kind, end: true });
+      const file = script("kind.mjs", `process.stdout.write(${JSON.stringify(header + "\nhello")});`);
+      expect(await extract(unbounded(file), { kind: "office", from: 0, chars: 10 }, Buffer.alloc(0), never())).toEqual({ ok: false, code: "failed" });
+    }
   });
 });
 

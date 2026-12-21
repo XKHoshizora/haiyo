@@ -150,10 +150,9 @@ export interface AttachmentRef {
    */
   from?: Array<{ id: string; name: string; seq: number }>;
   /**
-   * ON THE WIRE ONLY, never stored in a body: a workbook an Agent's reply made (design 2026-12-16 §3; migration 160) — its first sheet's
-   * first rows, as its card shows them under it. Absent on every other file.
+   * ON THE WIRE ONLY, never stored in a body. A file's first rows or lines come from its own attachment row.
    */
-  preview?: { columns: string[]; rows: string[][]; rowCount: number; columnCount: number } | { title: string; lines: string[]; pages?: number };
+  preview?: { columns: string[]; rows: string[][]; rowCount?: number; columnCount?: number } | { title: string; lines: string[]; pages?: number };
 }
 
 /**
@@ -599,12 +598,11 @@ const wireAttachmentSchema = z.object({
   /** An Agent's reply picture made from pictures: those of them this reader can see, in order (small on the picture's card). */
   from: z.array(z.object({ id: z.string(), name: z.string(), seq: z.number().int().positive() })).optional(),
   /**
-   * A file an Agent's reply made: a workbook's first rows of its first sheet, already as they show; a Word file's or a PDF's title and
-   * first lines (and a PDF's pages). Small under its card.
+   * A workbook's first rows or a document's opening lines. Only files made here have counts.
    */
   preview: z
     .union([
-      z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number(), columnCount: z.number() }),
+      z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number().optional(), columnCount: z.number().optional() }),
       z.object({ title: z.string(), lines: z.array(z.string()), pages: z.number().optional() }),
     ])
     .optional(),

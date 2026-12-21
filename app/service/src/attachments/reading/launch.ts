@@ -207,12 +207,13 @@ export function errorCode(err: unknown): string {
 
 /** Why a file was not read: the child's own reasons (zip.ts `ReadCode`), the deadline, or a failure of ours. */
 export type ReadFailure = ReadCode | "timeout" | "failed";
-export type Extracted = { ok: true; text: string; end: boolean } | { ok: false; code: ReadFailure };
+export type ReadKind = "docx" | "xlsx" | "pptx" | "text";
+export type Extracted = { ok: true; kind: ReadKind; text: string; end: boolean } | { ok: false; code: ReadFailure };
 
 const CHILD_CODES: ReadonlySet<string> = new Set<ReadCode>(["too_big", "damaged", "not_document", "encoding"]);
 
 /**
- * Runs `job` in a child and reads its answer, trusting nothing beyond its shape: a header `{ ok: true, end }` and UTF-8 text, or
+ * Runs `job` in a child and reads its answer, trusting nothing beyond its shape: a header `{ ok: true, kind, end }` and UTF-8 text, or
  * `{ ok: false, code }` with a code the child has; anything else — and a child that died or wrote too much — is `failed` (a failure of
  * ours: nothing is kept, so the next call tries again). Killed at the deadline: `timeout`. Rejects with the signal's reason when the
  * call aborts, once the child is gone.
@@ -225,8 +226,11 @@ export async function extract(launcher: Launcher, job: ChildJob, bytes: Uint8Arr
   const { header, body } = got;
   if (header.ok === false) return typeof header.code === "string" && CHILD_CODES.has(header.code) ? { ok: false, code: header.code as ReadCode } : failed;
   if (header.ok !== true || typeof header.end !== "boolean") return failed;
+  const kind = header.kind;
+  if (kind !== "docx" && kind !== "xlsx" && kind !== "pptx" && kind !== "text") return failed;
+  if (job.kind !== (kind === "text" ? "text" : "office")) return failed;
   try {
-    return { ok: true, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end };
+    return { ok: true, kind, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end };
   } catch {
     return failed;
   }
@@ -240,10 +244,17 @@ export interface Slot {
   release(): void;
 }
 
-let running = false;
+let running: "agent" | { abort?: () => void } | null = null;
 const queue: Array<{ hand: (slot: Slot) => void }> = [];
-// Test seam: Observe queue pressure without racing a worker.
-export const callsWaiting = (): number => queue.length;
+// While a preview stops, its successor already has the place of the running Agent. Four more may still wait.
+export const callsWaiting = (): number => (running === "agent" ? queue.length : Math.max(0, queue.length - 1));
+
+/** A preview can borrow an idle slot but can never wait for one. It releases it only once its child is gone. */
+export function takeSlotNow(abort: () => void): Slot | null {
+  if (running || queue.length) return null;
+  running = { abort };
+  return slot(false);
+}
 
 function slot(waited: boolean): Slot {
   let held = true;
@@ -253,8 +264,8 @@ function slot(waited: boolean): Slot {
       if (!held) return;
       held = false;
       const next = queue.shift();
+      running = next ? "agent" : null;
       if (next) next.hand(slot(true));
-      else running = false;
     },
   };
 }
@@ -267,10 +278,10 @@ function slot(waited: boolean): Slot {
 export function takeSlot(signal: AbortSignal): Promise<Slot | null> {
   if (signal.aborted) return Promise.reject(signal.reason);
   if (!running) {
-    running = true;
+    running = "agent";
     return Promise.resolve(slot(false));
   }
-  if (queue.length >= WAITING_MAX) return Promise.resolve(null);
+  if (callsWaiting() >= WAITING_MAX) return Promise.resolve(null);
   return new Promise<Slot | null>((resolve, reject) => {
     const entry = {
       hand: (s: Slot) => {
@@ -285,5 +296,10 @@ export function takeSlot(signal: AbortSignal): Promise<Slot | null> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
     queue.push(entry);
+    if (running && running !== "agent" && running.abort) {
+      const abort = running.abort;
+      running.abort = undefined;
+      abort();
+    }
   });
 }

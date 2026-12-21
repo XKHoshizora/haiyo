@@ -261,7 +261,7 @@ export interface DocumentPreview {
 }
 export const PREVIEW_LINES = 3;
 const LINE_MAX = 60;
-const shorten = (s: string): string => {
+export const shorten = (s: string): string => {
   const chars = Array.from(s.replace(/\s+/g, " ").trim());
   return chars.length > LINE_MAX ? `${chars.slice(0, LINE_MAX - 1).join("")}…` : chars.join("");
 };

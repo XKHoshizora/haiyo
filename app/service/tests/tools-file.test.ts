@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KNOWN_GOOD_TEXT, startReading } from "../src/attachments/reading/gate.ts";
-import { callsWaiting, childrenStarted, takeSlot, type Slot } from "../src/attachments/reading/launch.ts";
+import { callsWaiting, childrenStarted, takeSlot, takeSlotNow, type Slot } from "../src/attachments/reading/launch.ts";
 import { CALL_ATTACHMENT_MAX_BYTES } from "../src/agents/runtime/context.ts";
 import {
   BUSY,
@@ -476,8 +476,9 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     let before = childrenStarted();
     const gets = (key: string) => probe.gets.filter((k) => k === key).length;
     const bigKey = (await db.query<{ k: string }>("select blob_key as k from attachments where id = $1", [big.id])).rows[0]!.k;
+    const afterUpload = gets(bigKey);
     expect(await read(big)).toEqual({ error: TOO_BIG });
-    expect(gets(bigKey)).toBe(1); // the first bytes, read as today; not opened again
+    expect(gets(bigKey) - afterUpload).toBe(1); // The tool reads only the first bytes.
     expect(await read(old)).toEqual({ error: OLD_OFFICE });
     expect(childrenStarted()).toBe(before);
     expect(await read(broken)).toEqual({ error: DAMAGED });
@@ -510,7 +511,7 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     // A child that says what no child of ours says: not trusted.
     await turnOn(fake("odd.mjs", 'process.stdout.write(JSON.stringify({ ok: false, code: "elsewhere" }) + "\\n", () => process.exit(0));'));
     expect(await read(doc)).toEqual({ error: NOT_NOW });
-    await turnOn(fake("bidi.mjs", 'process.stdout.write(JSON.stringify({ ok: true, end: true }) + "\\n" + "a\\u202eb", () => process.exit(0));'));
+    await turnOn(fake("bidi.mjs", 'process.stdout.write(JSON.stringify({ ok: true, kind: "docx", end: true }) + "\\n" + "a\\u202eb", () => process.exit(0));'));
     expect(await read(doc)).toEqual({ error: NOT_NOW });
     await turnOn();
     // And the next call reads it: nothing was kept of the failures.
@@ -561,6 +562,24 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
       await turnOn();
     }
   }, 40_000);
+
+  it("read_file waits for a preview it stopped to release the slot and then reads the document", async () => {
+    const { owner, own, agent } = await owned("rdpriority");
+    const doc = await sendFile(owner, own, "报告.docx", REPORT);
+    let stop!: () => void;
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    const preview = takeSlotNow(stop)!;
+    const before = childrenStarted();
+    const call = readDirect(agent.id as string, owner.id, own, doc.id, doc.seq);
+    try {
+      await stopped;
+      expect(childrenStarted()).toBe(before);
+      expect(takeSlotNow(() => {})).toBeNull();
+    } finally {
+      preview.release();
+    }
+    expect((await call).output).toMatchObject({ text: "季度报告\n收入增长了百分之十二。\n" });
+  });
 
   it("access lost while the call waited for the child: FILE_NOT_SEEN, and no child starts", async () => {
     const { owner, own, agent } = await owned("rdlost");
@@ -669,15 +688,15 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
   });
 });
 
-describe("only read_file reaches the reading child", () => {
-  it("no module of the service but agents/tools/file.ts imports attachments/reading — not the context passes, the MCP server or the errands — and the entry point only starts the check, once", () => {
+describe("who reaches the reading child", () => {
+  it("only read_file, uploads and the start-up check import the reader", () => {
     const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
     const importers = files(src)
       .filter((f) => f.endsWith(".ts") && !f.includes(`${path.sep}attachments${path.sep}reading${path.sep}`))
-      .filter((f) => /from "[^"]*attachments\/reading\//.test(readFileSync(f, "utf8")))
+      .filter((f) => /from "(?:[^"]*attachments\/|\.\/)reading\//.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(src, f).split(path.sep).join("/"));
-    expect(importers.sort()).toEqual(["agents/tools/file.ts", "server.ts"]);
+    expect(importers.sort()).toEqual(["agents/tools/file.ts", "attachments/routes.ts", "server.ts"]);
     // B6: the shipped entry point (package.json `start`: dist/server.js) runs the start-up check once, and imports nothing else of reading.
     const server = readFileSync(path.join(src, "server.ts"), "utf8");
     expect(server.match(/from "[^"]*attachments\/reading\/[^"]*"/g)).toEqual(['from "./attachments/reading/gate.ts"']);
