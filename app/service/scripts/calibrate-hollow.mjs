@@ -47,7 +47,7 @@ export async function main(args, env, write = console.log, judge) {
   }
   const selected = rows.filter(r => r.heldout === heldout);
   if (!selected.length || (!judge && (!env.JUDGE_URL || !env.JUDGE_KEY))) return 2;
-  const { stateOf, unkept, hollow, pick } = await import("../src/agents/promise.ts");
+  const { stateOf, unkept, hollow, pick, back, BACK_AT } = await import("../src/agents/promise.ts");
   const { createJudge } = await import("../src/judge/client.ts");
   judge ??= createJudge({ model: env.JUDGE_MODEL || "jev-latest", channels: [{ url: env.JUDGE_URL, apiKeyEnv: "JUDGE_KEY" }], timeoutMs: 1000 }, { env });
   const scores = [];
@@ -56,8 +56,12 @@ export async function main(args, env, write = console.log, judge) {
   const tools = ["current_time", "search_messages", "read_file", "send_file"];
   for (const row of selected) {
     const state = JSON.stringify(stateOf({ owner: row.owner, reply: row.reply, tools, used: [] }));
-    const answer = (await judge.ask(state, [unkept, hollow, pick], undefined, "json", true).catch(() => null))?.get(question);
-    if (answer?.type === "noul") scores.push({ id: row.id, expected: row[question], p: answer.p });
+    const answers = await judge.ask(state, [unkept, hollow, pick, back], undefined, "json", true).catch(() => null);
+    const answer = answers?.get(question);
+    // As the service decides it: a reply that points back at an earlier card is not hollow, whatever `hollow` says; no answer, no yes.
+    const earlier = answers?.get(back.key);
+    const pointsBack = question === "hollow" && !(earlier?.type === "noul" && earlier.p < BACK_AT);
+    if (answer?.type === "noul") scores.push({ id: row.id, expected: row[question], p: pointsBack ? 0 : answer.p });
     else missing.push(row.id);
   }
   const thresholds = question === "pick" ? [0.4, 0.5, 0.6, 0.7, 0.8] : [0.5, 0.6, 0.7, 0.8, 0.9, 0.95];

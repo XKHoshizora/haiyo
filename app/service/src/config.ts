@@ -1642,9 +1642,9 @@ const envSchema = z.object({
     .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
     .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
   CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
-  // Observing: on 60 samples nobody had measured (calibration/hollow-fresh.jsonl, 2026-12-21) it found 22 of 24 and was wrong on 4 of 36,
-  // all four replies that point back at an earlier card.
-  CHAT_CHOICES_HOLLOW: choiceCheckMode("observe"),
+  // On: asked together with `back` (agents/promise.ts), 28 of 30 found and 1 of 50 wrong on samples nobody had measured
+  // (calibration/hollow-fresh-3.jsonl, 2026-12-21). It acts only where CHAT_CHOICES is on.
+  CHAT_CHOICES_HOLLOW: choiceCheckMode("on"),
   CHAT_CHOICES_HOLLOW_AT: choiceCheckAt,
   // On: 24 of 24 found and 2 of 66 wrong on samples nobody had measured (calibration/pick-fresh.jsonl, 2026-12-21); both wrong ones
   // offered a choice of how to go on after bad news, which buttons do no harm to. It acts only where CHAT_CHOICES is on.

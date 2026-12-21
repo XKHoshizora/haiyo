@@ -5372,16 +5372,18 @@ in the person's own chat that was offered `offer_choices` and used no tool quali
 
 | Setting | Default | What the judge checks |
 | --- | --- | --- |
-| `CHAT_CHOICES_HOLLOW` | `observe` | The reply says the person can tap a choice in this chat. |
+| `CHAT_CHOICES_HOLLOW` | `on` | The reply says the person can tap a choice in this chat, and does not send them back to an earlier card (`back`, asked in the same request; at 0.7 or above the reply is left alone). |
 | `CHAT_CHOICES_HOLLOW_AT` | `0.6` | Inclusive probability threshold for `hollow` (0–1). |
 | `CHAT_CHOICES_PICK` | `on` | The reply waits for the person to choose one of two to four specific answers before doing the requested work. Either the person's last message or the reply can name the answers. |
 | `CHAT_CHOICES_PICK_AT` | `0.6` | Inclusive probability threshold for `pick` (0–1). |
 
 `pick` excludes open questions, refusals, small talk and requests for feedback after giving the result,
 including a result for every case. The earlier `hollow` measurement on hollow-spoken.jsonl (2026-12-17)
-found 23 of 25 unseen positives with no false positives at 0.6. On hollow-cards.jsonl it can mistake
-an earlier card for a new one. The `chat_choices_hollow` and `chat_choices_pick` events each record
-just the probability (−1 if missing), threshold and numeric yes and enabled flags.
+found 23 of 25 unseen positives with no false positives at 0.6. Alone it took a reply that points back at
+an earlier card for a hollow one; `back` is asked beside it for that, and on 80 samples nobody had measured
+(hollow-fresh-3.jsonl, 2026-12-21) the two together find 28 of 30 and are wrong on 1 of 50. The `chat_choices_hollow`
+and `chat_choices_pick` events each record just the probability (−1 if missing), threshold and numeric yes and
+enabled flags; the hollow one also records `back`'s probability.
 
 For each check, `off` omits the question and `observe` records its score without triggering a repair.
 The shared decision runs after settlement unless either card check is `on`, in which case it runs

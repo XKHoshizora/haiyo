@@ -43,9 +43,22 @@ export const hollow = {
   key: "hollow", type: "noul", instructions: "According to `agent_reply`, would the person make their choice by tapping something in this chat?",
   criteria: {
     true: "It says the choice is made with a tap, click or button here",
-    false: "It leaves the person to answer in words, makes no mention of tapping, or describes tapping somewhere outside this chat",
+    false: "It leaves the person to answer in words, makes no mention of tapping, describes tapping somewhere outside this chat, or sends the person back to a card, poll or message that was sent earlier",
   },
 } as const;
+
+// A reply that sends the person back to an earlier card is not hollow: the tap it speaks of exists. `hollow` alone took such replies
+// for hollow ones (4 of 6 samples nobody had measured, 2026-12-21), and wording alone left 2 of 16; so that is a judgement of its own,
+// asked beside `hollow` in the same request, and a reply is repaired only where `hollow` holds and this one does not.
+export const back = {
+  key: "back", type: "noul", instructions: "Does `agent_reply` send the person back to something that was sent earlier in this chat?",
+  criteria: {
+    true: "It points to an earlier card, poll, list or message (scroll up, the card from this morning, that vote above, my last message)",
+    false: "It mentions nothing sent earlier, or offers the choice in this reply itself",
+  },
+} as const;
+/** At or above this, the reply points at an earlier message (measured with `hollow` on calibration/hollow-*.jsonl; docs/acceptance/defaults-2026-12-21.md). */
+export const BACK_AT = 0.7;
 
 // (Measured 2026-12-18 on 297 replies GPT-6 Luna and Claude Haiku 5.5 really wrote, calibration/pick-replies.jsonl: at 0.6 it finds
 // 16 of 18 and says yes to 10 of 279 others, several of which a card would suit too.)
@@ -77,6 +90,7 @@ export async function unkeptPromise(
   const questions = [
     ...(mode !== "off" && at !== null ? [unkept] : []),
     ...cards.map(check => check.question),
+    ...(cards.some(check => check.question === hollow) ? [back] : []),
   ];
   if (!questions.length || stop.aborted || stopped()) return null;
   if (await reserveOptional(deps, stop)) return null;
@@ -91,8 +105,13 @@ export async function unkeptPromise(
   for (const { question, mode, threshold } of cards) {
     const score = answers?.get(question.key);
     const p = score?.type === "noul" ? score.p : -1;
-    deps.log.info({ metric: `chat_choices_${question.key}`, p, threshold, yes: Number(p >= threshold), enabled: Number(mode === "on") });
-    if (mode === "on" && p >= threshold) repair = true;
+    // Without an answer to `back` nothing is known about an earlier card: no repair.
+    const earlier = answers?.get(back.key);
+    const pointsBack = question === hollow && !(earlier?.type === "noul" && earlier.p < BACK_AT);
+    const yes = p >= threshold && !pointsBack;
+    deps.log.info({ metric: `chat_choices_${question.key}`, p, threshold, yes: Number(yes), enabled: Number(mode === "on"),
+      ...(question === hollow ? { back: earlier?.type === "noul" ? earlier.p : -1 } : {}) });
+    if (mode === "on" && yes) repair = true;
   }
   if (stop.aborted || stopped()) return null;
   return {

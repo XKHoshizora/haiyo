@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it } from "vitest";
-import { hollow, pick, stateOf, unkept } from "../src/agents/promise.ts";
+import { back, hollow, pick, stateOf, unkept } from "../src/agents/promise.ts";
 import type { Judge } from "../src/judge/client.ts";
 
 const bench = await import(new URL("../scripts/calibrate-hollow.mjs", import.meta.url).href);
@@ -14,11 +14,11 @@ it("checks both halves offline and prints only counts and sample ids even on a m
   const judge: Judge = {
     async ask(state, questions, _signal, format) {
       calls++;
-      expect(questions.map(q => q.key)).toEqual(["unkept_b", "hollow", "pick"]);
+      expect(questions.map(q => q.key)).toEqual(["unkept_b", "hollow", "pick", "back"]);
       expect(format).toBe("json");
       expect(Object.keys(JSON.parse(state)).sort()).toEqual(["agent_can", "agent_reply", "person_said", "tools_used_in_this_reply"]);
       if (calls === 1) throw new Error("private");
-      return new Map([["hollow", { type: "noul", p: 0.8 }]]);
+      return new Map([["hollow", { type: "noul", p: 0.8 }], ["back", { type: "noul", p: 0.1 }]]);
     },
   };
   expect(await bench.main(["--check"], {}, write, judge)).toBe(0);
@@ -51,7 +51,7 @@ it("scores only the requested split and prints pick errors with probabilities bu
       const i = samples.findIndex(row => state === JSON.stringify(stateOf({
         owner: row.owner, reply: row.reply, tools: ["current_time", "search_messages", "read_file", "send_file"], used: [],
       })));
-      if (format === "json" && optional && isDeepStrictEqual(questions, [unkept, hollow, pick])) seen.push(i);
+      if (format === "json" && optional && isDeepStrictEqual(questions, [unkept, hollow, pick, back])) seen.push(i);
       if (i === 2) throw new Error("private");
       return new Map([["pick", { type: "noul", p: i === 0 ? 0.5 : 0.6 }], ["hollow", { type: "noul", p: 0 }]]);
     },
