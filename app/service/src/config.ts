@@ -856,12 +856,13 @@ const whole = (fallback: number, min: number, max: number) => z.number().int().m
 // A reply that ends in a promise (docs/design/2026-12-15-said-it-would.md). The measured question
 // belongs to the reply in every room. A null threshold closes it as it closes the other judgements.
 // `promptCache` changes the input itself: the changing lines of the system text move behind the ones that
-// stay, on every protocol, and Anthropic is told where to cache. Off until a trial on a real vendor has
-// shown both what it saves and that the answers are as good (README, "Calling a model").
+// stay, on every protocol, and Anthropic is told where to cache. On as shipped since 2026-12-21, by the
+// owner's decision on the acceptance site's numbers (docs/acceptance/defaults-2026-12-21.md): 21 % of a small model's
+// input read from the cache, about 29 % saved on Opus, no more failed calls; the answers were not compared.
 const replySchema = z.strictObject({
   unkeptPromise: z.enum(["off", "observe", "on"]).default("on"),
   unkeptPromiseAt: threshold(0.7),
-  promptCache: z.enum(["off", "on"]).default("off"),
+  promptCache: z.enum(["off", "on"]).default("on"),
 });
 
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,

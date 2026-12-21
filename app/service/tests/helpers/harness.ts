@@ -351,7 +351,10 @@ export function useApp(
     const swept = asked ? loaded : { ...loaded, memory: { ...loaded.memory, changesSweepMs: 0 } };
     // Nor does the system retry a failed reply by itself (src/agents/runs.ts `scheduleAutoRetry`), unless the file's env
     // names AGENTS or its config `agents`: a test that scripts a failure sees the failure.
-    const config = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
+    const quiet = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
+    // The requests the tests hold word for word are the arrangement without prompt caching, unless the file's REPLY names
+    // `promptCache`: the arrangement with it, the shipped one, has files of its own (tests/prompt-cache*.test.ts).
+    const config = (env?.REPLY ?? "").includes("promptCache") ? quiet : { ...quiet, reply: { ...quiet.reply, promptCache: "off" as const } };
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
     // External Agents' rows a run that was cut short left behind (afterAll, below, clears a finished file's): the app must not be built
     // wired by them (wire.ts reads at build whether any exists). One cheap look; nothing to do on a schema below 103.

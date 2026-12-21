@@ -244,7 +244,7 @@ words is exactly what it was)),
 `REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
 probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
-`off` by default: every request is byte for byte what it was before there was such a thing. `on` arranges the system text
+`on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
@@ -4414,7 +4414,7 @@ sent it, before anything streamed, is asked once more with it lowered (before th
 remembered nowhere and marks nothing), and that request is then handled as any call is; the stream says so first
 (`replay_lowered`).
 
-**Prompt caching** (`REPLY.promptCache`, off by default; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
+**Prompt caching** (`REPLY.promptCache`, on by default since 2026-12-21; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
 the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
 the Agent is, its tools' rules, its persona) before what is of this reply alone (the day, the language of the message it answers, a
 room's people and the run's mark, the notes), with one line between the two that says so. Nothing else is said, left out or said
