@@ -36,11 +36,16 @@ const name = `${decodeURIComponent(base.pathname.slice(1))}_role${process.pid}`;
 if (!isTestDatabaseName(name)) throw new Error("not a test database's name");
 const at = (database) => Object.assign(new URL(base), { pathname: `/${encodeURIComponent(database)}` }).toString();
 
-/** Statements by their text and search path, each with every place it was sent from. */
+/** Statements by their text and search path, each with every place it was sent from. What migrations sent is the other account's: counted only. */
 const statements = new Map();
+const migrations = new Set();
 for (const f of readdirSync(folder).filter((n) => n.endsWith(".jsonl"))) {
   for (const line of readFileSync(path.join(folder, f), "utf8").split("\n").filter(Boolean)) {
     const { from, operators, text } = JSON.parse(line);
+    if (from === "migrations") {
+      migrations.add(text);
+      continue;
+    }
     const key = `${operators}\0${text}`;
     if (!statements.has(key)) statements.set(key, { text, operators, from: new Set() });
     statements.get(key).from.add(from ?? "(no frame of ours: a library's)");
@@ -108,6 +113,7 @@ try {
     }
 
     say(`${statements.size} different statements sent by the service's own code: ${kinds.planned} planned, ${kinds.run} run and rolled back (lock, set, listen), ${kinds.transaction} begin/commit/savepoint`);
+    if (migrations.size > 0) say(`(and ${migrations.size} that migrations sent in those files: the larger account's, not looked at)`);
     say(`refused to the smaller role: ${refusals.length}`);
     for (const r of refusals) say(`  ${r.message} — ${[...r.from].join(", ")}\n      ${bare(r.text).replace(/\s+/g, " ").slice(0, 200)}`);
     say(`only a table's owner could send (by their first word): ${owners.length}`);

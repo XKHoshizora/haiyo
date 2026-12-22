@@ -27,9 +27,14 @@ if (folder) {
     const seen = new Set();
     Error.stackTraceLimit = Math.max(Error.stackTraceLimit ?? 10, 60);
 
-    /** `src/…:line` of the service's code that sent this, "test" for a test's own, null when no frame is ours. */
+    /**
+     * `src/…:line` of the service's code that sent this, "test" for a test's own, "migrations" for the migration runner's (some files take
+     * migrations back and forth: the larger account's work), null when no frame is ours.
+     */
     const sentFrom = () => {
-      for (const line of (new Error().stack ?? "").split("\n").slice(1)) {
+      const stack = new Error().stack ?? "";
+      if (/[\\/]node-pg-migrate[\\/]/.test(stack)) return "migrations";
+      for (const line of stack.split("\n").slice(1)) {
         const text = line.replaceAll("\\", "/");
         if (text.includes("/node_modules/") || text.includes("/scripts/dev/service-role/")) continue;
         const at = /\/app\/service\/(src|tests)\/([^)\s]+?):(\d+)(?::\d+)?\)?$/.exec(text);
