@@ -321,7 +321,9 @@ test.describe("step-1 multi-attachment messages (ATTACHMENTS_PER_MESSAGE=10)", (
 
       const cellBox = await item.locator(".album-cell").boundingBox();
       expect(Math.min(cellBox.width, cellBox.height)).toBeGreaterThanOrEqual(phone ? 72 : 44);
-      const cardBox = await fileCard(item, doc.name).boundingBox();
+      // (A PDF's card opens in the app now, with its 下载 a link inside it: the card is the target that must be 44 px, as it was when
+      // the whole card was the link.)
+      const cardBox = await fileCard(item, doc.name).locator("xpath=ancestor-or-self::*[contains(concat(' ', normalize-space(@class), ' '), ' file-card ')][1]").boundingBox();
       expect(cardBox.height).toBeGreaterThanOrEqual(44);
 
       // Bo receives the same album live.
