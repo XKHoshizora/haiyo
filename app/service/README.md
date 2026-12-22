@@ -4871,7 +4871,10 @@ before the request cannot bring it back); each live Agent is retired as
 `DELETE /api/agents/:id` retires one (its Agent groups and friendships ended, its groups left with the usual notices); the person leaves
 every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
 what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
-principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide): their
+principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide) — and what
+`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard): a row that stays as a
+shell loses them (a run's timer, notes and errors, an errand's opening and unsent supplement, what its Agent reported to them; the other
+owner's own stay), and the stored sentences of notices others read are made again with the name 已注销用户. Of the rows: their
 settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
 blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of every
 conversation only they and their Agents were ever in (their chats with their Agents, a group of their Agents alone) is replaced by

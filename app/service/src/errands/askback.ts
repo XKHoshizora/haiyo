@@ -161,6 +161,31 @@ export async function storeRetryChoices(t: Tx, instructionId: string, runId: str
   await storeRecord(t, instructionId, { ...record, reshown: { ...record.reshown, [runId]: asked } });
 }
 
+/**
+ * An erased account (accounts/erase.ts; `ids`: the person and their Agents): the records of what they asked in `conversations` (the names as
+ * they typed them), and anyone's record that has one of them among its Agents or people, go. Nobody is ever shown a record: a clarification
+ * that finds none asks again (`unreadable`), and an ask that started an errand has the errand.
+ */
+export async function forgetAsked(t: Tx, conversations: readonly string[], ids: readonly string[]): Promise<void> {
+  const { rows } = await t.query<{ key: string; instruction: string; own: boolean }>(
+    `select k.key, split_part(k.key, ':', 2) as instruction,
+            exists (select 1 from errand_instructions i where i.id::text = split_part(k.key, ':', 2) and i.own_conversation_id = any($2::uuid[])) as own
+       from errand_marks k where starts_with(k.key, $1)`,
+    [PREFIX, conversations],
+  );
+  const kept = new Map<string, string[]>();
+  const gone: string[] = [];
+  for (const r of rows) {
+    if (r.own) gone.push(r.key);
+    else kept.set(r.instruction, [...(kept.get(r.instruction) ?? []), r.key]);
+  }
+  for (const [instruction, keys] of kept) {
+    const record = JSON.stringify(recordOf(instruction, keys));
+    if (ids.some((id) => record.includes(id))) gone.push(...keys);
+  }
+  if (gone.length > 0) await t.query("delete from errand_marks where key = any($1::text[])", [gone]);
+}
+
 /** The record of instruction `instructionId`, or null (none, or not readable: a stored set that cannot be read is no stored set). */
 export async function readRecord(q: Queryable, instructionId: string): Promise<AskRecord | null> {
   const { rows } = await q.query<{ key: string }>("select key from errand_marks where key like $1", [`${PREFIX}${instructionId}:%`]);

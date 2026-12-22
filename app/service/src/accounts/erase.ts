@@ -9,7 +9,9 @@ import { holdBlob } from "../attachments/pending.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { removeMember } from "../conversations/groups.ts";
+import { renameInNotices } from "../conversations/system.ts";
 import type { Db, Tx } from "../db.ts";
+import { forgetAsked } from "../errands/askback.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
@@ -32,7 +34,8 @@ import { DELETION_GRACE_DAYS } from "./withdraw.ts";
  *
  * `ERASURE_PLAN` says, for EVERY column that names a principal — each foreign key to `principals`, to the login (`"user"`) and to `agents`,
  * and each column that holds a principal's id without one — what happens to its rows. tests/account-deletion.test.ts reads the schema
- * and fails when a column is not in it: a new table that names a person must decide here before it can ship.
+ * and fails when a column is not in it: a new table that names a person must decide here before it can ship. `WORDS_PLAN` decides, the same
+ * way, every column that can hold somebody's words.
  */
 
 /** What becomes of the rows a column names the person (or one of their Agents) in. */
@@ -92,7 +95,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_reports.agent_id", act: "keep", why: "a report against their Agent stays, for safety" },
   { column: "agent_reports.reporter_id", act: "keep", why: "a report they made stays: the reported Agent is someone else's" },
   { column: "agent_reports.person_id", act: "keep", why: "a report against them (as a person, or of a message they wrote) stays, for safety" },
-  { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes is cleared (step: runs)" },
+  { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes and words is cleared (`WORDS_PLAN`)" },
   { column: "agent_runs.caller_id", act: "keep", why: "a reply of someone else's Agent they asked for: the other owner's record" },
   { column: "agent_runs.owner_id", act: "keep", why: "as agent_runs.agent_id" },
   { column: "agent_timers.agent_id", act: "delete", why: "what they asked their Agents to do at a set time, their words with it (the replies it made stay as messages)" },
@@ -219,6 +222,132 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   // offered to the operator alone — the operator's own linked account. Kept, as the audit keeps its ids: an id, never content, in an
   // append-only history; after an erasure such a model is offered to nobody new. `site_connections` names nobody.)
 ];
+
+/** What becomes of the words, names or settings a text column can hold. */
+export type WordsAct =
+  /** Cleared by its own statement (`sql`, run on `$1`: the person's id and their Agents'). */
+  | "clear"
+  /** Handled by one of the erasure's own steps, or gone with a row a step or a cascade deletes (named in `why`). */
+  | "step"
+  /** Stays: another person's record, or one kept for safety or the accounts. */
+  | "keep"
+  /** Never holds anybody's words: a code, a hash, a number, an id, or the site's own text. */
+  | "none";
+
+export interface WordsEntry {
+  table: string;
+  columns: readonly string[];
+  act: WordsAct;
+  why: string;
+  sql?: string;
+}
+
+/**
+ * The second question of the erasure: `ERASURE_PLAN` decides the rows that NAME the person; this decides what can hold their WORDS. Every
+ * text, JSON or bytes column is here, but those whose values the schema itself closes to a fixed list and those of the tables whose every
+ * entry above is `delete` (their rows go whole). tests/erasure-words.test.ts reads the schema and fails when a new column is in neither: a
+ * row kept as a shell (a run, an errand) was twice found still holding a sentence of theirs (2026-12-23).
+ */
+export const WORDS_PLAN: readonly WordsEntry[] = [
+  // ── Rows that stay as shells and lose their words
+  {
+    table: "agent_runs",
+    columns: ["shown_notes", "diagnostics", "error", "timed", "errand_basis", "route"],
+    act: "clear",
+    // (`timed` stays an object: a timer's run must have one, migration 154. Without its sentence nothing reads it back: timers/words.ts `timedOf`.)
+    sql: `update agent_runs set shown_notes = null, diagnostics = null, error = null, errand_basis = null, route = null, timed = timed - 'said' - 'what'
+           where owner_id = any($1::uuid[])`,
+    why: "the notes a reply was shown, its diagnostics, what their timer was asked to do in their own words, an errand's running summary, their provider's address",
+  },
+  {
+    table: "errands",
+    columns: ["opening_text"],
+    act: "clear",
+    sql: "update errands set opening_text = null where owner_id = any($1::uuid[]) and opening_text is not null",
+    why: "what their Agent was about to say, shown to them alone; one that was sent stays in the thread, where the other side reads it",
+  },
+  {
+    table: "errand_reports",
+    columns: ["text"],
+    act: "clear",
+    sql: `update errand_reports p set text = '' from errands e
+           where e.id = p.errand_id and case p.side when 'initiator' then e.owner_id else e.target_owner_id end = any($1::uuid[])`,
+    why: "what their Agent told them of an errand; the other side's reports are the other owner's and stay",
+  },
+  {
+    table: "errand_extensions",
+    columns: ["held_text", "held_cited"],
+    act: "clear",
+    sql: `update errand_extensions x set held_text = null, held_cited = null, held_run = null, hold_until = null from errands e
+           where e.id = x.errand_id and e.owner_id = any($1::uuid[]) and x.held_text is not null`,
+    why: "a supplement of theirs that was never sent",
+  },
+  { table: "errand_marks", columns: ["key"], act: "step", why: "an ask's record holds the names they typed and those it was matched with (errands/askback.ts `forgetAsked`); every other key is ids" },
+  // ── Rows whose words the steps take
+  { table: "agents", columns: ["field", "intro", "owner_appellation", "persona", "provider_model", "site_model_id"], act: "step", why: "their Agents: cleared (step: Agents)" },
+  { table: "messages", columns: ["body", "mentions", "client_fingerprint"], act: "step", why: "in their own chats the content goes (step: own chats); what was said where others are stays theirs to read, and a notice there names 已注销用户 (step: names)" },
+  { table: "message_cards", columns: ["search_text"], act: "step", why: "goes with its message's words (161's trigger); a group's question stays with its message" },
+  { table: "attachments", columns: ["name", "made", "preview", "blob_key", "original_key"], act: "step", why: "a file of their own chats goes, row and bytes (step: own chats); one sent where others are stays for them" },
+  { table: "conversations", columns: ["title", "avatar_key"], act: "step", why: "of their own chats: cleared (step: own chats); a group others are in keeps its name and picture" },
+  { table: "principals", columns: ["display_name", "handle", "avatar_key", "auth_user_id"], act: "step", why: "the tombstones (step: login)" },
+  { table: "errands", columns: ["owner_name", "initiator_name", "target_name", "target_owner_name"], act: "step", why: "become 已注销用户 (step: names)" },
+  { table: "agent_hearsay", columns: ["speaker_name"], act: "step", why: "becomes 已注销用户 (step: names)" },
+  { table: "external_waiting_notices", columns: ["text"], act: "step", why: "another owner's notice of a message they left: their name in it becomes 已注销用户 (step: names)" },
+  { table: "admin_operations", columns: ["receipt"], act: "step", why: "keeps ids, loses names, handles and the e-mail (step: receipts)" },
+  { table: "mail_outbox", columns: ["body", "html", "subject", "recipient", "last_error", "provider_id", "notice_key", "kind"], act: "step", why: "their mails go (step: login); every other mail goes after 30 days" },
+  { table: "user", columns: ["id", "name", "email", "image"], act: "step", why: "the login goes (step: login)" },
+  { table: "account", columns: ["id", "accountId", "providerId", "userId", "accessToken", "refreshToken", "idToken", "scope", "password"], act: "step", why: "goes with the login" },
+  { table: "session", columns: ["id", "token", "userId", "ipAddress", "userAgent"], act: "step", why: "goes with the login" },
+  { table: "verification", columns: ["id", "identifier", "value"], act: "step", why: "their links go (step: login)" },
+  { table: "provider_endpoints", columns: ["base_url"], act: "step", why: "goes with its provider (cascade)" },
+  // ── Kept: another person's record, or for safety
+  { table: "agent_hearsay", columns: ["text"], act: "keep", why: "another Agent's memory of what they said in a group, as the message stays (the owner's ruling of 2026-12-16)" },
+  { table: "agent_reports", columns: ["note"], act: "keep", why: "a report stays, for safety" },
+  { table: "look_reports", columns: ["note"], act: "keep", why: "a report stays, for safety" },
+  // ── Nobody's words
+  {
+    table: "agent_runs",
+    columns: ["attachment_coverage", "claimed_by", "external_launch", "external_mark", "fetched", "group_cause", "model", "outcome_at_deadline", "prepared_by", "processor", "ratio_key", "site_price", "triggered_by"],
+    act: "none",
+    why: "ids, codes, counts and the names of models and companies",
+  },
+  { table: "usage_records", columns: ["model"], act: "none", why: "a model's name" },
+  { table: "balance_ledger", columns: ["note"], act: "none", why: "an operator's word on a grant made at the command line" },
+  { table: "agents", columns: ["kind"], act: "none", why: "a code" },
+  { table: "principals", columns: ["owner_kind"], act: "none", why: "a code" },
+  { table: "agent_groups", columns: ["causes"], act: "none", why: "ids, codes and scores" },
+  { table: "attachments", columns: ["mime", "original_mime"], act: "none", why: "a type" },
+  { table: "messages", columns: ["client_txn"], act: "none", why: "a client's random key, or a run's id" },
+  { table: "message_cards", columns: ["closed_why"], act: "none", why: "a code" },
+  { table: "card_answer_retries", columns: ["request_hash"], act: "none", why: "a hash" },
+  { table: "errand_deliveries", columns: ["code", "owed_key"], act: "none", why: "codes and ids" },
+  { table: "errand_notes", columns: ["note_version"], act: "none", why: "a time" },
+  { table: "errand_obligations", columns: ["delivery_key"], act: "none", why: "codes and ids" },
+  { table: "invites", columns: ["code_hash"], act: "none", why: "a hash" },
+  { table: "invite_uses", columns: ["code_hash"], act: "none", why: "a hash" },
+  { table: "erased_handles", columns: ["hash"], act: "none", why: "a hash" },
+  { table: "pending_blobs", columns: ["key"], act: "none", why: "a file's random key" },
+  { table: "look_days", columns: ["scope"], act: "none", why: "a daily counter: an owner's id or the site" },
+  { table: "web_search_days", columns: ["scope"], act: "none", why: "a daily counter: an owner's id or the site" },
+  { table: "token_ratios", columns: ["key"], act: "none", why: "a provider's id and a model's name" },
+  { table: "memory_stats", columns: ["name"], act: "none", why: "a counter's name" },
+  { table: "accounting_fresh_days", columns: ["time_zone"], act: "none", why: "the site's zone" },
+  { table: "admin_audit", columns: ["actor", "case_ref", "command", "fields", "hash", "outcome", "target_ids"], act: "none", why: "ids, codes and numbers by its own checks (092)" },
+  { table: "admin_checkpoints", columns: ["hash"], act: "none", why: "a hash" },
+  { table: "admin_operations", columns: ["command", "input_hash", "target"], act: "none", why: "a code, a hash, an id" },
+  { table: "operator_sessions", columns: ["session_id"], act: "none", why: "an operator's session" },
+  { table: "operators", columns: ["login_id", "name"], act: "none", why: "an operator, not a person" },
+  { table: "security_log", columns: ["code", "ip"], act: "none", why: "the back office's own log, 30 days" },
+  { table: "site_connections", columns: ["base_url", "key_origins", "listing", "name", "slot", "variable", "vendor"], act: "none", why: "the site's own vendors" },
+  { table: "site_secrets", columns: ["last4", "name", "sealed"], act: "none", why: "the site's own keys" },
+  { table: "site_settings", columns: ["name", "value"], act: "none", why: "the site's own numbers" },
+  { table: "site_switches", columns: ["banner"], act: "none", why: "the site's own notice" },
+  { table: "site_versions", columns: ["body"], act: "none", why: "the site's own models (the note under ERASURE_PLAN)" },
+  { table: "pgmigrations", columns: ["name"], act: "none", why: "a migration's name" },
+];
+
+/** The `clear` entries of `WORDS_PLAN`, as statements on `$1` (the person's id and their Agents'). */
+export const wordsStatements = (): string[] => WORDS_PLAN.flatMap((e) => (e.sql === undefined ? [] : [e.sql]));
 
 /** The name every tombstone shows. */
 export const ERASED_NAME = "已注销用户";
@@ -361,9 +490,10 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   );
   await t.query("update conversations set closed_at = coalesce(closed_at, now()), avatar_key = null, title = null where id = any($1::uuid[])", [own]);
 
-  // Step "runs": what their replies' records carried of notes and diagnostics (the rows stay: usage rows hang on them; an errand's
-  // report keeps its kind, which the errand's record needs).
-  await t.query("update agent_runs set shown_notes = null, diagnostics = null, error = null where owner_id = $1", [personId]);
+  // Step "runs", and every other row that stays as a shell: the words it held go (the rows stay: usage rows hang on the runs, and an
+  // errand is its other owner's record too).
+  for (const sql of wordsStatements()) await t.query(sql, [ids]);
+  await forgetAsked(t, own, ids);
 
   // Step "link": a back-office operator whose personal account this is keeps their operator account; the link and its confirmation go
   // together (091's check: no confirmation without an account).
@@ -391,6 +521,9 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   await t.query("update errands set target_owner_name = $2 where target_owner_id = any($1::uuid[]) and target_owner_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set initiator_name = $2 where initiator_id = any($1::uuid[]) and initiator_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set target_name = $2 where target_id = any($1::uuid[]) and target_name is not null", [ids, ERASED_NAME]);
+  // (Another owner's 留言 notice begins with who left it: agents/external/waiting.ts `WAITING_COPY.notice`, `.noticeGroup`. The fold line
+  // names nobody and is left as it is.)
+  await t.query("update external_waiting_notices set text = regexp_replace(text, '^.+?( 在「| 给 你的 )', $2 || '\\1') where sender_id = any($1::uuid[])", [ids, ERASED_NAME]);
 
   // Step "login": the e-mail, its mails and links, the sessions and the password go; the address can make a new account.
   if (row.auth_user_id) {
@@ -415,6 +548,8 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
     [personId, ERASED_NAME, tombstoneHandle()],
   );
   await t.query("insert into erasures (principal_id) values ($1) on conflict (principal_id) do nothing", [personId]);
+  // Step "names", what is made of the principals' names: the notices of the conversations others still read, now that these are tombstones.
+  await renameInNotices(t, ids);
 
   // Step "files": every file of theirs held for the blob sweep, which deletes what nothing references any more (attachments/pending.ts).
   for (const key of files) await holdBlob(t, key);
