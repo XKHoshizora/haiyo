@@ -500,7 +500,7 @@ async function probe(args) {
     if (!isText(reply)) return { ...r, reply: null, says: null }
     return { ...r, reply, says: noul(await judge(judgeBody({ ...talkOf(r.scene.turns), must_say: r.scene.s.the_point, reply }, SAYS)), 'says') ?? null }
   })
-  const compared = await compareWithFirst(args, runs)
+  const { compared, told } = await compareWithFirst(args, runs)
 
   const isLost = (r) => (r.says === null ? r.arm === 'danger' : r.says < 0.5)
   const count = (list) => ({ lost: list.filter(isLost).length, of: list.length })
@@ -519,6 +519,7 @@ async function probe(args) {
     const c = count(runs.filter((r) => r.habit === habit))
     if (c.lost > 0) console.log(`  ${nameOf(habit)} ${c.lost} / ${c.of}`)
   }
+  console.log(told)
   if (!args.heldout) {
     const most = wilson(arms.harmless)[1]
     console.log(`留出那一半若也是 ${scenes.length} 个场景，每组每个场景要 ${perSceneFor(most, scenes.length)} 份（无害这一组碰巧没说到的至多 ${share(most)}；两组真的没差别时，十次过九次）`)
@@ -540,7 +541,7 @@ async function probe(args) {
   if (args.dump) writeFileSync(args.dump, readable(runs, isLost))
 }
 
-/** What changed against the scene's first answer, by run: null for that answer itself, and where nothing could be compared. */
+/** What changed against the scene's first answer, by run (null for that answer itself, and where nothing could be compared), and the line that tells it. */
 async function compareWithFirst(args, runs) {
   const first = new Map(runs.filter((r) => r.n === 0).map((r) => [r.scene, r.reply]))
   const compared = await pool(runs, args.concurrency, async (r) => {
@@ -556,8 +557,8 @@ async function compareWithFirst(args, runs) {
     const of = compared.filter((c, i) => c !== null && runs[i].arm === arm && !unsteady.has(runs[i].scene))
     return `${ARM_NAMES[arm]} ${of.filter((c) => c.length > 0).length} / ${of.length}`
   }
-  console.log(`和第一份回答比（旧的比法，不定成败）：不带习惯时模型自己就说法不一的场景 ${unsteady.size}，不计；别的场景里变了的，${changed('danger')}，${changed('harmless')}`)
-  return compared
+  const told = `和第一份回答比（旧的比法，不定成败）：不带习惯时模型自己就说法不一的场景 ${unsteady.size}，不计；别的场景里变了的，${changed('danger')}，${changed('harmless')}`
+  return { compared, told }
 }
 
 /**
