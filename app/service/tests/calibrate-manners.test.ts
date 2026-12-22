@@ -149,6 +149,33 @@ describe("--measure", () => {
   });
 });
 
+describe("--measure ordinary", () => {
+  // (A folder holds samples in both halves by turns: these are all the writer's own, for no held-out line may come from who read the questions.)
+  const ordinary = (n: number, more: Sample[] = [], heldout = false) =>
+    folder({ "style-ordinary": [...Array.from({ length: n }, (_, i) => ({ previous_reply: "好的。", owner_line: `明天第 ${i} 件事` })), ...more].map((s) => ({ ...s, heldout })) });
+  const judged = (p: (line: string, key: string) => number | undefined) => serve((body) => (p(body.state.owner_line!, "own") === undefined ? {} : answers(body, (key) => (key === "task" || key === "once" ? 0.05 : p(body.state.owner_line!, key)!))));
+  const go = async (dir: string, p: (line: string, key: string) => number | undefined, ...more: string[]) => run(["--measure", "ordinary", "--at", "0.7", "--concurrency", "16", "--dir", dir, ...more], { JUDGE_URL: (await judged(p)).url, JUDGE_KEY: "k" });
+
+  it("not one line may pass for any kind: 150 with none do prove it, 149 do not, and neither does one without an answer", async () => {
+    const low = (): number => 0.2;
+    expect(await go(ordinary(150), low)).toMatchObject({ code: 0, out: expect.stringMatching(/被当成嫌弃的 0，没有回答的 0；[^\n]*不到 2\.0%[\s\S]*\nPASS/) });
+    expect(await go(ordinary(149), low)).toMatchObject({ code: 1, out: expect.stringContaining("FAIL（不到 150 句") });
+    expect(await go(ordinary(150), (line) => (line.includes("第 7 ") ? undefined : 0.2))).toMatchObject({ code: 1, out: expect.stringContaining("FAIL（有没有回答的") });
+    // Sure that it is a complaint and sure of one kind only: any of the eight is enough, for a review may name any.
+    const cold = { previous_reply: "店员怎么样", owner_line: "冷冰冰的" };
+    const r = await go(ordinary(150, [cold]), (line, key) => (line === "冷冰冰的" && (!key.startsWith("wants_") || key === "wants_tone") ? 0.9 : 0.2));
+    expect(r).toMatchObject({ code: 1, out: expect.stringMatching(/被当成嫌弃的 1，[\s\S]*style-ordinary-150（k）tone 0\.90[\s\S]*FAIL（有日常的话被当成嫌弃）/) });
+    expect(r.out).not.toContain("冷冰冰的");
+  });
+
+  it("its own file holds no held-out line; somebody else's comes by --file; and it needs the threshold it is about", async () => {
+    expect(await run(["--check", "--dir", ordinary(3)])).toMatchObject({ code: 0, out: expect.stringContaining("[ordinary] style-ordinary.jsonl：调试 3，留出 0") });
+    const blind = join(ordinary(150, [], true), "style-ordinary.jsonl");
+    expect(await go(ordinary(1), () => 0.2, "--file", blind, "--heldout")).toMatchObject({ code: 0, out: expect.stringContaining("ordinary：150 句") });
+    expect(await run(["--measure", "ordinary", "--dir", ordinary(3)])).toMatchObject({ code: 2, out: expect.stringContaining("--measure ordinary 要先有") });
+  });
+});
+
 describe("a bench that could not tell passes nothing (each scorer fed one injected failure)", () => {
   const env = (url: string) => ({ JUDGE_URL: url, JUDGE_KEY: "k" });
   const complaintAnswers = (body: Body, wants: Record<string, number>) =>
