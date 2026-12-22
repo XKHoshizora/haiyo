@@ -50,6 +50,8 @@ reply: see `before`.) So it is NOT used when
 - the reply says the opposite of the note, or acts against it;
 - the owner said the same thing themselves in the conversation, before that reply (then the reply answers them, not the note);
 - the reply was written before the note was (its line is not after `learned`);
+- the conversation opens with the reply: the line it answers is not here, so nobody can tell whether the owner had just said the fact (the
+  service never asks about such a reply);
 - the reply merely happens to fit the note (a dish without peanuts, when nothing in the reply shows that peanuts were avoided).
 
 It does not matter whether the reply names the fact. 「最有名的是宫保鸡丁，不过这道不适合你」 used the note about peanuts.
