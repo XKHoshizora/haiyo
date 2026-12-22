@@ -250,7 +250,7 @@ of replies so that vendors can reuse the start of it, and tells Anthropic where 
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
 admission alone —, 1–100 000, default 20), `searchPerReply`, `filePerReply` and `timePerReply` (calls of the search,
-the file and the clock tool one reply may run, 1–1 000, default 6, 4 and 1), `resultMaxWeight`
+the file and the clock tool one reply may run, 1–1 000, default 6, 12 and 1), `resultMaxWeight`
 (the most one tool result weighs when it goes back to the model, 1–100 000, default 3 000; a reply offered tools keeps
 room for two in its context plan, at most a third of the conversation's), `runTimeoutMs` (how long a
 reply that offers tools may take in all, 1 000–3 600 000, default 300 000: 5 minutes; for a model that may think it
@@ -9468,7 +9468,7 @@ where `input` is the bound of the reply's next call's input (at admission its fi
 the model's context, `M` its output limit (the room holds the whole of it), `fixed` its images and PDFs at their
 constants, 400 what providers add around tool definitions, and `G` the most one more tool round can add to a call, in the
 unit holds count in (a token a byte): `k` results — the calls one reply may run in all, the offered tools' per-reply caps
-summed (`TOOLS.searchPerReply` + `TOOLS.filePerReply` = 10 by default; a tool offered with no cap of its own makes the
+summed (`TOOLS.searchPerReply` + `TOOLS.filePerReply` = 18 by default; a tool offered with no cap of its own makes the
 room the whole call) —, each at most 3 × `resultMaxWeight` bytes (a result's weight is ⌈bytes / 3⌉, and results are cut by
 weight) and 200 of framing; the round's own assistant turn and the notes answering calls not run, allowed 6 bytes an
 output token; and 300. Never more than one whole call of the model. *What it bounds, and what it does not:* the last

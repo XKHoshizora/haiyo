@@ -1053,7 +1053,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     const full = contextBudget(8192, complete.maxOutputTokens, { rest: complete.system, passage: "" }, 1, definitions);
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
     // The extra tools sentence belongs to the system, before taking the third for results.
-    expect(Math.floor(full / 3)).toBe(1071);
+    expect(Math.floor(full / 3)).toBe(1072);
     expect(results).toBe(1068);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));

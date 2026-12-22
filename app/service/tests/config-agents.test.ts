@@ -480,7 +480,7 @@ describe("the tools configuration", () => {
     timeoutMs: 15_000,
     maxResults: 6,
   };
-  const defaults = { enabled: true, maxRounds: 8, maxPoints: 20, searchPerReply: 6, filePerReply: 4, timePerReply: 1, resultMaxWeight: 3000, runTimeoutMs: 300_000, web };
+  const defaults = { enabled: true, maxRounds: 8, maxPoints: 20, searchPerReply: 6, filePerReply: 12, timePerReply: 1, resultMaxWeight: 3000, runTimeoutMs: 300_000, web };
 
   test("the web search: off unless asked; a partial web keeps the rest; an http address, an unknown key or engine refuse", () => {
     expect(loadConfig({ ...base, TOOLS: '{"web":{"enabled":true}}' }).tools.web).toEqual({ ...web, enabled: true });

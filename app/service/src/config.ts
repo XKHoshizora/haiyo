@@ -662,7 +662,8 @@ const toolsSchema = z.strictObject({
   maxRounds: positive(8, 50),
   maxPoints: positive(20, 100_000),
   searchPerReply: positive(6, 1000),
-  filePerReply: positive(4, 1000),
+  // An album holds ten files, and a long one takes a second page: at 4, a person who sent six had two of them left unread.
+  filePerReply: positive(12, 1000),
   timePerReply: positive(1, 1000),
   resultMaxWeight: positive(3000, 100_000),
   runTimeoutMs: z.number().int().min(1000).max(3_600_000).default(300_000),
