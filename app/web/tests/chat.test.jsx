@@ -282,6 +282,33 @@ describe("reading", () => {
     expect(api.markRead).toHaveBeenLastCalledWith(D1, 4);
   });
 
+  // (Its sender would be told it was read, and nobody saw it.)
+  it.each([
+    ["a file opened over the chat", { name: "报价.txt", inline: false, preview: { title: "报价", lines: [] } }, /^打开 报价\.txt/, "返回"],
+    ["a picture opened over the chat", { name: "合影.png", inline: true, mime: "image/png" }, /合影\.png/, "关闭"],
+  ])("%s: a message that comes in behind it is marked read once it is closed", async (_what, attachment, opener, closer) => {
+    const { api, transport } = await openApp();
+    await openChat("小安");
+    const sent = { kind: "file", attachment: { id: "00000000-0000-4000-8000-0000000f0001", size: 1200, ...attachment } };
+    await push(transport, { type: "message", message: wire(D1, 4, ANN, "", sent) });
+    await elapse(600);
+    expect(api.markRead).toHaveBeenLastCalledWith(D1, 4);
+    const asked = api.markRead.mock.calls.length;
+
+    await act(async () => fireEvent.click(within(timeline()).getByRole("button", { name: opener })));
+    await flush();
+    const layer = screen.getByRole("dialog");
+    await push(transport, { type: "message", message: wire(D1, 5, ANN, "还在吗") });
+    await elapse(2000);
+    expect(api.markRead).toHaveBeenCalledTimes(asked);
+    expect(screen.getByText("小安", { selector: ".row-name" }).closest("button").querySelector(".badge").textContent).toBe("1");
+
+    await act(async () => fireEvent.click(within(layer).getByRole("button", { name: closer })));
+    await elapse(600);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.markRead).toHaveBeenLastCalledWith(D1, 5);
+  });
+
   it("scrolled up: a new message is not marked read until the list is back at the newest message", async () => {
     const { api, transport } = await openApp();
     await openChat("小安");

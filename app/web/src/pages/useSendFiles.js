@@ -32,10 +32,15 @@ export function useStageFiles(conv, block) {
         dispatch({ type: "toast", text: block.text });
         return null;
       }
+      // (A group of Agents takes words alone, and has no buttons for files: whoever pastes or drops one is told, never left waiting for it.)
+      if (conv.social?.kind === "group") {
+        dispatch({ type: "toast", text: "这个群里只能发文字" });
+        return null;
+      }
       // (The staging's last line — files past the limit, a refused album given back — has been read once more is picked.)
       actions.clearNotice(conv.id);
       return actions.stage(conv.id, files);
     },
-    [conv.id, block, actions, dispatch],
+    [conv.id, conv.social?.kind, block, actions, dispatch],
   );
 }

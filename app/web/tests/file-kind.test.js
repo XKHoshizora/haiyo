@@ -1,7 +1,16 @@
 // What a file card shows of a file: its kind (an icon) from the type, the extension as the fallback; its name with the
 // middle left out and the end kept.
 import { describe, expect, it } from "vitest";
-import { FILE_KINDS, elideHead, fileKind, splitFileName } from "../src/ui/fileKind.js";
+import { FILE_KINDS, elideHead, fileKind, isReadable, splitFileName } from "../src/ui/fileKind.js";
+
+describe("isReadable: whether the service's reader can say what is in a file of this name", () => {
+  it("text of any kind and today's Office files; not an old .doc, a picture, a PDF, a web page (its words are its code) or a name without a kind", () => {
+    const names = ["周报.md", "说明.TXT", "名单.csv", "a.tsv", "a.json", "a.py", "方案.docx", "报价.xlsx", "宏.xlsm", "汇报.pptx"];
+    expect(names.filter((name) => !isReadable(name))).toEqual([]);
+    const others = ["旧的.doc", "旧的.xls", "a.ppt", "a.pages", "合同.pdf", "页面.html", "a.htm", "图.svg", "图.png", "a.zip", "a.mp4", "README", ".txt", ""];
+    expect(others.filter((name) => isReadable(name))).toEqual([]);
+  });
+});
 
 describe("fileKind: the icon's kind", () => {
   it.each([

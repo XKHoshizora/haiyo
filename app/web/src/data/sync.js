@@ -120,6 +120,9 @@ export function httpTransport({ timers, WebSocketImpl } = {}) {
 /** The most files one message may carry here now (`model.site`), 1 until the site has said otherwise. */
 export const attachmentsPerMessage = (model) => model?.site?.attachmentsPerMessage ?? 1;
 
+/** A failed reply that offers no 重试: its owner has to change something first (its model, its provider), and no push of the run says when they did. */
+const stuck = (run) => run?.status === "failed" && !run.retryable;
+
 const isSignedOut = (err) => err?.status === 401 || err?.code === CLOSE_SESSION_ENDED;
 
 function safeClose(socket) {
@@ -600,13 +603,13 @@ export function start(
     if (next === getModel()) return;
     setModel(next);
     // Its model became usable or unusable (a provider edit, say): whether its failed replies can be tried again changed
-    // with it, so the runs held for it — its own conversation's and its lines in groups — are asked for again.
-    if (before && agent && before.modelUsable !== agent.modelUsable) {
-      const model = getModel();
-      if (typeof agent.conversationId === "string") agentNeed.runs.add(agent.conversationId);
-      for (const [groupId, slots] of Object.entries(model.groupRuns)) if (slots && id in slots) agentNeed.groupRuns.add(groupId);
-      pumpAgents();
-    }
+    // with it, so the runs held for it — its own conversation's and its lines in groups — are asked for again. So is one that
+    // offers no 重试, whatever changed: another model, or another interface of the same one, may be what it waited for.
+    const turned = Boolean(before) && before.modelUsable !== agent?.modelUsable;
+    const model = getModel();
+    if (typeof agent?.conversationId === "string" && (turned || stuck(model.runs[agent.conversationId]))) agentNeed.runs.add(agent.conversationId);
+    for (const [groupId, slots] of Object.entries(model.groupRuns)) if (slots && id in slots && (turned || stuck(slots[id].run))) agentNeed.groupRuns.add(groupId);
+    pumpAgents();
   }
 
   /**
@@ -952,9 +955,11 @@ export function start(
         agentNeed.cards.add(agent);
       }
       if (openRun) {
-        // A chat the snapshot answered is current by pushes: only one it left out, or a group (as before), is read on opening.
+        // A chat the snapshot answered is current by pushes: only one it left out, or a group (as before), is read on opening —
+        // and one whose failure offers no 重试: its owner may be back from repairing the model, which no push of the run says.
+        const held = getModel();
         if (agentNeed.batch.has(openRun)) agentNeed.batch.set(openRun, true);
-        else if (getModel().conversations[openRun]?.type !== "agent" || agentNeed.omitted.delete(openRun)) askForChat(openRun);
+        else if (held.conversations[openRun]?.type !== "agent" || agentNeed.omitted.delete(openRun) || stuck(held.runs[openRun])) askForChat(openRun);
       }
       if (run) agentNeed.runs.add(run);
       if (groupRuns) agentNeed.groupRuns.add(groupRuns);

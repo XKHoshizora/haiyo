@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 // A tab left open across a deploy asks for chunk files that are gone: reload once, else say so instead of a blank page.
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ChunkBoundary } from "../src/ui/ChunkBoundary.jsx";
-import { RELOAD_GUARD_MS, installStaleChunkReload } from "../src/staleChunk.js";
+import { RELOAD_GUARD_MS, installStaleChunkReload, optionalChunk } from "../src/staleChunk.js";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function Boom({ message = "Failed to fetch dynamically imported module", name = "Error" }) {
   throw Object.assign(new Error(message), { name });
@@ -99,5 +102,65 @@ describe("installStaleChunkReload", () => {
     again.off();
     again.target.dispatchEvent(new Event("vite:preloadError"));
     expect(again.reload).not.toHaveBeenCalled();
+  });
+});
+
+// (The PDF drawing: a phone that lost its signal keeps its page and its chat; a tab older than the last deploy can never load it.)
+describe("optionalChunk: a chunk the app can do without", () => {
+  const page = (entry) => `<!doctype html><div id="root"></div><script src="/theme.js"></script><script type="module" crossorigin src="${entry}"></script>`;
+  const MINE = "/assets/index-aaaa.js";
+  const failed = new TypeError("Failed to fetch dynamically imported module");
+  let store;
+  let reload;
+  const load = (work) => optionalChunk(work, { storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }, reload, now: () => 1_000_000 });
+  const serves = (answer) => vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+  beforeEach(() => {
+    store = new Map();
+    reload = vi.fn();
+    document.body.innerHTML = page(MINE);
+  });
+
+  it("the server has a newer build: the page reloads itself, once, and the caller still hears that it failed", async () => {
+    const ask = serves(async () => new Response(page("/assets/index-bbbb.js")));
+    await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
+    expect(ask).toHaveBeenCalledWith("/", { cache: "no-store" });
+    expect(reload).toHaveBeenCalledTimes(1);
+    await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["no signal", async () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["the same build", async () => new Response(page(MINE))],
+    ["a service that is starting", async () => new Response(page("/assets/index-bbbb.js"), { status: 503 })],
+    ["another site's page (a hotel's sign-in)", async () => new Response("<html>Wi-Fi</html>")],
+  ])("%s: nothing is reloaded", async (_what, answer) => {
+    serves(answer);
+    await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  // (What Vite's own `import()` does with a file that is gone — vite 8, `handlePreloadError`: it tells the page, and throws unless the page took the event.)
+  it("fails as Vite says it, with the page's own listener there: that one reloads nothing, and the failure is heard", async () => {
+    const target = new EventTarget();
+    const off = installStaleChunkReload({ target, storage: { getItem: () => null, setItem: () => {} }, reload });
+    const gone = async () => {
+      const event = new Event("vite:preloadError", { cancelable: true });
+      target.dispatchEvent(event);
+      if (!event.defaultPrevented) throw failed;
+    };
+    serves(async () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(load(gone)).rejects.toBe(failed);
+    expect(reload).not.toHaveBeenCalled();
+    serves(async () => new Response(page("/assets/index-bbbb.js")));
+    await expect(load(gone)).rejects.toBe(failed);
+    expect(reload).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("loaded: the server is asked nothing", async () => {
+    const ask = serves(async () => new Response(page(MINE)));
+    await expect(load(async () => "chunk")).resolves.toBe("chunk");
+    expect(ask).not.toHaveBeenCalled();
   });
 });

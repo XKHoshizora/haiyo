@@ -1,8 +1,8 @@
-// Two small PDFs written here by hand, for the drawing test (tests/pdf-document.test.js) and the browser's (e2e/file-viewer.spec.mjs).
+// Small PDFs written here by hand, for the drawing test (tests/pdf-document.test.js) and the browser's (e2e/file-viewer.spec.mjs).
 import { Buffer } from "node:buffer";
 
-/** A PDF file of `objects` (1 is the catalogue; each a string, or `[dictionary, bytes]` for a stream), with its table of offsets. */
-function pdfOf(objects) {
+/** A PDF file of `objects` (1 is the catalogue; each a string, or `[dictionary, bytes]` for a stream), with its table of offsets; `trailer`: more of its last dictionary. */
+function pdfOf(objects, trailer = "") {
   let out = Buffer.from("%PDF-1.4\n", "latin1");
   const add = (data) => (out = Buffer.concat([out, typeof data === "string" ? Buffer.from(data, "latin1") : data]));
   const offsets = objects.map((object, i) => {
@@ -20,7 +20,7 @@ function pdfOf(objects) {
   });
   const table = out.length;
   add(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`);
-  add(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`);
+  add(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${trailer} >>\nstartxref\n${table}\n%%EOF\n`);
   return out;
 }
 
@@ -38,6 +38,21 @@ export const twoPagePdf = () =>
     ["", Buffer.from("0 0 0 rg 0 0 200 200 re f BT /F1 24 Tf 220 160 Td (Page two) Tj ET")],
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ]);
+
+/** One page that asks for a password (the keys here fit none, so the empty one fails as it does for a payslip or a bank statement). */
+export const lockedPdf = () =>
+  pdfOf(
+    [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      page(4, ""),
+      ["", Buffer.from("0 0 0 rg 60 60 80 80 re f")],
+      `<< /Filter /Standard /V 1 /R 2 /P -4 /O <${"5a".repeat(32)}> /U <${"a5".repeat(32)}> >>`,
+    ],
+    ` /Encrypt 5 0 R /ID [<${"00".repeat(16)}> <${"00".repeat(16)}>]`,
+  );
+/** What starts like a PDF and is none. */
+export const brokenPdf = () => Buffer.from("%PDF-1.4\n%%EOF\n");
 
 /**
  * One page that is a scanned picture, as a fax or an office scanner stores one: 8 by 8 black dots in CCITT group 4 (JBIG2 and this one share

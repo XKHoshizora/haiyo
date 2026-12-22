@@ -19,13 +19,35 @@ import { closeLayerEntry, isLayerTraversal, layerLeftByBack, layerOnEntry, openL
 const FOCUSABLE = "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex='-1'])";
 const focusables = (node) => [...node.querySelectorAll(FOCUSABLE)];
 
-/** The open layers, bottom to top: {node, close(), held()}. */
+/** The open layers, bottom to top: {node, own (it has a history entry of its own), close(), held()}. */
 const stack = [];
 /** The elements this module made inert (it never touches an `inert` it did not set). */
 const madeInert = new Set();
 /** Ids are unique across loads of the page: an entry left by a page before a reload never names a layer of this one. */
 const LOAD = Math.random().toString(36).slice(2, 8);
 let nextId = 1;
+
+/** Who wants to know that nothing lies over the page any more (`onUncovered`). */
+const uncovered = new Set();
+/** Whether a layer lies over the page: nobody is looking at what is under it (a chat marks nothing read then, pages/ChatView.jsx). */
+export const pageCovered = () => stack.length > 0;
+/** `run()` each time the last layer has closed and the page is what the person looks at again; returns what ends that. */
+export function onUncovered(run) {
+  uncovered.add(run);
+  return () => uncovered.delete(run);
+}
+
+/**
+ * Closes the open layers, the top one first, as Back would one after the other: what the person just asked for is the page under them. One that
+ * may not be left now (a save under way) stays, with what is under it. (The conversation's picture viewer is a key of the page's own entry:
+ * state/appHistory.js `closeViewerEntry`.)
+ */
+export function closeLayers() {
+  for (const layer of [...stack].reverse()) {
+    if (layer.held()) return;
+    if (layer.own) layer.close();
+  }
+}
 
 /** The child of document.body that holds `node`. */
 const hostOf = (node) => {
@@ -121,7 +143,7 @@ export function useLayer(ref, { onClose, returnTo = null, held = null, active = 
     // Where the opener sits (its list, its section, its column…): where the focus goes if the opener is gone when this closes.
     const anchors = anchorsOf(previous);
     const neighbours = neighboursOf(previous);
-    const layer = { node, close: () => latest.current.onClose?.(), held: () => Boolean(latest.current.held?.()) };
+    const layer = { node, own: history, close: () => latest.current.onClose?.(), held: () => Boolean(latest.current.held?.()) };
     stack.push(layer);
     if (stack.length === 1) lockDocument();
     settleInert();
@@ -174,6 +196,7 @@ export function useLayer(ref, { onClose, returnTo = null, held = null, active = 
       // commit has its own say right after (ui/routeFocus.js moves a focus this put on something that page removed), and anything
       // else the commit removes from under the focus is caught after it (the shell's watch, ui/routeFocus.js).
       restoreFocus({ candidates: [latest.current.returnTo?.(), previous], neighbours, anchors, away: node });
+      if (!pageCovered()) for (const run of uncovered) run();
     };
   }, [active]);
 }

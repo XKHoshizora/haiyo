@@ -31,6 +31,16 @@ describe("the opening of a workbook", () => {
     expect(isPreview({ ...preview, columnCount: "6" })).toBe(false);
   });
 
+  it("a table that starts in column B or further is shown from there; a title over its left edge keeps the columns as they are", () => {
+    const wide = "\t甲\t乙\t丙\t丁\t戊\t己\t庚";
+    expect(previewFromText("xlsx", `## S\n2\t${wide}\n3\t\t1\t2\t3\t4\t5\t6\t7`)).toStrictEqual({
+      columns: ["甲", "乙", "丙", "丁", "戊", "己"],
+      rows: [["1", "2", "3", "4", "5", "6"]],
+    });
+    expect(previewFromText("xlsx", "## S\n1\t\t\t名称\t单价\n2\t\t\t苹果\t3")).toStrictEqual({ columns: ["名称", "单价"], rows: [["苹果", "3"]] });
+    expect(previewFromText("xlsx", "## S\n1\t报价单\n2\t\t名称\n3\t\t苹果")).toStrictEqual({ columns: ["报价单", ""], rows: [["", "名称"], ["", "苹果"]] });
+  });
+
   it("a partial page has no counts and a wider row beyond the preview does not widen its titles", () => {
     const long = "🍐".repeat(PREVIEW_CELL_MAX + 1);
     const rows = Array.from({ length: PREVIEW_ROWS }, (_, i) => (i + 2) + "\t" + long + "\t" + i);

@@ -11,11 +11,11 @@ import { usePhotoSaves } from "./photoSave.js";
 export const HOLD_MS = 450;
 export const SLOP = 10;
 /**
- * What a press may start on: the bubble of a text, a picture, a file card, a picture of an album — and what stands in for a bubble: a reply's
- * persona proposal card, an errand's question card, the line left of a picture drawn again (each message's menu says its time in full).
+ * What a press may start on: the bubble of a text, a picture, a video or a recording, a file card and the preview under it, a picture of an
+ * album — and what stands in for a bubble: a reply's persona proposal card, an errand's question card, the line left of a picture drawn again
+ * (each message's menu says its time in full). On a player a tap is its controls' and a finger that moves is scrubbing: only one that rests is ours.
  */
-/** (A media bubble starts a hold only on its name line: the player's own controls — scrubber, volume — are the player's.) */
-const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
+const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .doc-preview, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
 const GAP = 6;
 const MARGIN = 8;
 
@@ -286,11 +286,12 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     onContextMenu(e) {
       const target = hit(e);
       if (!target) return;
-      // A link keeps its own menu (open, copy address), and so does text the person had selected before this press (copy) — judged at the
+      // A link in a text keeps its own menu (open, copy address) — a file's own link does not: 下载 is in our menu, and 撤回 is nowhere else —
+      // and so does text the person had selected before this press (copy) — judged at the
       // press (`pressed`), as WebKit selects the word under the pointer before it fires this event. With no press lately (a key), the live selection.
       const before = pressed.current;
       pressed.current = null;
-      if (e.target.closest("a[href]") || (before ? before.selected : selectedIn(target))) return;
+      if (e.target.closest("a[href]:not([download])") || (before ? before.selected : selectedIn(target))) return;
       if (openRef.current || Date.now() - heldAt.current < 1000) {
         e.preventDefault();
         return;

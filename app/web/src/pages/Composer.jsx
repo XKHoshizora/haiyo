@@ -457,8 +457,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const files = [...(e.clipboardData?.files ?? [])];
     if (files.length === 0) return;
     // Text on the clipboard as well (copied from a page or a document): it still pastes into the box.
-    if (!e.clipboardData.getData?.("text/plain")) e.preventDefault();
-    if (conv.social?.kind !== "group") stageFiles(files);
+    const words = e.clipboardData.getData?.("text/plain");
+    if (!words) e.preventDefault();
+    // (Where only words can be sent, the words that came with it are the whole paste.)
+    if (words && conv.social?.kind === "group") return;
+    stageFiles(files);
   };
   const sendNote = tooLong ? `消息最多 ${TEXT_LIMIT} 字，当前 ${length} 字，请删减后再发送` : invisible ? "消息里没有看得见的文字，无法发送" : null;
   // Why the chips hold 发送 back (still uploading, failed, more than the site allows a message), or null.

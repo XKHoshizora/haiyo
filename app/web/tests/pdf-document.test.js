@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
-import { scannedPdf, twoPagePdf } from "./pdf-files.js";
+import { brokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "./pdf-files.js";
 
 const DIST = path.join(import.meta.dirname, "../node_modules/pdfjs-dist");
 
@@ -26,6 +26,13 @@ async function draw(bytes) {
   await task.destroy();
   return pages;
 }
+
+// (The view tells these two from a file that only cannot be fetched now by these names: src/ui/FileViewer.jsx `whyNot`.)
+describe("a PDF that never opens", () => {
+  it.each([["a password", lockedPdf, "PasswordException"], ["nothing of a PDF inside", brokenPdf, "InvalidPDFException"]])("%s: pdf.js names it", async (_what, bytes, name) => {
+    await expect(draw(bytes())).rejects.toMatchObject({ name });
+  });
+});
 
 describe("a PDF drawn without WebAssembly", () => {
   it("draws each page of a two-page file in its own shape", async () => {
