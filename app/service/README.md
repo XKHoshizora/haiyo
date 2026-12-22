@@ -6511,9 +6511,9 @@ Whether somebody opens, and who, is a table in code over three plain judgements 
 | `person`: the last line asks one person something, less than three days ago | nobody |
 | anything else | the longest silent |
 
-The day doubles with every try nobody took up (`start_backoff`: an opener, or a look after the day that came to nobody): the second opener
-comes two days after the first, then four, then eight, each from somebody else, and a line that answers anybody begins again at one day. A
-look that comes too soon asks nothing and counts as no try. The judgements go in one request about who is here (the Agents' and people's
+The day doubles with every opener nobody took up, counted in the chat itself (`openersInARow`): the second comes two days after the first,
+then four, then eight, each from somebody else, and a line that answers anybody begins again at one day. What never got posted counts for
+nothing there: it only makes the looks rarer (`start_backoff`). A look that comes too soon asks nothing and is no try at all. The judgements go in one request about who is here (the Agents' and people's
 names) and what was said, with neither cards nor hours. Read as one number, `p = min(1 - quiet, max(agent, a day passed ? 1 - person : 0))`: every
 step to an opener is at least `FRIENDS.groupStartAt` sure.
 

@@ -1,4 +1,5 @@
 import { groupsOn, lockConversation } from "../../conversations/store.ts";
+import type { Queryable } from "../../db.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { continueLines } from "./continue.ts";
@@ -23,6 +24,7 @@ import type { StartDeps } from "./start.ts";
  *  - A stop in words was judged when it was said (groups.ts `decideGroup`): such a group has no due time until a person writes again.
  *  - An opener nobody took up does not begin the waits afresh (`groupPosted`), and each one doubles the day itself: the next comes after
  *    two days, then four, then eight, always from somebody else. A quiet group is no monologue, and nobody has to come back to it first.
+ *    They are counted where people see them, in the chat (`openersInARow`): the looks only space the looks (`start_backoff`).
  *  - Nobody's line asks the question: it is the optional one (judge.ts `reserveGroupStart`), on no owner, within the optional share.
  *  - An opener keeps the answer it was chosen with (`p`) and is held to the setting of the moment until it posts (groups.ts `groupSpeaks`).
  *    An answer is an answer from the moment it has its place.
@@ -39,8 +41,8 @@ export interface GroupStartLease {
   /** The group's latest text; null: none yet. */
   line: Line | null;
   quietHours: number;
-  /** How often this quiet has been tried already (`start_backoff`). */
-  spent: number;
+  /** How many looks at this quiet have come to something, an opener, an answer or a day's end with nobody (`start_backoff`). */
+  tried: number;
 }
 
 /**
@@ -55,7 +57,7 @@ export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease 
   const leaseMs = Math.max(F.startLeaseMs, J ? 2 * J.timeoutMs * Math.max(1, J.channels.length) : 0);
   if (!groupsOn(deps.config) || F.groupStart === "off") return null;
   const { rows } = await deps.db.query<{
-    conversation_id: string; token: string; revision: number; spent: number; line: Line | null; quiet_hours: number;
+    conversation_id: string; token: string; revision: number; tried: number; line: Line | null; quiet_hours: number;
   }>(
     `with due as (
        select g.conversation_id, c.created_at from agent_groups g join conversations c on c.id = g.conversation_id
@@ -76,12 +78,29 @@ export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease 
      update agent_groups g
         set start_lease_until = now() + make_interval(secs => $3::double precision / 1000), start_lease_token = gen_random_uuid()
        from due left join last on true where g.conversation_id = due.conversation_id
-     returning g.conversation_id, g.start_lease_token as token, g.revision, g.start_backoff as spent, to_jsonb(last) - 'created_at' as line,
+     returning g.conversation_id, g.start_lease_token as token, g.revision, g.start_backoff as tried, to_jsonb(last) - 'created_at' as line,
                (extract(epoch from (now() - coalesce(last.created_at, due.created_at))) / 3600)::float8 as quiet_hours`,
     [F.startQuietHours, F.startMaxHours, leaseMs],
   );
   const r = rows[0];
-  return r ? { conversationId: r.conversation_id, token: r.token, revision: r.revision, line: r.line, quietHours: r.quiet_hours, spent: r.spent } : null;
+  return r ? { conversationId: r.conversation_id, token: r.token, revision: r.revision, line: r.line, quietHours: r.quiet_hours, tried: r.tried } : null;
+}
+
+/** Ten openers in a row, each in two halves at most, already make a day of years: no need to read further back. */
+const BACK = 20;
+/**
+ * How many openers stand in a row that nobody took up: the group's latest lines for as long as they are openers, two halves of one turn
+ * counted once. Read from what was posted, never added up as the looks go by: a look that came to nobody, whatever a site only observed
+ * and an opener with nothing to say all left nothing that anybody could have taken up.
+ */
+async function openersInARow(q: Queryable, id: string): Promise<number> {
+  const { rows } = await q.query<{ opener: boolean; half: boolean }>(
+    `select coalesce(r.group_cause ->> 'why' = 'start', false) as opener, r.follow_up_of is not null as half
+       from messages m left join agent_runs r on r.conversation_id = m.conversation_id and r.agent_id = m.sender_id and r.id::text = m.client_txn
+      where m.conversation_id = $1 and m.kind = 'text' order by m.seq desc limit $2`, [id, BACK],
+  );
+  const end = rows.findIndex((r) => !r.opener);
+  return rows.slice(0, end < 0 ? rows.length : end).filter((r) => !r.half).length;
 }
 
 /** What a look came to: the Agent whose turn it wrote, or why nobody opens (counted, never told to anyone). `too_soon`: the hours alone say so. */
@@ -90,7 +109,7 @@ export type GroupStarted = { opener: string } | { nobody: "ineligible" | "too_so
 /**
  * The look at a leased group (`lease`, this worker's). Nobody who could open, too soon with nothing to ask, or no room for an optional
  * question: the group is due again after the same wait. Otherwise at most ONE call. Once the day has passed, no answer and "nobody" are
- * one more try of this quiet (`start_backoff`): the next wait and the next day are twice as long. So is an opener, which is written as the
+ * one more try of this quiet (`start_backoff`): the next look comes after twice the wait. So is an opener, which is written as the
  * one place on the group's waiting list, due now, as is an answer to the last line, only while the group is exactly the one that was judged: the lease still this one, its
  * revision, its latest text, nobody waiting, no line being judged. The keeper's own pass makes the run (`queueGroup`), with its checks for
  * the Agent, the owner's pace and share. Every outcome releases the lease.
@@ -121,7 +140,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
       if (!spent.has(ownerId)) spent.set(ownerId, await friendSpent(db, config, ownerId, now));
       return !spent.get(ownerId);
     };
-    for (const m of line && lease.spent === 0 ? answerers(roster, line, shut).filter((a) => a.named) : []) {
+    for (const m of line && lease.tried === 0 ? answerers(roster, line, shut).filter((a) => a.named) : []) {
       if (!isOwners(line!, m) && !(await covered(m.ownerId))) continue;
       asked = m;
       break;
@@ -136,7 +155,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
     return done({ nobody: "ineligible" });
   }
   const offers = { asked, openers };
-  const quiet: Quiet = { said: line !== null, hours: lease.quietHours, spent: lease.spent };
+  const quiet: Quiet = { said: line !== null, hours: lease.quietHours, spent: await openersInARow(db, id) };
   const questions = factsQuestions(offers, quiet);
   let facts: Facts | null = null;
   if (line !== null && questions.length > 0) {

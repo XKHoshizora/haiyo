@@ -120,13 +120,15 @@ describe("set to observe", () => {
     expect(line).toMatchObject({ candidates: 2, step: 100, would_open: true, msg: "an Agent might have brought something up" });
     await settled();
     expect((await db.query("select n::int from memory_stats where name = 'group_start_p100'")).rows).toEqual([{ n: 1 }]);
-    // Twelve hours after that look somebody looks again; the day is two by now.
-    await age(id, 38);
+    // Nothing was posted, so nothing waits for an answer: the next look finds the same, and only the looks come further apart.
+    await quiet(id, 11);
     await app.friends.tick();
     expect(asked(from)).toHaveLength(1);
-    await age(id, 49);
+    await age(id, 38);
     await app.friends.tick();
     expect(asked(from)).toHaveLength(2);
+    expect(observed.at(-1)).toMatchObject({ step: 100, would_open: true });
+    expect(await row(id)).toMatchObject({ waiting: [], start_backoff: 2 });
     expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status <> 'cancelled'", [id])).rowCount).toBe(0);
   }));
 
@@ -273,6 +275,33 @@ describe("as shipped", () => {
     expect(await opened("忙完了吗？")).toBe(1);
   }, 60_000);
 
+  // Weeks of looks on an observing site left `start_backoff` at ten here, and not one word in the group.
+  it("looks that never came to a post make no group wait: what was only observed is no opener nobody took up", async () => {
+    const { id, members } = await makeGroup();
+    await said(id, members[0]!.id, "新炉子到了。", 73);
+    await db.query("update agent_groups set start_backoff = 10 where conversation_id = $1", [id]);
+    says();
+    expect(await app.friends.tick()).toBe(1);
+    expect((await row(id)).waiting).toEqual([members[1]!.id]);
+    // Nor is an opener with nothing to say one: nobody saw it.
+    gateway.reply("NO_REPLY");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.friends.idle();
+    await quiet(id, 73);
+    expect(await app.friends.tick()).toBe(1);
+    // One in two halves is one: the next comes after two days, not four.
+    gateway.reply("你们喜欢吃面包吗？");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.friends.idle();
+    const { rows: [run] } = await db.query<{ client_txn: string; sender_id: string }>("select client_txn, sender_id from messages where conversation_id = $1 order by seq desc limit 1", [id]);
+    const { rows: [half] } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, call_seqs, agent_group_revision, group_cause, follow_up_of)
+       select purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, call_seqs, agent_group_revision, group_cause, id from agent_runs where id = $1 returning id`, [run!.client_txn]);
+    await said(id, run!.sender_id, "我找到一家。", 73);
+    await db.query("update messages set client_txn = $2 where conversation_id = $1 and seq = (select seq from conversations where id = $1)", [id, half!.id]);
+    expect(await app.friends.tick()).toBe(1);
+  });
+
   it("a group where nobody has written yet: after a day somebody begins, and nobody is asked whether to", async () => {
     const { id, members } = await makeGroup(2);
     await age(id, 23);
@@ -305,10 +334,10 @@ describe("as shipped", () => {
     await app.friends.idle();
     expect(await posts(id)).toHaveLength(2);
     expect(await row(id)).toMatchObject({ waiting: [], turn_at: null, start_backoff: 1 });
-    await age(id, 30);
+    await age(id, 23);
     expect(await app.friends.tick()).toBe(0);
     expect(asked(from)).toHaveLength(2);
-    await age(id, 49);
+    await age(id, 25);
     expect(await app.friends.tick()).toBe(1);
     expect((await row(id)).waiting).toEqual([members[2]!.id]);
     // An opener is given a way to say nothing, and then nothing is posted and nobody is told.
@@ -361,7 +390,7 @@ describe("as shipped", () => {
     const { id, owner, members } = await makeGroup();
     await said(id, members[0]!.id, "新炉子到了。", 30);
     const lease = await leaseQuietGroup(deps());
-    expect(lease).toMatchObject({ conversationId: id, line: { sender: members[0]!.id, human: false, text: "新炉子到了。", mentions: null, wrote: null }, spent: 0 });
+    expect(lease).toMatchObject({ conversationId: id, line: { sender: members[0]!.id, human: false, text: "新炉子到了。", mentions: null, wrote: null }, tried: 0 });
     expect(await leaseQuietGroup(deps())).toBeNull();
     says();
     if (what === "message") await say(owner, id, "我回来了");

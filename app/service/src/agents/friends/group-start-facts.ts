@@ -20,8 +20,8 @@ import type { TranscriptLine } from "./continue.ts";
  *   | anything else                | the longest silent opens. A question a person has left for three days no longer holds the room: a
  *   |                              | flow never waits for one person for ever.
  *
- * THE DAY DOUBLES each time this quiet has been tried and nobody took it up (`Quiet.spent`): two days after the first opener, then four,
- * then eight. People do the same: a subject that fell flat is followed by another some days later, not by one every day.
+ * THE DAY DOUBLES with each opener nobody took up (`Quiet.spent`): two days after the first, then four, then eight. People do the same: a
+ * subject that fell flat is followed by another some days later, not by one every day.
  *
  * Read as one number, so that one threshold (`FRIENDS.groupStartAt`) says how sure every step has to be: AND is the lesser, OR the greater.
  *
@@ -93,7 +93,7 @@ export interface Quiet {
   said: boolean;
   /** Hours since the latest line, or since the group was made. */
   hours: number;
-  /** How often this quiet has been tried already: openers, and looks at a day's end or later that came to nobody. A line that answers anybody makes it 0. */
+  /** How many openers stand there in a row that nobody took up. Any other line makes it 0. */
   spent: number;
 }
 
