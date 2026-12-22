@@ -202,8 +202,11 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 - **The decision** is a table in code since 2026-12-23 (`app/service/src/agents/friends/group-start-facts.ts`), over three plain judgements:
   a person asked for quiet; the latest line asks an Agent; the latest line asks a person. START's one choice over the candidates and
   "nobody now" could not separate the cases: a goodbye reads alike after ten hours and after forty, and hours are code's to read. A day of
-  quiet, then the longest silent opens; an Agent that was asked something opens at any hour; a question to a person holds the room for
+  quiet, then the longest silent opens; an Agent that was asked something answers at any hour; a question to a person holds the room for
   three days at most.
+- **A question taken up late is answered as it would have been at once** (review of 2026-12-23): found and placed by the very code that
+  answers a line as it is said, so the rule of who may call whom, the newcomer's line and who pays hold unchanged. An opener is said under
+  the last line, so it is held to the people that line stands for: nobody shut to them opens there, and it reads what they can see.
 - **Quiet stays quiet.** A stop in words is already judged when it is said: the group is then simply not due until a person writes again.
   A goodbye holds for a day like everything else that was said (then someone may start again). An opener nobody took up doubles the day:
   the next one comes after two days, then four, then eight, from somebody else, until anybody's words begin again at one.

@@ -1061,9 +1061,9 @@ export class DbAgentPort implements AgentPort {
     // cause: groups.ts `askedOf`): it reads what THOSE people can see in the group, the strictest (the owner's ruling 4 of 2026-12-13,
     // context.ts `causeLine`), as an ordinary group's reply keeps to its asker's line — so a newcomer's question is never answered from
     // what was said before they came. A turn only Agents' lines caused keeps to the Agent's own stay, as before. The same for its redraft
-    // and its follow-up: each is planned here again from the cause it carries. Bringing something up answers no line: it reads the room
-    // as its own stay allows.
-    const asked = opening || unprompted ? [] : askedOf(cause);
+    // and its follow-up: each is planned here again from the cause it carries. Bringing something up answers no line, and yet it is said
+    // right under the last one, a question perhaps: the same holds for it.
+    const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after);
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
@@ -1083,7 +1083,7 @@ export class DbAgentPort implements AgentPort {
     const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social" }) : null;
     const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
     const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";
-    const fresh = notes && { quiet, notes: notes.map((m) => m.text), here: await activityHere(t, agent, run.conversationId) };
+    const fresh = notes && { quiet, notes: notes.map((m) => m.text), here: await activityHere(t, agent, run.conversationId, after) };
     const forCache = config.reply.promptCache === "on";
     // An answer in a group of Agents may be a drawing written into it (a card, a flowchart, an SVG): told how, as in a person's chat.
     // Not the first words of a group or of a quiet one: a hello needs no picture.

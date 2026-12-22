@@ -8,20 +8,20 @@ import type { TranscriptLine } from "./continue.ts";
  * apart. Hours are the code's to read. What is left for the model is what the words say:
  *
  *   quiet    a person asked for quiet and has not taken it back
- *   agent    the latest line asks one of the Agents something (asked only when it names one that could open; which one, code sees)
+ *   agent    the latest line asks one of the Agents something (asked only when it names one that may answer it; which one, code sees)
  *   person   the latest line asks one particular person something that person has not answered
  *
  *   | nobody has written yet       | a day or more: the longest silent opens; less: nobody. Nothing is asked.
  *   | quiet                        | nobody, however long ago
- *   | agent                        | that Agent opens, whatever the hour: it is given the turn once
+ *   | agent                        | that Agent answers it, whatever the hour: it is given the turn once
  *   | less than a day              | nobody: a goodbye, a matter just settled and a subject nobody took up all still stand. When the
  *   |                              | latest line names no Agent this is known beforehand and nothing is asked.
  *   | person, less than three days | nobody: another subject on top of it would only be nagging
  *   | anything else                | the longest silent opens. A question a person has left for three days no longer holds the room: a
  *   |                              | flow never waits for one person for ever.
  *
- * THE DAY DOUBLES each time this quiet has been tried and nobody took it up (`Quiet.spent`): two days after the first opener, then four,
- * then eight. People do the same: a subject that fell flat is followed by another some days later, not by one every day.
+ * THE DAY DOUBLES with each opener nobody took up (`Quiet.spent`): two days after the first, then four, then eight. People do the same: a
+ * subject that fell flat is followed by another some days later, not by one every day.
  *
  * Read as one number, so that one threshold (`FRIENDS.groupStartAt`) says how sure every step has to be: AND is the lesser, OR the greater.
  *
@@ -74,9 +74,17 @@ export const WAITS_FOR: Question = {
   },
 };
 
-/** An Agent that could open, in the keeper's order (group-decision.ts `candidates`: whoever the latest line names, then the longest silent). */
+/** An Agent, and whether the latest line names it. */
 export interface Offered {
   named: boolean;
+}
+/** Who there is to speak. Two different things: one answers the latest line, and is held to whatever its answer always was (groups.ts
+ * `answerers`); any other says something of its own accord. */
+export interface Offers<T extends Offered> {
+  /** The Agent the latest line names that may answer it. Its turn comes once: null from then on, or one with nothing to say is asked for ever. */
+  asked: T | null;
+  /** Who may bring something up, the longest silent first. */
+  openers: readonly T[];
 }
 
 /** The quiet itself, all of it code's to know. */
@@ -85,19 +93,16 @@ export interface Quiet {
   said: boolean;
   /** Hours since the latest line, or since the group was made. */
   hours: number;
-  /** How often this quiet has been tried already: openers, and looks at a day's end or later that came to nobody. A line that answers anybody makes it 0. */
+  /** How many openers stand there in a row that nobody took up. Any other line makes it 0. */
   spent: number;
 }
 
 /** Whether the quiet has lasted its day: one, then two, four, eight. */
 export const dayPassed = (q: Quiet): boolean => q.hours >= A_DAY * 2 ** q.spent;
-/** Whether an Agent the latest line names could be the one it asks. Its turn comes once: one that had nothing to say is not asked for ever. */
-const mayBeAsked = (openers: readonly Offered[], q: Quiet): boolean => q.spent === 0 && openers[0]?.named === true;
 
 /** The questions the table needs answered now, in one request. None: code alone knows. */
-export function factsQuestions(openers: readonly Offered[], q: Quiet): Question[] {
-  const asked = mayBeAsked(openers, q);
-  if (openers.length === 0 || !q.said || !(asked || dayPassed(q))) return [];
+export function factsQuestions({ asked, openers }: Offers<Offered>, q: Quiet): Question[] {
+  if (!q.said || !(asked || (openers.length > 0 && dayPassed(q)))) return [];
   return [QUIET_ASKED, PERSON_ASKED, ...(asked ? [WAITS_FOR] : [])];
 }
 
@@ -122,15 +127,17 @@ export function readFacts(questions: readonly Question[], answers: ReadonlyMap<s
   return whole > 0 ? { quiet, person, agent: waits.probabilities.get("one_agent")! / whole } : null;
 }
 
-/** The table: who would open, and how sure every step to that is. Null: nobody could, or the model was needed and did not answer. */
-export function openerOf<T extends Offered>(openers: readonly T[], q: Quiet, facts: Facts | null): { opener: T; p: number } | null {
-  const first = openers[0];
-  if (first === undefined) return null;
+/** The table: who would speak, whether as an answer to the latest line, and how sure every step to that is. Null: nobody could, or the
+ * model was needed and did not answer. */
+export function openerOf<T extends Offered>(offers: Offers<T>, q: Quiet, facts: Facts | null): { opener: T; answers: boolean; p: number } | null {
+  const { asked, openers } = offers;
   // A line that names an Agent without asking it anything gives that Agent no claim: the longest silent of the others comes before it.
-  const silent = openers.find((o) => !o.named) ?? first;
-  if (factsQuestions(openers, q).length === 0) return { opener: silent, p: Number(!q.said && dayPassed(q)) };
+  const silent = openers.find((o) => !o.named) ?? openers[0];
+  if (factsQuestions(offers, q).length === 0) return silent ? { opener: silent, answers: false, p: Number(!q.said && dayPassed(q)) } : null;
   if (facts === null) return null;
   const agent = facts.agent ?? 0;
   const anyone = !dayPassed(q) ? 0 : q.hours >= THREE_DAYS ? 1 : 1 - facts.person;
-  return { opener: agent >= 0.5 ? first : silent, p: Math.min(1 - facts.quiet, Math.max(agent, anyone)) };
+  const p = Math.min(1 - facts.quiet, Math.max(agent, anyone));
+  if (asked && agent >= 0.5) return { opener: asked, answers: true, p };
+  return silent ? { opener: silent, answers: false, p } : null;
 }

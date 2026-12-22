@@ -1049,9 +1049,9 @@ export const friendsSchema = z
     // Measured 2026-12-23 (docs/acceptance/agent-friends/group-start.md). Tuning half: every step from 0.15 to 0.95 meets the bounds, and
     // 0.55 is the middle. Held-out half, once, at 0.55: nothing opened after a goodbye or a stop, nor in the 34 other places to leave
     // alone; 36 of 37 wanted openings. A site that set 0.9 for the question before this one keeps working: on the tuning half 0.9 meets
-    // the bounds too, with 35 of 37.
+    // the bounds too, with 35 of 37. Null was "not measured yet" and is the measured one now: a site that names it still starts.
     groupStart: z.enum(["off", "observe", "on"]).default("on"),
-    groupStartAt: z.number().positive().max(1).default(0.55),
+    groupStartAt: z.number().positive().max(1).nullable().default(null).transform((at) => at ?? 0.55),
     share: z.number().gt(0).max(1).default(0.5),
     fuse: z.number().int().min(2).max(10_000).default(200),
     turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
