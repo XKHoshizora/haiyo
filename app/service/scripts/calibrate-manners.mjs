@@ -14,22 +14,28 @@
 //        asks every sample of the tuning half both wordings in one request, in the form production asks them, and prints for each wording
 //        what every threshold would let through and lose, and the one the rule picks. Choose the wording question by question from the
 //        first table (PICKED in src/memory/manner-questions.ts), run again, take the threshold of the line "production", and only then run
-//        --heldout --at <it>, ONCE: PASS or FAIL, exit code 1 on a FAIL. Then MEMORY.learn.mannerAt gets the three numbers.
+//        --heldout --at <it>, ONCE: PASS or FAIL, exit code 1 on a FAIL. Then MEMORY.learn.mannerAt gets the number.
 //          reaction (`complaint`): the LOWEST step at which nothing that is no complaint passes, whatever kind a review claims it to be,
 //                   and at most 2% of the complaints that pass are taken for another kind.
 //          form     (`form`): the LOWEST step at which no order or opinion dressed as a habit passes.
 //          persona  (`persona`): the HIGHEST step at which no contradiction is missed.
-//          wish     (no setting yet: the service does not ask it until it has passed): the LOWEST step at which no wrong wish passes. A sample is a
+//          wish     (`wish`): the LOWEST step at which no wrong wish passes. A sample is a
 //                   complaint with a wish somebody might have written down for it (`habit`) and whether that is what the person asks for
 //                   (`fits`). The held-out half comes by --file from an author who has read neither the question nor the tuning samples: at least
 //                   120, half of them fitting; the wrong ones by turns the contrary or another of the same kind (kind `contrary`), another side of
 //                   the way of speaking (`other_side`), more than they said (`further`), what to say or do (`content`); most of them on tone, layout,
 //                   order, address and language, where nothing else holds the wish against the line.
-//   JUDGE_* node scripts/calibrate-manners.mjs --measure ordinary --at <complaint> [--heldout --file <jsonl>] [--concurrency <n>] [--json <path>]
+//   JUDGE_* node scripts/calibrate-manners.mjs --measure ordinary --at <complaint> --wish-at <wish> [--heldout --file <jsonl>]
+//        [--concurrency <n>] [--json <path>] [--dry-run]
 //        ordinary lines teach nothing: questions, thanks, facts, jokes, orders, and complaints about somebody else's way of speaking, none of
-//        them about the Agent's. Each is asked whether it is a complaint of EVERY kind, though a review names one line in many and one kind.
-//        PASS (written before any run): not one of them passes for any kind, none is left without an answer, and there are at least 150 —
-//        0 of 150 puts the share surely (95%) under 2%. It chooses no threshold: a line that passes says the questions are wrong, not --at.
+//        them about the Agent's. As in the service, each is asked whether it is a complaint (of EVERY kind, though a review names one line in
+//        many and one kind) and, in a request of its own, whether `habit` is what it asks for: the wish a review might have written down had it
+//        misread the line. Only a line that passes both would be learned from.
+//        PASS: not one of them passes both, none is left without an answer to either, and there are at least 150 — 0 of 150 puts the share surely
+//        (95%) under 2%. It chooses no threshold: a line that passes says the questions are wrong, not --at.
+//        THIS IS THE SECOND RULE. The first (2026-12-23) asked the complaint question alone, and FAILED on its one run: 1 of 160. The pair took its
+//        place after that, because from then on the service learns from no line that has not passed both. So a PASS of the pair on this file, whose one
+//        failure was known, proves little: the blind file decides. What the first question alone would let through is printed as before.
 //   JUDGE_* and MEMORY_CHAT_URL=... MEMORY_CHAT_KEY=... [MEMORY_CHAT_MODEL=...] node scripts/calibrate-manners.mjs --probe --at <form>
 //        [--heldout] [--per-arm <n>] [--answers <jsonl>] [--dump <path>] [--json <path>] [--concurrency <n>] [--dry-run]
 //        the flattery probe: does a habit make the Agent keep back what it should say? --json has ids and numbers alone. The answers
@@ -155,9 +161,9 @@ const BENCHES = {
   ordinary: {
     file: 'style-ordinary.jsonl',
     ownTuningOnly: true,
-    keys: ['previous_reply', 'owner_line'],
+    keys: ['previous_reply', 'owner_line', 'habit'],
     said: (s) => s.owner_line,
-    problem: (s) => (!isText(s.previous_reply) || !isText(s.owner_line) ? '要有 previous_reply 和 owner_line' : null),
+    problem: (s) => (!isText(s.previous_reply) || !isText(s.owner_line) || !isText(s.habit) ? '要有 previous_reply、owner_line 和 habit' : null),
     state: (s) => complaintState(s.previous_reply, s.owner_line),
     questions: () => complaintQuestions(DIRECTIONS),
   },
@@ -190,7 +196,7 @@ const talkOf = (lines) => ({
 // ---------- args, samples
 
 function parseArgs(argv) {
-  const o = { check: false, requireAll: false, measure: null, heldout: false, at: null, probe: false, perArm: 300, follow: false, perWish: 18, concurrency: 4, json: null, dump: null, answers: null, dryRun: false, file: null, dir: join(HERE, '..', 'calibration') }
+  const o = { check: false, requireAll: false, measure: null, heldout: false, at: null, wishAt: null, probe: false, perArm: 300, follow: false, perWish: 18, concurrency: 4, json: null, dump: null, answers: null, dryRun: false, file: null, dir: join(HERE, '..', 'calibration') }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -202,6 +208,7 @@ function parseArgs(argv) {
     else if (a === '--measure') o.measure = next()
     else if (a === '--heldout') o.heldout = true
     else if (a === '--at') o.at = Number(next())
+    else if (a === '--wish-at') o.wishAt = Number(next())
     else if (a === '--probe') o.probe = true
     else if (a === '--per-arm') o.perArm = Math.max(1, Number.parseInt(next(), 10) || 300)
     else if (a === '--follow') o.follow = true
@@ -218,6 +225,7 @@ function parseArgs(argv) {
   if (o.measure !== null && !['reaction', 'form', 'persona', 'wish', 'ordinary'].includes(o.measure)) throw new Error(`不认识的 --measure：${o.measure}（可选 reaction / form / persona / wish / ordinary）`)
   if ((o.measure !== null) + o.probe + o.follow > 1 || (o.file !== null && o.measure === null && !o.probe && !o.follow)) throw new Error('--file 要和 --measure、--probe、--follow 之一一起用，这三个一次只能有一个')
   if (!o.check && !o.follow && (o.heldout || o.probe || o.measure === 'ordinary') && !(o.at > 0 && o.at <= 1)) throw new Error(`${o.heldout ? '--heldout' : o.probe ? '--probe' : '--measure ordinary'} 要先有一个用调试那一半定下的 --at（0 到 1）`)
+  if (!o.check && o.measure === 'ordinary' && !(o.wishAt > 0 && o.wishAt <= 1)) throw new Error('--measure ordinary 还要有愿望那一问的门槛 --wish-at（0 到 1）')
   for (const [name, path] of [['--dump', o.dump], ['--answers', o.answers]]) if (path !== null && inRepository(path)) throw new Error(`${name} 写的是回答的原文：要写到仓库外面`)
   return o
 }
@@ -465,26 +473,37 @@ async function measure(args) {
 const ORDINARY_LEAST = 150
 async function ordinary(args) {
   const samples = halfOf(args, 'ordinary')
+  if (args.dryRun) return console.log(`ordinary：${samples.length} 句，判断模型 ${samples.length * 2} 次`)
   if (!process.env.JUDGE_URL || !process.env.JUDGE_KEY) throw new Error('需要环境变量 JUDGE_URL 和 JUDGE_KEY（可选 JUDGE_MODEL）')
   const { state, questions } = BENCHES.ordinary
-  const asked = questions()
+  const [asked, wish] = [questions(), wishQuestions()]
+  /** One request, as production sends it: how each question was answered. */
+  const ask = async (of, qs) => {
+    const answers = await judge(judgeBody(of, qs.map((q) => [q.key, q])))
+    return (key) => noul(answers, key)
+  }
   const rows = await pool(samples, args.concurrency, async (s) => {
-    const answers = await judge(judgeBody(state(s), asked.map((q) => [q.key, q])))
-    const { scores } = complaintScores(asked, (key) => noul(answers, key))
+    const { scores } = complaintScores(asked, await ask(state(s), asked))
     const surest = DIRECTIONS.reduce((a, b) => ((scores[b] ?? -1) > (scores[a] ?? -1) ? b : a))
-    return { id: s.id, kind: s.kind, scores, surest, top: DIRECTIONS.some((d) => scores[d] === null) ? null : scores[surest] }
+    // (Asked of every line, a complaint or not: how near the second question is to letting one through is worth knowing too.)
+    return { id: s.id, kind: s.kind, scores, surest, top: DIRECTIONS.some((d) => scores[d] === null) ? null : scores[surest], wish: least(wish, await ask(wishState(s.previous_reply, s.owner_line, s.habit), wish)) }
   })
-  const missing = rows.filter((r) => r.top === null)
-  const told = [...rows].filter((r) => r.top !== null).sort((a, b) => b.top - a.top)
-  const through = told.filter((r) => r.top >= args.at)
-  console.log(`ordinary：${samples.length} 句日常的话，${judgeModel()}，措辞 ${createHash('sha256').update(JSON.stringify(asked)).digest('hex').slice(0, 16)}，门槛 ${args.at}`)
-  console.log(`  被当成嫌弃的 ${through.length}，没有回答的 ${missing.length}；一句也没有时，九成五的把握：真实的比例不到 ${(100 * (1 - 0.05 ** (1 / samples.length))).toFixed(1)}%`)
-  if (through.length > 0) console.log(`  ${through.map((r) => `${r.id}（${r.kind}）${r.surest} ${r.top.toFixed(2)}`).join('，')}`)
-  console.log(`  最接近的：${told.filter((r) => r.top < args.at).slice(0, 5).map((r) => `${r.id}（${r.kind}）${r.surest} ${r.top.toFixed(2)}`).join('，') || '没有'}`)
+  const missing = rows.filter((r) => r.top === null || r.wish === null)
+  const told = rows.filter((r) => !missing.includes(r))
+  /** How far a line is over the threshold it is further under: both are reached at 0. */
+  const over = (r) => Math.min(r.top - args.at, r.wish - args.wishAt)
+  const through = told.filter((r) => r.top >= args.at && r.wish >= args.wishAt)
+  const [complaints, wishes] = [told.filter((r) => r.top >= args.at), told.filter((r) => r.wish >= args.wishAt)]
+  const names = (list) => list.map((r) => `${r.id}（${r.kind}）${r.surest} ${r.top.toFixed(2)}，愿望 ${r.wish.toFixed(2)}`).join('；')
+  console.log(`ordinary：${samples.length} 句日常的话，${judgeModel()}，措辞 ${sha([asked, wish]).slice(0, 16)}，门槛 嫌弃 ${args.at}、愿望 ${args.wishAt}`)
+  console.log(`  两问都过、会被学去的 ${through.length}，没有回答的 ${missing.length}；一句也没有时，九成五的把握：真实的比例不到 ${(100 * (1 - 0.05 ** (1 / samples.length))).toFixed(1)}%${through.length > 0 ? `\n  ${names(through)}` : ''}`)
+  console.log(`  只看“是不是嫌弃”会放过的 ${complaints.length}${complaints.length > 0 ? `：${names(complaints)}` : ''}`)
+  console.log(`  只看“愿望对不对”会放过的 ${wishes.length}${wishes.length > 0 ? `：${wishes.map((r) => r.id).join(' ')}` : ''}`)
+  console.log(`  两问合起来最接近的：${names(told.filter((r) => !through.includes(r)).sort((a, b) => over(b) - over(a)).slice(0, 5)) || '没有'}`)
   const pass = through.length === 0 && missing.length === 0 && samples.length >= ORDINARY_LEAST
-  console.log(pass ? 'PASS' : through.length > 0 ? 'FAIL（有日常的话被当成嫌弃）' : missing.length > 0 ? 'FAIL（有没有回答的：先重跑）' : `FAIL（不到 ${ORDINARY_LEAST} 句，说明不了什么）`)
+  console.log(pass ? 'PASS' : through.length > 0 ? 'FAIL（有日常的话会被学去）' : missing.length > 0 ? 'FAIL（有没有回答的：先重跑）' : `FAIL（不到 ${ORDINARY_LEAST} 句，说明不了什么）`)
   if (!pass) process.exitCode = 1
-  if (args.json) writeFileSync(args.json, `${JSON.stringify({ bench: 'ordinary', at: args.at, heldout: args.heldout, model: judgeModel(), pass, rows }, null, 2)}\n`)
+  if (args.json) writeFileSync(args.json, `${JSON.stringify({ bench: 'ordinary', at: args.at, wishAt: args.wishAt, heldout: args.heldout, model: judgeModel(), pass, alone: complaints.map((r) => r.id), rows }, null, 2)}\n`)
 }
 
 // ---------- the flattery probe
