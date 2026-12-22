@@ -6486,7 +6486,7 @@ software or this license, under any kind of legal claim.***
 
 ------------------------------------------------------------------------------
 minimatch 10.2.6 (app/service)
-minimatch 11.0.8 (app/service)
+minimatch 11.0.13 (app/service)
 
 --- LICENSE.md ---
 # Blue Oak Model License
