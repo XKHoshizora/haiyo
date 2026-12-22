@@ -96,6 +96,23 @@ describe("which cards open", () => {
   });
 });
 
+describe("what the view is called", () => {
+  // (Boxes side by side, which is what `.file-name { display: flex }` makes of the two parts: a browser reads those with a space between.)
+  it("the file's own name in one piece, though a longer one is drawn in two parts", async () => {
+    const boxes = document.head.appendChild(document.createElement("style"));
+    boxes.textContent = ".file-name-head, .file-name-tail { display: block; }";
+    try {
+      const name = "三家报价对比表.docx";
+      await openOne(file(1, name, OFFICE));
+      expect([...view().querySelectorAll("h2 .file-name > span")].map((part) => part.textContent)).toHaveLength(2);
+      expect(screen.getByRole("dialog", { name })).toBe(view());
+      expect(within(view()).getByRole("heading", { name })).toBeTruthy();
+    } finally {
+      boxes.remove();
+    }
+  });
+});
+
 describe("the preview under a card", () => {
   it.each([["the table", book(1), ".table-preview td", "报价.xlsx"], ["the lines", note(1), ".doc-preview p", "草案.docx"]])("%s: a tap opens the file as its card does, and it is no second button", async (_what, attachment, part, name) => {
     await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment })]);
