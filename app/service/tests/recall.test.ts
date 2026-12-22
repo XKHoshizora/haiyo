@@ -265,6 +265,84 @@ it("recalling while the gateway is streaming stops and settles once without post
   expect(await later(id, seq)).toBe(0);
 });
 
+/** `who`'s Agent could not answer: its red line and 重试 are shown. */
+async function failedCall() {
+  const { owner, id, seq, run } = await ownCall();
+  gateway.fail("thinking_exhausted");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await runState(run)).status).toBe("failed");
+  return { owner, id, seq, run };
+}
+const shownRun = async (who: Actor, id: string) => (await api(app, who, "GET", `/api/conversations/${id}/run`)).json.run;
+const retry = (who: Actor, id: string, runId: string, agentId?: string) => api(app, who, "POST", `/api/conversations/${id}/runs/retry`, { runId, ...(agentId ? { agentId } : {}) });
+
+it("recalling a question whose answer failed takes the failure and its 重试 away, on the open page too", async () => {
+  const { owner, id, seq, run } = await failedCall();
+  expect(await shownRun(owner, id)).toMatchObject({ id: run, status: "failed" });
+  const socket = await connect(app, owner);
+  expect((await recall(owner, id, seq)).status).toBe(200);
+  await socket.next(e => e.type === "run" && e.run.id === run && e.run.status === "stopped" && e.run.retryable === false);
+  expect(await shownRun(owner, id)).toBeNull();
+  // An old page that still shows it: nothing is left to answer.
+  const before = gateway.calls.length;
+  expect(await retry(owner, id, run)).toMatchObject({ status: 409, json: { error: "nothing_to_retry" } });
+  expect(await app.agentWorker.runOnce()).toBe(false);
+  expect(gateway.calls.length).toBe(before);
+  // What happened stays on record as what it was.
+  expect((await runState(run)).status).toBe("failed");
+});
+
+it("a failed answer to two questions stays while one of them stands, and its 重试 answers that one alone", async () => {
+  const { owner, id, seq, run } = await ownCall();
+  const last = await send(owner, id, "dropthis");
+  expect((await runState(run)).calls).toEqual([seq, last]);
+  gateway.fail("thinking_exhausted");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await recall(owner, id, last)).status).toBe(200);
+  expect(await shownRun(owner, id)).toMatchObject({ id: run, status: "failed" });
+  const again = await retry(owner, id, run);
+  expect(again.status).toBe(201);
+  expect(await runState(again.json.run.id)).toMatchObject({ status: "queued", calls: [seq], covers: seq });
+  // Both gone, of a failure again: it goes.
+  gateway.fail("thinking_exhausted");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await recall(owner, id, seq)).status).toBe(200);
+  expect(await shownRun(owner, id)).toBeNull();
+});
+
+it("in a group the others are told no more that the Agent could not answer; an older failure under a newer reply is left as it is", async () => {
+  const owner = await signUp(app, "recallred");
+  const member = await signUp(app, "recallredm");
+  const id = await group(app, owner, "team", [member, await signUp(app, "recallredp")]);
+  const agent = await mustCreateAgent(app, owner, { handle: "helper", model: { source: "site", id: "fast" }, memory: false });
+  expect((await api(app, owner, "POST", `/api/conversations/${id}/members`, { principalId: agent.id })).status).toBe(201);
+  const states = async (who: Actor) => (await api(app, who, "GET", `/api/conversations/${id}/runs`)).json.runs.map((r: { state: string }) => r.state);
+  const failing = async (text: string) => {
+    const seq = await send(member, id, text);
+    gateway.fail("thinking_exhausted");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    return { seq, run: await latestRunId(db, id) };
+  };
+  const first = await failing("@helper one");
+  expect([await states(owner), await states(member)]).toEqual([["unavailable"], ["unavailable"]]);
+  const socket = await connect(app, member);
+  expect((await recall(member, id, first.seq)).status).toBe(200);
+  expect((await socket.next(e => e.type === "run" && e.conversationId === id)).state).toBeNull();
+  expect([await states(owner), await states(member)]).toEqual([[], []]);
+  expect(await retry(owner, id, first.run, agent.id)).toMatchObject({ status: 409, json: { error: "nothing_to_retry" } });
+
+  // The pushes come after the answers they follow: each is waited for, so that what comes later is the recall's own.
+  const older = await failing("@helper two");
+  const failed = await socket.waitFor(e => e.type === "run" && e.state === "unavailable");
+  await send(owner, id, "@helper three");
+  const newer = await socket.waitFor(e => e.type === "run" && e.state === "replying", { from: failed });
+  expect((await recall(member, id, older.seq)).status).toBe(200);
+  await socket.next(e => e.type === "removed" && e.seq === older.seq);
+  expect(socket.events.slice(newer).filter(e => e.type === "run" && e.state !== "replying")).toEqual([]);
+  expect(await states(member)).toEqual(["replying"]);
+  expect((await db.query("select status, dismissed_at from agent_runs where id = $1", [older.run])).rows).toEqual([{ status: "failed", dismissed_at: null }]);
+});
+
 it("a group reply keeps the other person's call when the last call is recalled", async () => {
   const owner = await signUp(app, "recallgroup");
   const member = await signUp(app, "recallmember");

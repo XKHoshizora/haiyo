@@ -5368,7 +5368,9 @@ The original seq, sender and time stay. Every reader gets `kind: "text"`, empty 
 `recalled: true`, with no files. A visible source that was recalled is quoted as `{seq, visible:false, recalled:true}`.
 The live `removed` event also includes `recalled:true`. A reply that answers the message and is not posted yet stops — in every kind of
 conversation, one nobody asked for too (`agents/runs.ts` `callsForRecall`) —, one that answers other people's messages with it goes on
-without it, and the message is no longer judged. Posted replies and saved memory notes stay.
+without it, and the message is no longer judged. A failure shown for it (`GET …/run`, `…/runs`) is closed as a dismissal closes it, with a
+`run` push that names it `stopped`, unless the reply had another call that stands: then 重试 answers that one alone; with none,
+it is 409 `nothing_to_retry`. Posted replies and saved memory notes stay.
 
 #### `POST /api/conversations/:id/messages/:seq/card`
 
