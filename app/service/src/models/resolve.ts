@@ -3,7 +3,7 @@ import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningL
 import type { Queryable } from "../db.ts";
 import { catalogue } from "../providers/catalogue.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
-import { contextByPrefix, modelHints } from "../providers/hints.ts";
+import { contextByPrefix, modelHints, officialPriceUpTo } from "../providers/hints.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf, type ProviderModel } from "../providers/store.ts";
 import { siteKey, siteModelSlot, type WithSiteKeys } from "../site-keys.ts";
@@ -79,7 +79,7 @@ export function currentSitePlan(config: Pick<Config, "siteModels"> & WithSiteKey
   const samePrice = (a: Resolved["price"], b: Resolved["price"]) => a?.inputMicroPerToken === b?.inputMicroPerToken &&
     a?.outputMicroPerToken === b?.outputMicroPerToken && a?.cachedInputMicroPerToken === b?.cachedInputMicroPerToken;
   return site.id === plan.name && site.model === plan.call.model && site.baseUrl === plan.call.baseUrl &&
-    site.protocol === plan.call.protocol && apiKey === plan.call.apiKey && site.contextTokens === plan.contextTokens &&
+    site.protocol === plan.call.protocol && apiKey === plan.call.apiKey && siteWindow(site) === plan.contextTokens &&
     choice.tier === plan.tier && choice.vision === plan.vision && choice.pdf === plan.pdf && choice.tools === plan.tools &&
     (siteAudio(choice) && siteAudio(site)) === !!plan.audioIn &&
     samePrice(plan.price, termsOf(choice, site)) && samePrice(plan.sitePrice ?? plan.price, termsOf(site, site));
@@ -224,6 +224,18 @@ export const sentLevel = (protocol: ModelCall["protocol"], level: ReasoningLevel
 /** Read at the point of use. Capturing this in Config would keep the snapshot we booted with forever. */
 export const providerDefaultContext = (config: Pick<Config, "providerDefaultContextTokens">): number =>
   config.providerDefaultContextTokens ?? catalogue().defaultContextTokens;
+
+/**
+ * The window a site model is called with: its own, ended where a longer prompt would pass the length its price holds for (the catalogue's
+ * `costUpTo`). A site model has ONE price per token, and a vendor whose price steps up asks the higher one for the whole request, so a
+ * reply past the step would cost the site several times what it is charged for; an older part of a long chat then leaves the window a
+ * little sooner, as it does on any model with less room. The step counts the prompt alone, so the reply's own limit comes beside it: the
+ * catalogue can learn of a step any day, and that must never leave a model in use without room to answer.
+ * Read at the point of use, like a provider model's: a price can be replaced, or its step become known, long after a window was saved
+ * (a model connected before its price was known; the deployment's own, whose window somebody typed), and nothing has to be repaired.
+ */
+export const siteWindow = (site: Pick<SiteModel, "model" | "contextTokens" | "maxOutputTokens">): number =>
+  Math.min(site.contextTokens, (officialPriceUpTo(site.model) ?? Infinity) + site.maxOutputTokens);
 
 type WindowChoice = { name: string; contextTokens?: number };
 
@@ -436,7 +448,8 @@ export async function resolveForRun(
     const { site, apiKey, choice: saved } = callable;
     const reasoningAllowed = siteLevels(site);
     const reasoning = callLevel(reasoningAllowed, wanted);
-    const output = outputAtLevel(site.maxOutputTokens, site.contextTokens, reasoning, config.reasoningAllowanceTokens);
+    const contextTokens = siteWindow(site);
+    const output = outputAtLevel(site.maxOutputTokens, contextTokens, reasoning, config.reasoningAllowanceTokens);
     return {
       source: "site",
       windowBasis: "site",
@@ -455,7 +468,7 @@ export async function resolveForRun(
         thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
         upstreamId: siteUpstream(site.id),
       },
-      contextTokens: site.contextTokens,
+      contextTokens,
       vision: saved.vision,
       pdf: saved.pdf,
       ...(siteAudio(saved) && siteAudio(site) ? { audioIn: true as const } : {}),

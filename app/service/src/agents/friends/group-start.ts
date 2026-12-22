@@ -1,3 +1,4 @@
+import { siteDay } from "../../accounts/store.ts";
 import { groupsOn, lockConversation } from "../../conversations/store.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent } from "../../metering/others.ts";
@@ -137,14 +138,15 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
       return done({ nobody: "moved" });
     }
     // Nobody's line asks this: an optional question, on no owner's allowance, observing or not.
-    if ((await reserveGroupStart(deps)) !== null) {
+    const day = siteDay(new Date(), config.siteTimezone);
+    if ((await reserveGroupStart(deps, day)) !== null) {
       await release(false);
       return done({ nobody: "refused" });
     }
     const labels = new Map(ranked.map((m) => [m.id, m.label]));
     const state = factsState(roster.map((m) => labels.get(m.id) ?? m.name), (await groupPeople(db, id)).map((m) => m.name), [...lines.earlier, lines.latest]);
     // Optional at the client too: it never takes a place among the calls in flight that a person's line may need.
-    facts = readFacts(questions, await askFriendJudge(deps, state, questions, undefined, true));
+    facts = readFacts(questions, await askFriendJudge(deps, state, questions, undefined, day));
     if (facts === null) {
       await release(dayPassed(quiet));
       return done({ nobody: "no_answer" });

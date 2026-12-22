@@ -18,7 +18,7 @@ import { processors, termsOf } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { noticeSchema, siteRecipients } from "../site-recipients.ts";
-import { providerDefaultContext, siteAudio, siteLevels } from "./resolve.ts";
+import { providerDefaultContext, siteAudio, siteLevels, siteWindow } from "./resolve.ts";
 
 const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
 
@@ -159,13 +159,13 @@ export function registerModelRoutes(app: FastifyInstance): void {
         const vendors = routes.map(r => modelRecipients(r.baseUrl, r.model));
         // A backup can have a larger window. Show a bound that covers either answer on the saved choice's terms.
         const ceilings = siteLevels(called).map(level => {
-          const costs = routes.map(r => othersReplyCeilingMicro(config, { ...r, ...termsOf(m, r), tools: m.tools }, level));
+          const costs = routes.map(r => othersReplyCeilingMicro(config, { ...r, ...termsOf(m, r), contextTokens: siteWindow(r), tools: m.tools }, level));
           return [level, aboutPoints(costs.reduce((a, b) => a > b ? a : b))];
         });
         return {
           id: m.id, label: m.label, tier: m.tier, vision: m.vision, pdf: m.pdf, tools: m.tools,
           reasoning: called.reasoning.length === 0 ? [] : siteLevels(called),
-          contextTokens: called.contextTokens,
+          contextTokens: siteWindow(called),
           vendor: vendors[0]!.map(v => v.company).join("、"),
           ...(vendors[1] ? { standInVendor: vendors[1].map(v => v.company).join("、") } : {}),
           ...(main !== m ? { replacedBy: main.label } : {}),

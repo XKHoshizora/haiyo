@@ -16,6 +16,7 @@ import { siteModelSlot } from "../site-keys.ts";
 import { bodyOf, deploymentRoutes } from "../site-store.ts";
 import { lookWriterModel } from "../agents/look-writer.ts";
 import { memoryModel } from "../memory/call.ts";
+import { siteWindow } from "../models/resolve.ts";
 import { connectionTrial, connectTrial, isRefusal, priceOf, pricesKnown, siteModelTrial, trialOf, trialView, tryModel, type TrialDeps } from "../site-trials.ts";
 import { OTHER_VENDOR, siteVendors } from "../site-vendors.ts";
 import { offerNotice } from "./site-offers.ts";
@@ -139,7 +140,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         vision: m.vision,
         tools: m.tools,
         thinks: m.reasoning.some((l) => l !== "none") || m.thinkingSwitch === true,
-        contextTokens: m.contextTokens,
+        contextTokens: siteWindow(m),
         replyMicro: replyMicro(m),
         // Today's choice beside the saved price. Merely opening the page never changes what a reply costs.
         officialReplyMicro: officialReplyMicro(m.model),
