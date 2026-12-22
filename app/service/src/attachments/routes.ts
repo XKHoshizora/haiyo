@@ -15,7 +15,7 @@ import { sanitizeFileName } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import { readingLauncher } from "./reading/gate.ts";
-import { takeSlotNow, type ReadKind } from "./reading/launch.ts";
+import { takePreviewSlot, type ReadKind } from "./reading/launch.ts";
 import { readPage } from "./reading/page.ts";
 import { previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
@@ -303,31 +303,30 @@ async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downlo
     }
     const controller = new AbortController();
     const { signal } = controller;
-    const slot = takeSlotNow(() => controller.abort("busy"));
-    if (!slot) {
-      outcome = "busy";
-      return null;
-    }
     const timer = setTimeout(() => controller.abort("slow"), PREVIEW_WAIT_MS);
+    // A person who left wants no preview: the child stops and the slot goes to the next file.
+    const gone = () => controller.abort("gone");
+    req.raw.once("close", gone);
     try {
-      // The upload can answer as soon as it gives up. The next child must wait for this one to exit.
+      // The upload can answer as soon as it gives up; the slot is released by `readPage` itself only once its child is gone.
       const stopped = new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null), { once: true }));
-      const reading = readPage(blobs, file, { from: 0, chars: PREVIEW_CHARS, signal }, { launcher }).finally(slot.release);
-      const page = await Promise.race([reading, stopped]);
+      const take = () => takePreviewSlot(signal, () => controller.abort("busy"));
+      const page = await Promise.race([readPage(blobs, file, { from: 0, chars: PREVIEW_CHARS, signal }, { launcher, take }), stopped]);
       if (!page || signal.aborted) {
         outcome = signal.reason === "busy" ? "busy" : "slow";
         return null;
       }
       if (!page.ok) {
-        outcome = page.code === "failed" || page.code === "missing" ? "failed" : page.code === "timeout" ? "slow" : "none";
+        outcome = page.code === "busy" ? "busy" : page.code === "failed" || page.code === "missing" ? "failed" : page.code === "timeout" ? "slow" : "none";
         return null;
       }
       kind = page.kind;
-      const preview = previewFromText(kind, page.text);
+      const preview = previewFromText(kind, page.text, page.end);
       outcome = preview ? "made" : "none";
       return preview;
     } finally {
       clearTimeout(timer);
+      req.raw.off("close", gone);
     }
   } finally {
     req.log.info({ metric: "file_preview", outcome, kind });

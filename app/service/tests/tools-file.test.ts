@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KNOWN_GOOD_TEXT, startReading } from "../src/attachments/reading/gate.ts";
-import { callsWaiting, childrenStarted, takeSlot, takeSlotNow, type Slot } from "../src/attachments/reading/launch.ts";
+import { callsWaiting, childrenStarted, takePreviewSlot, takeSlot, type Slot } from "../src/attachments/reading/launch.ts";
 import { CALL_ATTACHMENT_MAX_BYTES } from "../src/agents/runtime/context.ts";
 import {
   BUSY,
@@ -568,13 +568,13 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     const doc = await sendFile(owner, own, "报告.docx", REPORT);
     let stop!: () => void;
     const stopped = new Promise<void>((resolve) => (stop = resolve));
-    const preview = takeSlotNow(stop)!;
+    const preview = (await takePreviewSlot(new AbortController().signal, stop))!;
     const before = childrenStarted();
     const call = readDirect(agent.id as string, owner.id, own, doc.id, doc.seq);
     try {
       await stopped;
       expect(childrenStarted()).toBe(before);
-      expect(takeSlotNow(() => {})).toBeNull();
+      expect(await takePreviewSlot(new AbortController().signal, () => {})).toBeNull();
     } finally {
       preview.release();
     }

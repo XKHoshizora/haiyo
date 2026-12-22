@@ -3,7 +3,7 @@ import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER
 import type { BlobStore } from "../blob.ts";
 import type { Downloadable } from "../store.ts";
 import { readingLauncher } from "./gate.ts";
-import { extract, takeSlot, type Extracted, type Launcher, type ReadFailure } from "./launch.ts";
+import { extract, takeSlot, type Extracted, type Launcher, type ReadFailure, type Slot } from "./launch.ts";
 
 /** Characters of a file the tool reads into at most (`from` may not go past them). */
 export const FILE_READ_MAX_CHARS = 1_000_000;
@@ -35,8 +35,9 @@ export type PageFailure = ReadFailure | "missing" | "off" | "old" | "encrypted" 
 type Page = Extracted | { ok: false; code: PageFailure };
 
 type Reader =
-  // The upload already holds a disposable slot, including while it reads the first bytes.
-  | { launcher: Launcher }
+  // An upload's preview takes its disposable slot only for a child too (a UTF-8 text never needs one), in its own way (launch.ts
+  // `takePreviewSlot`): null means no preview.
+  | { launcher: Launcher; take: () => Promise<Slot | null> }
   // An Agent takes a slot only for a child. Its right to read may have gone while it waited.
   | { recheck: () => Promise<Downloadable | null>; onChild: (code: ReadFailure | "ok" | "untrusted", ms: number) => void };
 
@@ -65,10 +66,10 @@ export async function readPage(
   if (old) return { ok: false, code: encryptedOffice(got.data, found.name) ? "encrypted" : "old" };
   if (office && found.size > CALL_ATTACHMENT_MAX_BYTES) return { ok: false, code: "too_big" };
 
-  const slot = "recheck" in reader ? await takeSlot(signal) : undefined;
+  const slot = "recheck" in reader ? await takeSlot(signal) : await reader.take();
   if (slot === null) return { ok: false, code: "busy" };
   try {
-    if (slot?.waited && "recheck" in reader && (await reader.recheck()) === null) return { ok: false, code: "not_seen" };
+    if (slot.waited && "recheck" in reader && (await reader.recheck()) === null) return { ok: false, code: "not_seen" };
     let bytes: { data: Buffer; complete: boolean } | null;
     try {
       bytes = await readPrefix(blobs, found.blobKey, office ? found.size : Math.min(found.size, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR), { signal });
@@ -85,6 +86,6 @@ export async function readPage(
     if ("onChild" in reader) reader.onChild(!out.ok ? out.code : trusted ? "ok" : "untrusted", Date.now() - started);
     return out.ok && !trusted ? { ok: false, code: "failed" } : out;
   } finally {
-    slot?.release();
+    slot.release();
   }
 }

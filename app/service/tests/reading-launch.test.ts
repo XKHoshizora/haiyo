@@ -17,7 +17,7 @@ import {
   LIMIT_LINE,
   runChild,
   takeSlot,
-  takeSlotNow,
+  takePreviewSlot,
   WAITING_MAX,
   type ChildJob,
   type ChildOutcome,
@@ -152,8 +152,9 @@ describe("the launcher", () => {
 describe("one child at a time", () => {
   it("an Agent stops a preview, takes its place on release and leaves four places for other Agents", async () => {
     let stops = 0;
-    const preview = takeSlotNow(() => stops++)!;
-    expect(takeSlotNow(() => {})).toBeNull();
+    const preview = (await takePreviewSlot(new AbortController().signal, () => stops++))!;
+    // A second file sent with the first waits for it — until an Agent's read arrives.
+    const second = takePreviewSlot(new AbortController().signal, () => {});
     let handed = false;
     const first = takeSlot(never()).then((s) => {
       handed = true;
@@ -162,24 +163,46 @@ describe("one child at a time", () => {
     const waiting = Array.from({ length: WAITING_MAX }, () => takeSlot(never()));
     expect(await takeSlot(never())).toBeNull();
     expect([stops, handed, callsWaiting()]).toEqual([1, false, WAITING_MAX]);
-    expect(takeSlotNow(() => {})).toBeNull();
+    expect(await second).toBeNull();
+    expect(await takePreviewSlot(new AbortController().signal, () => {})).toBeNull();
     preview.release();
     const next = await first;
-    expect(takeSlotNow(() => {})).toBeNull();
+    expect(await takePreviewSlot(new AbortController().signal, () => {})).toBeNull();
     next.release();
     for (const call of waiting) (await call)!.release();
-    takeSlotNow(() => {})!.release();
+    (await takePreviewSlot(new AbortController().signal, () => {}))!.release();
+  });
+
+  it("files sent together get their previews one after another, and one that gives up while it waits leaves the line", async () => {
+    const first = (await takePreviewSlot(new AbortController().signal, () => {}))!;
+    const order: number[] = [];
+    const leaving = new AbortController();
+    const left = takePreviewSlot(leaving.signal, () => {});
+    const waiting = [2, 3].map((k) => takePreviewSlot(new AbortController().signal, () => {}).then((s) => (order.push(k), s!)));
+    leaving.abort("slow");
+    expect(await left).toBeNull();
+    first.release();
+    const second = await waiting[0]!;
+    expect([order, second.waited]).toEqual([[2], true]);
+    second.release();
+    (await waiting[1]!).release();
+    expect(order).toEqual([2, 3]);
+    // The slot is free again: an Agent's read takes it at once.
+    const agent = (await takeSlot(never()))!;
+    expect(agent.waited).toBe(false);
+    expect(await takePreviewSlot(new AbortController().signal, () => {})).toBeNull();
+    agent.release();
   });
 
   it("an Agent that gives up while the preview stops leaves its place to the next one", async () => {
-    const preview = takeSlotNow(() => {})!;
+    const preview = (await takePreviewSlot(new AbortController().signal, () => {}))!;
     const ac = new AbortController();
     const first = takeSlot(ac.signal);
     const second = takeSlot(never());
     ac.abort(new Error("gone"));
     await expect(first).rejects.toThrow("gone");
     expect(callsWaiting()).toBe(0);
-    expect(takeSlotNow(() => {})).toBeNull();
+    expect(await takePreviewSlot(new AbortController().signal, () => {})).toBeNull();
     preview.release();
     (await second)!.release();
   });

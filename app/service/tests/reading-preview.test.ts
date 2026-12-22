@@ -25,6 +25,14 @@ describe("the opening of a workbook", () => {
     expect(previewFromText("xlsx", "## Sheet\n1\tA")).toStrictEqual({ columns: ["A"], rows: [] });
   });
 
+  it("a page that stopped before the file did loses its last line: half a cell is never shown as the whole of it", () => {
+    const page = "## S\n1\tAmount\tNote\n2\t12";
+    expect(previewFromText("xlsx", page, false)).toStrictEqual({ columns: ["Amount", "Note"], rows: [] });
+    expect(previewFromText("xlsx", page, true)).toStrictEqual({ columns: ["Amount", "Note"], rows: [["12"]] });
+    expect(previewFromText("docx", "标题\n第一行\n第二行只读到一", false)).toStrictEqual({ title: "标题", lines: ["第一行"] });
+    expect(previewFromText("text", "只有半行", false)).toBeNull();
+  });
+
   it("an empty first sheet or a page with no cells gives no preview", () => {
     for (const page of ["", "## A\n## B\n1\tB", "## A\n1\t\t\n2\t ", "## Sheet\n12"]) expect(previewFromText("xlsx", page)).toBeNull();
   });

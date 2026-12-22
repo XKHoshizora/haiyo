@@ -32,7 +32,8 @@ export const CHILD_DEADLINE_MS = BLOB_READ_TIMEOUT_MS;
 /** Calls that may wait for the one child at a time; one more is answered busy at once. */
 export const WAITING_MAX = 4;
 /** What the parent reads of a child's stdout at most, from byte zero: a page is about 36 KB at most. */
-export const CHILD_OUTPUT_MAX_BYTES = 64 * 1024;
+// (… and 64 bytes for the header's `kind`, added 2026-12-22: the page a call may ask for is as large as it was.)
+export const CHILD_OUTPUT_MAX_BYTES = 64 * 1024 + 64;
 
 /** One job for the child; `bytes`, the length of what follows the job's line on stdin, is added when it is sent. */
 export type ChildJob =
@@ -246,14 +247,43 @@ export interface Slot {
 
 let running: "agent" | { abort?: () => void } | null = null;
 const queue: Array<{ hand: (slot: Slot) => void }> = [];
+/** Previews waiting behind a running preview (three files sent together): never behind an Agent. */
+const previews: Array<{ hand: (slot: Slot | null) => void; abort: () => void }> = [];
 // While a preview stops, its successor already has the place of the running Agent. Four more may still wait.
 export const callsWaiting = (): number => (running === "agent" ? queue.length : Math.max(0, queue.length - 1));
 
-/** A preview can borrow an idle slot but can never wait for one. It releases it only once its child is gone. */
-export function takeSlotNow(abort: () => void): Slot | null {
-  if (running || queue.length) return null;
-  running = { abort };
-  return slot(false);
+/** An Agent's read is here: the previews that wait get none (they never wait behind an Agent). */
+function dropWaitingPreviews(): void {
+  for (const waiting of previews.splice(0)) waiting.hand(null);
+}
+
+/**
+ * The slot for an upload's preview, which is disposable: at once when the slot is free; after the previews before it when a preview
+ * runs and no Agent waits (files sent together each get theirs); null — no preview — when an Agent's read runs or waits. `abort` stops
+ * this preview when an Agent's read arrives while it runs; a preview whose own `signal` aborts while it waits leaves and gets null.
+ */
+export function takePreviewSlot(signal: AbortSignal, abort: () => void): Promise<Slot | null> {
+  if (signal.aborted || running === "agent" || queue.length) return Promise.resolve(null);
+  if (!running) {
+    running = { abort };
+    return Promise.resolve(slot(false));
+  }
+  return new Promise<Slot | null>((resolve) => {
+    const entry = {
+      abort,
+      hand: (s: Slot | null) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(s);
+      },
+    };
+    const onAbort = () => {
+      const at = previews.indexOf(entry);
+      if (at >= 0) previews.splice(at, 1);
+      resolve(null);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    previews.push(entry);
+  });
 }
 
 function slot(waited: boolean): Slot {
@@ -264,8 +294,15 @@ function slot(waited: boolean): Slot {
       if (!held) return;
       held = false;
       const next = queue.shift();
-      running = next ? "agent" : null;
-      if (next) next.hand(slot(true));
+      if (next) {
+        running = "agent";
+        dropWaitingPreviews();
+        next.hand(slot(true));
+        return;
+      }
+      const preview = previews.shift();
+      running = preview ? { abort: preview.abort } : null;
+      if (preview) preview.hand(slot(true));
     },
   };
 }
@@ -296,6 +333,7 @@ export function takeSlot(signal: AbortSignal): Promise<Slot | null> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
     queue.push(entry);
+    dropWaitingPreviews();
     if (running && running !== "agent" && running.abort) {
       const abort = running.abort;
       running.abort = undefined;

@@ -151,7 +151,7 @@ describe("a preview before the upload answers", () => {
     expect(elapsed).toBeGreaterThanOrEqual(PREVIEW_WAIT_MS - 150);
     expect(elapsed).toBeLessThan(PREVIEW_WAIT_MS + 750);
     expect(metrics()).toEqual([["slow", "unknown"]]);
-    launch.takeSlotNow(() => {})!.release();
+    (await launch.takePreviewSlot(new AbortController().signal, () => {}))!.release();
   });
 
   it("an Agent arriving during the blob read stops the preview before it can start a child", async () => {
