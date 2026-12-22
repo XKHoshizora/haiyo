@@ -182,7 +182,11 @@ export function decideLine(
     const suits = options.map((m, i) => ({ id: m.id, why: "addressed" as const, p: (score(`addressed_${i}`) ?? 0) + (score(`adds_${i}`) ?? 0) }));
     ranked.push(...suits.sort((a, b) => b.p - a.p).slice(0, 1));
   }
-  const picks = ranked.sort((a, b) => b.p - a.p).map(({ id, why }) => ({ id, why }));
+  ranked.sort((a, b) => b.p - a.p);
+  // A remark nobody put to anyone is taken up by one, as among friends: 「闹钟响了三次我都没醒」 drew three answers at once. Whoever has
+  // something to add to that answer is asked about it when it is there.
+  const first = person ? ranked.find((r) => r.why === "adds") : undefined;
+  const picks = ranked.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }) => ({ id, why }));
   return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
     : { picks };
