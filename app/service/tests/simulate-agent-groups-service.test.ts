@@ -23,12 +23,12 @@ const { app } = useApp({
 const NAMES = ["甲一", "乙木", "丙火"] as const;
 /** After each line: `closing`, and for each Agent `addressed`, `adds` and, about a place it still has, `waiting`. */
 const answersTo: Record<string, { closing: number } & Partial<Record<(typeof NAMES)[number], [number, number, number?]>>> = {
-  "周末去哪儿玩好？": { closing: 0, 甲一: [0.95, 0, 0], 乙木: [0.9, 0, 0], 丙火: [0.85, 0, 0] },
-  // Names one and draws in the other, who goes first.
-  "去河边走走，乙木你说呢？": { closing: 0, 乙木: [0.9, 0, 0.9], 丙火: [0, 0.95, 0] },
-  // Nobody new: the one still waiting is asked again about the line it owes, and keeps its place.
-  "河边风大，带件外套。": { closing: 0, 甲一: [0, 0.2], 乙木: [0.1, 0.3] },
-  "三点前回来就好。": { closing: 0.1, 甲一: [0, 0.9], 丙火: [0.2, 0.5] },
+  "周末去哪儿玩好？": { closing: 0, 甲一: [0.95, 0, 0], 乙木: [0.85, 0, 0], 丙火: [0.9, 0, 0.9] },
+  // Asks the last one, who goes next. The other could add something, but owes the person an answer already.
+  "去河边走走，乙木你说呢？": { closing: 0, 乙木: [0.9, 0], 丙火: [0, 0.95] },
+  // Nobody new: the one still waiting is asked again about the person's line, and keeps its place.
+  "河边风大，带件外套。": { closing: 0, 甲一: [0, 0.2], 丙火: [0.1, 0.9] },
+  "三点前回来就好。": { closing: 0.1, 甲一: [0, 0.9], 乙木: [0.2, 0.5] },
   "说定了。": { closing: 0.9, 乙木: [0.9, 0.9], 丙火: [0.9, 0.9] },
   "好，就这样。": { closing: 1, 甲一: [0.9, 0.9], 乙木: [0.9, 0.9], 丙火: [0.9, 0.9] },
 };

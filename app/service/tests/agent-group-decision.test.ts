@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { candidates, groupQuestions, groupState, decideLine, type Candidate } from "../src/agents/friends/group-decision.ts";
-import { decideGroup } from "../src/agents/friends/groups.ts";
+import { decideGroup, placesAfter, placesToCheck, type GroupCause } from "../src/agents/friends/groups.ts";
 import type { FriendsWorkerDeps } from "../src/agents/friends/worker.ts";
 import type { Answer } from "../src/judge/client.ts";
 
@@ -110,4 +110,42 @@ it("a name is a whole word, including in writing without spaces, and punctuation
     expect(candidates(members, "9", whole, [])[0]!.id).toBe("5");
     expect(candidates(members, "9", part, ["5"])[0]!.id).toBe("5");
   }
+});
+
+// Whoever owes a person an answer owes it whatever other Agents say meanwhile. Each case is one line of an Agent's (seq 9) that picks B,
+// who waits behind C, and what becomes of B's place. C answers line 5 of a person's.
+it("another Agent's line never takes over a place owed to a person, and an addition takes over nothing but an older addition", () => {
+  const person = (why: GroupCause["why"]): GroupCause => ({ seq: 5, writer: "person", why, asked: [5] });
+  const agent = (why: GroupCause["why"]): GroupCause => ({ seq: 7, writer: "agent", why, asked: [5] });
+  const options = [{ id: "b", label: "B" }, { id: "c", label: "C" }];
+  const answers = votes({ addressed_0: 0, addressed_1: 0 });
+  const at = (why: "addressed" | "adds", older: GroupCause, lapsed = false) => {
+    const line = { seq: 9, person: false, picks: [{ id: "b", why }], options, answers, wrote: person("addressed") };
+    const before = { waiting: ["c", "b"], causes: { b: older, c: person("addressed") } };
+    const after = placesAfter(line, before, new Set(lapsed ? ["b"] : []));
+    return { checked: placesToCheck(line, before).map((c) => [c.agent, c.origin]), waiting: after.waiting, cause: { ...before.causes, ...after.causes }.b, dropped: after.dropped };
+  };
+  // An addition leaves the place as and where it was, to be asked about again: against the line it answers, not against this one.
+  for (const why of ["called", "addressed", "adds"] as const) {
+    expect(at("adds", person(why))).toEqual({ waiting: ["c", "b"], cause: person(why), checked: [["c", 5], ...(why === "called" ? [] : [["b", 5]])], dropped: 0 });
+  }
+  expect(at("adds", agent("addressed"))).toEqual({ waiting: ["c", "b"], cause: agent("addressed"), checked: [["c", 5], ["b", 7]], dropped: 0 });
+  expect(at("adds", agent("adds"))).toEqual({ waiting: ["b", "c"], cause: { seq: 9, writer: "agent", why: "adds", asked: [5] }, checked: [], dropped: 0 });
+  // Nothing left to say to the person: now it is an addition like anybody else's, and no place is lost.
+  expect(at("adds", person("addressed"), true)).toMatchObject({ waiting: ["b", "c"], cause: { seq: 9, writer: "agent", why: "adds", asked: [5] }, dropped: 0 });
+  // Asked by another Agent it goes next, and still answers the person.
+  for (const why of ["called", "addressed", "adds"] as const) expect(at("addressed", person(why))).toEqual({ waiting: ["b", "c"], cause: person(why), checked: [], dropped: 0 });
+  expect(at("addressed", agent("addressed"))).toEqual({ waiting: ["b", "c"], cause: { seq: 9, writer: "agent", why: "addressed", asked: [5] }, checked: [], dropped: 0 });
+});
+
+it("an Agent whose owed place may fall away and who has something to add goes next either way, so nobody behind it is asked yet", () => {
+  const cause: GroupCause = { seq: 5, writer: "person", why: "addressed", asked: [5] };
+  const line = { seq: 9, person: false, picks: [{ id: "b", why: "adds" as const }], options: [{ id: "b", label: "B" }, { id: "c", label: "C" }], answers: votes({ addressed_0: 0, addressed_1: 0 }) };
+  expect(placesToCheck(line, { waiting: ["b", "c"], causes: { b: cause, c: cause } }).map((c) => c.agent)).toEqual(["b"]);
+});
+
+it("a person's line leaves nothing of the list before it, whoever that list answered", () => {
+  const cause: GroupCause = { seq: 5, writer: "person", why: "called", asked: [5] };
+  const after = placesAfter({ seq: 9, person: true, picks: [{ id: "b", why: "adds" }], wrote: null }, { waiting: ["b", "c"], causes: { b: cause, c: cause } }, new Set());
+  expect(after).toMatchObject({ waiting: ["b"], causes: { b: { seq: 9, writer: "person", why: "adds", asked: [9] } } });
 });

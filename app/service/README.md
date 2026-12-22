@@ -6414,8 +6414,10 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`).
-The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
-unless a fresh invitation moves that Agent forward. A resolved call keeps its cause. A turn from before migration 142 without a known cause
+The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
+whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
+takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
+the check below finds the old one empty. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
 An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
 answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs

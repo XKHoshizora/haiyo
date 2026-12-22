@@ -3,7 +3,8 @@
 //
 // A post pays just the speaker's debt. The others wait for that line's judgement. Those it asks go first, once each, followed
 // by the debts still outstanding in their old order. Only a clear no about adding to the ORIGINAL line, now that the
-// reply is in the room, can take an uncalled place away. A missing answer leaves that place alone.
+// reply is in the room, can take an uncalled place away. A missing answer leaves that place alone. A place owed to a person
+// answers that person whatever Agents say meanwhile: asked by one of them it goes first, and something to add changes nothing.
 // Only an owner can ask for quiet. An owner's message discards the whole old list at once and starts a new one
 // only once a stop is ruled out. The far fuse empties the list until an owner writes.
 //
@@ -215,6 +216,16 @@ export interface Places {
   causes: Readonly<Record<string, GroupCause>> | null;
 }
 
+/**
+ * Whether `pick`, made of another Agent's line, only comes on top of a place that Agent already has. Something to add to that line takes
+ * over nothing but an older addition: who owes a person an answer, or was asked by another Agent, goes on owing it, keeps its turn and is
+ * asked again about the line it owes. (The line is before it when it speaks, so it can still take it up.)
+ */
+function holds(pick: Picked, before: Places): boolean {
+  const cause = before.waiting.includes(pick.id) ? before.causes?.[pick.id] : undefined;
+  return pick.why === "adds" && cause !== undefined && !(cause.writer === "agent" && cause.why === "adds");
+}
+
 /** The earlier places a line lets us ask about again, in order: whether anything is left to add to what each of them answers (`origin`).
  * Pure, as `placesAfter` is: the bench of whole conversations (scripts/simulate-agent-groups.ts) goes by the same two. */
 export function placesToCheck(
@@ -226,39 +237,44 @@ export function placesToCheck(
   // one could add. The same holds for a call or any other place we have to keep. In particular
   // a failed call about this Agent can leave a perfectly good answer about another one. Look
   // for the address on THIS line before a no about the older question can cost anyone a turn.
-  if (line.person || line.picks.length) return checks;
+  if (line.person || line.picks.some((m) => !holds(m, before))) return checks;
   for (const agent of before.waiting) {
     const cause = before.causes?.[agent];
     if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.writer === "notice") break;
     const i = line.options.findIndex((m) => m.id === agent);
     if (i < 0 || line.answers?.get(`addressed_${i}`)?.type !== "noul") break;
     checks.push({ agent, x: line.options[i]!.label, origin: cause.seq });
+    // With something to add to this line it speaks next whatever becomes of its older place: a fresh invitation after all.
+    if (line.picks.some((m) => m.id === agent)) break;
   }
   return checks;
 }
 
 /** The list once a line is decided: its fresh places first, then those still owed (a person's line keeps nothing older), without the
- * `redundant` ones. `causes`: those this line makes. `wrote`: the cause of the turn that wrote the line, when an Agent did. */
+ * `redundant` ones. `causes`: those this line makes. `wrote`: the cause of the turn that wrote the line, when an Agent did. `dropped`: how
+ * many Agents have no place any more. */
 export function placesAfter(
   line: { seq: number; person: boolean; picks: readonly Picked[]; wrote: GroupCause | null },
   before: Places, redundant: ReadonlySet<string>,
 ): { waiting: string[]; causes: Record<string, GroupCause>; dropped: number } {
   const owed = line.person ? [] : before.waiting;
   const kept = owed.filter((agent) => !redundant.has(agent));
-  // The speaker answering second can still be answering the person, even though the last line is now
-  // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front —
-  // and then keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from a line:
-  // a person's line answers that person alone; an Agent's line carries the people the turn that wrote it
-  // answered (its own cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what
-  // the newcomer can see, however long the chain; and a place still owed keeps the people it owed.
-  const older = before.causes ?? {};
+  const standing = { waiting: kept, causes: before.causes };
+  const fresh = line.picks.filter((m) => !holds(m, standing));
+  // The speaker answering second can still be answering the person, even though the last line is now another Agent's. No line of an
+  // Agent's takes that from the person: asked by another Agent, whoever owes a person goes next and still answers the person. Any other
+  // place answers the line that made it. Either way keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from
+  // a line: a person's line answers that person alone; an Agent's line carries the people the turn that wrote it answered (its own
+  // cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what the newcomer can see, however long the chain;
+  // and a place still owed keeps the people it owed.
   const chain = line.person ? [line.seq] : askedOf(line.wrote);
-  const causes = Object.fromEntries(line.picks.filter((m) => older[m.id]?.why !== "called")
-    .map(({ id, why }) => [id, {
-      seq: line.seq, writer: line.person ? "person" : "agent", why,
-      asked: [...new Set([...chain, ...(line.person ? [] : askedOf(kept.includes(id) ? older[id] : undefined))])].sort((p, q) => p - q),
-    } satisfies GroupCause]));
-  return { waiting: [...new Set([...line.picks.map((m) => m.id), ...kept])], causes, dropped: owed.length - kept.length };
+  const causes = Object.fromEntries(fresh.map(({ id, why }) => {
+    const older = owed.includes(id) ? before.causes?.[id] : undefined;
+    const asked = [...new Set([...chain, ...askedOf(older)])].sort((p, q) => p - q);
+    return [id, older?.writer === "person" && kept.includes(id) ? { ...older, asked } : { seq: line.seq, writer: line.person ? "person" : "agent", why, asked } satisfies GroupCause];
+  }));
+  const waiting = [...new Set([...fresh.map((m) => m.id), ...kept])];
+  return { waiting, causes, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
 }
 
 /**

@@ -1177,9 +1177,9 @@ it("a block between a guest and an Agent's owner that lands before the turn, or 
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
 });
 
-// The review of 2026-12-16 (BLOCK 1): a newcomer asks both Agents; the first answers and its line asks the second, whose place now has
-// an Agent's line as its cause. That place still answers the newcomer: it keeps the newcomer's floor.
-it("a turn that still answers a newcomer keeps the newcomer's floor when an Agent's line becomes its cause", async () => {
+// The review of 2026-12-16 (BLOCK 1): a newcomer asks both Agents; the first answers and its line asks the second. That place goes on
+// answering the newcomer, and keeps the newcomer's floor.
+it("a turn that still answers a newcomer keeps the newcomer's floor when another Agent's line asks it too", async () => {
   const { a, x, y, id } = await group();
   judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
   await say(a, id, "EARLIER-LINE 只有早来的人看得到");
@@ -1190,7 +1190,8 @@ it("a turn that still answers a newcomer keeps the newcomer's floor when an Agen
   await say(c, id, "NEWCOMER-QUESTION 你们俩都说说？");
   expect((await row(id)).waiting).toEqual([x.id, y.id]);
   await run("我先说。你怎么看？");
-  expect((await row(id)).causes[y.id]).toMatchObject({ writer: "agent" });
+  const { seq, writer, asked } = (await row(id)).causes[y.id]!;
+  expect([writer, asked]).toEqual(["person", [seq]]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
   await run("我同意。");
   const sent = JSON.stringify(gateway.calls.at(-1)!.messages);

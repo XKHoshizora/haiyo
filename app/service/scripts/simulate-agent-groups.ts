@@ -494,7 +494,7 @@ export const FAULTS = { endless: "endless", long: "long", deaf: "afterStop", hol
 export type Fault = keyof typeof FAULTS;
 
 /** Models that answer as the room's labels ask: whoever is asked answers, a stop is a stop, and one other Agent takes up the first Agent
- * line (but where each was asked for one of their own). With a `fault`, one thing goes wrong. */
+ * line (where each was asked for one of their own they all could, and it must cost nobody that place). With a `fault`, one thing goes wrong. */
 export function stubModels(room: Room, fault?: Fault): Models {
   let calls = 0;
   return {
@@ -513,7 +513,7 @@ export function stubModels(room: Room, fault?: Fault): Models {
         if (key === "adds_waiting") return said?.asks === "each" && fault !== "shy";
         if (key.startsWith("addressed_")) return fault === "silent" ? false : asked || !heard;
         if (said) return !asked && !stop && fault !== "silent" && said.asks.length === 0;
-        return fault === "endless" || since <= (fault === "long" ? BOUNDS.linesPerAgent * room.members.length : Number(room.opening.asks !== "each"));
+        return fault === "endless" || since <= (fault === "long" ? BOUNDS.linesPerAgent * room.members.length : 1);
       };
       return new Map(questions.map((q) => [q.key, { type: "noul", p: Number(yes(q.key)) }]));
     },

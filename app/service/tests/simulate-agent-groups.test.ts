@@ -72,9 +72,9 @@ it("the person's later line takes everybody's place away: a stop is followed by 
 it("an Agent asked by name and left out is missed, but not one whose turn had not come when the person wrote again", async () => {
   expect(score([await played("ja-named")]).unanswered).toMatchObject({ n: 0, of: 1, met: true });
   expect(score([await played("ja-named", "silent")]).unanswered).toMatchObject({ n: 1, met: false, rooms: ["ja-named"] });
-  // Six are asked for one each: all six give one; five find nothing left to add after the first; four have not had their turn yet.
+  // Six are asked for one each: all six give one; only one more speaks when nobody finds anything left to say; four have not had their turn yet.
   expect(score([await played("zh-each")]).each).toMatchObject({ n: 0, of: 6, met: true });
-  expect(score([await played("zh-each", "shy")]).each).toMatchObject({ n: 5, met: false });
+  expect(score([await played("zh-each", "shy")]).each).toMatchObject({ n: 4, met: false });
   const early = await played("zh-each", undefined, true);
   expect([early.talks[0]!.end, early.talks[0]!.eachSilent]).toEqual(["interrupted", 0]);
 });
