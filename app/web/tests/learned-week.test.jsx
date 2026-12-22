@@ -4,9 +4,10 @@
 // there, only when the service sent its `card`; the Agent's words are shown as it wrote them, never worded here.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, group, notice, syncOf, wire } from "./fixtures.js";
-import { click, installBrowser, openApp } from "./harness.jsx";
+import { click, elapse, installBrowser, openApp, toastText } from "./harness.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -76,6 +77,25 @@ describe("what my Agent learned, mentioned after its reply", () => {
     cleanup();
     await openChat([...CHAT(), wire(A1, 4, ME_ID, "记得真清楚")]);
     expect(line()).toContain("记得真清楚");
+  });
+
+  // (On a touch screen a bubble's text cannot be selected: its menu is the way to copy it.)
+  it("a hold on its words opens a message's menu, which says when and copies them", async () => {
+    await openChat(CHAT());
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    try {
+      fireEvent.pointerDown(row().querySelector(".bubble p"), { pointerId: 1, pointerType: "touch", clientX: 5, clientY: 5, isPrimary: true });
+      await elapse(HOLD_MS);
+      const menu = screen.getByRole("menu");
+      expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["复制"]);
+      expect(menu.querySelector(".bubble-menu-note").textContent).toBe(row().querySelector(".msg-main").title);
+      await click(within(menu).getByRole("menuitem"));
+      expect(writeText.mock.calls).toEqual([[WORDS]]);
+      expect([toastText(), screen.queryByRole("menu")]).toEqual(["已复制", null]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("以后不用说 tells the service once and says so; 撤销 takes it back", async () => {

@@ -38,6 +38,14 @@ export async function copyText(text) {
   return done;
 }
 
+/** 复制 in a message's menu: puts `words` on the clipboard and says whether it worked. */
+export const copyAction = (dispatch, words) => ({
+  id: "copy",
+  label: "复制",
+  icon: Copy,
+  run: async () => dispatch({ type: "toast", text: (await copyText(words)) ? "已复制" : "没能复制，请再试一次" }),
+});
+
 /** Downloads `url` as `name`: a link that is pressed, so nothing navigates and the page stays as it is. */
 function save(url, name) {
   const link = document.createElement("a");
@@ -105,14 +113,7 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
   });
   if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   // (A message an operator removed has nothing left to quote or copy.)
-  if (msg.kind === "text" && !msg.removed && plainText(state, msg).trim() !== "") {
-    out.push({
-      id: "copy",
-      label: "复制",
-      icon: Copy,
-      run: async () => dispatch({ type: "toast", text: (await copyText(copiedText(state, msg))) ? "已复制" : "没能复制，请再试一次" }),
-    });
-  }
+  if (msg.kind === "text" && !msg.removed && plainText(state, msg).trim() !== "") out.push(copyAction(dispatch, copiedText(state, msg)));
   if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));
   // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
   if (msg.kind === "text" && msg.picture?.url) out.push(picture("save", "保存图片", Download, msg.picture.url, msg.picture.name, msg.picture.mime));
