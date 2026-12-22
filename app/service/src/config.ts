@@ -1236,13 +1236,14 @@ export interface MemoryConfig {
      * 用上了: "off" (default) — the review is asked nothing about it and nothing is written; "observe" — a review of the owner's own
      * conversation may say which reply used which newly learned note, what the program can prove is written (`note_uses`) and counted,
      * and nobody is shown anything; "on" — the owner is shown the mark under that reply (`usedNotes`). "on" only after the bench
-     * (`calibration/used-marks.jsonl`: accuracy at least 0.9).
+     * (`scripts/calibrate-memory.mjs --mode used`, whose header says the bar), and `--mode review --used` for the notes it must not cost.
      */
     used: "off" | "observe" | "on";
     /**
-     * A note is new for this many days after it was written or last changed: only a new note is recorded as shown to a reply of the
-     * owner's own conversation, and only a new note can be marked used. 14: two weeks, the design's number — long enough that a note
-     * learned one week can come up the next, short enough that the mark stays about what was just learned.
+     * A note is newly learned for this many days after it was first written or a review corrected it (memory/used.ts `usable`): only such
+     * a note can be marked used. (A reply of the owner's own conversation records those it was given that were touched at all in that
+     * time.) 14: two weeks, the design's number — long enough that a note learned one week can come up the next, short enough that the
+     * mark stays about what was just learned.
      */
     freshDays: number;
     /**

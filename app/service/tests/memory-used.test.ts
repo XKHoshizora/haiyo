@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseOps } from "../src/memory/ops.ts";
+import { parseOps, type Given } from "../src/memory/ops.ts";
 import { settled } from "../src/memory/stats.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -11,8 +11,9 @@ import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
  * 用上了 (越用越懂你 T0.3; src/memory/used.ts, review.ts, ops.ts, pipeline.ts): a review of the owner's OWN conversation may say which
- * reply used which newly learned note; a mark is written only when the program proves that reply's run carried the note at that version;
- * one mark a note; never in a group; under "observe" nobody is sent anything (the default is "off").
+ * reply used which newly learned note; it is offered only the replies that were given the note, and a mark is written only when the
+ * program proves that reply's run carried the note at that version; one mark a note; never in a group; under "observe" nobody is sent
+ * anything (the default is "off").
  */
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -75,9 +76,16 @@ const uses = async () =>
     "select u.owner_note_id, u.agent_note_id, u.agent_id, m.seq::text as seq from note_uses u join messages m on m.id = u.message_id order by u.created_at",
   )).rows;
 const wire = async (w: Owned) => (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages as Array<Record<string, any>>;
+/** The review's request holds nothing of 用上了: it is what it always was. */
+function expectPlain(sent: { system: string; user: any }): void {
+  expect(Object.keys(sent.user)).toEqual(["conversation", "notes", "room_left"]);
+  expect(JSON.stringify(sent.user)).not.toMatch(/"id"|"new"/);
+  expect(sent.system).not.toContain("used");
+  expect(sent.system).not.toContain("after");
+}
 
 describe("what the review is asked", () => {
-  it("in the owner's own conversation with a new note and a reply to point at: the Agent's entries carry ids, the reply after the owner's last line comes as `after`, the new note says so, and `used` is offered", async () => {
+  it("in the owner's own conversation with a new note some reply was given: the note lists those replies, they carry their ids, the one after the owner's last line comes as `after`, and `used` is offered", async () => {
     const w = await owned("usd_ask");
     await ownerNote(w, "不吃香菜");
     await ownerNote(w, "住在杭州", "30 days");
@@ -92,11 +100,52 @@ describe("what the review is asked", () => {
     expect(sent.user.after).toEqual([{ id: "a2", text: "来碗不放香菜的馄饨。" }]);
     expect(sent.user.notes).toEqual([
       { ref: "n1", room: "owner", text: "住在杭州" },
-      { ref: "n2", room: "owner", text: "不吃香菜", new: true },
+      { ref: "n2", room: "owner", text: "不吃香菜", new: ["a1", "a2"] },
     ]);
     expect(sent.system).toContain('{"op":"used","ref":"n3","reply":"a2"}');
     expect(sent.system.startsWith('你是一个 AI 助手的“记忆整理员”。大多数对话都没有新的内容要记，没有适用的操作才输出 {"ops":[]}（主人又提到已记下的事实仍用 seen，助手用上新笔记仍用 used）。')).toBe(true);
     expect(sent.system).toContain("绝不是依据");
+  });
+
+  it("a reply that acted on the owner's words before there was a note of them cannot be pointed at: the review is told only of the later reply that was given the note, and the mark goes there", async () => {
+    const w = await owned("usd_before");
+    // The commonest sequence of all: the fact is said, the very reply to it already keeps to it, the review writes it down …
+    await exchange(w, "我不吃香菜，晚上吃什么", "来碗不放香菜的馄饨。");
+    await review(ops({ op: "add", kind: "owner", text: "不吃香菜" }));
+    // … and the next window opens with that reply.
+    await exchange(w, "明天中午呢", "拌面，香菜我让他们别放。");
+    // The model names the earliest reply that kept to the fact, as it is asked to, and the later one.
+    const sent = await review(ops(used("n1", "a2"), used("n1", "a1")));
+    expect(sent.user.conversation).toEqual([
+      { who: "agent", text: "来碗不放香菜的馄饨。" },
+      { who: "owner", text: "明天中午呢" },
+    ]);
+    expect(sent.user.after).toEqual([{ id: "a1", text: "拌面，香菜我让他们别放。" }]);
+    expect(sent.user.notes).toEqual([{ ref: "n1", room: "owner", text: "不吃香菜", new: ["a1"] }]);
+    const later = (await wire(w)).find((m) => m.text === "拌面，香菜我让他们别放。")!;
+    expect((await uses()).map((u) => Number(u.seq))).toEqual([later.seq]);
+    expect(await stats()).toEqual({ used_marked: 1 });
+  });
+
+  it("an old note that was only tidied, locked or put into another language is not new; one the owner corrected in the conversation is", async () => {
+    const w = await owned("usd_touch");
+    const tidied = await ownerNote(w, "住在杭州", "60 days");
+    const corrected = await ownerNote(w, "周三有课", "60 days");
+    // Any write moves `updated_at` (memory/write.ts `updateNote`): a dream's rewrite, a lock, a conversion.
+    await db.query("update owner_notes set updated_at = now() - interval '1 hour' where id = $1", [tidied]);
+    await exchange(w, "周末去哪走走", "杭州植物园不远，去那儿。");
+    expectPlain(await review(ops()));
+
+    await exchange(w, "课不是周三，是周四", "好的，是周四。");
+    await review(ops({ op: "replace", ref: "n2", text: "周四有课" }));
+    expect((await db.query("select text from owner_notes where id = $1", [corrected])).rows[0].text).toBe("周四有课");
+    await exchange(w, "这周哪天约你好", "周四有课，约周五吧。");
+    const sent = await review(ops(used("n2", "a1")));
+    expect(sent.user.notes).toEqual([
+      { ref: "n1", room: "owner", text: "住在杭州" },
+      { ref: "n2", room: "owner", text: "周四有课", new: ["a1"] },
+    ]);
+    expect(await uses()).toMatchObject([{ owner_note_id: corrected }]);
   });
 
   it("with nothing new among the notes, or switched off, the request is what it always was: no id, no `after`, no `new`, no `used`", async () => {
@@ -105,15 +154,13 @@ describe("what the review is asked", () => {
     await exchange(w, "中午吃什么好", "牛肉面吧。");
     const old = await review(ops());
     expect(old.user).toEqual({ conversation: [{ who: "owner", text: "中午吃什么好" }], notes: [{ ref: "n1", room: "owner", text: "住在杭州" }], room_left: expect.anything() });
-    expect(old.system).not.toContain("used");
-    expect(old.system).not.toContain("after");
+    expectPlain(old);
 
     learn().used = "off";
     await ownerNote(w, "不吃香菜");
     await exchange(w, "那晚上呢", "来碗不放香菜的馄饨。");
     const off = await review(ops(used("n2", "a1")));
-    expect(Object.keys(off.user)).toEqual(["conversation", "notes", "room_left"]);
-    expect(JSON.stringify(off.user)).not.toContain('"new"');
+    expectPlain(off);
     expect(off.system).toBe(old.system);
     // And a claim it makes all the same is nothing.
     expect(await uses()).toEqual([]);
@@ -132,18 +179,14 @@ describe("what the review is asked", () => {
     await flag(w.agent.id, w.g, seq, "own");
     await wake(2 * MIN);
     const call = reviewCalls().at(-1)!;
-    expect(call.system).not.toContain("used");
-    expect(call.system).not.toContain("after");
-    const sent = JSON.parse(textOf(call));
-    expect(Object.keys(sent)).toEqual(["conversation", "notes", "room_left"]);
-    expect(JSON.stringify(sent)).not.toMatch(/"id"|"new"/);
+    expectPlain({ system: call.system, user: JSON.parse(textOf(call)) });
     expect(await uses()).toEqual([]);
     expect(await stats()).toEqual({});
   });
 });
 
 describe("a claim is written only when the program can prove it", () => {
-  it("the reply's run carried this note at this version: one mark, on that reply; claimed again later, still the one (the first)", async () => {
+  it("the reply's run carried this note at this version: one mark, on that reply, the first; a marked note is not asked about again", async () => {
     const w = await owned("usd_ok");
     const note = await ownerNote(w, "不吃香菜");
     await exchange(w, "晚上吃什么", "来碗不放香菜的馄饨。");
@@ -155,26 +198,37 @@ describe("a claim is written only when the program can prove it", () => {
     expect(await stats()).toEqual({ used_marked: 1 });
 
     await exchange(w, "明天中午呢", "还是不放香菜。");
-    await review(ops(used("n1", "a2")));
+    expectPlain(await review(ops(used("n1", "a2"))));
     expect(await uses()).toEqual(marks);
     expect(await stats()).toEqual({ used_marked: 1 });
   });
 
-  it("refused: a reply whose run was not shown the note (it was written after the reply)", async () => {
+  it("not offered: a reply whose run was not shown the note (written after the reply), or was shown another version of it", async () => {
     const w = await owned("usd_not");
     await exchange(w, "晚上吃什么", "来碗馄饨。");
     await ownerNote(w, "不吃香菜");
-    await review(ops(used("n1", "a1")));
+    expectPlain(await review(ops(used("n1", "a1"))));
     expect(await uses()).toEqual([]);
-    expect(await stats()).toEqual({ used_refused_not_shown: 1 });
+
+    const v = await owned("usd_ver");
+    const note = await ownerNote(v, "不吃香菜");
+    await exchange(v, "晚上吃什么", "来碗不放香菜的馄饨。");
+    await db.query("update owner_notes set text = '不吃香菜和葱', updated_at = clock_timestamp() where id = $1", [note]);
+    expectPlain(await review(ops(used("n1", "a1"))));
+    expect(await uses()).toEqual([]);
+    expect(await stats()).toEqual({});
   });
 
-  it("refused: the note is no longer the version the reply was shown", async () => {
-    const w = await owned("usd_ver");
+  it("refused: the owner changes the note while the review is being answered", async () => {
+    const w = await owned("usd_race");
     const note = await ownerNote(w, "不吃香菜");
     await exchange(w, "晚上吃什么", "来碗不放香菜的馄饨。");
-    await db.query("update owner_notes set text = '不吃香菜和葱', updated_at = clock_timestamp() where id = $1", [note]);
-    await review(ops(used("n1", "a1")));
+    const hold = gateway.hang();
+    clock.advance(10 * MIN);
+    expect((await hold.reached).system).toContain("used");
+    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${note}`, { text: "不吃香菜和葱" })).status).toBe(200);
+    hold.release(ops(used("n1", "a1")));
+    await memory().idle();
     expect(await uses()).toEqual([]);
     expect(await stats()).toEqual({ used_refused_not_shown: 1 });
   });
@@ -213,31 +267,38 @@ describe("a claim is written only when the program can prove it", () => {
 });
 
 describe("who is told", () => {
-  it("observe (the default): the mark is written and nobody is sent it; on: the owner is, under that reply, with the note as it reads now", async () => {
+  it("observe: the mark is written and nobody is sent it; on: the owner is, under that reply, in the words the reply was given — never once the note was changed, while memory is off, or when the note is gone", async () => {
     const w = await owned("usd_wire");
     const note = await ownerNote(w, "不吃香菜");
+    const kept = await ownerNote(w, "晚饭爱喝汤");
     await exchange(w, "晚上吃什么", "来碗不放香菜的馄饨。");
-    await review(ops(used("n1", "a1")));
-    expect((await uses()).length).toBe(1);
+    await review(ops(used("n1", "a1"), used("n2", "a1")));
+    expect((await uses()).length).toBe(2);
     for (const m of await wire(w)) expect(Object.hasOwn(m, "usedNotes")).toBe(false);
 
     learn().used = "on";
-    const now = await wire(w);
-    expect(now.filter((m) => m.usedNotes).map((m) => [m.text, m.usedNotes])).toEqual([["来碗不放香菜的馄饨。", [{ kind: "owner", id: note, text: "不吃香菜" }]]]);
-    // The note as it reads now; gone, the mark is gone with it.
-    await db.query("update owner_notes set text = '不吃香菜和葱' where id = $1", [note]);
-    expect((await wire(w)).find((m) => m.usedNotes)!.usedNotes).toEqual([{ kind: "owner", id: note, text: "不吃香菜和葱" }]);
-    expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${note}`)).status).toBe(200);
-    for (const m of await wire(w)) expect(Object.hasOwn(m, "usedNotes")).toBe(false);
+    const marked = async () => (await wire(w)).filter((m) => m.usedNotes).map((m) => [m.text, m.usedNotes]);
+    const soup = { kind: "owner", id: kept, text: "晚饭爱喝汤" };
+    expect(await marked()).toEqual([["来碗不放香菜的馄饨。", expect.arrayContaining([{ kind: "owner", id: note, text: "不吃香菜" }, soup])]]);
+    // The reply never saw the new words: it is not said to have used them. The other mark stands.
+    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${note}`, { text: "不吃香菜和葱" })).status).toBe(200);
+    expect(await marked()).toEqual([["来碗不放香菜的馄饨。", [soup]]]);
+    // An Agent whose memory is off shows nothing of it, as its list of what it learned shows nothing.
+    expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: false })).status).toBe(200);
+    expect(await marked()).toEqual([]);
+    expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: true })).status).toBe(200);
+    expect((await marked()).length).toBe(1);
+    expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${kept}`)).status).toBe(200);
+    expect(await marked()).toEqual([]);
   });
 });
 
 describe("parseOps", () => {
   const refs = new Set(["n1", "n2"]);
-  const replies = new Set(["a1", "a2"]);
-  it("keeps a `used` of exactly op, ref and reply, each an id it was given; one per note; and it never counts against a merge", () => {
-    expect(parseOps(ops(used("n1", "a1"), used("n1", "a2"), used("n2", "a2"), used("n3", "a1"), used("n2", "o1")), refs, [], replies)).toEqual([used("n1", "a1"), used("n2", "a2")]);
+  const given: Given = new Map([["n1", new Set(["a1", "a2"])], ["n2", new Set(["a2"])]]);
+  it("keeps a `used` of exactly op, ref and reply, of a reply that was given that note; one per note, the first that can be true; and it never counts against a merge", () => {
+    expect(parseOps(ops(used("n1", "a1"), used("n1", "a2"), used("n2", "a1"), used("n2", "a2"), used("n3", "a1"), used("n2", "o1")), refs, [], given)).toEqual([used("n1", "a1"), used("n2", "a2")]);
     expect(parseOps(ops(used("n1", "a1")), refs)).toEqual([]);
-    expect(parseOps(ops({ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")), refs, [], replies)).toEqual([{ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")]);
+    expect(parseOps(ops({ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")), refs, [], given)).toEqual([{ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")]);
   });
 });

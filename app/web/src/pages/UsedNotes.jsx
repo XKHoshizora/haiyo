@@ -2,7 +2,8 @@
 // learned note this reply was the first to use — 「用上了刚记下的：…」, a quiet line that opens the note itself with the two things I can
 // already do to a note: 改一下 (its text) and 忘掉 (delete it, in two steps). The service sends the list to the Agent's owner alone, only
 // here, and only once the mark was proved (the reply's run carried that note); it appears after the Agent's next review, some minutes
-// after the reply — nothing here says "now". Unlike a social reply's 「能参考」 line, this one does say used: there the claim could not be
+// after the reply — nothing here says "now" — and is not sent any more once the note was changed (改一下 too: the reply never saw the new
+// words), so after an edit the line stays as it is until the messages are read again, and is then gone. Unlike a social reply's 「能参考」 line, this one does say used: there the claim could not be
 // tied to anything, here it is one note, checked against what the reply was given.
 import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";

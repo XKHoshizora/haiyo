@@ -30,6 +30,7 @@ import {
   isAlbumFiles,
   MESSAGE_COLUMNS,
   pictureNoteSchema,
+  postingRun,
   replyFilesOf,
   replyPictureOf,
   toStored,
@@ -41,6 +42,7 @@ import {
   type WireCoverage,
   type WireMessage,
 } from "./model.ts";
+export { acknowledgementTxn, postingRun } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
 
 /**
@@ -278,26 +280,6 @@ function toWireVia(r: ViaRow, config: ReadConfig, withdrawn: ReadonlyMap<string,
     ...(r.via_web !== null && r.via_web > 0 ? { webSearches: r.via_web } : {}),
   };
 }
-
-/**
- * A run id as a message's `client_txn` names it: `postAsAgent` writes the run's id there for its reply, and `ack:` and the
- * run's id for its acknowledgement (`acknowledgementTxn`); a person's is any string.
- */
-const RUN_TXN_TEXT = "^(ack:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-
-/** The `client_txn` of run `runId`'s acknowledgement (agents/conversation.ts `postAsAgent`, "先应一声、再交付"). */
-export const acknowledgementTxn = (runId: string): string => `ack:${runId}`;
-
-/**
- * SQL: run `run` (an `agent_runs` alias) posted message `message` (a `messages` alias, spliced in: only aliases) — a
- * reply run of its sender in its conversation whose id the message's `client_txn` names (`postAsAgent`): its reply, or
- * its acknowledgement. A person's message names no run. Who is behind an Agent's message (agents/runs.ts `behindMessageSql`),
- * whom it heard from (`heardIn`), where it belongs in a later reply's context (agents/context.ts), and the `via` of a
- * reply here (its reply only).
- */
-export const postingRun = (message: string, run: string): string =>
-  `${run}.id = case when ${message}.client_txn ~ '${RUN_TXN_TEXT}' then right(${message}.client_txn, 36)::uuid end
-   and ${run}.agent_id = ${message}.sender_id and ${run}.conversation_id = ${message}.conversation_id and ${run}.purpose = 'reply'`;
 
 /** An errand's notice (errands/deliver.ts `ERRAND_EVENTS`: its card, B's card, the vault card, a line): for the owner it went to alone. */
 const isErrandNotice = (m: StoredMessage): boolean =>
@@ -717,7 +699,7 @@ export async function toWireForReaders(
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
   /**
    * reader|message → the newly learned notes a reply of the reader's own Agent, in its own conversation with them, was the first to use
-   * (用上了, memory/used.ts `usedNotesOf`: the one reader of `note_uses`). Read only with `MEMORY.learn.used` "on" — under "observe" the
+   * (用上了, memory/used.ts `usedNotesOf`: the one reader of `note_uses` for a person). Read only with `MEMORY.learn.used` "on" — under "observe" the
    * marks are written and counted and nobody is sent anything — and only for messages shown to someone: one statement more, none otherwise.
    */
   const usedFor = config.memory?.learn.used === "on" ? await usedNotesOf(q, readers, msgs.filter((m) => m.kind === "text" && shownToAnyone.has(m.id)).map((m) => m.id)) : new Map<string, UsedNote[]>();
