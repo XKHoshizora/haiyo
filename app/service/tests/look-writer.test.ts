@@ -85,7 +85,7 @@ describe("LOOK: the writer's configuration", () => {
   const paidEye = JSON.parse(SITE_ENV.SITE_MODELS)[1];
 
   it("defaults: no model named, 10 a day per owner, 300 a day for the site, a 30 s call", () => {
-    expect(loadConfig(base).look).toEqual({ model: null, perOwnerDay: 10, siteDay: 300, timeoutMs: 30_000, maxOutputTokens: 1000 });
+    expect(loadConfig(base).look).toEqual({ model: null, perOwnerDay: 10, siteDay: 5_000, timeoutMs: 30_000, maxOutputTokens: 1000 });
   });
 
   it("the writer can use a public zero-price model that sees pictures", () => {

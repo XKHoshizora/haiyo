@@ -120,6 +120,13 @@ describe("what is read", () => {
     expect(lines.join("")).not.toMatch(/报价|清单|苹果/);
   });
 
+  it("a file that holds pictures says so, as the child does: the view shows none of them", async () => {
+    const { a, conv } = await pair();
+    const { id } = await send(a, conv, "说明书.docx", doc);
+    vi.mocked(launch.extract).mockResolvedValue({ ok: true, kind: "docx", end: true, text: "标题\n", pictures: true });
+    expect((await view(a, id)).json).toStrictEqual({ kind: "docx", text: "标题\n", end: true, pictures: true });
+  });
+
   it("a long text stops at 16,000 characters and says that it goes on; a short one is whole; neither starts a child, also where reading is off", async () => {
     const { a, conv } = await pair();
     const long = await send(a, conv, "长.txt", "🍎一".repeat(VIEW_CHARS));

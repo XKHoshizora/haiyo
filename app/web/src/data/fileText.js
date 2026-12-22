@@ -1,4 +1,4 @@
-// What the service's reader says of a file (`GET /api/attachment-text/:id`: `{kind, text, end}`) as what the viewer draws (ui/FileViewer.jsx).
+// What the service's reader says of a file (`GET /api/attachment-text/:id`: `{kind, text, end, pictures?}`) as what the viewer draws (ui/FileViewer.jsx).
 // Pure. Its tests and the service's (reading/preview.ts, the opening under a card) read the same texts: app/shared/fixtures/reader-texts.json.
 
 /** Undoes the reader's escapes in a sheet's name or a cell, in one pass, so a real backslash before a letter stays one. */

@@ -9,17 +9,35 @@ import { fileTextView } from "../data/fileText.js";
 import { optionalChunk } from "../staleChunk.js";
 import { ChevronLeft, Download } from "../icons.js";
 import { FileName } from "./FileCard.jsx";
+import { isReadable } from "./fileKind.js";
 import { useLayer } from "./layers.js";
 import { Pills } from "./Pills.jsx";
 import { IconBtn } from "./primitives.jsx";
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
+const BOOK_GOES_ON = "只显示了前一部分，后面的行和工作表下载后查看。";
+const NO_PICTURES = "图片和图表在这里不显示，下载后查看。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+const NOT_HERE = "这个文件在这里打不开，下载后查看。";
+const LOCKED = "这个文件设了密码，下载后打开。";
+const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
 
 const PDF = "application/pdf";
 
-/** Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: one whose beginning the service could read, or a PDF. */
-export const canOpenFile = (file) => Boolean(file.preview) || file.mime === PDF;
+/**
+ * Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: a PDF, a file of a kind the service can read, or one it did read,
+ * whatever its name. (A preview alone does not decide: an Agent's text file has none, nor has a file sent while the reader was busy.)
+ */
+export const canOpenFile = (file) => file.mime === PDF || Boolean(file.preview) || isReadable(file.name);
+
+/**
+ * What is said of a file that did not open: that it has a password; that it never will open here (413 and 422: the service's reader read enough
+ * of it to know; pdf.js names its reasons), so that nobody tries again tomorrow; else that it cannot be shown now.
+ */
+function whyNot(err) {
+  if (err?.name === "PasswordException" || err?.code === "encrypted") return LOCKED;
+  return err?.name === "InvalidPDFException" || err?.status === 413 || err?.status === 422 ? NOT_HERE : CANNOT_OPEN;
+}
 
 /** A file dragged onto the view is not for the chat under it (React hands the view's events on to the message that opened it). */
 const stay = (e) => {
@@ -66,6 +84,14 @@ function Note({ file, children }) {
   );
 }
 
+/** What the view leaves out of a file, said before its first line: quietly, under the bar and its 下载. Nothing when nothing is. */
+const Hint = ({ says }) =>
+  says.some(Boolean) && (
+    <p className="file-view-hint" role="status">
+      {says.filter(Boolean).join("")}
+    </p>
+  );
+
 const Loading = () => (
   <p className="file-view-note" role="status">
     加载中…
@@ -74,21 +100,22 @@ const Loading = () => (
 
 function TextFile({ file }) {
   const [shown, setShown] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(null);
   useEffect(() => {
     // Closing the view ends its request, and with it the read on the service.
     const leaving = new AbortController();
     attachmentText(file.id, { signal: leaving.signal })
-      .then((got) => setShown({ ...fileTextView(got), end: got.end }))
-      .catch(() => leaving.signal.aborted || setFailed(true));
+      .then((got) => setShown({ ...fileTextView(got), goesOn: !got.end, pictures: got.pictures === true }))
+      .catch((err) => leaving.signal.aborted || setFailed(whyNot(err)));
     return () => leaving.abort();
   }, [file.id]);
-  if (failed) return <Note file={file}>{CANNOT_OPEN}</Note>;
+  if (failed) return <Note file={file}>{failed}</Note>;
   if (!shown) return <Loading />;
-  const goesOn = !shown.end && <Note file={file}>{GOES_ON}</Note>;
-  if (shown.sheets) return <Workbook sheets={shown.sheets} goesOn={goesOn} />;
+  const pictures = shown.pictures && NO_PICTURES;
+  if (shown.sheets) return <Workbook sheets={shown.sheets} hint={<Hint says={[shown.goesOn && BOOK_GOES_ON, pictures]} />} />;
   return (
     <div className="file-view-body" tabIndex={0} role="region" aria-label="文件内容">
+      <Hint says={[pictures]} />
       <div className="file-view-paper">
         {shown.slides
           ? shown.slides.map(({ title, blocks }) => (
@@ -99,12 +126,13 @@ function TextFile({ file }) {
             ))
           : <Blocks blocks={shown.blocks} />}
       </div>
-      {goesOn}
+      {shown.goesOn && <Note file={file}>{GOES_ON}</Note>}
     </div>
   );
 }
 
-function Workbook({ sheets, goesOn }) {
+/** `hint` stands between the tabs and the rows: a sheet the part shown did not reach has no tab, and is missed there. */
+function Workbook({ sheets, hint }) {
   const [at, setAt] = useState(0);
   const sheet = sheets[at];
   // (The place of a sheet names it: two of one file may have the same name here.)
@@ -112,11 +140,10 @@ function Workbook({ sheets, goesOn }) {
   return (
     <>
       <Pills options={tabs} value={at} onChange={setAt} label="工作表" />
+      {hint}
       {/* (Another sheet starts at its own top: a new scroller.) */}
       <div key={at} className="file-view-body" tabIndex={0} role="tabpanel" aria-label={sheet?.name}>
         {sheet && <Table rows={sheet.rows.map((row) => row.cells)} numbers={sheet.rows.map((row) => row.n)} />}
-        {/* The part shown ends in the last sheet it reached; the sheets before it are whole. */}
-        {at >= sheets.length - 1 && goesOn}
       </div>
     </>
   );
@@ -159,7 +186,7 @@ function Table({ rows, numbers = null }) {
 
 function PdfFile({ file }) {
   const [doc, setDoc] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(null);
   useEffect(() => {
     if (failed) return undefined;
     let left = false;
@@ -171,28 +198,32 @@ function PdfFile({ file }) {
         const ready = await opened.ready;
         if (!left) setDoc(ready);
       })
-      .catch(() => left || setFailed(true));
+      .catch((err) => left || setFailed(whyNot(err)));
     return () => {
       left = true;
       opened?.close();
     };
   }, [file.url, failed]);
-  if (failed) return <Note file={file}>{CANNOT_OPEN}</Note>;
+  if (failed) return <Note file={file}>{failed}</Note>;
   if (!doc) return <Loading />;
   return (
     <div className="file-view-body" tabIndex={0} role="region" aria-label="文件内容">
       {Array.from({ length: doc.pages }, (_, i) => (
-        <PdfPage key={i} doc={doc} number={i + 1} onFail={() => setFailed(true)} />
+        <PdfPage key={i} file={file} doc={doc} number={i + 1} />
       ))}
     </div>
   );
 }
 
-/** A page's place, in its shape. It is drawn while it is within a screen of what is on screen, and its memory is given back when it is not. */
-function PdfPage({ doc, number, onFail }) {
+/**
+ * A page's place, in its shape. It is drawn while it is within a screen of what is on screen, and its memory is given back when it is not.
+ * One that cannot be drawn says so in its own place, and is tried again when the reader comes back to it.
+ */
+function PdfPage({ file, doc, number }) {
   const box = useRef(null);
   const [ratio, setRatio] = useState(doc.ratio);
   const [near, setNear] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const watcher = new IntersectionObserver((entries) => setNear(entries.at(-1).isIntersecting), { root: box.current.parentElement, rootMargin: "100% 0px" });
     watcher.observe(box.current);
@@ -200,9 +231,17 @@ function PdfPage({ doc, number, onFail }) {
   }, []);
   useEffect(() => {
     if (!near) return undefined;
+    setFailed(false);
     const drawing = doc.draw(number, box.current, setRatio);
-    drawing.done.catch(onFail);
+    drawing.done.catch(() => {
+      drawing.stop();
+      setFailed(true);
+    });
     return drawing.stop;
   }, [doc, number, near]);
-  return <div className="file-view-page" ref={box} role="img" aria-label={`第 ${number} 页`} style={{ aspectRatio: `1 / ${ratio}` }} />;
+  return (
+    <div className="file-view-page" ref={box} role={failed ? "group" : "img"} aria-label={`第 ${number} 页`} style={{ aspectRatio: `1 / ${ratio}` }}>
+      {failed && <Note file={file}>{NOT_THIS_PAGE}</Note>}
+    </div>
+  );
 }

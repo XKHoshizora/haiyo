@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PREVIEW_CHARS, PREVIEW_WAIT_MS } from "../src/attachments/routes.ts";
 import * as gate from "../src/attachments/reading/gate.ts";
 import * as launch from "../src/attachments/reading/launch.ts";
+import * as store from "../src/attachments/making/store.ts";
 import { docx, oleFile, xlsx } from "./fixtures/reading/make.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { wave } from "./helpers/audio.ts";
@@ -170,6 +171,25 @@ describe("a preview before the upload answers", () => {
 });
 
 describe("a sent file's preview", () => {
+  it("a page of messages asks for the preview of no file that cannot have one", async () => {
+    const { a, conv } = await pair();
+    const sent = async (name: string, data: Buffer | string) => {
+      const { id } = await upload(a, conv, name, data);
+      expect((await api(app, a, "POST", `/api/conversations/${conv}/messages`, { attachmentId: id, clientTxn: `none${id.slice(0, 8)}` })).status).toBe(201);
+      return id;
+    };
+    for (const [name, data] of [["合同.pdf", pdf], ["录音.wav", wave(1)], ["图.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>"]] as const) await sent(name, data);
+    const asked = vi.spyOn(store, "previewsOf");
+    const files = () => asked.mock.calls.flatMap(([, list]) => list.map((f) => f.id));
+    expect((await api(app, a, "GET", `/api/conversations/${conv}/messages`)).status).toBe(200);
+    expect(files()).toEqual([]);
+    const id = await sent("草案.docx", doc);
+    asked.mockClear();
+    const page = await api(app, a, "GET", `/api/conversations/${conv}/messages`);
+    expect(files()).toEqual([id]);
+    expect(page.json.messages.map((m: { attachment?: { preview?: unknown } }) => m.attachment?.preview).filter(Boolean)).toEqual([document]);
+  });
+
   it("a preview on a later album file never appears on the compatibility first file", async () => {
     const { a, b, conv } = await pair();
     const first = await upload(a, conv, "合同.pdf", pdf);

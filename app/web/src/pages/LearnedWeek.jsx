@@ -1,12 +1,13 @@
-// 每周小结 (docs/design/2026-12-08-knows-you-better.md, T0.4; the owner's answer 乙: mentioned in passing after the Agent's reply the next
-// time we chat). The `learned_week` notice, only ever in my own conversation with my Agent and only with the `card` the service sends its
-// owner: the Agent's own few words (shown as written: nothing of them is worded here), the notes they are about as they read now, how many
-// more are in the vault, and 以后不用说 with its way back. Words the service no longer sends (a note was taken back or changed) are simply
-// not there; the notes left are. Following MemoryNotice (MemoryChip.jsx): a refusal is said on the card.
-import React, { useState } from "react";
+// What my Agent learned, mentioned in passing (docs/design/2026-12-23-weekly-note-at-delivery.md): the `learned_week` notice, only ever in my
+// own conversation with my Agent and only with the `card` the service sends its owner. It is something the Agent says, so it is drawn as
+// that: its own words (shown as written: nothing of them is worded here) in a bubble beside its face, like the reply it follows. Under it
+// one quiet line, as 用上了 has (UsedNotes.jsx), opens the notes it rests on as they read now, and 以后不用说 with its way back. Words the
+// service no longer sends (a note was taken back or changed) are simply not there: the quiet line alone is left, so the way back stays.
+import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { entity, publishBlock } from "../state/selectors.js";
-import { Btn } from "../ui/primitives.jsx";
+import { Avatar, Btn } from "../ui/primitives.jsx";
+import { ChevronDown } from "../icons.js";
 import { useDecision } from "./AgentChatBits.jsx";
 
 /** The card as this page reads it, or null when what was sent is not one (nothing is drawn then). */
@@ -20,17 +21,22 @@ function cardOf(system) {
   return { text, items, vault, muted: c.muted === true };
 }
 
-/** Whether the week's card shows: only when what was sent is one this page reads. */
+/** Whether the mention shows: only when what was sent is one this page reads. */
 export const learnedWeekDraws = (system) => cardOf(system) !== null;
+
+/** The quiet line: how many notes it rests on, in the Agent's name (never 「它」). */
+export const restsOn = (name, count) => `${name}记着的 ${count} 条`;
 
 export function LearnedWeek({ msg, conv }) {
   const { state, actions } = useStore();
   const { mounted, busy, refusal, decide } = useDecision();
+  const [open, setOpen] = useState(false);
   // What this screen last set (null: as the service sent it).
   const [set, setSet] = useState(null);
+  const listId = useId();
   const card = cardOf(msg.system);
   if (card === null) return null;
-  // The Agent by its name (never 「它」); one that cannot be named is 「Agent」.
+  // One that cannot be named is 「Agent」.
   const name = entity(state, msg.system.actorId)?.name || "Agent";
   const muted = set ?? card.muted;
   const decidable = !publishBlock(state, conv);
@@ -38,38 +44,59 @@ export function LearnedWeek({ msg, conv }) {
     const res = await decide(on ? "back" : "mute", actions.patchAgent(conv.agentId, { learnedDigest: on }));
     if (mounted.current && res.ok) setSet(!on);
   };
-  return (
-    <li className="msg-memory" data-msg={msg.id}>
-      <div className="card memory-card learned-week">
-        <div className="card-head">
-          <strong>{`${name}这周记下的`}</strong>
-        </div>
-        {card.text !== null && <p className="learned-week-words">{card.text}</p>}
-        <ul className="learned-week-items">
-          {card.items.map((i) => (
-            <li key={`${i.kind}:${i.id}`}>{i.text}</li>
-          ))}
-          {card.vault > 0 && <li className="muted">{`另有 ${card.vault} 条在保险箱里`}</li>}
-        </ul>
-        <div className="card-actions">
-          {muted ? (
-            <>
-              <span className="muted">{`${name}以后不再说这个了。`}</span>
-              <Btn variant="text" disabled={!decidable || busy !== null} onClick={() => say(true)}>
-                {busy === "back" ? "处理中…" : "撤销"}
+  const notes = (
+    <div className="shown-notes learned-week">
+      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+        <span>{restsOn(name, card.items.length + card.vault)}</span>
+        <ChevronDown size={12} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="shown-notes-block" id={listId}>
+          <ul className="learned-week-items">
+            {card.items.map((i) => (
+              <li key={`${i.kind}:${i.id}`}>{i.text}</li>
+            ))}
+            {card.vault > 0 && <li className="muted">{`另有 ${card.vault} 条在保险箱里`}</li>}
+          </ul>
+          <div className="card-actions">
+            {muted ? (
+              <>
+                <span className="muted">{`${name}以后不再说这个了。`}</span>
+                <Btn variant="text" disabled={!decidable || busy !== null} onClick={() => say(true)}>
+                  {busy === "back" ? "处理中…" : "撤销"}
+                </Btn>
+              </>
+            ) : (
+              <Btn variant="text" disabled={!decidable || busy !== null} onClick={() => say(false)}>
+                {busy === "mute" ? "处理中…" : "以后不用说"}
               </Btn>
-            </>
-          ) : (
-            <Btn variant="text" disabled={!decidable || busy !== null} onClick={() => say(false)}>
-              {busy === "mute" ? "处理中…" : "以后不用说"}
-            </Btn>
+            )}
+          </div>
+          {refusal && (
+            <p className="field-msg" role="alert">
+              {refusal}
+            </p>
           )}
         </div>
-        {refusal && (
-          <p className="field-msg" role="alert">
-            {refusal}
-          </p>
-        )}
+      )}
+    </div>
+  );
+  if (card.text === null) {
+    return (
+      <li className="msg-memory" data-msg={msg.id}>
+        {notes}
+      </li>
+    );
+  }
+  return (
+    <li className="msg theirs from-agent" data-msg={msg.id}>
+      <span className="sr-only">{msg.atTitle ? `${name}，${msg.atTitle}` : name}</span>
+      <Avatar id={msg.system.actorId} size={40} />
+      <div className="msg-main" title={msg.atTitle || undefined}>
+        <div className="bubble">
+          <p className="learned-week-words">{card.text}</p>
+        </div>
+        {notes}
       </div>
     </li>
   );

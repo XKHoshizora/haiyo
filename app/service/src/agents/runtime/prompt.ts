@@ -130,9 +130,13 @@ export function toolsPassage(place: Place, web?: WebPrompt, ask = false, noFile 
   if (draw === "portrait") return [DRAW_RULES[1], DRAW_RULES[2]].join("\n");
   const passage = ACTIONS + "\n" + withDraw(noFile && isSocial(place) ? noFilePassage(web, consult) : toolsPassageOf(place, web, following), draw);
   // An unnamed turn may answer a report. Offer the continuation rule with ask_agent.
-  if (!ask) return passage;
-  const [when, ...rest] = ASK_RULES_TO_PERSON;
-  return `${passage}\n${[when, ASK_RULES_ANSWER, ...rest].join("\n")}`;
+  return ask ? `${passage}\n${askRules(ASK_RULES_TO_PERSON[0])}` : passage;
+}
+
+/** `ask_agent`'s rules, `when` its first (in-site `ASK_RULES_TO_PERSON[0]`, an external Agent's `ASK_RULES_AGENTS_ONLY`). */
+export function askRules(when: string): string {
+  const [, ...rest] = ASK_RULES_TO_PERSON;
+  return [when, ASK_RULES_ANSWER, ...rest].join("\n");
 }
 
 /**
@@ -196,6 +200,13 @@ export const ASK_RULES_TO_PERSON = [
 ] as const;
 
 /**
+ * When an EXTERNAL Agent uses `ask_agent` (agents/external/hub.ts `runToolsPassage`), in place of the first rule above: it starts errands to
+ * Agents only (docs/design/2026-12-08-external-errands-and-agent-talk.md D6), so it is never told that it may ask a friend.
+ */
+export const ASK_RULES_AGENTS_ONLY =
+  "ask_agent 只有主人在这条消息里明确让你去找一个点了名的 Agent（别人的，或主人自己的另一个）说一件事、转告或商量时才用；主人这条消息是在回答你刚才问的「要找哪一个」时，也用这个工具；主人没这样要求、或者没说找谁时不要用。你找不了人：主人要你去问一位好友本人时，告诉主人这要由主人自己去问。";
+
+/**
  * Errands (B6b): what Y's answer in an errand's conversation is told of its tools, which are a social reply's without `read_file`: this
  * conversation's search, the clock and, when offered, the web search. Otherwise the social passage's words. Lifted and offered
  * `consult_owner` (`consult`; milestone 2, R2 fix round 1, finding 10): `CONSULT_ALSO` after everything else.
@@ -223,10 +234,10 @@ function toolsPassageOf(place: Place, web: WebPrompt | undefined, following: boo
   const social = isSocial(place);
   return [
     social
-      ? "你可以用三个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
+      ? "你可以用三个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
       : group
-        ? "你可以用三个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
-        : "你可以用三个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。",
+        ? "你可以用三个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
+        : "你可以用三个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。",
     ...(social ? [SOCIAL_SEARCH_ONLY] : group ? ["你只能查这个群里的记录。查不到就照实说没找到，不要提别的地方。"] : []),
     when,
     TOOL_MATERIAL,
@@ -265,10 +276,10 @@ function webToolsPassage(place: Place, when: string): string {
   const social = isSocial(place);
   return [
     social
-      ? "你可以用四个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
+      ? "你可以用四个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
       : group
-        ? "你可以用四个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
-        : "你可以用四个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。",
+        ? "你可以用四个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
+        : "你可以用四个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。",
     ...(social ? ["聊天记录只能查这段对话里的。查不到就照实说没找到，不要提别的地方。"] : group ? ["聊天记录只能查这个群里的。查不到就照实说没找到，不要提别的地方。"] : []),
     when,
     TOOL_MATERIAL,
@@ -514,7 +525,7 @@ function arranged(stretches: readonly Stretch[], forCache: boolean): SystemText 
 /** The look's passage as a paragraph of its own (`withLook`). It changes with who reads the reply (port-impl.ts `lookHere`). */
 const lookStretch = (look: string): Stretch => ({ now: withLook("", look) });
 
-const ownerAddress = (appellation: string | null): string => appellation === null ? "" : `称呼你的主人为「${appellation}」。`;
+export const ownerAddress = (appellation: string | null): string => appellation === null ? "" : `称呼你的主人为「${appellation}」。`;
 
 const groupTitle = (value: string | null): string => {
   const title = value === null ? "" : oneLine(value);

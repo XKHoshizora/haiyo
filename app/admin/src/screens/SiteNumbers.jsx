@@ -17,6 +17,7 @@ import {
   numberLabel,
   numberRange,
   operationShort,
+  peopleLine,
   pictureInputLine,
   resetLine,
   searchesLine,
@@ -102,7 +103,7 @@ export function SiteNumbersScreen() {
 
   if (list.isPending) return <Spin style={{ display: "block", marginTop: 64 }} />;
   if (list.isError) return <Result status="warning" title={list.error?.line} extra={<Button onClick={() => list.refetch()}>重试</Button>} />;
-  const { numbers, history, resetsAt, today, timeZone, pictureInputPoints, searchesPerReply } = list.data;
+  const { numbers, history, resetsAt, today, timeZone, people, pictureInputPoints, searchesPerReply } = list.data;
 
   const columns = [
     {
@@ -179,6 +180,7 @@ export function SiteNumbersScreen() {
       <Space style={{ margin: "16px 0 8px" }} align="center" wrap>
         <Typography.Title level={4} style={{ margin: 0 }}>每日额度</Typography.Title>
       </Space>
+      <Typography.Paragraph>{peopleLine(people)}</Typography.Paragraph>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
         {SITE_NUMBERS_LINE}
       </Typography.Paragraph>

@@ -12,7 +12,7 @@ import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import { OVER_CAP } from "../../src/agents/runtime/loop.ts";
 import { retryRun } from "../../src/agents/runs.ts";
-import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
+import { ASK_NOTES, ASK_WHO } from "../../src/agents/tools/ask.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { askOfExternalRun, createAskTool } from "../../src/errands/ask.ts";
@@ -448,7 +448,7 @@ describe("askOfExternalRun (§4.4): the MCP `ask_agent` of an external run — o
     judge.answer(() => ({ intent: intentIs(0.9) }));
     const s = await server();
     const f = await asking();
-    expect(await tool(s, f.token, "ask_agent")).toMatchObject({ state: "started", note: ASK_NOTES.started });
+    expect(await tool(s, f.token, "ask_agent")).toMatchObject({ state: "started", note: `${ASK_NOTES.started}${ASK_WHO}` });
     expect(await errandsOf(f.xId)).toBe(1);
     expect(await tool(s, f.token, "ask_agent")).toEqual({ error: OVER_CAP });
     expect(await errandsOf(f.xId)).toBe(1);

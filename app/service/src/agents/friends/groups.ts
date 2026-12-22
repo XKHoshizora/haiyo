@@ -47,8 +47,8 @@ export interface GroupCause {
   /** `opening`: the first words after a group was made or somebody invited. `start`: something new after a long quiet (group-start.ts).
    * Neither answers anybody; their writer is `notice`, a fact and nobody's words. */
   why: "called" | "addressed" | "adds" | "opening" | "start";
-  /** `start` alone: the share of "somebody" it was chosen with (group-start.ts `readOpener`). Until it is posted it is held to the
-   * threshold of the moment (`groupSpeaks`). */
+  /** `start` alone: how sure the choice was (group-start-facts.ts `openerOf`). Until it is posted it is held to the threshold of the
+   * moment (`groupSpeaks`). */
   p?: number;
   /**
    * The people's lines this place still answers (their seqs), whatever line caused it last: an Agent's line that becomes the cause of a

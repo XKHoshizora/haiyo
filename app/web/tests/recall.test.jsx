@@ -46,6 +46,25 @@ it("offers recall only on my sent ordinary messages and expires even in an open 
   expect(offered({})).toBe(false);
 });
 
+// (The message's own file: its links are a card's or a player's 下载, not a link in a text, whose menu is the browser's.)
+it.each([
+  ["a card that only downloads", { name: "旧的.zip" }, ".file-card-link .file-name"],
+  ["a card that opens", { name: "合同.pdf", mime: "application/pdf" }, ".file-card-body"],
+  ["下载 on a card", { name: "合同.pdf", mime: "application/pdf" }, ".file-card a[download]"],
+  ["the table under a card", { name: "报价.xlsx", preview: { columns: ["名称"], rows: [["苹果"]] } }, ".table-preview td"],
+  ["the lines under a card", { name: "草案.docx", preview: { title: "草案", lines: ["第一段"] } }, ".doc-preview p"],
+  ["a video", { name: "a.mp4", mime: "video/mp4" }, "video"],
+  ["下载 under a video", { name: "a.mp4", mime: "video/mp4" }, ".media-save"],
+  ["a recording", { name: "a.mp3", mime: "audio/mpeg" }, "audio"],
+])("撤回 is found by the right button on %s", async (_what, attachment, part) => {
+  vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+  await chat([{ ...sent(), text: undefined, kind: "file", attachment: { id: "00000000-0000-4000-8000-00000000f001", size: 1200, inline: false, ...attachment } }]);
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 });
+  act(() => void row().querySelector(part).dispatchEvent(event));
+  expect(recall()).toBeTruthy();
+  expect(event.defaultPrevented).toBe(true);
+});
+
 it.each([["a visitor chat", [ME_ID, "agent"]], ["an errand thread", ["agent", "other"]]])("offers recall on my own ordinary line in %s", (_, participants) => {
   const conv = { id: G1, type: "agent_social", social: { participants } };
   const msg = { ...sent(), from: "me", status: "sent" };

@@ -14,6 +14,8 @@ import * as bridge from "../src/shell/bridge.js";
 import { pushRegistration, pushSessionEnded, setBadge } from "../src/shell/push.js";
 import { useShellOpen } from "../src/shell/useShell.js";
 import { SettingsList } from "../src/pages/Settings.jsx";
+import { Modal } from "../src/ui/primitives.jsx";
+import { openViewerEntry, useViewerId } from "../src/state/appHistory.js";
 import { HELLO, fakePushApi, installShell } from "./shell-fake.js";
 
 configure({ asyncUtilTimeout: 5_000 });
@@ -420,6 +422,58 @@ describe("a tapped notification, signed in", () => {
     act(() => shell.emit("open", { path: `/chat/${C1}` }));
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     expect(history.length).toBe(length + 1);
+  });
+
+  // (A file, a dialog, a picture: what the tap leads to would lie behind it, and in the same chat nothing at all would seem to happen.)
+  describe("with something open over the page", () => {
+    const C2 = "00000000-0000-4000-8000-0000000000c2";
+    let locked;
+    function Covered() {
+      const [open, setOpen] = React.useState(true);
+      return open && <Modal title="合同.pdf" locked={locked} onClose={() => setOpen(false)}>页</Modal>;
+    }
+    const Picture = () => <output data-testid="picture">{useViewerId() ?? "-"}</output>;
+    const settle = () => act(async () => new Promise((r) => setTimeout(r, 60)));
+    const show = async (over) => {
+      at(`/chat/${C1}`);
+      await enterShell();
+      render(<StoreProvider initialState={emptyState(ANN)}><Reader />{over}</StoreProvider>);
+      await settle();
+    };
+    beforeEach(() => {
+      locked = false;
+    });
+
+    it.each([["the chat under it", C1], ["another chat", C2]])("%s: that closes, and the message is what is seen", async (_what, id) => {
+      await show(<Covered />);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      act(() => shell.emit("open", { path: `/chat/${id}` }));
+      await settle();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect([place(), screen.getByTestId("nav").textContent]).toEqual([`/chat/${id}`, `${id}|chat|main`]);
+      if (id === C1) return;
+      history.back();
+      await settle();
+      expect([place(), screen.getByTestId("nav").textContent]).toEqual([`/chat/${C1}`, `${C1}|chat|main`]);
+    });
+
+    it("one that may not be left now (a save under way) stays", async () => {
+      locked = true;
+      await show(<Covered />);
+      act(() => shell.emit("open", { path: `/chat/${C1}` }));
+      await settle();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+
+    it.each([["the chat it is in", C1], ["another chat", C2]])("a picture, %s: it closes, and the page is the one asked for", async (_what, id) => {
+      await show(<Picture />);
+      act(() => openViewerEntry("m1"));
+      expect(screen.getByTestId("picture").textContent).toBe("m1");
+      act(() => shell.emit("open", { path: `/chat/${id}` }));
+      await settle();
+      expect(screen.getByTestId("picture").textContent).toBe("-");
+      expect([place(), screen.getByTestId("nav").textContent]).toEqual([`/chat/${id}`, `${id}|chat|main`]);
+    });
   });
 
   it("one that arrived before the app was there is opened when it is (a cold start)", async () => {

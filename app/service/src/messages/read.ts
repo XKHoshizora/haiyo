@@ -14,6 +14,7 @@ import { withdrawnLabels } from "../site-config.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { previewsOf } from "../attachments/making/store.ts";
+import { withoutText } from "../attachments/reading/preview.ts";
 import { inputsSeenBy, picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
@@ -30,6 +31,7 @@ import {
   isAlbumFiles,
   MESSAGE_COLUMNS,
   pictureNoteSchema,
+  postingRun,
   replyFilesOf,
   replyPictureOf,
   toStored,
@@ -41,6 +43,7 @@ import {
   type WireCoverage,
   type WireMessage,
 } from "./model.ts";
+export { acknowledgementTxn, postingRun } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
 
 /**
@@ -279,26 +282,6 @@ function toWireVia(r: ViaRow, config: ReadConfig, withdrawn: ReadonlyMap<string,
   };
 }
 
-/**
- * A run id as a message's `client_txn` names it: `postAsAgent` writes the run's id there for its reply, and `ack:` and the
- * run's id for its acknowledgement (`acknowledgementTxn`); a person's is any string.
- */
-const RUN_TXN_TEXT = "^(ack:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-
-/** The `client_txn` of run `runId`'s acknowledgement (agents/conversation.ts `postAsAgent`, "先应一声、再交付"). */
-export const acknowledgementTxn = (runId: string): string => `ack:${runId}`;
-
-/**
- * SQL: run `run` (an `agent_runs` alias) posted message `message` (a `messages` alias, spliced in: only aliases) — a
- * reply run of its sender in its conversation whose id the message's `client_txn` names (`postAsAgent`): its reply, or
- * its acknowledgement. A person's message names no run. Who is behind an Agent's message (agents/runs.ts `behindMessageSql`),
- * whom it heard from (`heardIn`), where it belongs in a later reply's context (agents/context.ts), and the `via` of a
- * reply here (its reply only).
- */
-export const postingRun = (message: string, run: string): string =>
-  `${run}.id = case when ${message}.client_txn ~ '${RUN_TXN_TEXT}' then right(${message}.client_txn, 36)::uuid end
-   and ${run}.agent_id = ${message}.sender_id and ${run}.conversation_id = ${message}.conversation_id and ${run}.purpose = 'reply'`;
-
 /** An errand's notice (errands/deliver.ts `ERRAND_EVENTS`: its card, B's card, the vault card, a line): for the owner it went to alone. */
 const isErrandNotice = (m: StoredMessage): boolean =>
   m.kind === "system" && (m.body.event === "errand" || m.body.event === "errand_received" || m.body.event === "errand_vault" || m.body.event === "errand_line");
@@ -309,7 +292,7 @@ const isReport = (m: StoredMessage): boolean => m.kind === "text" && m.body.repo
 /** A memory-change notice (`memory_changed`, written by the reviewer): for its owner alone. */
 const isMemoryNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "memory_changed";
 
-/** A week's note of what an Agent learned (`learned_week`, memory/digest.ts): for its owner alone, its words and notes read now. */
+/** An Agent's few words about what it learned (`learned_week`, memory/digest.ts): for its owner alone, its words and notes read now. */
 const isDigestNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "learned_week";
 
 /** A persona-aid card (`persona_fact`, memory/persona-aid.ts): a sentence of the persona that looks like a fact; for its Agent's owner alone. */
@@ -683,8 +666,9 @@ export async function toWireForReaders(
   // A preview travels only with the message that owns the file. All readers share one lookup for uploads and made files.
   const files = msgs.flatMap((m) => {
     if (!shownToAnyone.has(m.id) || m.body.removed === true) return [];
-    const attached = m.kind === "file" ? attachmentsOf(m.body) : m.kind === "text" ? replyFilesOf(m.body) : [];
-    return attached.filter((f) => !f.inline).map((f) => ({ id: f.id, messageId: m.id }));
+    // (An Agent's reply: a PDF it made has one, its title and pages.)
+    const attached = m.kind === "file" ? attachmentsOf(m.body).filter((f) => !withoutText(f)) : m.kind === "text" ? replyFilesOf(m.body) : [];
+    return attached.map((f) => ({ id: f.id, messageId: m.id }));
   });
   const previews = await previewsOf(q, files);
   // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
@@ -717,7 +701,7 @@ export async function toWireForReaders(
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
   /**
    * reader|message → the newly learned notes a reply of the reader's own Agent, in its own conversation with them, was the first to use
-   * (用上了, memory/used.ts `usedNotesOf`: the one reader of `note_uses`). Read only with `MEMORY.learn.used` "on" — under "observe" the
+   * (用上了, memory/used.ts `usedNotesOf`: the one reader of `note_uses` for a person). Read only with `MEMORY.learn.used` "on" — under "observe" the
    * marks are written and counted and nobody is sent anything — and only for messages shown to someone: one statement more, none otherwise.
    */
   const usedFor = config.memory?.learn.used === "on" ? await usedNotesOf(q, readers, msgs.filter((m) => m.kind === "text" && shownToAnyone.has(m.id)).map((m) => m.id)) : new Map<string, UsedNote[]>();
@@ -778,7 +762,7 @@ export async function toWireForReaders(
 
   const { changes, owners } = await memoryChangesOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
   const personaCards = await personaCardsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
-  // The weeks' notes among them (none: nothing is read), each as it stands now.
+  // The mentions of what was learned among them (none: nothing is read), each as it stands now.
   const digestCards = await digestCardsOf(q, [...new Set(msgs.filter((m) => shownToAnyone.has(m.id) && isDigestNotice(m)).map((m) => m.body.digestId).filter((id): id is string => typeof id === "string" && UUID.test(id)))]);
   // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
   // loaded then: it reaches back into modules that import this one).

@@ -67,9 +67,14 @@ test("a video plays in its bubble through byte ranges, an audio file has its pla
   await polishShot(page, "ui2-media-fallback");
   // The column did not widen for any of it.
   expect(await page.evaluate(() => document.querySelector("ol.messages").scrollWidth <= document.querySelector("ol.messages").clientWidth)).toBe(true);
-  // A right-click on the name line under the player opens the bubble menu; on the player itself the browser's own player menu stays.
-  await figure.locator(".media-meta").click({ button: "right" });
-  await expect(page.getByRole("menu", { name: "消息操作" })).toBeVisible();
+  // A right-click anywhere on it — the player, its name line, the recording — opens the bubble menu: 撤回 is found nowhere else.
+  const menu = page.getByRole("menu", { name: "消息操作" });
+  for (const part of [figure.locator(".media-meta"), video, audio]) {
+    await part.click({ button: "right" });
+    await expect(menu.getByRole("menuitem", { name: "撤回" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
 });
 
 test("a portrait clip whose metadata arrives after it was laid out keeps a list at its newest message at the newest message; a list scrolled up does not move", async ({ people }) => {

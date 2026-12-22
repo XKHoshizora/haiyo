@@ -584,7 +584,7 @@ export function registerAgentRoutes(
           name: agentName.optional(),
           ...agentSettings,
           catchUp: z.boolean().optional(),
-          // Whether it may mention what it learned this week (memory/digest.ts; 以后不用说 sets it false, and true takes that back).
+          // Whether it may mention what it learned lately (memory/digest.ts; 以后不用说 sets it false, and true takes that back).
           learnedDigest: z.boolean().optional(),
           lookDescription: persona.optional(),
           lookRevision: z.number().int().min(1).max(2_147_483_647).optional(),

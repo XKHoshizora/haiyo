@@ -45,7 +45,7 @@ const HISTORY = [
 function numbersServer(extra = {}, { numbers = [FREE, OTHERS, MEMORY, SEARCH, PICTURE], history = HISTORY, permissions = ALL_PERMISSIONS } = {}) {
   return fakeServer({
     ...signedInRoutes(permissions),
-    "GET /api/admin/site-numbers": () => ({ json: { today: TODAY, resetsAt: RESETS_AT, timeZone: "UTC", pictureInputPoints: "1", searchesPerReply: 1, numbers, history } }),
+    "GET /api/admin/site-numbers": () => ({ json: { today: TODAY, resetsAt: RESETS_AT, timeZone: "UTC", people: { came: 41, usedUp: 1 }, pictureInputPoints: "1", searchesPerReply: 1, numbers, history } }),
     ...extra,
   });
 }
@@ -64,6 +64,8 @@ describe("每日额度: the list", () => {
     // (The first screen of the file loads the app: given more than the default second on a busy machine.)
     expect(await screen.findByRole("heading", { name: "每日额度" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "每日额度" })).toBeTruthy();
+    // How today is going, before the numbers that may be changed because of it.
+    expect(screen.getByText("今天来过 41 人，有 1 人用完了免费点数。")).toBeTruthy();
     expect([...document.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual(["项目", "现在", "什么时候生效", ""]);
     const free = await rowOf("freeDaily");
     expect(cells(free).slice(1, 3)).toEqual(["200 点 部署配置", `${at} 起改为 300 点`]);

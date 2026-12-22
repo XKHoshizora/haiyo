@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // An Agent can hand over a file (design 2026-12-10) — the web's reader: an Agent's TEXT reply that carries files it wrote (`files`,
-// downloads) is drawn as the normal reply with a file card for each under its words, each card the one link that downloads it; files
+// downloads) is drawn as the normal reply with a file card for each under its words, each opening in the app and with its 下载; files
 // alone draw no empty bubble; the list's line for such a reply is 「[文件]」.
 import "./markdown-ready.js";
 import { openReplyChat as openChat, row } from "./message-chat.js";
@@ -24,10 +24,10 @@ const file = (n, name, mime) => ({ id: idOf(n), name, size: 1200, inline: false,
 const still = (n) => ({ id: idOf(n), name: "图片.webp", size: 900, inline: true, mime: "image/webp" });
 
 describe("the reply's bubble", () => {
-  it("draws a file card for each file under the reply's words, each a link that downloads it under its own name", async () => {
+  it("draws a file card for each file under the reply's words, each with a link that downloads it under its own name", async () => {
     await openChat([wire(A1, 1, ME_ID, "周报和名单都发我"), wire(A1, 2, AG1, "两个文件都在这里。", { files: [file(1, "周报.md", "text/markdown"), file(2, "名单.csv", "text/csv")] })]);
     const li = row(2);
-    const cards = [...li.querySelectorAll("a.file-card-link")];
+    const cards = [...li.querySelectorAll(".file-card a[download]")];
     expect(cards.map((a) => [a.getAttribute("href"), a.getAttribute("download")])).toEqual([
       [`/api/attachments/${idOf(1)}`, "周报.md"],
       [`/api/attachments/${idOf(2)}`, "名单.csv"],
@@ -43,10 +43,10 @@ describe("the reply's bubble", () => {
       wire(A1, 2, AG1, "", { files: [file(3, "名单.csv", "text/csv")] }),
       wire(A1, 3, AG1, "", { attachment: still(4), files: [file(5, "说明.txt", "text/plain")] }),
     ]);
-    expect(row(2).querySelectorAll("a.file-card-link")).toHaveLength(1);
+    expect(row(2).querySelectorAll(".file-card")).toHaveLength(1);
     expect(row(2).querySelector(".bubble")).toBeNull();
     const picture = row(3).querySelector("img");
-    const card = row(3).querySelector("a.file-card-link");
+    const card = row(3).querySelector(".file-card");
     expect(picture.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row(3).querySelector(".bubble")).toBeNull();
   });

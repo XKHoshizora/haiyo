@@ -1,5 +1,5 @@
 import { cleanToolText } from "./clean.ts";
-import { FILE_READ_MAX_CHARS, readPage, type PageFailure } from "../../attachments/reading/page.ts";
+import { FILE_READ_MAX_CHARS, mayBeDocument, readPage, type PageFailure } from "../../attachments/reading/page.ts";
 import { DOCX_MIME, PDF_MIME, shownContent } from "../../attachments/making/document.ts";
 import { madeOf } from "../../attachments/making/store.ts";
 import { modelView, XLSX_MIME } from "../../attachments/making/table.ts";
@@ -30,6 +30,8 @@ import { fileNumber } from "./refs.ts";
 export const READ_FILE = "read_file";
 
 export { FILE_READ_MAX_CHARS };
+/** What a reply offered `read_file` knows of a file the context does not show as text (agents/context.ts `ContextRun.opens`): whether to try the tool. */
+export { mayBeDocument };
 
 // The fixed sentences the model is answered with.
 export const NO_SUCH_FILE = "没有这个文件编号。";

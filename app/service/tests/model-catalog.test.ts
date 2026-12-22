@@ -130,6 +130,29 @@ describe("reduceCatalog (the update script)", () => {
     for (const id of ["half", "odd", "none", "resold"]) expect([id, by.get(id)]).not.toHaveProperty([1, "cost"]);
   });
 
+  it("keeps the prompt length the price holds up to, where the lab asks more for a longer prompt: the first dearer step by context, and nothing else of the steps", () => {
+    const base = { reasoning: false, modalities: { input: ["text"], output: ["text"] } };
+    const tier = (size: unknown, input: number, output: number, type = "context") => ({ input, output, tier: { type, size } });
+    // As models.dev gives them (2026-12-23): Claude Haiku 5.5's one step, a Qwen flash's two, in either order.
+    const costs: Record<string, unknown> = {
+      haiku: { input: 0.1, output: 0.5, tiers: [tier(100_000, 0.5, 2.5)] },
+      qwen: { input: 0.03, output: 0.13, tiers: [tier(256_000, 0.2, 0.8), tier(32_000, 0.1, 0.4)] },
+      flat: { input: 1, output: 2 },
+      // Only the output is dearer: a step all the same. A step that asks no more, another kind of tier and a size that is none are not.
+      output: { input: 1, output: 2, tiers: [tier(200_000, 1, 3)] },
+      odd: { input: 1, output: 2, tiers: [tier(1_000, 1, 2), tier(2_000, 9, 9, "batch"), tier("3000", 9, 9), tier(-4, 9, 9), null] },
+      // No price of its own: no length it would hold for.
+      half: { input: 1, tiers: [tier(1_000, 9, 9)] },
+    };
+    const got = reduceCatalog(Object.fromEntries(Object.keys(costs).map((id) => [`acme/${id}`, { ...base, name: id }])), {
+      acme: { models: Object.fromEntries(Object.entries(costs).map(([id, cost]) => [id, { cost }])) },
+    });
+    expect(Object.fromEntries(got.map((e) => [e.id, e.costUpTo]))).toEqual({ haiku: 100_000, qwen: 32_000, output: 200_000, flat: undefined, odd: undefined, half: undefined });
+    expect(got.find((e) => e.id === "haiku")!.cost).toEqual({ input: 0.1, output: 0.5 });
+    // Written last on its line; an entry without a step is written as it was.
+    expect(formatCatalog(got.filter((e) => e.id === "haiku"))).toContain('"cost":{"input":0.1,"output":0.5},"costUpTo":100000}');
+  });
+
   it("a lab or an id that is not one short line is left out: nothing of the catalogue's can add a line to a summary or a commit message", () => {
     const fine = { name: "Fine", reasoning: false, modalities: { input: ["text"], output: ["text"] } };
     const got = reduceCatalog({
@@ -387,7 +410,7 @@ describe("the committed snapshot", () => {
     expect(text).toBe(formatCatalog(catalog));
     for (const [i, e] of catalog.entries()) {
       // (`cost`: the official price the daily update writes since 模型与功能 — a snapshot with it must pass this test, or the update is refused.)
-      expect([i, Object.keys(e).filter((k) => !["id", "lab", "name", "vision", "pdf", "reasoning", "chat", "contextTokens", "reasoningLevels", "cost", ...NEW].includes(k))]).toEqual([i, []]);
+      expect([i, Object.keys(e).filter((k) => !["id", "lab", "name", "vision", "pdf", "reasoning", "chat", "contextTokens", "reasoningLevels", "cost", "costUpTo", ...NEW].includes(k))]).toEqual([i, []]);
       if (e.cost !== undefined) expect([e.id, Object.keys(e.cost), [e.cost.input, e.cost.output].every((n) => Number.isFinite(n) && n >= 0)]).toEqual([e.id, ["input", "output"], true]);
       // A new ability is there only as `true`.
       for (const k of NEW) if (k in e) expect([e.id, k, e[k]]).toEqual([e.id, k, true]);

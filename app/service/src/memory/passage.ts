@@ -90,7 +90,8 @@ export async function loadOwnRooms(q: Queryable, agent: NotesAgent, manners: Man
 /**
  * The references of the notes among `notes` (what `fitNotes` kept of a passage) that are new at `now`: written or last changed within
  * `freshDays` days. What a reply of the owner's own conversation records (`agent_runs.shown_notes`): only the new ones, so the row
- * stays small, and only they can later be marked used (memory/used.ts).
+ * stays small, and only they can later be marked used — those of them that were LEARNED then, not merely touched, which is asked once a
+ * review and not at every reply (memory/used.ts `usable`).
  */
 export function freshRefs(notes: Pick<PromptNotes, "owner" | "self">, now: Date, freshDays: number): ShownNote[] {
   const since = now.getTime() - freshDays * 86_400_000;

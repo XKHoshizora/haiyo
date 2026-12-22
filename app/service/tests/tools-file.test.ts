@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KNOWN_GOOD_TEXT, startReading } from "../src/attachments/reading/gate.ts";
 import { callsWaiting, childrenStarted, takePreviewSlot, takeSlot, type Slot } from "../src/attachments/reading/launch.ts";
-import { CALL_ATTACHMENT_MAX_BYTES } from "../src/agents/runtime/context.ts";
+import { CALL_ATTACHMENT_MAX_BYTES, OPEN_FIRST } from "../src/agents/runtime/context.ts";
 import {
   BUSY,
   CANNOT_READ,
@@ -647,7 +647,7 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     expect(whole.credit).toEqual({ id: short.id, from: 0, to: 17, total: 17 });
   }, 60_000);
 
-  it("a .docx in the context is labelled as before, its text not shown, and no child starts for it", async () => {
+  it("a .docx in the context is labelled by its name and the tool that opens it, its text not shown, and no child starts for it", async () => {
     const { owner, own } = await owned("rdctx");
     await sendFile(owner, own, "报告.docx", REPORT);
     await say(owner, own, "看看");
@@ -655,7 +655,7 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     gateway.reply("好。");
     expect(await toolWorker().runOnce()).toBe(true);
     const shown = textsOf(gateway.calls.at(-1)!);
-    expect(shown).toContain("[文件 〔f1〕：报告.docx]");
+    expect(shown).toContain(`[文件 〔f1〕：报告.docx]${OPEN_FIRST}`);
     expect(shown.join("\n")).not.toContain("季度报告");
     expect(childrenStarted()).toBe(before);
   });

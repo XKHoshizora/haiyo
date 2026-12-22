@@ -8,7 +8,7 @@ import { issueRunToken, parseLedger, type RunLedger } from "../../src/agents/ext
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, CALL_FILE_MAX_CHARS, FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
-import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
+import { ASK_NOTES, ASK_WHO } from "../../src/agents/tools/ask.ts";
 import { CANNOT_READ, FILE_NOT_SEEN, NO_SUCH_FILE } from "../../src/agents/tools/file.ts";
 import { startReading } from "../../src/attachments/reading/gate.ts";
 import { childrenStarted } from "../../src/attachments/reading/launch.ts";
@@ -431,7 +431,7 @@ describe("ask_agent (§4.4): only when mayAsk allowed it at preparation; once a 
   it("allowed: the errands' answer, as the in-site tool shows it; a second call is over its cap", async () => {
     const s = await server({ ask });
     const f = await fixture({ mayAsk: true });
-    expect((await tool(s, f.token, "ask_agent")).out).toMatchObject({ state: "started", note: ASK_NOTES.started });
+    expect((await tool(s, f.token, "ask_agent")).out).toMatchObject({ state: "started", note: `${ASK_NOTES.started}${ASK_WHO}` });
     expect((await tool(s, f.token, "ask_agent")).out).toEqual({ error: OVER_CAP });
     expect(await ledger(f.runId)).toMatchObject({ asked: true, results: 2 });
   });
@@ -440,7 +440,7 @@ describe("ask_agent (§4.4): only when mayAsk allowed it at preparation; once a 
     const s = await server({ ask });
     const f = await fixture({ mayAsk: true });
     await tool(s, f.token, READ_ATTACHMENT, { ref: "f1" });
-    expect((await tool(s, f.token, "ask_agent")).out).toMatchObject({ state: "not_now", note: ASK_NOTES.not_now ?? ASK_NOTES.not_now });
+    expect((await tool(s, f.token, "ask_agent")).out).toMatchObject({ state: "not_now", note: `${ASK_NOTES.not_now}${ASK_WHO}` });
   });
 
   it("no errands' ask wired: UNUSABLE", async () => {

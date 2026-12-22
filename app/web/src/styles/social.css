@@ -54,11 +54,9 @@
 .used-notes-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* 最近学到的 (pages/LearnedStrip.jsx): the two headings under the notes, how it speaks to me and what it only noticed. */
 .learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
-/* 每周小结 (pages/LearnedWeek.jsx): the Agent's words at a message's size, then the notes they are about, quiet; nothing wider than its column. */
-.learned-week { min-width: 0; overflow-wrap: anywhere; }
-.learned-week-words { margin: 0 0 8px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; }
-.learned-week-items { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
-.learned-week-items li.muted { list-style: none; margin-left: -18px; }
+/* What an Agent learned, mentioned in passing (pages/LearnedWeek.jsx): its words are a bubble like any it says; under it the notes they rest on, quiet and folded. */
+.learned-week-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.learned-week-items { margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
 @media (pointer: coarse), (max-width: 480px) { .learned-week .card-actions .btn { min-height: 44px; } }
 .shown-note-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; flex: 1 1 100%; min-width: 0; }
 .shown-note-edit input { flex: 1 1 12em; min-width: 0; }

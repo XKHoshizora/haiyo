@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>不在电脑前，也能让小D干活</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d1b2e; --ink-2: #4a4763; --ink-3: #585571;
+    --line: rgba(120, 110, 180, .2); --line-strong: rgba(120, 110, 180, .38);
+    --purple: #5b4fd6; --purple-text: #4a3fc0; --purple-soft: #ddd6ff; --on-accent: #fff;
+    --card: #fff; --page: #f1effd; --screen: #f6f4fe; --bar: #eceaf7;
+    --mine: #cdc3fb; --bubble: #fff;
+    --ok-bg: #dff3e7; --ok-ink: #14543a; --new-bg: #fff1c2; --new-ink: #5f4500;
+    --no-bg: #fde6d8; --no-ink: #6e2b10; --off: #77738f;
+    --font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ink: #ecebf8; --ink-2: #c4c1dc; --ink-3: #aba8c8;
+      --line: rgba(180, 170, 255, .16); --line-strong: rgba(180, 170, 255, .32);
+      --purple: #6e62eb; --purple-text: #b3aaff; --purple-soft: #2c265c; --on-accent: #fff;
+      --card: #211d38; --page: #121020; --screen: #18152b; --bar: #231f3d;
+      --mine: #3a3275; --bubble: #2b2747;
+      --ok-bg: #173a2b; --ok-ink: #b8f0d4; --new-bg: #453812; --new-ink: #ffe08a;
+      --no-bg: #43261b; --no-ink: #ffd3bf; --off: #9a96b6;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.7 var(--font); }
+  main { max-width: 1160px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 34px; line-height: 1.3; margin: 0 0 12px; text-wrap: balance; }
+  h2 { font-size: 23px; line-height: 1.4; margin: 64px 0 6px; }
+  h3 { font-size: 17px; line-height: 1.5; margin: 0 0 4px; }
+  p { margin: 0; }
+  .nb { white-space: nowrap; }
+  .lead { font-size: 18px; color: var(--ink-2); max-width: 36em; }
+  .sub { color: var(--ink-2); max-width: 46em; margin-bottom: 22px; }
+  .chip { display: inline-block; font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 10px; font-weight: 600; white-space: nowrap; vertical-align: 2px; }
+  .have { background: var(--ok-bg); color: var(--ok-ink); }
+  .new { background: var(--new-bg); color: var(--new-ink); }
+  .rec { background: var(--purple); color: var(--on-accent); }
+
+  /* the four phones */
+  .phones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; align-items: start; }
+  figure { margin: 0; }
+  figcaption { margin-bottom: 14px; min-height: 128px; }
+  figcaption p { color: var(--ink-2); font-size: 15px; line-height: 1.65; }
+  .phone { max-width: 320px; margin: 0 auto; height: 452px; display: flex; flex-direction: column; background: var(--screen); border: 1px solid var(--line-strong); border-radius: 30px; overflow: hidden; }
+  .top { display: flex; align-items: center; gap: 10px; padding: 18px 16px 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  .face { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--purple); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: 15px; }
+  .top b { display: block; font-size: 15px; line-height: 1.3; }
+  .state { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+  .state i { width: 7px; height: 7px; border-radius: 50%; background: #2fbf71; }
+  .state.off i { background: var(--off); }
+  .chat { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; padding: 16px 14px; font-size: 14px; line-height: 1.6; }
+  .say { max-width: 84%; padding: 9px 12px; border-radius: 15px; }
+  .me { align-self: flex-end; background: var(--mine); border-bottom-right-radius: 5px; }
+  .d { align-self: flex-start; background: var(--bubble); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+  .under { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 10px; margin-top: -4px; font-size: 12.5px; color: var(--ink-3); }
+  .under u { text-decoration: none; color: var(--purple-text); font-weight: 600; }
+  .dots { display: inline-flex; gap: 3px; }
+  .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--purple); animation: beat 1.2s infinite ease-in-out; }
+  .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes beat { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .8; } }
+  .type { margin: 0 14px 18px; padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 18px; color: var(--ink-3); font-size: 13px; background: var(--card); }
+
+  /* the card that asks */
+  .ask { background: var(--card); border: 1px solid var(--line-strong); border-radius: 16px; padding: 13px; }
+  .ask header { display: flex; gap: 10px; align-items: center; }
+  .tile { flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--purple-soft); color: var(--purple-text); display: grid; place-items: center; }
+  .ask header b { display: block; font-size: 15px; line-height: 1.35; }
+  .ask header span { font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
+  .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .key { display: grid; place-items: center; min-height: 38px; border: 1px solid var(--line-strong); border-radius: 10px; font-size: 13px; white-space: nowrap; }
+  .key.main { grid-column: 1 / -1; background: var(--purple); border-color: transparent; color: var(--on-accent); font-weight: 600; font-size: 14px; }
+
+  .ring { margin: 14px 12px 0; padding: 10px 12px; display: flex; gap: 10px; background: var(--card); border: 1px solid var(--line-strong); border-radius: 15px; font-size: 13px; line-height: 1.5; }
+  .ring b { display: block; }
+  .ring .face { width: 30px; height: 30px; font-size: 13px; border-radius: 8px; }
+
+  /* the one thing not proven yet */
+  .maybe { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 44px; align-items: center; }
+  .unsure { border: 2px dashed var(--off); height: 440px; width: 100%; }
+  .why { margin: 11px 0 12px; font-size: 13.5px; line-height: 1.6; }
+  .why span { display: block; font-size: 12.5px; color: var(--ink-3); }
+  .key.wide { grid-column: 1 / -1; }
+  .facts { margin: 0; max-width: 36em; }
+  .facts dt { font-weight: 700; font-size: 17px; line-height: 1.5; }
+  .facts dd { margin: 2px 0 18px; color: var(--ink-2); }
+  .facts dd:last-child { margin-bottom: 0; }
+
+  /* how a word travels */
+  .way { display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1fr) 150px minmax(0, 1.25fr); align-items: center; }
+  .stop { background: var(--card); border: 1px solid var(--line-strong); border-radius: 16px; padding: 20px 16px; text-align: center; min-height: 190px; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+  .stop svg { width: 46px; height: 46px; color: var(--purple-text); margin-bottom: 8px; }
+  .stop p { font-size: 14.5px; line-height: 1.6; color: var(--ink-2); }
+  .stop.home { border: 2px solid var(--purple); }
+  .hop { padding: 0 10px; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); text-align: center; }
+  .hop div { padding: 5px 0; }
+  .arr { display: block; position: relative; height: 14px; }
+  .arr::before { content: ""; position: absolute; top: 6px; left: 0; right: 0; height: 2px; background: var(--purple-text); }
+  .arr::after { content: ""; position: absolute; top: 3px; right: 1px; width: 8px; height: 8px; border: solid var(--purple-text); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+  .arr.back::after { right: auto; left: 1px; transform: rotate(225deg); }
+
+  /* whose words */
+  .whose { display: grid; grid-template-columns: 1fr 1.5fr; gap: 20px; }
+  .whose > div { border-radius: 16px; padding: 22px; }
+  .yes { background: var(--ok-bg); color: var(--ok-ink); }
+  .no { background: var(--no-bg); color: var(--no-ink); }
+  .whose h3 { font-size: 18px; margin-bottom: 12px; }
+  .whose p { font-size: 15px; }
+  .lines { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; font-size: 15px; }
+  .lines li { display: flex; gap: 8px; align-items: center; }
+  .lines svg { flex: none; width: 16px; height: 16px; }
+  .yes .say { display: inline-block; max-width: none; background: var(--mine); color: var(--ink); font-size: 15px; margin-bottom: 12px; }
+
+  .ifs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line-strong); }
+  .ifs div { padding: 18px 20px 4px 0; }
+  .ifs p { font-size: 15px; line-height: 1.65; color: var(--ink-2); }
+
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .steps li { position: relative; padding: 30px 16px 0 0; }
+  .steps li::before { content: ""; position: absolute; top: 8px; left: 0; right: 0; height: 2px; background: var(--line-strong); }
+  .steps li::after { content: ""; position: absolute; top: 2px; left: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--page); border: 2px solid var(--purple); }
+  .steps li.was::after { background: var(--purple); }
+  .steps li.wait::after { border-color: var(--off); }
+  .steps li:last-child::before { right: 100%; }
+  .steps p { font-size: 14.5px; line-height: 1.6; color: var(--ink-2); }
+
+  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .pick div { background: var(--card); border: 1px solid var(--line-strong); border-radius: 16px; padding: 22px; }
+  .pick div.on { border: 2px solid var(--purple); padding: 21px; }
+  .pick p { color: var(--ink-2); }
+
+  @media (max-width: 1080px) {
+    .phones { grid-template-columns: 1fr 1fr; gap: 40px 24px; }
+    figcaption { min-height: 0; text-align: center; max-width: 320px; margin-inline: auto; }
+    .ifs { grid-template-columns: 1fr 1fr; }
+    .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 26px; }
+  }
+  @media (max-width: 760px) {
+    main { padding: 28px 16px 60px; }
+    h1 { font-size: 27px; } .lead { font-size: 17px; }
+    .way { grid-template-columns: 1fr; }
+    .stop { min-height: 0; }
+    .hop { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px 0; }
+    .hop div { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 6px; }
+    .arr { width: 14px; height: 28px; }
+    .arr::before { top: 0; bottom: 0; left: 6px; right: auto; width: 2px; height: auto; }
+    .arr::after { top: auto; bottom: 1px; left: 3px; right: auto; transform: rotate(135deg); }
+    .arr.back::after { bottom: auto; top: 1px; left: 3px; transform: rotate(-45deg); }
+    .whose, .pick, .maybe { grid-template-columns: 1fr; }
+    .maybe { gap: 26px; }
+  }
+  @media (max-width: 620px) {
+    .phones, .ifs, .lines { grid-template-columns: 1fr; }
+    .ifs div { padding-right: 0; }
+    .steps { grid-template-columns: 1fr; row-gap: 0; }
+    .steps li { padding: 0 0 22px 30px; }
+    .steps li::before { top: 8px; bottom: -8px; left: 6px; right: auto; width: 2px; height: auto; }
+    .steps li::after { top: 6px; }
+    .steps li:last-child::before { display: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>不在电脑前，也能让小&#8288;D干活</h1>
+  <p class="lead">小&#8288;D 是住在你电脑里的那个 Agent。你在手机上打一句话，活在电脑上干，结果回到同一个聊天里。</p>
+
+  <h2>你会看到的样子</h2>
+  <p class="sub">不用学新东西，还是和小&#8288;D 的那个聊天。这四样靠的都是已经有的东西，把握大。</p>
+
+  <div class="phones">
+    <figure>
+      <figcaption>
+        <h3>1. 说一句，小&#8288;D 就去干</h3>
+        <p>话下面有一行小字，告诉你进行到哪了。想停随时停。</p>
+        <span class="chip have">已经有了</span>
+      </figcaption>
+      <div class="phone">
+        <div class="top"><span class="face">D</span><div><b>小&#8288;D</b><span class="state"><i></i>电脑在线</span></div></div>
+        <div class="chat">
+          <div class="say me">把桌面上租房合同的日期改成 <span class="nb">1 月 1 日</span></div>
+          <div class="under"><span class="dots"><i></i><i></i><i></i></span><span>小&#8288;D 正在电脑上处理</span><u>停止</u></div>
+        </div>
+        <div class="type">和小&#8288;D 说点什么</div>
+      </div>
+    </figure>
+
+    <figure>
+      <figcaption>
+        <h3>2. 干完了，手机响一声</h3>
+        <p>成了、没成，都只响一声。现在小&#8288;D 干完不出声，要自己点开看。</p>
+        <span class="chip new">第 1 步</span>
+      </figcaption>
+      <div class="phone">
+        <div class="ring"><span class="face">D</span><div><b>小&#8288;D</b>改好了，合同里两处日期都换成了 <span class="nb">1 月 1 日</span>。</div></div>
+        <div class="chat">
+          <div class="say me">把桌面上租房合同的日期改成 <span class="nb">1 月 1 日</span></div>
+          <div class="say d">改好了，合同里两处日期都换成了 <span class="nb">1 月 1 日</span>。原来的那份我留了个备份，也在桌面上。</div>
+        </div>
+        <div class="type">和小&#8288;D 说点什么</div>
+      </div>
+    </figure>
+
+    <figure>
+      <figcaption>
+        <h3>3. 要你点头，手机告诉你</h3>
+        <p>有些事小&#8288;D 得先问你。手机响一声，你到电脑上点。</p>
+        <span class="chip new">第 2 步</span>
+      </figcaption>
+      <div class="phone">
+        <div class="ring"><span class="face">D</span><div><b>小&#8288;D</b>在电脑上等你点头。</div></div>
+        <div class="chat">
+          <div class="say me">把桌面上租房合同的日期改成 <span class="nb">1 月 1 日</span></div>
+          <div class="under"><span>小&#8288;D 在电脑上等你点头</span><u>停止</u></div>
+        </div>
+        <div class="type">和小&#8288;D 说点什么</div>
+      </div>
+    </figure>
+
+    <figure>
+      <figcaption>
+        <h3>4. 电脑睡着了，就等一等</h3>
+        <p>电脑醒来，小&#8288;D 自己接着做，最多等 12 小时。Haiyo 没法替你叫醒电脑。</p>
+        <span class="chip have">已经有了</span>
+      </figcaption>
+      <div class="phone">
+        <div class="top"><span class="face">D</span><div><b>小&#8288;D</b><span class="state off"><i></i>电脑不在线</span></div></div>
+        <div class="chat">
+          <div class="say me">看看下载文件夹里哪些东西最占地方</div>
+          <div class="under"><span>等电脑上线</span><u>撤回</u></div>
+        </div>
+        <div class="type">和小&#8288;D 说点什么</div>
+      </div>
+    </figure>
+  </div>
+
+  <h2>还没把握的一样：在手机上直接点头</h2>
+  <p class="sub">读过 DeepSeek Harness 的程序，看着能做，但没有真的试过。先在你的电脑上试半天，成了才做。不成，就停在上面第 3 张图的样子。</p>
+  <div class="maybe">
+    <div class="phone unsure">
+        <div class="top"><span class="face">D</span><div><b>小&#8288;D</b><span class="state"><i></i>电脑在线</span></div></div>
+        <div class="chat">
+          <div class="say me">把桌面上租房合同的日期改成 <span class="nb">1 月 1 日</span></div>
+          <div class="under"><span>小&#8288;D 在等你点头</span><u>停止</u></div>
+          <div class="ask">
+            <header>
+              <span class="tile"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/></svg></span>
+              <div><b>小&#8288;D 想多用一次权限</b></div>
+            </header>
+            <p class="why"><span>小&#8288;D 说</span>合同在桌面上，不在我的工作文件夹里。想改的话，得多给我一次权限。</p>
+            <div class="keys">
+              <span class="key main">允许这一次</span>
+              <span class="key wide">不允许</span>
+            </div>
+          </div>
+        </div>
+    </div>
+    <dl class="facts">
+      <dt>卡片上会有什么</dt>
+      <dd>小&#8288;D 自己写的理由。要是想运行一条命令，再加上那条命令。和电脑上弹出来的一样多。</dd>
+      <dt>卡片上不会有什么</dt>
+      <dd>改哪个文件、改哪几个字。DeepSeek Harness 没有告诉我们，所以不画给你看。</dd>
+      <dt>会等你多久</dt>
+      <dd>有的一直等，有的只等几分钟，最多 10 分钟，这是 DeepSeek Harness 定的。没等到，这一步就不做，小&#8288;D 会告诉你。</dd>
+      <dt>「这次对话都允许」</dt>
+      <dd>先没有。试过以后，才知道这个按钮能不能只管住该管的。</dd>
+    </dl>
+  </div>
+
+  <h2>话是怎么走的</h2>
+  <p class="sub">Haiyo 只负责传话。真正干活的，是你电脑上本来就装好的程序，用的也是你自己的账号。</p>
+  <div class="way">
+    <div class="stop">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><rect x="14" y="5" width="20" height="38" rx="4"/><path d="M21 38h6"/></svg>
+      <h3>你的手机</h3>
+      <p>网页也一样，登录了就能用</p>
+    </div>
+    <div class="hop">
+      <div>你打的字<i class="arr"></i></div>
+      <div><i class="arr back"></i>回答，要你管的事</div>
+    </div>
+    <div class="stop">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12h32v20H22l-8 7v-7H8z"/><path d="M16 20h16M16 26h9"/></svg>
+      <h3>Haiyo</h3>
+      <p>传话，存下你说的话和小&#8288;D 最后的回答</p>
+    </div>
+    <div class="hop">
+      <div>你打的字<i class="arr"></i></div>
+      <div><i class="arr back"></i>回答，要你管的事</div>
+    </div>
+    <div class="stop home">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="9" width="32" height="22" rx="3"/><path d="M4 38h40M20 20l-4 0M22 24h8"/></svg>
+      <h3>你的电脑，小&#8288;D 在这里干活</h3>
+      <p>账号和密码都留在这里，中间做了哪些步骤也不传出去</p>
+    </div>
+  </div>
+
+  <h2>谁的话能让小&#8288;D 动电脑</h2>
+  <p class="sub">这条线画死，不靠小&#8288;D 自己判断。</p>
+  <div class="whose">
+    <div class="yes">
+      <h3>只有你</h3>
+      <span class="say">你在和小&#8288;D 的单聊里，自己打的字</span>
+      <p>而且要先在电脑上打开开关。平时是关着的。</p>
+    </div>
+    <div class="no">
+      <h3>这些都不行</h3>
+      <ul class="lines">
+        <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>群里的话</li>
+        <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>别人给小&#8288;D 的留言</li>
+        <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>你转发或引用的话</li>
+        <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>别的 Agent 托小&#8288;D 办的事</li>
+      </ul>
+      <p>小&#8288;D 还是能回答这些话，只是回答的时候碰不到电脑。</p>
+    </div>
+  </div>
+
+  <h2>万一</h2>
+  <div class="ifs" style="margin-top:18px">
+    <div><h3>手机丢了</h3><p>用邮箱重设一次密码，那台手机就再也指挥不了电脑。</p></div>
+    <div><h3>没空点头</h3><p>没等到你，小&#8288;D 就不做那一步，不会自己往下做。</p></div>
+    <div><h3>干到一半断网</h3><p>10 分钟内连回来，活照干。再久小&#8288;D 就停下，并且直说不确定做完没有。</p></div>
+    <div><h3>干到一半电脑睡着了</h3><p>小&#8288;D 也跟着停。电脑醒来后，同样直说不确定。</p></div>
+  </div>
+
+  <h2>先做哪个</h2>
+  <p class="sub">前两步把握大，每一步做完就能用。灰圈的要先试过、问过才算数。</p>
+  <ol class="steps">
+    <li class="was"><h3>已经有了</h3><p>DeepSeek Harness：手机打字，电脑干活，能停，能等。</p></li>
+    <li><h3>1. 会响</h3><p>先把已经有的在你电脑上走一遍，还没有真机走过的记录。然后加上：干完了、没干成，手机都响一声。</p></li>
+    <li><h3>2. 说清楚</h3><p>在忙、没连上、等你点头，一眼就能分清。现在忙和没连上看着一样。</p></li>
+    <li class="wait"><h3>3. 在手机上点头</h3><p>先试半天，成了才做。</p></li>
+    <li class="wait"><h3>4. Claude Code</h3><p>同样的用法，换成 Claude Code。要你定，见下面。</p></li>
+    <li class="wait"><h3>以后</h3><p>「发我」：把电脑上的文件发进聊天。Codex：条款不许商业服务这样接，先写信问 OpenAI。</p></li>
+  </ol>
+
+  <h2>想请你定一件事</h2>
+  <p class="sub">Claude Code 和 Codex 自己的手机应用，已经能指挥电脑了。DeepSeek Harness 没有找到官方的。那么，Haiyo 要不要给 Claude Code 也做一份？</p>
+  <div class="pick">
+    <div class="on"><h3>要，排在 DeepSeek Harness 后面 <span class="chip rec">建议</span></h3><p>住在你电脑里的 Agent，都在 Haiyo 一个地方找，像找朋友一样。</p></div>
+    <div><h3>不要</h3><p>想指挥 Claude Code 时，打开 Claude 自己的应用。省下的时间做别的。</p></div>
+  </div>
+</main>
+</body>
+</html>

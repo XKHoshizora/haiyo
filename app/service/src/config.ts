@@ -196,7 +196,10 @@ const judgeSchema = z.strictObject({
     .min(1)
     .max(2),
   timeoutMs: z.number().int().min(500).max(30_000).default(4000),
-  dailyLimit: z.number().int().min(1).max(10_000_000).default(40_000),
+  // A million is about 25 dollars of the decision model a day. At 40 000 it guarded one dollar, and a thousand people arriving on one day
+  // would have used it up by noon: nobody then speaks up in groups and friends' chats stop (the owner's rule: no site-wide limit an
+  // ordinary person meets). Each owner's own numbers stay what holds one runaway account.
+  dailyLimit: z.number().int().min(1).max(10_000_000).default(1_000_000),
 });
 
 /**
@@ -228,7 +231,7 @@ export interface LookConfig {
 const lookSchema = z.strictObject({
   model: z.string().min(1).max(64).nullable().default(null),
   perOwnerDay: z.number().int().min(1).max(100_000).default(10),
-  siteDay: z.number().int().min(1).max(10_000_000).default(300),
+  siteDay: z.number().int().min(1).max(10_000_000).default(5_000),
   timeoutMs: z.number().int().min(1000).max(120_000).default(30_000),
   maxOutputTokens: z.number().int().min(100).max(8000).default(1000),
 });
@@ -469,9 +472,9 @@ export interface WebSearchConfig {
   /** Exa's search type (`exa_search` only): `auto` (the default), `lite` or `fast`. */
   exaType: "auto" | "lite" | "fast";
   /**
-   * What one search costs the owner, fixed, in micro-points: the ONE value to retune when the engine changes (the Agent
-   * form's 每次约 n 点 and every charge are read from it; no metering of the engine: the site carries any difference,
-   * bounded by its fuse). The product owner sets it; its default is by engine (`WEB_ENGINE_DEFAULTS`).
+   * What one search costs the owner, in micro-points: the most it is charged (an engine that says what the call cost is believed,
+   * metering/pool.ts `searchCharge`), and what the Agent form's 每次约 n 点 is read from. Unset, it is `costMicroUsdPerSearch` at the
+   * site's own conversion, so the price follows the estimate by itself.
    */
   pointsMicroPerSearch: number;
   /** Searches one reply may run (default 3). */
@@ -498,20 +501,20 @@ export type WebEngineName = "exa_search" | "deepseek_messages";
 /**
  * What `TOOLS.web` defaults to by engine, where the engine decides it:
  * - `baseUrl`: the vendor's API.
- * - `costMicroUsdPerSearch`, the site's estimate of one call: Exa's pricing page of 2026-11-22 — Auto search $7 a 1 000
- *   requests, contents $1 a 1 000 pages, highlights of the 6 results asked for — 7 000 + 6 × 1 000 = 13 000; DeepSeek's,
- *   the first version's $0.002.
- * - `pointsMicroPerSearch`, what the owner is charged: that estimate at the site's own conversion — the product owner's
- *   ruling for the site's prices, "一点等于上游标价的 0.001 美元" (docs/acceptance/batch2a/rulings.md §二.1: one point is
- *   $0.001 of the upstream's list price, so one micro-USD is 1 000 micro-points; the code itself has no such constant,
- *   site model prices being configured in micro-points a token) — 13 000 × 1 000 = 13 000 000 (13 points) for Exa; for
- *   DeepSeek the first version's 770 350 (the measured 11 000 input tokens and one output token at the acceptance's fast
- *   model's 70 and 350 micro-points a token: the same conversion through that model's price). Placeholders the owner sets.
+ * - `costMicroUsdPerSearch`, the site's estimate of one call. Exa's: $7 a 1 000 `auto` or `fast` searches, the text and highlights of
+ *   the first 10 results included (exa.ai/docs/changelog/pricing-update, exa.ai/pricing; both read 2026-12-23), so 7 000. DeepSeek's: a
+ *   search made inside a call is billed as the call's tokens alone (api-docs.deepseek.com/quick_start/pricing, read 2026-12-23), and the
+ *   7 600–11 000 input tokens measured cost $0.0011–0.0017 off peak and $0.0023–0.0033 at peak, so 2 000.
+ * What the owner is charged (`pointsMicroPerSearch`) follows from it by the product owner's ruling for the site's prices,
+ * "一点等于上游标价的 0.001 美元" (docs/acceptance/batch2a/rulings.md §二.1): `MICRO_POINTS_PER_MICRO_USD`.
  */
-export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: string; apiKeyEnv: string; costMicroUsdPerSearch: number; pointsMicroPerSearch: number }>> = {
-  exa_search: { baseUrl: "https://api.exa.ai", apiKeyEnv: "WEB_SEARCH_API_KEY", costMicroUsdPerSearch: 13_000, pointsMicroPerSearch: 13_000_000 },
-  deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000, pointsMicroPerSearch: 770_350 },
+export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: string; apiKeyEnv: string; costMicroUsdPerSearch: number }>> = {
+  exa_search: { baseUrl: "https://api.exa.ai", apiKeyEnv: "WEB_SEARCH_API_KEY", costMicroUsdPerSearch: 7_000 },
+  deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000 },
 };
+
+/** One point is $0.001 of the upstream's list price (the ruling above), so a micro-USD is 1 000 micro-points. */
+export const MICRO_POINTS_PER_MICRO_USD = 1_000n;
 
 /**
  * A key that is gone (of `TOOLS.web` unless `where` says otherwise): refused at start, saying so and why (strict, as every setting: an
@@ -562,6 +565,7 @@ const webSearchSchema = z
   })
   .transform((w): WebSearchConfig => {
     const by = WEB_ENGINE_DEFAULTS[w.engine];
+    const costMicroUsdPerSearch = w.costMicroUsdPerSearch ?? by.costMicroUsdPerSearch;
     return {
       enabled: w.enabled,
       engine: w.engine,
@@ -569,9 +573,9 @@ const webSearchSchema = z
       apiKeyEnv: w.apiKeyEnv ?? by.apiKeyEnv,
       model: w.model,
       exaType: w.exaType,
-      pointsMicroPerSearch: w.pointsMicroPerSearch ?? by.pointsMicroPerSearch,
+      pointsMicroPerSearch: w.pointsMicroPerSearch ?? costMicroUsdPerSearch * Number(MICRO_POINTS_PER_MICRO_USD),
       perReply: w.perReply,
-      costMicroUsdPerSearch: w.costMicroUsdPerSearch ?? by.costMicroUsdPerSearch,
+      costMicroUsdPerSearch,
       siteUsdPerDay: w.siteUsdPerDay,
       maxAtOnce: w.maxAtOnce,
       timeoutMs: w.timeoutMs,
@@ -662,7 +666,8 @@ const toolsSchema = z.strictObject({
   maxRounds: positive(8, 50),
   maxPoints: positive(20, 100_000),
   searchPerReply: positive(6, 1000),
-  filePerReply: positive(4, 1000),
+  // An album holds ten files, and a long one takes a second page: at 4, a person who sent six had two of them left unread.
+  filePerReply: positive(12, 1000),
   timePerReply: positive(1, 1000),
   resultMaxWeight: positive(3000, 100_000),
   runTimeoutMs: z.number().int().min(1000).max(3_600_000).default(300_000),
@@ -967,12 +972,12 @@ export interface FriendsConfig {
   groupClosingAt: number;
   groupTalk: "off" | "observe" | "on";
   /**
-   * An Agent bringing something up in a group that has gone quiet (agents/friends/group-start.ts), with START's waits, lease and capacity
-   * below. `observe`, as shipped, asks and counts what it would have done; `on` opens and needs `groupStartAt`; `off` asks nothing. The
-   * threshold is null until its bench has chosen one (docs/acceptance/agent-friends/group-start.md).
+   * An Agent bringing something up in a group that has gone quiet (agents/friends/group-start.ts), with START's waits and lease below.
+   * `on`, as shipped, opens when every step to it is at least `groupStartAt` sure; `observe` only counts what it would have done; `off`
+   * asks nothing.
    */
   groupStart: "off" | "observe" | "on";
-  groupStartAt: number | null;
+  groupStartAt: number;
   /**
    * The share of an owner's one daily number (`OTHERS.pointsPerDay`, or the account's own) that the friend chats of all their Agents may
    * use: half, so that the other half is always left to people using the owner's Agents (the controller's decision, 2026-12-07). An
@@ -1031,8 +1036,12 @@ export const friendsSchema = z
     groupAddsAt: z.number().positive().max(1).default(0.85),
     groupClosingAt: z.number().positive().max(1).default(0.5),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
-    groupStart: z.enum(["off", "observe", "on"]).default("observe"),
-    groupStartAt: threshold(),
+    // Measured 2026-12-23 (docs/acceptance/agent-friends/group-start.md). Tuning half: every step from 0.15 to 0.95 meets the bounds, and
+    // 0.55 is the middle. Held-out half, once, at 0.55: nothing opened after a goodbye or a stop, nor in the 34 other places to leave
+    // alone; 36 of 37 wanted openings. A site that set 0.9 for the question before this one keeps working: on the tuning half 0.9 meets
+    // the bounds too, with 35 of 37.
+    groupStart: z.enum(["off", "observe", "on"]).default("on"),
+    groupStartAt: z.number().positive().max(1).default(0.55),
     share: z.number().gt(0).max(1).default(0.5),
     fuse: z.number().int().min(2).max(10_000).default(200),
     turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
@@ -1233,25 +1242,26 @@ export interface MemoryConfig {
    */
   learn: {
     /**
-     * 用上了: "off" — the review is asked nothing about it and nothing is written; "observe" (default) — a review of the owner's own
+     * 用上了: "off" (default) — the review is asked nothing about it and nothing is written; "observe" — a review of the owner's own
      * conversation may say which reply used which newly learned note, what the program can prove is written (`note_uses`) and counted,
      * and nobody is shown anything; "on" — the owner is shown the mark under that reply (`usedNotes`). "on" only after the bench
-     * (`calibration/used-marks.jsonl`: accuracy at least 0.9).
+     * (`scripts/calibrate-memory.mjs --mode used`, whose header says the bar), and `--mode review --used` for the notes it must not cost.
      */
     used: "off" | "observe" | "on";
     /**
-     * A note is new for this many days after it was written or last changed: only a new note is recorded as shown to a reply of the
-     * owner's own conversation, and only a new note can be marked used. 14: two weeks, the design's number — long enough that a note
-     * learned one week can come up the next, short enough that the mark stays about what was just learned.
+     * A note is newly learned for this many days after it was first written or a review corrected it (memory/used.ts `usable`): only such
+     * a note can be marked used. (A reply of the owner's own conversation records those it was given that were touched at all in that
+     * time.) 14: two weeks, the design's number — long enough that a note learned one week can come up the next, short enough that the
+     * mark stays about what was just learned.
      */
     freshDays: number;
     /**
-     * The week's note of what an Agent learned, mentioned after its reply the next time its owner talks to it: "off" — never written;
-     * "testers" (default) — only for the owners listed in `digestTesters` (none by default: nothing is written or shown); "on" — for
-     * every owner.
+     * An Agent mentions in passing, after a reply to its owner and once a week at most, something it learned on an earlier day
+     * (memory/digest.ts): "off" — never; "testers" (default) — only for the owners listed in `digestTesters` (none by default: nothing is
+     * asked, written or shown); "on" — for every owner.
      */
     digest: "off" | "testers" | "on";
-    /** The owners (principal ids) `digest: "testers"` writes the week's note for. */
+    /** The owners (principal ids) `digest: "testers"` is open for. */
     digestTesters: string[];
     /**
      * 怎么跟你说话 (slice 1, memory/manners.ts). "off" (default) — every request is byte for byte what it was before slice 1, and nothing
@@ -2151,9 +2161,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {
     throw new Error(`Invalid configuration: FRIENDS: startShare (${e.FRIENDS.startShare}) is more than judgeShare (${e.FRIENDS.judgeShare})`);
-  }
-  if (e.FRIENDS.groupStart === "on" && e.FRIENDS.groupStartAt === null) {
-    throw new Error("Invalid configuration: FRIENDS: groupStart is on without groupStartAt (set the threshold its measurement chose, or leave it on observe)");
   }
   if (e.FRIENDS.startQuietHours > e.FRIENDS.startMaxHours) {
     throw new Error(`Invalid configuration: FRIENDS: startQuietHours (${e.FRIENDS.startQuietHours}) is more than startMaxHours (${e.FRIENDS.startMaxHours})`);

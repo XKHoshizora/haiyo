@@ -323,6 +323,22 @@ describe("the format the child read", () => {
     }
   });
 
+  it("says that an Office file holds pictures or charts, wherever its page ends; one without them, and a text, say nothing of it", async () => {
+    const one = (name: string) => ({ name, data: "x" });
+    const read = async (bytes: Buffer) => {
+      const got = await extract(unbounded(childScript()), { kind: "office", from: 0, chars: 1 }, bytes, never());
+      return got.ok ? got.pictures : got.code;
+    };
+    const body = "<w:p><w:r><w:t>标题</w:t></w:r></w:p>";
+    expect(await read(docx(body))).toBeUndefined();
+    // (A part named like a picture's folder elsewhere is none of the document's.)
+    expect(await read(docx(body, [one("docProps/thumbnail.jpeg"), one("custom/media/a.png")]))).toBeUndefined();
+    expect(await read(docx(body, [one("word/media/image1.png")]))).toBe(true);
+    expect(await read(docx(body, [one("word/charts/chart1.xml")]))).toBe(true);
+    expect(await read(pptx([shape(["标题"])], [one("ppt/media/image1.jpeg")]))).toBe(true);
+    expect(await read(xlsx({ sheets: [{ name: "表", xml: "<sheetData/>" }], extra: [one("xl/charts/chart1.xml")] }))).toBe(true);
+  });
+
   it("a missing, unknown or mismatched format cannot pass for a page", async () => {
     for (const kind of [undefined, "zip", "text"]) {
       const header = JSON.stringify({ ok: true, kind, end: true });

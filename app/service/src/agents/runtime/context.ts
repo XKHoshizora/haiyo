@@ -172,6 +172,8 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   audio_length: "音频时长未知或超限",
   text_budget: "文字超出一次能读的总量",
   not_text: "内容不是文字",
+  // Never in a label: such a file's says how to open it (`OPEN_FIRST`), or carries the mark alone. Here for the record's type only.
+  not_opened: "这次没有打开",
   read_failed: "暂时读不出来",
   // Never in a label: such a file is not named to the model at all (agents/context.ts `loadPage`); here for the record's type only.
   not_visible: "发在新成员进群之前",
@@ -188,8 +190,16 @@ export const notShownSuffix = (reason: CoverageReason): string => `（未展示�
  */
 export const NOT_SHOWN_MARK = "（未展示）";
 
-/** What follows an album's file not shown (`ContextPlan.build`): nothing, the mark (`NOT_SHOWN_MARK`), or why (`notShownSuffix`). */
-type NotShownNote = "none" | "mark" | "reason";
+/**
+ * After a file the call shows by name alone while the reply's `read_file` reaches it: that its text is not here, and the tool. Said of
+ * every such file, in an album or alone, and never "not shown" (`notShownSuffix`): told of a workbook that its content is no text and that it
+ * has not seen it, a model believes it is out of reach and answers from the other files (GPT-6 Luna, 2026-12-22). `OPEN_FIRST`: one of the
+ * messages the reply answers — whoever sends files, with a word or without, wants them looked at. `OPEN_WANTED`: any other, so that an old
+ * file is not read again for every answer after it.
+ */
+export const OPEN_FIRST = "（这里只有文件名，先用 read_file 读内容）";
+export const OPEN_WANTED = "（这里只有文件名，要看内容就用 read_file 读）";
+type OpenNote = typeof OPEN_FIRST | typeof OPEN_WANTED;
 
 /**
  * The one sentence a system text gains when the call shows an album (agents/context.ts `loadContext`; design §6.2): what the
@@ -291,9 +301,8 @@ export function partTokens(p: TurnPart, ratio = 1): number {
 /** The parts of an entry's replay, in the order they are sent. */
 const replayParts = (e: ContextEntry): TurnPart[] => (e.replay ?? []).flatMap((r) => [...r.calls, ...r.results]);
 
-/** The attachment's part: its content when there is some, else its name. */
-function attachmentPart(a: ContextAttachment, content: AttachmentContent | null): Part {
-  if (content === null) return { type: "text", text: nameText(a) };
+/** The attachment's part: its content. */
+function attachmentPart(a: ContextAttachment, content: AttachmentContent): Part {
   switch (content.type) {
     case "audio":
       return { ...content, label: nameText(a) };
@@ -307,31 +316,37 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent | null)
 }
 
 /**
- * A message's one file as it is shown: its content (`attachmentPart`) — and, a picture sent as image content in a reply offered tools,
- * its numbered label in a text part right before it: an image part carries no number, and a picture the model may list
- * (`generate_image`'s `images`) is listed by the number it reads where the picture is shown (pictures-see-pictures, 2026-12-09: a
- * picture without one was picked by guessing a number). Without a number, exactly as before: the content alone.
+ * A file not shown: its name, and what `ContextPlan.noteNotShown` had room to say of it (`note`). A note that names `read_file` is not said
+ * in a request that sends no tools: the name is then followed by `bare`.
  */
-function fileParts(a: ContextAttachment, content: AttachmentContent | null): Part[] {
+const namePart = (a: ContextAttachment, note: string, bare: string): Part => ({
+  type: "text",
+  text: nameText(a) + note,
+  ...(note === OPEN_FIRST || note === OPEN_WANTED ? { whenNoTools: nameText(a) + bare } : {}),
+});
+
+/**
+ * A message's one file as it is shown: its name (`namePart`), or its content (`attachmentPart`) — and, a picture sent as image content
+ * in a reply offered tools, its numbered label in a text part right before it: an image part carries no number, and a picture the model
+ * may list (`generate_image`'s `images`) is listed by the number it reads where the picture is shown (pictures-see-pictures, 2026-12-09:
+ * a picture without one was picked by guessing a number). Without a number, exactly as before: the content alone.
+ */
+function fileParts(a: ContextAttachment, content: AttachmentContent | null, note = ""): Part[] {
+  if (content === null) return [namePart(a, note, "")];
   const part = attachmentPart(a, content);
-  return content?.type === "image" && a.ref !== undefined ? [{ type: "text", text: attachmentLabel(a) }, part] : [part];
+  return content.type === "image" && a.ref !== undefined ? [{ type: "text", text: attachmentLabel(a) }, part] : [part];
 }
 
 /**
  * An album's file as it is shown (design §6.2): a text part with its label, then its content as a part of its own — an image, a PDF
- * or the file's text — or, not shown, the label followed by `note`: why (`notShownSuffix`; the budget's when nothing was found out),
- * the mark alone (`NOT_SHOWN_MARK`), or nothing when the budget left no room even for the mark.
+ * or the file's text — or, not shown, its name (`namePart`).
  */
-function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null, note: NotShownNote = "none"): Part[] {
+function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, note = ""): Part[] {
+  if (content === null) return [namePart(a, note, NOT_SHOWN_MARK)];
   const label = attachmentLabel(a);
-  if (content === null) return [{ type: "text", text: nameText(a) + notShownText(reason, note) }];
   if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL.omitted }];
   return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
 }
-
-/** What follows the label of an album's file not shown, by `note` (`albumFileParts`). */
-const notShownText = (reason: CoverageReason | null, note: NotShownNote): string =>
-  note === "reason" ? notShownSuffix(reason ?? "budget") : note === "mark" ? NOT_SHOWN_MARK : "";
 
 /**
  * Tokens the message takes at least, planned at `ratio`: its text, its attachment's name, and its replay (one unit with it). An
@@ -477,8 +492,10 @@ interface Kept {
   contents: Array<AttachmentContent | null>;
   /** Why each of its files is not shown as its content, once that was found out (`offer`, `omit`); null: not known. */
   reasons: Array<CoverageReason | null>;
-  /** An album's: what follows each of its files not shown (`ContextPlan.build`): nothing, the mark, or why. */
-  notes: NotShownNote[];
+  /** What follows the name of each of its files not shown (`ContextPlan.noteNotShown`): "" for nothing. */
+  notes: string[];
+  /** For each of its files `read_file` reaches, how to say so (`toOpen`); null: it does not. */
+  opens: Array<OpenNote | null>;
   /**
    * An album's files left out of a pinned album that did not fit whole (`keepPinned`): neither label nor content is shown, and the
    * record has each as the budget's. All false otherwise.
@@ -524,7 +541,8 @@ const kept = (entry: ContextEntry, at: number): Kept => {
     entry,
     contents: new Array<null>(n).fill(null),
     reasons: new Array<null>(n).fill(null),
-    notes: new Array<NotShownNote>(n).fill("none"),
+    notes: new Array<string>(n).fill(""),
+    opens: new Array<null>(n).fill(null),
     dropped: new Array<boolean>(n).fill(false),
     at,
   };
@@ -725,6 +743,7 @@ export class ContextPlan {
     for (const [slot, , index] of next.attachments(false)) {
       const old = byEntry.get(next.kept[slot]!.at);
       const content = old?.contents[index];
+      next.toOpen(slot, index, old?.opens[index] ?? null);
       if (content) next.offer(slot, content, index);
       else next.omit(slot, index, old?.reasons[index] ?? "budget");
     }
@@ -781,7 +800,7 @@ export class ContextPlan {
   /** Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). */
   private contentTokens(e: ContextEntry, index: number, content: AttachmentContent): number {
     const a = filesOf(e)[index]!;
-    const parts = isAlbumEntry(e) ? albumFileParts(a, content, null) : fileParts(a, content);
+    const parts = isAlbumEntry(e) ? albumFileParts(a, content) : fileParts(a, content);
     return parts.reduce((n, p) => n + partTokens(p, this.ratio), 0);
   }
 
@@ -792,6 +811,14 @@ export class ContextPlan {
   omit(slot: number, index: number, reason: CoverageReason): void {
     const k = this.kept[slot]!;
     if (k.contents[index] === null) k.reasons[index] = reason;
+  }
+
+  /**
+   * File `index` of the message at `slot` is one `read_file` reaches (agents/context.ts `buildContext`), or not after all (null): should
+   * its content not be shown, `note` follows its name, where what is left holds that.
+   */
+  toOpen(slot: number, index: number, note: OpenNote | null): void {
+    this.kept[slot]!.opens[index] = note;
   }
 
   /** Tokens `text` is planned at (its weight at the plan's ratio): what the caller compares with `room`. */
@@ -858,27 +885,28 @@ export class ContextPlan {
   /**
    * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
    * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
-   * (`notShownSuffix`). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within
-   * the budget; a file it holds no mark for is its label alone.
+   * (`notShownSuffix`; the budget's when nothing was found out), or how to open it (`toOpen`: a message's one file too, which has no
+   * mark). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
+   * it holds no mark for is its label alone.
    */
   private noteNotShown(): void {
     if (this.notesMade) return;
     this.notesMade = true;
     // An earlier recording already says what was sent. The album's optional mark would tell
     // the model it never saw the contents, even for a recording the earlier reply was given.
-    const notShown = this.kept.flatMap((k) =>
-      isAlbumEntry(k.entry) ? filesOf(k.entry).flatMap((a, at) => (k.contents[at] === null && !k.dropped[at] && a.audioHistory === undefined ? [{ k, a, at }] : [])) : [],
-    );
-    const cost = (a: ContextAttachment, reason: CoverageReason | null, note: NotShownNote): number => estimateTokens(nameText(a) + notShownText(reason, note), this.ratio);
-    for (const step of ["mark", "reason"] as const) {
-      const from: NotShownNote = step === "mark" ? "none" : "mark";
-      for (const { k, a, at } of notShown) {
-        if (k.notes[at] !== from) continue;
-        const reason = k.reasons[at] ?? null;
-        const more = cost(a, reason, step) - cost(a, reason, from);
+    const notShown = this.kept.flatMap((k) => {
+      const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
+      return filesOf(k.entry).flatMap((a, at) =>
+        k.contents[at] === null && !k.dropped[at] && a.audioHistory === undefined ? [{ k, a, at, mark, whole: k.opens[at] ?? (mark && notShownSuffix(k.reasons[at] ?? "budget")) }] : [],
+      );
+    });
+    for (const step of ["mark", "whole"] as const) {
+      for (const { k, a, at, ...said } of notShown) {
+        if (step === "whole" && k.notes[at] !== said.mark) continue;
+        const more = estimateTokens(nameText(a) + said[step], this.ratio) - estimateTokens(nameText(a) + k.notes[at]!, this.ratio);
         if (more > this.left) continue;
         this.left -= more;
-        k.notes[at] = step;
+        k.notes[at] = said[step];
       }
     }
   }
@@ -965,7 +993,7 @@ export class ContextPlan {
     const cards = new Set(oldestFirst.flatMap(({ entry }) => entry.replay?.flatMap(r => r.cardSeq ?? []) ?? []));
     /** What each entry was written as (`PlanStamp`): said here, where the parts are made. */
     const stamps: PlanStamp[] = [];
-    for (const [i, { entry, contents, reasons, notes, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
+    for (const [i, { entry, contents, notes, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
       const parts: Part[] = [];
       const files = filesOf(entry);
       const shown: PlanStamp["files"] = [];
@@ -975,7 +1003,7 @@ export class ContextPlan {
         if ((entry.lead ?? "") !== "") parts.push({ type: "text", text: entry.lead! });
         files.forEach((a, at) => {
           if (dropped[at]) return;
-          const made = albumFileParts(a, contents[at] ?? null, reasons[at] ?? null, notes[at]);
+          const made = albumFileParts(a, contents[at] ?? null, notes[at]);
           parts.push(...made);
           shown.push({ index: at, attachment: a, content: contents[at] ? made[1]! : null, labelled: false });
         });
@@ -986,7 +1014,7 @@ export class ContextPlan {
         } else if (entry.text !== "") parts.push({ type: "text", text: entry.text });
         if (files[0]) {
           // (A numbered picture shown as image content: its label, then the image — `fileParts`.)
-          const made = fileParts(files[0], contents[0] ?? null);
+          const made = fileParts(files[0], contents[0] ?? null, notes[0]);
           parts.push(...made);
           shown.push({ index: 0, attachment: files[0], content: contents[0] ? made.at(-1)! : null, labelled: contents[0]?.type === "text" });
         }

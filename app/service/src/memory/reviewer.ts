@@ -6,7 +6,7 @@ import type { CatchUpContext, CatchUpJob } from "./catchup.ts";
 import { notAcknowledgement, notReport } from "../messages/model.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import { liveAgents, newDreamState, SWEEP_JOB, type DreamContext, type DreamJob, type NapJob, type SweepJob } from "./dream.ts";
-import { DIGEST_SWEEP_JOB, digestsOpen, type DigestContext, type DigestDeliverJob, type DigestJob, type DigestSweepJob } from "./digest.ts";
+import { digestsOpen, type DigestJob } from "./digest.ts";
 import type { FlagsContext, FlagsJob } from "./hearsay.ts";
 import type { ConversionState, ConvertJob, ConvertResult, MemoryLanguage } from "./language.ts";
 import { errInfo, inSocial, reviewableAgent, reviewedSeq, type ReviewJob } from "./pipeline.ts";
@@ -14,7 +14,7 @@ import { countDroppedFlags } from "./stats.ts";
 import { EXPLICIT } from "./review.ts";
 
 /** The kinds of job that name no conversation: memory's own housekeeping, which `pump` lets through whatever a conversation is. Every other kind is asked whether its conversation is a social one. */
-const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "convert", "sweep", "digest_sweep"]);
+const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "convert", "sweep"]);
 
 /**
  * When a review runs (what it does is pipeline.ts): after an Agent's reply, once the conversation has been quiet
@@ -42,8 +42,8 @@ const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "con
  * job looks at whether a room is nearly full. The sweep's jobs run through the same runner, so they have the clock the
  * pipeline has; what they remember between runs is `DreamState`, here.
  *
- * 每周小结 (digest.ts): the sweep timer also asks for a `digest_sweep` (which asks for a `digest` job per Agent a week's note may be due
- * for), and a reply asks for a `digest_deliver` — both only while `MEMORY.learn.digest` is open to anyone.
+ * What an Agent learned, mentioned in passing (digest.ts): a reply asks for a `digest` job, only while `MEMORY.learn.digest` is open to
+ * anyone; the job decides whether this is the moment.
  *
  * 也回顾一下 in a group (catchup.ts): memory switched on with catchUp queues a `catchup` job for every group whose catch-up the switch
  * stored (`memory_catchups`), and `resume` queues every one a restart left unfinished; they run as any job of the Agent (one at a time).
@@ -64,10 +64,10 @@ export const realTimer: SetTimer = (fn, ms) => {
   return { clear: () => clearTimeout(timer) };
 };
 
-export type Job = ReviewJob | FlagsJob | DreamJob | NapJob | SweepJob | ConvertJob | CatchUpJob | SummaryJob | DigestSweepJob | DigestJob | DigestDeliverJob;
+export type Job = ReviewJob | FlagsJob | DreamJob | NapJob | SweepJob | ConvertJob | CatchUpJob | SummaryJob | DigestJob;
 
 /** What a job is handed: the context of every kind (each job uses what its kind needs). */
-export type JobContext = FlagsContext & DreamContext & CatchUpContext & SummaryContext & DigestContext;
+export type JobContext = FlagsContext & DreamContext & CatchUpContext & SummaryContext;
 
 export interface ReviewerDeps {
   db: Db;
@@ -255,8 +255,6 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
     sweepTimer = deps.setTimer(() => {
       sweepTimer = null;
       enqueue(SWEEP_JOB);
-      // The week's notes of what Agents learned are looked at on the same beat (digest.ts); nothing is, while they are open to nobody.
-      if (digestsOpen(config)) enqueue(DIGEST_SWEEP_JOB);
     }, config.memory.dreamSweepMs);
   };
 
@@ -396,8 +394,8 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
     noted(agentId, conversationId) {
       if (closed) return;
       void track(() => considerReply(agentId, conversationId));
-      // A digest that waits is said after the Agent's reply to its owner (digest.ts decides whether this is one); nothing is asked while digests are open to nobody.
-      if (digestsOpen(config)) enqueue({ kind: "digest_deliver", agentId, conversationId });
+      // What it learned may be mentioned after its reply to its owner (digest.ts decides whether this is one, and the moment); nothing is asked while that is open to nobody.
+      if (digestsOpen(config)) enqueue({ kind: "digest", agentId, conversationId });
     },
     topicReset(agentId, conversationId) {
       if (closed) return;

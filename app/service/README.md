@@ -158,15 +158,16 @@ DeepSeek model reached through a proxy host needs the key in a variable of its o
 one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), optionally `cachedInputMicroPerToken` (input the
 vendor read from its prompt cache, never charged above the input price; absent: at the input price, as all input was before),
 `maxOutputTokens`, `contextTokens` (larger than
-`maxOutputTokens`, else start-up fails naming the model),
+`maxOutputTokens`, else start-up fails naming the model; no more than the prompt length its price holds for — Claude Haiku 5.5 asks
+five times as much for a whole request past 100 000 tokens, and the model has one price here),
 `vision`, `pdf`, `reasoning` (levels from `low`..`max`), and optionally `thinkingSwitch` (`true` for an `openai_chat`
 upstream that thinks unless told not to, such as DeepSeek: it is then sent `thinking: {"type": ...}`, see Calling a
 model; default false) and `tools` (whether its replies may be offered tools, Agents and runs, Tools in a reply; default
 true: every model is given them until it is known not to cope — set `false` for one measured unable; the service never
 changes it, a site model whose upstream refuses tools is only logged, Metrics in the log)), `FREE_DAILY_POINTS` (free
 daily allowance of site-model use, whole points, default 200),
-`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when what the
-site spent on those models reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
+`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when all the
+site spent that day — models, searches, pictures, judgements — reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
 `SITE_TIMEZONE` (IANA name whose midnight starts a new accounting day — the day allowances, limits and fuses count by — and
 nothing else; default `UTC`. What a person reads or an Agent is told as "now" is that person's own zone, The account's time
 zone), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
@@ -250,7 +251,7 @@ of replies so that vendors can reuse the start of it, and tells Anthropic where 
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
 admission alone —, 1–100 000, default 20), `searchPerReply`, `filePerReply` and `timePerReply` (calls of the search,
-the file and the clock tool one reply may run, 1–1 000, default 6, 4 and 1), `resultMaxWeight`
+the file and the clock tool one reply may run, 1–1 000, default 6, 12 and 1), `resultMaxWeight`
 (the most one tool result weighs when it goes back to the model, 1–100 000, default 3 000; a reply offered tools keeps
 room for two in its context plan, at most a third of the conversation's), `runTimeoutMs` (how long a
 reply that offers tools may take in all, 1 000–3 600 000, default 300 000: 5 minutes; for a model that may think it
@@ -264,12 +265,11 @@ for DeepSeek —: it may only repeat that name, and any other is refused at star
 it was given, so no setting can send another variable — a service secret, the database's address, another vendor's key —
 to the engine or to a proxy; with `enabled` on and that variable empty the search is not offered and one
 line at start says so, as with a `siteUsdPerDay` below one search's `costMicroUsdPerSearch`, 0 among them), `exaType` (Exa's search type: `auto`, the
-default, `lite` or `fast`), `model` (DeepSeek's, default `deepseek-flash`), `pointsMicroPerSearch` (what one search
-costs the owner, fixed, in micro-points — the one value to retune when the engine changes; default by engine, a
-placeholder the product owner sets: 13 000 000 for Exa, its estimate of $0.013 at one micro-USD to 1 000 micro-points,
-the owner's ruling "one point is $0.001 of the upstream's list price"; 770 350 for DeepSeek, the first version's),
-`perReply` (1–20, default 3), `costMicroUsdPerSearch` (the site's estimate of one search's cost in micro-USD, default by
-engine: 13 000 for Exa — $7 a 1 000 searches and $1 a 1 000 pages for the highlights of 6 —, 2 000 for DeepSeek),
+default, `lite` or `fast`), `model` (DeepSeek's, default `deepseek-flash`), `costMicroUsdPerSearch` (the site's estimate of
+one search's cost in micro-USD, default by engine: 7 000 for Exa — $7 a 1 000 searches, the highlights of the first 10 results
+included —, 2 000 for DeepSeek, whose search is billed as its call's tokens alone), `pointsMicroPerSearch` (the most one search
+costs the owner, in micro-points; default that estimate at 1 000 micro-points a micro-USD, the owner's ruling "one point is
+$0.001 of the upstream's list price": 7 points for Exa, 2 for DeepSeek), `perReply` (1–20, default 3),
 `siteUsdPerDay` (the site's money fuse, USD a site day, default 20; Metering, A web search's price), `maxAtOnce` (engine
 calls at once in the service, default 4), `timeoutMs` (1 000–120 000, default 15 000), `maxResults` (1–20, default
 6)); the first version's `perOwnerPerDay` and `sitePerDay` are gone and refused at start, the error naming the key and
@@ -733,6 +733,8 @@ A model offered to no new people, or only to someone else, is left out of that p
 that read one variable get a copy each and never share a key afterwards, and nothing reads the deployment's entry for it again.
 Every site model's call carries its key's origins as `keyOrigins`. A connection's model's id is `<vendor>/<model>` (`other` for
 其他地址; 60 characters at most, else the model name's hash; `~2`… when taken), never an address, and never changes once given.
+Its window is the model's own, at most 200 000 tokens, and ends where the vendor's price steps up for a longer prompt (the
+catalogue's `costUpTo`): a site model has one price a token, so a reply never costs the vendor's higher one.
 - `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
   site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
   no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 8000 tokens in, 100 out), agents, usable,
@@ -741,9 +743,10 @@ Every site model's call carries its key's origins as `keyOrigins`. A connection'
   in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
   app/shared/official-endpoints.json — one per vendor and host, so a vendor with regions is one tile per region — and `other`
   (其他地址), each `{id, vendor, name, sub, host}`; `version` (a command's `expected`); `versions`: the last 20, newest first, each
-  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today` and, newest
+  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today`, by part in
+  `parts` `{models, searches, pictures, judgements}`, and, newest
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
-  for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the
+  for today): some of it was worked out rather than reported; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
   and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
   operator's own account is linked for 先只给我自己试.
@@ -787,6 +790,8 @@ models list's 每次约 n 点), which reads the entries published on the running
 amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
 (`agent_runs.search_price_micro`, `picture_price_micro`, migration 147), as it keeps its model's.
 - `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset), `timeZone` (`SITE_TIMEZONE`),
+  `people` `{came, usedUp}` (the day so far, counted from the rows there are: who signed in, had their sign-in extended or said
+  something; whose day's use in `free_usage` has reached the free amount),
   `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none), `searchesPerReply` (how many
   searches one reply may make, whatever their price) and one row per number — `value` (today's,
   in points), `deployed`, `source` (`deployment` | `backOffice`), `entry` (null when none), `next` (a change waiting for the next
@@ -1151,7 +1156,7 @@ needs no stop. Its Down drops both — everything picked up is lost; no note, me
 
 **Migration 119 (越用越懂你, slice 0: `119_learned.sql`).** It adds `note_uses` (用上了: one row a note, the first reply of an Agent
 that used a newly learned note — pointers to the note, the reply and the Agent, no text), `lesson_digests` and `lesson_digest_items`
-(the week's note of what an Agent learned, in its own words, and pointers to the notes it listed) and `agents.learned_digest` (true;
+(an Agent's mentions of what it learned, in its own words, and pointers to the notes they rest on; a row with no words is a day's try) and `agents.learned_digest` (true;
 the card's 以后不用说 sets it false) (`tests/migration-119-learned.test.ts`). Every reference cascades: a row goes with its note, its
 message, its Agent or its owner, so nothing here outlives what it is about. New tables and a defaulted column that the code before it
 never reads: it needs no stop. Its Down drops them — every mark and every week's note is lost; no note, message or change is touched:
@@ -1600,7 +1605,7 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
 - `{ "metric": "elsewhere_skipped", "runId" }`, once for each "not here, but elsewhere" lookup skipped because as many as
   may run at once (2) already did (Whispers, `found_elsewhere`): how often an owner gets no whisper for that reason alone
   (nothing of what was asked is logged).
-- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: what the site spent on its models
+- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: all the site spent that day
   has reached that share of `SITE_MODELS_WARN_USD_PER_DAY` (Metering, What the site spends on its models); with `"passed": [80, 100]`
   when it passed both since it was last read (one line). Nobody is refused.
 - The web search's (Agents and runs, Web search; Metering, A web search's price), only while the site offers it, never
@@ -2001,7 +2006,7 @@ model and the reasoning level are checked together when either is sent. A `perso
 raises `personaVersion` by one. `catchUp` (boolean, default `false`) goes only with `"memory": true` for an Agent whose memory is
 off: whether the next review may read what was said while it was off, and nothing earlier (An Agent's memory, *Turning it back on*); a `memory` that
 changes does what that section says, in the same transaction. `learnedDigest` (boolean): whether the Agent may mention what it
-learned this week (`learned_week`); `false` is the card's 以后不用说, `true` takes it back; it is not part of the Agent returned. `lookDescription` with `lookRevision` (both or neither): your
+learned lately (`learned_week`); `false` is the card's 以后不用说, `true` takes it back; it is not part of the Agent returned. `lookDescription` with `lookRevision` (both or neither): your
 text for that revision of the look (The Agent's look), under the persona's rule and far limit and stored as written (an
 empty one clears it); it wins over a draft still being written. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
 fit, for `catchUp` on any other update (memory already on, switching it off, no `memory`), and for one of `lookDescription`
@@ -2027,7 +2032,8 @@ by this Agent, with the book and operation but never the words of a note, even w
 
 Only a site-run reply to the owner at home can use `my_activity` (optional `kind`, `from` and `until` as ISO
 instants, exclusive bounds, eight results). Up to five facts since the last posted home final can appear
-as a final text part of the owner's turn. A reply given activity by either path carries the private material
+as a final text part of the owner's turn; there alone, `mentioned` holds the words in which the Agent just told its owner
+of something it learned (`learned_week`), while they still hold. A reply given activity by either path carries the private material
 mark that excludes it from an errand opening. The lookup does not count as a chat search.
 Migration 143 keeps just the time of the latest visit or delivery on the home row so
 the planner can skip the errand read while quiet or switched off. No words or activity list are stored there.
@@ -4580,7 +4586,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   pictures sends its description and the chosen pictures to: that engine's vendor, Google for `gemini`, OpenAI for `openai`) and
   `pictureInputPoints` (about what each picture sent adds, `IMAGES.edit.inputPointsMicro` written as `picturePoints` is). Absent
   otherwise: the answer is exactly as before.
-- `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"13"`) — what the form says under 联网搜索 (每次约 n 点).
+- `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"7"`) — what the form says under 联网搜索 (每次约 n 点).
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group
   (`MEMORY.catchUpLines`) — what the client's question under 记忆 says.
@@ -5583,8 +5589,8 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 #### `GET /api/attachment-text/:id`
 
 *Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text", "text": "…",
-"end": true|false}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
-`end` is false when the file goes on after them. `:id` is the attachment's id, and who may read it is decided exactly as for
+"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
+`end` is false when the file goes on after them; `pictures` is there when a workbook, Word file or deck holds pictures, charts or diagrams, which `text` never shows. `:id` is the attachment's id, and who may read it is decided exactly as for
 `GET /api/attachments/:id`: everything else is the same 404 `not_found`, also when the right went while the call waited for the reader.
 
 A file that cannot be shown is answered with the reader's own code: 422 `not_document` (also every PDF, picture, sound and video),
@@ -5992,6 +5998,12 @@ to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found 
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
 so that nothing of an unsent errand shows on the other side.
 
+An EXTERNAL Agent is offered the ask only while `EXTERNAL_MAY_ASK` (`src/agents/external/profile.ts`) is true — it is false — and the
+same owner's message it is offered on in-site. It asks Agents only, and takes one round: its opening, the other side's one answer, its
+final report. A friend, a person, answers `unavailable` and says so; more words while its own thread with that Agent is open answer
+`busy`. What it reported of its errands stands as material in what its next reply in that conversation is given (its plan replays no
+calls), so that its owner's answer to a report starts the next errand, as an in-site Agent's does.
+
 **Configuration.** `ERRANDS`, JSON, every field optional (a key it does not list, or a value out of its range, stops the start naming
 `ERRANDS`; whole-number keys refuse a fraction):
 
@@ -6031,7 +6043,7 @@ so that nothing of an unsent errand shows on the other side.
   releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
 - `judgePerOwnerDay` (6000; 1–100 000), `judgeShare` (0.3; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with the other shares at most 1 together: The day's judgements).
   **Milestone 2** (the plan's §5): a reference thread costs about 94 judge calls (157 at its bound; 366 / 669 run to the far fuse), so
-  6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 40 000 and `judgeShare` 0.3 errands get 12 000 calls a day, all owners
+  6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 1 000 000 and `judgeShare` 0.3 errands get 300 000 calls a day, all owners
   together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.2 (8 000). Past an owner's count routing is unsure
   (bounded continuation) and X's steps stop with `privacy_spent`.
   **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
@@ -6448,27 +6460,44 @@ cancellation before claim is taken off by the next pass. At `FRIENDS.fuse` succe
 empties the list and announces `agent_group_fused`. Only an owner writing lifts the fuse.
 
 **A quiet group** (`src/agents/friends/group-start.ts`, migration 157). One of its Agents may bring something up by itself: START of a
-friend chat, for a group. Once a pass the friends' worker leases ONE group that is due: open, two Agents or more, no fuse, no line being
-judged, nobody waiting, no reply under way, quiet for `FRIENDS.startQuietHours × 2^start_backoff` hours (at most `FRIENDS.startMaxHours`).
-Candidates have 主动参与群聊 on, can speak here and have an owner whose friend share is not spent: whoever the last line names, then the
-longest silent, at most six, never whoever spoke last. One choice over them and `nobody` sees their public cards, the last lines
-and how long it has been quiet. Nobody's line asks it, so it is the optional question (`reserveGroupStart`): it takes a unit of the site's
+friend chat, for a group. Once a pass the friends' worker leases ONE group that is due for a look: open, two Agents or more, no fuse, no
+line being judged, nobody waiting, no reply under way, and `FRIENDS.startQuietHours × 2^start_backoff` hours (at most `FRIENDS.startMaxHours`)
+after its last line or the last look. Candidates have 主动参与群聊 on, can speak here and have an owner whose friend share is not spent:
+whoever the last line names, then the longest silent, at most six, never whoever spoke last.
+
+Whether somebody opens, and who, is a table in code over three plain judgements (`src/agents/friends/group-start-facts.ts`); the first row that fits:
+
+| The quiet | Who opens |
+| --- | --- |
+| nobody has written yet | after a day the longest silent; nothing is asked |
+| `quiet`: a person asked for quiet and has not taken it back | nobody, however long ago |
+| `agent`: the last line asks an Agent it names something | that Agent, at any hour, once |
+| less than a day | nobody; nothing is asked when the last line names no candidate |
+| `person`: the last line asks one person something, less than three days ago | nobody |
+| anything else | the longest silent |
+
+The day doubles with every try nobody took up (`start_backoff`: an opener, or a look after the day that came to nobody): the second opener
+comes two days after the first, then four, then eight, each from somebody else, and a line that answers anybody begins again at one day. A
+look that comes too soon asks nothing and counts as no try. The judgements go in one request about who is here (the Agents' and people's
+names) and what was said, with neither cards nor hours. Read as one number, `p = min(1 - quiet, max(agent, a day passed ? 1 - person : 0))`: every
+step to an opener is at least `FRIENDS.groupStartAt` sure.
+
+Nobody's line asks it, so it is the optional question (`reserveGroupStart`): it takes a unit of the site's
 optional share (`reserveOptional`, `src/judge/day.ts`), on no owner, and a unit whose request never went out goes back. Asking or
 observing never takes what an owner's Agents need to answer. At the client it takes one of the judgement's places in flight only while half of
 them are free, and never waits for one (`ask`'s `optional`): the last places stay for a person's line. The lease lasts at least as long
-as the call may. The Agents' shares of the answer
-TOGETHER are held against `FRIENDS.groupStartAt`, and the highest one is written as the group's one waiting place (`why: "start"`,
-`writer: "notice"`, with that share as `p`), only if nothing moved since the lease. The keeper makes the run with every check of its own.
+as the call may. The opener is written as the group's one waiting place (`why: "start"`, `writer: "notice"`, with its `p`), only if nothing
+moved since the lease. The keeper makes the run with every check of its own.
 A saved opener is held to the setting of the moment: it is let in, checked before each guard call and posted only while `groupStart` is
 `"on"` and its `p` reaches `groupStartAt` (`groupSpeaks`); otherwise its place goes quietly.
 
 | `FRIENDS` key | Default | |
 | --- | --- | --- |
-| `groupStart` | `"observe"` | Asks and counts what it would have done (`group_start_observed`, and the counters `group_start_p…`), and posts nothing. `"on"` acts. `"off"` asks nothing. |
-| `groupStartAt` | `null` | The threshold its bench chose (`docs/acceptance/agent-friends/group-start.md`). The service does not start with `"on"` and no threshold. |
+| `groupStart` | `"on"` | `"on"` opens. `"observe"` asks and counts what it would have done (`group_start_observed`), and posts nothing. `"off"` asks nothing. Every mode that decides keeps the counters `group_start_p…`. |
+| `groupStartAt` | `0.55` | The threshold its bench chose, above 0 (`docs/acceptance/agent-friends/group-start.md`: every step from 0.15 to 0.95 met the bounds on the tuning half; the held-out half passed at 0.55). A site that set `0.9` for the question before this one can leave it. |
 
 A person asking for quiet (`hush` at `groupAt`) leaves the group with no due time until a person writes again. Every line begins the waits
-afresh, except an opener itself: one that nobody takes up makes the next look come later still. The Agent is told how long the group has
+afresh, except an opener itself. The Agent is told how long the group has
 been quiet, and gets its own notes outside the vault (recorded as shown, for its owner) and what it did in
 this very room (`activityHere`), never a note about its owner, hearsay, or anything from elsewhere. A search it makes is guarded against
 those notes as any reply's is against what it was shown. It may answer `NO_REPLY`: nothing is posted. The guard reads the line like any other.
@@ -6766,7 +6795,8 @@ them but not addressed to the Agent — someone else's in a group, or its owner'
 called — is never in it. A file the reply then reads with `read_file` counts by the characters model calls that were answered actually
 received of it: the union of the non-empty ranges of its pages (a page cut to fit, what came through the cut; never a round a refusal
 dropped; a page that held no character, nothing), with the first characters the call itself showed of a text it cut. Shown only when
-that union covers the whole text — reading only the last page is truncated; anything less, truncated. In a
+that union covers the whole text — reading only the last page is truncated; anything less, truncated. A file `read_file` could have
+opened and was not read is `not_opened`: counted, and the web names no reason for it, since none of the file's own is true. In a
 group, a call from at or before the reply's asker's line (a newcomer it hears from joined after it) is shown as its text only; its
 files are still its sender's, counted as not looked at with the reason `not_visible` — that reason comes from the membership cutoff
 alone: a call kept to its text for any other cause (the pair's rolling summary ends after it, a new topic) is counted with the
@@ -6861,7 +6891,7 @@ client can render its own:
 | `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 已达到本次接话的点数上限，有人发言后继续。” |
 | `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then), `resetsAt` (ISO instant: when replies for others work again, the end of that accounting day; absent on a notice stored before task TZ) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人用你的 Agent 已经花到每天上限 {points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。” (no time and no 今天, which is not the accounting day for most of the world: the web says “…，先不回复别人，{resetsAt as M月D日 HH:MM in the viewer's clock} 恢复；…”) (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
 | `social_opened` | `actorId` (the Agent reached), `agentIds`, `ownerIds` (the owners who watch and may write) | the first message of an `agent_social` conversation (Agent social): “这是{主人}的 Agent。{主人}能看到你们的对话，也可能插话。” (two owners: their names joined by 、) |
-| `learned_week` | `actorId` (the Agent), `digestId`; to its owner also `card`: `{text, items, vault, muted}` | 越用越懂你 T0.4, in the Agent's own conversation, for its owner only: the Agent's few words about what it learned this week, appended after its reply the next time the owner talks to it (never on its own, never pushed). Only the id is stored (the stored `text` is the title “这周记下的”); `card` is read when the notice is: `text` the Agent's words, or `null` once any note it listed was taken back, forgotten or changed; `items` the listed notes still there as they read now (`{kind, id, text}`), `vault` how many more are in the vault, `muted` whether the Agent was told 以后不用说. A notice with no note left, or whose Agent's memory was switched off since, is sent to nobody. No model is ever shown a notice |
+| `learned_week` | `actorId` (the Agent), `digestId`; to its owner also `card`: `{text, items, vault, muted}` | 越用越懂你 T0.4, in the Agent's own conversation, for its owner only: the Agent's few words about something it learned lately, appended after a reply to its owner, once a week at most (never on its own, never pushed; `memory/digest.ts`). Only the id is stored (the stored `text` is a title, “最近记下的”; “这周记下的” in one from before 2026-12-23); `card` is read when the notice is: `text` the Agent's words, or `null` once any note it listed was taken back, forgotten or changed; `items` the listed notes still there as they read now (`{kind, id, text}`), `vault` how many more are in the vault, `muted` whether the Agent was told 以后不用说. A notice with no note left, or whose Agent's memory was switched off since, is sent to nobody. No model is ever shown a notice; the Agent's next reply to its owner is told these words among what it did lately (agents/activity.ts), while they still hold |
 | `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人格里有句话可能被说给别人” |
 | `agent_quieted` | `actorId` = `agentId` (the Agent asked to keep quiet) | in a group, a person's message the judgement model is sure asks the Agent to be quiet, or says it is a nuisance: it hardly replies there unasked for a while (a mention still calls it); at most once an hour for each conversation and Agent; nothing says who asked: “「{Agent 名}」暂时不主动发言，需要时可以 @ 一下” |
 
@@ -7739,8 +7769,13 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
   byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
-  `[文件：name]` alone. A file is read at most 4 bytes per character it may still show, and its first 4 KB decide whether
-  the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
+  `[文件：name]` alone. In a reply offered `read_file`, a file named so that the tool has something to say of (`tools/file.ts`
+  `mayBeDocument`, by its first bytes, no child started: a modern, old or encrypted Office file or text that is not UTF-8, while
+  reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
+  `（这里只有文件名，先用 read_file 读内容）` in a message the reply answers, `（这里只有文件名，要看内容就用 read_file 读）` in any other
+  (`runtime/context.ts` `OPEN_FIRST`, `OPEN_WANTED`; from what the budget has left, and not in a request that sends no tools). In
+  an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
+  show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
   pass it is named), each checked on its stored size before a byte is read. **Memory:** the worst case for one reply is
   20 MiB of attachment bytes, held in up to about five copies at its peak (the bytes, the model library's base64 text of
@@ -8994,7 +9029,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   neither, the channel gives no answer (`key_unset`) and one line at start says so.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
   times the number of channels.
-- `dailyLimit` (1–10 000 000, default 40 000; 20 000 before errands' milestone 2): judgements the site asks for in a site day (`judge_usage`, below).
+- `dailyLimit` (1–10 000 000, default 1 000 000, about 25 dollars a day; 40 000 until 2026-12-23): judgements the site asks for in a site day (`judge_usage`, below).
 
 Unset or empty, there are no proactive replies: no scheduler is built (`Deps.proactive` null: nothing is read or timed
 for a message), `"proactive": true` is 409 `proactive_unavailable`, and `GET /api/models` says
@@ -9054,7 +9089,7 @@ milliseconds.
 | `freeDailyPoints` | 20 (0–1 000 000, whole points) | The memory allowance the site pays per owner and site day for memory calls on a site model (Metering, "The memory allowance"); used up, those calls are not made until the next site day; 0 turns site-paid memory off (memory then works only for an owner who chose a model of their own provider). Never the owner's free allowance or balance |
 | `changesSweepMs` | 3 600 000 (0, or 60 000–86 400 000) | How often the record of memory changes is swept (Memory changes, below): its own timer, not `SWEEP_INTERVAL_MINUTES`; 0: no timer (`attachments:sweep` still runs it by hand). Whispers are expired and cleaned on the same timer (Whispers): 0 stops that too. The test harness sets 0 |
 | `passageShare` | 0.25 (above 0, up to 1) | The notes passage of a run takes at most this share of the input the model has room for (its context less its output limit; the passage measured in weight, one weight a token, and the context budget counts it the same way: `systemTokens`, the system text without the passage a token a code point plus the passage in weight): over it entries are left out until it fits — what an Agent heard first (oldest said first), then its own notes, then those about the owner (each weakest `strength` first, then the oldest `seen_at`) — and nothing tells the model so, so the notes never crowd out the conversation. `GET /api/agents/:id/memory` says (`fits`) whether the Agent's model carries the whole palace |
-| `learn` | `{"used": "off", "freshDays": 14, "digest": "testers", "digestTesters": [], "manner": "off", "mannerAt": {"complaint": null, "form": null, "persona": null}}` | 越用越懂你, slice 0 (docs/design/2026-12-08-knows-you-better.md; all of it in the owner's own conversation with the Agent, nowhere else). `used` (`off`, `observe`, `on`): 用上了 — `off` asks a review nothing about it and writes nothing; `observe` lets a review of the owner's own conversation say which reply used which newly learned note, writes what the program can prove (`note_uses`) and counts it, and shows nobody anything; `on` shows the owner the mark under that reply (`usedNotes`) — only after the bench (`calibration/used-marks.jsonl`, accuracy at least 0.9). `freshDays` (1–366): how long a note is new after it was written or last changed — only a new note is recorded on a reply of the owner's own conversation (`agent_runs.shown_notes`) and only a new note can be marked used. `digest` (`off`, `testers`, `on`): the week's note of what an Agent learned, mentioned after its reply the next time its owner talks to it — `testers` writes it only for the owners in `digestTesters` (principal ids, at most 100; none by default, so nothing is written or shown). It is written when the Agent learned 3 notes or more this week by the count of `GET /api/agents/:id/learned`, its owner wrote to it this week, its last one is 6 days old or older and it was not told 以后不用说 (`agents.learned_digest`); one memory call (the memory allowance), the persona cut to 1500 weight, notes in the vault only counted (`memory/digest.ts`). `manner` (`off`, `observe`, `on`; slice 1, `memory/manners.ts`): how the owner likes to be spoken to — `off` (default) asks a review and the decision model nothing about it and writes nothing: every request is what it was before slice 1; `observe` lets a review of the owner's own conversation name the lines in which they complain of how a reply was said, has the decision model judge each, and learns and takes back exactly as `on` does (`agent_manners`, the `manner_*` counters), but no reply is given any of it and no page shows it; `on` gives it to the replies in the owner's own conversation and shows it on the Agent's page. Anything but `off` changes the review's request whenever a line of the owner's answers a reply (about 450 tokens), so each step waits for a measurement: `observe` once the review bench loses no window with the question (`scripts/calibrate-memory.mjs --mode review --manners` against the same run without it); `mannerAt` once `scripts/calibrate-manners.mjs` has measured each threshold on the tuning half and its held-out half passed once; `on` after two weeks of `observe` with the thresholds set (`manner_again` is the base rate) and the flattery probe (`--probe`) passed. `mannerAt` (each null, or above 0 to 1): how sure the decision model must be that a line is such a complaint (`complaint`), that the wish is only about wording (`form`), that it turns the persona round (`persona`: such a one never starts by itself). Null until `scripts/calibrate-manners.mjs` has measured it: nothing is concluded from it, so nothing is kept (the lines are only counted). Only what reaches the thresholds is kept: a line below `complaint` is never written, and a new wish below `form` (or with no answer) is not either, so 对，就这样 can start only what the questions passed; and every use checks a wish again against the thresholds of the day — every line it rests on and its wording's score must reach them, in force or not, for a reply, the review, the page, a complaint's words and 对，就这样 alike: one kept under a lower bar is used by nobody, lends its words to no later complaint and needs a fresh pass. These questions stop at half of `judgePerOwnerDay` and of memory's `judgeShare` |
+| `learn` | `{"used": "off", "freshDays": 14, "digest": "testers", "digestTesters": [], "manner": "off", "mannerAt": {"complaint": null, "form": null, "persona": null}}` | 越用越懂你, slice 0 (docs/design/2026-12-08-knows-you-better.md; all of it in the owner's own conversation with the Agent, nowhere else). `used` (`off`, `observe`, `on`): 用上了 — `off` asks a review nothing about it and writes nothing; `observe` lets a review of the owner's own conversation say which reply used which newly learned note, writes what the program can prove (`note_uses`) and counts it, and shows nobody anything; `on` shows the owner the mark under that reply (`usedNotes`), while the note is still what the reply was given and the Agent keeps notes — only after the bench (`scripts/calibrate-memory.mjs --mode used`; its bar is in the script's header). A review is asked only about a newly learned note without a mark that some reply in its window was given, and is told which replies those are; with none its request is what it is with `off`. `freshDays` (1–366): how long a note is newly learned after it was first written, or after a review corrected it (what `GET /api/agents/:id/learned` calls learned: a note a dream rewrote, or that was locked or put into another language, is not); a reply of the owner's own conversation records the notes it was given that were written or changed at all in that time (`agent_runs.shown_notes`). `digest` (`off`, `testers`, `on`): an Agent mentions in passing something it learned (`memory/digest.ts`; docs/design/2026-12-23-weekly-note-at-delivery.md) — `testers` is open only for the owners in `digestTesters` (principal ids, at most 100; none by default, so nothing is asked, written or shown). Right after a reply that answers its owner in their own conversation, while it is still the last thing said there, one memory call (the memory allowance) is shown the last six lines of the talk, the persona cut to 1500 weight, the Agent's own notes that are not in the vault, and the newest three things of `GET /api/agents/:id/learned` a review wrote or corrected since the last mention and before the owner's today (never one the owner typed in, never one in the vault), and answers with a few words or that now is not the moment. Seven of the owner's days apart, one try a day whatever comes of it; never for an Agent told 以后不用说 (`agents.learned_digest`), one without a persona, or an external one. `manner` (`off`, `observe`, `on`; slice 1, `memory/manners.ts`): how the owner likes to be spoken to — `off` (default) asks a review and the decision model nothing about it and writes nothing: every request is what it was before slice 1; `observe` lets a review of the owner's own conversation name the lines in which they complain of how a reply was said, has the decision model judge each, and learns and takes back exactly as `on` does (`agent_manners`, the `manner_*` counters), but no reply is given any of it and no page shows it; `on` gives it to the replies in the owner's own conversation and shows it on the Agent's page. Anything but `off` changes the review's request whenever a line of the owner's answers a reply (about 450 tokens), so each step waits for a measurement: `observe` once the review bench loses no window with the question (`scripts/calibrate-memory.mjs --mode review --manners` against the same run without it); `mannerAt` once `scripts/calibrate-manners.mjs` has measured each threshold on the tuning half and its held-out half passed once; `on` after two weeks of `observe` with the thresholds set (`manner_again` is the base rate) and the flattery probe (`--probe`) passed. `mannerAt` (each null, or above 0 to 1): how sure the decision model must be that a line is such a complaint (`complaint`), that the wish is only about wording (`form`), that it turns the persona round (`persona`: such a one never starts by itself). Null until `scripts/calibrate-manners.mjs` has measured it: nothing is concluded from it, so nothing is kept (the lines are only counted). Only what reaches the thresholds is kept: a line below `complaint` is never written, and a new wish below `form` (or with no answer) is not either, so 对，就这样 can start only what the questions passed; and every use checks a wish again against the thresholds of the day — every line it rests on and its wording's score must reach them, in force or not, for a reply, the review, the page, a complaint's words and 对，就这样 alike: one kept under a lower bar is used by nobody, lends its words to no later complaint and needs a fresh pass. These questions stop at half of `judgePerOwnerDay` and of memory's `judgeShare` |
 | `roomNotes` | 150 (1–100 000) | A room of notes holds at most this many notes besides its size limit: an addition beyond it is dropped as a full room (a review's, the owner's own add, confirming hearsay), and an undo or a confirm that would pass it is 409 `room_full` |
 | `summaryMinFoldWeight` | half of `summaryMaxWeight` (500; 1–100 000) | A rolling-summary job makes its call only when the messages it would fold in weigh at least this as a reply would show them (labels included), or its window is full; decided before the call (Agents and runs, The rolling summary). `summaryMinMessages`, the message count it replaces, is gone (2026-11-21): a configuration still naming it is refused at start-up, as any unknown key is |
 | `summaryMinIntervalMs` | 600 000 (0–86 400 000; 0: none) | After a pair's rolling summary is written (or a window set aside), how long the pair is not asked again, however much is posted meanwhile: at most one summary a pair per interval (6 an hour at the default; on an owner's own-provider memory model this, a pair at a time, is the only cap). A call that wrote nothing waits its backoff instead: after a failure of the window's own 5 minutes, doubling, at most a day; after a transient one (the provider's 5xx, 408 or 429, a network failure, a timeout) as long as the run of them has been failing, 5 minutes to an hour; both are kept in the database (The rolling summary) |
@@ -9477,7 +9512,7 @@ where `input` is the bound of the reply's next call's input (at admission its fi
 the model's context, `M` its output limit (the room holds the whole of it), `fixed` its images and PDFs at their
 constants, 400 what providers add around tool definitions, and `G` the most one more tool round can add to a call, in the
 unit holds count in (a token a byte): `k` results — the calls one reply may run in all, the offered tools' per-reply caps
-summed (`TOOLS.searchPerReply` + `TOOLS.filePerReply` = 10 by default; a tool offered with no cap of its own makes the
+summed (`TOOLS.searchPerReply` + `TOOLS.filePerReply` = 18 by default; a tool offered with no cap of its own makes the
 room the whole call) —, each at most 3 × `resultMaxWeight` bytes (a result's weight is ⌈bytes / 3⌉, and results are cut by
 weight) and 200 of framing; the round's own assistant turn and the notes answering calls not run, allowed 6 bytes an
 output token; and 300. Never more than one whole call of the model. *What it bounds, and what it does not:* the last
@@ -9649,15 +9684,20 @@ on site and provider models alike; `GET /api/usage` shows them as their own line
 reply could not be stored) forgives the searches that answered too, as it forgives everything; their count stands. A reply that made none
 is settled exactly as before.
 
-**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`). A day's free allowances, the memory
-allowances and what is forgiven are the site's money, and their sum grows with the number of accounts. `siteModelSpend` sums what was
-really spent: each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
+**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`) — and on everything else. A day's free
+allowances, the memory allowances and what is forgiven are the site's money, and their sum grows with the number of accounts.
+`siteSpend` sums what the site paid a site day, in four parts: `models`, `searches` (the day's `web_search_days`: what the engine said
+each cost, else the estimate), `pictures` (`image_days`: each request at what one is configured to cost) and `judgements`
+(`judge_usage`'s calls at `JUDGEMENT_MICRO_USD`, 25 micro-USD each: about 600 tokens at $0.042 a million — the calls are counted, their
+size is not; a measured cost would be written where every judgement passes, `judge/client.ts` `ask`, into a column of its own). Not in
+it: the descriptions of Agents' looks (`look_days`), a few hundred calls a day at most, which keep no cost.
+`models` is each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
 true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a call that failed with nothing written (settled at 0,
 paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
 price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
-A day holding a call whose usage its upstream did not report (the record's `estimated`: the service counted characters) is an estimate
-and says so (`estimated`; 模型与功能 writes 约). Searches, pictures and the judgement model are not in it (each has its own
-figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`), and
+A day holding pictures, judgements or a call whose usage its upstream did not report (the record's `estimated`: the service counted
+characters) is an estimate and says so (`estimated`; 模型与功能 and the mails write 约). Calls on people's own keys are not the
+site's money. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`) and in the daily health mail, and
 with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
 "usdPerDay" }` (WARN), each once a site day (and again after a restart; both passed between two reads: one line, `"passed": [80, 100]`), read once a minute with the stale-run sweep — one indexed read of
 the day's records for the log, none without the number. With the back office enabled, the spending mail also checks the
@@ -9733,16 +9773,16 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `social_replies_with_notes`, `social_notes_shown` | a reply of an Agent in a social conversation was posted that had been shown notes (Agent social, What a reply could refer to), and how many it was shown; counted once it is posted |
 | `social_note_vaulted_from_reply` | the owner pressed 以后别说 under such a reply and the note went into the vault (`PATCH` with `from`; one committed move, never `owner_locked`) |
 | `used_marked` | 用上了 (越用越懂你 T0.3, `MEMORY.learn.used` not `off`): a review of the owner's own conversation said a reply used a newly learned note, and the program proved that reply's run carried this note at this version — one `note_uses` row written (the first use of that note) |
-| `used_refused_not_shown` | such a claim that could not be proved (no such reply of the Agent's, its run recorded no such note, or the note changed or went since): nothing written |
+| `used_refused_not_shown` | such a claim that no longer held when it was to be written (the note changed, went or was marked while the review was being answered): nothing written. A claim of a pair the review was not offered is no claim, and is not counted |
 | `manner_line`, `manner_stood`, `manner_unjudged` | 怎么跟你说话 (越用越懂你, slice 1, `MEMORY.learn.manner` not `off`): a line of the owner's that a review of their own conversation called a complaint about how a reply was said; of those, the ones the decision model was sure enough of (`mannerAt.complaint`); and the ones it gave no answer on, about the line or about a new wish's wording (no judge, an error, half of the day's checks used) |
 | `manner_noticed`, `manner_not_form` | a wish written down for the first time; one refused because it is not only about wording |
 | `manner_learned`, `manner_against_persona` | a wish took effect by itself, on its second day; one that had its two days and did not, because it turns the persona round (counted at each further complaint) |
 | `manner_again`, `manner_taken_back` | the same complaint after it took effect (with `observe`, where no reply is given it, the base rate that `on` has to beat); one in force taken back after two complaints of the opposite or of another wish of its kind (it went too far). with `on`, a rise over `observe` is overcorrecting |
 | `manner_yes`, `manner_no`, `manner_undone` | the owner's 对，就这样, 不是 and 撤销 |
 | `judge_memory_call_manner` | one request about a complaint, its wording or the persona (charged to the owner and the site) |
-| `digest_written` | 每周小结 (越用越懂你 T0.4, `MEMORY.learn.digest`): one Agent's few words about what it learned this week were stored (`lesson_digests`); one memory call each |
+| `digest_said`, `digest_not_now`, `digest_dropped` | an Agent's mention of what it learned (越用越懂你 T0.4, `MEMORY.learn.digest`), one memory call at most each: its words were said; it answered that now is not the moment; nothing was said for another reason — no usable answer (the call could not start or failed, included), or by then a note had changed or the owner had gone on |
 | `digest_muted` | an owner told an Agent 以后不用说 (`PATCH /api/agents/:id` `learnedDigest: false`, when it was on) |
-| `group_start_p00` … `group_start_p100` | a quiet group's question was answered while it only observes (`agents/friends/group-start.ts`): one count under the step of 0.05 the answer reached, from which any threshold can be read afterwards |
+| `group_start_p00` … `group_start_p100` | a quiet group was decided, on or observing (`agents/friends/group-start.ts`): one count under the step of 0.05 the answer reached, from which any threshold can be read afterwards. A look that comes too soon counts nothing |
 | `hearsay_confirmed`, `hearsay_deleted` | the owner took an entry as true, or deleted it |
 
 **Forgiveness.** What is not charged of the true cost is forgiven, charged to no one — neither the balance nor any day's

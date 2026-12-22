@@ -15,7 +15,7 @@ const base = {
 } as const;
 
 describe("FRIENDS", () => {
-  test("the defaults: half of the one number, the far fuse at 200, both judgements open (START at its measured 0.6), the friends' judge bucket as designed", () => {
+  test("the defaults: half of the one number, the far fuse at 200, both judgements open (START at its measured 0.6), a quiet group's openers on at the measured 0.55, the friends' judge bucket as designed", () => {
     expect(loadConfig({ ...base }).friends).toEqual({
       groups: true,
       groupAt: 0.5,
@@ -23,8 +23,8 @@ describe("FRIENDS", () => {
       groupAddsAt: 0.85,
       groupClosingAt: 0.5,
       groupTalk: "observe",
-      groupStart: "observe",
-      groupStartAt: null,
+      groupStart: "on",
+      groupStartAt: 0.55,
       share: 0.5,
       fuse: 200,
       turnDelayMs: 8000,
@@ -55,8 +55,9 @@ describe("FRIENDS", () => {
     for (const old of ['{"continueAt":0.8}', '{"continueAt":null}']) expect(() => loadConfig({ ...base, FRIENDS: old }), old).toThrow(/continueAt was removed.*continues: true/);
     expect(() => loadConfig({ ...base, FRIENDS: '{"judgeShare":0.1,"startShare":0.2}' })).toThrow(/startShare/);
     expect(() => loadConfig({ ...base, FRIENDS: '{"startQuietHours":80}' })).toThrow(/startQuietHours/);
-    // An Agent brings something up in a quiet group only at a threshold its bench chose. Until then it can only be observed.
-    expect(() => loadConfig({ ...base, FRIENDS: '{"groupStart":"on"}' })).toThrow(/groupStartAt/);
-    expect(loadConfig({ ...base, FRIENDS: '{"groupStart":"on","groupStartAt":0.7}' }).friends).toMatchObject({ groupStart: "on", groupStartAt: 0.7 });
+    // At 0 an Agent would speak into a goodbye. A site that set the threshold of the question before this one starts as it did.
+    expect(() => loadConfig({ ...base, FRIENDS: '{"groupStartAt":0}' })).toThrow(/groupStartAt/);
+    expect(loadConfig({ ...base, FRIENDS: '{"groupStart":"on","groupStartAt":0.9}' }).friends).toMatchObject({ groupStart: "on", groupStartAt: 0.9 });
+    expect(loadConfig({ ...base, FRIENDS: '{"groupStart":"observe"}' }).friends).toMatchObject({ groupStart: "observe", groupStartAt: 0.55 });
   });
 });

@@ -162,7 +162,7 @@ const rows: Row[] = [
   ["DIAGRAM_LINE_GROUP", DIAGRAM_LINE_GROUP, notHere, notHere, notHere, P, Y],
   ["withDraw DRAW_RULES", DRAW_RULES[0], Y, Y, O, P, T],
   ["DRAW_OWNER_ONLY", DRAW_OWNER_ONLY, "no: can draw", "no: can draw", Y, P, T],
-  ["ASK_RULES_ANSWER ASK_RULES_TO_PERSON", "ask_agent", Y, O, O, P, T],
+  ["askRules ASK_RULES_ANSWER ASK_RULES_TO_PERSON", "ask_agent", Y, O, O, P, T],
   ["choice instruction", "只有调用 offer_choices", Y, Y, S, P, T],
   ["poll instruction", "只有调用 start_poll", G, Y, S, P, T],
   ["current_time", tool("current_time"), Y, Y, Y, P, Y],

@@ -17,7 +17,7 @@ import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, CURRENT_TIME, SEARCH_MESSAGES, SEARCH_WEB } from "./tools/index.ts";
+import { CONSULT_OWNER, CURRENT_TIME, mayBeDocument, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import {
   askedByOf,
@@ -646,10 +646,12 @@ export class DbAgentPort implements AgentPort {
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = ownerInstruction && mayAsk(config, agent, place, state);
-      const received = ask
-        ? await receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date)
-        : "";
+      const reports = (side: "target" | "initiator") =>
+        receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side);
+      const received = ask ? await reports("target") : "";
       if (received) flagsOf().receivedMaterial = true;
+      // An in-site Agent reads what its own errands came to where its ask is replayed; an external one's plan replays no call.
+      const carried = ask && !inSite ? await reports("initiator") : "";
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -723,7 +725,7 @@ export class DbAgentPort implements AgentPort {
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作，所以对方点了你给出的选项来要，就可以直接发起，不用让对方再说一遍。" : "";
           // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
           const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
-          const extra = [diagrams, remarked, reminder, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
+          const extra = [diagrams, remarked, reminder, first, received, carried, answer, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =
@@ -910,7 +912,7 @@ export class DbAgentPort implements AgentPort {
         // Polls exist only in groups. There, the maker may see the card call alone, never another tool's history.
         const tools = inSite && refs && offer ? offer.tools.filter(t => !away || (group && choices && isCard(t.name))) : [];
         const replay = tools.length ? { replay: { tools: new Map(tools.map(tool => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // Like an opening this turn has no new author. The original call still anchors the
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).

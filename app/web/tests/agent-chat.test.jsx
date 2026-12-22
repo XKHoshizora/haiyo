@@ -1462,6 +1462,31 @@ describe("the status line of a failed reply", () => {
     expect(getRun.mock.calls.length).toBe(asked + 1);
   });
 
+  // (Both models are there to call, so nothing about the Agent says that its failed reply can be tried now: the run itself has to be read.)
+  it.each(["model_refused", "model_gone"])("%s, then I give it another model here: 重试 comes to the line already shown", async (error) => {
+    const other = { source: "provider", providerId: P1, model: "plain" };
+    const now = { model: PROVIDER_MODEL, run: runOf(R1, "failed", { error, retryable: false }) };
+    const record = () => agentOf(AG1, { model: now.model, modelUsable: now.model === other || error === "model_refused" });
+    const patchAgent = vi.fn(async () => {
+      now.model = other;
+      now.run = runOf(R1, "failed", { error, retryable: true });
+      return record();
+    });
+    const { transport, layer } = await openAgentChat({
+      agent: { model: PROVIDER_MODEL, modelUsable: error === "model_refused" },
+      providers: [providerOf()],
+      api: { patchAgent },
+      handlers: { agent: record, run: () => ({ run: now.run }) },
+    });
+    await runPush(transport, now.run);
+    expect(within(statusLine()).queryByRole("button", { name: "重试" })).toBeNull();
+    // My change is answered first; the push that follows it finds the same Agent held already.
+    await act(async () => layer.actions.patchAgent(AG1, { model: other }));
+    await push(transport, { type: "agent", id: AG1 });
+    await flush();
+    expect(within(statusLine()).getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
   it("model_gone offers 换一个模型 and no 重试: it opens the header's model switch, right here", async () => {
     const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL, modelUsable: false }, providers: [providerOf()] });
     await runPush(transport, runOf(R1, "failed", { error: "model_gone", retryable: false }));

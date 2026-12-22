@@ -9,8 +9,8 @@ import type { Zip } from "./zip.ts";
  * tests Node runs this file by stripping its types), and nothing of the service is imported but what reading needs.
  *
  * Jobs: `office` reads a .docx, .xlsx or .pptx — which one is decided by the part the zip holds, never by a name or type — and
- * answers `{ ok, kind, end }` and the characters `[from, chars)` of its text (`end`: the text ended there), or `{ ok: false, code }`
- * (zip.ts `ReadCode`). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
+ * answers `{ ok, kind, end }` and the characters `[from, chars)` of its text (`end`: the text ended there; `pictures: true` beside them
+ * when the file holds pictures or charts, `PICTURED`), or `{ ok: false, code }` (zip.ts `ReadCode`). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
  * encodings text.ts knows, the same way. `limits` reports the process's data limit (`RLIMIT_DATA`, launch.ts) as /proc/self/limits gives it (null where there is
  * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
  * not to). Every header carries the process's peak resident memory in KiB (`rss`), which the service does not log.
@@ -111,7 +111,7 @@ function page(job: Job): { from: number; chars: number } {
  * Runs `read` into a page: its text and whether the text ended there — not when it went on (`Stop`), nor when the bytes read were
  * only the file's beginning (`complete` false).
  */
-async function paged(r: Readers, job: Job, kind: ReadKind, read: (out: Emitter) => Promise<void> | void, complete = true): Promise<void> {
+async function paged(r: Readers, job: Job, kind: ReadKind, read: (out: Emitter) => Promise<void> | void, { complete = true, pictures = false } = {}): Promise<void> {
   const { from, chars } = page(job);
   const out = new r.scan.Emitter(from, chars);
   let end = complete;
@@ -121,8 +121,11 @@ async function paged(r: Readers, job: Job, kind: ReadKind, read: (out: Emitter) 
     if (!(err instanceof r.scan.Stop)) throw err;
     end = false;
   }
-  answer({ ok: true, kind, end }, out.page);
+  answer({ ok: true, kind, end, ...(pictures ? { pictures } : {}) }, out.page);
 }
+
+/** Where an Office file keeps its pictures, charts and diagrams, none of which is read: that it has some is all that is said of them. */
+const PICTURED = /^(word|ppt|xl)\/(media|charts|diagrams)\//;
 
 /** The office reader the zip calls for: exactly one of the three main parts. */
 function officeReader(r: Readers, zip: Zip): Readers["formats"][number] {
@@ -166,11 +169,11 @@ async function run(r: Readers): Promise<void> {
     case "office": {
       const zip = r.readZip(bytes);
       const [, kind, read] = officeReader(r, zip);
-      return paged(r, job, kind, (out) => read(zip, out));
+      return paged(r, job, kind, (out) => read(zip, out), { pictures: [...zip.entries.keys()].some((name) => PICTURED.test(name)) });
     }
     case "text": {
       const complete = job.complete === true;
-      return paged(r, job, "text", (out) => r.readText(bytes, complete, out), complete);
+      return paged(r, job, "text", (out) => r.readText(bytes, complete, out), { complete });
     }
     case "limits":
       return answer({ ok: true, limit: dataLimit() });

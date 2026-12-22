@@ -1,14 +1,15 @@
 // A file opened inside the app (design 2026-12-22), in a real browser against the real service and under the page's own policy: opened from
 // its card and closed by Back, a PDF drawn page by page by pdf.js in its worker, a scanned one through the JavaScript decoder (the policy forbids
-// WebAssembly), and what is said of a file that is no PDF inside. PDFs alone: the service reads the other formats only on Linux, so an upload
-// here may have no preview and no view; what the view shows of them is tests/file-viewer.test.jsx's.
+// WebAssembly), what is said of a file that is no PDF inside, and a text file. Not the Office formats: the service reads those only on Linux,
+// so here they may have no preview and no view; what the view shows of them is tests/file-viewer.test.jsx's.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { openChat, sendFile } from "./support/app.mjs";
-import { scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
+import { brokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
 
 const PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
-const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+const NOT_HERE = "这个文件在这里打不开，下载后查看。";
+const LOCKED = "这个文件设了密码，下载后打开。";
 
 async function chatOf(people, contextOptions) {
   const ann = await people.member("Ann", contextOptions ? { contextOptions } : {});
@@ -41,6 +42,14 @@ test("on a phone a file opens from its card over the whole screen; Back closes t
   await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
   expect(await view.boundingBox()).toEqual({ x: 0, y: 0, ...PHONE.viewport });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // The phone turned, and turned back: the page is drawn again for its new width, so it is as sharp as before (one canvas, a dot of it a dot of the screen).
+  const sharp = () => view.getByRole("img", { name: "第 1 页" }).evaluate((box) => [...box.querySelectorAll("canvas")].map((c) => Math.abs(c.width - box.clientWidth * window.devicePixelRatio) <= 1));
+  const { width, height } = PHONE.viewport;
+  for (const turned of [{ width: height, height: width }, PHONE.viewport]) {
+    await page.setViewportSize(turned);
+    await expect.poll(sharp).toEqual([true]);
+    await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
+  }
   await page.goBack();
   await expect(view).toHaveCount(0);
   expect(page.url()).toBe(address);
@@ -76,11 +85,27 @@ test("a PDF is drawn page by page, and a scanned one through the JavaScript deco
   expect(refused).toEqual([]);
 });
 
-test("a PDF that cannot be read says one plain line beside 下载", async ({ people }) => {
+test("a text file opens by its kind: its lines, markup as text, and a line with tabs as cells", async ({ people }) => {
   const { page, chat, send } = await chatOf(people);
-  const name = `坏的${uniq(4)}.pdf`;
-  await send(name, "application/pdf", Buffer.from("%PDF-1.4\n%%EOF\n"));
+  const name = `周报${uniq(4)}.md`;
+  await send(name, "text/markdown", Buffer.from("# 周报\n<img src=x onerror=alert(1)>\n品名\t单价\n苹果\t3\n"));
   const view = await open(page, chat, name);
-  await expect(view.getByText(CANNOT_OPEN)).toBeVisible();
-  await expect(view.locator(".file-view-note a[download]")).toHaveAttribute("download", name);
+  await expect(view.locator(".file-view-text")).toHaveText("# 周报\n<img src=x onerror=alert(1)>");
+  await expect(view.locator("img")).toHaveCount(0);
+  await expect(view.getByRole("cell")).toHaveText(["品名", "单价", "苹果", "3"]);
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(chat.getByRole("button", { name: new RegExp(`^打开 ${name}`) })).toBeFocused();
+});
+
+test("a PDF that is broken or has a password says which in one plain line beside 下载", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people);
+  for (const [name, bytes, words] of [[`坏的${uniq(4)}.pdf`, brokenPdf(), NOT_HERE], [`工资单${uniq(4)}.pdf`, lockedPdf(), LOCKED]]) {
+    await send(name, "application/pdf", bytes);
+    const view = await open(page, chat, name);
+    await expect(view.getByText(words)).toBeVisible();
+    await expect(view.locator(".file-view-note a[download]")).toHaveAttribute("download", name);
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+  }
 });

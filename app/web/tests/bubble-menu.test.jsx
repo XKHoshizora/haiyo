@@ -559,13 +559,13 @@ describe("plainText copies what is drawn", () => {
   });
 });
 
-describe("a media bubble: only its name line starts a hold (the player's controls are the player's)", () => {
+describe("a media bubble: a finger that rests anywhere on it opens the menu, one that moves is the player's", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     calls.length = 0;
   });
 
-  it("a long press on the video or its scrubber opens nothing; on the name line under it, the menu", () => {
+  it("a long press on the video or on the name line under it opens the menu; a scrub, and a tap on its controls, do not", () => {
     render(
       <Item
         extra={
@@ -581,13 +581,25 @@ describe("a media bubble: only its name line starts a hold (the player's control
       />,
     );
     const video = document.querySelector(".attachment-media video");
+    const rest = () => act(() => void vi.advanceTimersByTime(HOLD_MS + 50));
     touch(video, "pointerDown");
-    act(() => void vi.advanceTimersByTime(HOLD_MS + 50));
-    expect(menu()).toBeNull();
+    touch(video, "pointerMove", 100 + SLOP + 1);
+    rest();
     touch(video, "pointerUp");
-    touch(document.querySelector(".media-name"), "pointerDown");
-    act(() => void vi.advanceTimersByTime(HOLD_MS + 50));
-    expect(menu()).not.toBeNull();
+    expect(menu()).toBeNull();
+    touch(video, "pointerDown");
+    touch(video, "pointerUp");
+    rest();
+    expect(menu()).toBeNull();
+    for (const part of [video, document.querySelector(".media-name")]) {
+      touch(part, "pointerDown");
+      rest();
+      expect(menu()).not.toBeNull();
+      // (Moved on after all — a slow start on the scrubber: the menu goes.)
+      fireEvent.touchMove(part);
+      expect(menu()).toBeNull();
+      touch(part, "pointerUp");
+    }
   });
 });
 
@@ -596,7 +608,7 @@ describe("the stylesheet", () => {
   it("on a touch screen the 回复 button is not drawn (the menu is the way) and a bubble, or a card standing in for one, has no callout or selection", () => {
     expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.msg-action \{ position: absolute; width: 1px; height: 1px;[^}]*opacity: 0; \}/);
     expect(css).toMatch(/\.msg-action:focus-visible \{ position: static;[^}]*opacity: 1; \}/);
-    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.proposal-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
+    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.doc-preview, \.proposal-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
     expect(css).not.toMatch(/@media \(hover: none\) \{ \.msg-action/);
   });
 

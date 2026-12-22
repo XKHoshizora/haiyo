@@ -414,10 +414,11 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     }
     case "learned_week":
-      // The week's note of what my Agent learned (pages/LearnedWeek.jsx draws it): for its owner alone (`card`), in that Agent's own
-      // conversation; anywhere else, or without the card, it shows nothing. It previews by its title, in the Agent's name.
+      // What my Agent learned, mentioned in passing (pages/LearnedWeek.jsx draws it): for its owner alone (`card`), in that Agent's own
+      // conversation; anywhere else, or without the card, it shows nothing. It is something the Agent said, and previews as that; once its
+      // words are no longer sent (a note behind them went or changed), as a line in the Agent's name.
       if (!where.agentId || !system.card) return null;
-      text = `${n(where.agentId)}这周记下的`;
+      text = typeof system.card.text === "string" && system.card.text.trim() !== "" ? system.card.text : `${n(where.agentId)}最近记下的`;
       break;
     case "persona_fact":
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the
@@ -806,7 +807,10 @@ function refusedLines(refused, nameOf) {
   });
 }
 
-/** Why a reply's model did not look at a file (`coverage[].reasons`, the service's), as the asker's line says it — in this order. */
+/**
+ * Why a reply's model did not look at a file (`coverage[].reasons`, the service's), as the asker's line says it — in this order. Not
+ * here: `not_opened`, a file the Agent could have read and did not. Nothing is wrong with the file, so it is counted and no reason is given.
+ */
 const COVERAGE_PHRASES = {
   budget: "放不下（这次对话内容太多）",
   call_bytes: "超出一次能看的总量（20 MB）",

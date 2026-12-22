@@ -21,6 +21,8 @@ export interface CatalogEntry {
   audioOut?: true;
   /** The lab's official price, US dollars per million tokens in and out (models.dev's `cost`), when it gives both. */
   cost?: { input: number; output: number };
+  /** The longest prompt, in tokens, that `cost` holds for, where the lab asks more for a longer one (absent: it holds for any). */
+  costUpTo?: number;
   /** The lab states a price of which only one half can be read: it charges, how much is not known. */
   costPartial?: true;
 }
@@ -66,9 +68,23 @@ export function levelsOf(entry: unknown): string[] | undefined {
 }
 
 /**
+ * Where a lab's price steps up: the shortest prompt length of its context tiers (models.dev's `tiers`, each `{input, output, tier: {type:
+ * "context", size}}`: its prices are the whole request's once the prompt is longer than `size`) that asks more than `cost`, in or out.
+ */
+function stepOf(tiers: unknown, cost: { input: number; output: number }): number | undefined {
+  const sizes = (Array.isArray(tiers) ? tiers : []).flatMap((t): number[] => {
+    if (!isObject(t) || !isObject(t.tier) || t.tier.type !== "context") return [];
+    const { size } = t.tier;
+    const dearer = (typeof t.input === "number" && t.input > cost.input) || (typeof t.output === "number" && t.output > cost.output);
+    return dearer && typeof size === "number" && Number.isInteger(size) && size > 0 ? [size] : [];
+  });
+  return sizes.length > 0 ? Math.min(...sizes) : undefined;
+}
+
+/**
  * The snapshot: for each canonical model `lab/model-id` of models.json, `{id, lab, name, vision, pdf, reasoning, chat,
- * contextTokens?, reasoningLevels?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?, cost?}`, sorted by id (then
- * lab). `id` is the key's last segment in lower case; two labs may share it (both are kept). `reasoningLevels` and `cost`
+ * contextTokens?, reasoningLevels?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?, cost?, costUpTo?}`, sorted by id (then
+ * lab). `id` is the key's last segment in lower case; two labs may share it (both are kept). `reasoningLevels`, `cost` and `costUpTo`
  * come from the lab's own entry in api.json (`api[lab].models[id]`): models.json gives no prices, and another seller's is not the lab's. The last six are there only as `true`: `tools` for the
  * catalogue's `tool_call: true`, `audioIn` / `videoIn` for audio / video among its input modalities, `imageOut` /
  * `videoOut` / `audioOut` for image / video / audio among its output modalities (absent: no, or not said).
@@ -115,8 +131,11 @@ export function reduceCatalog(models: unknown, api: unknown = {}): CatalogEntry[
     const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
     const costIn = price(cost?.input);
     const costOut = price(cost?.output);
-    if (costIn !== undefined && costOut !== undefined) reduced.cost = { input: costIn, output: costOut };
-    else if (costIn !== undefined || costOut !== undefined) reduced.costPartial = true;
+    if (costIn !== undefined && costOut !== undefined) {
+      reduced.cost = { input: costIn, output: costOut };
+      const step = stepOf(cost?.tiers, reduced.cost);
+      if (step !== undefined) reduced.costUpTo = step;
+    } else if (costIn !== undefined || costOut !== undefined) reduced.costPartial = true;
     out.push(reduced);
   }
   return out.sort((a, b) => (a.id === b.id ? (a.lab < b.lab ? -1 : a.lab > b.lab ? 1 : 0) : a.id < b.id ? -1 : 1));

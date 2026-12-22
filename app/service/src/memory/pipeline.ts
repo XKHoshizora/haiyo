@@ -162,7 +162,7 @@ export async function memorySwitched(
   await t.query("delete from memory_catchups where agent_id = $1", [agent.id]);
   await t.query("delete from memory_flags where agent_id = $1", [agent.id]);
   if (!on) await discardPendingOf(t, agent.ownerId, agent.id);
-  // Its week's notes of what it learned go with the switch, their items with them (digest.ts): nothing of them is said or shown again.
+  // Its mentions of what it learned go with the switch, their items with them (digest.ts): nothing of them is said or shown again.
   if (!on) await t.query("delete from lesson_digests where agent_id = $1", [agent.id]);
   await t.query(
     `insert into memory_review_state (agent_id, conversation_id, reviewed_seq)
@@ -381,12 +381,12 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   if (answer === null && !ctx.closing.aborted && report.refused === true) return "refused";
   if (answer === null || ctx.closing.aborted) return;
 
-  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], new Set(input.replies.keys()), {
+  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], input.given, {
     lines: new Set(input.manners.lines.keys()),
     refs: new Set(input.manners.refs.keys()),
   }).filter((op) => allowed(op, kinds, group, input.refs));
-  // 用上了 (T0.3): what the answer claims of which reply used which new note — set apart at once: a claim changes no note, and is written
-  // only as far as the program can prove it (`markUsed`, below, in the review's transaction).
+  // 用上了 (T0.3): what the answer claims of which reply used which new note, of the pairs it was offered (`parseOps`) — set apart at once: a
+  // claim changes no note, and is written only as far as the program can still prove it (`markUsed`, below, in the review's transaction).
   const uses: UseClaim[] = parsed.flatMap((op) => {
     const note = op.op === "used" ? input.refs.get(op.ref) : undefined;
     const seq = op.op === "used" ? input.replies.get(op.reply) : undefined;
@@ -562,7 +562,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // A merge whose joined note could not be written (too long, or its room full): its notes stay as they were.
     count(db, "merge_join_skipped", joinSkipped);
     for (const reason of shown) count(db, `card_shown_${reason}`);
-    // 用上了: what was marked, and what a review claimed that the reply's run was not shown (no id, no text).
+    // 用上了: what was marked, and what no longer stood when it was written (no id, no text).
     count(db, "used_marked", use.marked);
     count(db, "used_refused_not_shown", use.refused);
     // 怎么跟你说话: what the complaints came to (no id, no text).
@@ -673,9 +673,8 @@ async function asReviewed(q: Queryable, ids: { ownerId: string; agentId: string 
  */
 function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map<string, RefNote>): boolean {
   if (op.op === "add") return kinds.has(op.kind);
-  // 用上了: never in a group, and only of a note that is new (the review was told which; a claim about any other is dropped).
-  if (op.op === "used") return !group && refs.get(op.ref)?.fresh === true;
-  if (op.op === "manner") return !group;
+  // Neither is ever asked of a group's review.
+  if (op.op === "used" || op.op === "manner") return !group;
   if (op.op === "merge") {
     if (group) return false;
     const notes = op.refs.map((ref) => refs.get(ref));

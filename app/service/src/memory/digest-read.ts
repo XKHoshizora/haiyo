@@ -1,14 +1,14 @@
 import type { Queryable } from "../db.ts";
 
 /**
- * 每周小结, the reading half (memory/digest.ts says the whole of it): how a digest stands NOW. Kept apart from digest.ts, which schedules
- * and writes (and so imports the pipeline), because messages/read.ts imports this and the imports of the pipeline lead back to read.ts.
- * Reads only; never logs the words or a note.
+ * An Agent's mentions of what it learned, the reading half (memory/digest.ts says the whole of it): how one stands NOW. Kept apart from
+ * digest.ts, which writes them (and so imports the pipeline), because messages/read.ts imports this and the imports of the pipeline lead
+ * back to read.ts. Reads only; never logs the words or a note.
  */
 
 /**
- * SQL, digest alias `d`: something the digest listed is gone (its item went with its note) or was changed after the digest was stored —
- * its words may say what is no longer so.
+ * SQL, digest alias `d`: a note it rests on is gone (its item went with its note) or was changed after the row was written, before the
+ * call that read the notes — its words may say what is no longer so.
  */
 export const staleSql = (d: string): string =>
   `((select count(*) from lesson_digest_items i where i.digest_id = ${d}.id) < ${d}.items_total

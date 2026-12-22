@@ -17,7 +17,7 @@ import { discardBlob, holdBlob } from "./pending.ts";
 import { readingLauncher } from "./reading/gate.ts";
 import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.ts";
 import { readPage, type Page, type PageFailure } from "./reading/page.ts";
-import { previewFromText } from "./reading/preview.ts";
+import { previewFromText, withoutText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
 import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
@@ -293,9 +293,6 @@ export const PREVIEW_CHARS = 8_000;
 export const VIEW_WAIT_MS = 10_000;
 export const VIEW_CHARS = 16_000;
 
-/** A picture, a sound, a video or a PDF has no text here. The web shows an SVG by name as a drawing even when the sniffer kept its markup opaque. */
-const withoutText = (file: Downloadable) => file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime) || file.mime === "application/pdf";
-
 /**
  * The file's first `chars` characters by a read that gives way: it waits behind other such reads — a person's view behind an Agent's too,
  * an upload's preview never —, and an Agent's stops it (`busy`). One deadline of `waitMs` covers the wait for the slot, both reads of
@@ -353,7 +350,7 @@ async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downlo
   }
 }
 
-const fileTextView = z.object({ kind: z.enum(["xlsx", "docx", "pptx", "text"]), text: z.string(), end: z.boolean() });
+const fileTextView = z.object({ kind: z.enum(["xlsx", "docx", "pptx", "text"]), text: z.string(), end: z.boolean(), pictures: z.literal(true).optional() });
 
 /** What a view that cannot be given is answered with, by the reader's code: the file itself cannot be read (413, 422), or not now (503). */
 const VIEW_REFUSED: Readonly<Record<PageFailure, number>> = {
@@ -391,7 +388,7 @@ async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadabl
     }
     outcome = "shown";
     kind = page.kind;
-    return { kind, text: page.text, end: page.end };
+    return { kind, text: page.text, end: page.end, ...(page.pictures ? { pictures: true } : {}) };
   } finally {
     req.log.info({ metric: "file_view", outcome, kind });
   }

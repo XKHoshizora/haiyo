@@ -11,12 +11,29 @@ export const FILE_READ_MAX_CHARS = 1_000_000;
 /** A zip's first bytes (every .docx, .xlsx and .pptx), and an old Office file's (.doc, .xls, .ppt). */
 const ZIP_START = [0x50, 0x4b, 0x03, 0x04];
 const OLE_START = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+/** UTF-16's byte-order marks: such a text is full of NULs, and saved again as UTF-8 it is read (text.ts). */
+const UTF16_STARTS = [[0xff, 0xfe], [0xfe, 0xff]];
 const startsWith = (bytes: Uint8Array, start: readonly number[]) => start.every((b, i) => bytes[i] === b);
 
 /** The stream an encrypted Word, Excel or PowerPoint file keeps its package in (MS-OFFCRYPTO), as an old container's directory names it. */
 const ENCRYPTED_PACKAGE = Buffer.from("EncryptedPackage\0", "utf16le");
 /** The names of a modern Office file: one in the old container is, as Office writes them, encrypted. */
 const MODERN_OFFICE_NAME = /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i;
+
+/** What the sniffer calls such a file when its first bytes say so (attachments/sniff.ts). */
+const MODERN_OFFICE_MIME = /^application\/vnd\.openxmlformats-officedocument\./;
+
+/**
+ * Whether `readPage` has something to say of a file whose bytes are not UTF-8 text, from its first bytes (`head`) alone and with no
+ * child: a modern Office file, an old or an encrypted one or UTF-16 text (not read, but the answer says what its sender can do about it),
+ * or bytes with no NUL, which may be text in an old encoding. Anything else — an archive, a program — is no document, and nothing but
+ * UTF-8 text is read while reading is off.
+ */
+export function mayBeDocument(head: Uint8Array, file: Pick<Downloadable, "name" | "mime">): boolean {
+  if (readingLauncher() === null) return false;
+  if (startsWith(head, ZIP_START)) return MODERN_OFFICE_NAME.test(file.name) || MODERN_OFFICE_MIME.test(file.mime);
+  return startsWith(head, OLE_START) || UTF16_STARTS.some((bom) => startsWith(head, bom)) || !head.includes(0);
+}
 
 /**
  * Whether an old Office container (`OLE_START`) is an encrypted modern Office file: a directory entry of the bytes read so far — 128

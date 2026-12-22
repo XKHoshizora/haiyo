@@ -1,5 +1,5 @@
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDay, siteDayStart } from "../accounts/store.ts";
-import type { Config, ReasoningLevel, SiteModel } from "../config.ts";
+import { MICRO_POINTS_PER_MICRO_USD, type Config, type ReasoningLevel, type SiteModel } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { callLevel, outputLimit, siteLevels } from "../models/resolve.ts";
 import { searchRoom, siteNumber } from "../site-numbers.ts";
@@ -52,12 +52,9 @@ export const countsNominalSql = (r: string): string => {
 };
 
 /**
- * The site's conversion between what a product reports and points: one point is $0.001 of the upstream's list price (the product owner's
- * ruling for the site's prices, config.ts `WEB_ENGINE_DEFAULTS`), so a micro-USD is 1 000 micro-points. Used only where an owner's own
+ * What a product reports, in points at the site's conversion (config.ts `MICRO_POINTS_PER_MICRO_USD`): used where an owner's own
  * product says what a run cost (key billing D5: Claude Code's `total_cost_usd`) and where it is given a budget (`--max-budget-usd`).
- */
-export const MICRO_POINTS_PER_MICRO_USD = 1_000n;
-/** US dollars as micro-points, at micro-USD precision (rounded), never negative. */
+ * US dollars as micro-points, at micro-USD precision (rounded), never negative. */
 export const usdToMicro = (usd: number): bigint => (Number.isFinite(usd) && usd > 0 ? BigInt(Math.round(usd * 1_000_000)) * MICRO_POINTS_PER_MICRO_USD : 0n);
 /** Micro-points as US dollars, at micro-USD precision (rounded down: a budget never more than what is left). */
 export const microToUsd = (micro: bigint): number => (micro > 0n ? Number(micro / MICRO_POINTS_PER_MICRO_USD) / 1_000_000 : 0);

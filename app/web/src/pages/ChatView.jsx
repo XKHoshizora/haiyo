@@ -12,6 +12,7 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
+import { onUncovered, pageCovered } from "../ui/layers.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
 import { GistDivider, useGistFold } from "./GistDivider.jsx";
 import { MarkdownView, NEWEST_NEAR } from "../ui/markdownView.jsx";
@@ -72,8 +73,8 @@ const FLASH_MS = 2000;
 const hushed = (error) => ["stale", "stopped", "superseded"].includes(error?.code) || [401, 404].includes(error?.status);
 
 const newestSeqOf = (messages) => messages.reduce((max, m) => (Number.isSafeInteger(m.seq) && m.seq > max ? m.seq : max), 0);
-/** The person can see this tab: it is visible and the window has focus. */
-const inView = () => document.visibilityState === "visible" && document.hasFocus();
+/** The person can see the page: the tab is visible, the window has focus, and nothing is open over it (a file, a picture, a dialog). */
+const inView = () => document.visibilityState === "visible" && document.hasFocus() && !pageCovered();
 /** The element is laid out: not inside a `display: none` pane (the phone layout hides the chat while the list shows). */
 const onScreen = (element) => Boolean(element) && element.getClientRects().length > 0;
 const firstMessageNode = (list) => [...list.children].find((li) => li.dataset.msg);
@@ -724,14 +725,16 @@ export function ChatView({ conv }) {
     };
     document.addEventListener("visibilitychange", look);
     window.addEventListener("focus", look);
+    const stopWatching = onUncovered(look);
     return () => {
+      stopWatching();
       document.removeEventListener("visibilitychange", look);
       window.removeEventListener("focus", look);
     };
   }, []);
 
   // Mark read up to the newest message once the chat has been in view for a moment: the tab is visible, the
-  // window focused, the chat laid out on screen (not behind the phone layout's list pane), the list at the newest
+  // window focused, nothing open over it, the chat laid out on screen (not behind the phone layout's list pane), the list at the newest
   // message, no search filtering it. A failed attempt is not repeated until something changes (a new message,
   // the person looks again, the chat pane is shown again).
   const pane = state.nav.pane;
@@ -764,7 +767,7 @@ export function ChatView({ conv }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      if (conv.social?.kind !== "group") stageAndSay(droppedFiles(e.dataTransfer));
+      stageAndSay(droppedFiles(e.dataTransfer));
     },
   };
 

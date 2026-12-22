@@ -59,7 +59,9 @@ export function profileOf(product: Product): ExternalProfile {
  * releases) — because a lifted step is planned, snapshotted, guarded and routed on a site model's terms (port-impl.ts `stepPlan`,
  * `stepSnapshot`, `stepChecks`) and its external counterpart is slice C. While closed: `agent_runs.may_ask` is stored false at an external
  * run's admission, the endpoint lists no `ask_agent` and the envelope's passage names none. Read through the port's `externalMayAsk`
- * (agents/port-impl.ts), which tests lift; only the controller flips this constant.
+ * (agents/port/external.ts), which tests lift, and the service of the live check (scripts/dev/live/ext-errands-local.mjs); only the
+ * controller flips this constant. One constant for every product `FORMS` opens, while I1–I4 run Claude Code: whoever flips it decides that
+ * for Codex and DeepSeek Harness too.
  */
 export const EXTERNAL_MAY_ASK = false;
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { freeUsedToday, nextSiteMidnight, siteDay } from "../src/accounts/store.ts";
 import type { Config, ReasoningLevel } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
-import { siteModelSpend } from "../src/metering/site-spend.ts";
+import { siteSpend } from "../src/metering/site-spend.ts";
 import { othersUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
 import { IMAGE_TOKENS, maxCostMicro, PDF_TOKENS_PER_KB, pdfTokens } from "../src/metering/prices.ts";
@@ -68,7 +68,7 @@ it("a takeover keeps both admitted tariffs, including cached input on a failed c
     const result = await db.query("select model, free_micro, cost_micro, site_cost_micro_points from usage_records where run_id = $1", [run]);
     expect(result.rows[0]).toEqual({ model: PAID.id, free_micro: failed ? "0" : "110000", cost_micro: failed ? "0" : "110000", site_cost_micro_points: failed ? "330000" : "340000" });
   }
-  expect(await siteModelSpend(db, cfg, new Date())).toMatchObject([{ microUsd: 670n }]);
+  expect(await siteSpend(db, cfg, new Date())).toMatchObject([{ microUsd: 670n }]);
 });
 
 /** The refusal `p` rejects with, as plain data. */
@@ -198,7 +198,7 @@ it("a site reply at zero starts with both pots empty, keeps zero when repriced a
     expect(await record(run)).toMatchObject({ cost_micro: "0", free_micro: "0", balance_micro: "0", forgiven_micro: "0" });
   }
   expect(await othersUseToday(db, config(), owner.id, NOON)).toBe(2n * OWN_KEY_NOMINAL_MICRO);
-  expect(await siteModelSpend(db, config(), NOON)).toMatchObject([{ microUsd: 0n, estimated: false }]);
+  expect(await siteSpend(db, config(), NOON)).toMatchObject([{ microUsd: 0n, estimated: false }]);
   expect(await ledger(owner.id)).toHaveLength(0);
   expect(await freeUsedToday(db, owner.id, NOON, TZ)).toBe(config().freeDailyMicro);
 });

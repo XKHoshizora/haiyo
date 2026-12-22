@@ -84,8 +84,8 @@ export type SystemEvent =
    * about the owner or someone else; the owner may move it to what the Agent knows about them. Answerable until `expiresAt`.
    */
   /**
-   * In an Agent's own conversation, for its owner only: the Agent's few words about what it learned this week (memory/digest.ts), said
-   * after its reply the next time its owner talks to it. Only the id is stored: the words and the notes are read when the notice is.
+   * In an Agent's own conversation, for its owner only: the Agent's few words about something it learned lately (memory/digest.ts), said
+   * after a reply to its owner, once a week at most. Only the id is stored: the words and the notes are read when the notice is.
    */
   | { event: "learned_week"; actorId: string; digestId: string }
   | { event: "persona_fact"; actorId: string; agentId: string; sentence: string; personaVersion: number; expiresAt: string }
@@ -319,6 +319,9 @@ export const COVERAGE_REASONS = [
   "audio_length",
   "text_budget",
   "not_text",
+  // A file the Agent could open with its tool and did not (`read_file`: Word, Excel, PPT, text in an old encoding). The line counts it and
+  // names no reason: none of the file's own is true (2026-12-22, 「内容不是文字，看不了」 was said of a workbook).
+  "not_opened",
   "read_failed",
   // A call of the run from at or before its asker's line (a newcomer it hears from joined after it): shown as its text only, never its
   // files (agents/context.ts `callsSeen`) — still the sender's, so still counted (T4 part 3, item 5).
@@ -484,6 +487,26 @@ export const notReport = (m: string): string => `((${m}.body -> 'report') is dis
  * quote or a file of that computer, rendered as text).
  */
 export const notDesk = (m: string): string => `((${m}.body -> 'desk') is distinct from 'true'::jsonb)`;
+
+/**
+ * A run id as a message's `client_txn` names it: `postAsAgent` writes the run's id there for its reply, and `ack:` and the
+ * run's id for its acknowledgement (`acknowledgementTxn`); a person's is any string.
+ */
+const RUN_TXN_TEXT = "^(ack:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+
+/** The `client_txn` of run `runId`'s acknowledgement (agents/conversation.ts `postAsAgent`, "先应一声、再交付"). */
+export const acknowledgementTxn = (runId: string): string => `ack:${runId}`;
+
+/**
+ * SQL: run `run` (an `agent_runs` alias) posted message `message` (a `messages` alias, spliced in: only aliases) — a
+ * reply run of its sender in its conversation whose id the message's `client_txn` names (`postAsAgent`): its reply, or
+ * its acknowledgement. A person's message names no run. Who is behind an Agent's message (agents/runs.ts `behindMessageSql`),
+ * whom it heard from (`heardIn`), where it belongs in a later reply's context (agents/context.ts), the `via` of a reply
+ * (messages/read.ts: its reply only), and the notes a reply was given (memory/used.ts, which read.ts imports: so it is here).
+ */
+export const postingRun = (message: string, run: string): string =>
+  `${run}.id = case when ${message}.client_txn ~ '${RUN_TXN_TEXT}' then right(${message}.client_txn, 36)::uuid end
+   and ${run}.agent_id = ${message}.sender_id and ${run}.conversation_id = ${message}.conversation_id and ${run}.purpose = 'reply'`;
 
 /** A notice can mark a row but never rings as a message. Use one test both to take the seats at
  * insertion and to decide which committed events the notifier needs to look up phones for. */
@@ -848,8 +871,9 @@ const wireShape = {
   /**
    * 用上了 (越用越懂你 T0.3): an Agent's reply in its OWN conversation with its owner, to that owner only, and only with
    * `MEMORY.learn.used` "on" — the newly learned notes this reply was the first to use (`note_uses`: a review said so and the program
-   * proved the reply's run carried the note), each with its text as it reads now. Absent for everyone else, everywhere else, and when
-   * there is none. The mark appears after a review, some minutes after the reply.
+   * proved the reply's run carried the note), each in the words the reply was given: a note changed since, or of an Agent whose memory
+   * is off now, is left out. Absent for everyone else, everywhere else, and when there is none. The mark appears after a review, some
+   * minutes after the reply.
    */
   usedNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string() })).optional(),
   /**

@@ -16,20 +16,24 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
   - **Word file, text file**: its lines; a line that holds tabs is drawn as a row of cells (a Word table's row, or a tabbed line: alike).
   - **Slides**: 第 1 页, 第 2 页 … each with its text.
   - **PDF**: its pages as they look, one under another.
-- A Word, Excel, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载.
+- A Word, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载. A workbook
+  says it between its tabs and its rows, since what is missing may be whole sheets: 「只显示了前一部分，后面的行和工作表下载后查看。」
+- A file that holds pictures or charts says so before its first line (2026-12-23): 「图片和图表在这里不显示，下载后查看。」
 - When it cannot be shown now (the reader is busy or slow, the file is gone, the browser is too old for a PDF): one plain line —
-  「现在打不开，稍后再试，或者下载后查看。」 — beside 下载.
-- Not shown, and said nowhere in the app: fonts, colours, merged cells, pictures and charts of Word, Excel and slides. (A percentage
-  appeared as its number, 0.15; since 2026-12-23 every number appears as its sheet shows it.)
+  「现在打不开，稍后再试，或者下载后查看。」 — beside 下载. When it never will be (damaged, too big, no document at all):
+  「这个文件在这里打不开，下载后查看。」; with a password: 「这个文件设了密码，下载后打开。」
+- Not shown, and said nowhere in the app: fonts, colours and merged cells of Word, Excel and slides. (A percentage appeared as its
+  number, 0.15; since 2026-12-23 every number appears as its sheet shows it.)
 
 ## Which files open
 
-A file with a preview (step 1 made one, or an Agent made the file) or a PDF (by its stored type). Nothing new decides it. Known and
-accepted: a readable file without a preview (a workbook whose first sheet is empty, a text file an Agent wrote) keeps downloading.
+A PDF (by its stored type), a file of a kind the reader reads (by its name: text and code, .docx, .xlsx, .pptx — `ui/fileKind.js`
+`isReadable`), or one with a preview, whatever its name. Until 2026-12-23 the preview alone decided, so every text file an Agent wrote and
+every file sent while the reader was busy only downloaded. A web page (.html) without a preview downloads: its words are its code.
 
 ## How
 
-1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text", text, end }` — a path no download
+1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text", text, end, pictures? }` — a path no download
    address can collide with. Who may call it is who may download the file (`findDownloadable`, the same statement, checked again if the
    call waited). It calls step 1's `readPage` once: `from` 0, `chars` `VIEW_CHARS` = 16,000 (code points; under the child's output cap
    for any script). No `from` parameter: there is no second part.
@@ -48,7 +52,7 @@ accepted: a readable file without a preview (a workbook whose first sheet is emp
    inert page are the layer's; the picture viewer's history key is not touched). Content is React text and table cells: nothing from a
    file is set as HTML. Closing it aborts its request.
 6. **The card**: `FileCard` given `onOpen` has a body that opens and a 下载 that downloads; without it, today's one link. `SentFile`
-   passes `onOpen` for a file with a preview or a PDF, and `MediaBody` hands it on to the card it falls back to (a single file sent
+   passes `onOpen` for a file that opens (above), and `MediaBody` hands it on to the card it falls back to (a single file sent
    alone goes through it).
 
 ## PDF
@@ -59,12 +63,13 @@ which is for Node and never reaches a browser):
 - loaded from our own origin only when a PDF is first opened (a chunk of about 0.47 MB and its worker of about 1.27 MB before
   compression; the character maps and standard fonts only when a file needs them). Not in the main bundle.
 - it reads the bytes from the existing download route (same origin, ranges), draws each page on a canvas, and draws only the pages
-  near the screen, releasing the others (a phone's memory).
+  near the screen, releasing the others (a phone's memory). A page whose width changes (the phone turned) is drawn again for it.
 - no text layer, no link layer, no scripting: a link in somebody's PDF cannot move the app (the iOS shell review's R3-3).
 - the page's policy forbids WebAssembly: pdf.js runs with its JavaScript decoders (the option that turns wasm off; the worker checks a
   scanned-image PDF fixture draws).
-- **an older browser** (pdf.js 6 needs what Safari 17.4 brought; the app still supports 16.4) or any failure to load or draw: the one
+- **an older browser** (pdf.js 6 needs what Safari 17.4 brought; the app still supports 16.4) or any failure to load: the one
   line beside 下载. Nothing is polyfilled.
+- a single page that cannot be drawn says so in its own place, the others stay (2026-12-23; it used to take the whole file away).
 
 ## What it costs
 

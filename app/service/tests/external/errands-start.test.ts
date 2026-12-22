@@ -16,8 +16,8 @@ import { SOCIAL_ON } from "../helpers/social.ts";
 /**
  * Slice B, task B2, the ask's side (docs/design/2026-12-08-external-errands-and-agent-talk.md D6): an external Agent starts AGENT errands
  * and takes one round. So its owner's further words to an OPEN thread (which an in-site X turns into an extension — a turn of X's inside
- * the thread) and a PERSON as its target (a card X would follow up by itself) are answered `unavailable`: nothing staged, nothing
- * written, `askPerson` never called. An in-site X beside each case is unchanged. Synthetic rows; a fake `askPerson`.
+ * the thread) are answered `busy` and a PERSON as its target (a card X would follow up by itself) `unavailable`: nothing staged, nothing
+ * written, `askPerson` never called (what the model reads of each: errands-out-walk.test.ts). An in-site X beside each case is unchanged. Synthetic rows; a fake `askPerson`.
  */
 const JUDGE = {
   model: "jev-1",
@@ -84,8 +84,8 @@ describe("A's further words to an open thread (an extension for an in-site X)", 
     expect(await more(false)).toEqual({ state: "extended", staged: 1, stored: 1 });
   });
 
-  it("an external X: `unavailable` — no extension staged, nothing stored (a 重试 after the thread settled starts a new errand)", async () => {
-    expect(await more(true)).toEqual({ state: "unavailable", staged: 0, stored: 0 });
+  it("an external X: `busy`, which is what is so — no extension staged, nothing stored (a 重试 after the thread settled starts a new errand)", async () => {
+    expect(await more(true)).toEqual({ state: "busy", staged: 0, stored: 0 });
   });
 });
 

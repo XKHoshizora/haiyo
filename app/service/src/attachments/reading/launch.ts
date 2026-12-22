@@ -209,12 +209,13 @@ export function errorCode(err: unknown): string {
 /** Why a file was not read: the child's own reasons (zip.ts `ReadCode`), the deadline, or a failure of ours. */
 export type ReadFailure = ReadCode | "timeout" | "failed";
 export type ReadKind = "docx" | "xlsx" | "pptx" | "text";
-export type Extracted = { ok: true; kind: ReadKind; text: string; end: boolean } | { ok: false; code: ReadFailure };
+/** `pictures`: an Office file that holds pictures or charts, of which the text says nothing. */
+export type Extracted = { ok: true; kind: ReadKind; text: string; end: boolean; pictures?: true } | { ok: false; code: ReadFailure };
 
 const CHILD_CODES: ReadonlySet<string> = new Set<ReadCode>(["too_big", "damaged", "not_document", "encoding"]);
 
 /**
- * Runs `job` in a child and reads its answer, trusting nothing beyond its shape: a header `{ ok: true, kind, end }` and UTF-8 text, or
+ * Runs `job` in a child and reads its answer, trusting nothing beyond its shape: a header `{ ok: true, kind, end, pictures? }` and UTF-8 text, or
  * `{ ok: false, code }` with a code the child has; anything else — and a child that died or wrote too much — is `failed` (a failure of
  * ours: nothing is kept, so the next call tries again). Killed at the deadline: `timeout`. Rejects with the signal's reason when the
  * call aborts, once the child is gone.
@@ -231,7 +232,7 @@ export async function extract(launcher: Launcher, job: ChildJob, bytes: Uint8Arr
   if (kind !== "docx" && kind !== "xlsx" && kind !== "pptx" && kind !== "text") return failed;
   if (job.kind !== (kind === "text" ? "text" : "office")) return failed;
   try {
-    return { ok: true, kind, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end };
+    return { ok: true, kind, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end, ...(header.pictures === true ? { pictures: true } : {}) };
   } catch {
     return failed;
   }
