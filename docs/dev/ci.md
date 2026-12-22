@@ -10,15 +10,15 @@ a throwaway Postgres that each job starts for itself.
 
 | Job | What it does | Expected time |
 | --- | --- | --- |
-| service typecheck | `npm ci`, `npx tsc --noEmit` in `app/service` | about 1.5 min |
-| service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the suite's time, three files at a time: `npx vitest run --shard=i/6 --maxWorkers=3` | about 4 to 6 min each (expected; was 9 to 19) |
-| service tests on the small database account | its own Postgres 18; `TEST_SMALL_ROLE=1` and the files of `app/service/tests/small-role-files.txt`, with the app on a second, smaller database account (below) | not measured yet; 3 to 5 min expected (its files add up to about 5 min, three run side by side) |
+| service typecheck | `npm ci`, `npx tsc --noEmit` in `app/service` | under 1 min |
+| service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the suite's time, three files at a time: `npx vitest run --shard=i/6 --maxWorkers=3` | 4 to 6 min each |
+| service tests on the small database account | its own Postgres 18; `TEST_SMALL_ROLE=1` and the files of `app/service/tests/small-role-files.txt`, with the app on a second, smaller database account (below) | 2 to 3 min |
 | memory calibration check | From `app/service`, run `node scripts/calibrate-memory.mjs --check`, `node scripts/calibrate-errands.mjs --check` and `node scripts/calibrate-friends.mjs --check --require-all` | under 1 min |
-| web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 3 min |
-| connector tests | Install the web bundler and run `npm ci` and `npm test` in `app/connector` | unmeasured |
-| DSH plugin tests | Install the web bundler and run `npm ci`, `npm run build` and `npm test` in `app/dsh-plugin` so the bundle tests run | unmeasured |
-| third-party notices | Install the five locked trees and run `node scripts/generate-notices.mjs --check` from the root. Regenerate both files locally by omitting `--check`. | unmeasured |
-| browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 4 to 6 min each |
+| web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 4 min |
+| connector tests | Install the web bundler and run `npm ci` and `npm test` in `app/connector` | about 1 min |
+| DSH plugin tests | Install the web bundler and run `npm ci`, `npm run build` and `npm test` in `app/dsh-plugin` so the bundle tests run | under 1 min |
+| third-party notices | Install the five locked trees and run `node scripts/generate-notices.mjs --check` from the root. Regenerate both files locally by omitting `--check`. | under 1 min |
+| browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 6 to 9 min each |
 | browser suite (WebKit) | same suite in WebKit; only when started by hand | not on a push |
 
 Why 6 service shards: the service suite is about 9,900 tests in 620 files. Each shard's global setup migrates its
