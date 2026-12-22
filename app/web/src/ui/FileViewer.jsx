@@ -16,8 +16,8 @@ import { IconBtn } from "./primitives.jsx";
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
-/** It never will be: another try helps nobody. */
 const NOT_HERE = "这个文件在这里打不开，下载后查看。";
+const LOCKED = "这个文件设了密码，下载后打开。";
 const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
 
 const PDF = "application/pdf";
@@ -27,6 +27,15 @@ const PDF = "application/pdf";
  * whatever its name. (A preview alone does not decide: an Agent's text file has none, nor has a file sent while the reader was busy.)
  */
 export const canOpenFile = (file) => file.mime === PDF || Boolean(file.preview) || isReadable(file.name);
+
+/**
+ * What is said of a file that did not open: that it has a password; that it never will open here (413 and 422: the service's reader read enough
+ * of it to know; pdf.js names its reasons), so that nobody tries again tomorrow; else that it cannot be shown now.
+ */
+function whyNot(err) {
+  if (err?.name === "PasswordException" || err?.code === "encrypted") return LOCKED;
+  return err?.name === "InvalidPDFException" || err?.status === 413 || err?.status === 422 ? NOT_HERE : CANNOT_OPEN;
+}
 
 /** A file dragged onto the view is not for the chat under it (React hands the view's events on to the message that opened it). */
 const stay = (e) => {
@@ -87,8 +96,7 @@ function TextFile({ file }) {
     const leaving = new AbortController();
     attachmentText(file.id, { signal: leaving.signal })
       .then((got) => setShown({ ...fileTextView(got), end: got.end }))
-      // (413 and 422: the reader read enough of it to know — too big, damaged, a password, no document at all.)
-      .catch((err) => leaving.signal.aborted || setFailed(err?.status === 413 || err?.status === 422 ? NOT_HERE : CANNOT_OPEN));
+      .catch((err) => leaving.signal.aborted || setFailed(whyNot(err)));
     return () => leaving.abort();
   }, [file.id]);
   if (failed) return <Note file={file}>{failed}</Note>;
@@ -167,7 +175,7 @@ function Table({ rows, numbers = null }) {
 
 function PdfFile({ file }) {
   const [doc, setDoc] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(null);
   useEffect(() => {
     if (failed) return undefined;
     let left = false;
@@ -179,13 +187,13 @@ function PdfFile({ file }) {
         const ready = await opened.ready;
         if (!left) setDoc(ready);
       })
-      .catch(() => left || setFailed(true));
+      .catch((err) => left || setFailed(whyNot(err)));
     return () => {
       left = true;
       opened?.close();
     };
   }, [file.url, failed]);
-  if (failed) return <Note file={file}>{CANNOT_OPEN}</Note>;
+  if (failed) return <Note file={file}>{failed}</Note>;
   if (!doc) return <Loading />;
   return (
     <div className="file-view-body" tabIndex={0} role="region" aria-label="文件内容">

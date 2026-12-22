@@ -18,8 +18,8 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
   - **PDF**: its pages as they look, one under another.
 - A Word, Excel, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载.
 - When it cannot be shown now (the reader is busy or slow, the file is gone, the browser is too old for a PDF): one plain line —
-  「现在打不开，稍后再试，或者下载后查看。」 — beside 下载. When it never will be (damaged, too big, a password, no document at all):
-  「这个文件在这里打不开，下载后查看。」
+  「现在打不开，稍后再试，或者下载后查看。」 — beside 下载. When it never will be (damaged, too big, no document at all):
+  「这个文件在这里打不开，下载后查看。」; with a password: 「这个文件设了密码，下载后打开。」
 - Not shown, and said nowhere in the app: fonts, colours, merged cells, pictures and charts of Word, Excel and slides; a percentage
   appears as its number (0.15).
 

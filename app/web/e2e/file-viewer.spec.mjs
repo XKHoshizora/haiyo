@@ -5,10 +5,11 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { openChat, sendFile } from "./support/app.mjs";
-import { scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
+import { brokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
 
 const PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
-const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+const NOT_HERE = "这个文件在这里打不开，下载后查看。";
+const LOCKED = "这个文件设了密码，下载后打开。";
 
 async function chatOf(people, contextOptions) {
   const ann = await people.member("Ann", contextOptions ? { contextOptions } : {});
@@ -97,11 +98,14 @@ test("a text file opens by its kind: its lines, markup as text, and a line with 
   await expect(chat.getByRole("button", { name: new RegExp(`^打开 ${name}`) })).toBeFocused();
 });
 
-test("a PDF that cannot be read says one plain line beside 下载", async ({ people }) => {
+test("a PDF that is broken or has a password says which in one plain line beside 下载", async ({ people }) => {
   const { page, chat, send } = await chatOf(people);
-  const name = `坏的${uniq(4)}.pdf`;
-  await send(name, "application/pdf", Buffer.from("%PDF-1.4\n%%EOF\n"));
-  const view = await open(page, chat, name);
-  await expect(view.getByText(CANNOT_OPEN)).toBeVisible();
-  await expect(view.locator(".file-view-note a[download]")).toHaveAttribute("download", name);
+  for (const [name, bytes, words] of [[`坏的${uniq(4)}.pdf`, brokenPdf(), NOT_HERE], [`工资单${uniq(4)}.pdf`, lockedPdf(), LOCKED]]) {
+    await send(name, "application/pdf", bytes);
+    const view = await open(page, chat, name);
+    await expect(view.getByText(words)).toBeVisible();
+    await expect(view.locator(".file-view-note a[download]")).toHaveAttribute("download", name);
+    await page.keyboard.press("Escape");
+    await expect(view).toHaveCount(0);
+  }
 });

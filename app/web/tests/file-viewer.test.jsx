@@ -17,6 +17,7 @@ vi.mock("../src/ui/pdfDocument.js", () => ({ openPdf: (...args) => pdf.openPdf(.
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
 const NOT_HERE = "这个文件在这里打不开，下载后查看。";
+const LOCKED = "这个文件设了密码，下载后打开。";
 const idOf = (n) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
 const file = (n, name, mime, preview) => ({ id: idOf(n), name, size: 1200, inline: false, mime, ...(preview ? { preview } : {}) });
 const OFFICE = "application/octet-stream";
@@ -204,7 +205,8 @@ describe("when it cannot be shown", () => {
     [503, "busy", CANNOT_OPEN],
     [503, "timeout", CANNOT_OPEN],
     [413, "too_big", NOT_HERE],
-    [422, "encrypted", NOT_HERE],
+    [422, "damaged", NOT_HERE],
+    [422, "encrypted", LOCKED],
   ])("%i %s: one plain line, beside 下载", async (status, error, words) => {
     await openOne(note(1), { status, body: { error } });
     const line = within(view()).getByText(words).parentElement;
@@ -258,11 +260,15 @@ describe("a PDF", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("that does not load says the one line beside 下载", async () => {
-    pdf.openPdf = () => ({ ready: Promise.reject(new Error("broken")), close: () => {} });
+  it.each([
+    ["that does not load now", "ResponseException", CANNOT_OPEN],
+    ["that is no PDF inside", "InvalidPDFException", NOT_HERE],
+    ["with a password", "PasswordException", LOCKED],
+  ])("%s says so in one line beside 下载", async (_what, name, words) => {
+    pdf.openPdf = () => ({ ready: Promise.reject(Object.assign(new Error("broken"), { name })), close: () => {} });
     await openOne(contract(1));
-    await vi.waitFor(() => expect(view().textContent).toContain(CANNOT_OPEN));
-    expect(within(view()).getByText(CANNOT_OPEN).parentElement.querySelector("a").getAttribute("download")).toBe("合同.pdf");
+    await vi.waitFor(() => expect(view().textContent).toContain(words));
+    expect(within(view()).getByText(words).parentElement.querySelector("a").getAttribute("download")).toBe("合同.pdf");
   });
 
   it("one page that cannot be drawn says so in its own place, the others stay; come back to, it is tried again", async () => {
