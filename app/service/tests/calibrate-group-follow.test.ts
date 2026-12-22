@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { calibrate } from "../scripts/calibrate-group-follow.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -10,6 +11,53 @@ it("validates both wordings and both halves offline and refuses an incomplete me
   for (const args of [["--heldout"], ["--heldout", "--at", "1.01"], ["--tune", "--heldout"], ["--tune", "--at", "0.5"]]) {
     await expect(calibrate(args, emit, offline)).rejects.toThrow(/Use --check/);
   }
+  expect(offline).not.toHaveBeenCalled();
+});
+
+// ───────── --room
+
+type RoomLine = { message: string; label: string | string[]; class: string };
+const roomLines = new Map(readFileSync(new URL("../calibration/group-room.jsonl", import.meta.url), "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l) as RoomLine).map((l) => [l.message, l]));
+/** The live room of 2026-12-23: whoever is not plainly meant comes out half addressed. `en` says yes to everything, `noReply` to nothing. */
+const liveRoom = () => scriptedJudge().answer((state, questions) => {
+  const { latest, x } = JSON.parse(state) as { latest: { text: string }; x: string };
+  const { label, class: kind } = roomLines.get(latest.text)!;
+  const meant = label === "everybody" || (Array.isArray(label) && label.includes(x));
+  return Object.fromEntries(questions.map((q) => [q.key, q.key === "closing" ? Number(kind === "thanks") : q.key === "room_zh" ? (label === "one" ? 0.8 : 0.3) : q.key === "room_en" ? 1 : q.key.startsWith("addressed_") ? (meant ? 0.97 : 0.65) : q.key.startsWith("adds_") ? 0.5 : 0]));
+});
+
+it("--room asks every wording in the one request that asks about the line, and chooses only what answers every open question and leaves the rest alone", async () => {
+  const judge = liveRoom();
+  const rows: Record<string, any>[] = [];
+  expect(await calibrate(["--room", "--tune"], (r) => rows.push(r), () => judge)).toBe(true);
+  const first = judge.calls.filter((c) => c.questions.some((q) => q.key === "closing"));
+  expect(first).toHaveLength(60);
+  expect(first.every((c) => c.questions.filter((q) => q.key.startsWith("room")).map((q) => q.key).join() === "room_zh,room_en,room_noReply")).toBe(true);
+  expect(judge.calls.filter((c) => c.questions.some((q) => q.key.startsWith("room")))).toHaveLength(60);
+  // Twenty lines are open to anybody. Each is read in a room of Agents that take part by themselves and in one of new ones.
+  expect(rows.find((r) => r.event === "group_room_before")).toMatchObject({ at: null, unanswered: 40, met: false });
+  const at = (wording: string, step: number) => rows.find((r) => r.event === "group_room_tune" && r.wording === wording && r.at === step)!;
+  expect(at("zh", 0.5)).toMatchObject({ unanswered: 0, crowded: 0, astray: 0, intruding: 0, lost: 0, remarks_answered: 0, short: 0, met: true, wrong: [] });
+  expect(at("zh", 0.3)).toMatchObject({ intruding: 10, met: false });
+  expect(at("zh", 0.85)).toMatchObject({ unanswered: 40, met: false });
+  const chosen = Object.fromEntries(rows.filter((r) => r.event === "group_room_chosen").map((r) => [r.wording, r.chosen]));
+  expect(chosen).toEqual({ zh: { at: 0.55, remarks_answered: 0, steps: 10 }, en: null, noReply: null });
+  // Ids and numbers alone.
+  const said = JSON.stringify(rows);
+  for (const line of roomLines.keys()) expect(said.includes(line)).toBe(false);
+});
+
+it("--room is no pass with a call lost, and the held-out half needs its file, a threshold and a known wording", async () => {
+  const judge = liveRoom();
+  let calls = 0;
+  const losing = { ask: async (...args: Parameters<typeof judge.ask>) => (++calls === 2 ? Promise.reject(new Error("down")) : judge.ask(...args)) };
+  const rows: Record<string, unknown>[] = [];
+  expect(await calibrate(["--room", "--tune"], (r) => rows.push(r), () => losing)).toBe(false);
+  expect(rows.find((r) => r.event === "group_room_tune")).toMatchObject({ lost: 2 });
+  expect(JSON.stringify(rows)).not.toContain("down");
+  const offline = vi.fn(() => { throw new Error("unexpected judge"); });
+  await calibrate(["--room", "--check"], () => {}, offline);
+  for (const args of [["--heldout"], ["--heldout", "--at", "0.5", "--wording", "ja"], ["--tune", "--at", "0.5"]]) await expect(calibrate(["--room", ...args], () => {}, offline)).rejects.toThrow(/Use --check/);
   expect(offline).not.toHaveBeenCalled();
 });
 
