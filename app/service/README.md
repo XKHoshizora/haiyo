@@ -6540,6 +6540,9 @@ observing never takes what an owner's Agents need to answer. At the client it ta
 them are free, and never waits for one (`ask`'s `optional`): the last places stay for a person's line. The lease lasts at least as long
 as the call may. The opener is written as the group's one waiting place (`why: "start"`, `writer: "notice"`, with its `p`), only if nothing
 moved since the lease. The keeper makes the run with every check of its own.
+The last line is the last one that still stands: what was taken back or removed is no question to answer late, and holds nobody back
+afterwards. One that goes while it is being looked at counts as something that moved. How long it has been quiet still counts from
+whoever last wrote.
 A saved opener is held to the setting of the moment: it is let in, checked before each guard call and posted only while `groupStart` is
 `"on"` and its `p` reaches `groupStartAt` (`groupSpeaks`); otherwise its place goes quietly.
 

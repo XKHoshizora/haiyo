@@ -153,7 +153,7 @@ export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string
 /** An owner's own question to their own Agent: answered at their own expense, never from the friends' share. */
 export const isOwners = (line: Line, agent: { ownerId: string }): boolean => line.human && agent.ownerId === line.sender;
 
-/** Hours since anybody last wrote here (since the group was made, when nobody has). A notice is no one's words. */
+/** Hours since anybody last wrote here, taken back since or not (since the group was made, when nobody has). A notice is no one's words. */
 export async function quietHours(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ hours: number }>(
     `select (extract(epoch from now() - coalesce((select m.created_at from messages m where m.conversation_id = c.id and m.kind = 'text'

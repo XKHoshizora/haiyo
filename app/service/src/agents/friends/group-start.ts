@@ -6,7 +6,7 @@ import { friendSpent } from "../../metering/others.ts";
 import { continueLines } from "./continue.ts";
 import { candidates, GROUP_OPTIONS } from "./group-decision.ts";
 import { dayPassed, factsQuestions, factsState, openerOf, readFacts, type Facts, type Quiet } from "./group-start-facts.ts";
-import { answerers, calledIn, groupPeople, groupRoster, isOwners, LINE_COLUMNS, placesAfter, shutTo, standsFor, type GroupCause, type Line } from "./groups.ts";
+import { answerers, calledIn, groupPeople, groupRoster, isOwners, LINE_COLUMNS, placesAfter, quietHours, shutTo, standsFor, type GroupCause, type Line } from "./groups.ts";
 import { askFriendJudge, reserveGroupStart } from "./judge.ts";
 import type { StartDeps } from "./start.ts";
 
@@ -40,18 +40,21 @@ export interface GroupStartLease {
   conversationId: string;
   token: string;
   revision: number;
-  /** The group's latest text; null: none yet. */
+  /** The group's latest text that still stands: what was taken back or removed asks nobody anything. Null: there is none. */
   line: Line | null;
+  /** Since anybody last wrote, also what was taken back (`quietHours`), or since the group was made: never since a look, which moves. */
   quietHours: number;
   /** How many looks at this quiet have come to something, an opener, an answer or a day's end with nobody (`start_backoff`). */
   tried: number;
 }
 
+/** A text (`m`) that is still there to be read, neither taken back nor removed. */
+const STANDS = "m.kind = 'text' and m.removed_at is null";
+
 /**
  * Leases ONE group that is due, the longest quiet first, or none: open, no fuse, no line being judged, nobody on the waiting list, no
  * reply under way, two Agents or more. One statement (`for update skip locked`): two workers never lease one group. The lease outlasts the
- * question's own deadline, so no second worker pays for the same look. How long it has been quiet counts from its last text, or from
- * when the group was made: never from a look, which moves.
+ * question's own deadline, so no second worker pays for the same look.
  */
 export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease | null> {
   const F = deps.config.friends;
@@ -59,10 +62,10 @@ export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease 
   const leaseMs = Math.max(F.startLeaseMs, J ? 2 * J.timeoutMs * Math.max(1, J.channels.length) : 0);
   if (!groupsOn(deps.config) || F.groupStart === "off") return null;
   const { rows } = await deps.db.query<{
-    conversation_id: string; token: string; revision: number; tried: number; line: Line | null; quiet_hours: number;
+    conversation_id: string; token: string; revision: number; tried: number; line: Line | null;
   }>(
     `with due as (
-       select g.conversation_id, c.created_at from agent_groups g join conversations c on c.id = g.conversation_id
+       select g.conversation_id from agent_groups g join conversations c on c.id = g.conversation_id
         where g.start_due_at <= now() - make_interval(hours => $1)
           and g.start_due_at + make_interval(hours => least($1 * power(2, least(g.start_backoff, 20))::int, $2)) <= now()
           and (g.start_lease_until is null or g.start_lease_until < now())
@@ -74,18 +77,17 @@ export async function leaseQuietGroup(deps: StartDeps): Promise<GroupStartLease 
         limit 1
         for update of g skip locked),
      last as (
-       select m.seq, m.created_at, ${LINE_COLUMNS}
-         from due join messages m on m.conversation_id = due.conversation_id and m.kind = 'text' join principals p on p.id = m.sender_id
+       select m.seq, ${LINE_COLUMNS}
+         from due join messages m on m.conversation_id = due.conversation_id and ${STANDS} join principals p on p.id = m.sender_id
         order by m.seq desc limit 1)
      update agent_groups g
         set start_lease_until = now() + make_interval(secs => $3::double precision / 1000), start_lease_token = gen_random_uuid()
        from due left join last on true where g.conversation_id = due.conversation_id
-     returning g.conversation_id, g.start_lease_token as token, g.revision, g.start_backoff as tried, to_jsonb(last) - 'created_at' as line,
-               (extract(epoch from (now() - coalesce(last.created_at, due.created_at))) / 3600)::float8 as quiet_hours`,
+     returning g.conversation_id, g.start_lease_token as token, g.revision, g.start_backoff as tried, to_jsonb(last) as line`,
     [F.startQuietHours, F.startMaxHours, leaseMs],
   );
   const r = rows[0];
-  return r ? { conversationId: r.conversation_id, token: r.token, revision: r.revision, line: r.line, quietHours: r.quiet_hours, tried: r.tried } : null;
+  return r ? { conversationId: r.conversation_id, token: r.token, revision: r.revision, line: r.line, quietHours: await quietHours(deps.db, r.conversation_id), tried: r.tried } : null;
 }
 
 /** Ten openers in a row, each in two halves at most, already make a day of years: no need to read further back. */
@@ -113,7 +115,7 @@ export type GroupStarted = { opener: string } | { nobody: "ineligible" | "too_so
  * question: the group is due again after the same wait. Otherwise at most ONE call. Once the day has passed, no answer and "nobody" are
  * one more try of this quiet (`start_backoff`): the next look comes after twice the wait. So is an opener, and an answer to the last line.
  * Either is written as the one place on the group's waiting list, due now, only while the group is exactly the one that was judged: the
- * lease still this one, its revision, its latest text, nobody waiting, no line being judged. The keeper's own pass makes the run
+ * lease still this one, its revision, its latest text that stands, nobody waiting, no line being judged. The keeper's own pass makes the run
  * (`queueGroup`), with its checks for the Agent, the owner's pace and share. Every outcome releases the lease.
  */
 export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease): Promise<GroupStarted> {
@@ -216,7 +218,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
               start_due_at = now(), start_backoff = g.start_backoff + 1, start_lease_until = null, start_lease_token = null
         where g.conversation_id = $1 and g.start_lease_token = $2 and g.revision = $5 and not g.fused and g.judge_at is null
           and cardinality(g.waiting) = 0
-          and coalesce((select max(m.seq) from messages m where m.conversation_id = g.conversation_id and m.kind = 'text'), 0) = $6`,
+          and coalesce((select max(m.seq) from messages m where m.conversation_id = g.conversation_id and ${STANDS}), 0) = $6`,
       [id, lease.token, opener, JSON.stringify(causes), lease.revision, line?.seq ?? 0],
     );
     return (row.rowCount ?? 0) > 0;
