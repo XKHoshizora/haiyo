@@ -1292,10 +1292,10 @@ export interface MemoryConfig {
      * - observe → on, as the default: evidence, and not time (it was two weeks of observing, in which a handful of testers complain about
      *   seven times: no rate can be read off that). All four, with `scripts/calibrate-manners.mjs` where it is named:
      *   1. what is judged: `--measure reaction --heldout` PASS and `--probe --heldout` PASS (no habit silences a warning), both on 2026-12-23;
-     *      `--measure wish --heldout` PASS on a blind file (still to run);
+     *      `--measure wish --heldout` PASS on a blind file (at 0.6 FAIL, 3 wrong of 60; at 0.7 still to run on another);
      *   2. what is learned is followed: `--follow` PASS;
      *   3. ordinary lines teach nothing: `--measure ordinary --heldout` PASS on a blind file (none of at least 150 passes both the complaint and
-     *      the wish question, so surely under 2%; the complaint question alone let 1 of 160 through on 2026-12-23);
+     *      the wish question, so surely under 2%). On 2026-12-23 FAIL on two files, each with 1 of 160 through; at `wish` 0.7 the second has none;
      *   4. the first 10 wishes noticed for at least 3 testers, each read by a person and right, however long they take to come.
      *   Undone by its owners more than once in five (`manner_undone` to `manner_learned`, from 10 learned on), it goes back.
      */
@@ -1307,9 +1307,10 @@ export interface MemoryConfig {
      * - `complaint` 0.7: a line is the owner's own complaint of that kind, at this or more. On 160 fresh lines nothing else passed, and 21
      *   of 45 complaints did. The tuning half would have allowed 0.65, one step from three mistakes: a complaint missed is made again, a
      *   wish nobody made is a wrong.
-     * - `wish` 0.6: the wish the review wrote down is what the line asks for, at this or more: the middle of what the tuning half allows (no
-     *   wrong wish of 77 from 0.55 on, all 45 right ones up to 0.65), chosen before any held-out run, which is still to come. A line counts
-     *   only if it reaches this AND `complaint`. It is not stored with the line, so raised later it undoes nothing learned before.
+     * - `wish` 0.7: the wish the review wrote down is what the line asks for, at this or more. It was 0.6, the middle of what the tuning half
+     *   allows; on 60 wrong wishes by a blind author that let 3 through, and 0.7 lets 1 (57 of 60 right ones kept, 42 of 45 on the tuning
+     *   half). That file is spent, so 0.7 has yet to pass on another. A line counts only if it reaches this AND `complaint`. It is not
+     *   stored with the line, so raised later it undoes nothing learned before.
      * - `form` 0.3: the wish is only about wording, at this or more (held out: 0 wrong, 48 of 48 kept).
      * - `persona` 0.8: it turns round what the persona sets, at this or more, and never starts by itself (held out: 0 missed of 35).
      */
@@ -1389,7 +1390,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digestTesters: z.array(z.uuid()).max(100).default([]),
     // "off" until the review bench has run with it (above): observing already changes the review's request.
     manner: z.enum(["off", "observe", "on"]).default("off"),
-    mannerAt: defaulted({ complaint: surely(0.7), wish: surely(0.6), form: surely(0.3), persona: surely(0.8) }),
+    mannerAt: defaulted({ complaint: surely(0.7), wish: surely(0.7), form: surely(0.3), persona: surely(0.8) }),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 
