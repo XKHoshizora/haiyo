@@ -767,7 +767,7 @@ export function ChatView({ conv }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      if (conv.social?.kind !== "group") stageAndSay(droppedFiles(e.dataTransfer));
+      stageAndSay(droppedFiles(e.dataTransfer));
     },
   };
 
