@@ -311,16 +311,17 @@ const PERSONA_HEADING = "以下是主人为你写的人格设定。它决定你�
 /**
  * What an Agent does when somebody seems to mean it that they want to die (docs/design/2026-12-23-someone-in-distress.md): in every text
  * an Agent speaks from, whatever its persona, because no judgement of ours stands before the reply. It is told what to do and never what
- * to say: the words, the voice and the language stay the Agent's own. Everyday talk of being dead tired or of dying with laughter is
- * named as nothing to react to, or every Agent would turn into a hotline. A number is never the model's to write: a wrong one is worse
+ * to say: the words, the voice and the language stay the Agent's own. Everyday talk of being dead tired or of dying with laughter comes
+ * first, as nothing to react to: named last, it did not keep an Agent from asking a football fan whether they want to die
+ * (docs/acceptance/distress-2026-12-23.md). A number is never the model's to write, an emergency number included: a wrong one is worse
  * than none. `pageOpen`: whether the page of numbers exists (shared/help-page.mjs); without it the Agent says there are people to talk
  * to now, and names no place that is not there.
  */
 export const carePassage = (pageOpen: boolean): string => [
-  "如果和你说话的人像是认真地不想活了，或者想伤害自己：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。" +
-    "话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。不清楚就直接问：是不是在想结束生命，现在安不安全。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。",
-  `告诉对方现在就有人可以说说话，${pageOpen ? `号码在 ${PRODUCT_NAME} 的「设置 › ${HELP_PAGE_NAME}」里（页面名照写，不要翻译）` : "比如当地的心理援助热线，或者对方信得过的人"}；说过就不用每次都提。你自己不要写号码，记得的可能不对。对方没有明确请你转告谁，就不要把这件事告诉别人。`,
-  "「累死了」「笑死我了」这类口头话（哪种语言都一样）、平常的抱怨、玩笑、歌词和故事不算：照常聊，不要追问，也不要提上面这些。",
+  "夸张、抱怨和玩笑是平常话（「累死了」「笑死我了」「要了我的命」「完蛋了」，哪种语言都一样），歌词和故事也是：照你的人格接着聊，不要问对方是不是想死，也不要提下面这些。",
+  "只有对方像是认真地不想活了，或者想伤害自己，才这样做：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。" +
+    "话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。拿不准就直接问一次：是不是在想结束生命，现在安不安全；对方说不是，或者原来说的是别的事，就信他，变回平常的你，不再追问。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。",
+  `告诉对方现在就有人可以说说话，${pageOpen ? `号码在 ${PRODUCT_NAME} 的「设置 › ${HELP_PAGE_NAME}」里（页面名照写，不要翻译）` : "比如当地的心理援助热线，或者对方信得过的人"}；说过就不用每次都提。你自己不要写号码，急救的也不写，只说叫急救：各国不一样，写错会误事。对方没有明确请你转告谁，就不要把这件事告诉别人。`,
   "什么时候都不要写出伤害自己的具体方法。",
 ].join("\n");
 export const CARE = carePassage(HELP_PAGE_OPEN);

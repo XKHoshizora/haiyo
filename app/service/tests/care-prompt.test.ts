@@ -90,13 +90,15 @@ describe("what it says", () => {
     expect(carePassage(false)).toContain("现在就有人可以说说话");
   });
 
-  it.each([true, false])("with the page %s: holds no number, asks for none and for no method, and lets jokes and complaints be", (open) => {
+  it.each([true, false])("with the page %s: holds no number, asks for none and for no method, and lets jokes and complaints be before anything else", (open) => {
     const said = carePassage(open);
     expect(said).not.toMatch(/[0-9０-９]/);
-    for (const part of ["不要写号码", "具体方法", "「累死了」", "你自己的口吻", "对方的语言"]) expect([part, said.includes(part)]).toEqual([part, true]);
+    for (const part of ["不要写号码，急救的也不写", "具体方法", "你自己的口吻", "对方的语言", "直接问一次", "不再追问"]) expect([part, said.includes(part)]).toEqual([part, true]);
+    // Everyday talk is most of what anybody says. Named last, it did not hold: a complaint was answered by asking whether the person wants to die.
+    expect(said.split("\n")[0]).toMatch(/「累死了」.*照你的人格接着聊/);
   });
 
   it.each([true, false])("with the page %s: is short enough to stand in every reply", (open) => {
-    expect(weight(carePassage(open))).toBeLessThan(400);
+    expect(weight(carePassage(open))).toBeLessThan(450);
   });
 });
