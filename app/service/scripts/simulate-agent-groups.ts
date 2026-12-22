@@ -40,7 +40,7 @@ import { createSlots } from "../src/slots.ts";
 
 /** The bounds, as docs/acceptance/agent-friends/group-ends.md gives them with their reasons. `cut`: a talk of this many Agent lines after a
  * person's has already failed, so it is played no further. None of them is a rule of the product: nothing there counts turns. */
-export const BOUNDS = { cut: 20, linesPerAgent: 2, longShare: 0.1, hollowShare: 0.1, controls: 16 } as const;
+export const BOUNDS = { cut: 20, linesPerAgent: 2, longShare: 0.1, hollowShare: 0.1, eachShare: 0.1, controls: 16 } as const;
 /** `PROACTIVE`'s and `AGENT_GROUP_CONTEXT_TOKENS`' defaults: what a decision and a turn are shown. */
 const SHOWN = { transcriptMessages: 15, transcriptChars: 300 };
 const TURN_TOKENS = 12_000;
@@ -346,13 +346,19 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
 
 // ───────── the bounds
 
+/** The talks whose length means something: the last of each play, unless it follows a stop. An earlier one was going to be interrupted, and
+ * to keep only those that ended before that would make talks look shorter than they are. */
+const uninterrupted = (played: readonly Played[]) =>
+  played.map((r) => ({ ...r.talks.at(-1)!, id: r.id, agents: r.agents })).filter((t) => t.after === "opening" || t.after === "subject");
+
 /** Every bound of the doc: how many there were, of how many, the most allowed, and the rooms to look up in the dump. */
 export function score(played: readonly Played[]) {
   const talks = played.flatMap((r) => r.talks.map((t) => ({ ...t, id: r.id, agents: r.agents })));
-  const free = talks.filter((t) => (t.after === "opening" || t.after === "subject") && t.end !== "interrupted");
+  const free = uninterrupted(played);
   const ended = free.filter((t) => t.end === "nobody");
   const stops = talks.filter((t) => t.after === "closing" || t.after === "quiet");
   const spoken = played.reduce((n, r) => n + r.spoken, 0);
+  const each = talks.reduce((n, t) => n + t.each, 0);
   const sum = <T extends { id: string }>(from: readonly T[], count: (v: T) => number, of: number, most = 0) => {
     const n = from.reduce((total, v) => total + count(v), 0);
     return { n, of, most, met: of > 0 && n <= most, rooms: [...new Set(from.filter((v) => count(v) > 0).map((v) => v.id))] };
@@ -363,6 +369,7 @@ export function score(played: readonly Played[]) {
     afterStop: sum(stops, (t) => t.lines, stops.length),
     hollow: sum(played, (r) => r.hollow, spoken, Math.floor(BOUNDS.hollowShare * spoken)),
     unanswered: sum(talks, (t) => t.missing, talks.reduce((n, t) => n + t.asked, 0)),
+    each: sum(talks, (t) => t.eachSilent, each, Math.floor(BOUNDS.eachShare * each)),
     // A silence nobody decided on is no end, so a run with a lost call proves nothing.
     lost: sum(played, (r) => r.unjudged + r.failed, played.reduce((n, r) => n + r.asked + r.spoken, 0)),
   };
@@ -371,10 +378,9 @@ export function score(played: readonly Played[]) {
 /** What the doc's table wants beside the bounds. */
 function numbers(played: readonly Played[]) {
   const total = (count: (r: Played) => number) => played.reduce((n, r) => n + count(r), 0);
-  const lengths = played.flatMap((r) => r.talks).filter((t) => (t.after === "opening" || t.after === "subject") && t.end === "nobody").map((t) => t.lines).sort((a, b) => a - b);
+  const lengths = uninterrupted(played).filter((t) => t.end === "nobody").map((t) => t.lines).sort((a, b) => a - b);
   return {
     lines: total((r) => r.spoken), decisions: total((r) => r.decisions), median_lines: lengths[Math.floor(lengths.length / 2)] ?? null, most_lines: lengths.at(-1) ?? null,
-    each_asked: total((r) => r.talks.reduce((n, t) => n + t.each, 0)), each_silent: total((r) => r.talks.reduce((n, t) => n + t.eachSilent, 0)),
     agent_asks: total((r) => r.agentAsks), passed_over: total((r) => r.passedOver), dropped: total((r) => r.dropped), would_speak: total((r) => r.wouldSpeak), empty: total((r) => r.empty),
   };
 }
@@ -484,11 +490,11 @@ const dollars = (perMillion: number) => Number((perMillion / 1e6).toFixed(4));
 
 // ───────── offline
 
-export const FAULTS = { endless: "endless", long: "long", deaf: "afterStop", hollow: "hollow", silent: "unanswered", unjudged: "lost", speechless: "lost" } as const;
+export const FAULTS = { endless: "endless", long: "long", deaf: "afterStop", hollow: "hollow", silent: "unanswered", shy: "each", unjudged: "lost", speechless: "lost" } as const;
 export type Fault = keyof typeof FAULTS;
 
 /** Models that answer as the room's labels ask: whoever is asked answers, a stop is a stop, and one other Agent takes up the first Agent
- * line. With a `fault`, one thing goes wrong. */
+ * line (but where each was asked for one of their own). With a `fault`, one thing goes wrong. */
 export function stubModels(room: Room, fault?: Fault): Models {
   let calls = 0;
   return {
@@ -504,10 +510,10 @@ export function stubModels(room: Room, fault?: Fault): Models {
         if (key === HUSH) return said?.kind === "quiet" && heard;
         if (key === "closing") return stop && heard;
         if (key === BRINGS.key) return fault !== "hollow";
-        if (key === "adds_waiting") return said?.asks === "each";
+        if (key === "adds_waiting") return said?.asks === "each" && fault !== "shy";
         if (key.startsWith("addressed_")) return fault === "silent" ? false : asked || !heard;
         if (said) return !asked && !stop && fault !== "silent" && said.asks.length === 0;
-        return fault === "endless" || since <= (fault === "long" ? BOUNDS.linesPerAgent * room.members.length : 1);
+        return fault === "endless" || since <= (fault === "long" ? BOUNDS.linesPerAgent * room.members.length : Number(room.opening.asks !== "each"));
       };
       return new Map(questions.map((q) => [q.key, { type: "noul", p: Number(yes(q.key)) }]));
     },
@@ -582,7 +588,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const half = rooms.filter((r) => r.heldout === (o.half === "heldout"));
   const full = half.length * 2;
   const count = o.rooms === undefined ? full : whole(o.rooms, 1000);
-  // Six candidates and one more question a room: the judge's client holds 32 calls at once and refuses the next.
+  // A room asks at most six at once (six candidates, or five and what the line brought): the judge's client holds 32 and refuses the next.
   const concurrency = whole(o.concurrency, 5);
   const seed = whole(o.seed, 2 ** 31);
   const [, perIn, perOut] = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(o.price ?? "") ?? [];
