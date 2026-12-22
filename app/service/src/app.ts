@@ -1421,6 +1421,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       // The errands' own ask, for an external run (errands/ask.ts `askOfExternalRun`). Reached only by a run stored `may_ask` — none in
       // this pass (profile.ts `EXTERNAL_MAY_ASK`): the endpoint lists `ask_agent` to no run, and answers a call of it as not offered.
       ask: askOfExternalRun(deps.db, (run) => deps.errands.ask(run)),
+      siteTimezone: config.siteTimezone,
       profile: profileOf,
       perMinute: Math.max(1, Math.round(RUN_MCP_CALLS_PER_MINUTE * config.rateLimitScale)),
     });

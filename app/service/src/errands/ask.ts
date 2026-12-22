@@ -299,9 +299,10 @@ export async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecisio
         ).rows[0]?.id ?? null);
     // External Agents, slice B (docs/design/2026-12-08-external-errands-and-agent-talk.md D6: one round): A's further words to an open
     // thread of an EXTERNAL X would be an extension — a turn of X's answering inside the thread, which an external Agent does not take
-    // (the multi-round step is slice C). Answered as for an Agent that cannot be asked now: `unavailable`, nothing staged, not stored;
-    // once the thread has settled (after the other side's one answer) the same words start a new errand.
-    if (continuing !== null && x.producer === "external") return { state: "unavailable" };
+    // (the multi-round step is slice C). Answered `busy`, which is what is so — X and Y are still at the last one —: nothing staged, not
+    // stored; once the thread has settled (after the other side's one answer) the same words start a new errand. (It was `unavailable`, by
+    // whose note X told its owner that Y could not be reached, under a card saying Y had been.)
+    if (continuing !== null && x.producer === "external") return { state: "busy" };
     // An unnamed turn bound to a thread extends that thread or nothing: never a new errand from words that named nobody.
     if (ask.continuation !== undefined && continuing !== ask.continuation.errandId) return { state: "not_named" };
     // F1: an answer to an ended thread's report starts a new errand only while that thread is still the newest of the pair, and never
@@ -501,6 +502,8 @@ interface AskingRun {
   call_seqs: string[];
   typed: string[];
   own: boolean;
+  /** Its Agent is an external one: it asks Agents only (D6). */
+  external: boolean;
 }
 
 /**
@@ -557,7 +560,8 @@ export function createAskTool(deps: AskToolDeps): AskTool {
       `select r.conversation_id, r.agent_id, r.owner_id, r.caller_id, r.lane, r.call_seqs::text[] as call_seqs,
               array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any(r.call_seqs)
                     and m.sender_id = r.owner_id and m.kind in ('text', 'file') order by m.seq) as typed,
-              exists (select 1 from agent_conversations ac where ac.agent_id = r.agent_id and ac.conversation_id = r.conversation_id) as own
+              exists (select 1 from agent_conversations ac where ac.agent_id = r.agent_id and ac.conversation_id = r.conversation_id) as own,
+              r.producer = 'external' as external
          from agent_runs r where r.id = $1 and r.purpose = 'reply'`,
       [run.runId],
     );
@@ -586,6 +590,8 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     // P1 fix round 1, F: `not_named` with cross-owner errands off reaches it as `own_only` — it can
     // reach its owner's own Agents only, and its note promises no friend (the note is chosen by it; never shown).
     if (answer.state === "not_named" && !deps.config.errands.crossOwner) return { ...answer, reason: "own_only" } as Awaited<ReturnType<AskTool>>;
+    // External Agents (D6): it asks Agents only — said so where nobody it can be sent to was named, and where a friend was (`agents_only`).
+    if (reason === "agents_only" || (answer.state === "not_named" && r.external)) return { ...answer, reason: "agents_only" } as Awaited<ReturnType<AskTool>>;
     // One life (§4): a person's `extended` / `held` reaches it with what is true of the supplement now — the note is chosen by the pair.
     const person = (answer.state === "extended" || answer.state === "held") && reason !== undefined && PERSON_REASONS.has(reason);
     return (reason === "first_contact" || reason === "several" || person ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
@@ -1089,7 +1095,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     // Counted, with its state only — no name, no handle, no text.
     deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
     if (out.stored) return winner(out.stored);
-    if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
+    if (out.state === "unavailable" || out.state === "too_often") return { state: out.state, ...(agentsOnly ? { reason: "agents_only" } : {}) };
     // Task R2 D: X's card to P held for the owner's look (its opening, or its supplement) — not stored (重试 asks again); P named while a
     // current friend (else what a turn naming nobody reachable gets).
     // (One life, §4: with the reason askPerson read under its locks — `preview` / `preparing` — which chooses the note.)
@@ -1117,12 +1123,13 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
 
   /**
    * External Agents, slice B (D6): an external Agent starts AGENT errands only. A person as its target — a card it would have to follow up
-   * by itself, turn after turn — is answered `unavailable`, as for a recipient that cannot be asked now (not stored: nothing is written,
-   * `askPerson` is never called). One read, only on the person arm.
+   * by itself, turn after turn — is answered `unavailable` (not stored: nothing is written, `askPerson` is never called), with the reason
+   * `agents_only`: the tool says that, not that the friend cannot be reached just now. One read, only on the person arm.
    */
+  let agentsOnly = false;
   const askPersonOf: AskPerson = async (d0, ask) => {
-    const external = await deps.db.query("select 1 from agents where principal_id = $1 and producer = 'external'", [run.agentId]);
-    return (external.rowCount ?? 0) > 0 ? { state: "unavailable" } : (deps.askPerson ?? askPerson)(d0, ask);
+    agentsOnly = ((await deps.db.query("select 1 from agents where principal_id = $1 and producer = 'external'", [run.agentId])).rowCount ?? 0) > 0;
+    return agentsOnly ? { state: "unavailable" } : (deps.askPerson ?? askPerson)(d0, ask);
   };
 
   const binding = () => continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs, socialOn: config.social.enabled });
