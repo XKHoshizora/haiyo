@@ -296,6 +296,8 @@ export async function calibrate(args: string[], emit: (row: Row) => void, makeJu
   const half = items.filter((i) => i.heldout === !!v.heldout);
   const known = v.from === undefined ? null : dumped(v.from);
   const judge = known ? null : makeJudge();
+  // A path that cannot be written is found out now, not after the calls are paid for.
+  if (v.dump !== undefined) writeFileSync(v.dump, "");
   const asked: Answered[] = [];
   let calls = 0;
   for (const item of half) {
