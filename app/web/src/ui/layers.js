@@ -27,6 +27,16 @@ const madeInert = new Set();
 const LOAD = Math.random().toString(36).slice(2, 8);
 let nextId = 1;
 
+/** Who wants to know that nothing lies over the page any more (`onUncovered`). */
+const uncovered = new Set();
+/** Whether a layer lies over the page: nobody is looking at what is under it (a chat marks nothing read then, pages/ChatView.jsx). */
+export const pageCovered = () => stack.length > 0;
+/** `run()` each time the last layer has closed and the page is what the person looks at again; returns what ends that. */
+export function onUncovered(run) {
+  uncovered.add(run);
+  return () => uncovered.delete(run);
+}
+
 /** The child of document.body that holds `node`. */
 const hostOf = (node) => {
   let el = node;
@@ -174,6 +184,7 @@ export function useLayer(ref, { onClose, returnTo = null, held = null, active = 
       // commit has its own say right after (ui/routeFocus.js moves a focus this put on something that page removed), and anything
       // else the commit removes from under the focus is caught after it (the shell's watch, ui/routeFocus.js).
       restoreFocus({ candidates: [latest.current.returnTo?.(), previous], neighbours, anchors, away: node });
+      if (!pageCovered()) for (const run of uncovered) run();
     };
   }, [active]);
 }
