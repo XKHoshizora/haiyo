@@ -93,13 +93,14 @@ export async function unkeptPromise(
     ...(cards.some(check => check.question === hollow) ? [back] : []),
   ];
   if (!questions.length || stop.aborted || stopped()) return null;
-  if (await reserveOptional(deps, stop)) return null;
+  const day = siteDay(new Date(), deps.config.siteTimezone);
+  if (await reserveOptional(deps, day, stop)) return null;
   if (stop.aborted || stopped()) {
-    await releaseJudgement(deps.db, siteDay(new Date(), deps.config.siteTimezone), "optional").catch(() => {});
+    await releaseJudgement(deps.db, day, "optional").catch(() => {});
     return null;
   }
   if (questions.includes(unkept)) asked();
-  const answers = await askFriendJudge(deps, stateOf(state), questions, stop, true);
+  const answers = await askFriendJudge(deps, stateOf(state), questions, stop, day);
   const answer = answers?.get(unkept.key);
   let repair = false;
   for (const { question, mode, threshold } of cards) {
