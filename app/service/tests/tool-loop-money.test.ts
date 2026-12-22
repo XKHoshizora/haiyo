@@ -1055,7 +1055,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
     // The line about the missing messages belongs to the system, before taking the third for results (a third of it, rounded either way).
     expect([3, 4]).toContain(Math.floor(full / 3) - results);
-    expect(results).toBeGreaterThan(900);
+    expect(results).toBeGreaterThan(850);
     expect(results).toBeLessThan(1100);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
@@ -1063,7 +1063,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect([textsOf(b).length, textsOf(a).length]).toEqual(plans.map(shown));
     // 14 older messages and 6 (one more of each before CARE, two before the set-up's heavier fixed sentences): the definitions and the
     // results' room are planned at 1.5 tokens a weight.
-    expect([textsOf(b).length, textsOf(a).length]).toEqual([15, 7]);
+    expect([textsOf(b).length, textsOf(a).length]).toEqual([14, 6]);
     expect(textsOf(a).at(-1)).toBe("附近有什么好吃的？");
     expect(textsOf(a)).toEqual(textsOf(b).slice(8));
   });

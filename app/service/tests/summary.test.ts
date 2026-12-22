@@ -42,7 +42,7 @@ const model = (id: string, over: Record<string, unknown> = {}) => ({
   outputMicroPerToken: 1,
   // A small context: a conversation of a few dozen long messages no longer fits.
   maxOutputTokens: 300,
-  contextTokens: 3000,
+  contextTokens: 3100,
   vision: false,
   pdf: false,
   reasoning: [],

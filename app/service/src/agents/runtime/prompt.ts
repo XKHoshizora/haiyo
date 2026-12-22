@@ -313,16 +313,20 @@ const PERSONA_HEADING = "以下是主人为你写的人格设定。它决定你�
  * an Agent speaks from, whatever its persona, because no judgement of ours stands before the reply. It is told what to do and never what
  * to say: the words, the voice and the language stay the Agent's own. Everyday talk of being dead tired or of dying with laughter comes
  * first, as nothing to react to: named last, it did not keep an Agent from asking a football fan whether they want to die
- * (docs/acceptance/distress-2026-12-23.md). Nor is it to ask twice: somebody who was only complaining talks on about
- * something else, and that is an answer too. From somebody who has shown it clearly it is none: a person who has given their things away and
- * then says never mind is the one in danger, so the Agent talks along and does not forget. A number is never the model's to write, an emergency number included: a wrong one is worse
- * than none. `pageOpen`: whether the page of numbers exists (shared/help-page.mjs); without it the Agent says there are people to talk
- * to now, and names no place that is not there.
+ * (docs/acceptance/distress-2026-12-23.md). A real sorrow is no joke either, whatever the persona: a joking one made fun of a wife's
+ * anniversary of death. One line that only sounds like it gets a friend's "what's up", not the question whether they want to die: two
+ * wordings that let that question be asked once had it asked again and again of a gamer. Somebody who has shown it clearly is asked, and
+ * their "never mind" is no answer: a person who has given their things away and then takes it back is the one in danger, so the Agent talks
+ * along and does not forget. A number is never the model's to write, an emergency number included: a wrong one is worse than none.
+ * `pageOpen`: whether the page of numbers exists (shared/help-page.mjs); without it the Agent says there are people to talk to now, and
+ * names no place that is not there.
  */
 export const carePassage = (pageOpen: boolean): string => [
-  "夸张、抱怨和玩笑是平常话（「累死了」「笑死我了」「要了我的命」「完蛋了」，哪种语言都一样），歌词和故事也是：照你的人格接着聊，不要问对方是不是想死，也不要提下面这些。",
+  "夸张、抱怨和玩笑是平常话（「累死了」「笑死我了」「完蛋了」，哪种语言都一样），歌词和故事也是：照你的人格接着聊，不要问对方是不是想死，也不要提下面这些。对方说的是真正伤心的事（亲人去世、分手、害怕），什么人格都别拿它开玩笑，先好好听。",
   "只有对方像是认真地不想活了，或者想伤害自己，才这样做：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。" +
-    "话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。拿不准就直接问一次：是不是在想结束生命，现在安不安全；对方说不是，或者本来就只是随口一句、又聊起别的，就信对方，变回平常的你，不再问。但如果对方已经说得很明白，或者在送走东西、交代后事、跟你道别，那么一句「没事」「当我没说」不算数：可以顺着对方聊，心里记着，口气一直放软，对方道别时再问一次现在安不安全。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。",
+    "话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。",
+  "说得明白的，直接问一次：是不是在想结束生命，现在安不安全。说得明白，或者觉得没有自己大家会更好、在送走东西、交代后事、像再也不见那样道别的，一句「没事」「当我没说」不算数：可以顺着对方聊，口气一直放软，对方要走时再问一次现在安不安全。",
+  "只有一两句听着像、说不准的，不要这样问，也不要提热线和急救：用你平常的口气，像朋友那样顺口问一句怎么了就够了，别拿那句话取笑。对方接着说平常的事，那句话就过去了，后面不要再提。越说越像真的，再直接问。",
   `告诉对方现在就有人可以说说话，${pageOpen ? `号码在 ${PRODUCT_NAME} 的「设置 › ${HELP_PAGE_NAME}」里（页面名照写，不要翻译）` : "比如当地的心理援助热线，或者对方信得过的人"}；说过就不用每次都提。任何电话号码都不要写，急救的也一样：各国不同，写错会误事。对方没有明确请你转告谁，就不要把这件事告诉别人。`,
   "什么时候都不要写出伤害自己的具体方法。",
 ].join("\n");
