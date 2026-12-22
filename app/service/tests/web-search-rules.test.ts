@@ -835,7 +835,7 @@ describe("the site's money fuse (the operator's cost insurance)", () => {
   });
 
   it("fed by what the engine says a call cost (Exa's costDollars): the estimate held at call time, replaced by the actual; absent, the estimate stands", async () => {
-    // At Exa's default estimate of $0.013 only one search fits $0.024 — but each really costs $0.0081, so two do, and then
+    // At an estimate of $0.013 only one search fits $0.024 — but each really costs $0.0081, so two do, and then
     // a third does not (0.0162 + 0.013 > 0.024).
     const gateway = scriptedGateway();
     let cost: bigint | undefined = 8100n;
@@ -964,7 +964,7 @@ describe("what people see of the price", () => {
 });
 
 describe("fix round 1 (review websearch2-review.md)", () => {
-  /** The app's own configuration with the web search on and nothing else changed: what ships (Exa, 13 points a search). */
+  /** The app's own configuration with the web search on and nothing else changed: what ships (Exa, 7 points a search). */
   const shipped = (): Config => ({ ...app.deps.config, tools: { ...app.deps.config.tools, web: { ...app.deps.config.tools.web, enabled: true } } });
   /** A running reply of `agent` in `conversationId`, lane `lane`, admitted on its model. */
   async function running(ownerId: string, agent: Awaited<ReturnType<typeof meteredAgent>>, conversationId: string, lane: "own" | "others" | "proactive", config: Config) {
@@ -1013,43 +1013,44 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     return { gate: { held, wait }, heldNow, release };
   };
 
-  it("at the shipped defaults (13 points a search, TOOLS.maxPoints 20, the owner's one number of 300 a day for others' use, nothing of an Agent's own): one search a reply, and 16 replies a day on the owner's own key with a search each — the 16th is admitted at 285 and its search made at 291, though it carries the day to 304, past the number; then no reply for others is admitted — in either lane others cause (review I1: a change of any of the numbers shows here)", async () => {
+  it("at the shipped defaults (7 points a search, TOOLS.maxPoints 20, the owner's one number of 300 a day for others' use, nothing of an Agent's own): two searches a reply, and 23 replies a day on the owner's own key with a search each; the 24th is admitted at 299 and searches no more, then no reply for others is admitted — in either lane others cause (review I1: a change of any of the numbers shows here)", async () => {
     const config = shipped();
-    expect([config.tools.web.pointsMicroPerSearch, config.tools.maxPoints, config.tools.web.perReply]).toEqual([13_000_000, 20, 3]);
+    expect([config.tools.web.pointsMicroPerSearch, config.tools.maxPoints, config.tools.web.perReply]).toEqual([7_000_000, 20, 3]);
     const owner = await signUp(app, "dflta");
     await grant(db, owner.id, 200n * POINT);
     const agent = await providerOf(owner);
     const view = (await api(app, owner, "GET", `/api/agents/${agent.agentId}`)).json;
     expect([Object.hasOwn(view, "othersLimit"), Object.hasOwn(view, "proactiveBudget"), view.chainBudget]).toEqual([false, false, "50"]);
-    // A provider model's reply: 13 ≤ 20, then 26 > 20 — its own bound, though perReply is 3.
+    // A provider model's reply: 7 and 14 ≤ 20, then 21 > 20 — its own bound, though perReply is 3.
     const own = await running(owner.id, agent, agent.conversationId, "own", config);
     await pre(own, config);
+    await pre(own, config);
     await expect(pre(own, config)).rejects.toMatchObject({ by: "reply_cap" });
-    // A site model's reply holding 2 points for its first call: 15, then 28 > 20.
+    // A site model's reply, the same number of searches whatever its model holds.
     const site = await meteredAgent(app, db, owner, PAID);
     const siteRun = await running(owner.id, site, site.conversationId, "own", config);
     await pre(siteRun, config);
+    await pre(siteRun, config);
     await expect(pre(siteRun, config)).rejects.toMatchObject({ by: "reply_cap" });
-    // Replies for others a day, on the owner's own key: each counts 6 (nominal, admitted) and its search 13, so after 15 the day is at
-    // 285; the 16th is admitted (285 < 300, then 291), and its search is made — 291 is below the number, and a search is never refused
-    // for what it would cost (owner's ruling 2026-12-12) — carrying the day to 304. Past the number: the 17th is not admitted
-    // (admission's measure). Either lane alike.
+    // Replies for others a day, on the owner's own key: each counts 6 (nominal, admitted) and its search 7, so after 23 the day is at
+    // 299. The 24th is admitted (299 < 300) and counts 305 with its own 6: past the number, so it answers without a search. Then no
+    // reply is admitted (admission's measure). Either lane alike.
     for (const lane of ["others", "proactive"] as const) {
       const o = await signUp(app, `dflt${lane.slice(0, 2)}o`);
       await grant(db, o.id, 400n * POINT);
       const a = await providerOf(o);
       const g = await group(app, o, `${lane}一`, [await signUp(app, `dflt${lane.slice(0, 2)}a`), await signUp(app, `dflt${lane.slice(0, 2)}b`)]);
-      for (let i = 0; i < 15; i++) {
+      for (let i = 0; i < 23; i++) {
         const day = await running(o.id, a, g, lane, config);
         await pre(day, config);
         await ended(day, config);
       }
-      expect(await othersUseToday(db, config, o.id, new Date())).toBe(285n * POINT);
-      const sixteenth = await running(o.id, a, g, lane, config);
-      expect(await othersUseToday(db, config, o.id, new Date())).toBe(291n * POINT);
-      await pre(sixteenth, config);
-      await ended(sixteenth, config);
-      expect(await othersUseToday(db, config, o.id, new Date())).toBe(304n * POINT);
+      expect(await othersUseToday(db, config, o.id, new Date())).toBe(299n * POINT);
+      const last = await running(o.id, a, g, lane, config);
+      expect(await othersUseToday(db, config, o.id, new Date())).toBe(305n * POINT);
+      await expect(pre(last, config)).rejects.toMatchObject({ by: "lane_budget" });
+      await ended(last, config);
+      expect(await othersUseToday(db, config, o.id, new Date())).toBe(305n * POINT);
       expect(await db.tx((t) => othersAdmission(t, config, o.id, null, new Date()))).toBe("limit");
     }
   });
@@ -1108,12 +1109,12 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     process.env.WEB_SEARCH_API_KEY_ZERO_FUSE = "not-a-real-key";
     try {
       expect(webEngineOf(webConfig({ siteUsdPerDay: 0, apiKeyEnv: "WEB_SEARCH_API_KEY_ZERO_FUSE" }), log)).toBeNull();
-      expect(said).toEqual([JSON.stringify({ metric: "web_search_off", siteMicroUsdPerDay: "0", costMicroUsdPerSearch: 13_000 })]);
-      // A fuse above 0 but below one search's estimate ($0.012 at $0.013) would refuse every search too (re-review N3).
-      expect(webEngineOf(webConfig({ siteUsdPerDay: 0.012, apiKeyEnv: "WEB_SEARCH_API_KEY_ZERO_FUSE" }), log)).toBeNull();
-      expect(said[1]).toBe(JSON.stringify({ metric: "web_search_off", siteMicroUsdPerDay: "12000", costMicroUsdPerSearch: 13_000 }));
+      expect(said).toEqual([JSON.stringify({ metric: "web_search_off", siteMicroUsdPerDay: "0", costMicroUsdPerSearch: 7000 })]);
+      // A fuse above 0 but below one search's estimate ($0.006 at $0.007) would refuse every search too (re-review N3).
+      expect(webEngineOf(webConfig({ siteUsdPerDay: 0.006, apiKeyEnv: "WEB_SEARCH_API_KEY_ZERO_FUSE" }), log)).toBeNull();
+      expect(said[1]).toBe(JSON.stringify({ metric: "web_search_off", siteMicroUsdPerDay: "6000", costMicroUsdPerSearch: 7000 }));
       // One search's worth is enough to be offered.
-      expect(webEngineOf(webConfig({ siteUsdPerDay: 0.013, apiKeyEnv: "WEB_SEARCH_API_KEY_ZERO_FUSE" }), log)?.name).toBe("exa_search");
+      expect(webEngineOf(webConfig({ siteUsdPerDay: 0.007, apiKeyEnv: "WEB_SEARCH_API_KEY_ZERO_FUSE" }), log)?.name).toBe("exa_search");
       expect(said).toHaveLength(2);
     } finally {
       delete process.env.WEB_SEARCH_API_KEY_ZERO_FUSE;

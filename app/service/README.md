@@ -264,12 +264,11 @@ for DeepSeek —: it may only repeat that name, and any other is refused at star
 it was given, so no setting can send another variable — a service secret, the database's address, another vendor's key —
 to the engine or to a proxy; with `enabled` on and that variable empty the search is not offered and one
 line at start says so, as with a `siteUsdPerDay` below one search's `costMicroUsdPerSearch`, 0 among them), `exaType` (Exa's search type: `auto`, the
-default, `lite` or `fast`), `model` (DeepSeek's, default `deepseek-flash`), `pointsMicroPerSearch` (what one search
-costs the owner, fixed, in micro-points — the one value to retune when the engine changes; default by engine, a
-placeholder the product owner sets: 13 000 000 for Exa, its estimate of $0.013 at one micro-USD to 1 000 micro-points,
-the owner's ruling "one point is $0.001 of the upstream's list price"; 770 350 for DeepSeek, the first version's),
-`perReply` (1–20, default 3), `costMicroUsdPerSearch` (the site's estimate of one search's cost in micro-USD, default by
-engine: 13 000 for Exa — $7 a 1 000 searches and $1 a 1 000 pages for the highlights of 6 —, 2 000 for DeepSeek),
+default, `lite` or `fast`), `model` (DeepSeek's, default `deepseek-flash`), `costMicroUsdPerSearch` (the site's estimate of
+one search's cost in micro-USD, default by engine: 7 000 for Exa — $7 a 1 000 searches, the highlights of the first 10 results
+included —, 2 000 for DeepSeek, whose search is billed as its call's tokens alone), `pointsMicroPerSearch` (the most one search
+costs the owner, in micro-points; default that estimate at 1 000 micro-points a micro-USD, the owner's ruling "one point is
+$0.001 of the upstream's list price": 7 points for Exa, 2 for DeepSeek), `perReply` (1–20, default 3),
 `siteUsdPerDay` (the site's money fuse, USD a site day, default 20; Metering, A web search's price), `maxAtOnce` (engine
 calls at once in the service, default 4), `timeoutMs` (1 000–120 000, default 15 000), `maxResults` (1–20, default
 6)); the first version's `perOwnerPerDay` and `sitePerDay` are gone and refused at start, the error naming the key and
@@ -4580,7 +4579,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   pictures sends its description and the chosen pictures to: that engine's vendor, Google for `gemini`, OpenAI for `openai`) and
   `pictureInputPoints` (about what each picture sent adds, `IMAGES.edit.inputPointsMicro` written as `picturePoints` is). Absent
   otherwise: the answer is exactly as before.
-- `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"13"`) — what the form says under 联网搜索 (每次约 n 点).
+- `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"7"`) — what the form says under 联网搜索 (每次约 n 点).
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group
   (`MEMORY.catchUpLines`) — what the client's question under 记忆 says.

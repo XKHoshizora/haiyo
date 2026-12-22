@@ -1,8 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay, siteDayStart } from "../accounts/store.ts";
-import type { Config } from "../config.ts";
+import { MICRO_POINTS_PER_MICRO_USD, type Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import { MICRO_POINTS_PER_MICRO_USD } from "./others.ts";
 
 /**
  * What the site itself spent on site models, per site day: every call settled on one (`usage_records`, source `site`) — replies, memory

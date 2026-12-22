@@ -19,7 +19,7 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, type Answer, type Owner } fro
  * others' daily part, memory's daily amount and the search and picture prices with `siteNumber.set` / `siteNumber.clear`.
  * The page reads `GET /api/admin/site-numbers`. A daily amount changes at the next reset and can be taken back before; a price at once, and
  * a reply keeps the prices it was admitted at; typing errors are refused; every change is in the audit, its receipt and the page's list.
- * The deployment here: 200 points a day, 300 for others, 20 for memory, 13 a search (Exa's default), 25 a picture.
+ * The deployment here: 200 points a day, 300 for others, 20 for memory, 13 a search, 25 a picture.
  */
 
 const M = 1_000_000n;
@@ -29,6 +29,7 @@ const { app, db } = useApp({
     ...METER_ENV,
     RATE_LIMIT_SCALE: "1000",
     FREE_DAILY_POINTS: "200",
+    TOOLS: JSON.stringify({ web: { pointsMicroPerSearch: 13_000_000 } }),
     IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://pictures.example.test/v1", apiKeyEnv: "METER_UPSTREAM_KEY", pointsMicro: 25_000_000, costMicroUsd: 25_000 }, siteUsdPerDay: 5 }),
   },
   agentWorker: false,
