@@ -245,6 +245,35 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect((await command(owner.b, "site.publish", { expected: page.version, models: [{ id: model.id, tier: "paid" }] })).json.error).toBe("price_unknown");
   });
 
+  it("a model whose vendor asks more for a longer prompt is given a window that ends where its price does, so no reply on it costs more than it is charged for", async () => {
+    const owner = await enrolledOwner(app, db);
+    const original = catalogue().models;
+    const stepped = (costUpTo: number | undefined, contextTokens: number) =>
+      replaceCatalogue(original.map((m) => (m.id === "gpt-4.1-mini" ? { ...m, contextTokens, ...(costUpTo === undefined ? {} : { costUpTo }) } : m)), providerFile);
+    const windowOf = async (costUpTo: number | undefined, contextTokens: number) => {
+      stepped(costUpTo, contextTokens);
+      const trialId = await connected(owner.b);
+      const saved = await command(owner.b, "connection.save", { trialId, expected: (await site(owner.b)).version, models: [{ model: "gpt-4.1-mini", tier: "free", audience: "all" }] });
+      expect(saved.status).toBe(200);
+      const model = app.deps.config.siteModels.find((m) => m.id === saved.json.receipt.result.models[0])!;
+      // The price is the one the vendor lists for a prompt of that length.
+      expect([model.inputMicroPerToken, model.outputMicroPerToken]).toEqual([400, 1600]);
+      // A connection to the same address is made once: the next length is tried on a fresh site.
+      await db.query("delete from site_versions; delete from site_connections; delete from site_secrets");
+      await publishSite(db, app.deps.config);
+      return model.contextTokens;
+    };
+    try {
+      expect(await windowOf(100_000, 1_000_000)).toBe(100_000);
+      // A step past the longest window the site gives, a step past the model's own window, and no step: as before.
+      expect(await windowOf(272_000, 1_000_000)).toBe(200_000);
+      expect(await windowOf(100_000, 64_000)).toBe(64_000);
+      expect(await windowOf(undefined, 1_000_000)).toBe(200_000);
+    } finally {
+      replaceCatalogue(original, providerFile);
+    }
+  });
+
   it("the first read offers nothing, a zero can serve both jobs, and a later positive price waits for a choice", async () => {
     const owner = await enrolledOwner(app, db);
     const trialId = await connected(owner.b);
