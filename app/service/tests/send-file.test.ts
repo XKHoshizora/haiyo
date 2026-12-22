@@ -241,6 +241,11 @@ describe("a reply that writes a file carries it", () => {
     const wire = await lastWire(w.owner, w.conv);
     expect(wire.text).toBe("两个文件都在这里。");
     expect((wire.files as Array<{ name: string }>).map((f) => f.name)).toEqual(["周报.md", "名单.csv"]);
+    // Found by a file's name that its words do not hold, a hit brings its files' names: what a list of hits can say of it.
+    for (const where of [`/api/conversations/${w.conv}/search`, "/api/search"]) {
+      const { messages } = (await api(app, w.owner, "GET", `${where}?q=${encodeURIComponent("名单.csv")}`)).json;
+      expect(messages).toMatchObject([{ text: "两个文件都在这里。", files: [{ name: "周报.md" }, { name: "名单.csv" }] }]);
+    }
     // One message, not two.
     const mine = await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [w.conv, w.agent.id]);
     expect(mine.rowCount).toBe(1);
