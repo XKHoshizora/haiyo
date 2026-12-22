@@ -170,6 +170,26 @@ describe("--measure", () => {
     expect(await held("0.6")).toMatchObject({ code: 1, out: expect.stringMatching(/不是他要的放过 2[\s\S]*blind-2 blind-3[\s\S]*FAIL/) });
     expect(await run(["--check", "--dir", folder({ "style-wish": [{ ...said, fits: true }, { ...said, habit: "短", heldout: false }] })])).toMatchObject({ code: 1, out: expect.stringMatching(/要有 previous_reply、owner_line 和 habit[\s\S]*fits 要是 true 或 false/) });
   });
+
+  it("wish with --form-at: a wish counts only if the form question lets it through too; a few wrong ones in a hundred are allowed, and most right ones must stay", async () => {
+    const said = { previous_reply: "很长的一段……", owner_line: "太长了" };
+    // The habit says what it scores: wish, then form.
+    const file = (rows: Array<[number, number, boolean]>) =>
+      join(folder({ blind: rows.map(([w, f, fits], i) => ({ ...said, habit: `第 ${i} 条 ${w} ${f}`, fits, heldout: true })) }), "blind.jsonl");
+    const m = await serve((body) =>
+      answers(body, (key) => {
+        const [w, f] = body.state.habit!.split(" ").slice(-2).map(Number);
+        return (key === "wish" ? w : key === "stance" ? 0 : f) ?? 0;
+      }));
+    const go = (path: string, ...more: string[]) => run(["--measure", "wish", "--heldout", "--at", "0.7", "--file", path, ...more], { JUDGE_URL: m.url, JUDGE_KEY: "k" });
+    const many = (n: number, w: number, f: number, fits: boolean): Array<[number, number, boolean]> => Array.from({ length: n }, () => [w, f, fits]);
+    const good = file([...many(8, 0.9, 0.9, true), ...many(2, 0.9, 0.1, true), ...many(1, 0.9, 0.9, false), ...many(48, 0.9, 0.1, false), ...many(1, 0.1, 0.9, false)]);
+    expect(await go(good)).toMatchObject({ code: 1, out: expect.stringContaining("不是他要的放过 49") });
+    expect(await go(good, "--form-at", "0.4")).toMatchObject({ code: 0, out: expect.stringMatching(/放过 1\/50（至多 2%），对的愿望留下 8\/10[\s\S]*blind-10（[\s\S]*PASS/) });
+    expect(await go(file([...many(10, 0.9, 0.9, true), ...many(2, 0.9, 0.9, false), ...many(48, 0.1, 0.9, false)]), "--form-at", "0.4")).toMatchObject({ code: 1, out: expect.stringContaining("放过 2/50") });
+    expect(await go(file([...many(7, 0.9, 0.9, true), ...many(3, 0.9, 0.1, true), ...many(50, 0.1, 0.9, false)]), "--form-at", "0.4")).toMatchObject({ code: 1, out: expect.stringContaining("留下 7/10") });
+    expect((await run(["--measure", "wish", "--at", "0.7", "--form-at", "0.4"])).code).not.toBe(0);
+  });
 });
 
 describe("--measure ordinary", () => {
