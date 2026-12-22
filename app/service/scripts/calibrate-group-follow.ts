@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { decisionLines } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, type RoomWording } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, whomItCalls, type RoomWording } from "../src/agents/friends/group-decision.ts";
 import { publicCard } from "../src/agents/friends/groups.ts";
 import { groupLine, groupRecord } from "../src/agents/proactive/candidates.ts";
 import { FOLLOW, FOLLOW_WORDING, followQuestion, followScore } from "../src/agents/proactive/follow.ts";
@@ -159,7 +159,7 @@ function roomRequests(item: RoomItem) {
   const seen = decisionLines(lines, { transcriptMessages: 15, transcriptChars: 300 })!;
   const requests = groupQuestions(options, true, { groupTalk: "observe", groupRoomAt: null });
   requests[0]!.questions.push(...roomWordings.map((w) => roomQuestion(w, `${ROOM}_${w}`)));
-  return { options, requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })) };
+  return { options, called: whomItCalls(roster, item.sender, item.message, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })) };
 }
 
 type RoomRead = { item: RoomItem; answers: ReadonlyMap<string, Answer>; whole: boolean };
@@ -172,10 +172,11 @@ function roomTable(reads: readonly RoomRead[], wording: RoomWording, at: number 
   const n = { unanswered: 0, crowded: 0, astray: 0, intruding: 0, lost: 0, adds_anyway: 0, remarks_answered: 0, several: 0, short: 0 };
   const wrong = new Set<string>();
   for (const { item, answers, whole } of reads) for (const proactive of [true, false]) {
-    const options = roomRequests(item).options.map((m) => ({ ...m, proactive }));
+    const { options: all, called } = roomRequests(item);
+    const options = all.map((m) => ({ ...m, proactive }));
     const said = answers.get(`${ROOM}_${wording}`);
     const decide = (groupRoomAt: number | null) =>
-      decideLine(options, said ? new Map([...answers, [ROOM, said]]) : answers, true, { ...rules, groupRoomAt }).picks.map((m) => m.id);
+      decideLine(options, said ? new Map([...answers, [ROOM, said]]) : answers, true, rulesFor({ ...rules, groupRoomAt }, { picked: [], called }, options)).picks.map((m) => m.id);
     const picks = decide(at);
     const anyway = decide(null).length > 0;
     const { label } = item;

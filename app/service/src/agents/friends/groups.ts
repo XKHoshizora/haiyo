@@ -37,7 +37,7 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, toldToStop, waitingQuestion, type Candidate, type Picked } from "./group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -124,7 +124,9 @@ export async function groupPeople(q: Queryable, id: string) {
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
 }
 
-const calledBy = (line: Line): string[] => (line.mentions ?? []).map((m) => m.id);
+const pickedIn = (line: Line): string[] => (line.mentions ?? []).map((m) => m.id);
+/** Whom a line calls (`whomItCalls`). `everybody` is the group's whole roster, not only who may answer. */
+export const calledIn = (everybody: readonly Member[], line: Line): string[] => whomItCalls(everybody, line.sender, line.text, pickedIn(line));
 
 /**
  * The Agents here that a line may not reach, by the rule of every group (runs.ts `triggerInGroup`, proactive/candidates.ts
@@ -138,7 +140,7 @@ export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<
       where m.conversation_id = $1 and m.left_seq is null
         and (exists (select 1 from messages am where am.conversation_id = $1 and am.seq = any($2::bigint[]) and ${refusedInGroup("am.sender_id", "p.id")})
           or (p.id = any($3::uuid[]) and a.group_mentions = 'owner' and p.owner_id <> $4))`,
-    [id, standsFor(line.seq, line.human, line.wrote), calledBy(line), line.sender],
+    [id, standsFor(line.seq, line.human, line.wrote), pickedIn(line), line.sender],
   );
   return new Set(rows.map((r) => r.id));
 }
@@ -146,12 +148,12 @@ export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<
 /** Who may answer a line, in the order to ask about them: whoever has been here since before it and is not `shut` to it. Those are left
  * out altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on them. */
 export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string>) =>
-  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, calledBy(line), line.human).filter((m) => !shut.has(m.id));
+  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, pickedIn(line), line.human).filter((m) => !shut.has(m.id));
 
 /** An owner's own question to their own Agent: answered at their own expense, never from the friends' share. */
 export const isOwners = (line: Line, agent: { ownerId: string }): boolean => line.human && agent.ownerId === line.sender;
 
-/** Hours since anybody last wrote here (since the group was made, when nobody has). A notice is no one's words. */
+/** Hours since anybody last wrote here, taken back since or not (since the group was made, when nobody has). A notice is no one's words. */
 export async function quietHours(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ hours: number }>(
     `select (extract(epoch from now() - coalesce((select m.created_at from messages m where m.conversation_id = c.id and m.kind = 'text'
@@ -341,8 +343,11 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     );
     if (!found.rows[0]) return null;
     const message = { seq, ...found.rows[0] };
-    const roster = (await groupRoster(t, id)).filter((m) => m.joined < seq);
-    return { message, roster, people: await groupPeople(t, id), ranked: answerers(roster, message, await shutTo(t, id, message)) };
+    const everybody = await groupRoster(t, id);
+    const roster = everybody.filter((m) => m.joined < seq);
+    return {
+      message, roster, called: calledIn(everybody, message), people: await groupPeople(t, id), ranked: answerers(roster, message, await shutTo(t, id, message)),
+    };
   });
   if (!snapshot) return null;
   const { message, roster, ranked } = snapshot;
@@ -367,11 +372,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
-  // A line that calls somebody is not put to the room, also when the one it calls cannot answer (today's share is used up, or it is closed to
-  // the asker): the question is not the room's. (An Agent with something of its own to add may still say it, as beside one that answers.)
-  const able = new Set(options.map((m) => m.id));
-  const toOne = (message.mentions ?? []).length > 0 || answerers(roster, message, new Set()).some((m) => m.named && !able.has(m.id));
-  const rules = toOne ? { ...config.friends, groupRoomAt: null } : config.friends;
+  const rules = rulesFor(config.friends, { picked: pickedIn(message), called: snapshot.called }, options);
   const requests = groupQuestions(options, message.human, rules);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));

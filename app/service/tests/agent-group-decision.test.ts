@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { candidates, groupQuestions, groupState, decideLine, type Candidate } from "../src/agents/friends/group-decision.ts";
+import { candidates, groupQuestions, groupState, decideLine, whomItCalls, type Candidate } from "../src/agents/friends/group-decision.ts";
 import { decideGroup, placesAfter, placesToCheck, type GroupCause } from "../src/agents/friends/groups.ts";
 import type { FriendsWorkerDeps } from "../src/agents/friends/worker.ts";
 import type { Answer } from "../src/judge/client.ts";
@@ -110,6 +110,23 @@ it("a name is a whole word, including in writing without spaces, and punctuation
     expect(candidates(members, "9", whole, [])[0]!.id).toBe("5");
     expect(candidates(members, "9", part, ["5"])[0]!.id).toBe("5");
   }
+});
+
+it("whom a line calls: the picked mentions, without any the full handles, without those the names in its words; never its own writer", () => {
+  const here = roster.slice(0, 6).map((m) => ({ ...m, unavailable: m.id === "2" }));
+  const calls = (text: string, mentions: string[] = [], writer = "person") => whomItCalls(here, writer, text, mentions);
+  expect(calls("@人2号 人3号上次推荐的那家店怎么样？", ["2"])).toEqual(["2"]);
+  expect(calls("@OWNER.a2 人3号上次推荐的那家店怎么样？")).toEqual(["2"]);
+  // Whoever is stopped is called all the same, and two names call two.
+  expect(calls("人2号，你觉得选哪个？")).toEqual(["2"]);
+  expect(calls("人2号，人3号上次推荐的那家店怎么样？")).toEqual(["2", "3"]);
+  expect(calls("大家觉得选哪个？")).toEqual([]);
+  // Somebody picked who is no Agent here is called too: nobody else is.
+  expect(calls("@小李 人3号上次推荐的那家店怎么样？", ["li"])).toEqual(["li"]);
+  // A name two of them share says neither which nor, from one of the two, that it means the other.
+  expect(calls("同名，你觉得呢？")).toEqual(["0", "1"]);
+  expect(calls("我是同名。", [], "0")).toEqual(["0", "1"]);
+  expect(calls("我是人3号，@owner.a3，人4号你呢？", [], "3")).toEqual(["4"]);
 });
 
 // Seen on the live site, 2026-12-23: a question to the room, each Agent of four half addressed by it, and nobody answered.

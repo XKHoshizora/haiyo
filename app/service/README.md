@@ -6451,7 +6451,7 @@ for the line and reserves any increase before asking.
 | `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
-| `groupRoomAt` | 0.65 (0–1, or `null`) | At or above this score a person's line asks the room for something any one Agent may take up. When nobody is called, addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
+| `groupRoomAt` | 0.65 (0–1, or `null`) | At or above this score a person's line asks the room for something any one Agent may take up. When the line calls nobody (`whomItCalls`: also not an Agent that cannot answer now), nobody is addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
@@ -6515,8 +6515,8 @@ Whether somebody opens, and who, is a table in code over three plain judgements 
 | --- | --- |
 | nobody has written yet | after a day the longest silent; nothing is asked |
 | `quiet`: a person asked for quiet and has not taken it back | nobody, however long ago |
-| `agent`: the last line asks an Agent it names something | that Agent answers it, at any hour, once |
-| less than a day | nobody; nothing is asked when the last line names no candidate |
+| `agent`: the last line asks the one Agent it calls something | that Agent answers it, at any hour, once |
+| less than a day | nobody; nothing is asked when the last line calls no one Agent that may answer it |
 | `person`: the last line asks one person something, less than three days ago | nobody |
 | anything else | the longest silent |
 
@@ -6526,8 +6526,12 @@ nothing there: it only makes the looks rarer (`start_backoff`). A look that come
 names) and what was said, with neither cards nor hours. Read as one number, `p = min(1 - quiet, max(agent, a day passed ? 1 - person : 0))`: every
 step to an opener is at least `FRIENDS.groupStartAt` sure.
 
-The late answer is an ordinary answer. Who may give it is found as when the line was said (`answerers`: 群里谁能叫, a block, whoever is
-picked with an @, taking part by itself or not), and it gets the place an answer to that line gets (`placesAfter`: `why: "called"` or
+Whom a line calls is settled first, out of everybody here (`whomItCalls`): the Agents picked with an @; without any, the full `@handles` in
+it; without those, the names in its words. A line that calls exactly one may be answered late by that one. When that Agent is stopped,
+spent, closed to the writer or came in after the line, nobody answers in its place, and a line that calls two has no late answer.
+
+The late answer is an ordinary answer. Whether that Agent may give it is found as when the line was said (`answerers`: 群里谁能叫, a block,
+whoever is picked with an @, taking part by itself or not), and it gets the place an answer to that line gets (`placesAfter`: `why: "called"` or
 `"addressed"`). So it reads what the asker can see, an owner's own question is paid as one even with the friend share spent, and a changed
 `groupStart` no longer concerns it. An opener answers nobody and still stands under the last line: its cause carries the people that line
 stands for (`asked`), and what it is shown of the room, its own doings included, begins where the latest of them came in.
@@ -6538,6 +6542,9 @@ observing never takes what an owner's Agents need to answer. At the client it ta
 them are free, and never waits for one (`ask`'s `optional`): the last places stay for a person's line. The lease lasts at least as long
 as the call may. The opener is written as the group's one waiting place (`why: "start"`, `writer: "notice"`, with its `p`), only if nothing
 moved since the lease. The keeper makes the run with every check of its own.
+The last line is the last one that still stands: what was taken back or removed is no question to answer late, and holds nobody back
+afterwards. One that goes while it is being looked at counts as something that moved. How long it has been quiet still counts from
+whoever last wrote.
 A saved opener is held to the setting of the moment: it is let in, checked before each guard call and posted only while `groupStart` is
 `"on"` and its `p` reaches `groupStartAt` (`groupSpeaks`); otherwise its place goes quietly.
 

@@ -561,6 +561,107 @@ describe("a question taken up hours later", () => {
     expect(asked(before)).toEqual([]);
   });
 
+  // Whom the line calls is settled first, out of everybody here. The other name in it is what it is about, not whom it asks.
+  it("a question to an Agent that cannot answer it is answered by no other Agent its words name", async () => {
+    const { id, guest, owner, members } = await withGuest();
+    const [x, y] = members;
+    const called = await mustCreateAgent(app, guest, { name: "来客", handle: `still${++n}z`, proactive: true, model: { source: "site", id: "fast" } });
+    const pair = await api(app, owner, "POST", "/api/agent-friends", { agentId: x!.id, with: called.id });
+    expect(pair.status).toBe(201);
+    await db.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [pair.json.id]);
+    const words = `${y!.name}上次推荐的那家店怎么样？`;
+    const call = () => said(id, owner.id, `@来客 ${words}`, 7, called.id as string);
+    const unanswered = async () => {
+      const from = judge.calls.length;
+      expect(await app.friends.tick()).toBe(0);
+      expect(asked(from)).toEqual([]);
+      expect(await row(id)).toMatchObject({ waiting: [], start_backoff: 0 });
+    };
+    says({ agent: 1 });
+    // It came in after the line.
+    await said(id, owner.id, `@${called.handle as string} ${words}`, 7);
+    expect((await api(app, owner, "POST", `/api/agent-groups/${id}/members`, { memberIds: [called.id] })).status).toBe(200);
+    await quiet(id, 7);
+    await unanswered();
+    // Its owner has paused it here.
+    const pause = async (paused: boolean) => expect((await api(app, guest, "PUT", `/api/agent-groups/${id}/members/${called.id as string}/pause`, { paused })).status).toBe(200);
+    await call();
+    await pause(true);
+    await unanswered();
+    await pause(false);
+    // Only its owner may call it.
+    const callable = (by: string) => db.query("update agents set group_mentions = $2 where principal_id = $1", [called.id, by]);
+    await callable("owner");
+    await call();
+    await unanswered();
+    await callable("members");
+    // It can answer now, and does.
+    await quiet(id, 7);
+    expect(await app.friends.tick()).toBe(1);
+    expect(await run(id)).toMatchObject({ agent_id: called.id, group_cause: { why: "called" } });
+    await answer();
+    // Its owner's share of the day is spent.
+    const paid = await paidReply(db, { agentId: called.id as string, ownerId: guest.id, conversationId: id, lane: "proactive", micro: 150_000_000n });
+    await db.query("update agent_runs set agent_group_revision = 1 where id = $1", [paid]);
+    await call();
+    await unanswered();
+  });
+
+  const lastSeq = async (id: string) => Number((await db.query("select max(seq) as seq from messages where conversation_id = $1 and kind = 'text'", [id])).rows[0]!.seq);
+  const recall = async (who: Actor, id: string) => expect((await api(app, who, "POST", `/api/conversations/${id}/messages/${await lastSeq(id)}/recall`, {})).status).toBe(200);
+
+  it("a question taken back is answered by nobody, and the quiet goes on from the last line that still stands", async () => {
+    const { id, owner, members } = await makeGroup();
+    const [x, y] = members;
+    await said(id, x!.id, "早。", 8);
+    await said(id, owner.id, `${y!.name}，TAKEN-BACK 那家店在哪？`, 0);
+    await recall(owner, id);
+    await age(id, 7);
+    // How long it has been quiet still counts from whoever last wrote, and that was not a day ago.
+    await db.query("update messages set created_at = now() - interval '30 hours' where conversation_id = $1 and sender_id = $2", [id, x!.id]);
+    says({ agent: 1 });
+    const from = judge.calls.length;
+    expect(await app.friends.tick()).toBe(0);
+    expect(asked(from)).toEqual([]);
+    // A day after, somebody brings something up, as after any other line: never whoever's words stand last.
+    await age(id, 25);
+    says();
+    expect(await app.friends.tick()).toBe(1);
+    expect(await run(id)).toMatchObject({ agent_id: y!.id, group_cause: { why: "start" } });
+    expect(asked(from)).toHaveLength(1);
+    expect(asked(from)[0]!.state).not.toContain("TAKEN-BACK");
+    await answer();
+    // What was taken back stands between nobody and the question before it.
+    await said(id, owner.id, `${y!.name}，那家店在哪？`, 0);
+    const seq = await lastSeq(id);
+    await said(id, owner.id, "算了。", 0);
+    await recall(owner, id);
+    await age(id, 7);
+    await db.query("update agent_groups set start_backoff = 0 where conversation_id = $1", [id]);
+    says({ agent: 1 });
+    expect(await app.friends.tick()).toBe(1);
+    expect(await run(id)).toMatchObject({ agent_id: y!.id, group_cause: { seq, why: "addressed" } });
+  });
+
+  it("a question taken back while the group is looked at gives nobody a place", async () => {
+    const { id, owner, members } = await makeGroup();
+    await said(id, owner.id, `${members[1]!.name}，那家店在哪？`, 0);
+    await quiet(id, 7);
+    says({ agent: 1 });
+    const lease = (await leaseQuietGroup(deps()))!;
+    const original = judge.ask;
+    judge.ask = async (...call) => {
+      await recall(owner, id);
+      return original.apply(judge, call);
+    };
+    try {
+      expect(await decideGroupStart(deps(), lease)).toEqual({ nobody: "moved" });
+    } finally {
+      judge.ask = original;
+    }
+    expect(await row(id)).toMatchObject({ waiting: [], start_backoff: 0, start_lease_token: null });
+  });
+
   it("the owner's own is paid as the owner's, whatever is left of the friends' share, and whether or not that Agent takes part by itself", async () => {
     const { id, guest, owner, members } = await withGuest();
     const y = members[1]!;

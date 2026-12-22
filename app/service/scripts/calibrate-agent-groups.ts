@@ -3,7 +3,7 @@
 import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
 import { answeredAll, HUSH, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine } from "../src/agents/friends/group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, rulesFor, whomItCalls } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
   [
@@ -83,7 +83,8 @@ async function measure(half: number) {
         owed = [...new Set([...wanted, ...owed])];
         const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
         const room = roster.map((m) => ({ name: options.find((o) => o.id === m.id)?.label ?? m.name, owner: host, persona: "" }));
-        const requests = groupQuestions(options, !agent, rules);
+        const held = rulesFor(rules, { picked, called: whomItCalls(roster, writer, text, picked) }, options);
+        const requests = groupQuestions(options, !agent, held);
         const questions = requests.flatMap((r) => r.questions);
         const answers = new Map<string, Answer>();
         for (const request of requests) {
@@ -101,7 +102,7 @@ async function measure(half: number) {
         lines.push(latest);
         counts.judgements++;
         if (!answeredAll(answers, questions)) counts.failed++;
-        const { picks } = decideLine(options, answers, !agent, rules);
+        const { picks } = decideLine(options, answers, !agent, held);
         const next = [...new Set([...picks.map((m) => m.id), ...pending])];
         counts.missed += owed.filter((id) => !next.includes(id)).length;
         counts.wrong += next.filter((id) => !owed.includes(id)).length;
