@@ -35,12 +35,13 @@ if (folder) {
 
     /**
      * `src/…:line` of the service's code that sent this, "test" for a test's own, "migrations" for the migration runner's (some files take
-     * migrations back and forth: the larger account's work), null when no frame is ours.
+     * migrations back and forth) and for the grants `migrate` gives after them (db-role.ts): both the larger account's work. Null when no
+     * frame is ours.
      */
     const sentFrom = () => {
       const stack = new Error().stack ?? "";
       by ??= /\/app\/service\/(tests\/[^)\s]+?\.test\.ts)/.exec(stack.replaceAll("\\", "/"))?.[1] ?? null;
-      if (/[\\/]node-pg-migrate[\\/]/.test(stack)) return "migrations";
+      if (/[\\/]node-pg-migrate[\\/]|\b(?:grantSmallRole|makeSmallRole)\b/.test(stack)) return "migrations";
       for (const line of stack.split("\n").slice(1)) {
         const text = line.replaceAll("\\", "/");
         if (text.includes("/node_modules/") || text.includes("/scripts/dev/service-role/")) continue;

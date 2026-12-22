@@ -58,6 +58,8 @@ const bare = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/
 const firstWord = (text) => /^\(*\s*([a-z]+)/i.exec(bare(text))?.[1].toLowerCase() ?? "";
 const PLANNED = new Set(["select", "insert", "update", "delete", "with", "values", "merge"]);
 const TRANSACTION = new Set(["begin", "start", "commit", "rollback", "savepoint", "release", ""]);
+/** Sent to be refused: how `database:account` (src/cli.ts) shows which account the server has. Refused like the rest, but no finding. */
+const MEANT_TO_BE_REFUSED = "delete from balance_ledger where false";
 const RUN_WHOLE = new Set(["lock", "set", "listen", "unlisten", "notify", "show", "reset"]);
 
 /** Null when the role may send it; else Postgres's own words. Nothing is ever changed: planned only, or run (`forReal`) and rolled back. */
@@ -118,7 +120,9 @@ try {
 
     say(`${statements.size} different statements sent by the service's own code: ${kinds.planned} planned, ${kinds.run} run and rolled back (lock, set, listen), ${kinds.transaction} begin/commit/savepoint`);
     if (migrations.size > 0) say(`(and ${migrations.size} that migrations sent in those files: the larger account's, not looked at)`);
-    say(`refused to the smaller role: ${refusals.length}`);
+    const asked = refusals.length;
+    refusals = refusals.filter((r) => r.text !== MEANT_TO_BE_REFUSED);
+    say(`refused to the smaller role: ${refusals.length}${asked > refusals.length ? " (and the one that is sent to be refused)" : ""}`);
     for (const r of refusals) say(`  ${r.message} — ${[...r.from].join(", ")}\n      ${bare(r.text).replace(/\s+/g, " ").slice(0, 200)}`);
     say(`only a table's owner could send (by their first word): ${owners.length}`);
     for (const r of owners) say(`  ${[...r.from].join(", ")}\n      ${bare(r.text).replace(/\s+/g, " ").slice(0, 200)}`);

@@ -1,7 +1,8 @@
 # The running service gets a database account of smaller privileges (2026-12-23)
 
-Owed before the real site gets a second human administrator (`2026-12-07-admin-foundation.md` §2e, §4.4). Only the proof below exists;
-nothing about how a site runs has changed. Paths are under `app/service/` unless they say otherwise.
+Owed before the real site gets a second human administrator (`2026-12-07-admin-foundation.md` §2e, §4.4). Built the same day
+(`src/db-role.ts`) and switched on nowhere: a site without the new variable runs as before. How to switch it on, check it and go back:
+`app/deploy/README.md`, A smaller database account. Paths are under `app/service/` unless they say otherwise.
 
 **Today.** One account does everything: `DATABASE_URL`, on Railway the all-powerful `postgres` (§2e there). The container starts with `migrate` and then
 the server, both with it (`app/deploy/Dockerfile:70`; `src/cli.ts:78`; `src/migrate.ts:13` applies all pending files in one transaction).
@@ -34,8 +35,8 @@ temporary functions (085), writing `pgmigrations`, and `migrate:down`.
   exactly as today, so development machines and tests need nothing.
 - `migrate` and `migrate:down` connect with the first. After applying, `migrate` makes the small account if it is missing, with the name
   and password in `DATABASE_URL` (login, no superuser, no right to create databases or roles), and gives it the list above
-  (`scripts/dev/service-role/grants.mjs` is that list today), in one transaction and on every deploy: a new table works at once, and
-  nobody ever types SQL.
+  (`src/db-role.ts`), in one transaction and on every deploy; default rights make a table of a later migration usable the moment it
+  exists. All under the migration lock, so two deploys at once take turns. Nobody ever types SQL.
 - The start command becomes `migrate && exec env -u MIGRATION_DATABASE_URL node … server.js`: the server's process never holds the large
   account. The earlier design wanted migrations out of the service's start because the credential would lie beside the server; dropping
   it before the server exists meets that reason with no second service and keeps "a failed migration serves nothing". Railway's
@@ -44,22 +45,25 @@ temporary functions (085), writing `pgmigrations`, and `migrate:down`.
   would take the credential out of this service's settings too.
 - `MIGRATION_DATABASE_URL` joins `SERVICE_SECRET_VARIABLES` (`src/config.ts:64`). The other maintenance commands work with the small
   account. The trigger of 092 stays as a second lock.
+- The server says once in its log which account it runs as: a warning when it is the large one after all, or when the large address
+  reached its environment. It starts in any case.
 
 **The proof (`scripts/dev/service-role/`).** `record.cjs` writes down every statement the service's own code sends while ordinary
 integration files run; `check.mjs` asks Postgres, on a database of its own, which of them the small list would refuse. The test account of
 a lane may not create a second account, so there the one account gives up its own rights, and each statement is planned (which checks
-every right on a table) and not run. **56 test files, 1541 different statements, from 204 of the 227 source files that hold any: none
+every right on a table) and not run. **81 test files, 1776 different statements, from 222 of the 228 source files that hold any: none
 refused, none that only an owner could send.** 37 controls came out as they must: 29 refused (`delete from balance_ledger`, `truncate`,
-`create table`, `setval` …), 8 allowed. None of the 20 trigger functions writes what the list forbids. Not reached: 23 source files, the
-assistants connected by address (`src/agents/external/cloud/`) and parts of memory and errands among them. A search of all of `src/`
+`create table`, `setval` …), 8 allowed. None of the 20 trigger functions writes what the list forbids. Not reached: `first-look.ts`,
+`occasion.ts`, `mcp/server.ts`, `memory/sweep.ts`, `site-recipients.ts` and `db.ts` itself. A search of all of `src/`
 covers those too: no update, delete, truncate or row lock on an add-only table, no removal from the three others, nothing only an owner
 could send; and the places that build a table's name to write to it (`src/accounts/erase.ts:304`, `src/accounts/store.ts:257`,
 `src/memory/write.ts:158`) name none of them. So the list can be granted without changing a statement of the service.
 
-**Not proven: a login that really is another account**, with the statements run and not planned. That is the first step of the build: in
-the cloud's tests, where the database account may create others, `useApp` gives the app the small account and keeps the large one for the
-tests' own statements (they clean up tables the app may not). The whole suite then runs that way on every push, and a refused statement
-is a failed test.
+**A login that really is another account**, with the statements run and not planned, is the workflow's job "service tests on the small
+database account" (`.github/workflows/ci.yml`, `tests/small-role-files.txt`): there the database account may create others, `useApp` gives
+the app the small account and keeps the large one for the tests' own statements (they clean up tables the app may not), and a refused
+statement fails its file, also one whose error the service caught. Its 43 files reach the same 222 source files. It has not run yet:
+the first push does it.
 
 **Two things to know.** Rows a foreign key removes are removed as the table's owner, whatever the service may do; none of the add-only
 tables is reached that way. And a backup carries the grants but not the account: restore, then `migrate`, which makes both again.
