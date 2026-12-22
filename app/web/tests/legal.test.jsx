@@ -193,9 +193,9 @@ describe("the texts", () => {
   // and a PDF drawn in the reader's browser; what Agents keep of files, timers and how their owner likes to be spoken to; the vendors'
   // caching; that an Agent's owner reads its chats with others; and that usage and run records outlive the account.
   const FACTS_1223 = {
-    zh: ["两分钟内可以撤回", "已经送到手机上的通知", "Agent 已经说出的回答", "由我们自己的服务器读出", "PDF 在你的浏览器里画出来", "都不经过别的公司", "做文件用的原始内容", "到点做的事", "怎么跟你说话", "用上了", "这周记下的", "刷屏", "由外部服务商提供", "没有人 @ Agent 时也一样", "先留着，下次接着用", "主人能看到全部内容", "保险箱以外的笔记", "在投票和认领里选了什么", "满了就不能再发新文件", "30 天后清掉", "用量、点数变动和运行记录", "云端助手", "你的消息被管理员移除"],
-    en: ["within two minutes", "a notification already delivered to a phone", "an answer an Agent has already given", "our own server reads", "a PDF is drawn in your browser", "None of this goes to another company", "the original content it was made from", "do at a set time", "how you like the Agent to speak to you", "用上了", "这周记下的", "floods a group", "from an outside provider", "even when nobody @-mentions an Agent", "keep it for a while to use again", "owner can see everything in it", "notes outside the vault", "what you chose in polls and sign-ups", "once it is full no new file can be sent", "cleared after 30 days", "Usage, points changes and run records", "assistant in the cloud", "an administrator removes a message of yours"],
-    ja: ["2 分以内なら取り消せます", "すでに端末に届いた通知", "Agent がすでに述べた回答", "本サービス自身のサーバーが", "PDF は利用者のブラウザの中で描画", "他の会社を経由しません", "作成に使った元の内容", "決まった時刻にすること", "話し方の好み", "用上了", "这周记下的", "連投", "外部の事業者が提供", "誰も @ で Agent を呼んでいないときも", "しばらく保持し、次回に再利用", "オーナーはその内容をすべて見ることができ", "保管庫の外にあるメモ", "投票や分担の募集で何を選んだか", "上限に達すると新しいファイルは送れません", "30 日後に消去", "利用量、ポイントの増減、実行記録", "クラウド上の AI アシスタント", "管理者が利用者のメッセージを削除"],
+    zh: ["两分钟内可以撤回", "设好的定时会停掉，还没发出的托办会撤回", "已经送到手机上的通知", "Agent 已经说出的回答", "由我们自己的服务器读出", "PDF 在你的浏览器里画出来", "都不经过别的公司", "做文件用的原始内容", "到点做的事", "怎么跟你说话", "用上了", "这周记下的", "刷屏", "由外部服务商提供", "没有人 @ Agent 时也一样", "先留着，下次接着用", "主人能看到全部内容", "保险箱以外的笔记", "在投票和认领里选了什么", "满了就不能再发新文件", "30 天后清掉", "用量、点数变动和运行记录", "云端助手", "你的消息被管理员移除"],
+    en: ["within two minutes", "a timer set because of it is stopped, and an errand not sent yet is withdrawn", "a notification already delivered to a phone", "an answer an Agent has already given", "our own server reads", "a PDF is drawn in your browser", "None of this goes to another company", "the original content it was made from", "do at a set time", "how you like the Agent to speak to you", "用上了", "这周记下的", "floods a group", "from an outside provider", "even when nobody @-mentions an Agent", "keep it for a while to use again", "owner can see everything in it", "notes outside the vault", "what you chose in polls and sign-ups", "once it is full no new file can be sent", "cleared after 30 days", "Usage, points changes and run records", "assistant in the cloud", "an administrator removes a message of yours"],
+    ja: ["2 分以内なら取り消せます", "予定は止まり、まだ送っていない托办は取り消されます", "すでに端末に届いた通知", "Agent がすでに述べた回答", "本サービス自身のサーバーが", "PDF は利用者のブラウザの中で描画", "他の会社を経由しません", "作成に使った元の内容", "決まった時刻にすること", "話し方の好み", "用上了", "这周记下的", "連投", "外部の事業者が提供", "誰も @ で Agent を呼んでいないときも", "しばらく保持し、次回に再利用", "オーナーはその内容をすべて見ることができ", "保管庫の外にあるメモ", "投票や分担の募集で何を選んだか", "上限に達すると新しいファイルは送れません", "30 日後に消去", "利用量、ポイントの増減、実行記録", "クラウド上の AI アシスタント", "管理者が利用者のメッセージを削除"],
   };
   // What they said until then and is no longer so: a sent message could not be taken back; only an owner's own chat sent recordings to a
   // model; an Agent read only text files; usage and run records went with the account.
@@ -304,21 +304,25 @@ describe("the public pages", () => {
     let finish;
     const getRecipients = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
     mount({ ...pending(), getRecipients });
-    expect(await screen.findByText("正在读取名单…")).toBeTruthy();
+    // The list is read, and said, in the page's language: the service's own words, or their translations.
+    const said = {
+      zh: { reading: "正在读取名单…", label: "目前接收内容的服务商", has: ["OpenAI（美国）", "聊天和起草设定、画图", "relay.co.uk", "阿里云（中国）", "是否用于训练模型还不清楚", "可能用于训练模型", "默认不用于训练模型"] },
+      en: { reading: "Reading the list…", label: "Providers that receive content now", has: ["OpenAI (United States)", "chat and drafting personas; drawing pictures", "relay.co.uk", "Alibaba Cloud (China)", "Whether it is used to train models is not clear", "May be used to train models", "Not used to train models by default"] },
+      ja: { reading: "一覧を読み込み中…", label: "現在内容を受け取る提供者", has: ["OpenAI（アメリカ）", "会話と設定の下書き、画像の生成", "relay.co.uk", "Alibaba Cloud（中国）", "モデルの学習に使われるかどうかは不明です", "モデルの学習に使われる可能性があります", "初期設定ではモデルの学習に使われません"] },
+    }[lang];
+    expect(await screen.findByText(said.reading)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/站点模型的服务商名称|names of the site models' providers|本サービスのモデルの提供者名/);
     await waitFor(() => expect(getRecipients).toHaveBeenCalledTimes(1));
     await act(async () => finish({ recipients: [
-      { company: "OpenAI", country: "美国", purposes: ["聊天", "画图"], trainsOnApiContent: "no", termsUrl: "https://openai.com/policies/services-agreement/" },
-      { company: "relay.co.uk", country: null, purposes: ["聊天"], trainsOnApiContent: "unknown", termsUrl: null },
-      { company: "另一个服务商", country: null, purposes: ["联网搜索"], trainsOnApiContent: "yes", termsUrl: null },
+      { company: "OpenAI", country: "美国", purposes: ["聊天和起草设定", "画图"], trainsOnApiContent: "no", termsUrl: "https://openai.com/policies/services-agreement/" },
+      { company: "relay.co.uk", country: null, purposes: ["一个新用途"], trainsOnApiContent: "unknown", termsUrl: null },
+      { company: "阿里云", country: "中国", purposes: ["联网搜索"], trainsOnApiContent: "yes", termsUrl: null },
     ] }));
-    const list = screen.getByRole("list", { name: "目前接收内容的服务商" });
-    expect(list.textContent).toContain("OpenAI（美国）");
-    expect(list.textContent).toContain("聊天、画图");
-    expect(list.textContent).toContain("relay.co.uk");
-    expect(list.textContent).toContain("是否用于训练模型还不清楚");
-    expect(list.textContent).toContain("可能用于训练模型");
-    expect(list.textContent).toContain("默认不用于训练模型");
+    const list = screen.getByRole("list", { name: said.label });
+    for (const words of said.has) expect([lang, words, list.textContent.includes(words)]).toEqual([lang, words, true]);
+    // (A use this page has no words for yet is said as the service says it, never left out.)
+    expect(list.textContent).toContain("一个新用途");
+    if (lang === "en") expect(list.textContent.replace("一个新用途", "")).not.toMatch(/\p{Script=Han}/u);
     expect(within(list).getByRole("link").href).toBe("https://openai.com/policies/services-agreement/");
     expect(document.querySelectorAll("mark.legal-todo").length).toBeGreaterThan(0);
     expect(getRecipients).toHaveBeenCalledTimes(1);

@@ -4601,8 +4601,9 @@ Public, including before consent. The privacy page reads `{recipients: [{company
 One row per company in the running site configuration, with Chinese purposes. Country and terms URL are null when unknown.
 Training is `yes`, `no` (default policy) or `unknown` (including an opt-out whose setting the site cannot see).
 A relay is named by its registrable domain and its model's lab by the catalogue. The list includes withdrawn models
-still used by Agents, site memory choices and jobs, available tools and text-bearing push. It excludes private trials
-and personal providers. No host paths, credentials, model ids, user ids or counts are returned.
+still used by Agents, site memory choices and jobs, available tools, text-bearing push and the mail service. A private trial
+is listed once other people's words reach it (its Agent is where they talk, or it tidies the operator's memory); personal
+providers never are. The page says each row in its reader's language (`app/shared/recipient-words.json`). No host paths, credentials, model ids, user ids or counts are returned.
 
 #### `GET /api/site`
 
