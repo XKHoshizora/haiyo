@@ -79,15 +79,39 @@ it("a reminder set from a recalled message stops with it: the line says 已停�
   const shown = (await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/timers`)).json.timers;
   expect(shown).toMatchObject([{ id: made.made.id, state: "stopped", what: TIMER_OF_RECALLED, next: null }]);
   expect(await holding(word)).toEqual([]);
-  // The run that was about to begin has nothing to do: it ends, no model is asked, nothing is said.
-  expect(await app.agentWorker.runOnce()).toBe(true);
-  expect((await db.query("select status, error from agent_runs where id = $1", [waiting])).rows[0]).toEqual({ status: "cancelled", error: null });
+  // The run that was about to begin is stopped with it, as the reply to a recalled message is: no model is asked, nothing is said.
+  expect(await app.agentWorker.runOnce()).toBe(false);
+  expect((await db.query("select status, error from agent_runs where id = $1", [waiting])).rows[0]).toEqual({ status: "stopped", error: null });
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [agent.conversationId, agent.id])).rowCount).toBe(0);
   // The model was still being asked about it when it was recalled: nothing is set.
   expect(await set({ ...o, seq })).toBe("taken_back");
 }, 60_000);
 
-it("an operator's removal stops a reminder set from the message too, and says so in its own words; a reminder of another message stays", async () => {
+it("a reminder already being written when its message is recalled is not said", async () => {
+  const owner = await signUp(app, "madefiring");
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+  const word = `w${randomUUID().slice(0, 8)}`;
+  const seq = await say(owner, agent.conversationId, word);
+  const o = { agentId: agent.id, ownerId: owner.id, conversationId: agent.conversationId, seq, text: word };
+  const made = await set(o);
+  if (typeof made === "string" || !("made" in made)) throw new Error("no timer");
+  await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [agent.conversationId]);
+  const run = await fired(made.made, o, "queued");
+  const hold = gateway.hangAfter("提醒你");
+  const working = app.agentWorker.runOnce();
+  await hold.reached;
+  try {
+    await recall(owner, agent.conversationId, seq);
+  } finally {
+    hold.release("一声");
+    await working;
+  }
+  expect((await db.query("select status, error from agent_runs where id = $1", [run])).rows[0]).toEqual({ status: "stopped", error: null });
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [agent.conversationId, agent.id])).rowCount).toBe(0);
+  expect(await holding(word)).toEqual([]);
+}, 60_000);
+
+it("an operator's removal stops a reminder set from the message too, and says so in its own words; one that was about to come does nothing; a reminder of another message stays", async () => {
   const owner = await signUp(app, "madeadmin");
   const peer = await signUp(app, "madepeer");
   const third = await signUp(app, `${peer.handle}c`);
@@ -98,8 +122,10 @@ it("an operator's removal stops a reminder set from the message too, and says so
   const seq = await say(owner, g, word);
   const other = await say(owner, g, "另一句");
   const base = { agentId: agent.id, ownerId: owner.id, conversationId: g };
-  await set({ ...base, seq, text: word });
+  const made = await set({ ...base, seq, text: word });
+  if (typeof made === "string" || !("made" in made)) throw new Error("no timer");
   await set({ ...base, seq: other, text: "另一件" });
+  const waiting = await fired(made.made, { ...base, seq, text: word }, "queued");
   const m = (await db.query<{ id: string; at: Date }>("select id::text, created_at as at from messages where conversation_id = $1 and seq = $2", [g, seq])).rows[0]!;
   const out = await db.tx(async (t) => {
     await t.query(`update messages set body = '{"removed": true}'::jsonb, removed_at = now() where id = $1`, [m.id]);
@@ -111,6 +137,10 @@ it("an operator's removal stops a reminder set from the message too, and says so
     { what: "另一件", said: "另一件", state: "on" },
   ]);
   expect(await holding(word)).toEqual([]);
+  // The run that was about to begin has nothing to do: it ends, no model is asked, nothing is said.
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  expect((await db.query("select status, error from agent_runs where id = $1", [waiting])).rows[0]).toEqual({ status: "cancelled", error: null });
+  expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [g, agent.id])).rowCount).toBe(0);
 }, 60_000);
 
 it.each(["drafting", "holding"] as const)("an errand a recalled message asked for is withdrawn while it is %s: nothing goes out, its opening is not shown any more, and the names typed in it are forgotten", async (state) => {

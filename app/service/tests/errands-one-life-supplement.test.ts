@@ -15,6 +15,7 @@ import type { ErrandsDeps } from "../src/errands/seams.ts";
 import { haltPerson } from "../src/errands/person-close.ts";
 import { lockErrand, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { recallMessage } from "../src/messages/recall.ts";
 import { api } from "./helpers/actors.ts";
 import { HOLD, oneLife } from "./errands-one-life-harness.ts";
 
@@ -289,6 +290,52 @@ describe("§4: 撤回 is bound to the preview shown — the supplement's own win
     expect((await sendNow(id, { version: before.version, holdUntil: other })).status).toBe(404);
     expect((await sendNow(id, { version: before.version, holdUntil: before.holdUntil })).outcome).toBe("posted");
     expect((await h.xPosts(s)).map((p) => p.text)).toContain(SUPPLEMENT);
+  });
+});
+
+describe("a supplement whose message was recalled never reaches P", () => {
+  /** The message A's supplement came from: its seq in A–X. */
+  const saidAt = async (id: string) =>
+    (await db.query<{ seq: number }>("select call_seqs[1]::int as seq from errand_extensions where errand_id = $1 and revision = 1", [id])).rows[0]!.seq;
+  /** Nothing of the supplement is left; the card stands as it did before it, and nobody was told a thing. */
+  async function untouched(id: string, s: string): Promise<void> {
+    expect((await h.cardOf(id)).supplement).toBeNull();
+    expect((await db.query("select 1 from errand_extensions where errand_id = $1", [id])).rowCount).toBe(0);
+    expect(await h.errandRow(id)).toMatchObject({ state: "open", revision: 0 });
+    expect((await h.xPosts(s)).length).toBe(1);
+    expect(await h.linesOf(id)).toEqual([]);
+    expect(await h.queuedOf(id)).toEqual([]);
+  }
+
+  test("recalled while X is writing it: it is not held for A's look, and no timer posts it", async () => {
+    const { id, s } = await h.openCard();
+    expect(pair((await askTurn("再跟小周说一句，顺便带上三脚架")).got)).toEqual({ state: "extended", reason: "staged" });
+    const seq = await saidAt(id);
+    const hold = w.gateway.hang();
+    const running = w.app.agentWorker.runOnce();
+    await hold.reached;
+    expect((await api(w.app, w.a, "POST", `/api/conversations/${w.x.own}/messages/${seq}/recall`, {})).status).toBe(200);
+    hold.release(SUPPLEMENT);
+    await running;
+    await h.idle();
+    await untouched(id, s);
+    expect(await timer(id)).toBe("not_holding");
+    await untouched(id, s);
+    // (What A asks next is a supplement of its own.)
+    await held(id);
+    expect(await timer(id)).toBe("posted");
+  });
+
+  test.each(["the hold's timer", "立即发送"] as const)("recalled while it is held, the service stopping before it was withdrawn: %s posts nothing and takes it away", async (by) => {
+    const { id, s } = await h.openCard();
+    await held(id);
+    const before = await shown(id);
+    // (The recall's commit alone: what the route does after it never came.)
+    const seq = await saidAt(id);
+    await db.tx((t) => recallMessage(t, w.a.id, w.x.own, seq));
+    if (by === "立即发送") expect((await sendNow(id, { version: before.version, holdUntil: before.holdUntil })).status).toBe(404);
+    else expect(await timer(id)).toBe("not_holding");
+    await untouched(id, s);
   });
 });
 

@@ -18,7 +18,7 @@ import { exactTs } from "../src/memory/write.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { getMessage } from "../src/messages/read.ts";
 import type { ModelGateway } from "../src/models/gateway.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -563,5 +563,38 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     // (No page handed: nothing beside the text — `webFields` writes nothing, as for a step's reply.)
     expect(plain).toEqual({ text: "我主人补充一下：五月二号到六号他都有空。" });
     await dropQueued(q.errand.id);
+  });
+});
+
+describe("an addition whose message was recalled while X was writing it", () => {
+  test.each([
+    ["clean", "我主人补充一下：五月二号到六号他都有空。"],
+    ["hit", `我主人说：${NEVER.vault}。`],
+  ])("is never said, and goes as if it had never been asked — words the privacy checks would stop too (%s): the thread stays open where it was, and X's own turn is taken", async (tag, text) => {
+    const r = await extensionReady(`rc${tag}`);
+    // (X's own turn was waiting behind the addition.)
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'step', 1)", [r.errand.id]);
+    const seq = (await db.query<{ seq: number }>("select call_seqs[1]::int as seq from errand_extensions where errand_id = $1 and revision = 2", [r.errand.id])).rows[0]!.seq;
+    let recalled = 0;
+    const w = rig({
+      beforeCall: async () => {
+        recalled = (await api(app, r.a, "POST", `/api/conversations/${r.own}/messages/${seq}/recall`, {})).status;
+      },
+    });
+    w.gateway.reply(text);
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(recalled).toBe(200);
+
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
+    expect((await readErrand(db, r.errand.id))!).toMatchObject({ state: "open", revision: 1, notesRevision: 1, extensions: 0 });
+    // Nothing of it is left: not its row, not the note it would have released, not its place among what A asked for.
+    expect(await readExtension(db, r.errand.id, 2)).toBeNull();
+    expect((await db.query("select 1 from errand_notes where errand_id = $1 and revision = 2", [r.errand.id])).rowCount).toBe(0);
+    expect((await db.query("select revision from errand_instructions where errand_id = $1 and max_seq = $2", [r.errand.id, seq])).rows).toEqual([{ revision: null }]);
+    // Neither owner is told anything, and it is not written again.
+    expect((await db.query("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [r.errand.id])).rows).toEqual([]);
+    expect(await extensionRuns(r.errand.id)).toEqual([{ status: "cancelled", error: "errand_ended" }]);
+    expect((await db.query("select errand_step from agent_runs where errand_id = $1 and status = 'queued'", [r.errand.id])).rows).toEqual([{ errand_step: "step" }]);
+    await dropQueued(r.errand.id);
   });
 });

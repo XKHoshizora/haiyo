@@ -103,14 +103,22 @@ const toMembership = (r: MembershipDbRow): Membership => ({
 });
 
 /**
+ * SQL: whether a message of `conversation` at one of `seqs` (SQL expressions: a uuid, a `bigint[]`) was recalled by its sender or removed by an
+ * operator. The one rule, for `takenBack` below and for a post that makes a statement anyway and asks this beside it (errands/opening.ts,
+ * errands/extension.ts: what an errand's Agent wrote from the message is about to go out).
+ */
+export const takenBackSql = (conversation: string, seqs: string): string =>
+  `exists (select 1 from messages gone where gone.conversation_id = ${conversation} and gone.seq = any(${seqs}) and gone.removed_at is not null)`;
+
+/**
  * Whether a message of `seqs` in `conversationId` was recalled by its sender or removed by an operator. For what is made FROM a message some
  * time after it was read (a timer, an errand: a model or the judgement was asked meanwhile), in the transaction that makes it, once the
  * conversation's key is held (`lockConversationKeys`): a recall holds the conversation's row, so it is wholly before this or wholly after —
  * and then finds what was made (messages/removed.ts, errands/opening.ts `withdrawRecalled`).
  */
 export async function takenBack(q: Queryable, conversationId: string, seqs: readonly number[]): Promise<boolean> {
-  const { rowCount } = await q.query("select 1 from messages where conversation_id = $1 and seq = any($2::bigint[]) and removed_at is not null limit 1", [conversationId, [...seqs]]);
-  return (rowCount ?? 0) > 0;
+  const { rows } = await q.query<{ gone: boolean }>(`select ${takenBackSql("$1", "$2::bigint[]")} as gone`, [conversationId, [...seqs]]);
+  return rows[0]!.gone;
 }
 
 /**
