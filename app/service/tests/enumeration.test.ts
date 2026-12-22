@@ -199,6 +199,9 @@ describe("enumeration: an existing id that is not yours is answered like a rando
       upperCase: sentElsewhere.toUpperCase(),
     });
     expect(answer).toMatchObject({ status: 404, body: '{"error":"not_found"}' });
+    // Opening it inside the app is answered as downloading it is.
+    const asText = await indistinguishable(eve, "view", (id) => json("GET", `/api/attachment-text/${id}`), { sentElsewhere, unsentElsewhere, preJoin, othersUnsent, ownUnsent, leftBehind });
+    expect(asText).toEqual(answer);
 
     const send = (id: string) => json("POST", `/api/conversations/${shared}/messages`, { attachmentId: id, clientTxn: `s-${id.slice(0, 8)}` });
     const refused = await indistinguishable(eve, "send", send, { sentElsewhere, unsentElsewhere, preJoin, othersUnsent, leftBehind });

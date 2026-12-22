@@ -5578,6 +5578,17 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 
 *Session: required.* The same as `HEAD /api/attachments/:id`.
 
+#### `GET /api/attachment-text/:id`
+
+*Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text", "text": "…",
+"end": true|false}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
+`end` is false when the file goes on after them. `:id` is the attachment's id, and who may read it is decided exactly as for
+`GET /api/attachments/:id`: everything else is the same 404 `not_found`, also when the right went while the call waited for the reader.
+
+A file that cannot be shown is answered with the reader's own code: 422 `not_document` (also every PDF, picture, sound and video),
+`encoding`, `old`, `encrypted` or `damaged`, 413 `too_big`, 404 `missing`; and, for now only, 503 `busy` (an Agent is reading), `timeout` (10 s,
+the wait for the reader included), `failed` or `off` (no reader here; UTF-8 text is still read). No rate limit of its own.
+
 #### `GET /api/pictures/:id/original`
 
 *Session: required.* The ORIGINAL of an Agent's picture (Agents and runs, Pictures in chat: the vendor's own file, byte for byte;
@@ -9853,6 +9864,13 @@ file). Recall or removal takes it away with the file. A workbook shows the first
 titles and up to five more rows, at most six columns and 40 characters per cell. Values are as read (0.15 for 15%).
 A document, slides or text shows a title and up to three more lines, each at most 60 characters. Uploads have no row,
 column or page counts. Existing uploads are left alone.
+
+**File views.** `GET /api/attachment-text/:id` reads the first 16,000 characters (`VIEW_CHARS`) of a sent file for the person who
+opened it, with the same reader and limits as the preview; nothing is kept. A view waits behind previews and other views, never
+behind an Agent's read, and an Agent's read that arrives stops it (`busy`). One 10 s deadline (`VIEW_WAIT_MS`) covers the wait, the
+blob reads and the child, and a client that leaves stops the child. After a wait the right to read is asked again. UTF-8 text is read
+in process, also where reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format
+when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates

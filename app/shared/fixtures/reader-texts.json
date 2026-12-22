@@ -1,0 +1,62 @@
+[
+  {
+    "name": "a workbook: sheets, escapes, ragged rows, a gap in the row numbers",
+    "kind": "xlsx",
+    "end": true,
+    "text": "## 价格\n1\t名称\t单价\t备注\n2\t苹果\t0.15\n5\tA\\tB\tC\\nD\tE\\\\nF\n## 说\\\\明\n3\t\t只有第二格\n## 空表\n",
+    "preview": { "columns": ["名称", "单价", "备注"], "rows": [["苹果", "0.15"], ["A\tB", "C\nD", "E\\nF"]] },
+    "view": {
+      "sheets": [
+        { "name": "价格", "rows": [{ "n": "1", "cells": ["名称", "单价", "备注"] }, { "n": "2", "cells": ["苹果", "0.15"] }, { "n": "5", "cells": ["A\tB", "C\nD", "E\\nF"] }] },
+        { "name": "说\\明", "rows": [{ "n": "3", "cells": ["", "只有第二格"] }] },
+        { "name": "空表", "rows": [] }
+      ]
+    }
+  },
+  {
+    "name": "a workbook that goes on: the row it stopped in is not shown",
+    "kind": "xlsx",
+    "end": false,
+    "text": "## S\n1\tAmount\tNote\n2\t10\tok\n3\t12",
+    "preview": { "columns": ["Amount", "Note"], "rows": [["10", "ok"]] },
+    "view": { "sheets": [{ "name": "S", "rows": [{ "n": "1", "cells": ["Amount", "Note"] }, { "n": "2", "cells": ["10", "ok"] }] }] }
+  },
+  {
+    "name": "a Word file with a table between its paragraphs",
+    "kind": "docx",
+    "end": true,
+    "text": "方案\n\n第一段\n事项\t负责人\n方案\t小王\n## 第 1 页\n",
+    "preview": { "title": "方案", "lines": ["第一段", "事项 负责人", "方案 小王"] },
+    "view": { "blocks": ["方案\n\n第一段", [["事项", "负责人"], ["方案", "小王"]], "## 第 1 页"] }
+  },
+  {
+    "name": "slides: an empty one, a table, and a line of a slide that only looks like the reader's heading",
+    "kind": "pptx",
+    "end": true,
+    "text": "## 第 1 页\n封面\n## 第 2 页\n## 第 3 页\n目录\n## 第 9 页\nA\tB\n",
+    "preview": { "title": "封面", "lines": ["目录", "A B"] },
+    "view": {
+      "slides": [
+        { "title": "第 1 页", "blocks": ["封面"] },
+        { "title": "第 2 页", "blocks": [] },
+        { "title": "第 3 页", "blocks": ["目录\n## 第 9 页", [["A", "B"]]] }
+      ]
+    }
+  },
+  {
+    "name": "a text file with the line endings of Windows and markup in it",
+    "kind": "text",
+    "end": true,
+    "text": "第一行\r\n<img src=x onerror=alert(1)>\r\n  缩进",
+    "preview": { "title": "第一行", "lines": ["<img src=x onerror=alert(1)>", "缩进"] },
+    "view": { "blocks": ["第一行\n<img src=x onerror=alert(1)>\n  缩进"] }
+  },
+  {
+    "name": "a text file that goes on: the half line is dropped",
+    "kind": "text",
+    "end": false,
+    "text": "标题\n正文\n只读到一",
+    "preview": { "title": "标题", "lines": ["正文"] },
+    "view": { "blocks": ["标题\n正文"] }
+  }
+]

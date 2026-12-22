@@ -1,7 +1,22 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PREVIEW_CELL_MAX, PREVIEW_COLUMNS, PREVIEW_ROWS } from "../src/attachments/making/table.ts";
 import { isPreview } from "../src/attachments/making/store.ts";
 import { previewFromText } from "../src/attachments/reading/preview.ts";
+
+/** The reader's texts the web's viewer is tested with too (app/web/tests/file-text.test.js), so the preview and the view read the same words alike. */
+const SAMPLES = JSON.parse(readFileSync(new URL("../../shared/fixtures/reader-texts.json", import.meta.url), "utf8")) as Array<{
+  name: string;
+  kind: "xlsx" | "docx" | "pptx" | "text";
+  text: string;
+  end: boolean;
+  preview: unknown;
+}>;
+describe("the opening of each shared sample", () => {
+  it.each(SAMPLES)("$name", ({ kind, text, end, preview }) => {
+    expect(previewFromText(kind, text, end)).toStrictEqual(preview);
+  });
+});
 
 describe("the opening of a workbook", () => {
   it("the first non-empty row is padded to the widest kept row and the next sheet never contributes", () => {

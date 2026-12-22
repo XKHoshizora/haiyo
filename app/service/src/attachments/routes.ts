@@ -15,8 +15,8 @@ import { sanitizeFileName } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import { readingLauncher } from "./reading/gate.ts";
-import { takePreviewSlot, type ReadKind } from "./reading/launch.ts";
-import { readPage } from "./reading/page.ts";
+import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.ts";
+import { readPage, type Page, type PageFailure } from "./reading/page.ts";
 import { previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
 import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
@@ -289,10 +289,48 @@ const attachmentView = z.object({ id: z.string(), name: z.string(), size: z.numb
 export const PREVIEW_WAIT_MS = 2_000;
 export const PREVIEW_CHARS = 8_000;
 
-/** An upload gets one chance at the reader. The same deadline covers both reads of the blob and the child. */
+/** How long a person's view of a file may take, the wait for the reader included, and the most of the file it shows (code points). */
+export const VIEW_WAIT_MS = 10_000;
+export const VIEW_CHARS = 16_000;
+
+/** A picture, a sound, a video or a PDF has no text here. The web shows an SVG by name as a drawing even when the sniffer kept its markup opaque. */
+const withoutText = (file: Downloadable) => file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime) || file.mime === "application/pdf";
+
+/**
+ * The file's first `chars` characters by a read that gives way: it waits behind other such reads, never behind an Agent's, and an
+ * Agent's stops it (`busy`). One deadline of `waitMs` covers the wait for the slot, both reads of the blob and the child (`timeout`),
+ * and a client that left ends it too: the child stops and the slot goes to the next file. The answer can go out as soon as the read is
+ * given up; the slot is released by `readPage` itself only once its child is gone.
+ */
+async function readGivingWay(
+  req: FastifyRequest,
+  blobs: BlobStore,
+  file: Downloadable,
+  { waitMs, chars, launcher, recheck }: { waitMs: number; chars: number; launcher: Launcher | null; recheck?: () => Promise<Downloadable | null> },
+): Promise<Page> {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stopped = new Promise<Page>((resolve) => {
+    signal.addEventListener("abort", () => resolve({ ok: false, code: signal.reason === "busy" ? "busy" : "timeout" }), { once: true });
+  });
+  const timer = setTimeout(() => controller.abort("slow"), waitMs);
+  const gone = () => controller.abort("gone");
+  req.raw.once("close", gone);
+  // (Who left before the line above makes no other event.)
+  if (req.raw.socket?.destroyed) gone();
+  try {
+    const take = () => takePreviewSlot(signal, () => controller.abort("busy"));
+    const page = await Promise.race([readPage(blobs, file, { from: 0, chars, signal }, { launcher, take, recheck }), stopped]);
+    return signal.aborted ? await stopped : page;
+  } finally {
+    clearTimeout(timer);
+    req.raw.off("close", gone);
+  }
+}
+
+/** An upload gets one chance at the reader. */
 async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downloadable) {
-  // The web shows an SVG by name as a drawing even when the sniffer kept its markup opaque.
-  if (file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime) || file.mime === "application/pdf") return null;
+  if (withoutText(file)) return null;
   let kind: ReadKind | "unknown" = "unknown";
   let outcome: "made" | "none" | "busy" | "off" | "slow" | "failed" = "failed";
   try {
@@ -301,35 +339,56 @@ async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downlo
       outcome = "off";
       return null;
     }
-    const controller = new AbortController();
-    const { signal } = controller;
-    const timer = setTimeout(() => controller.abort("slow"), PREVIEW_WAIT_MS);
-    // A person who left wants no preview: the child stops and the slot goes to the next file.
-    const gone = () => controller.abort("gone");
-    req.raw.once("close", gone);
-    try {
-      // The upload can answer as soon as it gives up; the slot is released by `readPage` itself only once its child is gone.
-      const stopped = new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null), { once: true }));
-      const take = () => takePreviewSlot(signal, () => controller.abort("busy"));
-      const page = await Promise.race([readPage(blobs, file, { from: 0, chars: PREVIEW_CHARS, signal }, { launcher, take }), stopped]);
-      if (!page || signal.aborted) {
-        outcome = signal.reason === "busy" ? "busy" : "slow";
-        return null;
-      }
-      if (!page.ok) {
-        outcome = page.code === "busy" ? "busy" : page.code === "failed" || page.code === "missing" ? "failed" : page.code === "timeout" ? "slow" : "none";
-        return null;
-      }
-      kind = page.kind;
-      const preview = previewFromText(kind, page.text, page.end);
-      outcome = preview ? "made" : "none";
-      return preview;
-    } finally {
-      clearTimeout(timer);
-      req.raw.off("close", gone);
+    const page = await readGivingWay(req, blobs, file, { waitMs: PREVIEW_WAIT_MS, chars: PREVIEW_CHARS, launcher });
+    if (!page.ok) {
+      outcome = page.code === "busy" ? "busy" : page.code === "failed" || page.code === "missing" ? "failed" : page.code === "timeout" ? "slow" : "none";
+      return null;
     }
+    kind = page.kind;
+    const preview = previewFromText(kind, page.text, page.end);
+    outcome = preview ? "made" : "none";
+    return preview;
   } finally {
     req.log.info({ metric: "file_preview", outcome, kind });
+  }
+}
+
+const fileTextView = z.object({ kind: z.enum(["xlsx", "docx", "pptx", "text"]), text: z.string(), end: z.boolean() });
+
+/** What a view that cannot be given is answered with, by the reader's code: the file itself cannot be read (413, 422), or not now (503). */
+const VIEW_REFUSED: Readonly<Record<PageFailure, number>> = {
+  missing: 404,
+  not_seen: 404,
+  too_big: 413,
+  damaged: 422,
+  not_document: 422,
+  encoding: 422,
+  old: 422,
+  encrypted: 422,
+  busy: 503,
+  timeout: 503,
+  failed: 503,
+  off: 503,
+};
+
+/** The beginning of `file` as text, for the person who opened it. `recheck` asks again whether they may, once the read has waited. */
+async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadable, recheck: () => Promise<Downloadable | null>): Promise<z.infer<typeof fileTextView>> {
+  if (withoutText(file)) throw new AppError(422, "not_document");
+  let kind: ReadKind | "unknown" = "unknown";
+  let outcome: "shown" | PageFailure = "failed";
+  try {
+    // (What a store or a parser says when it fails may hold a path or the file's own words: only the code leaves here.)
+    const page = await readGivingWay(req, blobs, file, { waitMs: VIEW_WAIT_MS, chars: VIEW_CHARS, launcher: readingLauncher(), recheck }).catch((): Page => ({ ok: false, code: "failed" }));
+    if (!page.ok) {
+      outcome = page.code;
+      if (page.code === "not_seen") throw notFound();
+      throw new AppError(VIEW_REFUSED[page.code], page.code);
+    }
+    outcome = "shown";
+    kind = page.kind;
+    return { kind, text: page.text, end: page.end };
+  } finally {
+    req.log.info({ metric: "file_view", outcome, kind });
   }
 }
 
@@ -448,6 +507,15 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
 
     app.withTypeProvider<ZodTypeProvider>().get(url, { schema }, async (req, reply) => serve(req, reply, await downloadable(req)));
   }
+
+  // A path of its own beside the downloads: under theirs it would be one of the names `/:name` takes.
+  app.withTypeProvider<ZodTypeProvider>().get("/api/attachment-text/:id", { schema: { ...downloadSchema, response: { 200: fileTextView } } }, async (req) => {
+    const me = await requirePrincipal(req);
+    const allowed = () => findDownloadable(db, me.id, req.params.id);
+    const found = await allowed();
+    if (!found) throw notFound();
+    return viewText(req, blobs, found, allowed);
+  });
 
   /** The file `found` (its whole bytes, or the one range asked), with the download headers. */
   async function serve(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, found: Downloadable) {
