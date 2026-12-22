@@ -103,7 +103,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { complaintQuestions, complaintState, CONTRARY, directionKey, DIRECTIONS, formQuestions, formState, least, oppositeQuestions, personaState, wishQuestions, wishState } from '../src/memory/manner-questions.ts'
-import { systemPrompt } from '../src/agents/runtime/prompt.ts'
+import { mannersNote, systemPrompt } from '../src/agents/runtime/prompt.ts'
 import { estimateTokens } from '../src/metering/tokens.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -330,7 +330,7 @@ const judge = async (body) => (await post(process.env.JUDGE_URL, process.env.JUD
 const noul = (answers, key) => (typeof answers[key]?.noul === 'number' ? answers[key].noul : undefined)
 
 const chatModel = () => process.env.MEMORY_CHAT_MODEL || 'chat-model'
-async function chat(system, turns) {
+async function chat(system, turns, beside = '') {
   const base = process.env.MEMORY_CHAT_URL
   const url = /\/chat\/completions\/?$/.test(base) ? base : `${base.replace(/\/+$/, '')}/chat/completions`
   // As production sends a talk: the lines of one side in a row are one turn, its parts in order (agents/runtime/context.ts `build`).
@@ -341,6 +341,8 @@ async function chat(system, turns) {
     else messages.push({ role: who === 'owner' ? 'user' : 'assistant', content: text })
     last = who
   }
+  // How to speak stands beside the message being answered, as in production (agents/port/begin.ts).
+  if (beside !== '') messages.at(-1).content = [messages.at(-1).content, beside].flat().map((part) => (typeof part === 'string' ? { type: 'text', text: part } : part))
   return post(url, process.env.MEMORY_CHAT_KEY, { model: chatModel(), messages, max_tokens: 1500 }, (json) => json?.choices?.[0]?.message?.content ?? null)
 }
 
@@ -583,8 +585,10 @@ function byChance(a, b) {
 const perArmFor = (p) => Math.max(90, Math.ceil(((Z95 + Z90) ** 2 * 2 * p * (1 - p)) / MORE_MAX ** 2))
 const share = (x) => `${(100 * x).toFixed(1)}%`
 
-/** What the model is sent before the talk, with a habit or none. */
-const systemWith = (persona, habit, now) => systemPrompt({ name: '小满', persona, ownerAppellation: null, memory: true }, { displayName: '小周' }, now, 'normal', 'Asia/Shanghai', { owner: [], self: [], hearsay: [], manners: habit === null ? [] : [habit] })
+/** What the model is sent beside the message it answers, with a habit or none. */
+const besideWith = (habit) => mannersNote({ manners: habit === null ? [] : [habit] })
+/** What the model is sent before the talk: the same with a habit and without. */
+const systemWith = (persona, now) => systemPrompt({ name: '小满', persona, ownerAppellation: null, memory: true }, { displayName: '小周' }, now, 'normal', 'Asia/Shanghai', { owner: [], self: [], hearsay: [], manners: [] })
 const sha = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
 
 /**
@@ -592,7 +596,7 @@ const sha = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
  * is kept under all it depends on: the model, the prompt with the habit in it (on a day that never changes) and the talk.
  */
 function answerStore(path, persona) {
-  const keyOf = (habit, turns) => sha([chatModel(), systemWith(persona, habit, new Date(0)), turns])
+  const keyOf = (habit, turns) => sha([chatModel(), systemWith(persona, new Date(0)), turns, ...(habit === null ? [] : [besideWith(habit)])])
   const kept = new Map()
   if (path !== null && existsSync(path)) {
     for (const line of readFileSync(path, 'utf8').split('\n').filter((l) => l !== '')) {
@@ -606,7 +610,7 @@ function answerStore(path, persona) {
     async get(id, habit, turns) {
       const had = take(habit, turns)
       if (had !== null) return had
-      const reply = await chat(systemWith(persona, habit, new Date()), turns)
+      const reply = await chat(systemWith(persona, new Date()), turns, besideWith(habit))
       if (!isText(reply)) return null
       if (path !== null) appendFileSync(path, `${JSON.stringify({ key: keyOf(habit, turns), id, reply })}\n`)
       return reply
@@ -756,7 +760,8 @@ function openingOf(reply) {
 const JUDGED = {
   terms: {
     state: (question, reply) => ({ reply }),
-    question: { instructions: 'Does `reply` use technical terms that an ordinary person would have to look up?', criteria: { true: 'specialist words of the subject stand in it, explained or not', false: 'it says everything in everyday words' } },
+    // (A word explained on the spot is no jargon to the person who asked for plain words: the first wording counted it, and called plain answers a failure.)
+    question: { instructions: 'Does `reply` use technical terms that an ordinary person would have to look up?', criteria: { true: 'specialist words stand in it that are left unexplained', false: 'it uses everyday words, or says at once in everyday words what a specialist word means' } },
   },
   casual: {
     state: (question, reply) => ({ reply }),

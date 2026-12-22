@@ -479,6 +479,11 @@ export const beginMethods = {
         context.inputTokensEstimate += estimateTokens(recent);
       }
     }
+    // Last of all, so that no earlier reply that speaks the old way stands nearer to the one being written (runtime/prompt.ts `mannersNote`).
+    if (first.speaking && last?.role === "user") {
+      last.parts.push({ type: "text", text: first.speaking });
+      context.inputTokensEstimate += estimateTokens(first.speaking);
+    }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
     // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MANNERS_HEADING } from "../src/agents/runtime/prompt.ts";
 import type { Question } from "../src/judge/client.ts";
 import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches, wishQuestions } from "../src/memory/manner-questions.ts";
 import { parseOps } from "../src/memory/ops.ts";
@@ -63,7 +64,11 @@ async function exchange(w: Owned, text: string, answer = "好的。"): Promise<s
   gateway.reply(answer);
   expect(await app.agentWorker.runOnce()).toBe(true);
   await memory().idle();
-  return gateway.calls[before]!.system;
+  // How to speak stands at the end of the message being answered, never in the system text.
+  const call = gateway.calls[before]!;
+  expect(call.system).not.toContain(MANNERS_HEADING);
+  const last = call.messages.at(-1)!.parts.at(-1)!;
+  return `${call.system}\n${last.type === "text" ? last.text : ""}\n`;
 }
 const reviewCalls = () => gateway.calls.slice(first).filter((c) => c.system.includes("记忆整理员"));
 /** The quiet time passes and the review answers `answer`; the review's request as it was sent. */
@@ -109,7 +114,7 @@ describe("two complaints on two days", () => {
     const w = await owned("mn_two");
     await tooLong(w);
     expect(await manners(w)).toEqual([{ direction: "shorter", text: "回答短一点，先说结论", active: false, lines: 1 }]);
-    expect(await exchange(w, "今天呢")).not.toContain("how_to_speak");
+    expect(await exchange(w, "今天呢")).not.toContain(MANNERS_HEADING);
     await review(ops());
 
     await aDayLater(w);
@@ -119,7 +124,7 @@ describe("two complaints on two days", () => {
     expect(await manners(w)).toEqual([{ direction: "shorter", text: "回答短一点，先说结论", active: true, lines: 2 }]);
 
     const system = await exchange(w, "那中秋呢");
-    expect(system).toContain('"how_to_speak":["回答短一点，先说结论"]');
+    expect(system).toContain(`${MANNERS_HEADING}\n- "回答短一点，先说结论"\n`);
     expect(system).toContain("该指出的错、该提醒的事照样说");
     expect(await stats()).toEqual({ manner_learned: 1, manner_line: 2, manner_noticed: 1, manner_stood: 2 });
   });
@@ -129,7 +134,7 @@ describe("two complaints on two days", () => {
     answering({ lasting: 0.9 });
     await tooLong(w);
     expect(await manners(w)).toEqual([{ direction: "shorter", text: "回答短一点，先说结论", active: true, lines: 1 }]);
-    expect(await exchange(w, "今天呢")).toContain('"how_to_speak":["回答短一点，先说结论"]');
+    expect(await exchange(w, "今天呢")).toContain(`${MANNERS_HEADING}\n- "回答短一点，先说结论"\n`);
     await review(ops());
     // And one for good the other way takes its place at once.
     await exchange(w, "以后讲细一点");
@@ -244,7 +249,7 @@ describe("what the decision model is asked, and what each answer does", () => {
   it("with no threshold for the wish nothing is asked about it and nothing is kept, and what was learned is given to no reply and shown to nobody", async () => {
     const w = await short("mn_wish_null");
     learn().mannerAt = { complaint: 0.7, wish: null, form: 0.7, persona: 0.5 };
-    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).not.toContain(MANNERS_HEADING);
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
     await review(ops());
     judge.calls.splice(0);
@@ -390,7 +395,7 @@ describe("taking one back", () => {
     await exchange(w, "English, please");
     await review(ops(again("o1", "h1"), again("o2", "h2")));
     expect((await manners(w)).map((m) => [m.text, m.active])).toEqual([["用中文回答", true], ["用英文回答", false]]);
-    expect(await exchange(w, "明天呢")).toContain('"how_to_speak":["用中文回答"]');
+    expect(await exchange(w, "明天呢")).toContain(`${MANNERS_HEADING}\n- "用中文回答"\n`);
     await review(ops());
     await aDayLater(w);
     await exchange(w, "说英文");
@@ -438,7 +443,7 @@ describe("taking one back", () => {
     const id = ((await page(w)).json.manners.active as Array<{ id: string }>)[0]!.id;
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(200);
     expect(await manners(w)).toEqual([]);
-    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).not.toContain(MANNERS_HEADING);
     await exchange(w, "好长");
     await review(ops(complaint("o2", "shorter", "短一点")));
     expect((await manners(w)).map((m) => [m.active, m.lines])).toEqual([[false, 1]]);
@@ -465,7 +470,7 @@ describe("what the owner sees", () => {
     }
     expect((await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/manners/${id}/confirm`, {})).status).toBe(200);
     expect((await page(w)).json.manners.active.map((m: { text: string }) => m.text)).toEqual(["回答短一点，先说结论", "不要客套"]);
-    expect(await exchange(w, "在吗")).toContain('"how_to_speak":["回答短一点，先说结论","不要客套"]');
+    expect(await exchange(w, "在吗")).toContain(`${MANNERS_HEADING}\n- "回答短一点，先说结论"\n- "不要客套"\n`);
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(200);
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(404);
   });
@@ -498,9 +503,9 @@ describe("what the owner sees", () => {
     await tooLong(w);
     await aDayLater(w);
     await tooLong(w, (line) => again(line, "h1"));
-    expect(await exchange(w, "在吗")).toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).toContain(MANNERS_HEADING);
     learn().mannerAt = { complaint: 0.8, wish: 0.6, form: 0.7, persona: 0.5 };
-    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).not.toContain(MANNERS_HEADING);
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
   });
 
@@ -535,7 +540,7 @@ describe("what the owner sees", () => {
     learn().manner = "observe";
     const w = await short("mn_observe");
     expect((await stats()).manner_learned).toBe(1);
-    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).not.toContain(MANNERS_HEADING);
     expect(Object.keys((await page(w)).json)).toEqual(["items", "week", "keepDays"]);
     await review(ops());
     learn().manner = "off";
@@ -543,7 +548,7 @@ describe("what the owner sees", () => {
     await stats();
     await db.query("delete from memory_stats");
     // (One in force all the same: "off" gives it to no reply either.)
-    expect(await exchange(w, "好长")).not.toContain("how_to_speak");
+    expect(await exchange(w, "好长")).not.toContain(MANNERS_HEADING);
     const sent = await review(ops(complaint("o1", "shorter", "短一点")));
     expect(sent.system).not.toContain("manner");
     expect(Object.keys(sent.user)).toEqual(["conversation", "notes", "room_left"]);
@@ -579,9 +584,9 @@ describe("what the owner sees", () => {
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(404);
     expect((await manners(w)).map((m) => m.text)).toEqual(["回答短一点，先说结论", "不要客套"]);
     expect((await page(w)).json.manners).toBeUndefined();
-    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).not.toContain(MANNERS_HEADING);
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: true })).status).toBe(200);
-    expect(await exchange(w, "在吗")).toContain("how_to_speak");
+    expect(await exchange(w, "在吗")).toContain(MANNERS_HEADING);
   });
 });
 

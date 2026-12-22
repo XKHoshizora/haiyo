@@ -77,6 +77,7 @@ import {
   groupSystemText,
   helloLine,
   LOOK_CLOSED_LINE,
+  mannersNote,
   newMark,
   NO_NOTES,
   offerLookLine,
@@ -622,6 +623,10 @@ export class DbAgentPort implements AgentPort {
                   : { place: "social" },
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
+      // How its owner likes to be spoken to stands beside the message being answered (port/begin.ts): the plan keeps its room. An external
+      // Agent's request names every part of its messages by the message it came from (external/view.ts): there it ends the system text.
+      const spokenTo = place === "own" ? mannersNote(notes) : "";
+      const speaking = inSite ? spokenTo : "";
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
       // written with the admission (step 3), for its owner's eyes only (messages/read.ts `shownNotes`).
       // A reply in the owner's OWN conversation records, the same way, only the NEW notes `fitNotes` kept (written or changed within
@@ -727,7 +732,7 @@ export class DbAgentPort implements AgentPort {
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作，所以对方点了你给出的选项来要，就可以直接发起，不用让对方再说一遍。" : "";
           // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
           const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
-          const extra = [diagrams, remarked, reminder, first, received, carried, answer, buttons, poll].filter(Boolean).join("\n\n");
+          const extra = [diagrams, remarked, reminder, first, received, carried, answer, buttons, poll, inSite ? "" : spokenTo].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =
@@ -914,7 +919,7 @@ export class DbAgentPort implements AgentPort {
         // Polls exist only in groups. There, the maker may see the card call alone, never another tool's history.
         const tools = inSite && refs && offer ? offer.tools.filter(t => !away || (group && choices && isCard(t.name))) : [];
         const replay = tools.length ? { replay: { tools: new Map(tools.map(tool => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(speaking, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // Like an opening this turn has no new author. The original call still anchors the
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).
@@ -984,7 +989,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(state.tap_only ? { tapOnly: true } : {}) };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
