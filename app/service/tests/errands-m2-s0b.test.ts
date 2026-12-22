@@ -168,6 +168,15 @@ const postDeps = (into: Sent[][], at = Date.now()): PostDeps => ({
  * the very same statements in the very same order.
  */
 const POST_PREFIX_SHA = "e4d1e38a3af1c804";
+/**
+ * The lookup of the acceptance's record. Since 2026-12-23 the same one statement also answers whether a message the ask came from was
+ * recalled (opening.ts `postOpening`): its text is held here, and put back to the measured one before the hash, so every statement before it
+ * is still held to that commit's.
+ */
+const RECHECK =
+  "select exists (select 1 from errand_marks where key = $1) as accepted, exists (select 1 from errand_instructions i where i.errand_id = $2 and " +
+  "exists (select 1 from messages gone where gone.conversation_id = i.own_conversation_id and gone.seq = any(i.call_seqs) and gone.removed_at is not null)) as recalled";
+const RECHECK_MEASURED = "select 1 from errand_marks where key = $1";
 
 describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", () => {
   test("pair locks → S → both Agents → Y's contacts → the errand → A's room → X's room → X's hearsay, then the re-check, before any write", async () => {
@@ -192,7 +201,7 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
     // After the last memory lock: the re-check (the guard input read again, then the acceptance's record looked up) — and nothing written
     // before it.
     const lastLock = post.findIndex((x) => flat(x.text).includes("hashtextextended") && String(x.values[0]).startsWith("memory-hearsay:"));
-    const recheck = post.findIndex((x) => /^select 1 from errand_marks where key = \$1$/.test(flat(x.text)));
+    const recheck = post.findIndex((x) => flat(x.text) === RECHECK);
     expect(lastLock).toBeGreaterThan(0);
     expect(recheck).toBeGreaterThan(lastLock);
     expect(post.slice(0, recheck + 1).filter((x) => /^(insert|update|delete)\b/i.test(flat(x.text)))).toEqual([]);
@@ -205,7 +214,7 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
     const prefix = post
       .slice(0, recheck + 1)
       .filter((x) => x.text !== CLOCK)
-      .map((x) => flat(x.text));
+      .map((x) => (flat(x.text) === RECHECK ? RECHECK_MEASURED : flat(x.text)));
     const sha = createHash("sha256").update(prefix.join("\n")).digest("hex").slice(0, 16);
     if (sha !== POST_PREFIX_SHA) console.log(`S0B post prefix ${sha}:\n${prefix.join("\n")}`);
     expect(sha).toBe(POST_PREFIX_SHA);

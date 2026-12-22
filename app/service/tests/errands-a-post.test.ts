@@ -1,11 +1,13 @@
 import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
+import { acceptedPrefix } from "../src/errands/basis.ts";
 import { deliver } from "../src/errands/deliver.ts";
 import { postOpening, recordAccepted, withdraw, type PostDeps } from "../src/errands/opening.ts";
 import type { AfterCommit } from "../src/errands/seams.ts";
 import { createErrands } from "../src/errands/service.ts";
 import { addDelivery } from "../src/errands/store.ts";
+import { recallMessage } from "../src/messages/recall.ts";
 import { setBar } from "../src/social/agent-contacts.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -154,6 +156,37 @@ describe("the hold and the post", () => {
     const posted = JSON.stringify(await errandRow(t2.errand.id));
     expect(await withdraw(deps(), t2.errand.id, a.id)).toBe("not_found");
     expect(JSON.stringify(await errandRow(t2.errand.id))).toBe(posted);
+  });
+
+  test.each([
+    ["when it falls due", false],
+    ["long after, when it would have been lost", true],
+  ])("an opening whose ask was recalled, the service stopping before it was withdrawn, ends as 撤回 ends it — %s", async (_when, late) => {
+    await befriend(app, a, b);
+    const s = await holding();
+    const sent = await api(app, a, "POST", `/api/conversations/${s.own}/messages`, { clientTxn: `ask-${s.errand.id}`, text: "帮我约小林周末吃饭" });
+    const seq = sent.json.message.seq as number;
+    const asked = await db.query(
+      `with r as (insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, finished_at)
+                  values ('reply', 'done', $1, $5, $6, $6, 'own', 'human', now()) returning id)
+       insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision, matched_id)
+       select $1, $2::bigint, array[$2::bigint], r.id, 'started', $3, 0, $4 from r`,
+      [s.own, seq, s.errand.id, s.y, s.x, a.id],
+    );
+    expect(asked.rowCount).toBe(1);
+    // (The recall's commit alone: what the route does after it never came.)
+    await db.tx((t) => recallMessage(t, a.id, s.own, seq));
+    const before = await whatBSees(s.y);
+    at(late ? app.deps.config.errands.sweepMs + 80_000 : 10_000);
+    expect(await postOpening(deps(), s.errand.id)).toBe("not_holding");
+    expect(await errandRow(s.errand.id)).toMatchObject({ state: "ended", end_reason: "withdrawn", end_cause: null, ended_by: a.id, conversation_id: null });
+    expect((await db.query("select opening_text from errands where id = $1", [s.errand.id])).rows).toEqual([{ opening_text: null }]);
+    expect(await count("errand_marks where starts_with(key, $1)", [acceptedPrefix(s.errand.id)])).toBe(0);
+    expect(await count("social_pairs")).toBe(0);
+    expect(await whatBSees(s.y)).toBe(before);
+    expect((await db.query("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows).toEqual([{ code: "withdrawn" }]);
+    expect(after).toHaveLength(1);
+    expect(after[0]![1]!.ended).toBeTruthy();
   });
 
   test("撤回 and the post at hold_until on two connections → exactly one wins", async () => {

@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
+import { takenBackSql } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
@@ -234,7 +235,7 @@ export interface ExtensionDeps extends GuardDeps {
   now?: () => number;
 }
 
-type PostOutcome = "posted" | "held" | "refused" | "private" | "moved" | "regenerate" | "ended";
+type PostOutcome = "posted" | "held" | "refused" | "private" | "moved" | "regenerate" | "ended" | "recalled";
 
 /** An Agent errand's supplement makes it the target's turn, X's owed step dropped (unchanged, statement for statement). */
 const AGENT_TURN = `with step as (delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step')
@@ -310,14 +311,20 @@ async function lockPost(t: Tx, head: ErrandRow): Promise<{ s: string | null; e: 
   return { s, e };
 }
 
-/** Whether run `runId` is still the extension at `revision` + 1 of `e`'s initiator in S, running and not interrupted (under the post's locks). */
-async function stillRunning(t: Tx, runId: string, e: ErrandRow, s: string, revision: number): Promise<boolean> {
-  const live = await t.query(
-    `select 1 from agent_runs where id = $1 and status = 'running' and interrupted is null and errand_id = $2 and errand_step = 'extension'
-        and errand_revision = $3 and agent_id = $4 and conversation_id = $5`,
-    [runId, e.id, revision + 1, e.initiatorId, s],
+/**
+ * Run `runId` under the post's locks: `over` unless it is still the extension at `revision` + 1 of `e`'s initiator in S, running and not
+ * interrupted; `recalled` when it is, but a message its instruction came from was taken back while it was written (`takenBackSql`, in the
+ * same statement): opening.ts `withdrawRecalled` found nothing written to withdraw yet.
+ */
+async function runNow(t: Tx, runId: string, e: ErrandRow, s: string, revision: number): Promise<"on" | "over" | "recalled"> {
+  const { rows } = await t.query<{ recalled: boolean }>(
+    `select exists (select 1 from errand_extensions x where x.errand_id = r.errand_id and x.revision = r.errand_revision and ${takenBackSql("$6", "x.call_seqs")}) as recalled
+       from agent_runs r
+      where r.id = $1 and r.status = 'running' and r.interrupted is null and r.errand_id = $2 and r.errand_step = 'extension'
+        and r.errand_revision = $3 and r.agent_id = $4 and r.conversation_id = $5`,
+    [runId, e.id, revision + 1, e.initiatorId, s, e.ownConversationId],
   );
-  return (live.rowCount ?? 0) > 0;
+  return rows[0] === undefined ? "over" : rows[0].recalled ? "recalled" : "on";
 }
 
 const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended" | "notes_changed") =>
@@ -345,11 +352,18 @@ async function basisMoved(t: Tx, runId: string, errandId: string, revision: numb
  * as the opening's post ends it; both finals owed and B told `peer_stopped` (never the privacy reason; the closing is store.ts
  * `endErrand`'s, given `built`); the run marked. So the refusal is recorded before the run ends
  * — a crash after it loses nothing — and the `passed` row never wedges the thread (the next ask finds no open thread to extend).
+ * An addition whose message was recalled meanwhile ends nothing: it is taken away, as at its post, and the thread goes on.
  */
 async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string, revision: number, cause: "hit" | "judge"): Promise<"private" | "refused"> {
   const ended = await deps.db.tx(async (t) => {
     const { s, e } = await lockPost(t, head);
-    if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision || !(await stillRunning(t, runId, e, s, revision))) return null;
+    if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision) return null;
+    const run = await runNow(t, runId, e, s, revision);
+    if (run === "over") return null;
+    if (run === "recalled") {
+      await takeAway(t, e, runId);
+      return "recalled" as const;
+    }
     // R7x, finding 2 (D6, as a step's post: a moved basis comes before its checks' verdict): what the run wrote against is gone → no ending
     // here; the run is marked `notes_changed` and regenerated from the state as it is now.
     if (await basisMoved(t, runId, e.id, revision)) return "moved" as const;
@@ -373,6 +387,11 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
     deps.log.info({ metric: "errand_extension", outcome: "regenerate" }, "an errand's extension was posted or refused");
     return "refused";
   }
+  if (ended === "recalled") {
+    deps.log.info({ metric: "errand_extension", outcome: "recalled" }, "an errand's extension was posted or refused");
+    await republishCards(deps, head.id);
+    return "refused";
+  }
   deps.log.info({ metric: "errand_extension", outcome: cause === "hit" ? "private" : "privacy_spent" }, "an errand's extension could not pass its privacy checks");
   await republishCards(deps, head.id);
   deps.afterCommit?.(head.id, { ended: ended.ended });
@@ -387,7 +406,9 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
  *     text is a hit): the verbatim guard (`guardHit`) and `reveals` (the site judge, fail closed) on one snapshot (`guardState`) → a hit
  *     (or `reveals` not counted) → the thread ended in its own commit (`endForPrivacy`, fix round 1, #3) → `private`, nothing posted;
  *  2. ONE transaction under the opening's lock order (basis.ts: pair locks → S → both Agents → contacts → the errand → A's and X's memory
- *     locks): the errand still `open` at R in S, the run still running, not interrupted; then, as every post of the thread (fix round 1, #2
+ *     locks): the errand still `open` at R in S, the run still running, not interrupted; every message its instruction came from still there —
+ *     one recalled while it was written → the addition taken away as 撤回 takes a held one (`takeAway`), the thread as it was, nobody told
+ *     → `refused`; then, as every post of the thread (fix round 1, #2
  *     and #5; agents/conversation.ts `errandRefusal`): a switch off (`ERRANDS.enabled`, `SOCIAL.enabled`, `crossOwner` for a cross-owner
  *     thread) → ended `unavailable (switch)`, X's way to Y closed (`reach`) → ended `declined` (`endClosed`), the run marked
  *     `access_ended`; the basis the run wrote its text against (`errand_basis`) no longer revision R's as it stands (R7x, finding 2;
@@ -434,7 +455,12 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       ended = null;
       const { s, e } = await lockPost(t, head);
       if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision) return "refused";
-      if (!(await stillRunning(t, runId, e, s, revision))) return "refused";
+      const run = await runNow(t, runId, e, s, revision);
+      if (run === "over") return "refused";
+      if (run === "recalled") {
+        await takeAway(t, e, runId);
+        return "recalled";
+      }
       // One life (§1, ⚠ task 3): a supplement to a PERSON is held only while R-open says so — halted: nothing; due to close: closed here.
       if (isPerson(e)) {
         const open = await personOpen(t, e, Date.now(), deps);
@@ -519,6 +545,10 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
     if (out === "moved") continue;
     deps.log.info({ metric: "errand_extension", outcome: out }, "an errand's extension was posted or refused");
     if (out === "regenerate") return "refused";
+    if (out === "recalled") {
+      await republishCards(deps, head.id);
+      return "refused";
+    }
     // (C: held — A's card drawn again with the supplement, the hold timer set; the run is done: its text is kept, posted at the hold's end.)
     if (out === "held") {
       await republishCards(deps, head.id);
@@ -556,15 +586,19 @@ export interface HeldDeps {
   now?: () => number;
 }
 
-/** The held supplement of open person errand `e` (its row locked by the caller): its row at R + 1 locked, or null. */
-async function heldOf(t: Tx, e: ErrandRow): Promise<{ text: string; cited: ExtensionCited; run: string; until: Date } | null> {
-  const { rows } = await t.query<{ text: string; cited: ExtensionCited | null; run: string; until: Date }>(
-    `select held_text as text, held_cited as cited, held_run as run, hold_until as until from errand_extensions
-      where errand_id = $1 and revision = $2 and state = 'passed' and held_text is not null for update`,
-    [e.id, e.revision + 1],
+/**
+ * The held supplement of open person errand `e` (its row locked by the caller): its row at R + 1 locked, or null. `recalled`: a message its
+ * instruction came from was taken back (`takenBackSql`).
+ */
+async function heldOf(t: Tx, e: ErrandRow): Promise<{ text: string; cited: ExtensionCited; run: string; until: Date; recalled: boolean } | null> {
+  const { rows } = await t.query<{ text: string; cited: ExtensionCited | null; run: string; until: Date; recalled: boolean }>(
+    `select x.held_text as text, x.held_cited as cited, x.held_run as run, x.hold_until as until, ${takenBackSql("$3", "x.call_seqs")} as recalled
+       from errand_extensions x
+      where x.errand_id = $1 and x.revision = $2 and x.state = 'passed' and x.held_text is not null for update of x`,
+    [e.id, e.revision + 1, e.ownConversationId],
   );
   const r = rows[0];
-  return r ? { text: r.text, cited: r.cited ?? {}, run: r.run, until: r.until } : null;
+  return r ? { text: r.text, cited: r.cited ?? {}, run: r.run, until: r.until, recalled: r.recalled } : null;
 }
 
 /**
@@ -586,7 +620,8 @@ const clearHold = (t: Tx, errandId: string, revision: number) =>
  * The integrated fix round, C: the post of a supplement to a person held by `acceptExtension` — the hold timer's, the sweep's, or A's
  * 立即发送 (`press`: A's own errand, and the supplement A's card showed — its `holdUntil`, review #1) — through opening.ts `postOpening`, which hands an open person
  * errand here. One transaction under the post's locks (`lockPost`), the clock read after them: the errand still `open` with its supplement
- * held at R + 1 (else `not_holding`); not due and no press → `early`; then as every post of the thread: a switch off → ended `unavailable
+ * held at R + 1 (else `not_holding`); its message recalled (the service stopped before `withdrawRecalled`, or it was held as the recall came)
+ * → taken away as 撤回 takes it (`takeAway`), `not_holding`; not due and no press → `early`; then as every post of the thread: a switch off → ended `unavailable
  * (switch)`, P's way lost → `endWayClosed`; the far fuse → settled; what the text was checked against (`errand_basis` of the run that wrote
  * it) no longer revision R's as it stands → nothing posted, the hold cleared and the supplement owed again (free, as a moved basis is:
  * `recoverExtension`) and queued → `redrafted`. Otherwise the hold cleared and `publishExtension` — the same post the Agent's supplement
@@ -603,7 +638,7 @@ export async function postHeldSupplement(
   let posted: StoredMessage | null = null;
   let ended: EndedRuns | null = null;
   let queued: QueuedTurn | null = null;
-  const out = await deps.db.tx(async (t): Promise<"posted" | "early" | "not_holding" | "unavailable" | "redrafted"> => {
+  const out = await deps.db.tx(async (t): Promise<"posted" | "early" | "not_holding" | "unavailable" | "redrafted" | "recalled"> => {
     posted = null;
     ended = null;
     queued = null;
@@ -612,6 +647,10 @@ export async function postHeldSupplement(
     if (!e || e.state !== "open" || s === null || e.conversationId !== s || !isPerson(e)) return "not_holding";
     const held = await heldOf(t, e);
     if (held === null) return "not_holding";
+    if (held.recalled) {
+      await takeAway(t, e);
+      return "recalled";
+    }
     if (press !== undefined) {
       // (Review #1: bound to the supplement A's card showed — its window — not to the card's version, which anything else may raise.)
       if (press.holdUntil === undefined || !sameHold(held.until, press.holdUntil)) return "not_holding";
@@ -656,6 +695,10 @@ export async function postHeldSupplement(
   });
   deps.log.info({ metric: "errand_supplement_held", outcome: out }, "a held supplement to a person was posted or not");
   if (out === "early" || out === "not_holding") return out;
+  if (out === "recalled") {
+    await republishCards(deps, head.id);
+    return "not_holding";
+  }
   const message = posted as StoredMessage | null;
   if (message !== null) deps.conversations?.publish({ messages: [message], conversations: [] }, deps.log);
   await republishCards(deps, head.id);
@@ -680,8 +723,7 @@ export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: 
     if (!e || e.state !== "open" || s === null || !isPerson(e)) return "not_found";
     const held = await heldOf(t, e);
     if (held === null || !sameHold(held.until, holdUntil)) return "not_found";
-    await removeSupplement(t, e);
-    await bumpCard(t, e.id);
+    await takeAway(t, e);
     return "withdrawn";
   });
   deps.log.info({ metric: "errand_supplement_held", outcome: out }, "a held supplement to a person was withdrawn or not");
@@ -690,8 +732,20 @@ export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: 
 }
 
 /**
- * One life (docs/design/2026-12-08-person-card-one-life.md §4): THE removal of an unposted supplement of person errand `e` (its row held by
- * the caller, under the post's locks) — used by 撤回 (`withdrawSupplement`) and by every real close (person-close.ts `closePerson`): the
+ * What 撤回 does to a supplement not posted yet, in the caller's transaction under the post's locks: `removeSupplement` and A's card one
+ * version on (the caller draws it again after commit). Also what each post above does with one whose message was recalled, an Agent errand's
+ * too: 「再跟她说一句…」 taken back before it was said is not said, and the other side never hears of it. `runId`: the run that was writing it,
+ * marked, so that its end posts nothing and tries nothing again (engine.ts `runEnded` finds no extension; X's own turn is taken there).
+ */
+async function takeAway(t: Tx, e: ErrandRow, runId?: string): Promise<void> {
+  if (runId !== undefined) await markRun(t, runId, "errand_ended");
+  await removeSupplement(t, e);
+  await bumpCard(t, e.id);
+}
+
+/**
+ * One life (docs/design/2026-12-08-person-card-one-life.md §4): THE removal of an unposted supplement of errand `e` (its row held by
+ * the caller, under the post's locks) — used by 撤回 and a recall (`takeAway`) and by every real close (person-close.ts `closePerson`): the
  * supplement's row at R + 1 (staged, passed, or held — never a posted one) deleted with what it staged: its owed `extension`, its
  * instruction unrevisioned (an instruction not applied), the notes its pass listed at R + 1, its retry mark, the notes revision back to R.
  * True iff a supplement was removed (the close then tells A once, `supplement_unsent`). The card's version is the caller's.
