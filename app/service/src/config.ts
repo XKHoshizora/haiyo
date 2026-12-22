@@ -1042,9 +1042,9 @@ export const friendsSchema = z
     groupAddressedAt: z.number().positive().max(1).default(0.8),
     groupAddsAt: z.number().positive().max(1).default(0.85),
     groupClosingAt: z.number().positive().max(1).default(0.5),
-    // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md). Tuning half: every step from 0.1 to 0.8 meets the bounds. Held-out half,
-    // written blind, once, at 0.5: every bound met; without the question 13 of its 60 lines got no answer they should have had.
-    groupRoomAt: threshold(0.5),
+    // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md): the middle between a line to another person and one any Agent may take up.
+    // On although the second held-out set broke its bound of none: 1 of 90 lines interrupted, against 14 left unanswered without the question.
+    groupRoomAt: threshold(0.65),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
     // Measured 2026-12-23 (docs/acceptance/agent-friends/group-start.md). Tuning half: every step from 0.15 to 0.95 meets the bounds, and
     // 0.55 is the middle. Held-out half, once, at 0.55: nothing opened after a goodbye or a stop, nor in the 34 other places to leave

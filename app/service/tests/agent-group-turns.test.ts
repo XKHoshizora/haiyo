@@ -205,7 +205,7 @@ it("a pair spending the last of a share excludes its owner from group candidates
   expect(await eventCount(x.conversationId, "friend_share_reached")).toBe(1);
   expect((await row(id)).waiting).toEqual([y.id]);
   await say(b, id);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "room"]);
   expect((await row(id)).waiting).toEqual([y.id]);
 });
 

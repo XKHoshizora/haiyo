@@ -14,7 +14,7 @@ import { withdrawnLabels } from "../site-config.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { previewsOf } from "../attachments/making/store.ts";
-import { withoutText } from "../attachments/reading/preview.ts";
+import { withoutText } from "../attachments/names.ts";
 import { inputsSeenBy, picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
