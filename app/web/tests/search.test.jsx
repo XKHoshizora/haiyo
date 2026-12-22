@@ -286,6 +286,26 @@ describe("global search in the conversation list", () => {
     expect(bar()).toBeTruthy();
     expect(document.querySelector(".msg.flash").textContent).toContain("m50");
   });
+
+  it("a jump that finishes after I moved on to another chat scrolls nothing, there or when I come back", async () => {
+    const gate = deferred();
+    const load = history();
+    const listMessages = vi.fn(async (...args) => (await gate.promise, load(...args)));
+    // (165: its window reaches the messages held here, so it is there when I come back.)
+    await openApp({ sync: baseSync(), api: { searchAll: vi.fn(async () => page([hit(165, "聚餐")])), listMessages } });
+    typeInList("聚餐");
+    await elapse(300);
+    await click(document.querySelector(".list-col .row-preview mark").closest("button"));
+    typeInList("");
+    await flush();
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    gate.resolve();
+    await flush();
+    expect(document.querySelector(".msg.flash")).toBeNull();
+    await openGroup();
+    expect(hasMessage("m165")).toBe(true);
+    expect([document.querySelector(".msg.flash"), bar()]).toEqual([null, null]);
+  });
 });
 
 describe("search inside a conversation", () => {

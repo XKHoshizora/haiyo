@@ -336,9 +336,11 @@ export default function Shell() {
     // (Nothing to choose — a new account — the main pane offers the two next steps instead of 「选择一个会话开始聊天」.)
     else if (!conv)
       main = nav.convId && !state.loaded ? <PendingChat /> : state.loaded && state.order.length === 0 ? <StartHere line="还没有会话" /> : <div className="empty-main">选择一个会话开始聊天</div>;
-    else if (nav.view === "profile") main = <GroupProfile conv={conv} />;
+    // (Keyed by the conversation: every chat counts its messages from 1, so without it the rows of one became the rows of the next, with
+    // what was open or under way in them — a message's menu, whose 撤回 then took back a message of the chat before.)
+    else if (nav.view === "profile") main = <GroupProfile key={conv.id} conv={conv} />;
     else {
-      main = <ChatView conv={conv} />;
+      main = <ChatView key={conv.id} conv={conv} />;
       if (nav.detailsOpen) side = <DetailsPanel conv={conv} />;
     }
   } else if (nav.section === "contacts") {
