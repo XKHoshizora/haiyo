@@ -303,7 +303,7 @@ async function readGivingWay(
   req: FastifyRequest,
   blobs: BlobStore,
   file: Downloadable,
-  { waitMs, chars, launcher, recheck }: { waitMs: number; chars: number; launcher: Launcher | null; recheck?: () => Promise<Downloadable | null> },
+  { waitMs, chars, launcher, recheck, again }: { waitMs: number; chars: number; launcher: Launcher | null; recheck?: () => Promise<Downloadable | null>; again?: boolean },
 ): Promise<Page> {
   const controller = new AbortController();
   const { signal } = controller;
@@ -317,7 +317,7 @@ async function readGivingWay(
   if (req.raw.socket?.destroyed) gone();
   try {
     const take = () => takePreviewSlot(signal, () => controller.abort("busy"), recheck !== undefined);
-    const page = await Promise.race([readPage(blobs, file, { from: 0, chars, signal }, { launcher, take, recheck }), stopped]);
+    const page = await Promise.race([readPage(blobs, file, { from: 0, chars, signal }, { launcher, take, recheck, again }), stopped]);
     return signal.aborted ? await stopped : page;
   } finally {
     clearTimeout(timer);
@@ -368,7 +368,7 @@ const VIEW_REFUSED: Readonly<Record<PageFailure, number>> = {
   off: 503,
 };
 
-/** The beginning of `file` as text, for the person who opened it. `recheck` asks again whether they may, once the read has waited. */
+/** The beginning of `file` as text, for the person who opened it. `recheck` asks again whether they may, once the read has waited or starts over. */
 async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadable, recheck: () => Promise<Downloadable | null>): Promise<z.infer<typeof fileTextView>> {
   if (withoutText(file)) throw new AppError(422, "not_document");
   let kind: ReadKind | "unknown" = "unknown";
@@ -376,11 +376,11 @@ async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadabl
   try {
     // (What a store or a parser says when it fails may hold a path or the file's own words: only the code leaves here.)
     const until = Date.now() + VIEW_WAIT_MS;
-    const read = () => readGivingWay(req, blobs, file, { waitMs: until - Date.now(), chars: VIEW_CHARS, launcher: readingLauncher(), recheck }).catch((): Page => ({ ok: false, code: "failed" }));
-    let page = await read();
+    const read = (again: boolean) => readGivingWay(req, blobs, file, { waitMs: until - Date.now(), chars: VIEW_CHARS, launcher: readingLauncher(), recheck, again }).catch((): Page => ({ ok: false, code: "failed" }));
+    let page = await read(false);
     // Stopped for an Agent's read or an upload's preview: the person still waits, so it starts again behind them. Every try waits for its
     // turn, and all of them together have the one deadline.
-    while (!page.ok && page.code === "busy") page = await read();
+    while (!page.ok && page.code === "busy") page = await read(true);
     if (!page.ok) {
       outcome = page.code;
       if (page.code === "not_seen") throw notFound();
