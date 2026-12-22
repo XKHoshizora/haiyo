@@ -44,9 +44,11 @@ export type SiteNumberKind = "daily" | "price";
 /**
  * Each number's kind and what the back office may set it to, in points: outside it a typing error is refused (the design's ranges; the
  * others' part is still the number of points it is today, so its range is in points too). The deployment's own value may lie outside.
+ * A person's free amount goes to twice the largest one in use (5 000 on the acceptance site), so a digit too many there is refused, and
+ * one on a smaller amount is asked for twice (`TYPED_TWICE_FACTOR`).
  */
 export const SITE_NUMBER_RULES: Readonly<Record<SiteNumberName, { kind: SiteNumberKind; minPoints: number; maxPoints: number }>> = {
-  freeDaily: { kind: "daily", minPoints: 50, maxPoints: 2000 },
+  freeDaily: { kind: "daily", minPoints: 50, maxPoints: 10_000 },
   othersDaily: { kind: "daily", minPoints: 10, maxPoints: 2000 },
   memoryDaily: { kind: "daily", minPoints: 0, maxPoints: 200 },
   searchPrice: { kind: "price", minPoints: 0, maxPoints: 100 },

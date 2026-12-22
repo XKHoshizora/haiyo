@@ -101,7 +101,7 @@ describe("每日额度: the page", () => {
       ["picturePrice", "25", "25", "deployment", null, null],
     ]);
     expect(p.numbers.map((r: Row) => [r.name, r.kind, r.min, r.max, r.whole, r.available])).toEqual([
-      ["freeDaily", "daily", "50", "2000", true, true],
+      ["freeDaily", "daily", "50", "10000", true, true],
       ["othersDaily", "daily", "10", "2000", true, true],
       ["memoryDaily", "daily", "0", "200", true, true],
       ["searchPrice", "price", "0", "100", false, true],
@@ -354,7 +354,7 @@ describe("每日额度: a price", () => {
 describe("每日额度: refused, changing nothing", () => {
   it("outside the range, not whole points for a daily amount, more than threefold without the number typed again, another tab, another role, a picture's price while pictures are not priced", async () => {
     const o = await enrolledOwner(app, db);
-    expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 2000 之间的整数") });
+    expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 10000 之间的整数") });
     expect((await set(o, "freeDaily", null, 300_500_000n)).json).toMatchObject({ error: "site_number_out_of_range" });
     expect((await set(o, "searchPrice", null, 101n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("最多 6 位小数") });
     for (const value of [-1, 1.5, "300"]) expect((await post(o, "siteNumber.set", body({ name: "freeDaily", expected: null, day: today(), value }))).json).toMatchObject({ error: "invalid_input" });
