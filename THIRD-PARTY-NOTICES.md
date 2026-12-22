@@ -7,7 +7,7 @@ Haiyo 自有代码采用 MIT（见 [LICENSE](LICENSE)）。第三方组件的版
 | 应用 | 生产依赖（按锁文件安装位置计） |
 | --- | ---: |
 | app/service | 241 |
-| app/web | 213 |
+| app/web | 214 |
 | app/admin | 75 |
 | app/connector | 0 |
 | app/dsh-plugin | 0 |
@@ -94,6 +94,7 @@ DSH 插件使用宿主提供的 React。当前目录树没有 iOS 原生壳。�
 | ai | 7.0.173 | app/service |
 | chevrotain | 13.2.0 | app/web |
 | detect-libc | 2.1.2 | app/service |
+| pdfjs-dist | 6.5.438 | app/web |
 | sharp | 0.35.6 | app/service |
 
 ## Apache-2.0 AND LGPL-3.0-or-later

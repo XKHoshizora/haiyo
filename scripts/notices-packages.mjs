@@ -19,6 +19,9 @@ export function productionTree(app, manifest, packages) {
     // Web declares its two build tools under dependencies. Only vite.config.mjs loads them.
     for (const name of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }).sort()) {
       if (!at && app === "web" && ["vite", "@vitejs/plugin-react"].includes(name)) continue;
+      // pdf.js names a canvas for Node as optional; the page draws on the browser's own, and nothing of that package is shipped
+      // (its builds for other machines are not even installed).
+      if (app === "web" && name === "@napi-rs/canvas") continue;
       const key = resolve(packages, at, name);
       const optionalPeer = pkg.peerDependenciesMeta?.[name]?.optional;
       if (!key) {
