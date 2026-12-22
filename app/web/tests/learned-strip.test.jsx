@@ -74,7 +74,7 @@ describe("最近学到的", () => {
     expect(rows().map((r) => r.querySelector(".memory-text").textContent)).toEqual(["不吃香菜", "住在杭州", "回答要短"]);
     expect(rowWith("不吃香菜").querySelector(".memory-source").textContent).toBe("11月12日新记下");
     expect(rowWith("住在杭州").querySelector(".memory-source").textContent).toBe("11月12日改过");
-    expect(rowWith("回答要短").querySelector(".memory-source").textContent).toBe("11月12日你加的在保险箱里");
+    expect(rowWith("回答要短").querySelector(".memory-source").textContent).toBe("11月12日你写的在保险箱里");
     // What I typed has no change to undo: it can only be deleted.
     expect(within(rowWith("回答要短")).queryByRole("button", { name: /撤销/ })).toBeNull();
     expect(within(rowWith("回答要短")).getByRole("button", { name: "删除" })).toBeTruthy();

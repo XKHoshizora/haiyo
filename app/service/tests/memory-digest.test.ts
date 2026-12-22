@@ -74,7 +74,7 @@ async function learnt(w: Owned, text: string, over: { days?: number; vault?: boo
   await db.query(
     `insert into memory_changes (owner_id, agent_id, conversation_id, status, ops, phase, created_at)
      values ($1, $2, $3, 'applied', $4::jsonb, 'rest', now() - $5::int * interval '1 day')`,
-    [w.owner.id, w.agent.id, w.conv, JSON.stringify([{ op, kind, noteId: id }]), days],
+    [w.owner.id, w.agent.id, w.conv, JSON.stringify([{ op, kind, noteId: id, before: null, after: text }]), days],
   );
   return id;
 }
@@ -153,11 +153,13 @@ describe("what an Agent learned, mentioned after its reply", () => {
     expect((await rowsOf(w))[0]).toMatchObject({ items_total: 3, items: 3 });
   });
 
-  it("nothing is asked for what was learned today, what the owner typed in, a note in the vault, or a dream's tidying: with only those there is no call", async () => {
+  it("nothing is asked for what was learned today, what the owner typed in or rewrote by hand, a note in the vault, or a dream's tidying: with only those there is no call", async () => {
     const w = await owned("dg_none");
     await learnt(w, "刚刚说的", { days: 0 });
     await learnt(w, "银行卡密码是一二三四", { vault: true });
     await db.query("insert into owner_notes (owner_id, text, origin, created_at, updated_at) values ($1, '主人自己写的', 'owner', now() - interval '2 days', now() - interval '2 days')", [w.owner.id]);
+    const rewritten = await learnt(w, "周五要交稿");
+    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${rewritten}`, { text: "周六要交稿", vault: false })).status).toBe(200);
     const tidied = await learnt(w, "梦里改写的");
     await db.query("update memory_changes set phase = 'dream' where agent_id = $1 and ops -> 0 ->> 'noteId' = $2", [w.agent.id, tidied]);
     await exchange(w, "在吗", "在。");
@@ -167,7 +169,7 @@ describe("what an Agent learned, mentioned after its reply", () => {
     // Beside something it may mention, a note in the vault is not even counted.
     await learnt(w, "住在杭州");
     await exchange(w, "今天呢", "也在。", mentions(WORDS));
-    expect(textOf(digestCalls()[0]!)).not.toMatch(/银行卡|vault|保险箱|刚刚说的|主人自己写的|梦里改写的/);
+    expect(textOf(digestCalls()[0]!)).not.toMatch(/银行卡|vault|保险箱|刚刚说的|主人自己写的|梦里改写的|交稿/);
   });
 
   it("how its owner wants it to speak goes with the call: its own notes, never one in the vault", async () => {

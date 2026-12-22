@@ -3204,8 +3204,9 @@ Agent.
 最近学到的 (`src/memory/learned.ts`; docs/design/2026-12-08-knows-you-better.md, T0.1), newest first — what this Agent really learned in
 the days the record of changes is kept (`keepDays`). No model is called and nothing new is stored: an item is a review's applied `add`
 or `replace` by this Agent (`memory_changes`, `phase` `rest`) whose note is still there, with the note's text as it reads now and the
-change its 撤销 takes back (`changeId`: `POST …/memory/changes/:changeId/undo`), or a note you typed (`how` `"manual"`, `changeId`
-null: it can only be forgotten, with the note's own DELETE). Never an item: anything a dream did (merges, rewrites, splits, locks), a
+change its 撤销 takes back (`changeId`: `POST …/memory/changes/:changeId/undo`), or what you typed yourself: a note of yours, or a
+learned one whose words you rewrote by hand since (`how` `"manual"`, `at` when you did, `changeId` null: it can only be forgotten, with
+the note's own DELETE). Never an item: anything a dream did (merges, rewrites, splits, locks), a
 review's merge, lock or `seen`, a change undone or still waiting for you, confirmed hearsay. A note that is gone (undone, forgotten,
 merged away) is gone from here too. `week` counts the items whose note was first written in the last seven days (the note's own
 `created_at`, which tidying keeps, so tidying never makes it more). Empty with the Agent's memory off. Yours only: 404 `not_found` for

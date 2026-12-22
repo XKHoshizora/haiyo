@@ -17,7 +17,7 @@ The old form asked for all of this at once: three notes **first written** in the
 
 **When.** Right after an Agent's reply to its owner, in their own conversation, while that reply is still the last thing said there. At most once in seven of the owner's days, and at most one try a day.
 
-**What it may mention.** What it learned from the owner since it last did this (the first time: in the last 30 days, as far as the record goes), on an **earlier** day than today: nobody says "by the way, I remember…" about what you told them ten minutes ago. A review's new notes and its corrections, as they read now, the newest three. Never what the owner typed in by hand (they know), never anything in the vault, not even how many.
+**What it may mention.** What it learned from the owner since it last did this (the first time: in the last 30 days, as far as the record goes), on an **earlier** day than today: nobody says "by the way, I remember…" about what you told them ten minutes ago. A review's new notes and its corrections, as they read now, the newest three. Never what the owner typed in or rewrote by hand (they know), never anything in the vault, not even how many.
 
 **The one call.** The memory model gets the persona, how its owner wants it to speak (its own notes), the last six lines of the talk, and those notes with their dates. It answers with a sentence or two of its own, or with "not now": the owner is busy with something, upset, waiting for an answer, or it was just talked about. No sentence of ours.
 
