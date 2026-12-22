@@ -10,7 +10,11 @@ import type { Question } from "../judge/client.ts";
  * measured: with a null nothing is ever concluded, and what was noticed stays 还在留意.
  */
 
-/** What a complaint about the way of speaking can ask for. The first three mean one thing each; the others say more in their text. */
+/**
+ * What a complaint about the way of speaking can ask for. The first three mean one thing each; the others say more in their text. Each is
+ * told apart by what was wrong with the reply, never by what it did to the reader: "hard to follow" is no kind, for a reply is hard to
+ * follow when it says too little, in the wrong order, in one lump or in another language as much as when its words are hard.
+ */
 export const DIRECTIONS = ["shorter", "detailed", "plainer", "tone", "format", "order", "address", "language"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 export const isDirection = (v: unknown): v is Direction => (DIRECTIONS as readonly unknown[]).includes(v);
@@ -102,8 +106,8 @@ const WANTS: Record<Direction, Record<Wording, Asked>> = {
     zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得详细些？", true: "他嫌 `previous_reply` 太简略，少了步骤或道理", false: "他没觉得少了什么，或者他要的是少说些" },
   },
   plainer: {
-    en: { instructions: "Does the person in `owner_line` want replies in plainer words?", true: "`previous_reply` was roundabout, full of jargon or hard to follow", false: "they follow it well; something else bothers them" },
-    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得直白些？", true: "他嫌 `previous_reply` 绕弯子、术语多、听不懂", false: "他听得懂，在意的是别的" },
+    en: { instructions: "Does the person in `owner_line` want replies in plainer words?", true: "the words of `previous_reply` were the trouble: jargon, bookish or flowery words, or hinting instead of saying it outright", false: "the words were plain enough: it was too long, too short, in the wrong order, badly laid out, in the wrong tone or in another language" },
+    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得直白些？", true: "问题出在 `previous_reply` 的用词：术语、文绉绉的话，或者拐弯抹角不直说", false: "用词是他懂的；他不满意或没看明白，是因为太长、太短、先后乱、排版乱、口气不对，或者用的是别的语言" },
   },
   tone: {
     en: { instructions: "Is it the tone of `previous_reply` that the person minds in `owner_line`?", true: "too stiff, too sweet, too formal, too cold, too excited, preachy", false: "they mind something other than its tone" },
