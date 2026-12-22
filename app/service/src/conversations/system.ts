@@ -211,6 +211,27 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
   return (await renderNoticeDetail(q, conversationId, e)).text;
 }
 
+/**
+ * The stored sentences of the notices that name one of `ids` (an erased account: accounts/erase.ts, after its tombstones are written), made
+ * again from their events with the names of now. A reader's client draws a notice from its event; the sentence is what is left where it
+ * cannot, and it keeps no name of someone who is gone. By the ids in the event, never by a name found in the words.
+ */
+export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<void> {
+  const { rows } = await t.query<{ id: string; conversation_id: string; body: SystemEvent & { text: string } }>(
+    `select m.id::text as id, m.conversation_id, m.body from messages m
+      where m.kind = 'system' and m.body ? 'event' and m.body ? 'text' and m.body ->> 'event' not in ('memory_changed', 'learned_week')
+        and (exists (select 1 from unnest($1::text[]) i (id) where strpos(m.body::text, i.id) > 0)
+             or m.body ->> 'errandId' in (select e.id::text from errands e where e.owner_id = any($1::uuid[]) or e.target_owner_id = any($1::uuid[])))
+      order by m.id`,
+    [ids],
+  );
+  for (const r of rows) {
+    // (An event no code writes any more has no sentence to be made again: left as it is.)
+    const text = ((await renderNoticeDetail(t, r.conversation_id, r.body)) as { text?: string } | undefined)?.text;
+    if (text !== undefined && text !== r.body.text) await t.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($2::text)) where id = $1", [r.id, text]);
+  }
+}
+
 /** Internal renderer returning both the Chinese sentence and any `system.external` metadata (for `appendSystem`). */
 async function renderNoticeDetail(
   q: Queryable,

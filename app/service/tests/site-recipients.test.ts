@@ -4,7 +4,8 @@ import { lookWriterModel } from "../src/agents/look-writer.ts";
 import type { Config, SiteModel } from "../src/config.ts";
 import { memoryModel } from "../src/memory/call.ts";
 import { hostTerms, modelRecipients, vendorTerms } from "../src/recipient-terms.ts";
-import { signUp } from "./helpers/actors.ts";
+import { PURPOSES } from "../src/site-recipients.ts";
+import { api, group, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { pick } from "./helpers/catalog.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -23,6 +24,22 @@ it("every official vendor has one dated terms entry with sources and explicit an
         seen.add(host);
       }
     }
+  }
+});
+
+it("every purpose, country and company the list can say in Chinese has its English and Japanese (app/shared/recipient-words.json, which the privacy page reads)", () => {
+  const words: Record<"purposes" | "countries" | "companies", Record<string, { en: string; ja: string }>> =
+    JSON.parse(readFileSync(new URL("../../shared/recipient-words.json", import.meta.url), "utf8"));
+  const terms = Object.values(vendorTerms).flatMap((v) => [v, ...(v.regional ?? [])]);
+  const chinese = (s: string | null): s is string => s !== null && /\p{Script=Han}/u.test(s);
+  const spoken = {
+    purposes: Object.values(PURPOSES) as string[],
+    countries: ["美国", ...terms.map((v) => v.country).filter(chinese)],
+    companies: ["苹果", hostTerms("https://127.0.0.1").company, ...terms.map((v) => v.company).filter(chinese)],
+  };
+  for (const kind of ["purposes", "countries", "companies"] as const) {
+    expect([kind, [...new Set(spoken[kind])].sort()]).toEqual([kind, Object.keys(words[kind]).sort()]);
+    for (const [zh, w] of Object.entries(words[kind])) expect([zh, w.en.length > 0 && !chinese(w.en), w.ja.length > 0]).toEqual([zh, true, true]);
   }
 });
 
@@ -98,6 +115,41 @@ describe("GET /api/site/recipients", () => {
     }
   });
 
+  it("a model offered to the operator alone is listed once others' words reach it: its Agent is in a group, or it tidies the operator's memory — not while the operator talks to it alone", async () => {
+    const config = app.deps.config;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs };
+    try {
+      const op = await signUp(app, "noticeop");
+      const peers = [await signUp(app, "noticepa"), await signUp(app, "noticepb")];
+      config.siteJobs = { memory: null, look: null };
+      const trial = { ...saved.siteModels[0]!, id: "trial", baseUrl: "https://api.mistral.ai/v1", onlyFor: [op.id] };
+      config.siteModels = [trial];
+      const agent = await mustCreateAgent(app, op, { model: { source: "site", id: trial.id } });
+      expect(await notice()).toEqual([]);
+      const g = await group(app, op, "同事", peers);
+      expect((await api(app, op, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+      expect(await notice()).toEqual([expect.objectContaining({ company: "Mistral AI", purposes: [PURPOSES.chat] })]);
+      expect((await api(app, op, "DELETE", `/api/conversations/${g}/members/${agent.id}`)).status).toBeLessThan(300);
+      expect(await notice()).toEqual([]);
+      await db.query("update accounts set memory_model = $2::jsonb where principal_id = $1", [op.id, JSON.stringify({ source: "site", id: trial.id })]);
+      expect(await notice()).toEqual([expect.objectContaining({ company: "Mistral AI", purposes: [PURPOSES.memory] })]);
+      await db.query("update accounts set memory_model = null where principal_id = $1", [op.id]);
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
+
+  it("the mail service is on the list where the site sends mail", async () => {
+    const config = app.deps.config;
+    const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs, mailMode: config.mailMode };
+    try {
+      Object.assign(config, { siteModels: [], siteJobs: { memory: null, look: null }, mailMode: "resend" });
+      expect(await notice()).toEqual([{ company: "Resend", country: null, purposes: [PURPOSES.mail], trainsOnApiContent: "unknown", termsUrl: null }]);
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
+
   it("names only the registrable relay and the catalogue lab, and discloses each judgement channel", async () => {
     const config = app.deps.config;
     const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs, judge: config.judge };
@@ -112,8 +164,8 @@ describe("GET /api/site/recipients", () => {
       const rows = await notice();
       expect(rows).toEqual([
         { company: "relay.co.uk", purposes: ["聊天和起草设定"], country: null, trainsOnApiContent: "unknown", termsUrl: null },
-        expect.objectContaining({ company: "OpenAI", purposes: ["聊天和起草设定", "判断是否开口、核对内容"] }),
-        expect.objectContaining({ company: "route.test", purposes: ["判断是否开口、核对内容"] }),
+        expect.objectContaining({ company: "OpenAI", purposes: ["聊天和起草设定", PURPOSES.judge] }),
+        expect.objectContaining({ company: "route.test", purposes: [PURPOSES.judge] }),
       ]);
       expect(JSON.stringify(rows)).not.toMatch(/private|tenant|8443|UPSTREAM|gpt-4|api\.openai/);
       config.judge = null;

@@ -179,6 +179,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
       createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, said: cut(call.text, SAID_MAX), saidSeq: call.seq, count }),
     );
     if (done === "full") return { output: { state: "full", note: TIMER_NOTES.full } };
+    if (done === "taken_back") return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
     if ("ended" in done) return { output: { state: done.ended.state, number: done.ended.n, note: TIMER_NOTES.ended } };
     const row = "made" in done ? done.made : done.same;
     told(deps, scope, row, noted);

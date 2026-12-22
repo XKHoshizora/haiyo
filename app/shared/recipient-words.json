@@ -1,0 +1,32 @@
+{
+  "purposes": {
+    "聊天和起草设定": { "en": "chat and drafting personas", "ja": "会話と設定の下書き" },
+    "听录音": { "en": "listening to recordings", "ja": "録音を聞くこと" },
+    "整理记忆和写摘要": { "en": "tidying memory and writing summaries", "ja": "記憶の整理と要約" },
+    "描述外貌": { "en": "describing an Agent's look", "ja": "形象の外見の説明" },
+    "判断在对谁说、要不要开口、什么值得记，核对要发出的话": { "en": "deciding who is being spoken to, whether to speak up and what is worth remembering, and checking what is about to be sent", "ja": "誰に話しているか、発言するか、何を覚えるかの判断と、送る内容の確認" },
+    "画图": { "en": "drawing pictures", "ja": "画像の生成" },
+    "照着图片画图": { "en": "drawing from pictures", "ja": "画像をもとにした画像の生成" },
+    "联网搜索": { "en": "web search", "ja": "ウェブ検索" },
+    "发送含消息内容的手机通知": { "en": "phone notifications that carry the message", "ja": "メッセージの内容を含むスマートフォンの通知" },
+    "发送账号邮件": { "en": "account e-mails", "ja": "アカウントに関するメール" }
+  },
+  "countries": {
+    "美国": { "en": "United States", "ja": "アメリカ" },
+    "中国": { "en": "China", "ja": "中国" },
+    "新加坡": { "en": "Singapore", "ja": "シンガポール" },
+    "法国": { "en": "France", "ja": "フランス" }
+  },
+  "companies": {
+    "苹果": { "en": "Apple", "ja": "Apple" },
+    "DeepSeek（深度求索）": { "en": "DeepSeek", "ja": "DeepSeek" },
+    "阿里云": { "en": "Alibaba Cloud", "ja": "Alibaba Cloud" },
+    "Moonshot AI（月之暗面）": { "en": "Moonshot AI", "ja": "Moonshot AI" },
+    "Z.ai（智谱国际）": { "en": "Z.ai (Zhipu international)", "ja": "Z.ai（智譜の国際版）" },
+    "智谱 AI": { "en": "Zhipu AI", "ja": "Zhipu AI（智譜）" },
+    "MiniMax 国际": { "en": "MiniMax (international)", "ja": "MiniMax（国際版）" },
+    "火山引擎": { "en": "Volcengine", "ja": "Volcengine（火山引擎）" },
+    "硅基流动": { "en": "SiliconFlow", "ja": "SiliconFlow（硅基流动）" },
+    "名称不详的中转服务商": { "en": "a relay service of unknown name", "ja": "名称不明の中継サービス" }
+  }
+}

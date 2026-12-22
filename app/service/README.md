@@ -4607,8 +4607,9 @@ Public, including before consent. The privacy page reads `{recipients: [{company
 One row per company in the running site configuration, with Chinese purposes. Country and terms URL are null when unknown.
 Training is `yes`, `no` (default policy) or `unknown` (including an opt-out whose setting the site cannot see).
 A relay is named by its registrable domain and its model's lab by the catalogue. The list includes withdrawn models
-still used by Agents, site memory choices and jobs, available tools and text-bearing push. It excludes private trials
-and personal providers. No host paths, credentials, model ids, user ids or counts are returned.
+still used by Agents, site memory choices and jobs, available tools, text-bearing push and the mail service. A private trial
+is listed once other people's words reach it (its Agent is where they talk, or it tidies the operator's memory); personal
+providers never are. The page says each row in its reader's language (`app/shared/recipient-words.json`). No host paths, credentials, model ids, user ids or counts are returned.
 
 #### `GET /api/site`
 
@@ -4877,7 +4878,10 @@ before the request cannot bring it back); each live Agent is retired as
 `DELETE /api/agents/:id` retires one (its Agent groups and friendships ended, its groups left with the usual notices); the person leaves
 every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
 what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
-principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide): their
+principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide) — and what
+`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard): a row that stays as a
+shell loses them (a run's timer, notes and errors, an errand's opening and unsent supplement, what its Agent reported to them; the other
+owner's own stay), and the stored sentences of notices others read are made again with the name 已注销用户. Of the rows: their
 settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
 blocks, remark names (theirs and others' of them), external connections, contacts, counters and their mails go; the content of every
 conversation only they and their Agents were ever in (their chats with their Agents, a group of their Agents alone) is replaced by
@@ -5369,6 +5373,10 @@ The original seq, sender and time stay. Every reader gets `kind: "text"`, empty 
 The live `removed` event also includes `recalled:true`. A reply that answers the message and is not posted yet stops — in every kind of
 conversation, one nobody asked for too (`agents/runs.ts` `callsForRecall`) —, one that answers other people's messages with it goes on
 without it, and the message is no longer judged. Posted replies and saved memory notes stay.
+What was made from the message goes with it, as between two people (`tests/recall-made-from.test.ts`): a timer set from it stops and
+its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」), an errand it asked for that has not gone
+out ends `withdrawn` with its opening no longer shown (one already sent stays), and a 留言 it left for an external Agent leaves its
+owner's list. A timer or an errand still being understood when the message went is not made.
 
 #### `POST /api/conversations/:id/messages/:seq/card`
 

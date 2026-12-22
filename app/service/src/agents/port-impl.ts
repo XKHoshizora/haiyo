@@ -483,6 +483,8 @@ export class DbAgentPort implements AgentPort {
       // no call: none is dropped, and an empty assignment is no reason to end it.
       const timed = state.triggered_by === "timed" ? await timedOfRun(t, run.id) : null;
       if (timed !== null) flagsOf().timed = timed;
+      // (Its fact is gone: the message its timer was set from was recalled, or removed, before it began. Nothing is left to do.)
+      else if (state.triggered_by === "timed") return { end: ENDED_QUIETLY };
       if (group && groupScene === null) return { end: REMOVED };
       const scene = groupScene?.scene ?? null;
       const socialScene = social ? await loadSocialScene(t, agent, run.conversationId) : null;

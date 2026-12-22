@@ -32,6 +32,6 @@ export async function recallMessage(t: Tx, senderId: string, conversationId: str
   );
   const message = removed.rows[0];
   if (!message) throw notFound();
-  const notices = await forgetRemovedContext(t, { id: row.id, conversationId, seq, senderId, createdAt: message.created_at, recalled: true });
-  return { keys, notices };
+  const forgotten = await forgetRemovedContext(t, { id: row.id, conversationId, seq, senderId, createdAt: message.created_at, recalled: true });
+  return { keys, ...forgotten };
 }

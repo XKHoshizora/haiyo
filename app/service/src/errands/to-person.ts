@@ -1,6 +1,6 @@
 import { calledLastMinute, lockAccounts } from "../agents/runs.ts";
 import { lockAgents } from "../agents/store.ts";
-import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
+import { lockConversation, lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
 import { type AskDeps, lockInstruction, type StoredRow } from "./ask.ts";
@@ -148,6 +148,7 @@ export const askPerson: AskPerson = async (deps, ask) => {
       [ask.agentId, ask.personId],
     ]);
     await lockConversationKeys(t, [ask.ownConversationId]);
+    if (await takenBack(t, ask.ownConversationId, ask.callSeqs)) return { state: "unavailable" };
     const [lo, hi] = orderedPair(ask.agentId, ask.personId);
     const social = await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi]);
     if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);

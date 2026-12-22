@@ -103,6 +103,17 @@ const toMembership = (r: MembershipDbRow): Membership => ({
 });
 
 /**
+ * Whether a message of `seqs` in `conversationId` was recalled by its sender or removed by an operator. For what is made FROM a message some
+ * time after it was read (a timer, an errand: a model or the judgement was asked meanwhile), in the transaction that makes it, once the
+ * conversation's key is held (`lockConversationKeys`): a recall holds the conversation's row, so it is wholly before this or wholly after —
+ * and then finds what was made (messages/removed.ts, errands/opening.ts `withdrawRecalled`).
+ */
+export async function takenBack(q: Queryable, conversationId: string, seqs: readonly number[]): Promise<boolean> {
+  const { rowCount } = await q.query("select 1 from messages where conversation_id = $1 and seq = any($2::bigint[]) and removed_at is not null limit 1", [conversationId, [...seqs]]);
+  return (rowCount ?? 0) > 0;
+}
+
+/**
  * The rows of conversations `ids` taken `for key share`, in id order, in one statement: the lock a foreign key to a conversation
  * takes when a row pointing at it is written (a note's origin, a hearsay entry's group, a review or group state row). Taken first,
  * before anything else in the transaction (agents/store.ts `lockAgent` says the order): a send holds its conversation `for update`

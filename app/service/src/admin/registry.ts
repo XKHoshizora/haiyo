@@ -30,6 +30,8 @@ export interface CommandServices {
   removed?: (conversationId: string, seq: number, keys: string[]) => Promise<void> | void;
   /** A notice whose lines changed, sent again to its owner's open pages (sync/hub.ts `pushNoticeAgain`). Absent: nobody now. */
   noticeAgain?: (conversationId: string, ownerId: string, seq: number) => void;
+  /** A conversation's timers changed (agents/timers/announce.ts): whoever sees them reads them again. Absent: nobody now. */
+  timersChanged?: (conversationId: string) => void;
   log: Pick<FastifyBaseLogger, "error">;
   /**
    * The site's keys for outside services (src/site-keys.ts): which uses (slots) may be given a key, where each one's comes from now,

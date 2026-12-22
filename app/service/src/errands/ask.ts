@@ -6,7 +6,7 @@ import { EXTERNAL_TAKES_ERRANDS } from "../agents/external/profile.ts";
 import { calledLastMinute, lockAccounts, lockActiveRuns, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
-import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
+import { lockConversation, lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { modelUsable } from "../models/resolve.ts";
 import type { Notifier } from "../push/notify.ts";
@@ -268,6 +268,8 @@ export async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecisio
     // take is taken HERE, before any Agent's row (fix round 1, I-1). A pause or delete of X holds that conversation `for update` and then
     // asks for X's row (agents/store.ts `lockAgent`); taken after X's row, the two would wait on each other.
     await lockConversationKeys(t, [ask.ownConversationId]);
+    // Recalled while it was being understood: nothing is asked of anyone (a recall that comes later withdraws it: opening.ts `withdrawRecalled`).
+    if (await takenBack(t, ask.ownConversationId, ask.callSeqs)) return { state: "unavailable" };
     const [lo, hi] = orderedPair(ask.agentId, ask.targetId);
     const social = await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi]);
     if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);
