@@ -100,13 +100,14 @@ export const mentionRequest = (agent: { name: string; persona: string; ownerAppe
 
 /**
  * The seq of the Agent's reply that is the last thing said in its own conversation, when that reply answered its owner and the Agent is
- * not about to say more there; null otherwise. Not after words nobody asked for (a reply of its own accord, a timer's), nor under one that
- * itself waits for the owner's choice (a card, a proposed persona, an offered look).
+ * not about to say more there; null otherwise. Not after words nobody asked for (a reply of its own accord, a timer's), nor after one its
+ * owner stopped, nor under one that itself waits for the owner's choice (a card, a proposed persona, an offered look).
  */
 async function lastReply(q: Queryable, agent: Pick<AgentRow, "id" | "conversationId">): Promise<number | null> {
   const { rows } = await q.query<{ seq: string }>(
     `select m.seq::text from messages m join agent_runs r on ${postingRun("m", "r")}
-      where m.conversation_id = $2 and m.sender_id = $1 and m.kind = 'text' and ${UNSPOKEN} and not (m.body ?| array['card', 'proposalId', 'lookOffer'])
+      where m.conversation_id = $2 and m.sender_id = $1 and m.kind = 'text' and ${UNSPOKEN}
+        and not (m.body ?| array['stopped', 'card', 'proposalId', 'lookOffer'])
         and m.seq = (select max(x.seq) from messages x where x.conversation_id = $2 and x.kind <> 'system')
         and not ${unaskedSql("r")} and r.timed is null
         and not exists (select 1 from agent_runs n where n.conversation_id = $2 and n.agent_id = $1 and n.status in ('queued', 'running'))`,

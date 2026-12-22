@@ -237,6 +237,26 @@ describe("when it does not fit, or goes wrong, nothing is said", () => {
     expect(digestCalls()).toHaveLength(1);
   });
 
+  it("not after a reply its owner stopped, nor under one that waits for their choice", async () => {
+    const w = await owned("dg_stop");
+    await learnt(w, "不吃香菜");
+    learn().digestTesters = [];
+    await exchange(w, "在吗", "在。");
+    learn().digestTesters = [w.owner.id];
+    for (const mark of [{ stopped: true }, { card: { question: "要哪个？", options: ["甲", "乙"] } }]) {
+      await db.query("update messages set body = body || $2::jsonb where conversation_id = $1 and sender_id = $3 and kind = 'text'", [w.conv, JSON.stringify(mark), w.agent.id]);
+      memory().noted(w.agent.id, w.conv);
+      await memory().idle();
+      await db.query("update messages set body = body - $2::text where conversation_id = $1", [w.conv, Object.keys(mark)[0]]);
+    }
+    expect(digestCalls()).toHaveLength(0);
+    // The same reply without either: the moment is there.
+    gateway.reply(NOT_NOW);
+    memory().noted(w.agent.id, w.conv);
+    await memory().idle();
+    expect(digestCalls()).toHaveLength(1);
+  });
+
   it("not after words nobody asked for: only after a reply to its owner, in their own conversation", async () => {
     const w = await owned("dg_unasked");
     await learnt(w, "不吃香菜");
