@@ -20,12 +20,6 @@ const PDF = "application/pdf";
 /** Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: one whose beginning the service could read, or a PDF. */
 export const canOpenFile = (file) => Boolean(file.preview) || file.mime === PDF;
 
-/**
- * Whether this browser has what pdf.js calls without a check of its own. Asked before it is loaded: a module that fails while it starts is
- * taken for a stale one and reloads the whole page (staleChunk.js), and a browser with only a part of it would draw a page wrong and say nothing.
- */
-const canDrawPdf = () => typeof Map.prototype.getOrInsertComputed === "function" && typeof Math.sumPrecise === "function";
-
 /** `file`: `{id, name, url, mime}`; `opener`: what was pressed, where the focus goes back to. */
 export function FileViewer({ file, opener = null, onClose }) {
   const box = useRef(null);
@@ -156,7 +150,7 @@ function Table({ rows, numbers = null }) {
 
 function PdfFile({ file }) {
   const [doc, setDoc] = useState(null);
-  const [failed, setFailed] = useState(!canDrawPdf());
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (failed) return undefined;
     let left = false;

@@ -1,8 +1,10 @@
 // A PDF drawn by pdf.js (pdfjs-dist, Mozilla). Its own chunk, loaded when a PDF is first opened (ui/FileViewer.jsx). Each page is a canvas and
 // nothing else: no text layer, no link layer and no scripting, so nothing in somebody's PDF can move the app. The worker and every file it asks
 // for come from our own origin (vite.config.mjs `pdfFiles`). The page's policy forbids WebAssembly: pdf.js decodes with its JavaScript.
-import * as pdfjs from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+// (Its `legacy` build: the ordinary one calls what only this year's browsers have — `Map.prototype.getOrInsertComputed`, `Math.sumPrecise` —
+// and this one brings those with it, for about 60 kB more.)
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 

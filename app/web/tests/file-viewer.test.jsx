@@ -192,15 +192,9 @@ describe("a PDF", () => {
       }
       disconnect() {}
     });
-    // (What pdf.js needs of a browser: this Node has the one and not the other.)
-    if (!Math.sumPrecise) {
-      Math.sumPrecise = () => 0;
-      Math.sumPrecise.madeHere = true;
-    }
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    if (Math.sumPrecise?.madeHere) delete Math.sumPrecise;
   });
   const near = (n, isIntersecting) => act(async () => watchers[n - 1].run([{ isIntersecting }]));
 
@@ -239,18 +233,5 @@ describe("a PDF", () => {
     await vi.waitFor(() => expect(watchers).toHaveLength(1));
     await near(1, true);
     expect(within(view()).getByText(CANNOT_OPEN).parentElement.querySelector("a").getAttribute("download")).toBe("合同.pdf");
-  });
-
-  it("in a browser too old for pdf.js: the one line, and pdf.js is not even loaded", async () => {
-    const { sumPrecise } = Math;
-    delete Math.sumPrecise;
-    pdf.openPdf = vi.fn();
-    try {
-      await openOne(contract(1));
-      expect(view().textContent).toContain(CANNOT_OPEN);
-      expect(pdf.openPdf).not.toHaveBeenCalled();
-    } finally {
-      Math.sumPrecise = sumPrecise;
-    }
   });
 });

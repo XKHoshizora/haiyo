@@ -92,9 +92,9 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   a Word file, slides and a text are what the service's reader says of them (`GET /api/attachment-text/:id`, drawn from
   `src/data/fileText.js`); a PDF is drawn by pdf.js (`src/ui/pdfDocument.js`, a chunk of its own), one canvas a page, only near the
   screen. Its worker, character maps, fonts and JavaScript decoders come from our own origin (`vite.config.mjs` `pdfFiles`:
-  `/assets/pdfjs-<version>/`); it runs without WebAssembly, which the page's policy forbids. A browser without
-  `Map.prototype.getOrInsertComputed` or `Math.sumPrecise`, which pdf.js uses and nothing here supplies, is told that the file cannot be
-  opened now and can be downloaded.
+  `/assets/pdfjs-<version>/`); it runs without WebAssembly, which the page's policy forbids. It is pdf.js's `legacy`
+  build, which brings the newest library functions it calls with it; a browser on which it still cannot load or draw is told that the
+  file cannot be opened now and can be downloaded.
 - Agents' messages (only theirs) as safe Markdown, never parsed on the page's main thread:
   `src/ui/markdownWorker.js` runs the whole pipeline (`src/ui/markdownPipeline.js` `renderToTree`: the raw-text checks of
   `src/ui/markdownLimits.js`, micromark/remark, KaTeX, highlighting, the allow-list of `src/ui/markdownRules.js`, caps of
