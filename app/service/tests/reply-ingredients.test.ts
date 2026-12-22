@@ -5,7 +5,7 @@ import { groupRuns, runAudience } from "../src/agents/runs.ts";
 import { chatLines } from "../src/agents/friends/turns.ts";
 import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
-  ASKED_BY_HEADING, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD,
+  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD,
   SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
   lookPassage, NO_TOOLS, noTools, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
@@ -117,6 +117,7 @@ const rows: Row[] = [
   ["identity preamble ownerNames PRODUCT_NAME labelSafe oneLine VERTICAL_RUN VERTICAL_SPACE UNSAFE_IN_LABELS", "个人 Agent", Y, Y, Y, Y, Y],
   ["arranged composed NOW_HEADING", "以上说明一直有效", noCache, noCache, noCache, noCache, noCache],
   ["PERSONA_HEADING persona", persona, Y, Y, Y, Y, Y],
+  ["CARE withCare carePassage HELP_PAGE_NAME HELP_PAGE_OPEN", CARE, Y, Y, Y, Y, Y],
   ["today siteDate", "今天是", Y, Y, Y, Y, Y],
   ["replyLanguageLine REPLY_LANGUAGE REPLY_LANGUAGE_FOR", REPLY_LANGUAGE_FOR.en, Y, Y, Y, P, Y],
   ["lookStretch withLook", lookPassage(look), Y, Y, Y, "no: pair", Y],

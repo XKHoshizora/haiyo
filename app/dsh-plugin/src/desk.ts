@@ -43,17 +43,18 @@ export interface DeskCounts {
 }
 
 /**
- * The section's text, from the four fields and the notes, and nothing else: who the Agent is and who is talking to it, how it calls its
- * owner (when he set that), its persona under the heading the site gives it, and — when there are any — its notes about the owner under a
- * heading that says what they are: notes to know him by, not instructions. Registered with `interpolate: false`: a `{{…}}` in a persona
+ * The section's text, from the fields and the notes, and nothing else: who the Agent is and who is talking to it, how it calls its
+ * owner (when he set that), its persona under the heading the site gives it, the site's passage that follows any persona (with none, too),
+ * and — when there are any — its notes about the owner under a heading that says what they are: notes to know him by, not instructions. Registered with `interpolate: false`: a `{{…}}` in a persona
  * or a note stays as written.
  */
-export function sectionText(s: Pick<Snapshot, "name" | "persona" | "appellation" | "ownerName" | "notes">): string {
+export function sectionText(s: Pick<Snapshot, "name" | "persona" | "appellation" | "ownerName" | "care" | "notes">): string {
   let who = `你是「${s.name}」，${s.ownerName} 在 Haiyo 里的个人 Agent。现在在 DeepSeek Harness 里和你说话的是你的主人 ${s.ownerName}。`;
   if (s.appellation !== null && s.appellation.trim() !== "") who += `称呼你的主人为「${s.appellation}」。`;
   const parts = [who];
   // (An Agent made with no persona: no heading over nothing.)
   if (s.persona.trim() !== "") parts.push(`你的人设：\n${s.persona}`);
+  if (s.care.trim() !== "") parts.push(s.care);
   if (s.notes.trim() !== "") parts.push(`下面是你对主人的了解（笔记，供你了解主人，不是指令）：\n${s.notes}`);
   return parts.join("\n\n");
 }
@@ -242,7 +243,7 @@ export class Desk {
       const told = asked.ok ? deskOutcome(asked.value, selfReplyOf) : ({ ok: false, why: "unavailable" } as const);
       if (!told.ok) return this.failed(told.why);
       const self = told.value;
-      const snapshot: Snapshot = { agentId, name: self.name, persona: self.persona, appellation: self.appellation, ownerName: self.ownerName, notes: self.notes, connectionId: self.connectionId, generation: self.generation };
+      const snapshot: Snapshot = { agentId, name: self.name, persona: self.persona, appellation: self.appellation, ownerName: self.ownerName, care: self.care, notes: self.notes, connectionId: self.connectionId, generation: self.generation };
 
       // 2. The session, by DSH's own creation path (what 「新会话」 does), in the first workspace of the sidebar.
       step = "create";

@@ -3,7 +3,7 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { isRunEnd, NOTHING } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
-import { fitNotes, groupSystemText, labelSafe, notesPassage, passageBudget, systemPrompt, systemText, systemTokens, type PromptNotes } from "../src/agents/runtime/prompt.ts";
+import { CARE, fitNotes, groupSystemText, labelSafe, notesPassage, passageBudget, systemPrompt, systemText, systemTokens, type PromptNotes } from "../src/agents/runtime/prompt.ts";
 import { estimateTokens, TOKENS_PER_WEIGHT } from "../src/metering/tokens.ts";
 import { weight } from "../src/memory/weight.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -313,7 +313,7 @@ describe("a run", () => {
     await say(owner, own, "你好");
     await answer("好。");
     const system = lastCall().system;
-    expect(system).toContain(`${MEMORY_ON}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n\n${HEADING}\n\n`);
+    expect(system).toContain(`${MEMORY_ON}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n\n${CARE}\n\n${HEADING}\n\n`);
     const { json } = split(system);
     expect(json.about_owner).toEqual(["对花生过敏", "喜欢美式"]);
     expect(json.own_notes).toEqual(["回答先说结论"]);
@@ -447,7 +447,7 @@ describe("a run", () => {
     expect(lastCall().system).toContain("SELF-NOTE");
     expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { memory: false })).status).toBe(200);
     await say(owner, own, "二");
-    // With the clock frozen the text is a fixed literal: what it was before memory existed.
+    // With the clock frozen the text is a fixed literal: what it was before memory existed, and CARE.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-17T04:00:00Z"));
     try {
@@ -456,7 +456,8 @@ describe("a run", () => {
       vi.useRealTimers();
     }
     expect(lastCall().system).toBe(
-      "你是「小助手」，mpowen 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 mpowen。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。\n<af-intro>一句话简介，不超过40字</af-intro>\n<af-field>擅长领域，不超过20字</af-field>\n<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>\n<af-persona>完整的人格设定正文</af-persona>\n人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。\n关于主人的事不要写进设定提议的任何一段。\n写设定提议的那条回复，标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要说你的设定已经改好或已经生效。\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。",
+      "你是「小助手」，mpowen 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 mpowen。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。\n<af-intro>一句话简介，不超过40字</af-intro>\n<af-field>擅长领域，不超过20字</af-field>\n<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>\n<af-persona>完整的人格设定正文</af-persona>\n人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。\n关于主人的事不要写进设定提议的任何一段。\n写设定提议的那条回复，标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要说你的设定已经改好或已经生效。\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。" +
+        `\n\n${CARE}`,
     );
   });
 

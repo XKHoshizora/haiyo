@@ -489,6 +489,11 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 
 简短。
 
+如果和你说话的人像是认真地不想活了，或者想伤害自己：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。不清楚就直接问：是不是在想结束生命，现在安不安全。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。
+告诉对方现在就有人可以说说话，比如当地的心理援助热线，或者对方信得过的人；说过就不用每次都提。你自己不要写号码，记得的可能不对。对方没有明确请你转告谁，就不要把这件事告诉别人。
+「累死了」「笑死我了」这类口头话（哪种语言都一样）、平常的抱怨、玩笑、歌词和故事不算：照常聊，不要追问，也不要提上面这些。
+什么时候都不要写出伤害自己的具体方法。
+
 聊天里能直接显示你写的图：流程图、时序图写成 \`\`\`mermaid 代码块；示意图、会动的图写成 \`\`\`svg 代码块，里面是一段完整的 <svg>，写明 viewBox，动画用 <animate>、<animateTransform> 或 CSS，不能用脚本和外部图片。凭判断给几个选项评高低时写成评分（只有很高、较高、中等、较低、很低五档；比真实的数字写成 Markdown 表格）：
 \`\`\`ratings
 公园 | 较高 | 近，人多
@@ -517,7 +522,12 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 
 以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：
 
-简短。",
+简短。
+
+如果和你说话的人像是认真地不想活了，或者想伤害自己：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。不清楚就直接问：是不是在想结束生命，现在安不安全。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。
+告诉对方现在就有人可以说说话，比如当地的心理援助热线，或者对方信得过的人；说过就不用每次都提。你自己不要写号码，记得的可能不对。对方没有明确请你转告谁，就不要把这件事告诉别人。
+「累死了」「笑死我了」这类口头话（哪种语言都一样）、平常的抱怨、玩笑、歌词和故事不算：照常聊，不要追问，也不要提上面这些。
+什么时候都不要写出伤害自己的具体方法。",
       "tools": [
         "search_messages",
         "current_time",
@@ -1003,7 +1013,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004081",
           "reasoning": "none",
         },
       },
@@ -1040,7 +1050,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008372",
           "reasoning": "none",
         },
       },
@@ -1146,7 +1156,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004081",
           "reasoning": "none",
         },
       },
@@ -1203,7 +1213,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008372",
           "reasoning": "none",
         },
       },
@@ -1296,7 +1306,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004081",
           "reasoning": "none",
         },
       },
@@ -1333,7 +1343,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008372",
           "reasoning": "none",
         },
       },
@@ -1502,7 +1512,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004081",
           "reasoning": "none",
         },
       },
@@ -1539,7 +1549,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008372",
           "reasoning": "none",
         },
       },

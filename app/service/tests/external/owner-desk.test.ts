@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { makeKey } from "../../../connector-stub/pair.mjs";
 import { loadContext } from "../../src/agents/context.ts";
 import { authorizeOwnerChat, recordDeskTurn } from "../../src/agents/external/chat.ts";
-import { notesPassage } from "../../src/agents/runtime/prompt.ts";
+import { CARE, notesPassage } from "../../src/agents/runtime/prompt.ts";
 import { readOwnedAgent } from "../../src/agents/store.ts";
 import { readReview } from "../../src/memory/review.ts";
 import type { Reviewer } from "../../src/memory/reviewer.ts";
@@ -88,9 +88,9 @@ describe("/chat/self: who the Agent is, for the desk session, read in one snapsh
     await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_name, text, said_at) values ($1, $2, '老王', '老王下个月要搬去成都', now())", [x.id, x.conversationId]);
     const r = await self(p, x.id);
     expect(r.status).toBe(200);
-    expect(Object.keys(r.json).sort()).toEqual(["appellation", "name", "notes", "ownerName", "persona"]);
+    expect(Object.keys(r.json).sort()).toEqual(["appellation", "care", "name", "notes", "ownerName", "persona"]);
     const ownerName = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [a.id])).rows[0]!.n;
-    expect(r.json).toMatchObject({ name: "阿深", persona: "说话简短，爱用比喻。", appellation: "老板", ownerName });
+    expect(r.json).toMatchObject({ name: "阿深", persona: "说话简短，爱用比喻。", appellation: "老板", ownerName, care: CARE });
     // The site's own passage for the owner's own place, exactly: the two rooms, nothing heard.
     const passage = notesPassage(
       { owner: [{ text: "不吃香菜", updatedAt: new Date() }, { text: "住在幸福路", updatedAt: new Date() }], self: [{ text: "回答先给结论", updatedAt: new Date() }, { text: "主人的生日是三月", updatedAt: new Date() }], hearsay: [] },

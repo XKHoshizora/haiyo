@@ -898,10 +898,10 @@ describe("the context budget", () => {
     expect(estimateTokens(text!)).toBe(Math.floor((2000 - 200 - estimateTokens(call.system)) * (1 - CONTEXT_HEADROOM)));
   });
 
-  // An 8 000-token context with 500 for the output: about 7 300 tokens for the conversation; an image counts 1 500.
+  // An 8 000-token context with 500 for the output: about 6 900 tokens for the conversation; an image counts 1 500.
   it("an older message's attachment goes, leaving its name, before older messages do", async () => {
     const { owner, agent, conv } = await owned("midold", "mid");
-    const early = `早${"文".repeat(5999)}`;
+    const early = `早${"文".repeat(5599)}`;
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     await say(owner, conv, early);
     await sendFile(owner, conv, "old.png", PNG, "旧图");

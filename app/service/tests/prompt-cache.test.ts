@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  agentGroupSystemText, friendSystemText, groupSystemText, NO_NOTES, REPLY_LANGUAGE_FOR, socialSystemText, systemText, systemTokens, withHistory,
+  agentGroupSystemText, CARE, friendSystemText, groupSystemText, NO_NOTES, REPLY_LANGUAGE_FOR, socialSystemText, systemText, systemTokens, withHistory,
   type SystemText,
 } from "../src/agents/runtime/prompt.ts";
 
@@ -44,7 +44,7 @@ describe.each(Object.entries(places))("the text of a reply in %s", (place, build
     expect(a.stays).toBeGreaterThan(0);
     expect(still(a)).toBe(still(b));
     expect(a.text).not.toBe(b.text);
-    if (place !== "onboarding") expect(still(a).endsWith(agent.persona)).toBe(true);
+    if (place !== "onboarding") expect(still(a).endsWith(`${agent.persona}\n\n${CARE}`)).toBe(true);
     for (const passing of ["aaaaaa", "2026年", REPLY_LANGUAGE_FOR.zh, "周末"]) expect(still(a)).not.toContain(passing);
   });
 

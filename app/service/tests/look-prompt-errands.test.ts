@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT } from "../src/agents/runtime/prompt.ts";
+import { CARE, LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT } from "../src/agents/runtime/prompt.ts";
 import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { queueClamp } from "../src/errands/basis.ts";
@@ -153,7 +153,7 @@ describe("an errand to an Agent", () => {
     expect(own.kind).toBe("X:own");
     expect(own.calls).toHaveLength(2);
     for (const c of own.calls) {
-      expect(String(c.system)).toContain(`我是小记。\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+      expect(String(c.system)).toContain(`我是小记。\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
       expect(all(c)).not.toContain(THEIRS);
     }
     const kinds: string[] = [];
