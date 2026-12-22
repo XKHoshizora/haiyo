@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { RECENT_HEADING } from "../src/agents/activity.ts";
 import { LEFT_GROUP_TITLE } from "../src/memory/passage.ts";
 import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
@@ -109,7 +110,9 @@ describe("what an Agent did", () => {
     expect(await run).toBe(true);
     expect(yes).toBe(true);
     expect(tail.includes("PRIVATE_")).toBe(false);
-    expect(call.system.includes("最近做了什么")).toBe(false);
+    // The facts stand in the owner's own message, so they begin by saying that the owner did not write them.
+    expect(tail.startsWith(RECENT_HEADING)).toBe(true);
+    expect(call.system.includes(RECENT_HEADING)).toBe(false);
     expect(call.tools?.some((t) => t.name === "my_activity")).toBe(true);
     expect(gateway.calls.length - n).toBe(1);
     expect(call.steps?.length ?? 0).toBe(0);

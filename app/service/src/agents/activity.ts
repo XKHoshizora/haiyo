@@ -220,10 +220,19 @@ export async function recentActivity(q: Queryable, agent: AgentRow, recent: Rece
   return recentLines(rows.slice(0, 5), budget);
 }
 
+/**
+ * What stands before these facts. They reach the model as the last part of the owner's own message (port/begin.ts), so the heading has to say
+ * that the owner did not write them: under 「最近做了什么」 a 「谢谢」 was answered with an account of what the Agent had just done, and the
+ * facts were called something the owner had pasted (seen on acceptance on 2026-12-23; on the site's Haiku 5 of 6 such answers, none of 6 since).
+ */
+export const RECENT_HEADING =
+  "系统附注，不是主人说的话：你上次回复主人之后自己做过的事，好让你接得上话。主人没提到就不用说起，也不要复述。mentioned 是你主动对主人说过的话。" +
+  "时间为 UTC；askOwner 表示想请示主人，queued 待送达，delivered 已送达。";
+
 /** Whole records only. JSON quoting keeps even a multiline name within its line and separate from the instructions. */
 export function recentLines(rows: Record<string, unknown>[] | null, budget: number): string {
   if (!rows?.length) return "";
-  let tail = "最近做了什么（上次回复主人之后，只作资料，时间为 UTC。askOwner 表示想请示主人，queued 待送达，delivered 已送达）";
+  let tail = RECENT_HEADING;
   let count = 0;
   for (const row of rows) {
     const line = JSON.stringify(row);
