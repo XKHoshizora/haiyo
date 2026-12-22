@@ -14,11 +14,11 @@ import { withdrawnLabels } from "../site-config.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { previewsOf } from "../attachments/making/store.ts";
-import { withoutText } from "../attachments/reading/preview.ts";
+import { withoutText } from "../attachments/names.ts";
 import { inputsSeenBy, picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
-import { usedNotesOf, type UsedNote } from "../memory/used.ts";
+import { usedNotesOf } from "../memory/used.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
 import {
@@ -569,15 +569,17 @@ export async function toWireForReaders(
 
   const extOn = externalWire() !== null;
   const threads = config.errands?.enabled === true;
+  // 用上了 (memory/used.ts): whether a reply carries a mark at all is a column here, so that only a page with one asks what it says.
+  const marks = config.memory?.learn.used === "on";
   // The posting run's later columns (`late`: 159's `reasoning_left_out`, and what `unaskedSql` reads, UNASKED_COLUMNS) are read by name
   // from the row, so this code still serves on a schema rolled back before them (none: null, read as not). (Said here, not in the SQL:
   // the statement's text is pinned, tests/errands-b-quiet.test.ts.)
-  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; remembered: boolean | null; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
+  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; remembered: boolean | null; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; marked?: boolean | null; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
     `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
             posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.left_out as via_left_out, posting.points as via_points,
-            posting.remembered, posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
+            posting.remembered, posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes${marks ? ", posting.marked" : ""}, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
        join conversations c on c.id = m.conversation_id
@@ -588,7 +590,7 @@ export async function toWireForReaders(
          select run.source, run.model, run.reasoning, late.reasoning_left_out as left_out, ${unaskedSql("late")} as proactive,
                  c.type in ('agent', 'group') and m.body -> 'remembered' = 'true'::jsonb as remembered,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
-                case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}
+                case when c.type = 'agent_social' then run.shown_notes end as shown_notes${marks ? ", c.type = 'agent' and exists (select 1 from note_uses nu where nu.message_id = m.id) as marked" : ""}${extOn ? EXTERNAL_VIA_INNER : ""}
            from agent_runs run
            left join usage_records u on u.run_id = run.id
           cross join lateral jsonb_to_record(to_jsonb(run)) as late (reasoning_left_out boolean, ${UNASKED_COLUMNS})
@@ -702,9 +704,9 @@ export async function toWireForReaders(
   /**
    * reader|message → the newly learned notes a reply of the reader's own Agent, in its own conversation with them, was the first to use
    * (用上了, memory/used.ts `usedNotesOf`: the one reader of `note_uses` for a person). Read only with `MEMORY.learn.used` "on" — under "observe" the
-   * marks are written and counted and nobody is sent anything — and only for messages shown to someone: one statement more, none otherwise.
+   * marks are written and counted and nobody is sent anything — and only for replies that carry a mark: one statement more, none otherwise.
    */
-  const usedFor = config.memory?.learn.used === "on" ? await usedNotesOf(q, readers, msgs.filter((m) => m.kind === "text" && shownToAnyone.has(m.id)).map((m) => m.id)) : new Map<string, UsedNote[]>();
+  const usedFor = await usedNotesOf(q, readers, [...new Set(shown.rows.flatMap((r) => (r.marked === true ? [r.id] : [])))]);
 
   const quoting = msgs.filter((m) => typeof m.body.replyToSeq === "number" && shownToAnyone.has(m.id));
   const quotes = new Map<string, StoredMessage>();

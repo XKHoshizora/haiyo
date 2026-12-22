@@ -107,6 +107,30 @@ describe("who may open a file", () => {
     expect(metrics()).toEqual([["not_seen", "unknown"]]);
     await expectFree();
   });
+
+  it("is asked again when an Agent's read stopped the view and it starts again, also when the reader is free by then", async () => {
+    const [a, b, c] = [await signUp(app, "alice"), await signUp(app, "bob"), await signUp(app, "carol")];
+    const conv = await group(app, a, "小组", [b, c]);
+    const { id } = await send(a, conv, "报价.xlsx", book);
+    const child = endless();
+    const shown = view(b, id);
+    await vi.waitFor(() => expect(child.running).toBe(true));
+    // The second try is held at the file's first bytes, before it asks for the reader: the Agent is done by then, so it never waits.
+    let go!: () => void;
+    const held = new Promise<void>((resolve) => (go = resolve));
+    probe.gets = [];
+    probe.beforeGet = () => held;
+    const agent = await launch.takeSlot(new AbortController().signal);
+    agent!.release();
+    await vi.waitFor(() => expect(probe.gets).toHaveLength(1));
+    expect((await api(app, a, "DELETE", `/api/conversations/${conv}/members/${b.id}`)).status).toBe(200);
+    vi.mocked(launch.extract).mockClear();
+    go();
+    expect(await shown).toMatchObject({ status: 404, json: { error: "not_found" } });
+    expect(launch.extract).not.toHaveBeenCalled();
+    expect(metrics()).toEqual([["not_seen", "unknown"]]);
+    await expectFree();
+  });
 });
 
 describe("what is read", () => {

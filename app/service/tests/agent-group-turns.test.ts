@@ -205,7 +205,7 @@ it("a pair spending the last of a share excludes its owner from group candidates
   expect(await eventCount(x.conversationId, "friend_share_reached")).toBe(1);
   expect((await row(id)).waiting).toEqual([y.id]);
   await say(b, id);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "room"]);
   expect((await row(id)).waiting).toEqual([y.id]);
 });
 
@@ -1144,6 +1144,29 @@ it("a guest's call reaches an Agent only its owner may call nowhere, whatever it
   judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
   await callOut(c, id, x, "还在吗？");
   expect((await row(id)).waiting).toEqual([]);
+});
+
+// Whom a line calls is settled out of everybody here, able to answer or not: the question to the whole room is for a line that calls nobody.
+it("a line that calls an Agent who cannot answer, paused or come in after it, is not put to the room; a name in passing leaves it the room's", async () => {
+  const { a, x, y, id } = await group();
+  const put = async (text: string, adds = 0) => {
+    judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": adds, room: 1 }));
+    const from = judge.calls.length;
+    await say(a, id, text);
+    return [judge.calls.slice(from).flatMap((c) => c.questions).some((q) => q.key === "room"), (await row(id)).waiting];
+  };
+  const called = `${x.name as string}，你觉得选哪个？`;
+  // One that can answer is asked about itself (`addressed`): here the judge says it is not the one meant.
+  expect(await put(`${x.name as string}推荐的那家店大家觉得怎么样？`)).toEqual([true, [x.id]]);
+  expect((await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id as string}/pause`, { paused: true })).status).toBe(200);
+  expect(await put(called)).toEqual([false, []]);
+  // Another with something of its own to add may still say it.
+  expect(await put(called, 1)).toEqual([false, [y.id]]);
+  expect(await put("大家觉得选哪个？")).toEqual([true, [y.id]]);
+  // A judgement that comes late finds an Agent that was not here when the line was said.
+  expect((await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id as string}/pause`, { paused: false })).status).toBe(200);
+  await db.query("update memberships set joined_seq = joined_seq + 1000 where conversation_id = $1 and principal_id = $2", [id, x.id]);
+  expect(await put(called)).toEqual([false, []]);
 });
 
 // The same holds for any line of a person's, called or not: a block that lands before the Agent's turn, or while it writes, keeps it from

@@ -278,6 +278,12 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // 用上了 on as shipped (2026-12-23): the fan-out's read says whether a reply of the owner's own conversation carries a mark (messages/read.ts
+  // `marks`) — a column more on a statement already made; what the mark says is asked only when there is one, and none is here.
+  [shapeOf(", c.type = 'agent' and exists (select 1 from note_uses nu where nu.message_id = m.id) as marked"), "", "the posting run's read also says whether the reply carries a 用上了 mark"],
+  [", posting.marked", "", "the same, handed out"],
+  // 2026-12-23: a call whose message was recalled or removed no longer stands (runs.ts `callRefusedSql`); one predicate more, nothing else.
+  ["(m.removed_at is not null or ", "(", "a group's call falls with its message"],
   [
     shapeOf(`, exists ( select 1 from messages s where s.conversation_id = $3 and s.seq = any(coalesce($4::bigint[], ${callsForRecall})) and s.removed_at is not null) as input_removed`),
     "",

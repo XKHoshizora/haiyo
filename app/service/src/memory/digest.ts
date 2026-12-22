@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { addDays, siteDay } from "../accounts/store.ts";
 import { personZone } from "../accounts/zone.ts";
 import { unaskedSql } from "../agents/origin.ts";
@@ -30,14 +31,14 @@ import { listAgentNotes } from "./store.ts";
  * an Agent), and ONE memory call (`memoryCall`: the memory allowance, as a review's) sees the talk and those notes and answers with a few
  * words of the Agent's own, or that now is not the moment. Nothing else ever writes a sentence for it.
  *
- * Said (one transaction, the Agent locked): only while the reply is still the last thing said and every note is still what the call
- * read. The day's row takes the words and pointers to the notes (`lesson_digest_items`), and one system notice (`learned_week`) that
- * carries ONLY its id is appended. A notice is inert by construction: a reply's history, a review and the rolling summary read `text` and
+ * Said (one transaction, the Agent locked): only while the moment is the very one the call was given (`momentOf`): the same reply still
+ * the last thing said, no new topic, every line and every note as it was read. The day's row takes the words and pointers to the notes
+ * (`lesson_digest_items`), and one system notice (`learned_week`) that carries ONLY its id is appended. A notice is inert by construction: a reply's history, a review and the rolling summary read `text` and
  * `file` messages only, search does not index notices, and a notice is never pushed (push/alert.ts). The Agent's next reply alone is told
  * that it said so (agents/activity.ts `recentSql`).
  *
  * Whatever goes wrong, nothing is said and the day's try stays used, so nothing can ask in a loop, and a restart or a second process
- * finds the row. The words are sent and told only while every note they rest on is there and unchanged (digest-read.ts); the periodic
+ * finds the row. The words are sent and told only while every note they rest on is the version the call read (digest-read.ts); the periodic
  * clean-up of memory's changes clears words that no longer hold and removes the tries that said nothing (sweep.ts). Never logs the words
  * or a note.
  */
@@ -116,42 +117,50 @@ async function lastReply(q: Queryable, agent: Pick<AgentRow, "id" | "conversatio
   return rows[0] ? Number(rows[0].seq) : null;
 }
 
-/** The days a mention is decided by, in the owner's zone: today, and the day of the last one (null: there was none). */
+/** The last mention: the day its words were made (the row's `week`), and when it was said — a later day for one made just before midnight, or of the form before this one. */
+interface Said {
+  made: string;
+  at: Date;
+}
+
+async function lastSaid(q: Queryable, agentId: string): Promise<Said | null> {
+  const { rows } = await q.query<Said>("select week::text as made, delivered_at as at from lesson_digests where agent_id = $1 and delivered_at is not null order by delivered_at desc limit 1", [agentId]);
+  return rows[0] ?? null;
+}
+
+/** What a mention is decided by: today in the owner's zone, and the last mention (null: there was none). */
 interface Days {
   zone: string;
   now: Date;
   today: string;
-  said: string | null;
+  last: Said | null;
 }
 
 /** The days, when the Agent may try today; else null (told 以后不用说, another program's, already tried today, or said within the week). */
 async function daysFor(q: Queryable, agent: AgentRow, now: Date): Promise<Days | null> {
   const zone = await personZone(q, agent.ownerId);
   const today = siteDay(now, zone);
-  const { rows } = await q.query<{ said: string | null; tried: string | null }>(
-    `select (select max(d.week)::text from lesson_digests d where d.agent_id = $1 and d.delivered_at is not null) as said,
-            (select max(d.week)::text from lesson_digests d where d.agent_id = $1) as tried
+  const { rows } = await q.query<{ tried: string | null }>(
+    `select (select max(d.week)::text from lesson_digests d where d.agent_id = $1) as tried
        from agents a where a.principal_id = $1 and a.learned_digest and a.producer is distinct from 'external'`,
     [agent.id],
   );
   const row = rows[0];
-  if (!row || (row.tried !== null && row.tried >= today) || (row.said !== null && addDays(row.said, DAYS_APART) > today)) return null;
-  return { zone, now, today, said: row.said };
+  if (!row || (row.tried !== null && row.tried >= today)) return null;
+  const last = await lastSaid(q, agent.id);
+  return last !== null && addDays(siteDay(last.at, zone), DAYS_APART) > today ? null : { zone, now, today, last };
 }
 
 /**
- * What the Agent may mention: of what its page lists as learned (`recentLearned`), what a review wrote or corrected since the day of the
- * last mention and before today — nobody brings up what they were told ten minutes ago —, never what the owner typed in (they know) nor a
+ * What the Agent may mention: of what its page lists as learned (`recentLearned`), what a review wrote or corrected since the day the
+ * last mention was made and before today — nobody brings up what they were told ten minutes ago —, never what the owner typed in (they know) nor a
  * note in the vault. The newest `AT_ONCE`, in the order they were learned.
  */
 async function untold(q: Queryable, agent: AgentRow, days: Days): Promise<LearnedItem[]> {
   const { items } = await recentLearned(q, agent, days.now);
   const day = (i: LearnedItem): string => siteDay(i.at, days.zone);
-  return items.filter((i) => i.how !== "manual" && !i.vault && day(i) < days.today && (days.said === null || day(i) >= days.said)).slice(0, AT_ONCE).reverse();
+  return items.filter((i) => i.how !== "manual" && !i.vault && day(i) < days.today && (days.last === null || day(i) >= days.last.made)).slice(0, AT_ONCE).reverse();
 }
-
-const sameItems = (a: readonly LearnedItem[], b: readonly LearnedItem[]): boolean =>
-  a.length === b.length && a.every((i, n) => i.kind === b[n]!.kind && i.noteId === b[n]!.noteId && i.text === b[n]!.text);
 
 /** The last lines of the talk up to `reply`, oldest first, of the topic it is in. */
 async function talkOf(q: Queryable, agent: AgentRow, reply: number): Promise<Mentionable["talk"]> {
@@ -163,6 +172,34 @@ async function talkOf(q: Queryable, agent: AgentRow, reply: number): Promise<Men
     [agent.id, agent.conversationId, reply, TALK_LINES],
   );
   return rows.reverse().map((m) => ({ who: m.own ? "you" : "owner", text: shown(m.text, 500) }));
+}
+
+/** A moment to mention something: the reply it would follow, the notes it may rest on, and word for word what the call is given. */
+interface Moment {
+  reply: number;
+  items: LearnedItem[];
+  given: Mentionable;
+}
+
+/**
+ * The moment as it is NOW; null when there is none: no such reply, a new topic begun since, or nothing untold. Read once more when the call
+ * has answered, and only the very same moment takes its words: a line it was given may have been recalled meanwhile, and what was made from it
+ * goes with it.
+ */
+async function momentOf(q: Queryable, agent: AgentRow, days: Days): Promise<Moment | null> {
+  const reply = await lastReply(q, agent);
+  if (reply === null) return null;
+  const items = await untold(q, agent, days);
+  if (items.length === 0) return null;
+  const talk = await talkOf(q, agent, reply);
+  if (talk.length === 0) return null;
+  const given = {
+    today: todayIn(days.now, days.zone),
+    talk,
+    learned: items.map((i) => ({ text: i.text, on: todayIn(i.at, days.zone) })),
+    wishes: (await listAgentNotes(q, agent.id)).filter((n) => !n.vault).map((n) => n.text),
+  };
+  return { reply, items, given };
 }
 
 /** What the call decided: the words to say, null for "not now", undefined for no answer that can be used. */
@@ -180,10 +217,9 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
   if (agent === null || agent.conversationId !== job.conversationId || agent.persona === "" || !openFor(config, agent.ownerId)) return;
   const days = await daysFor(db, agent, new Date(deps.now()));
   if (days === null) return;
-  const reply = await lastReply(db, agent);
-  if (reply === null) return;
-  const items = await untold(db, agent, days);
-  if (items.length === 0) return;
+  const moment = await momentOf(db, agent, days);
+  if (moment === null) return;
+  const { items } = moment;
 
   // The day's try, taken before anything is spent: whoever finds the row leaves it at that.
   const taken = await db.query<{ id: string }>(
@@ -197,12 +233,7 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
     { db, models: deps.models, config, log, inFlight: deps.inFlight },
     agent.ownerId,
     {
-      ...mentionRequest(agent, {
-        today: todayIn(days.now, days.zone),
-        talk: await talkOf(db, agent, reply),
-        learned: items.map((i) => ({ text: i.text, on: todayIn(i.at, days.zone) })),
-        wishes: (await listAgentNotes(db, agent.id)).filter((n) => !n.vault).map((n) => n.text),
-      }),
+      ...mentionRequest(agent, moment.given),
       // The limit a review's answer has: no number of its own.
       maxOutputTokens: config.memory.reviewMaxOutputTokens,
     },
@@ -216,19 +247,21 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
     text === undefined
       ? null
       : await inLockedAgent(db, agent.id, async (t, locked) => {
-          // Under the lock no message can come in between: still the last thing said, still what the call read, still wanted.
-          if ((await lastReply(t, locked)) !== reply || !sameItems(items, await untold(t, locked, days))) return null;
+          // Under the lock no message can come in between: still the very moment the call was given, and still wanted.
+          if (!isDeepStrictEqual(await momentOf(t, locked, days), moment)) return null;
+          // Nor did another process say something since: one that began the day before.
+          if ((await lastSaid(t, locked.id))?.at.getTime() !== days.last?.at.getTime()) return null;
           const said = await t.query(
             `update lesson_digests d set text = $2, items_total = $3, delivered_at = now() from agents a
-              where d.id = $1 and d.delivered_at is null and a.principal_id = d.agent_id and a.learned_digest
-                and not exists (select 1 from lesson_digests o where o.agent_id = d.agent_id and o.delivered_at is not null and o.week > d.week - $4::int)`,
-            [id, text, items.length, DAYS_APART],
+              where d.id = $1 and d.delivered_at is null and a.principal_id = d.agent_id and a.learned_digest`,
+            [id, text, items.length],
           );
           if ((said.rowCount ?? 0) === 0) return null;
           await t.query(
-            `insert into lesson_digest_items (digest_id, owner_note_id, agent_note_id)
-               select $1, case when x.kind = 'owner' then x.id end, case when x.kind = 'self' then x.id end from unnest($2::text[], $3::uuid[]) as x (kind, id)`,
-            [id, items.map((i) => i.kind), items.map((i) => i.noteId)],
+            `insert into lesson_digest_items (digest_id, owner_note_id, agent_note_id, version)
+               select $1, case when x.kind = 'owner' then x.id end, case when x.kind = 'self' then x.id end, x.version
+                 from unnest($2::text[], $3::uuid[], $4::text[]) as x (kind, id, version)`,
+            [id, items.map((i) => i.kind), items.map((i) => i.noteId), items.map((i) => i.version)],
           );
           return appendSystem(t, locked.conversationId, { event: "learned_week", actorId: locked.id, digestId: id });
         });

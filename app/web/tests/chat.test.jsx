@@ -309,6 +309,35 @@ describe("reading", () => {
     expect(api.markRead).toHaveBeenLastCalledWith(D1, 5);
   });
 
+  // (The panel is no layer: on a phone it is a page over the chat, on a wide screen it stands beside it.)
+  it("会话资料: on a phone it covers the chat, and a message that comes in under it is marked read once it is closed; beside the chat it hides nothing", async () => {
+    let narrow = true;
+    vi.stubGlobal("matchMedia", (query) => ({ matches: narrow && ["(max-width: 640px)", "(max-width: 860px)"].includes(query), media: query, addEventListener() {}, removeEventListener() {} }));
+    try {
+      const { api, transport } = await openApp();
+      await openChat("小安");
+      await elapse(600);
+      expect(api.markRead.mock.calls).toEqual([[D1, 3]]);
+      const details = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "会话资料" })));
+
+      await details();
+      await push(transport, { type: "message", message: wire(D1, 4, ANN, "你看资料的时候发的") });
+      await elapse(2000);
+      expect(api.markRead).toHaveBeenCalledTimes(1);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "关闭" })));
+      await elapse(600);
+      expect(api.markRead).toHaveBeenLastCalledWith(D1, 4);
+
+      narrow = false;
+      await details();
+      await push(transport, { type: "message", message: wire(D1, 5, ANN, "还在吗") });
+      await elapse(600);
+      expect(api.markRead).toHaveBeenLastCalledWith(D1, 5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("scrolled up: a new message is not marked read until the list is back at the newest message", async () => {
     const { api, transport } = await openApp();
     await openChat("小安");

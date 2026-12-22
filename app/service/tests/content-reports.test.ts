@@ -7,6 +7,7 @@ import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
 import { closeAllSockets, issueTicket, tryConnect, type TestSocket } from "./helpers/ws.ts";
@@ -18,7 +19,8 @@ import { closeAllSockets, issueTicket, tryConnect, type TestSocket } from "./hel
  * the Agent social switch (it is off here).
  */
 const { blobs, files } = useProbeBlobs();
-const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false, blobs });
+const gateway = scriptedGateway();
+const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000" }, models: gateway, agentWorker: false, blobs });
 /** The app as the people's helpers reach it: on the user host. */
 const people = new Proxy(app, {
   get(target, prop) {
@@ -206,6 +208,48 @@ describe("message.hide {reportId}", () => {
     expect((await proven(owner, "message.hide", { reportId: person })).json).toMatchObject({ error: "not_a_message_report" });
     // A removed message cannot be reported again.
     expect((await reportContent(w.a, { kind: "message", conversationId: w.g, seq: Number(seq), attach: true })).status).toBe(404);
+  }, 120_000);
+
+  it("an Agent answers nothing of a removed message: of two calls it answers the one left, and a reply being written to the only one is never posted", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const agent = await mustCreateAgent(people, w.a, { handle: "helper", model: { source: "site", id: "fast" }, memory: false });
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: agent.id })).status).toBe(201);
+    const remove = async (seq: string) => {
+      const report = await reportContent(w.b, { kind: "message", conversationId: w.g, seq: Number(seq), attach: false });
+      expect((await proven(owner, "message.hide", { reportId: report.json.id })).status).toBe(200);
+    };
+    const replies = async () =>
+      (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq", [w.g, agent.id])).rows.map((r) => r.text);
+
+    const kept = await say(w.c, w.g, "@helper keepthis");
+    await remove(await say(w.c, w.g, "@helper dropthis"));
+    gateway.reply("第一个的回答");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const shown = JSON.stringify(gateway.calls.at(-1)?.messages);
+    expect([shown.includes("keepthis"), shown.includes("dropthis")]).toEqual([true, false]);
+    expect(await replies()).toEqual(["第一个的回答"]);
+    expect((await db.query("select status, call_seqs::int[] as calls from agent_runs where agent_id = $1 and conversation_id = $2", [agent.id, w.g])).rows).toEqual([
+      { status: "done", calls: [Number(kept)] },
+    ]);
+
+    const only = await say(w.c, w.g, "@helper dropthis too");
+    const hold = gateway.hang();
+    const working = app.agentWorker.runOnce();
+    await hold.reached;
+    try {
+      await remove(only);
+    } finally {
+      hold.release("第二个的回答");
+      await working;
+    }
+    expect(await replies()).toEqual(["第一个的回答"]);
+    // It ends without a failure: no red line, and nothing to press 重试 on.
+    expect((await db.query("select status, error from agent_runs where agent_id = $1 and conversation_id = $2 order by created_at, id", [agent.id, w.g])).rows).toEqual([
+      { status: "done", error: null },
+      { status: "cancelled", error: null },
+    ]);
+    expect((await api(people, w.a, "GET", `/api/conversations/${w.g}/runs`)).json.runs).toEqual([]);
   }, 120_000);
 
   it("an Agent's message: its owner is the one told", async () => {

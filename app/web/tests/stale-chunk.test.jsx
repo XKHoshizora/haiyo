@@ -91,6 +91,16 @@ describe("installStaleChunkReload", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
+  // (A browser set to keep nothing: a file that stays gone would reload the page for ever. The boundary's button is left.)
+  it("where the browser keeps nothing at all, it never reloads by itself", () => {
+    const target = new EventTarget();
+    const reload = vi.fn();
+    const off = installStaleChunkReload({ target, storage: null, reload });
+    target.dispatchEvent(new Event("vite:preloadError"));
+    expect(reload).not.toHaveBeenCalled();
+    off();
+  });
+
   it("does not reload when it cannot remember that it did, and stops listening when removed", () => {
     const target = new EventTarget();
     const reload = vi.fn();

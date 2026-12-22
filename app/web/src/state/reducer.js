@@ -59,6 +59,9 @@ export function reducer(state, action) {
       );
       return { ...state, nav: { ...next, navIntent: intentOf(action, state.nav, next) } };
     }
+    // A message to scroll to, loaded meanwhile: for the conversation it is in, if that is still the one open.
+    case "nav/focus":
+      return state.nav.convId === action.focus.convId ? { ...state, nav: { ...state.nav, focus: action.focus } } : state;
     // A conversation I left on purpose: a Back onto its entry later says nothing (it is not a removal, and I know).
     case "left":
       return state.left?.includes(action.convId) ? state : { ...state, left: [...(state.left ?? []), action.convId] };

@@ -14,7 +14,8 @@ import { keyMaySend } from "./providers/interfaces.ts";
  * - of a model of the deployment's `SITE_MODELS`: its name, tier, its two prices (inherited or copied from the catalogue when crossing zero), and whom it is offered to;
  * - of a model of a connection (a vendor connected on 供应商, or a deployment route moved in): its ROUTE — the connection and the
  *   vendor's name for it — and everything that was copied when it was saved (window, output limit, abilities, `thinkingSwitch` derived
- *   as for people's own models, the official price and the points it gave), so nothing of it follows the catalogue by itself.
+ *   as for people's own models, the official price and the points it gave), so nothing of it follows the catalogue by itself, but where
+ *   its window ends when it is called (models/resolve.ts `siteWindow`).
  * Whom (`audience`): everybody (absent), only the operator's own account (`me`, with whose), or no new people (`no_new`: Agents on it go on).
  *
  * THE builder (`buildSite`) is pure: the deployment's list, the live version and the connections give the same `SiteModel` objects

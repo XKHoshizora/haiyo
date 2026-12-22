@@ -56,7 +56,8 @@ export function FileViewer({ file, opener = null, onClose }) {
         <IconBtn label="返回" className="file-view-back" data-autofocus="" onClick={onClose}>
           <ChevronLeft size={24} aria-hidden="true" />
         </IconBtn>
-        <h2 id={nameId}>
+        {/* (Named as a whole: the name is drawn in two parts, and a screen reader would hear a space between them.) */}
+        <h2 id={nameId} aria-label={file.name}>
           <FileName name={file.name} />
         </h2>
         <SaveLink file={file} />

@@ -96,7 +96,7 @@ export interface ReviewInput {
    * 用上了 (越用越懂你 T0.3): the Agent's replies the review was shown with an id (`a1`…), each with its message's seq — those among the
    * conversation, then those after the owner's last line (`after`) — and, by note (`n1`…), the ones that were given it: the only pairs a
    * `used` may name. Both empty when the review is not asked about use: in a group, with `MEMORY.learn.used` "off", or when no reply here
-   * was given a newly learned note that has no mark yet (memory/used.ts `usable`).
+   * to lines that are here too was given a newly learned note that has no mark yet (memory/used.ts `usable`).
    */
   replies: Map<string, number>;
   given: Map<string, Set<string>>;
@@ -397,12 +397,16 @@ export async function readReview(
   }
 
   // 用上了 (T0.3): asked only in the owner's own conversation, unless switched off, and only of the pairs that can be true — a newly learned
-  // note without a mark, and a reply here that was given it. With none the request is exactly what it was before.
+  // note without a mark, and a reply here that was given it, the lines it answers here too. With none the request is exactly what it was.
   const usedPairs = new Map<string, number[]>();
   if (!group && memory.learn.used !== "off") {
     const since = new Date(opts.now.getTime() - memory.learn.freshDays * 86_400_000);
     const refOf = new Map([...refs].map(([ref, n]) => [`${n.kind}|${n.id}`, ref]));
-    for (const u of await usable(q, agent, conversationId, spoken.filter((m) => m.who === "agent").map((m) => m.seq), since)) {
+    const replies = spoken.filter((m) => m.who === "agent").map((m) => m.seq);
+    // Only what the review is shown whole: a line cut short, or a picture, may have said the fact where it cannot see.
+    const whole = (m: TurnRow) => !m.picture && shown(m.text, memory.reviewMessageWeight) === cleanText(m.text);
+    const held = rows.filter((m) => m.topic === first.topic && whole(m)).map((m) => Number(m.seq));
+    for (const u of await usable(q, agent, conversationId, replies, held, since)) {
       const ref = refOf.get(`${u.kind}|${u.noteId}`);
       if (ref !== undefined) usedPairs.set(ref, [...(usedPairs.get(ref) ?? []), u.seq]);
     }

@@ -29,7 +29,7 @@ type Learner = { id: string; ownerId: string };
  * Agent's own text message, posted by the reply run its `client_txn` names, whose `shown_notes` lists the note with exactly the note's
  * `updated_at` as it is now (`exactTs`, to the microsecond) — the note read in its owner's room or the Agent's own.
  */
-const GIVEN = `select m.seq, m.id as message_id, s ->> 'kind' as kind, n.id as note_id, n.created_at
+const GIVEN = `select m.seq, m.id as message_id, s ->> 'kind' as kind, n.id as note_id, n.created_at, coalesce(run.call_seqs, array[run.covers_seq]) as answers
    from messages m
    join agent_runs run on ${postingRun("m", "run")} and m.client_txn = run.id::text
    cross join lateral jsonb_array_elements(case when jsonb_typeof(run.shown_notes) = 'array' then run.shown_notes else '[]'::jsonb end) s
@@ -44,21 +44,27 @@ const GIVEN = `select m.seq, m.id as message_id, s ->> 'kind' as kind, n.id as n
     and not exists (select 1 from note_uses u where u.owner_note_id = n.id or u.agent_note_id = n.id)`;
 
 /**
- * What a review may be asked about: of the Agent's replies at `seqs`, which was given (`GIVEN`) which NEWLY LEARNED note. Learned since
+ * What a review may be asked about: of the Agent's `replies` (their seqs), which was given (`GIVEN`) which NEWLY LEARNED note. Learned since
  * `since` is what 最近学到的 calls learned (memory/learned.ts): the note was first written then, or a review corrected it then. Never
  * merely touched: a dream's rewrite, a merge, a lock or a change of language gives an old note a new `updated_at` and teaches nothing,
  * and 「用上了刚记下的」 under a reply would be untrue of it.
+ *
+ * Only a reply whose every line it answers (its run's `call_seqs`) is among `held`, the seqs of what the review's window holds: whether
+ * the owner had just said the fact themselves can only be told with those lines in view. A window ends at the owner's last line and the
+ * next one starts after it, so a reply is judged by one review and never again without them; nor is it when a window begins between two
+ * lines it answers, or one of them was taken back. A message that answers no line (the Agent spoke of its own accord) is in no such window.
  */
-export async function usable(q: Queryable, agent: Learner, conversationId: string, seqs: readonly number[], since: Date): Promise<UseClaim[]> {
-  if (seqs.length === 0) return [];
+export async function usable(q: Queryable, agent: Learner, conversationId: string, replies: readonly number[], held: readonly number[], since: Date): Promise<UseClaim[]> {
+  if (replies.length === 0) return [];
   const { rows } = await q.query<{ seq: string; kind: NoteKind; note_id: string }>(
     `select g.seq::text as seq, g.kind, g.note_id from (${GIVEN}) g
-      where g.created_at > $5
-         or exists (select 1 from memory_changes c cross join lateral jsonb_array_elements(c.ops) op
-                     where c.owner_id = $3 and c.status = 'applied' and c.phase = 'rest' and coalesce(c.resolved_at, c.created_at) > $5
-                       and op ->> 'op' = 'replace' and op ->> 'noteId' = g.note_id::text)
+      where cardinality(g.answers) > 0 and g.answers <@ $6::bigint[]
+        and (g.created_at > $5
+          or exists (select 1 from memory_changes c cross join lateral jsonb_array_elements(c.ops) op
+                      where c.owner_id = $3 and c.status = 'applied' and c.phase = 'rest' and coalesce(c.resolved_at, c.created_at) > $5
+                        and op ->> 'op' = 'replace' and op ->> 'noteId' = g.note_id::text))
       order by g.seq`,
-    [agent.id, conversationId, agent.ownerId, seqs, since],
+    [agent.id, conversationId, agent.ownerId, replies, since, held],
   );
   return rows.map((r) => ({ kind: r.kind, noteId: r.note_id, seq: Number(r.seq) }));
 }

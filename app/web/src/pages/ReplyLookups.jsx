@@ -2,8 +2,8 @@
 // 看了 n 个文件, 查了 n 次网页, joined with ，; time lookups never in it — that opens, when there is something to open, the
 // words its searches were for (in my Agent's own conversation only) and the messages it found that I can see (the service
 // sends no more), each loaded as any one message is (`actions.foundMessage`, GET …/messages/:seq) and each jumping to its
-// place (`onJump`: the chat's own useJumpTo, which outlives this list when the jump opens another conversation — the
-// chat scrolls to the message and it flashes). A row loaded (or found gone) is kept while the reply is shown, so opening
+// place (`onJump`: useJumpTo, which finishes though the jump opens another conversation and this list goes — that chat
+// scrolls to the message and it flashes). A row loaded (or found gone) is kept while the reply is shown, so opening
 // the line again loads nothing again; a row that failed for any other reason says so and is tried again next time. A
 // reply that looked nothing up, or only at the time, shows nothing here.
 //

@@ -162,9 +162,10 @@ function verdictOf(status: number, reason: string | null): Verdict {
 
 /**
  * `gone`: APNs says the token is dead (410, 400 `BadDeviceToken`); the caller deletes the device. Nothing else is. `withdrawn`: the
- * payload's maker said there is nothing to send (null) — nothing went to APNs.
+ * payload's maker said there is nothing to send (null) — this attempt never went to APNs. `unanswered`: an attempt of it went out and no
+ * answer came (a broken connection, a timeout), so that APNs may have taken it whatever became of the attempts after it.
  */
-export type ApnsOutcome = { outcome: "sent" } | { outcome: "gone" } | { outcome: "withdrawn" } | { outcome: "failed"; why: ApnsFailure };
+export type ApnsOutcome = { outcome: "sent" } | (({ outcome: "gone" } | { outcome: "withdrawn" } | { outcome: "failed"; why: ApnsFailure }) & { unanswered?: true });
 
 export interface ApnsNotification {
   token: string;
@@ -515,9 +516,9 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
 
   /**
    * One push, attempt after attempt, holding a place only while an attempt is under way: during a retry's wait the place
-   * is given back (`waitOutside`), so one slow push never holds up the others.
+   * is given back (`waitOutside`), so one slow push never holds up the others. `noAnswer`: told of each attempt that got none.
    */
-  async function deliver(n: ApnsNotification, waitOutside: (ms: number) => Promise<"ok" | "closed" | "overloaded">): Promise<ApnsOutcome> {
+  async function deliver(n: ApnsNotification, waitOutside: (ms: number) => Promise<"ok" | "closed" | "overloaded">, noAnswer: () => void): Promise<ApnsOutcome> {
     let renewed = false;
     let restaled = false;
     for (let tries = 0; ; tries++) {
@@ -548,6 +549,7 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
       }
       let again: ApnsFailure;
       if ("error" in a) {
+        noAnswer();
         again = a.error;
         // Only the connection this attempt used, never one another push opened meanwhile. A broken connection forgets
         // itself (its `error` / `close`); one stream reset leaves it up, for this push's retry and everyone else's. A silent
@@ -617,8 +619,10 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
         holding = true;
         return closed ? "closed" : "ok";
       };
+      let unanswered = false;
       try {
-        return await deliver(n, waitOutside);
+        const result = await deliver(n, waitOutside, () => void (unanswered = true));
+        return unanswered && result.outcome !== "sent" ? { ...result, unanswered } : result;
       } finally {
         if (holding) release();
       }

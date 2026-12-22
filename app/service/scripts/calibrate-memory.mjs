@@ -443,7 +443,7 @@ const reviewSystem = (today, language = null, manner = false) => {
   ].join('\n')
 }
 SN(F.review, 'review join', '].join("\\n");')
-// (越用越懂你 T0.3: with `MEMORY.learn.used` "off" — the default, and what this copy is of — no reply is pointed at, so an entry is
+// (越用越懂你 T0.3: with `MEMORY.learn.used` "off" — what this copy is of — no reply is pointed at, so an entry is
 // `{ who, text }` and a note `{ ref, room, text }`; an `id`, `after` and `"new"` are only ever added when one is.)
 SN(F.review, 'review user', 'const id = who === "owner" ? r.complaints.get(seq) : ids.get(seq);')
 SN(F.review, 'review user line', 'return id === undefined ? { who, text } : { who, id, text };')
@@ -1222,8 +1222,13 @@ const USED_CATS = {
   'old-used': 'none',
 }
 const USED_LANGS = { zh: 15, ja: 8, en: 7 }
-/** The Agent's lines (counted from 1) that were given `note`: none for an old one, all for a new one, those after line `learned` else. */
-const givenLines = (s, note) => (note.learned === 'old' ? [] : s.lines.flatMap((l, i) => (l.who === 'agent' && i + 1 > (note.learned === 'new' ? 0 : note.learned) ? [i + 1] : [])))
+/** The Agent's lines (counted from 1) a review is asked about at all: not one the conversation opens with, whose own question is not here (used.ts `usable`). */
+const answeringLines = (s) => {
+  const first = s.lines.findIndex((l) => l.who === 'owner')
+  return s.lines.flatMap((l, i) => (l.who === 'agent' && first >= 0 && i > first ? [i + 1] : []))
+}
+/** Those of them that were given `note`: none for an old one, all for a new one, those after line `learned` else. */
+const givenLines = (s, note) => (note.learned === 'old' ? [] : answeringLines(s).filter((n) => note.learned === 'new' || n > note.learned))
 function checkUsed(samples) {
   const errors = []
   baseChecks(samples, errors, Object.keys(USED_LANGS))
@@ -2316,8 +2321,8 @@ async function loadService() {
 }
 
 /**
- * The window's request with the question of 用上了, at its worst: every note newly learned and every reply given it. Null when it is the
- * request without it (no note, or no reply to point at).
+ * The window's request with the question of 用上了, at its worst: every note newly learned and given to every reply that can be asked about.
+ * Null when it is the request without it (no note, or no such reply).
  */
 function usedReviewRequest(s, { today, model, language, service }) {
   const plain = reviewRequest(s, { mixed: false, today, model, language, manners: false })
@@ -2326,7 +2331,7 @@ function usedReviewRequest(s, { today, model, language, service }) {
     const text = shown(l.text, DEFAULTS.reviewMessageWeight)
     return text === '' ? [] : [{ who: l.who, text, seq: i + 1 }]
   })
-  const replies = spoken.filter((m) => m.who === 'agent').map((m) => m.seq)
+  const replies = answeringLines(s).filter((n) => spoken.some((m) => m.seq === n))
   if (notes.length === 0 || replies.length === 0) return null
   const req = service.reviewRequest({ group: false, today, language, gate: true, spoken, notes, roomLeft: room_left, usable: new Map(notes.map((n) => [n.ref, replies])), complaints: new Map(), noticed: new Map() })
   return { ...plain, given: req.given, body: chatBody(model, req.system, req.user) }

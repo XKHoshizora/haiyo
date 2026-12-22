@@ -243,14 +243,14 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
     // Its own share but two used, and nobody else's call counted yet: far from half the day.
     await db.query("insert into judge_usage (day, calls, optional_calls) values ($1::date, $2, $2) on conflict (day) do update set calls = $2, optional_calls = $2", [day, own - 2]);
     try {
-      expect(await reserveOptional(deps, signal)).toBeNull();
+      expect(await reserveOptional(deps, day, signal)).toBeNull();
       // Two racing for the last of it: one of them.
-      expect((await Promise.all([reserveOptional(deps, signal), reserveOptional(deps, signal)])).sort()).toEqual([null, "share"].sort());
+      expect((await Promise.all([reserveOptional(deps, day, signal), reserveOptional(deps, day, signal)])).sort()).toEqual([null, "share"].sort());
       expect(await site()).toEqual({ calls: own, optional: own });
       expect(lines).toEqual([{ metric: "judge_optional_refused", reason: "share" }]);
       // Whoever asked has left: nothing is counted. No judgement model: nothing to count.
-      expect(await reserveOptional(deps, AbortSignal.abort())).toBe("unread");
-      expect(await reserveOptional({ ...deps, judge: null }, signal)).toBe("no_judge");
+      expect(await reserveOptional(deps, day, AbortSignal.abort())).toBe("unread");
+      expect(await reserveOptional({ ...deps, judge: null }, day, signal)).toBe("no_judge");
       expect([await site(), await friends(), await usage(a.id)]).toEqual([{ calls: own, optional: own }, theirs, null]);
       // What an Agent's chat needs still has all of its own.
       expect(await reserveFriendCalls(deps, a.id, 1, "guard")).toBeNull();
@@ -273,7 +273,7 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
     expect(before).toBe(0);
     // The optional question, asked until it is refused: its own share and no more.
     let optional = 0;
-    while ((await reserveOptional(deps, signal)) === null) optional++;
+    while ((await reserveOptional(deps, day, signal)) === null) optional++;
     expect(optional).toBe(limit * OPTIONAL_SHARE);
     // Every judgement about what is said in groups (whether an Agent volunteers, what listening Agents hear), and a picture's questions,
     // each taken as they take them until refused: the whole of their shares and no more. Memory's own to the whole of its (as counted).
@@ -288,7 +288,7 @@ describe("the friends' judge bucket: one atomic reservation a call", () => {
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [b.id, day, memory]);
     await db.query("update judge_usage set calls = calls + $2 where day = $1::date", [day, memory]);
     // Each of them is at its share: nothing more is asked of any.
-    expect(await reserveOptional(deps, signal)).toBe("share");
+    expect(await reserveOptional(deps, day, signal)).toBe("share");
     expect(await mayListen(db, day, config, deps.log)).toBe(false);
     expect(await reserveMemoryJudgement(db, config, a.id, day)).toBe("site_share");
     // Errands, then friend chats' privacy guards: every unit of each one's own share, in one reservation each — and not one more.

@@ -2,13 +2,6 @@ import { PREVIEW_LINES, shorten, type DocumentPreview } from "../making/document
 import { PREVIEW_CELL_MAX, PREVIEW_COLUMNS, PREVIEW_ROWS, shortenCell, type Preview } from "../making/table.ts";
 import type { ReadKind } from "./launch.ts";
 
-/**
- * A picture, a sound, a video or a PDF somebody sent has no text here: neither a preview nor a view of it as text. The web shows an SVG by
- * name as a drawing even when the sniffer kept its markup opaque. (`mime`: absent on a message from before it was kept.)
- */
-export const withoutText = (file: { inline: boolean; name: string; mime?: string | undefined }): boolean =>
-  file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime ?? "") || file.mime === "application/pdf";
-
 /** Undo xlsx.ts's escaping in one pass so a literal backslash followed by a letter stays literal. */
 function unescapeCell(value: string): string {
   return value.replace(/\\([tn\\])/g, (_, c) => (c === "t" ? "\t" : c === "n" ? "\n" : "\\"));

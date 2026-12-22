@@ -53,9 +53,10 @@ export type Page = Extracted | { ok: false; code: PageFailure };
 
 type Reader =
   // An upload's preview and a person's view take their disposable slot only for a child too (a UTF-8 text never needs one), in their
-  // own way (launch.ts `takePreviewSlot`): null means busy. A view's right to read may have gone while it waited (`recheck`); an
-  // upload's preview is its own uploader's. No launcher: reading is off here, and only UTF-8 text is read.
-  | { launcher: Launcher | null; take: () => Promise<Slot | null>; recheck?: () => Promise<Downloadable | null> }
+  // own way (launch.ts `takePreviewSlot`): null means busy. A view's right to read may have gone while it waited, or since the try that
+  // an Agent's read stopped (`again`: this one starts over): `recheck`; an upload's preview is its own uploader's. No launcher: reading is
+  // off here, and only UTF-8 text is read.
+  | { launcher: Launcher | null; take: () => Promise<Slot | null>; recheck?: () => Promise<Downloadable | null>; again?: boolean }
   // An Agent takes a slot only for a child. Its right to read may have gone while it waited.
   | { recheck: () => Promise<Downloadable | null>; onChild: (code: ReadFailure | "ok" | "untrusted", ms: number) => void };
 
@@ -87,7 +88,8 @@ export async function readPage(
   const slot = "take" in reader ? await reader.take() : await takeSlot(signal);
   if (slot === null) return { ok: false, code: "busy" };
   try {
-    if (slot.waited && reader.recheck && (await reader.recheck()) === null) return { ok: false, code: "not_seen" };
+    const since = slot.waited || ("again" in reader && reader.again === true);
+    if (since && reader.recheck && (await reader.recheck()) === null) return { ok: false, code: "not_seen" };
     let bytes: { data: Buffer; complete: boolean } | null;
     try {
       bytes = await readPrefix(blobs, found.blobKey, office ? found.size : Math.min(found.size, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR), { signal });

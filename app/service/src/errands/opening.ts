@@ -3,7 +3,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { ensureSocial, lockConversation } from "../conversations/store.ts";
+import { ensureSocial, lockConversation, takenBackSql } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../messages/model.ts";
@@ -100,6 +100,8 @@ export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" 
  * (立即发送, `press`: instead of "due", the errand A's and its card version the one A's card showed, else `not_holding`; all below is the
  * same post as the timer's and the sweep's — one function under one errand lock, so a press racing the timer, the sweep or 撤回 is
  * ordered by that lock and the later one finds the errand no longer `holding`: `not_holding`, nothing written) →
+ *  - a message the ask came from recalled (the service stopped between the recall and `withdrawRecalled`) → ended as that ends it
+ *    (`endWithdrawn`) → `not_holding`;
  *  - held past `sweepMs` + 60 s (a post the timer and the sweep both missed) → `endErrand(unavailable, lost)`;
  *  - `ERRANDS.enabled` or `SOCIAL.enabled` off, or `ERRANDS.crossOwner` off for a cross-owner errand → `endErrand(unavailable, switch)`;
  *  - under the asking side's memory locks: the verbatim guard hits the opening on the current unreleased items, or what the checks read
@@ -171,6 +173,21 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     if (press !== undefined) {
       if (e.ownerId !== press.by || (await cardVersion(t, errandId)) !== press.version) return "not_holding";
     } else if (e.holdUntil.getTime() > now.getTime()) return "early";
+    // The whole guard input read again under the memory locks, in one statement (ruling 1; fix round 4, A1 b–d); then, in one more, whether
+    // the acceptance recorded this state (below) and whether A took the ask back. That goes before every other ending: an ask taken back is
+    // withdrawn, never lost or refused.
+    const nowState = await guardState(t, errandId);
+    const found = (
+      await t.query<{ accepted: boolean; recalled: boolean }>(
+        `select exists (select 1 from errand_marks where key = $1) as accepted,
+                exists (select 1 from errand_instructions i where i.errand_id = $2 and ${takenBackSql("i.own_conversation_id", "i.call_seqs")}) as recalled`,
+        [acceptedPrefix(errandId) + basisHash(nowState), errandId],
+      )
+    ).rows[0]!;
+    if (found.recalled) {
+      ended = await endWithdrawn(t, errandId, e.ownerId, true);
+      return "not_holding";
+    }
     if (now.getTime() - e.holdUntil.getTime() > E.sweepMs + 60_000) {
       await end(t, "unavailable", { cause: "lost" });
       return "unavailable";
@@ -179,14 +196,12 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
       await end(t, "unavailable", { cause: "switch" });
       return "unavailable";
     }
-    // The whole guard input read again under the memory locks, in one statement (ruling 1; fix round 4, A1 b–d): the verbatim guard run on
-    // the opening against the CURRENT unreleased vault notes and hearsay of the asking side, and the record of this state compared with the
-    // record the acceptance made of the snapshot its checks were taken against (`basisHash`: the revision, the listed notes, the set of
-    // unreleased items with their versions and judge eligibility, the memory undos). A guard hit, any difference, or no record at all →
-    // nothing is posted: the opening is drafted again once (the ladder's one rewrite), else the errand is private.
-    const nowState = await guardState(t, errandId);
-    const basis = await t.query("select 1 from errand_marks where key = $1", [acceptedPrefix(errandId) + basisHash(nowState)]);
-    if ((basis.rowCount ?? 0) === 0 || guardHit(e.openingText, nowState.items)) {
+    // The verbatim guard run on the opening against the CURRENT unreleased vault notes and hearsay of the asking side (`nowState`), and the
+    // record of this state compared with the record the acceptance made of the snapshot its checks were taken against (`basisHash`: the
+    // revision, the listed notes, the set of unreleased items with their versions and judge eligibility, the memory undos). A guard hit, any
+    // difference, or no record at all → nothing is posted: the opening is drafted again once (the ladder's one rewrite), else the errand is
+    // private.
+    if (!found.accepted || guardHit(e.openingText, nowState.items)) {
       deps.log.info({ metric: "errand_opening_moved", at: "post" }, "what an errand's held opening rests on changed before its post");
       await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
       if (e.openingAttempt === 1) {
@@ -349,6 +364,15 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
   return outcome;
 }
 
+/** An errand that has not gone out ended by its owner `byId` (its row locked by the caller): by 撤回, or by recalling the ask (`recalled`). */
+async function endWithdrawn(t: Tx, errandId: string, byId: string, recalled: boolean): Promise<EndedRuns | null> {
+  const ended = await endErrand(t, errandId, "withdrawn", { by: byId });
+  // (The ask itself was recalled: what was written from it is not shown any more.)
+  if (recalled) await t.query("update errands set opening_text = null where id = $1", [errandId]);
+  await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+  return ended;
+}
+
 /**
  * 撤回 (A9): A ends their errand while it is `drafting` or `holding` — the post's first locks (`lockForPost`), then
  * `endErrand(withdrawn, by A)`: no S, no membership, no row and no message were ever made, so B's every answer stays as it was. Any other
@@ -366,10 +390,7 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string, h
     await lockForPost(t, head);
     const e = await lockErrand(t, errandId);
     if (!e || !(e.state === "drafting" || e.state === "holding")) return "not_found";
-    ended = await endErrand(t, errandId, "withdrawn", { by: byId });
-    // (The ask itself was recalled: what was written from it is not shown any more.)
-    if (o.recalled) await t.query("update errands set opening_text = null where id = $1", [errandId]);
-    await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+    ended = await endWithdrawn(t, errandId, byId, o.recalled === true);
     return "withdrawn";
   });
   if (outcome === "withdrawn") {
@@ -383,6 +404,8 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string, h
  * A recalled message of `byId`'s own conversation `conversationId` (messages/recall.ts, after its commit): each errand it asked for that has
  * not gone out — `drafting`, `holding` — is withdrawn, and so is a supplement to a person still held for its owner's look. As between two
  * people: "ask her whether…" taken back before I asked is not asked. What was sent already stays (its post won): that cannot be unsaid.
+ * What this does not find — an addition its Agent is still writing, anything at all when the service stops before it — its post does
+ * (`postOpening`, extension.ts `acceptExtension`, `postHeldSupplement`): each asks whether the message still stands before it sends.
  */
 export async function withdrawRecalled(deps: PostDeps, conversationId: string, seq: number, byId: string): Promise<void> {
   const { rows } = await deps.db.query<{ id: string; hold_until: Date | null }>(

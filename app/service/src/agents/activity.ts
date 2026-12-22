@@ -237,14 +237,16 @@ export function recentLines(rows: Record<string, unknown>[] | null, budget: numb
 /**
  * What this Agent did in ONE room, for that room: it spoke, it came, it made something, all of it before everybody there. Nothing that
  * happened elsewhere, no errand and no note is told to a room (docs/design/2026-12-15-agent-knows-what-it-did.md, point 3 as revised).
+ * `after`: only what came after that line of the room, for words that must not tell a newcomer what was there before them.
  */
-export async function activityHere(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, conversationId: string, limit = 5): Promise<Record<string, unknown>[]> {
+export async function activityHere(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, conversationId: string, after = 0, limit = 5): Promise<Record<string, unknown>[]> {
   const { rows } = await q.query<ActivityRow>(
-    `with scope as (select $1::uuid as agent, $2::uuid as owner, ac.conversation_id as own, '-infinity'::timestamptz as since,
+    `with scope as (select $1::uuid as agent, $2::uuid as owner, ac.conversation_id as own,
+                          coalesce((select m.created_at from messages m where m.conversation_id = $3 and m.seq = $5), '-infinity') as since,
                           'infinity'::timestamptz as until from agent_conversations ac where ac.agent_id = $1),
           events as (${[talks, groups, made].join("\n union all\n")})
      select ${time} as at, key, fact from events where place = $3 order by events.at desc, key desc limit $4`,
-    [agent.id, agent.ownerId, conversationId, limit],
+    [agent.id, agent.ownerId, conversationId, limit, after],
   );
   return rows.map(({ at, fact }) => ({ at, ...fact }));
 }

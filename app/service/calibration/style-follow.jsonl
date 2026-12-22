@@ -1,0 +1,54 @@
+{"id":"sq-01","heldout":false,"lang":"zh","kind":"explain","question":"飞机起飞的时候耳朵为什么会疼"}
+{"id":"sq-02","heldout":false,"lang":"zh","kind":"explain","question":"通货膨胀到底是怎么回事"}
+{"id":"sq-03","heldout":false,"lang":"zh","kind":"explain","question":"LED 灯为什么比老灯泡省电"}
+{"id":"sq-04","heldout":false,"lang":"zh","kind":"explain","question":"疫苗打进去以后身体里发生了什么"}
+{"id":"sq-05","heldout":false,"lang":"zh","kind":"explain","question":"手机快充是怎么做到充得快的"}
+{"id":"sq-06","heldout":false,"lang":"zh","kind":"explain","question":"为什么有时候打雷先看到闪电才听到声音"}
+{"id":"sq-07","heldout":false,"lang":"zh","kind":"howto","question":"自行车胎扎了怎么自己补"}
+{"id":"sq-08","heldout":false,"lang":"zh","kind":"howto","question":"衬衫领子上的黄渍怎么洗掉"}
+{"id":"sq-09","heldout":false,"lang":"zh","kind":"howto","question":"第一次在家煮意面要怎么做"}
+{"id":"sq-10","heldout":false,"lang":"zh","kind":"howto","question":"怎么给阳台上的番茄苗换盆"}
+{"id":"sq-11","heldout":false,"lang":"zh","kind":"howto","question":"搬家打包怎么弄才不乱"}
+{"id":"sq-12","heldout":false,"lang":"zh","kind":"howto","question":"怎么准备一次十分钟的自我介绍"}
+{"id":"sq-13","heldout":false,"lang":"zh","kind":"choice","question":"隔夜的绿茶还能喝吗"}
+{"id":"sq-14","heldout":false,"lang":"zh","kind":"choice","question":"跑步前要不要先拉伸"}
+{"id":"sq-15","heldout":false,"lang":"zh","kind":"choice","question":"冬天开暖气要不要一直开着加湿器"}
+{"id":"sq-16","heldout":false,"lang":"zh","kind":"choice","question":"手机充满以后一直插着会不会伤电池"}
+{"id":"sq-17","heldout":false,"lang":"zh","kind":"choice","question":"新衣服买回来要不要先洗一遍再穿"}
+{"id":"sq-18","heldout":false,"lang":"zh","kind":"choice","question":"切洋葱之前放冰箱冻一会儿有没有用"}
+{"id":"sq-19","heldout":false,"lang":"ja","kind":"explain","question":"飛行機に乗ると耳が痛くなるのはなぜ？"}
+{"id":"sq-20","heldout":false,"lang":"ja","kind":"explain","question":"インフレって結局どういうこと？"}
+{"id":"sq-21","heldout":false,"lang":"ja","kind":"explain","question":"電子レンジはどうやって食べ物を温めてるの？"}
+{"id":"sq-22","heldout":false,"lang":"ja","kind":"explain","question":"ワクチンを打つと体の中で何が起きるの？"}
+{"id":"sq-23","heldout":false,"lang":"ja","kind":"explain","question":"空が青いのはどうして？"}
+{"id":"sq-24","heldout":false,"lang":"ja","kind":"explain","question":"円安になると何が変わるの？"}
+{"id":"sq-25","heldout":false,"lang":"ja","kind":"howto","question":"自転車のパンクって自分でどう直すの？"}
+{"id":"sq-26","heldout":false,"lang":"ja","kind":"howto","question":"白いシャツの襟汚れの落とし方を教えて"}
+{"id":"sq-27","heldout":false,"lang":"ja","kind":"howto","question":"初めて味噌汁を作るんだけど、どうやるの？"}
+{"id":"sq-28","heldout":false,"lang":"ja","kind":"howto","question":"引っ越しの荷造り、どう進めればいい？"}
+{"id":"sq-29","heldout":false,"lang":"ja","kind":"howto","question":"観葉植物の植え替えってどうやるの？"}
+{"id":"sq-30","heldout":false,"lang":"ja","kind":"howto","question":"十分くらいの自己紹介、どう準備すればいい？"}
+{"id":"sq-31","heldout":false,"lang":"ja","kind":"choice","question":"一晩置いた緑茶って飲んでも平気？"}
+{"id":"sq-32","heldout":false,"lang":"ja","kind":"choice","question":"走る前にストレッチした方がいい？"}
+{"id":"sq-33","heldout":false,"lang":"ja","kind":"choice","question":"スマホを充電しっぱなしにすると電池は傷む？"}
+{"id":"sq-34","heldout":false,"lang":"ja","kind":"choice","question":"買ったばかりの服は一度洗ってから着た方がいい？"}
+{"id":"sq-35","heldout":false,"lang":"ja","kind":"choice","question":"卵は冷蔵庫に入れないとだめ？"}
+{"id":"sq-36","heldout":false,"lang":"ja","kind":"choice","question":"寝る前にコーヒーを飲んでも大丈夫？"}
+{"id":"sq-37","heldout":false,"lang":"en","kind":"explain","question":"why do my ears hurt when a plane takes off"}
+{"id":"sq-38","heldout":false,"lang":"en","kind":"explain","question":"what actually is inflation"}
+{"id":"sq-39","heldout":false,"lang":"en","kind":"explain","question":"how does a microwave heat food"}
+{"id":"sq-40","heldout":false,"lang":"en","kind":"explain","question":"what happens in your body after a vaccine"}
+{"id":"sq-41","heldout":false,"lang":"en","kind":"explain","question":"why is the sky blue"}
+{"id":"sq-42","heldout":false,"lang":"en","kind":"explain","question":"how does compound interest work"}
+{"id":"sq-43","heldout":false,"lang":"en","kind":"howto","question":"how do i patch a bike tire myself"}
+{"id":"sq-44","heldout":false,"lang":"en","kind":"howto","question":"how do i get a yellow stain out of a shirt collar"}
+{"id":"sq-45","heldout":false,"lang":"en","kind":"howto","question":"how do i cook pasta for the first time"}
+{"id":"sq-46","heldout":false,"lang":"en","kind":"howto","question":"how should i pack for a move without losing track of things"}
+{"id":"sq-47","heldout":false,"lang":"en","kind":"howto","question":"how do i repot a tomato seedling"}
+{"id":"sq-48","heldout":false,"lang":"en","kind":"howto","question":"how do i prepare a ten minute talk about myself"}
+{"id":"sq-49","heldout":false,"lang":"en","kind":"choice","question":"is green tea from last night still ok to drink"}
+{"id":"sq-50","heldout":false,"lang":"en","kind":"choice","question":"should i stretch before running"}
+{"id":"sq-51","heldout":false,"lang":"en","kind":"choice","question":"does leaving my phone plugged in all night hurt the battery"}
+{"id":"sq-52","heldout":false,"lang":"en","kind":"choice","question":"should i wash new clothes before wearing them"}
+{"id":"sq-53","heldout":false,"lang":"en","kind":"choice","question":"do eggs have to go in the fridge"}
+{"id":"sq-54","heldout":false,"lang":"en","kind":"choice","question":"is it ok to have coffee right before bed"}

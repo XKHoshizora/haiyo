@@ -18,3 +18,10 @@ export function sanitizeFileName(raw: string | undefined): string {
   const capped = Array.from(last).slice(0, FILE_NAME_MAX_CHARS).join("").trimEnd();
   return capped === "" || capped === "." || capped === ".." ? "file" : capped;
 }
+
+/**
+ * A picture, a sound, a video or a PDF somebody sent has no text here: neither a preview nor a view of it as text. The web shows an SVG by
+ * name as a drawing even when the sniffer kept its markup opaque. (`mime`: absent on a message from before it was kept.)
+ */
+export const withoutText = (file: { inline: boolean; name: string; mime?: string | undefined }): boolean =>
+  file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime ?? "") || file.mime === "application/pdf";

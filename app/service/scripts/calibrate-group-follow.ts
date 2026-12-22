@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { decisionLines } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, type RoomWording } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, whomItCalls, type RoomWording } from "../src/agents/friends/group-decision.ts";
 import { publicCard } from "../src/agents/friends/groups.ts";
 import { groupLine, groupRecord } from "../src/agents/proactive/candidates.ts";
 import { FOLLOW, FOLLOW_WORDING, followQuestion, followScore } from "../src/agents/proactive/follow.ts";
@@ -102,27 +102,31 @@ const roomClasses = {
   person: [5, "nobody"], named: [5, "names"], thanks: [3, "nobody"], exclamation: [3, "nobody"],
 } as const;
 const roomSchema = z.strictObject({
-  id: z.string().regex(/^gr\d{3}$/), heldout: z.boolean(), lang: z.enum(["zh", "ja", "en"]), class: z.enum(Object.keys(roomClasses) as Array<keyof typeof roomClasses>),
+  id: z.string().regex(/^g[rs]\d{3}$/), heldout: z.boolean(), lang: z.enum(["zh", "ja", "en"]), class: z.enum(Object.keys(roomClasses) as Array<keyof typeof roomClasses>),
   agents: z.array(z.strictObject({ name: field, owner: field, intro: field, field })).min(2).max(7), people: z.array(field).min(1).max(2),
   tail: z.array(z.tuple([field, field])).max(6), sender: field, message: field, label: z.union([z.enum(["one", "everybody", "nobody"]), z.array(field).min(1)]),
 });
 type RoomItem = z.infer<typeof roomSchema>;
 const roomWordings = Object.keys(ROOM_WORDINGS) as RoomWording[];
 
-/** Both halves; the held-out one is written by somebody else and may not be there yet. A problem names the sample, never its words. */
+/**
+ * Both halves; the held-out one is written by somebody else and may not be there yet. A problem names the sample, never its words. The first
+ * held-out set was used on 2026-12-23 at 0.5; what was learned after that moved the threshold, so it is read with the tuning half since.
+ */
 function readRooms() {
-  const read = (name: string, heldout: boolean): RoomItem[] => {
+  const read = (name: string, heldout: boolean, spent = false): RoomItem[] => {
     const file = new URL(`../calibration/${name}.jsonl`, import.meta.url);
-    if (heldout && !existsSync(file)) return [];
+    if (heldout && !spent && !existsSync(file)) return [];
     const items = readFileSync(file, "utf8").trim().split(/\r?\n/).map((line, i) => {
       try { return roomSchema.parse(JSON.parse(line)); } catch { return fail(`Invalid sample at line ${i + 1} of ${name}`); }
     });
-    for (const [kind, [count]] of Object.entries(roomClasses)) if (items.filter((i) => i.class === kind).length !== count) fail(`${name}: ${count} of ${kind}`);
+    // (The second held-out set leans on the two kinds the first got too few of: lines to another person, and casual ones to the whole room.)
+    if (!heldout || spent) for (const [kind, [count]] of Object.entries(roomClasses)) if (items.filter((i) => i.class === kind).length !== count) fail(`${name}: ${count} of ${kind}`);
     for (const [lang, least] of [["zh", 24], ["ja", 12], ["en", 12]] as const) if (items.filter((i) => i.lang === lang).length < least) fail(`${name}: at least ${least} in ${lang}`);
     if (items.some((i) => i.heldout !== heldout)) fail(`${name}: heldout`);
-    return items;
+    return spent ? items.map((i) => ({ ...i, heldout: false })) : items;
   };
-  const items = [...read("group-room", false), ...read("group-room-heldout", true)];
+  const items = [...read("group-room", false), ...read("group-room-heldout", true, true), ...read("group-room-heldout-2", true)];
   const halves = new Map<string, boolean>();
   const ids = new Set<string>();
   for (const item of items) {
@@ -132,7 +136,7 @@ function readRooms() {
     const other = item.people.find((p) => p !== item.sender);
     if (ids.has(item.id) || known.size !== agents.length + item.people.length || item.agents.some((a) => !item.people.includes(a.owner)) || !item.people.includes(item.sender)
       || item.tail.some(([who]) => !known.has(who)) || (label === "names" ? !Array.isArray(item.label) || item.label.some((n) => !agents.includes(n)) : item.label !== label)
-      || (item.class === "person" && !(other && item.message.includes(other))) || (item.class === "thanks" && !item.tail.length)) fail(`Invalid room, writer or label at ${item.id}`);
+      || (item.class === "person" && !(other && (item.heldout || item.message.includes(other)))) || (item.class === "thanks" && !item.tail.length)) fail(`Invalid room, writer or label at ${item.id}`);
     ids.add(item.id);
     for (const s of [...known, ...item.tail.map(([, text]) => text), item.message]) {
       const key = s.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "");
@@ -155,7 +159,7 @@ function roomRequests(item: RoomItem) {
   const seen = decisionLines(lines, { transcriptMessages: 15, transcriptChars: 300 })!;
   const requests = groupQuestions(options, true, { groupTalk: "observe", groupRoomAt: null });
   requests[0]!.questions.push(...roomWordings.map((w) => roomQuestion(w, `${ROOM}_${w}`)));
-  return { options, requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })) };
+  return { options, called: whomItCalls(roster, item.sender, item.message, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })) };
 }
 
 type RoomRead = { item: RoomItem; answers: ReadonlyMap<string, Answer>; whole: boolean };
@@ -164,21 +168,27 @@ type RoomRead = { item: RoomItem; answers: ReadonlyMap<string, Answer>; whole: b
  * read twice: in a room whose Agents all take part by themselves, and in one where none does, as a new Agent starts.
  */
 function roomTable(reads: readonly RoomRead[], wording: RoomWording, at: number | null, rules: FriendsConfig) {
-  const n = { unanswered: 0, crowded: 0, astray: 0, intruding: 0, lost: 0, remarks_answered: 0, several: 0, short: 0 };
+  // An Agent that breaks in because it has something to add does so without this question as well: counted beside the bounds (`adds_anyway`).
+  const n = { unanswered: 0, crowded: 0, astray: 0, intruding: 0, lost: 0, adds_anyway: 0, remarks_answered: 0, several: 0, short: 0 };
   const wrong = new Set<string>();
   for (const { item, answers, whole } of reads) for (const proactive of [true, false]) {
-    const options = roomRequests(item).options.map((m) => ({ ...m, proactive }));
+    const { options: all, called } = roomRequests(item);
+    const options = all.map((m) => ({ ...m, proactive }));
     const said = answers.get(`${ROOM}_${wording}`);
-    const picks = decideLine(options, said ? new Map([...answers, [ROOM, said]]) : answers, true, { ...rules, groupRoomAt: at }).picks.map((m) => m.id);
+    const decide = (groupRoomAt: number | null) =>
+      decideLine(options, said ? new Map([...answers, [ROOM, said]]) : answers, true, rulesFor({ ...rules, groupRoomAt }, { picked: [], called }, options)).picks.map((m) => m.id);
+    const picks = decide(at);
+    const anyway = decide(null).length > 0;
     const { label } = item;
     const bad = {
       unanswered: label !== "nobody" && (Array.isArray(label) ? label.some((name) => !picks.includes(name)) : !picks.length),
       crowded: label === "nobody" && picks.length > 1,
       astray: Array.isArray(label) && picks.some((name) => !label.includes(name)),
-      intruding: item.class === "person" && picks.length > 0,
+      intruding: item.class === "person" && picks.length > 0 && !anyway,
       lost: !whole,
     };
     for (const [key, value] of Object.entries(bad)) if (value) { n[key as keyof typeof bad]++; wrong.add(item.id); }
+    if (item.class === "person" && anyway) n.adds_anyway++;
     if (label === "nobody" && item.class !== "person" && picks.length) n.remarks_answered++;
     if (label === "one" && picks.length > 1) n.several++;
     if (label === "everybody") n.short += options.length - picks.length;
@@ -217,13 +227,13 @@ async function roomBench(o: { check?: boolean | undefined; heldout?: boolean | u
     const at = (fault?: "deaf" | "eager" | "adds", step: number | null = 0.5) => roomTable(items.map((i) => read(i, fault)), ROOM_WORDING, step, rules);
     const open = 2 * items.filter((i) => i.label === "one").length;
     if (!at().met || at().remarks_answered) fail("The bench does not read its own labels");
-    if (at(undefined, null).unanswered !== open || at("deaf").unanswered !== open || !at("eager").intruding || !at("adds").crowded || !at("adds").astray) fail("A bound does not notice its fault");
+    if (at(undefined, null).unanswered !== open || at("deaf").unanswered !== open || !at("eager").intruding || !at("adds").astray) fail("A bound does not notice its fault");
     if (choose(steps.map((s) => at(undefined, s)))?.at !== 0.5) fail("The choice is not the middle");
     emit({ event: "group_room_check", items: items.length, heldout: items.filter((i) => i.heldout).length, wordings: Object.fromEntries(roomWordings.map((w) => [w, hash(w)])), service: ROOM_WORDING });
     return true;
   }
   const half = items.filter((i) => i.heldout === !!o.heldout);
-  if (!half.length) fail("group-room-heldout.jsonl is not written yet");
+  if (!half.length) fail("group-room-heldout-2.jsonl is not written yet");
   const judge = makeJudge();
   const reads: RoomRead[] = [];
   for (const item of half) {

@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { siteDay } from "../src/accounts/store.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { midnightAfter, siteDay } from "../src/accounts/store.ts";
 import { askedForLook, agreesToLook } from "../src/agents/first-look.ts";
 import { askJudgement } from "../src/agents/proactive/decide.ts";
+import { unkeptPromise } from "../src/agents/promise.ts";
 import { carriesOthers } from "../src/agents/tools/image.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { countedJudge, reserveJudgement, reserveMemoryJudgement, type JudgeKind } from "../src/judge/day.ts";
@@ -76,6 +77,37 @@ describe("each kind takes its unit before it asks", () => {
     expect(await ask()).toBeNull();
     expect(judge.calls).toHaveLength(asked);
     expect(await usage()).toMatchObject({ calls: 4, unasked: 4 });
+  });
+
+  it.each(["the judge had no place for it", "the reply was stopped before it was asked"])("an optional question's unit taken just before midnight goes back to the day it was taken from, never to the new one: %s", async (why) => {
+    const { config } = app.deps;
+    const day = today();
+    const midnight = midnightAfter(day, config.siteTimezone).getTime();
+    const next = siteDay(new Date(midnight), config.siteTimezone);
+    // Somebody's question of the new day, which went out.
+    await db.query("insert into judge_usage (day, calls, optional_calls) values ($1::date, 1, 1)", [next]);
+    vi.useFakeTimers({ toFake: ["Date"], now: midnight - 50 });
+    try {
+      judge.answer(() => {
+        vi.setSystemTime(midnight + 50);
+        return new JudgeError("busy");
+      });
+      const stops = why.startsWith("the reply");
+      let looks = 0;
+      const stopped = () => {
+        // (Looked at before the unit is taken, and again after.)
+        if (!stops || ++looks < 2) return false;
+        vi.setSystemTime(midnight + 50);
+        return true;
+      };
+      await unkeptPromise({ db, judge, config, log: app.log }, { tools: ["current_time"], owner: "o", reply: "r", used: [], card: false }, new AbortController().signal, stopped, () => {});
+      expect(judge.calls).toHaveLength(stops ? 0 : 1);
+      expect(today()).toBe(next);
+    } finally {
+      vi.useRealTimers();
+    }
+    const { rows } = await db.query("select day::text as day, calls, optional_calls as optional from judge_usage order by day");
+    expect(rows).toEqual([{ day, calls: 0, optional: 0 }, { day: next, calls: 1, optional: 1 }]);
   });
 
   it("a picture's question has a share of its own: past it the question is not asked (the caller's no answer); one that never went out gives its unit back", async () => {

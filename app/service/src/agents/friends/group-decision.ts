@@ -28,6 +28,27 @@ function namesIn(text: string): (name: string) => boolean {
   };
 }
 
+/** Whose full handle stands in the words, and whose name, over the whole roster. */
+function written<T extends Candidate>(all: readonly T[], text: string): { byHandle: T[]; byName: T[] } {
+  const handles = new Set(text.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);
+  const says = namesIn(text);
+  return { byHandle: all.filter((m) => handles.has("@" + m.handle.toLowerCase())), byName: all.filter((m) => says(m.name)) };
+}
+
+/**
+ * Whom a line calls, by id: the picked mentions; without any, the full handles in it; without those, the names in its words. Settled over
+ * the WHOLE roster, before anybody is left out as stopped, spent, closed to the writer or come in after the line: a call to somebody who
+ * cannot answer is still theirs, and the next name in 「@小明 小红上次推荐的那家店怎么样？」 is only what it is about. Nobody calls
+ * themselves; a name that two Agents share counts them both, so that neither is taken for the one that was meant.
+ */
+export function whomItCalls(all: readonly Candidate[], writer: string, text: string, mentions: readonly string[]): string[] {
+  if (mentions.length) return [...new Set(mentions)];
+  const { byHandle, byName } = written(all, text);
+  const handles = byHandle.filter((m) => m.id !== writer);
+  const called = handles.length ? handles : byName.filter((m) => m.id !== writer || byName.some((o) => o.id !== writer && o.name === m.name));
+  return called.map((m) => m.id);
+}
+
 /** In order to ask about them, BEFORE the owner's share is read. Count equal names across the whole roster first: a stop, or
  * being the writer, does not make the other Agent of that name the one the message meant. A picked mention names its id, even when
  * the text alone would be ambiguous. Agent posts carry no picked mentions, so a written full handle counts too. */
@@ -36,11 +57,9 @@ export function candidates<T extends Candidate>(
 ): Array<T & { label: string; named: boolean; mentioned: boolean }> {
   const counts = new Map<string, number>();
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
-  const handles = new Set(text.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);
-  const named = new Set(mentions);
-  const says = namesIn(text);
   // When more than six names occur, a picked mention is the one unambiguous address even if the other names are in prose.
-  for (const m of all) if (handles.has("@" + m.handle.toLowerCase()) || (counts.get(m.name) === 1 && says(m.name))) named.add(m.id);
+  const { byHandle, byName } = written(all, text);
+  const named = new Set([...mentions, ...[...byHandle, ...byName.filter((m) => counts.get(m.name) === 1)].map((m) => m.id)]);
   // 主动参与 is about speaking unasked. A person who writes to the room has asked: every Agent may be the one addressed.
   return all.filter((m) => !m.unavailable && m.id !== writer && (m.proactive || person || mentions.includes(m.id)))
     .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
@@ -96,6 +115,12 @@ export const ROOM_WORDINGS = {
     criteria: { true: "会：他在等群里的 Agent 给个回应，哪一位都行", false: "不会：这句话没有回应也很自然，或者他等的是某一位真人、某一位 Agent" } },
 } as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
 export type RoomWording = keyof typeof ROOM_WORDINGS;
+/** What a line is held to, given whom it calls (`whomItCalls`). It is not put to the room when it picked somebody, or when one it calls is
+ * not among those asked about (`options`: stopped, spent, closed to the writer, come in later): the question is that one's. An Agent asked
+ * about that is only named needs no rule: `addressed` tells a call from 「小红推荐的那家店大家觉得怎么样？」. (An Agent with something of its
+ * own to add may still say it, as beside one that answers.) */
+export const rulesFor = <R extends Pick<FriendsConfig, "groupRoomAt">>(rules: R, line: { picked: readonly string[]; called: readonly string[] }, options: ReadonlyArray<{ id: string }>): R =>
+  line.picked.length || line.called.some((id) => !options.some((m) => m.id === id)) ? { ...rules, groupRoomAt: null } : rules;
 export const ROOM_WORDING: RoomWording = "zh";
 export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Question => ({ key, type: "noul", ...ROOM_WORDINGS[wording] });
 

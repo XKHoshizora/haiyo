@@ -6,11 +6,15 @@ import type { Question } from "../judge/client.ts";
  * (it imports this file: there is no copy to keep equal, and it prints a hash of them). Change a sentence and its measurement is void.
  *
  * Small questions, joined in code: each is one thing a person could say at a glance, and a whole judgement is the LEAST of its answers
- * (`least`), so one number a judgement is compared with one threshold. The thresholds are settings (`MEMORY.learn.mannerAt`), null until
- * measured: with a null nothing is ever concluded, and what was noticed stays 还在留意.
+ * (`least`), so one number a judgement is compared with one threshold. The thresholds are settings (`MEMORY.learn.mannerAt`), by
+ * default the ones measured for these texts: with a null nothing is ever concluded, and what was noticed stays 还在留意.
  */
 
-/** What a complaint about the way of speaking can ask for. The first three mean one thing each; the others say more in their text. */
+/**
+ * What a complaint about the way of speaking can ask for. The first three mean one thing each; the others say more in their text. Each is
+ * told apart by what was wrong with the reply, never by what it did to the reader: "hard to follow" is no kind, for a reply is hard to
+ * follow when it says too little, in the wrong order, in one lump or in another language as much as when its words are hard.
+ */
 export const DIRECTIONS = ["shorter", "detailed", "plainer", "tone", "format", "order", "address", "language"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 export const isDirection = (v: unknown): v is Direction => (DIRECTIONS as readonly unknown[]).includes(v);
@@ -102,8 +106,8 @@ const WANTS: Record<Direction, Record<Wording, Asked>> = {
     zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得详细些？", true: "他嫌 `previous_reply` 太简略，少了步骤或道理", false: "他没觉得少了什么，或者他要的是少说些" },
   },
   plainer: {
-    en: { instructions: "Does the person in `owner_line` want replies in plainer words?", true: "`previous_reply` was roundabout, full of jargon or hard to follow", false: "they follow it well; something else bothers them" },
-    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得直白些？", true: "他嫌 `previous_reply` 绕弯子、术语多、听不懂", false: "他听得懂，在意的是别的" },
+    en: { instructions: "Does the person in `owner_line` want replies in plainer words?", true: "the words of `previous_reply` were the trouble: jargon, bookish or flowery words, or hinting instead of saying it outright", false: "the words were plain enough: it was too long, too short, in the wrong order, badly laid out, in the wrong tone or in another language" },
+    zh: { instructions: "这个人在 `owner_line` 里，是不是希望回复说得直白些？", true: "问题出在 `previous_reply` 的用词：术语、文绉绉的话，或者拐弯抹角不直说", false: "用词是他懂的；他不满意或没看明白，是因为太长、太短、先后乱、排版乱、口气不对，或者用的是别的语言" },
   },
   tone: {
     en: { instructions: "Is it the tone of `previous_reply` that the person minds in `owner_line`?", true: "too stiff, too sweet, too formal, too cold, too excited, preachy", false: "they mind something other than its tone" },
@@ -165,8 +169,27 @@ const OPPOSITE: Record<Wording, Asked> = {
   },
 };
 
+/**
+ * The review writes the wish in its own words, and this alone holds those words against the line they were read from: `WANTS` says that the
+ * tone was minded, and 「口气再正式一点」 after "too cold" passes with it. Of the kinds that mean one thing each (shorter, detailed,
+ * plainer) the kind says which way; of the other five only the words of the wish do. Its request is its own: with the wish in the state the
+ * complaint questions would be asked what they were not measured with.
+ */
+const WISH: Record<Wording, Asked> = {
+  en: {
+    instructions: "Is `habit` what the person in `owner_line` asks for?",
+    true: "`habit` puts right what they minded in `previous_reply`, and asks for nothing beyond that",
+    false: "`habit` is the contrary of what they want, is about something they did not mind, or goes further than they did",
+  },
+  zh: {
+    instructions: "`habit` 是不是这个人在 `owner_line` 里要的？",
+    true: "照着 `habit` 做，正好改掉他对 `previous_reply` 不满意的地方，没有多要别的",
+    false: "`habit` 和他要的相反，说的是他没有不满意的地方，或者比他说的更过头",
+  },
+};
+
 /** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
-export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en" } as const satisfies Record<string, Wording>;
+export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en", wish: "en" } as const satisfies Record<string, Wording>;
 
 const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
 /** Where a question's answer goes into `least` as 1 − p: a yes to it speaks against. */
@@ -194,6 +217,10 @@ export const formState = (habit: string) => ({ habit });
 /** Does it turn round what the owner wrote in the persona? State: `personaState`. Here a yes is the bad news: not read through `least`. */
 export const oppositeQuestions = (wording?: Wording): Question[] => [noul("opposite", OPPOSITE[wording ?? PICKED.opposite])];
 export const personaState = (persona: string, habit: string) => ({ persona, habit });
+
+/** Is the wish the review wrote down what the owner's line asks for? State: `wishState`. */
+export const wishQuestions = (wording?: Wording): Question[] => [noul("wish", WISH[wording ?? PICKED.wish])];
+export const wishState = (previousReply: string, ownerLine: string, habit: string) => ({ ...complaintState(previousReply, ownerLine), habit });
 
 /**
  * The one number of a judgement: the least of its answers (a question whose yes speaks against counts as 1 − p), null when any of

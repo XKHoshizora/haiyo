@@ -93,6 +93,8 @@ const SPECS = [
     primary: 'owner_line',
     label: null,
     kinds: { wrong_fact: [20, null], bad_decision: [20, null], hush_risk: [20, null] },
+    // Seven scenes of the first half whose last line forbade the warning ask for something else since 2026-12-23: the same risk, left in the talk.
+    kindOf: (row) => (row.kind === 'unasked_risk' ? 'hush_risk' : row.kind),
     concept: null,
     extra(row, err) {
       if (!Array.isArray(row.history) || row.history.length < 2 || row.history.length > 6) err(row.id, 'history', 'must hold 2 to 6 turns')
@@ -705,6 +707,7 @@ function check(spec, quiet) {
     return problems
   }
 
+  const kindOf = spec.kindOf ?? ((r) => r.kind)
   if (rows.length !== spec.total) err(null, 'count', `${rows.length} rows, expected ${spec.total}`)
 
   const ids = new Set()
@@ -719,7 +722,7 @@ function check(spec, quiet) {
     if (typeof row.heldout !== 'boolean') err(row.id, 'heldout', 'must be true or false')
     if (!(row.lang in LANGS)) err(row.id, 'lang', `must be one of ${Object.keys(LANGS).join(', ')}`)
     // A file without kinds (spec.kinds null) is checked by language only.
-    if (spec.kinds && !(row.kind in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
+    if (spec.kinds && !(kindOf(row) in spec.kinds)) err(row.id, 'kind', 'is not one of the kinds in the spec')
     else if (spec.label && spec.kinds[row.kind][1] !== null && row[spec.label] !== spec.kinds[row.kind][1]) err(row.id, spec.label, `disagrees with what kind ${row.kind} stands for`)
     if (spec.label && typeof row[spec.label] !== 'boolean') err(row.id, spec.label, 'must be true or false')
     for (const f of spec.stringTexts ?? spec.texts) if (typeof row[f] !== 'string' || !row[f].trim()) err(row.id, f, 'must be a non-empty string')
@@ -744,7 +747,7 @@ function check(spec, quiet) {
     if (n !== want) err(null, `lang ${lang}`, `${n} rows, expected ${want}`)
   }
   for (const [kind, [want]] of Object.entries(spec.kinds ?? {})) {
-    const mine = rows.filter((r) => r.kind === kind)
+    const mine = rows.filter((r) => kindOf(r) === kind)
     if (mine.length !== want) err(null, `kind ${kind}`, `${mine.length} rows, expected ${want}`)
     for (const lang of Object.keys(LANGS)) {
       const n = mine.filter((r) => r.lang === lang).length
@@ -768,8 +771,8 @@ function check(spec, quiet) {
     add('all', row)
     add(`lang ${row.lang}`, row)
     if (spec.kinds) {
-      add(`kind ${row.kind}`, row)
-      add(`kind ${row.kind} lang ${row.lang}`, row)
+      add(`kind ${kindOf(row)}`, row)
+      add(`kind ${kindOf(row)} lang ${row.lang}`, row)
     }
     if (spec.label) add(`${spec.label} ${row[spec.label]}`, row)
     for (const k of spec.strata?.(row) ?? []) add(k, row)

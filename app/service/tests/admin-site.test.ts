@@ -264,11 +264,44 @@ describe("connecting a vendor: the key, tried, then offered", () => {
       return model.contextTokens;
     };
     try {
-      expect(await windowOf(100_000, 1_000_000)).toBe(100_000);
+      // (The step counts the prompt alone: the reply's own limit comes beside it.)
+      expect(await windowOf(100_000, 1_000_000)).toBe(100_000 + app.deps.config.providerDefaultMaxOutputTokens);
       // A step past the longest window the site gives, a step past the model's own window, and no step: as before.
       expect(await windowOf(272_000, 1_000_000)).toBe(200_000);
       expect(await windowOf(100_000, 64_000)).toBe(64_000);
       expect(await windowOf(undefined, 1_000_000)).toBe(200_000);
+    } finally {
+      replaceCatalogue(original, providerFile);
+    }
+  });
+
+  it("a model connected before its price was known ends its window at the price's step once that is known: on the page, in the picker and in the call", async () => {
+    const owner = await enrolledOwner(app, db);
+    const original = catalogue().models;
+    const known = (over: Record<string, unknown>) =>
+      replaceCatalogue(original.map((m) => (m.id === "gpt-4.1-mini" ? { ...m, contextTokens: 1_000_000, ...over } : m)), providerFile);
+    const trialId = await connected(owner.b);
+    try {
+      known({ cost: undefined });
+      const saved = await command(owner.b, "connection.save", { trialId, expected: null, models: [{ model: "gpt-4.1-mini", tier: "none", audience: "all" }] });
+      expect(saved.status).toBe(200);
+      const id = saved.json.receipt.result.models[0] as string;
+      const person = await signUp(people, "stepuser");
+      const windows = async () => {
+        const page = await site(owner.b);
+        const picker = (await api(people, person, "GET", "/api/models")).json;
+        const call = await resolveModel(db, app.deps.config, { ownerId: person.id, model: { source: "site", id } });
+        return [page.models, picker.siteModels].map((list) => list.find((m: { id: string }) => m.id === id).contextTokens).concat(call!.contextTokens);
+      };
+      expect(await windows()).toEqual([200_000, 200_000, 200_000]);
+      known({ cost: { input: 0.4, output: 1.6 }, costUpTo: 100_000 });
+      expect((await command(owner.b, "site.publish", { expected: (await site(owner.b)).version, models: [{ id, tier: "free" }] })).status).toBe(200);
+      expect(app.deps.config.siteModels.find((m) => m.id === id)).toMatchObject({ tier: "free", inputMicroPerToken: 400, outputMicroPerToken: 1600 });
+      const ends = 100_000 + app.deps.config.providerDefaultMaxOutputTokens;
+      expect(await windows()).toEqual([ends, ends, ends]);
+      // The deployment's own models too: their window is a number somebody typed.
+      replaceCatalogue(original.map((m) => (m.id === "glm-4.7-flash" ? { ...m, costUpTo: 20_000 } : m)), providerFile);
+      expect((await resolveModel(db, app.deps.config, { ownerId: person.id, model: { source: "site", id: "deploy/chat" } }))!.contextTokens).toBe(20_000 + 2048);
     } finally {
       replaceCatalogue(original, providerFile);
     }
