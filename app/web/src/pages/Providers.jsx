@@ -159,6 +159,8 @@ const ADDRESS_HINT = "https:// 开头；末尾加 # 表示原样使用";
 const NONE_DETECTED = "没有检测到可用的接口。请在“各接口地址”里勾选供应商提供的接口，再保存。";
 /** The same when the provider refused the key on every interface it was asked on. */
 const KEY_REFUSED_ON_DETECT = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
+/** The same when the account has no money left: nothing here is wrong but that. */
+const UNPAID_ON_DETECT = "供应商说这个账户的余额不足，这次没法检测。充值后再保存；想先保存，可以在“各接口地址”里手动勾选供应商提供的接口。";
 /** The same when an address was refused before anything was sent (the guard: not a public https address). */
 const BLOCKED_ON_DETECT = "检测时这个地址被阻止了：需要是公网上的 https 地址。请检查地址，再保存。";
 /**
@@ -169,11 +171,12 @@ const NO_ANSWER_ON_DETECT = "供应商没有回答检测，可能是地址或密
 /** Detection with the saved key, which the service cannot open (`provider_rejected` before anything was sent). */
 const DETECT_KEY_UNUSABLE = "已保存的密钥无法再使用，这次没有检测。请在“密钥”里重新填写密钥，再点“检测接口”。";
 /**
- * Why a detection with nothing present found nothing, as the next step: a refused key, a blocked address, no answer at all, or
+ * Why a detection with nothing present found nothing, as the next step: a refused key, no money left, a blocked address, no answer at all, or
  * answers that were none of the four (`NONE_DETECTED`).
  */
 function detectionStop(found) {
   if (found.some((d) => d.result === "key_refused")) return KEY_REFUSED_ON_DETECT;
+  if (found.some((d) => d.result === "unpaid")) return UNPAID_ON_DETECT;
   if (found.some((d) => d.result === "blocked")) return BLOCKED_ON_DETECT;
   if (found.every((d) => d.result === "not_detected" && d.upstreamStatus === undefined)) return NO_ANSWER_ON_DETECT;
   return NONE_DETECTED;

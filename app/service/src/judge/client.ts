@@ -64,6 +64,8 @@ export interface Judge {
 export const MAX_CHOICE_OPTIONS = 254;
 /** An answer is a few numbers; this is plenty. */
 const MAX_RESPONSE_BYTES = 64 * 1024;
+/** A channel had its whole time from this share of it on: what the caller did before it was asked is not the channel's. */
+const WHOLE_TIME = 0.9;
 /** Calls in flight at once, for the judgement alone. */
 const MAX_CALLS = 32;
 
@@ -88,7 +90,7 @@ function bodyOf(model: string, state: string | object, questions: readonly Quest
   return JSON.stringify({ model, state, questions: sent });
 }
 
-/** The answers of a good response; null when the body is not `{ "answers": { … } }`. */
+/** The answers of a good response; null when the body is not `{ "answers": { … } }`, or answers none of the questions. */
 function parse(text: string, questions: readonly Question[]): Map<string, Answer> | null {
   let json: unknown;
   try {
@@ -114,7 +116,7 @@ function parse(text: string, questions: readonly Question[]): Map<string, Answer
     }
     if (probabilities.size > 0) out.set(q.key, { type: "choice", probabilities });
   }
-  return out;
+  return out.size > 0 ? out : null;
 }
 
 export function createJudge(
@@ -191,9 +193,14 @@ export function createJudge(
       let sent = false;
       let busy = false;
       for (const [i, channel] of config.channels.entries()) {
+        const started = performance.now();
         const answers = await attempt(channel, body, sendable, signal, optional);
-        // The caller gave up: that is its abort, not a channel's failure, and no other channel is tried.
-        signal?.throwIfAborted();
+        // The caller gave up: that is its abort, not a channel's failure, and no other channel is tried. Only when the channel had its whole
+        // time was it silent: a caller waits as long as its channels may take together, so its own end comes with the last one's.
+        if (signal?.aborted) {
+          if (typeof answers === "string" && performance.now() - started >= config.timeoutMs * WHOLE_TIME) opts.watch?.saw(i, "timeout");
+          signal.throwIfAborted();
+        }
         opts.watch?.saw(i, typeof answers === "string" ? answers : null);
         if (typeof answers !== "string") return answers;
         failure = answers;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, redrawErrorText, replyErrorText, resetTimeText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
+import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, draftErrorText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, redrawErrorText, replyErrorText, resetTimeText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
 
 const GENERIC = "操作没有成功，请稍后再试。";
 const err = (code, status = 400) => ({ code, status, reason: null });
@@ -282,6 +282,14 @@ describe("the sentences batch 2A names", () => {
     expect(runFailureText(failed("model_gone"), NOW)).toBe("这个模型不可用，换一个模型。");
     expect(runFailureText(failed("agent_paused"), NOW)).toBe("已暂停，这次没有回复。");
     expect(runFailureText(failed("agent_deleted"), NOW)).toBe("已删除，这次没有回复。");
+  });
+
+  it("a draft with a site model never sends the person to a vendor's account: only its own model does", () => {
+    for (const code of ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused"]) {
+      expect(draftErrorText({ code, status: 502 }, "site")).toBe("站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。");
+      expect(draftErrorText({ code, status: 502 }, "provider")).toBe(agentErrorText("draft", { code, status: 502 }));
+    }
+    expect(draftErrorText({ code: "rate_limited", status: 429 }, "site")).toBe(agentErrorText("draft", { code: "rate_limited", status: 429 }));
   });
 
   it("thinking_exhausted: its own sentences for a reply and for a draft", () => {

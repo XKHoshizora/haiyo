@@ -11,7 +11,7 @@ import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
 import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
-import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
+import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
 import { heldAlbumTwin } from "./viewmodel.js";
@@ -1344,7 +1344,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return failure(error, providerErrorText(action, error, others));
   };
   /** What detection found (design 2026-12-04 §4), only as the service may say it: each interface once, a known result. */
-  const DETECTION_RESULTS = ["present", "not_detected", "failed", "key_refused", "blocked"];
+  const DETECTION_RESULTS = ["present", "not_detected", "failed", "key_refused", "unpaid", "blocked"];
   const detectedOf = (answer) => {
     const seen = new Set();
     const detected = [];
@@ -1462,7 +1462,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     uploadAgentAvatar: (agentId, file) =>
       attempt(() => api.uploadAgentAvatar(agentId, file), agentWrite("avatar", agentId, () => setModel(bumpAvatar(getModel(), uuid(), agentId)))),
     /** body: {name, intro?, field?, model} → value: {persona}, for the persona box (nothing is stored). */
-    draftPersona: (body) => attempt(() => api.draftPersona(body), { text: agentText("draft") }),
+    draftPersona: (body) => attempt(() => api.draftPersona(body), { text: (error) => draftErrorText(error, body?.model?.source, now()) }),
     /**
      * The Agent's new look (形象, design 2026-12-07 §3): the picture as the page made it (`shrinkLook`), its sending told to
      * `onProgress(fraction)` → value: the look; the Agent's record and its look's revision follow at once (the pushes say the same).

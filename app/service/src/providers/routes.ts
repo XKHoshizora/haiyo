@@ -186,7 +186,7 @@ function chatFailure(err: unknown, protocol: Protocol): CallFailure {
 
 /** What detection found, per interface (design §4, §10). */
 const detectedView = z.object({
-  detected: z.array(z.object({ protocol: protocolEnum, result: z.enum(["present", "failed", "not_detected", "key_refused", "blocked"]), upstreamStatus: z.string().optional() })),
+  detected: z.array(z.object({ protocol: protocolEnum, result: z.enum(["present", "failed", "not_detected", "key_refused", "unpaid", "blocked"]), upstreamStatus: z.string().optional() })),
 });
 const listedModel = z.object({
   name: z.string(),

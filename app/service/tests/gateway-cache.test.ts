@@ -163,6 +163,12 @@ describe("a hint can never cost a reply, a model or a tool", () => {
     expect(stub.requests.every((r) => r.body.tools?.length === 1)).toBe(true);
   });
 
+  it("an account without money is asked once: that is no refusal of the hints", async () => {
+    stub.answer((_req, res) => void res.writeHead(402, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "billing_error", message: "billing" } })));
+    expect(await send().catch((err: unknown) => err)).toMatchObject({ code: "provider_unpaid" });
+    expect(stub.requests).toHaveLength(1);
+  });
+
   it.each([408, 429, 503, 529])("asks nothing more of an upstream that is only busy or slow (%i), and learns nothing from it", async (status) => {
     const upstreamId = "busy-" + status;
     statuses({ status });

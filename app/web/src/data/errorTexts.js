@@ -296,6 +296,7 @@ export const DETECTION_WORDS = Object.freeze({
   unverified: "未验证",
   failed: "检测失败",
   key_refused: "检测失败（密钥被拒绝）",
+  unpaid: "检测失败（账户余额不足）",
   blocked: "检测失败（地址被阻止）",
 });
 
@@ -523,6 +524,13 @@ export function agentErrorText(action, error, now = Date.now()) {
   const text = pick(AGENT, action, error);
   return text === GENERIC ? AGENT_GENERIC[action] ?? text : text;
 }
+
+/**
+ * Why 帮我起草 wrote nothing. `source`: where the picked model comes from — a site model's key, money or address is not the person's to
+ * see to, as under a reply that failed (`runFailureText`).
+ */
+export const draftErrorText = (error, source, now = Date.now()) =>
+  source === "site" && (SITE_MODEL_CODES.includes(error?.code) || error?.code === "model_refused") ? siteModelFailed(true) : agentErrorText("draft", error, now);
 
 /** Why 举报这张形象 was refused: the look shown is not there to report any more (taken away, replaced, or no longer mine to see). */
 const LOOK_REPORT = { not_found: "这张形象已经不在了，不用再举报。", rate_limited: "举报太频繁了，请稍等一分钟再试。" };

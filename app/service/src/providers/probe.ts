@@ -1,5 +1,6 @@
 import type { Protocol } from "../config.ts";
 import { AppError } from "../errors.ts";
+import { isRecord } from "../record.ts";
 import { catalogueModels } from "./catalogue.ts";
 import { GuardGaveUp } from "./guard.ts";
 import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
@@ -78,7 +79,7 @@ export interface DetectOptions {
 }
 
 /** What detection found for one interface (§10 wire: `detected[]`). */
-export type DetectResult = "present" | "failed" | "not_detected" | "key_refused" | "blocked";
+export type DetectResult = "present" | "failed" | "not_detected" | "key_refused" | "unpaid" | "blocked";
 export interface Detected {
   protocol: Protocol;
   result: DetectResult;
@@ -153,11 +154,24 @@ export const keyRefused = (status: number): boolean => status === 401 || status 
  * and `credit_balance_exhausted` (developers.openai.com/api/docs/guides/error-codes), Kimi's `exceeded_current_quota_error`
  * (platform.kimi.ai/docs/api/errors). DeepSeek, Anthropic and OpenRouter answer 402.
  */
-const OUT_OF_MONEY = /"(?:type|code)"\s*:\s*"(?:insufficient_quota|credit_balance_exhausted|exceeded_current_quota_error)"/;
+const OUT_OF_MONEY: ReadonlySet<unknown> = new Set(["insufficient_quota", "credit_balance_exhausted", "exceeded_current_quota_error"]);
+
+/** Whether the error an answer is about (its `error`, else itself) says so: not one it only mentions, as a relay may of an earlier try. */
+function saysOutOfMoney(body: string | null | undefined): boolean {
+  let json: unknown;
+  try {
+    json = JSON.parse(body ?? "");
+  } catch {
+    return false;
+  }
+  if (!isRecord(json)) return false;
+  const error = isRecord(json.error) ? json.error : json;
+  return OUT_OF_MONEY.has(error.type) || OUT_OF_MONEY.has(error.code);
+}
 
 /** The code of an upstream's error status, with its body when there is one: a refused key, an account without money, or neither. */
 export const failureOf = (status: number, body: string | null | undefined): "provider_rejected" | "provider_unpaid" | "provider_unavailable" =>
-  keyRefused(status) ? "provider_rejected" : status === 402 || (status === 429 && OUT_OF_MONEY.test(body ?? "")) ? "provider_unpaid" : "provider_unavailable";
+  keyRefused(status) ? "provider_rejected" : status === 402 || (status === 429 && saysOutOfMoney(body)) ? "provider_unpaid" : "provider_unavailable";
 
 /** The guard a probe goes through (`guardedFetch` options): a model list is small, and an upstream that stalls is given up on. */
 export const PROBE_GUARD = { maxResponseBytes: 2 * 1024 * 1024, timeoutMs: 15_000 } as const;
@@ -589,8 +603,11 @@ export function createProviderProbe(
     }
     const upstreamStatus = String(res.status);
     if (res.status !== 200) {
-      void res.body?.cancel().catch(() => {});
-      return { protocol, result: keyRefused(res.status) ? "key_refused" : "not_detected", upstreamStatus };
+      // (Only a 429 has to be read to be told: `failureOf`.)
+      const body = res.status === 429 ? await res.text().catch(() => null) : null;
+      if (body === null) void res.body?.cancel().catch(() => {});
+      const said = failureOf(res.status, body);
+      return { protocol, result: said === "provider_rejected" ? "key_refused" : said === "provider_unpaid" ? "unpaid" : "not_detected", upstreamStatus };
     }
     let json: unknown;
     try {
@@ -615,6 +632,7 @@ export function createProviderProbe(
     const listedAt = addresses.find(([protocol]) => protocol === first)![1];
     let listed: ListedEntry[] = [];
     let blockedListing = false;
+    let unpaidListing = false;
     try {
       // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
       listed = await entries({ protocol: first, baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: first === "openai_chat" || first === "openai_responses", signal }, true);
@@ -622,6 +640,7 @@ export function createProviderProbe(
       // An override used for the listing is itself a checked address. Say when the guard blocked it, even
       // when that leaves us with no candidate for a POST. Never attribute a sibling's failure to this address.
       const failure = toProviderCallError(err);
+      unpaidListing = failure.code === "provider_unpaid";
       blockedListing = failure.code === "address_not_allowed" && t.overrides?.[first] !== undefined && (failedAt.get(failure) ?? listedAt) === listedAt;
       try {
         options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
@@ -632,9 +651,9 @@ export function createProviderProbe(
     return Promise.all(
       addresses.map(([protocol, address]): Promise<Detected> | Detected => {
         if (protocol === first && blockedListing) return { protocol, result: "blocked" };
-        // Without either a candidate or an attempted request, the interface is unverified.
+        // Without either a candidate or an attempted request, the interface is unverified — unless the list itself was refused for money.
         const model = probeModel(listed, protocol, saved);
-        if (model === undefined) return { protocol, result: "not_detected" };
+        if (model === undefined) return { protocol, result: unpaidListing ? "unpaid" : "not_detected" };
         // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
         return probe(protocol, address, model, t, keyOrigins, signal);
       }),

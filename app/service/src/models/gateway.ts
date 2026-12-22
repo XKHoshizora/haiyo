@@ -705,8 +705,8 @@ const NOT_ON_INTERFACE =
   /model_not_supported|model_not_found|unsupported_model|无可用渠道|(?:model|模型).{0,120}?(?:not supported|does not support|unsupported|not available|not found|does not exist|only supported|不支持|不存在|不可用)|(?:not supported|does not support|unsupported|不支持).{0,120}?(?:model|模型)/i;
 /** A body that speaks of what was sent (an image, a file…): the request is refused, not the model (§7). */
 const MEDIA_WORDS = /image|vision|pdf|audio|video|file|attachment|图片|文件/i;
-/** Statuses whose meaning is their own, whatever their body says: a key refused, a timeout, too many requests. */
-const OWN_MEANING: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+/** Statuses whose meaning is their own, whatever their body says: a key refused, no money left, a timeout, too many requests. */
+const OWN_MEANING: ReadonlySet<number> = new Set([401, 402, 403, 408, 429]);
 /** The code the measured Responses refusal carries beside its `error.type: "model_not_supported"` (2026-12-04). */
 const MEASURED_CODE = "2020";
 /** Words that reject something. */

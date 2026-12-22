@@ -159,6 +159,7 @@ export async function connectTrial(deps: TrialDeps, operatorId: string, input: {
     const present = ENDPOINT_ORDER.find((p) => found.some((d) => d.protocol === p && d.result === "present"));
     if (present === undefined) {
       if (listingRefused || found.some((d) => d.result === "key_refused")) return { error: "key_refused" };
+      if (found.some((d) => d.result === "unpaid")) return { error: "unpaid" };
       if (found.some((d) => d.result === "blocked")) return { error: "address_refused" };
       return { error: "nothing_answers" };
     }

@@ -4040,7 +4040,7 @@ Provider. The key's origins are the main address's and every interface's.
 *Session: required.* Which interfaces a provider serves, before it is saved (design §4). Body (no other key): `baseUrl`
 (the main address), `apiKey` and optionally `overrides` (`[{"protocol", "baseUrl"}]`, as on creation). The typed key is
 sent only to the typed origins: the main address's and each interface's address's. Nothing is stored. → 200
-`{"detected": [{"protocol", "result": "present" | "not_detected" | "failed" | "key_refused" | "blocked", "upstreamStatus"?}]}`, one
+`{"detected": [{"protocol", "result": "present" | "not_detected" | "failed" | "key_refused" | "unpaid" | "blocked", "upstreamStatus"?}]}`, one
 entry per interface, all four, in `ENDPOINT_ORDER`. A refused override is 400 `invalid_request`. Limit: one of the 10
 provider calls a minute (Rate limits).
 
@@ -4061,7 +4061,8 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 | `anthropic` | `POST /messages` `{"model", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}` | 200, JSON with `type: "message"` |
 | `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
 
-401 or 403 is `key_refused`; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
+401 or 403 is `key_refused`; an account without money (`failureOf`) is `unpaid`, also where the model list was refused for that and left no
+model to ask; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
 other HTTP answer is `not_detected` with `upstreamStatus`. A failed probe without a response is `failed`; nothing else of an answer is
 kept. Only `present` passes detection for the candidate; the others are shown so that the owner can tick by hand. Cost: up to
 three model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
@@ -9452,8 +9453,9 @@ at `info`, so the two `debug` lines show only when the level is lowered.
   `hushed` counts mild complaints about the very Agent picked.
 - A channel that stopped answering is told to the operators (with the back office on): the client tells `src/judge/watch.ts` how each
   call to a channel ended, and the stale-run sweep mails them (`site_alert`, `admin/alerts.ts` `mailJudgeAlert`) once a site day when a
-  channel failed three times in a row over at least fifteen minutes, and once more when none is left to answer. Counted in this
-  process alone. Nobody's reply fails without a judgement, so nothing else would say it (2026-12-23: the account ran out of money).
+  channel failed three times in a row, the last at least fifteen minutes after the first and less than an hour ago (a backup nobody asks any
+  more is not known to be down), and once more when none is left to answer. An answer to none of the questions is a failure (`shape`), and
+  so is silence for a channel's whole time, though the caller's own time ends with it. Counted in this process alone. Nobody's reply fails without a judgement, so nothing else would say it (2026-12-23: the account ran out of money).
 - `{ "metric": "judge_failed", "reason", "conversationId" }` (info): no channel answered; `reason` is the client's
   (`JudgeError.reason`: `auth`, `unpaid` (402: the account is out of money), `status`, `timeout`, `oversize`, `shape`, `key_unset`, `busy`, `network`; `timeout` too when
   all the channels' time together ran out). `auth`: a key is wrong; `timeout`: the upstream is slow (`timeoutMs`);

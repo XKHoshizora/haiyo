@@ -240,6 +240,23 @@ describe("detect: what counts as present", () => {
     }
   });
 
+  it("an account without money is unpaid: by a 402, by a 429 whose own error says so, and where the list was refused for it", async () => {
+    const answers: Array<[number, unknown, Detected["result"]]> = [
+      [402, { error: { message: "Insufficient Balance" } }, "unpaid"],
+      [429, { error: { type: "insufficient_quota", message: "quota" } }, "unpaid"],
+      // A relay telling of an earlier try is not saying so of this one.
+      [429, { error: { code: "rate_limit_exceeded", details: { previous: { code: "insufficient_quota" } } } }, "not_detected"],
+    ];
+    for (const [status, body, result] of answers) {
+      stub.reset();
+      stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, status, body)));
+      expect((await probeWith().detect(at())).map((d) => [d.result, d.upstreamStatus])).toEqual(Array.from({ length: 4 }, () => [result, String(status)]));
+    }
+    stub.reset();
+    stub.answer((_req, res) => send(res, 402, { error: { message: "Insufficient Balance" } }));
+    expect((await probeWith().detect(at())).map((d) => d.result)).toEqual(["unpaid", "unpaid", "unpaid", "unpaid"]);
+  });
+
   it("a redirect is not followed: failed, and the other origin receives nothing", async () => {
     stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, 307, "", { location: `${origin(other)}${req.path}` })));
     other.answer(allServed());

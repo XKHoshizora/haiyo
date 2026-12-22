@@ -2100,6 +2100,14 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(inMain().getByText("供应商拒绝了这个密钥。请检查密钥是否填对，再保存。").getAttribute("role")).toBe("alert");
     });
 
+    it("an account without money: nothing is wrong with the key or the address, and it can still be saved by ticking", async () => {
+      const app = await start({ detectInterfaces: vi.fn(async () => detected("unpaid", "unpaid", "not_detected", "unpaid")) });
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(app.api.createProvider).not.toHaveBeenCalled();
+      expect(inMain().getByText(/^供应商说这个账户的余额不足/).getAttribute("role")).toBe("alert");
+      expect(interfaceRow("Anthropic Messages").textContent).toMatch(/未验证|检测失败/);
+    });
+
     it("an address of its own typed before saving ticks its row and goes with the ticks; detection is sent it too", async () => {
       const app = await start();
       await openInterfaces();
@@ -2138,6 +2146,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
 
   it.each([
     ["key_refused", "检测失败（密钥被拒绝）"],
+    ["unpaid", "检测失败（账户余额不足）"],
     ["blocked", "检测失败（地址被阻止）"],
     ["failed", "检测失败"],
     ["not_detected", "检测失败", "404"],

@@ -1,8 +1,10 @@
 import type { JudgeFailure } from "./client.ts";
 
-/** A channel is taken as down after this many failures in a row, the first of them this long ago: a blip of a minute is not. */
+/** A channel is taken as down after this many failures in a row, the last of them this long after the first: a blip of a minute is not. */
 export const DOWN_AFTER_FAILURES = 3;
 export const DOWN_AFTER_MS = 15 * 60_000;
+/** Failures say what a channel does for this long after the last: one nobody has asked since (a backup, the first answering again) is not known. */
+export const KNOWN_FOR_MS = 60 * 60_000;
 
 /** A channel that has given no answer for a while: its place in `JUDGE.channels`, and why the last call to it failed. */
 export interface DownChannel {
@@ -17,7 +19,7 @@ export interface DownChannel {
  * restart forgets, and the next failures tell again.
  */
 export class JudgeWatch {
-  private readonly streaks = new Map<number, { failures: number; since: number; reason: JudgeFailure }>();
+  private readonly streaks = new Map<number, { failures: number; since: number; last: number; reason: JudgeFailure }>();
   private readonly keyless = new Set<number>();
 
   /** A call to `channel` ended: `failure` null for an answer. One with no place among the calls (`busy`) says nothing of the channel. */
@@ -33,7 +35,7 @@ export class JudgeWatch {
       return;
     }
     const before = this.streaks.get(channel);
-    this.streaks.set(channel, { failures: (before?.failures ?? 0) + 1, since: before?.since ?? now, reason: failure });
+    this.streaks.set(channel, { failures: (before?.failures ?? 0) + 1, since: before?.since ?? now, last: now, reason: failure });
   }
 
   /** Whether any of the `channels` is left to answer: neither down nor without a key. */
@@ -45,7 +47,7 @@ export class JudgeWatch {
   /** The channels that are down, in the order they are tried. (One without a key is not: the back office's page shows it.) */
   down(now = Date.now()): DownChannel[] {
     return [...this.streaks]
-      .filter(([, s]) => s.failures >= DOWN_AFTER_FAILURES && now - s.since >= DOWN_AFTER_MS)
+      .filter(([, s]) => s.failures >= DOWN_AFTER_FAILURES && s.last - s.since >= DOWN_AFTER_MS && now - s.last < KNOWN_FOR_MS)
       .map(([channel, s]) => ({ channel, reason: s.reason }))
       .sort((a, b) => a.channel - b.channel);
   }

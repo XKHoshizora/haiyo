@@ -403,7 +403,7 @@ export const testProvider = (providerId, model, protocol) => {
 /**
  * Detection before saving (design §4), with the typed key, at the typed addresses only; nothing stored. body: {baseUrl,
  * apiKey, overrides?: [{protocol, baseUrl}]} → {detected: [{protocol, result: "present" | "not_detected" | "key_refused" |
- * "blocked", upstreamStatus?}]}
+ * "unpaid" | "blocked", upstreamStatus?}]}
  */
 export const detectInterfaces = (body) => request("POST", "/api/providers/detect", body);
 /** The same for a saved provider, with its saved key; `body` (optional): {baseUrl?, overrides?: [{protocol, baseUrl | null}]} typed over the saved ones. */
