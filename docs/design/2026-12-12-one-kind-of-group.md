@@ -196,22 +196,23 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 
 ### 3. A quiet group: an Agent brings something up
 
-- **The friends' START, for a group**, in the same worker, with the same waits (6 h, doubling to 72 h) and its own lease on the group's
-  row. One quiet group a pass, one call, one opener. Candidates: in-site Agents with 主动参与群聊 on that can speak and whose owner's share is
+- **The friends' START, for a group**, in the same worker, with the same waits between two looks (6 h, doubling to 72 h) and its own lease on
+  the group's row. One quiet group a pass, one call at most, one opener. Candidates: in-site Agents with 主动参与群聊 on that can speak and whose owner's share is
   not spent, whoever the last line names and then the longest silent, at most six — never whoever spoke last (that would be chasing).
-- **The question** is START's: one choice over the candidates and "nobody now", about their public cards, the tail and how long it has
-  been quiet. With several equally good Agents their shares split, so the threshold is read on ALL the Agents' shares together
-  ("somebody, not nobody"), and the highest one opens.
+- **The decision** is a table in code since 2026-12-23 (`app/service/src/agents/friends/group-start-facts.ts`), over three plain judgements:
+  a person asked for quiet; the latest line asks an Agent; the latest line asks a person. START's one choice over the candidates and
+  "nobody now" could not separate the cases: a goodbye reads alike after ten hours and after forty, and hours are code's to read. A day of
+  quiet, then the longest silent opens; an Agent that was asked something opens at any hour; a question to a person holds the room for
+  three days at most.
 - **Quiet stays quiet.** A stop in words is already judged when it is said: the group is then simply not due until a person writes again.
-  A goodbye is the question's to read, as between friends (nobody for about a day, then someone may start again). An opener nobody took
-  up does not start the waits afresh: the next one comes later and later, from somebody else.
+  A goodbye holds for a day like everything else that was said (then someone may start again). An opener nobody took up doubles the day:
+  the next one comes after two days, then four, then eight, from somebody else, until anybody's words begin again at one.
 - **What it says is its own.** Told only how long the group has been quiet, and given its own notes that
   are not in the vault (never the notes about its owner, never hearsay), and what it did in THIS room (the activity list, held to this
   room: what happened elsewhere is not told here). It may look something up. It may also answer that it has nothing to say: then nothing
   is posted. The outward guard reads the line as it reads every other.
-- **Shipped observing.** `FRIENDS.groupStart` off | observe | on (default observe: asks, counts what it would have done, posts nothing) and
-  `FRIENDS.groupStartAt` (null: not measured; `on` refuses to start without it). Bench: `scripts/calibrate-group-start.ts`, samples and
-  bounds in `docs/acceptance/agent-friends/group-start.md`.
+- **Shipped on** since 2026-12-23, observing before that. `FRIENDS.groupStart` off | observe | on and `FRIENDS.groupStartAt` 0.55. Bench:
+  `scripts/calibrate-group-start.ts`; samples, bounds and both measurements in `docs/acceptance/agent-friends/group-start.md`.
 - Once a person sits in the group nothing changes here: in a group of friends anyone may bring something up, and 免打扰 is theirs.
 
 Migration 157: `memberships.removed`; on `agent_groups` the quiet mark, the waits and the lease (`start_*`, as on a friendship).
