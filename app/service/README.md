@@ -7281,8 +7281,9 @@ sent one push under the banner's own `apns-collapse-id`, so the phone shows it i
 `{"aps": {"alert": {"title": "Haiyo", "body": "一条消息已撤回"}, "interruption-level": "passive", "thread-id": <c>, "badge": <n>}, "c": <c>}`:
 no sound, the screen stays dark, nothing of the message, its sender or its group, at any preview choice; the number read for it
 (this push waits for it; left out when no reading can start). It goes whether or not the message was read elsewhere since (that
-clears no phone), and only where a banner went: a phone in front, muted or not yet pushed hears nothing of the recall. Which phones
-those are is kept in memory for `BANNER_KEPT_MS` (3 minutes; a message can be recalled for two), so a restart in between leaves the
+clears no phone), and only where a banner went: a phone in front, muted or not yet pushed hears nothing of the recall, nor one whose
+banner APNs refused (one it never answered for may have it, and is sent the line; while the answer is awaited, the line waits too). Which
+phones those are is kept in memory for `BANNER_KEPT_MS` (3 minutes; a message can be recalled for two), so a restart in between leaves the
 banner. An operator's removal (`message.hide`) replaces no banner. A push not yet sent when the message goes is not sent at all.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request

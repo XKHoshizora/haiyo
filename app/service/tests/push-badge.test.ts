@@ -616,6 +616,43 @@ describe("a recalled message's banner (design 2026-12-16-changed-messages.md, Lo
     expect(JSON.parse(to(tb)[0]!.body).aps.alert.body).toBe("一条消息已撤回");
   });
 
+  test("a phone whose banner APNs refused is told nothing; one whose answer never came may have it, and is", async () => {
+    const { a, b, conversationId } = await pair("refused");
+    const token = await phone(b);
+    fake.apns!.answer({ status: 400, reason: "BadPriority" });
+    const refused = await say(a, conversationId, "一");
+    expect(app.push.flush()).toMatchObject({ sent: 0, failed: { rejected: 1 } });
+    fake.apns!.reset();
+    await recall(a, conversationId, refused);
+    expect(requests()).toEqual([]);
+
+    // Every attempt's connection breaks once the push is out: APNs may have taken any of them.
+    fake.apns!.answer("reset", "reset");
+    const unanswered = await say(a, conversationId, "二");
+    expect(app.push.flush()).toMatchObject({ sent: 0, failed: { network: 1 } });
+    fake.apns!.reset();
+    await recall(a, conversationId, unanswered);
+    expect(to(token).map((r) => JSON.parse(r.body).aps.alert.body)).toEqual(["一条消息已撤回"]);
+  });
+
+  test("a recall that comes while the banner is still out waits for APNs' answer: the line follows a banner that was taken, and nothing follows one refused", async () => {
+    const { a, b, conversationId } = await pair("out");
+    const token = await phone(b);
+    for (const [status, lines] of [[200, 1], [400, 0]] as const) {
+      fake.apns!.reset();
+      const answer = deferred<{ status: number; reason?: string }>();
+      fake.apns!.answer({ hold: answer.promise });
+      const sent = await api(app, a, "POST", `/api/conversations/${conversationId}/messages`, { text: "发错人了", clientTxn: `bd${++txn}` });
+      expect(sent.status).toBe(201);
+      await fake.apns!.waitFor(1);
+      expect((await api(app, a, "POST", `/api/conversations/${conversationId}/messages/${sent.json.message.seq}/recall`, {})).status).toBe(200);
+      expect(to(token)).toHaveLength(1);
+      answer.resolve({ status, ...(status === 400 ? { reason: "BadPriority" } : {}) });
+      await app.push.idle();
+      expect(to(token).slice(1).map((r) => JSON.parse(r.body).aps.alert.body)).toEqual(Array(lines).fill("一条消息已撤回"));
+    }
+  });
+
   test("a phone that changed hands since is told nothing; and a banner is remembered only as long as its message can be recalled", async () => {
     const { a, b, c, conversationId } = await pair("hands");
     const token = await phone(b);
