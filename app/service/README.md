@@ -5403,7 +5403,7 @@ without it, and the message is no longer judged. A failure shown for it (`GET �
 `run` push that names it `stopped`, unless the reply had another call that stands: then 重试 answers that one alone; with none,
 it is 409 `nothing_to_retry`. Posted replies and saved memory notes stay.
 What was made from the message goes with it, as between two people (`tests/recall-made-from.test.ts`): a timer set from it stops and
-its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」), an
+its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」) and a reminder of it being written is not said, an
 errand it asked for that has not gone out ends `withdrawn` with its opening no longer shown (one already sent stays), what it added to an
 open errand is taken away unsaid, the errand going on as it was, and a 留言 it left for an external Agent leaves its owner's list. A timer or
 an errand still being understood when the message went is not made; what an errand's Agent was still writing from it is stopped at its post,
