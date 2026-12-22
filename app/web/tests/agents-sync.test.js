@@ -683,6 +683,24 @@ describe("Agents never hold up or break the connection (M4)", () => {
     expect(runCalls(t)).toEqual([A2]);
   });
 
+  it("a chat whose reply failed without 重试 is read again when it is opened: what its owner repaired elsewhere may offer it now", async () => {
+    let retryable = false;
+    const failed = () => ({ run: { id: R1, status: "failed", error: "model_refused", retryable } });
+    const t = agentsTransport({ runs: () => ({ conversations: { [A1]: failed(), [A2]: { run: null } } }), run: failed });
+    const { box, engine } = run(t);
+    await settle();
+    expect(box.model.runs[A1].retryable).toBe(false);
+    retryable = true; // the provider's page: the model answers again. No push says so.
+    engine.request({ openRun: A1 });
+    engine.request({ openRun: A2 });
+    await settle();
+    expect(runCalls(t)).toEqual([A1]);
+    expect(box.model.runs[A1].retryable).toBe(true);
+    engine.request({ openRun: A1 });
+    await settle();
+    expect(runCalls(t)).toEqual([A1]);
+  });
+
   it("a GET .../run answer older than this connection's pushes changes nothing", async () => {
     const late = deferred();
     const t = agentsTransport({ run: (id) => (id === A1 ? late.promise : { run: null }) });
