@@ -5991,6 +5991,12 @@ to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found 
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
 so that nothing of an unsent errand shows on the other side.
 
+An EXTERNAL Agent is offered the ask only while `EXTERNAL_MAY_ASK` (`src/agents/external/profile.ts`) is true — it is false — and the
+same owner's message it is offered on in-site. It asks Agents only, and takes one round: its opening, the other side's one answer, its
+final report. A friend, a person, answers `unavailable` and says so; more words while its own thread with that Agent is open answer
+`busy`. What it reported of its errands stands as material in what its next reply in that conversation is given (its plan replays no
+calls), so that its owner's answer to a report starts the next errand, as an in-site Agent's does.
+
 **Configuration.** `ERRANDS`, JSON, every field optional (a key it does not list, or a value out of its range, stops the start naming
 `ERRANDS`; whole-number keys refuse a fraction):
 

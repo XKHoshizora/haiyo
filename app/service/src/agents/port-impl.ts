@@ -646,10 +646,12 @@ export class DbAgentPort implements AgentPort {
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = ownerInstruction && mayAsk(config, agent, place, state);
-      const received = ask
-        ? await receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date)
-        : "";
+      const reports = (side: "target" | "initiator") =>
+        receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side);
+      const received = ask ? await reports("target") : "";
       if (received) flagsOf().receivedMaterial = true;
+      // An in-site Agent reads what its own errands came to where its ask is replayed; an external one's plan replays no call.
+      const carried = ask && !inSite ? await reports("initiator") : "";
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -723,7 +725,7 @@ export class DbAgentPort implements AgentPort {
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作，所以对方点了你给出的选项来要，就可以直接发起，不用让对方再说一遍。" : "";
           // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
           const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
-          const extra = [diagrams, remarked, reminder, first, received, answer, buttons, poll].filter(Boolean).join("\n\n");
+          const extra = [diagrams, remarked, reminder, first, received, carried, answer, buttons, poll].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };
       const systemPlain =

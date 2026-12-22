@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import { findDownloadable } from "../attachments/store.ts";
 import type { Db, Queryable } from "../db.ts";
@@ -23,7 +24,7 @@ import {
 } from "../agents/runtime/context.ts";
 import { OVER_CAP, UNUSABLE } from "../agents/runtime/loop.ts";
 import { TOOL_MATERIAL, withoutMark } from "../agents/runtime/prompt.ts";
-import { ASK_AGENT, askAgentTool, askSpec } from "../agents/tools/ask.ts";
+import { ASK_AGENT, askAgentsOnlySpec, runAskAgent } from "../agents/tools/ask.ts";
 import { BAD_FROM, CANNOT_READ, FILE_MISSING, FILE_NOT_SEEN, FROM_PAST_END, NO_SUCH_FILE, READ_ON } from "../agents/tools/file.ts";
 import type { RunScope } from "../agents/tools/index.ts";
 import { fileNumber } from "../agents/tools/refs.ts";
@@ -89,6 +90,8 @@ export interface RunMcpDeps {
   readMore?: ReadMore;
   /** The errands' ask for an external run (S7's `askOfExternalRun`, `AskTool`'s shape); absent: `ask_agent` is `UNUSABLE`. */
   ask?: AskTool;
+  /** The site's accounting day (`Config.siteTimezone`): when an owner's spent errands of the day start again; default UTC, as the config's. */
+  siteTimezone?: string;
   /** The profile a product's runs are planned with (`profileOf`). */
   profile?: (product: Product) => ExternalProfile;
   /**
@@ -131,8 +134,8 @@ const READ_ATTACHMENT_TOOL: McpTool = {
     additionalProperties: false,
   },
 };
-/** The in-site tool's own spec (parity by reuse). */
-const ASK_TOOL: McpTool = { name: askSpec.name, description: askSpec.description, inputSchema: askSpec.parameters as Record<string, unknown> };
+/** The in-site tool, described for an Agent that asks Agents only (agents/tools/ask.ts `askAgentsOnlySpec`). */
+const ASK_TOOL: McpTool = { name: askAgentsOnlySpec.name, description: askAgentsOnlySpec.description, inputSchema: askAgentsOnlySpec.parameters as Record<string, unknown> };
 /** The names a log line may carry (anything else a caller sends is logged `other`). */
 const KNOWN_TOOLS: ReadonlySet<string> = new Set([READ_MORE, READ_ATTACHMENT, ASK_AGENT]);
 
@@ -399,13 +402,15 @@ class RunTools {
     });
     if (claimed === STALE || "output" in claimed) return claimed;
     const { run, earlier } = claimed;
-    // The in-site tool itself, outside any transaction: `not_now` after an earlier result, else the errands' answer as it shows it.
+    // The in-site tool itself, outside any transaction: `not_now` after an earlier result, else the errands' answer as it shows it — with
+    // who is who, and when a spent day starts again on the owner's own clock (whom this run answers: only the owner's run may ask).
     const errands = this.deps.ask ? { ...errandsNotBuilt, ask: this.deps.ask } : undefined;
-    const scope = { id: run.runId, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, roundsWithResults: earlier } as RunScope;
     // The call is counted already (its claim): a failure here answers UNUSABLE without counting it again.
     let output: Record<string, unknown>;
     try {
-      output = (await askAgentTool(errands, scope)).output as Record<string, unknown>;
+      const timeZone = await personZone(this.deps.db, run.ownerId);
+      const scope = { id: run.runId, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, roundsWithResults: earlier, timeZone } as RunScope;
+      output = (await runAskAgent({ db: this.deps.db, errands, siteTimezone: this.deps.siteTimezone ?? UNKNOWN_ZONE, now: this.now }, scope)).output as Record<string, unknown>;
     } catch {
       this.failed(run, ASK_AGENT);
       output = refused(UNUSABLE).output;

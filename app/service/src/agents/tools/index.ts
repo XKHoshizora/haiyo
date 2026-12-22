@@ -1,5 +1,4 @@
 import type { FastifyBaseLogger } from "fastify";
-import { nextSiteMidnight } from "../../accounts/store.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { pollSpec } from "../../messages/polls.ts";
 import { choiceSpec } from "../../messages/choices.ts";
@@ -22,7 +21,7 @@ import type { WebEngine } from "./web/engine.ts";
 import type { HeldSearch } from "./web/hold.ts";
 import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
-import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
+import { ASK_AGENT, askSpec, runAskAgent } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
@@ -253,20 +252,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:
       // Nothing of `input` is read: the tool takes no argument (ask.ts).
-      // (Task R4, task R2 C: X's and its owner's names, for every answer the Agent words for its owner — ask.ts `WhoOf`. Task TZ: when the
-      // day's numbers start again, for a `limit` — the end of the accounting day.)
-      return askAgentTool(
-        deps.errands,
-        scope,
-        async () => {
-          const { rows } = await deps.db.query<{ you: string; your_owner: string }>(
-            "select x.display_name as you, o.display_name as your_owner from principals x, principals o where x.id = $1 and o.id = $2",
-            [scope.agentId, scope.ownerId],
-          );
-          return rows[0] ?? null;
-        },
-        nextSiteMidnight(deps.now?.() ?? new Date(), deps.config.siteTimezone),
-      );
+      return runAskAgent({ db: deps.db, errands: deps.errands, siteTimezone: deps.config.siteTimezone, now: deps.now }, scope);
     case SEARCH_OWN_WORDS:
       return searchOwnWords(deps, scope, input as { query: string }, signal);
     case CONSULT_OWNER:

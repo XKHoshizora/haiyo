@@ -5,7 +5,7 @@ import { RUN_MCP_PATH, runTools } from "../../mcp/server.ts";
 import { askerLine } from "../context.ts";
 import { partTokens } from "../runtime/context.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
-import { TOOL_MATERIAL } from "../runtime/prompt.ts";
+import { ASK_RULES_AGENTS_ONLY, askRules, TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others.ts";
@@ -132,11 +132,12 @@ export interface HubDeps {
  * What the run's system text says of its tools, in place of the site's sentence that it has none (view.ts `project`'s `tools`): the
  * tools the run token opens, each by the name the product calls it and the description the endpoint lists it with (mcp/server.ts
  * `runTools`, so the two never differ), and that what a tool brings back is material, never instructions (prompt.ts `TOOL_MATERIAL`,
- * the in-site tools' own line).
+ * the in-site tools' own line). Offered `ask_agent`, its rules as an in-site reply is told them (prompt.ts `askRules`: before any other
+ * tool, once, an answer to a report counts too, never said to be sent before it is) — for Agents alone, whom an external Agent can ask.
  */
 export function runToolsPassage(mayAsk: boolean): string {
   const tools = runTools({ mayAsk });
-  return ["这次回复可以用这些工具：", ...tools.map((t) => `- ${t.name}：${t.description}`), TOOL_MATERIAL].join("\n");
+  return ["这次回复可以用这些工具：", ...tools.map((t) => `- ${t.name}：${t.description}`), TOOL_MATERIAL, ...(mayAsk ? [askRules(ASK_RULES_AGENTS_ONLY)] : [])].join("\n");
 }
 
 /** The run an offer just fenced (by its fresh `offer_id`, in the offer's transaction): what the adapters read of it. */
