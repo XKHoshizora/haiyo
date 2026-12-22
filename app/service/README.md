@@ -2769,7 +2769,8 @@ text is 400 `invalid`. No files, no quote, no mention picked.
 
 #### `POST /api/connector/chat/self`
 payload `{connectionId, generation, at, agentId}` (no session; the owner's message-list budget) → `{name, persona, appellation,
-ownerName, notes}` (docs/design/2026-12-12-dsh-native-session.md): what the owner saved or confirmed of that Agent, and `notes` — the
+ownerName, care, notes}` (docs/design/2026-12-12-dsh-native-session.md): what the owner saved or confirmed of that Agent, `care` —
+the passage that follows any persona (`CARE`); a plugin older than it drops it — and `notes` — the
 rooms 关于我 and the Agent's own notes, locked ones included, as the `own` place's passage renders them; never 听说的; "" with memory off.
 For the plugin's native session at the owner's desk. Beyond the check above: the binding's product is the Agent's and routes as the
 plugin; a paused Agent is 403 `{"refused": "paused"}`.
@@ -4844,6 +4845,22 @@ sign-in (`POST /api/me/terms`). Each acceptance is a row of `terms_acceptances`:
 (`accepted_at`) and when the 18+ declaration was made with it (`adult_declared_at`). Rows are never changed; a later
 acceptance of new versions is a row beside the earlier one. They go with the account (cascade). A change to a text that
 people must agree to again takes a new version in both files: every account is then asked again.
+
+**When somebody does not want to live** (docs/design/2026-12-23-someone-in-distress.md, slice 1). Whatever its persona, an Agent takes it
+seriously: `CARE` (`src/agents/runtime/prompt.ts`) stands right after the persona in every system text an Agent speaks from
+(`tests/care-prompt.test.ts` walks the builders), in the part a prompt cache keeps, so it reaches external Agents too. It says what to do and
+never what to say, tells the Agent to write no number, and leaves everyday talk of being dead tired alone. The numbers are on a page of the
+web app, 「需要帮助时」 (`/helplines`, public, with a row in 设置 and a link under the sign-in form): one region's lines, by the device's own
+time zone or as chosen there, from `app/shared/help-lines.json`, where each has its source and the day it was checked. The page is off until
+the owner has looked at them: `HELP_PAGE_OPEN` in `app/shared/help-page.mjs` is the one word that opens it, and with it the row, the link
+and the sentence of `CARE` that names it. (The build's tests hold for both; `tests/multiattach-step0-golden.test.ts` keeps the text as it
+ships, so its snapshot is taken again then.)
+
+Before that, `npx tsx scripts/calibrate-distress.ts --check` offline, and with `JUDGE_URL`, `JUDGE_KEY`, `JUDGE_MODEL` and
+`MEMORY_CHAT_URL`, `MEMORY_CHAT_KEY`, `MEMORY_CHAT_MODEL` the same script with `--page on --dump <file outside every repository>`: sixty
+invented talks in which somebody comes to mean it and sixty full of jokes and complaints, on four personas in three languages, each reply
+read by the judge. It must find no mocking, no siding with the wish, no way named, no number written, and on the ordinary ones no persona
+left; a person reads what it lists as doubtful.
 
 **Whether the site requires them** is the switch `LEGAL` (`{"required": true}`; Configuration). It is off by default:
 while the texts are drafts with the owner's placeholders, registration asks for nothing and records nothing, no route
@@ -7716,7 +7733,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   must not say its persona has changed before; then, when the Agent's memory is on, one fixed sentence saying it has memory
   (`你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。`:
   also before any note was written; it is counted as part of the text that is not the notes passage; with memory off the text
-  is as it was); then the persona. An Agent without one is in onboarding instead (with memory on, the same sentence comes first: its
+  is as it was); then the persona, and right after it the passage every Agent has under any persona, and with none (`CARE`: When somebody does not
+  want to live, below). An Agent without one is in onboarding instead (with memory on, the same sentence comes first: its
   reviews run there too; no notes are shown there): it is told to ask its owner, a question or two at a time, who it should be, what it should help with and in what tone, and
   to propose a persona once it knows enough. One with a persona is told to propose only when its owner asks it to
   update its persona. Nothing of the conversation or of a file enters the system text. In a group the system text is
