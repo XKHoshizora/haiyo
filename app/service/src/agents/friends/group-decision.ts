@@ -115,6 +115,9 @@ export const ROOM_WORDINGS = {
     criteria: { true: "会：他在等群里的 Agent 给个回应，哪一位都行", false: "不会：这句话没有回应也很自然，或者他等的是某一位真人、某一位 Agent" } },
 } as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
 export type RoomWording = keyof typeof ROOM_WORDINGS;
+/** What a line is held to, given whom it calls (`whomItCalls`): a line that calls anybody is not put to the room, whether or not that one
+ * can answer. The question is not the room's. (An Agent with something of its own to add may still say it, as beside one that answers.) */
+export const rulesFor = <R extends Pick<FriendsConfig, "groupRoomAt">>(rules: R, called: readonly string[]): R => (called.length ? { ...rules, groupRoomAt: null } : rules);
 export const ROOM_WORDING: RoomWording = "zh";
 export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Question => ({ key, type: "noul", ...ROOM_WORDINGS[wording] });
 

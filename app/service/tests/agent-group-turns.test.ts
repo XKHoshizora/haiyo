@@ -1146,6 +1146,28 @@ it("a guest's call reaches an Agent only its owner may call nowhere, whatever it
   expect((await row(id)).waiting).toEqual([]);
 });
 
+// Whom a line calls is settled out of everybody here, able to answer or not: the question to the whole room is for a line that calls nobody.
+it("a line that calls an Agent is not put to the room, also when that Agent is paused or came in after the line", async () => {
+  const { a, x, y, id } = await group();
+  const put = async (text: string, adds = 0) => {
+    judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": adds, room: 1 }));
+    const from = judge.calls.length;
+    await say(a, id, text);
+    return [judge.calls.slice(from).flatMap((c) => c.questions).some((q) => q.key === "room"), (await row(id)).waiting];
+  };
+  const called = `${x.name as string}，你觉得选哪个？`;
+  expect(await put(called)).toEqual([false, []]);
+  expect((await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id as string}/pause`, { paused: true })).status).toBe(200);
+  expect(await put(called)).toEqual([false, []]);
+  // Another with something of its own to add may still say it.
+  expect(await put(called, 1)).toEqual([false, [y.id]]);
+  expect(await put("大家觉得选哪个？")).toEqual([true, [y.id]]);
+  // A judgement that comes late finds an Agent that was not here when the line was said.
+  expect((await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id as string}/pause`, { paused: false })).status).toBe(200);
+  await db.query("update memberships set joined_seq = joined_seq + 1000 where conversation_id = $1 and principal_id = $2", [id, x.id]);
+  expect(await put(called)).toEqual([false, []]);
+});
+
 // The same holds for any line of a person's, called or not: a block that lands before the Agent's turn, or while it writes, keeps it from
 // answering that person (the owner's turns otherwise go on).
 it("a block between a guest and an Agent's owner that lands before the turn, or while it is written, keeps that Agent from answering the guest", async () => {

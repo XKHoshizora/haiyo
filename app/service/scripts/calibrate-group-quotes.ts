@@ -8,7 +8,7 @@ import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
 import { entryText } from "../src/agents/runtime/context.ts";
 import type { TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine } from "../src/agents/friends/group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, rulesFor, whomItCalls } from "../src/agents/friends/group-decision.ts";
 
 /** One room: the host asks everyone, A, B and C each answer, then the host (or A) writes a line quoting B's answer. */
 interface Topic {
@@ -103,7 +103,8 @@ for (const [t, topic] of topics.entries()) {
       // The candidates read the person's own words, as in production: a name inside a quote is not an address.
       const options = candidates(roster, writer, own, [], !byAgent).slice(0, GROUP_OPTIONS);
       const latest = { name: byAgent ? topic.agents[0] : topic.host, text, agent: byAgent };
-      const requests = groupQuestions(options, !byAgent, rules);
+      const held = rulesFor(rules, whomItCalls(roster, writer, own, []));
+      const requests = groupQuestions(options, !byAgent, held);
       const answers = new Map<string, Answer>();
       const want = expect[kind];
       for (const request of requests) {
@@ -124,7 +125,7 @@ for (const [t, topic] of topics.entries()) {
       c.lines++;
       const asked = requests.flatMap((r) => r.questions);
       if (asked.some((q) => !answers.has(q.key))) c.failed++;
-      const got = decideLine(options, answers, !byAgent, rules).picks.map((m) => m.id).sort();
+      const got = decideLine(options, answers, !byAgent, held).picks.map((m) => m.id).sort();
       picks.push(got);
       const missed = want.must.filter((i) => !got.includes(String(i))).length;
       const wrong = want.never.filter((i) => got.includes(String(i))).length;

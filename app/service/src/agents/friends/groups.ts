@@ -37,7 +37,7 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -343,8 +343,11 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     );
     if (!found.rows[0]) return null;
     const message = { seq, ...found.rows[0] };
-    const roster = (await groupRoster(t, id)).filter((m) => m.joined < seq);
-    return { message, roster, people: await groupPeople(t, id), ranked: answerers(roster, message, await shutTo(t, id, message)) };
+    const everybody = await groupRoster(t, id);
+    const roster = everybody.filter((m) => m.joined < seq);
+    return {
+      message, roster, called: calledIn(everybody, message), people: await groupPeople(t, id), ranked: answerers(roster, message, await shutTo(t, id, message)),
+    };
   });
   if (!snapshot) return null;
   const { message, roster, ranked } = snapshot;
@@ -369,11 +372,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
-  // A line that calls somebody is not put to the room, also when the one it calls cannot answer (today's share is used up, or it is closed to
-  // the asker): the question is not the room's. (An Agent with something of its own to add may still say it, as beside one that answers.)
-  const able = new Set(options.map((m) => m.id));
-  const toOne = (message.mentions ?? []).length > 0 || answerers(roster, message, new Set()).some((m) => m.named && !able.has(m.id));
-  const rules = toOne ? { ...config.friends, groupRoomAt: null } : config.friends;
+  const rules = rulesFor(config.friends, snapshot.called);
   const requests = groupQuestions(options, message.human, rules);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
