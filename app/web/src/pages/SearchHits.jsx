@@ -69,15 +69,14 @@ export function SearchFooter({ search, emptyText }) {
 
 /**
  * What a hit's row says, drawn as its bubble draws it (a mention is @name): its text; an album's the files it matched first, then its
- * caption — the caption drawn first with its mentions (ranges of the caption alone), then the names put in front (`hitText`).
+ * caption, and so a reply's with files its Agent made, then its words — those drawn first with their mentions (ranges of them alone),
+ * then the names put in front (`hitText`).
  */
 function hitLine(state, hit, q) {
   // (An Agent's reply that carries a picture: 「[图片]」 before its words as drawn — after its mentions are, whose ranges are the words'.)
-  if (!Array.isArray(hit.files)) {
-    const words = drawnTextOf(state, { text: hitText(hit, q), mentions: hit.mentions, from: hit.from });
-    return hit.picture ? withPictureLabel(words) : words;
-  }
-  return hitText(hit, q, drawnTextOf(state, { text: hit.caption, mentions: hit.mentions, from: hit.from }));
+  const words = drawnTextOf(state, { text: Array.isArray(hit.files) ? hit.caption : hit.text, mentions: hit.mentions, from: hit.from });
+  const line = Array.isArray(hit.files) ? hitText(hit, q, words) : words;
+  return hit.picture ? withPictureLabel(line) : line;
 }
 
 function HitBody({ state, hit, q, title, showSender = false }) {

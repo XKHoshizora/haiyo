@@ -254,6 +254,25 @@ describe("global search in the conversation list", () => {
     expect(document.querySelector(".list-col .row-preview").textContent).toBe("你：报告.pdf · 说明");
   });
 
+  it("a reply is found by the name of a file its Agent made: the names stand before its words, the matched one first and marked; a reply that is only its file is not an empty line", async () => {
+    const file = (n, name) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name, size: 2048, inline: false, mime: "application/octet-stream" });
+    const reply = (seq, text, files, extra = {}) => wire(G1, seq, BO, text, { files, ...extra });
+    const searchAll = vi.fn(async () =>
+      page([
+        reply(53, "@bo 两个都好了", [file(1, "周报.docx"), file(2, "预算.xlsx")], { mentions: [{ id: BO, start: 0, length: 3 }] }),
+        reply(52, "表格在这里，你看看", [file(3, "预算.xlsx")]),
+        reply(51, "", [file(4, "预算 2.xlsx")]),
+      ]),
+    );
+    await openApp({ sync: baseSync(), api: { searchAll } });
+    typeInList("预算");
+    await elapse(300);
+    const rows = [...document.querySelectorAll(".list-col .row-preview")].filter((el) => el.querySelector("mark"));
+    // (A mention among the words is still drawn as @name: the names are put in front of the words as drawn.)
+    expect(rows.map((el) => el.textContent)).toEqual(["阿波：预算.xlsx 等 2 个附件 · @阿波 两个都好了", "阿波：预算.xlsx · 表格在这里，你看看", "阿波：预算 2.xlsx"]);
+    expect(rows.map((el) => el.querySelector("mark").textContent)).toEqual(["预算", "预算", "预算"]);
+  });
+
   it("a hit opens its conversation and jumps to the message", async () => {
     const searchAll = vi.fn(async () => page([hit(50, "老消息里的聚餐")]));
     const listMessages = history();

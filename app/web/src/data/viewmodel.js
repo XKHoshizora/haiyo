@@ -2088,7 +2088,8 @@ export function placeWhispers(messages, whispers, { complete, toEnd, bubble = nu
 
 /**
  * One search hit (a WireMessage from either search) for the list: `from` is "me" for my own, the real id otherwise,
- * `text` what the match is looked for in (a file message: its name, then its caption).
+ * `text` what the match is looked for in (a file message: its name, then its caption; so an Agent's reply that carries the files it made:
+ * their names, then its words, which `caption` holds as an album's does).
  */
 export function searchHitView(wireMessage, { meId, now }) {
   const { m, files } = readFiles(wireMessage);
@@ -2107,7 +2108,7 @@ export function searchHitView(wireMessage, { meId, now }) {
       // An album (W6): its files' names and its caption; `hitText` puts the names the search matched first.
       files: names,
       caption,
-      text: albumHitText(names, caption, names.slice(0, 1)),
+      text: namesHitText(names, caption, names.slice(0, 1)),
       // Its caption's mentions, ranges of `caption` (not of `text`): the list draws the caption first, then puts the names before it.
       mentions: mentions.map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
       at: formatAt(timeOf(m.createdAt), now),
@@ -2117,10 +2118,12 @@ export function searchHitView(wireMessage, { meId, now }) {
   // A file name or a choice joined onto the fence line would hide its opening or closing marker.
   const { text: words, mentions } = displayPreview(m.kind === "tap" ? m.tap?.preview : m.text, mentionsIn(m.text, m.mentions));
   const text = [attachment?.name, words, m.card?.preview ?? m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
+  const made = replyFilesOf(m).map((f) => f.name);
   return {
     ...identity,
-    file: Boolean(attachment),
+    file: Boolean(attachment) || made.length > 0,
     text,
+    ...(made.length > 0 ? { files: made, caption: text, text: namesHitText(made, text, made.slice(0, 1)) } : {}),
     // An Agent's reply that carries a picture: the list says 「[图片]」 before its words (`text` stays the words: the mentions' ranges).
     ...(pictureOf(m) ? { picture: true } : {}),
     // (Its stored mentions, so that the list can draw the words as the bubble does: a mention is @name, not the handle typed.)
@@ -2129,18 +2132,19 @@ export function searchHitView(wireMessage, { meId, now }) {
   };
 }
 
-const albumHitText = (names, caption, first) => [`${first.join("、")} 等 ${names.length} 个附件`, caption].filter(Boolean).join(" · ");
+/** Files' names as a hit says them, then the words beside them: the one name, or those in `first` and how many files there are. */
+const namesHitText = (names, caption, first) => [names.length === 1 ? names[0] : `${first.join("、")} 等 ${names.length} 个附件`, caption].filter(Boolean).join(" · ");
 
 /**
- * What a hit's line says for the term `q`: an album's the names that contain it first (ignoring case; the first file's when none
- * does — its caption matched), then 「等 N 个附件」 and its caption; any other hit its `text`. `caption` the caption as the list
+ * What a hit's line says for the term `q`: an album's (and a reply's with files its Agent made) the names that contain it first
+ * (ignoring case; the first file's when none does — its caption matched), then 「等 N 个附件」 and its caption; any other hit its `text`. `caption` the caption as the list
  * draws it (its mentions as @name: drawn BEFORE the names are put in front, as `hit.mentions` are ranges of the caption alone).
  */
 export function hitText(hit, q, caption = hit.caption) {
   if (!Array.isArray(hit.files)) return hit.text;
   const term = q.trim().toLowerCase();
   const matched = term ? hit.files.filter((name) => name.toLowerCase().includes(term)) : [];
-  return albumHitText(hit.files, caption, matched.length > 0 ? matched : hit.files.slice(0, 1));
+  return namesHitText(hit.files, caption, matched.length > 0 ? matched : hit.files.slice(0, 1));
 }
 
 const MINUTE_MS = 60 * 1000;
