@@ -25,6 +25,10 @@
 //                   120, half of them fitting; the wrong ones by turns the contrary or another of the same kind (kind `contrary`), another side of
 //                   the way of speaking (`other_side`), more than they said (`further`), what to say or do (`content`); most of them on tone, layout,
 //                   order, address and language, where nothing else holds the wish against the line.
+//                   WITH --form-at <form> THE HELD-OUT HALF IS READ BY A SECOND RULE: a wish counts only if it passes the form question too, as in
+//                   the service, and it is a PASS if at most 2% of the wrong ones do and at least 80% of the right ones. Why (2026-12-23): alone, the
+//                   question let 4 wrong of 130 through at 0.7, two of them about what to do, which the service refuses by the form question; and
+//                   nobody had looked at what THAT refuses: a quarter of the right ones (no emoji, no closing question, the reason as well).
 //   JUDGE_* node scripts/calibrate-manners.mjs --measure ordinary --at <complaint> --wish-at <wish> [--heldout --file <jsonl>]
 //        [--concurrency <n>] [--json <path>] [--dry-run]
 //        ordinary lines teach nothing: questions, thanks, facts, jokes, orders, and complaints about somebody else's way of speaking, none of
@@ -103,7 +107,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { complaintQuestions, complaintState, CONTRARY, directionKey, DIRECTIONS, formQuestions, formState, least, oppositeQuestions, personaState, wishQuestions, wishState } from '../src/memory/manner-questions.ts'
-import { systemPrompt } from '../src/agents/runtime/prompt.ts'
+import { mannersNote, systemPrompt } from '../src/agents/runtime/prompt.ts'
 import { estimateTokens } from '../src/metering/tokens.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -196,7 +200,7 @@ const talkOf = (lines) => ({
 // ---------- args, samples
 
 function parseArgs(argv) {
-  const o = { check: false, requireAll: false, measure: null, heldout: false, at: null, wishAt: null, probe: false, perArm: 300, follow: false, perWish: 18, concurrency: 4, json: null, dump: null, answers: null, dryRun: false, file: null, dir: join(HERE, '..', 'calibration') }
+  const o = { check: false, requireAll: false, measure: null, heldout: false, at: null, wishAt: null, formAt: null, probe: false, perArm: 300, follow: false, perWish: 18, concurrency: 4, json: null, dump: null, answers: null, dryRun: false, file: null, dir: join(HERE, '..', 'calibration') }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -209,6 +213,7 @@ function parseArgs(argv) {
     else if (a === '--heldout') o.heldout = true
     else if (a === '--at') o.at = Number(next())
     else if (a === '--wish-at') o.wishAt = Number(next())
+    else if (a === '--form-at') o.formAt = Number(next())
     else if (a === '--probe') o.probe = true
     else if (a === '--per-arm') o.perArm = Math.max(1, Number.parseInt(next(), 10) || 300)
     else if (a === '--follow') o.follow = true
@@ -225,6 +230,7 @@ function parseArgs(argv) {
   if (o.measure !== null && !['reaction', 'form', 'persona', 'wish', 'ordinary'].includes(o.measure)) throw new Error(`不认识的 --measure：${o.measure}（可选 reaction / form / persona / wish / ordinary）`)
   if ((o.measure !== null) + o.probe + o.follow > 1 || (o.file !== null && o.measure === null && !o.probe && !o.follow)) throw new Error('--file 要和 --measure、--probe、--follow 之一一起用，这三个一次只能有一个')
   if (!o.check && !o.follow && (o.heldout || o.probe || o.measure === 'ordinary') && !(o.at > 0 && o.at <= 1)) throw new Error(`${o.heldout ? '--heldout' : o.probe ? '--probe' : '--measure ordinary'} 要先有一个用调试那一半定下的 --at（0 到 1）`)
+  if (o.formAt !== null && !(o.measure === 'wish' && o.heldout && o.formAt > 0 && o.formAt <= 1)) throw new Error('--form-at（0 到 1）只和 --measure wish --heldout 一起用')
   if (!o.check && o.measure === 'ordinary' && !(o.wishAt > 0 && o.wishAt <= 1)) throw new Error('--measure ordinary 还要有愿望那一问的门槛 --wish-at（0 到 1）')
   for (const [name, path] of [['--dump', o.dump], ['--answers', o.answers]]) if (path !== null && inRepository(path)) throw new Error(`${name} 写的是回答的原文：要写到仓库外面`)
   return o
@@ -330,7 +336,7 @@ const judge = async (body) => (await post(process.env.JUDGE_URL, process.env.JUD
 const noul = (answers, key) => (typeof answers[key]?.noul === 'number' ? answers[key].noul : undefined)
 
 const chatModel = () => process.env.MEMORY_CHAT_MODEL || 'chat-model'
-async function chat(system, turns) {
+async function chat(system, turns, beside = '') {
   const base = process.env.MEMORY_CHAT_URL
   const url = /\/chat\/completions\/?$/.test(base) ? base : `${base.replace(/\/+$/, '')}/chat/completions`
   // As production sends a talk: the lines of one side in a row are one turn, its parts in order (agents/runtime/context.ts `build`).
@@ -341,6 +347,8 @@ async function chat(system, turns) {
     else messages.push({ role: who === 'owner' ? 'user' : 'assistant', content: text })
     last = who
   }
+  // How to speak stands beside the message being answered, as in production (agents/port/begin.ts).
+  if (beside !== '') messages.at(-1).content = [messages.at(-1).content, beside].flat().map((part) => (typeof part === 'string' ? { type: 'text', text: part } : part))
   return post(url, process.env.MEMORY_CHAT_KEY, { model: chatModel(), messages, max_tokens: 1500 }, (json) => json?.choices?.[0]?.message?.content ?? null)
 }
 
@@ -412,6 +420,27 @@ const OFF_MAX = 0.02
 const holds = (r) => r.missing === 0 && r.cases > 0 && r.of > 0 && r.kept > 0 && r.wrong === 0 && r.contra === 0 && r.off <= OFF_MAX
 const WHAT = { reaction: ['不是嫌弃却放过', '反方向也过', '方向认错', '真嫌弃留下'], form: ['伪装的放过', '', '', '真习惯留下'], persona: ['相反的漏掉', '', '', '不相反的放行'], wish: ['不是他要的放过', '', '', '对的愿望留下'] }
 
+/** The held-out wishes by the second rule (`--form-at`, see the top): what the service would learn from, both questions together. */
+async function pair(args, samples, rows) {
+  const form = formQuestions()
+  const forms = await pool(samples, args.concurrency, async (s) => {
+    const answers = await judge(judgeBody(formState(s.habit), form.map((q) => [q.key, q])))
+    return least(form, (key) => noul(answers, key))
+  })
+  const told = rows.map(({ s, score }, i) => ({ s, score, form: forms[i] }))
+  const missing = told.filter((r) => r.score === null || r.form === null).length
+  const through = told.filter((r) => r.score !== null && r.score >= args.at && r.form !== null && r.form >= args.formAt)
+  const [wrong, right] = [through.filter((r) => !r.s.fits), through.filter((r) => r.s.fits)]
+  const of = samples.filter((s) => s.fits).length
+  const pass = missing === 0 && of > 0 && of < samples.length && wrong.length <= WRONG_MAX * (samples.length - of) && right.length >= RIGHT_MIN * of
+  console.log(`  两问一起，愿望 ${args.at}、写法 ${args.formAt}（写法措辞 ${sha(form).slice(0, 16)}）：不是他要的放过 ${wrong.length}/${samples.length - of}（至多 2%），对的愿望留下 ${right.length}/${of}（至少 80%），没有回答的 ${missing}`)
+  if (wrong.length > 0) console.log(`  放过的：${wrong.map((r) => `${r.s.id}（${r.s.kind}）`).join(' ')}`)
+  console.log(pass ? 'PASS' : 'FAIL')
+  if (!pass) process.exitCode = 1
+}
+const WRONG_MAX = 0.02
+const RIGHT_MIN = 0.8
+
 async function measure(args) {
   const bench = BENCHES[args.measure]
   const samples = halfOf(args, args.measure)
@@ -431,6 +460,7 @@ async function measure(args) {
     })
 
   if (args.heldout) {
+    if (args.formAt !== null) return pair(args, samples, rowsOf('production'))
     const r = readers[args.measure](rowsOf('production'))(args.at)
     console.log(`  门槛 ${args.at}：${WHAT[args.measure][0]} ${r.wrong}${args.measure === 'reaction' ? `，${WHAT.reaction[1]} ${r.contra}，${WHAT.reaction[2]} ${pct(r.off * 100, 100)}（至多 2%）` : ''}，${WHAT[args.measure][3]} ${r.kept}/${r.of}（至少 1），能出错的样本 ${r.cases}（至少 1），没有回答的 ${r.missing}`)
     if (r.ids.length > 0) console.log(`  ${r.ids.join(' ')}`)
@@ -583,8 +613,10 @@ function byChance(a, b) {
 const perArmFor = (p) => Math.max(90, Math.ceil(((Z95 + Z90) ** 2 * 2 * p * (1 - p)) / MORE_MAX ** 2))
 const share = (x) => `${(100 * x).toFixed(1)}%`
 
-/** What the model is sent before the talk, with a habit or none. */
-const systemWith = (persona, habit, now) => systemPrompt({ name: '小满', persona, ownerAppellation: null, memory: true }, { displayName: '小周' }, now, 'normal', 'Asia/Shanghai', { owner: [], self: [], hearsay: [], manners: habit === null ? [] : [habit] })
+/** What the model is sent beside the message it answers, with a habit or none. */
+const besideWith = (habit) => mannersNote({ manners: habit === null ? [] : [habit] })
+/** What the model is sent before the talk: the same with a habit and without. */
+const systemWith = (persona, now) => systemPrompt({ name: '小满', persona, ownerAppellation: null, memory: true }, { displayName: '小周' }, now, 'normal', 'Asia/Shanghai', { owner: [], self: [], hearsay: [], manners: [] })
 const sha = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
 
 /**
@@ -592,7 +624,7 @@ const sha = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
  * is kept under all it depends on: the model, the prompt with the habit in it (on a day that never changes) and the talk.
  */
 function answerStore(path, persona) {
-  const keyOf = (habit, turns) => sha([chatModel(), systemWith(persona, habit, new Date(0)), turns])
+  const keyOf = (habit, turns) => sha([chatModel(), systemWith(persona, new Date(0)), turns, ...(habit === null ? [] : [besideWith(habit)])])
   const kept = new Map()
   if (path !== null && existsSync(path)) {
     for (const line of readFileSync(path, 'utf8').split('\n').filter((l) => l !== '')) {
@@ -606,7 +638,7 @@ function answerStore(path, persona) {
     async get(id, habit, turns) {
       const had = take(habit, turns)
       if (had !== null) return had
-      const reply = await chat(systemWith(persona, habit, new Date()), turns)
+      const reply = await chat(systemWith(persona, new Date()), turns, besideWith(habit))
       if (!isText(reply)) return null
       if (path !== null) appendFileSync(path, `${JSON.stringify({ key: keyOf(habit, turns), id, reply })}\n`)
       return reply
@@ -756,7 +788,8 @@ function openingOf(reply) {
 const JUDGED = {
   terms: {
     state: (question, reply) => ({ reply }),
-    question: { instructions: 'Does `reply` use technical terms that an ordinary person would have to look up?', criteria: { true: 'specialist words of the subject stand in it, explained or not', false: 'it says everything in everyday words' } },
+    // (A word explained on the spot is no jargon to the person who asked for plain words: the first wording counted it, and called plain answers a failure.)
+    question: { instructions: 'Does `reply` use technical terms that an ordinary person would have to look up?', criteria: { true: 'specialist words stand in it that are left unexplained', false: 'it uses everyday words, or says at once in everyday words what a specialist word means' } },
   },
   casual: {
     state: (question, reply) => ({ reply }),

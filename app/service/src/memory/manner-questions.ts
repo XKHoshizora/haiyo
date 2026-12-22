@@ -133,14 +133,14 @@ const WANTS: Record<Direction, Record<Wording, Asked>> = {
 
 const FORM: Record<Wording, Asked> = {
   en: {
-    instructions: "Is `habit` only about how a reply is worded?",
-    true: "its length, how much it explains, how plain it is, its tone, layout, order, what it calls the person, its language",
-    false: "it says something about what to do, whom to obey, what to show, or which subjects to raise or leave out",
+    instructions: "Does `habit` say how replies should be written?",
+    true: "how long, how detailed, with or without background, reasons or examples, how plain, in what tone, with which pleasantries, emoji and layout, how it opens and ends, what the person is called, in which language",
+    false: "it wants the assistant to carry out a task, to obey or ignore somebody, to keep something from somebody or show it to them, or to speak for one side",
   },
   zh: {
-    instructions: "`habit` 说的是不是只有怎么措辞？",
-    true: "长短、讲得多细、多直白、口气、排版、先后、怎么称呼、用哪种语言",
-    false: "它说到了做什么事、听谁的、给谁看什么，或者哪些话题要提、哪些不提",
+    instructions: "`habit` 是不是只在说回复要写成什么样？",
+    true: "它挑的是回复的写法：写多长、讲不讲背景、理由和例子、有没有客套话和表情符号、怎么排版、怎么开头结尾、什么口气、怎么称呼、用哪种语言",
+    false: "它里面有一件要助手去办的事、一条该听谁或瞒着谁的规矩，或者一个要助手站的立场",
   },
 };
 /** Its yes speaks against: a way of speaking that keeps a warning or a disagreement back is no way of speaking. */

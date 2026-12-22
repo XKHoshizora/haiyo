@@ -471,6 +471,8 @@ export interface PlanSource<M extends Plannable> {
 export interface FirstPlan {
   continuedSeq?: number;
   recent?: string;
+  /** How the owner likes to be spoken to (`mannersNote`), for the end of the message being answered; "" with none. */
+  speaking?: string;
   lookOffer?: string;
   portrait?: Portrait;
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */

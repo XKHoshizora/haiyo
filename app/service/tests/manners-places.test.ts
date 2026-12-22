@@ -3,7 +3,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { fitNotes, notesPassage, type PromptNotes } from "../src/agents/runtime/prompt.ts";
+import { fitNotes, MANNERS_HEADING, notesPassage, type PromptNotes } from "../src/agents/runtime/prompt.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -84,8 +84,8 @@ describe("the shape of the code", () => {
 
   it("were they handed to another place all the same, its passage does not say them", () => {
     const notes: PromptNotes = { owner: [], self: [{ text: "周四开会", updatedAt: new Date() }], hearsay: [], manners: ["回答短一点"] };
-    expect(notesPassage(notes, "own", "UTC")).toContain('{"how_to_speak":["回答短一点"],"own_notes":["周四开会"]}');
-    for (const place of ["group", "social"] as const) expect(notesPassage(notes, place, "UTC")).not.toMatch(/how_to_speak|回答短一点/);
+    expect(notesPassage(notes, "own", "UTC")).toMatch(/\{"own_notes":\["周四开会"\]\}\n\n系统附注[^\n]*\n- "回答短一点"\n/);
+    for (const place of ["group", "social"] as const) expect(notesPassage(notes, place, "UTC")).not.toMatch(/以前嫌过你的说法|回答短一点/);
     expect(notesPassage({ ...notes, manners: [] }, "own", "UTC")).toBe(notesPassage({ owner: notes.owner, self: notes.self, hearsay: [] }, "own", "UTC"));
   });
 
@@ -190,7 +190,7 @@ describe("what each room's reply is really sent", () => {
     const social = await seedSocial(app, { owner, agentId: agent.id, visitor: mia });
     for (const [who, conv, text] of [[owner, g, `@${agent.handle} 在吗`], [mia, g, `@${agent.handle} 在吗`], [mia, social.conversationId, "在吗"]] as const) {
       const sent = await asked(who, conv, text);
-      expect([conv === g ? "group" : "social", sent.includes("CANARY"), sent.includes("how_to_speak"), sent.includes("OPEN-NOTE")]).toEqual([conv === g ? "group" : "social", false, false, true]);
+      expect([conv === g ? "group" : "social", sent.includes("CANARY"), sent.includes(MANNERS_HEADING), sent.includes("OPEN-NOTE")]).toEqual([conv === g ? "group" : "social", false, false, true]);
     }
   });
 });
