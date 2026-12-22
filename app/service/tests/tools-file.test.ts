@@ -694,9 +694,12 @@ describe("who reaches the reading child", () => {
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
     const importers = files(src)
       .filter((f) => f.endsWith(".ts") && !f.includes(`${path.sep}attachments${path.sep}reading${path.sep}`))
-      .filter((f) => /from "(?:[^"]*attachments\/|\.\/)reading\//.test(readFileSync(f, "utf8")))
+      // `preview.ts` cuts the opening out of a text its caller already holds: whoever writes a file may use it, and it starts no child.
+      .filter((f) => /from "(?:[^"]*attachments\/|\.\/)reading\/(?!preview\.ts")/.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(src, f).split(path.sep).join("/"));
     expect(importers.sort()).toEqual(["agents/tools/file.ts", "attachments/routes.ts", "server.ts"]);
+    const preview = readFileSync(path.join(src, "attachments", "reading", "preview.ts"), "utf8");
+    expect(preview.match(/^import .* from "\.\/.*$/gm)).toEqual(['import type { ReadKind } from "./launch.ts";']);
     // B6: the shipped entry point (package.json `start`: dist/server.js) runs the start-up check once, and imports nothing else of reading.
     const server = readFileSync(path.join(src, "server.ts"), "utf8");
     expect(server.match(/from "[^"]*attachments\/reading\/[^"]*"/g)).toEqual(['from "./attachments/reading/gate.ts"']);
