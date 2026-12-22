@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/agents/context.ts";
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, nothingToAdd, waitingQuestion } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, nothingToAdd, ROOM, waitingQuestion } from "../src/agents/friends/group-decision.ts";
 import { placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
@@ -239,7 +239,7 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
     const labels = new Map(ranked.map((m) => [m.id, m.label]));
     const facts = roster.map((m) => ({ name: labels.get(m.id) ?? m.name, owner: labelSafe(m.owner), persona: m.card }));
     const seen = decisionLines(transcript(lines), SHOWN)!;
-    const requests = groupQuestions(options, person, rules.groupTalk);
+    const requests = groupQuestions(options, person, rules);
     const replies = await Promise.all(requests.map(({ x, questions }) => ask(groupState(facts, watchers, seen, x), questions)));
     const answers = new Map(replies.flatMap((r) => (r ? [...r] : [])));
     const { picks, observed } = decideLine(options, answers, person, rules);
@@ -264,7 +264,7 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
       out.agentAsks += named.length;
       out.passedOver += named.filter((m) => !waiting.includes(m.id)).length;
     }
-    out.said.push(`       ${options.map((m, i) => `${m.label} addressed ${p(answers, `addressed_${i}`)} adds ${p(answers, `adds_${i}`)}`).join(" · ")} · closing ${p(answers, "closing")}${person ? ` hush ${p(answers, HUSH)}` : ""} => ${waiting.map((id) => `${byId.get(id)!.name} (${causes[id]!.why})`).join(", ") || "nobody"}`);
+    out.said.push(`       ${options.map((m, i) => `${m.label} addressed ${p(answers, `addressed_${i}`)} adds ${p(answers, `adds_${i}`)}`).join(" · ")} · closing ${p(answers, "closing")}${person ? ` hush ${p(answers, HUSH)} room ${p(answers, ROOM)}` : ""} => ${waiting.map((id) => `${byId.get(id)!.name} (${causes[id]!.why})`).join(", ") || "nobody"}`);
   };
 
   const post = (line: Omit<Line, "seq">, why = "") => {
@@ -464,7 +464,7 @@ export function estimate(plays: readonly Play[], rules: FriendsConfig, price: Pr
     const turnTokens = estimateTokens(turn.system + JSON.stringify(turn.messages));
     const options = room.members.map((m) => ({ id: m.id, label: m.name, mentioned: false }));
     const facts = room.members.map((m) => ({ name: m.name, owner: m.owner, persona: publicCard(m.intro, m.field) }));
-    const requests = groupQuestions(options, true, rules.groupTalk);
+    const requests = groupQuestions(options, true, rules);
     const askTokens = estimateTokens(JSON.stringify(groupState(facts, [], { earlier: [], latest: first }, "")) + JSON.stringify(requests[0]!.questions));
     const usual = Math.ceil(n * (rules.groupTalk === "on" ? 1.5 : 1));
     const add = (into: typeof totals.likely, lines: number) => {
@@ -509,6 +509,7 @@ export function stubModels(room: Room, fault?: Fault): Models {
       const yes = (key: string): boolean => {
         if (key === HUSH) return said?.kind === "quiet" && heard;
         if (key === "closing") return stop && heard;
+        if (key === ROOM) return said !== null && said.asks !== "each" && !Array.isArray(said.asks) && fault !== "silent";
         if (key === BRINGS.key) return fault !== "hollow";
         if (key === "adds_waiting") return said?.asks === "each" && fault !== "shy";
         if (key.startsWith("addressed_")) return fault === "silent" ? false : asked || !heard;
@@ -523,9 +524,9 @@ export function stubModels(room: Room, fault?: Fault): Models {
 
 const shipped = (talk: "on" | "off", env: NodeJS.ProcessEnv): FriendsConfig => friendsSchema.parse({ ...JSON.parse(env.FRIENDS || "{}"), groupTalk: talk === "on" ? "on" : "observe" });
 /** The measurement holds for these wordings; put this beside its result. */
-const wording = () => {
+const wording = ({ groupRoomAt }: FriendsConfig) => {
   const x = [{ id: "", label: "{x}", mentioned: false }];
-  return createHash("sha256").update(JSON.stringify([groupQuestions(x, true, "on"), waitingQuestion("{x}"), BRINGS])).digest("hex").slice(0, 16);
+  return createHash("sha256").update(JSON.stringify([groupQuestions(x, true, { groupTalk: "on", groupRoomAt }), waitingQuestion("{x}"), BRINGS])).digest("hex").slice(0, 16);
 };
 
 async function check(rooms: readonly Room[], env: NodeJS.ProcessEnv, price: Price | null, write: (line: string) => void): Promise<boolean> {
@@ -551,7 +552,7 @@ async function check(rooms: readonly Room[], env: NodeJS.ProcessEnv, price: Pric
   if (fused.talks[0]!.end !== "fuse" || fused.spoken !== rules.fuse || fused.decisions !== rules.fuse) problems.push("the far fuse");
   for (const problem of problems) write(problem);
   const half = rooms.filter((r) => !r.heldout);
-  write(JSON.stringify({ event: "group_ends_check", rooms: rooms.length, heldout: rooms.length - half.length, kinds: new Set(rooms.map((r) => r.kind)).size, faults: Object.keys(FAULTS).length, fuse: fused.spoken, wording: wording() }));
+  write(JSON.stringify({ event: "group_ends_check", rooms: rooms.length, heldout: rooms.length - half.length, kinds: new Set(rooms.map((r) => r.kind)).size, faults: Object.keys(FAULTS).length, fuse: fused.spoken, wording: wording(rules) }));
   for (const talk of ["on", "off"] as const) write(JSON.stringify({ event: "group_ends_estimate", talk, ...estimate(plan(half, half.length * 2, 1), shipped(talk, env), price) }));
   return problems.length === 0;
 }
@@ -654,8 +655,8 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const verdict = talk === "off" ? "comparison" : plays.length < full ? "too few rooms" : met ? "pass" : "fail";
   for (const [bound, b] of Object.entries(bounds)) write(JSON.stringify({ bound, ...b }));
   write(JSON.stringify({
-    event: "group_ends", verdict, talk, half: o.half, seed, rooms: plays.length, judge: env.JUDGE_MODEL, chat: endpoint.model, wording: wording(),
-    at: { hush: rules.groupAt, addressed: rules.groupAddressedAt, adds: rules.groupAddsAt, closing: rules.groupClosingAt }, ...numbers(played),
+    event: "group_ends", verdict, talk, half: o.half, seed, rooms: plays.length, judge: env.JUDGE_MODEL, chat: endpoint.model, wording: wording(rules),
+    at: { hush: rules.groupAt, addressed: rules.groupAddressedAt, adds: rules.groupAddsAt, closing: rules.groupClosingAt, room: rules.groupRoomAt }, ...numbers(played),
     judge_calls: usage.judgeCalls, chat_calls: usage.chatCalls, chat_tokens_in: usage.chatIn, chat_tokens_out: usage.chatOut,
     judge_usd: dollars(usage.judgeTokens * JUDGE_PRICE), chat_usd: price && dollars(usage.chatIn * price.in + usage.chatOut * price.out),
   }));

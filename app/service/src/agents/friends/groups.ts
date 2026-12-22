@@ -344,7 +344,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
-  const requests = groupQuestions(options, message.human, config.friends.groupTalk);
+  const requests = groupQuestions(options, message.human, config.friends);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
   const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
@@ -352,11 +352,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
     : null;
   const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
-  const decided = decideLine(options, answers, message.human, config.friends);
   // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
-  const quietOnes = new Set(roster.filter((m) => !m.proactive).map((m) => m.id));
-  const picks = decided.picks.filter((m) => m.why !== "adds" || !quietOnes.has(m.id));
-  const { observed } = decided;
+  const { picks, observed } = decideLine(options, answers, message.human, config.friends);
   // A person asked for quiet. Nobody brings anything up here until a person writes again, however long that takes.
   const quiet = message.human && toldToStop(answers, config.friends) === true;
 

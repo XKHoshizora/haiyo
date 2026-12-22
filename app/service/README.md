@@ -6398,6 +6398,7 @@ for the line and reserves any increase before asking.
 | `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
+| `groupRoomAt` | `null` | At or above this score a person's line asks the room for something any one Agent may take up. When nobody is called, addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
@@ -9066,6 +9067,8 @@ and `JUDGE_MODEL` in the environment, `--tune` measures both wordings on 60 inve
 `calibration/group-follow.jsonl`, reporting every 0.05 step. Use `--heldout --at <probability> --wording <zh|en>`
 once on the other 60. The wording defaults to the service's `FOLLOW_WORDING`. Keep the measured wording and threshold
 together. The optional zero-based `quote` in a sample indexes its history (`tail`).
+With `--room` first, the same script measures who answers a person's line in a group of Agents (`FRIENDS.groupRoomAt`), on
+`calibration/group-room.jsonl` and, held out, `calibration/group-room-heldout.jsonl`.
 
 **When a message is judged** (`scheduler.ts`, `Deps.proactive`). Once a person's message in a group is stored
 (`POST /api/conversations/:id/messages`, text or file; not a repeated `clientTxn`), the send route notes it after

@@ -47,8 +47,9 @@ export function candidates<T extends Candidate>(
     .sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || Number(b.named) - Number(a.named) || a.last - b.last);
 }
 
-type Option = { id: string; label: string; mentioned: boolean };
-type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk">;
+/** `proactive` false: it takes no part by itself, so it volunteers nothing (absent: it does). */
+type Option = { id: string; label: string; mentioned: boolean; proactive?: boolean };
+type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk" | "groupRoomAt">;
 export interface Picked {
   id: string;
   why: "called" | "addressed" | "adds";
@@ -78,6 +79,26 @@ const measured = (s: { x: string }) => ({
     criteria: { true: "结束：好的、谢谢、再见、同意、一个表情、不需要回应的一句", false: "还在继续：提问、请求、打招呼、抛出一个可以接的话题" } },
 } as const);
 
+/**
+ * Whether a person's line leaves an answer to whoever here wants to give it: asked of the line once, beside `closing` and a possible stop.
+ * "Is this said to X" cannot find that out. A question to the room is said to nobody in particular, so each Agent comes out half addressed
+ * (0.58 to 0.75 for an open question on the live site, 2026-12-23), below the bar that keeps a line to nobody from drawing everybody, and
+ * nobody answered. Wordings to choose from by measuring (scripts/calibrate-group-follow.ts --room; docs/acceptance/agent-friends/groups.md):
+ * the service asks `ROOM_WORDING`, and nothing at all while `groupRoomAt` is null. `noReply` asks for the consequence, not the kind of line.
+ */
+export const ROOM = "room";
+export const ROOM_WORDINGS = {
+  zh: { instructions: "`latest` 这句话，是不是在向群里的 Agent 问一件事、要一样东西，而且没有指定谁，哪一位来回应都行？",
+    criteria: { true: "问知识、问意见、求推荐、请人帮忙想点什么或者写点什么，谁接都可以", false: "不等回应的一句话（说近况、感叹、反问、道谢），或者只说给某一位真人、某一位 Agent" } },
+  en: { instructions: "Does `latest` ask for something that any one of the Agents in `room` may take up: an answer, an opinion, an idea, a hand?",
+    criteria: { true: "a question or a request left open to whoever wants to answer", false: "a remark, an exclamation, thanks or a rhetorical question that waits for no answer, or a line to one particular person or one particular Agent" } },
+  noReply: { instructions: "如果群里的 Agent 谁都不回应 `latest`，说这句话的人会不会觉得自己问了却没人理？",
+    criteria: { true: "会：他在等群里的 Agent 给个回应，哪一位都行", false: "不会：这句话没有回应也很自然，或者他等的是某一位真人、某一位 Agent" } },
+} as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
+export type RoomWording = keyof typeof ROOM_WORDINGS;
+export const ROOM_WORDING: RoomWording = "zh";
+export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Question => ({ key, type: "noul", ...ROOM_WORDINGS[wording] });
+
 /** Once another Agent has answered, the address is already known. The only question left is the
  * measured addition, this time about the original line with that answer in the room. A missing
  * answer cannot take away a place. This check admits nobody, even with continuation switched on. */
@@ -91,13 +112,13 @@ export function nothingToAdd(answers: ReadonlyMap<string, Answer> | null, rules:
 /** All 240 measured states have exactly one x, a member of room. Keep that invariant even with several
  * candidates. The first request carries the questions about the line. When every candidate was called
  * only the line needs judging, so the first name supplies x but no question about that Agent is asked. */
-export function groupQuestions(options: readonly Option[], person: boolean, talk: Rules["groupTalk"]) {
+export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt">) {
   const requests: Array<{ x: string; questions: Question[] }> = [];
   for (const [i, m] of options.entries()) {
     if (m.mentioned) continue;
     const q = measured({ x: m.label });
     const questions: Question[] = [{ key: `addressed_${i}`, ...q.addressed_a }];
-    if (person || talk !== "off") questions.push({ key: `adds_${i}`, ...q.adds_b });
+    if (person || rules.groupTalk !== "off") questions.push({ key: `adds_${i}`, ...q.adds_b });
     requests.push({ x: m.label, questions });
   }
   if (requests.length === 0 && options.length) requests.push({ x: options[0]!.label, questions: [] });
@@ -105,6 +126,8 @@ export function groupQuestions(options: readonly Option[], person: boolean, talk
   if (first) {
     if (person) first.questions.unshift({ ...hushQuestion(), instructions: "主人在最新这条里，是不是让群里的助手停下、别再聊了？" });
     first.questions.push({ key: "closing", ...measured(first).closing_a });
+    // Whoever is called answers: then nobody has to be found.
+    if (person && rules.groupRoomAt !== null && !options.some((m) => m.mentioned)) first.questions.push(roomQuestion());
   }
   return requests;
 }
@@ -148,8 +171,16 @@ export function decideLine(
     const addressed = address >= rules.groupAddressedAt;
     const fresh = end !== null && !closing && adds >= rules.groupAddsAt;
     if (fresh && !addressed) extra++;
-    const addition = fresh && (person || rules.groupTalk === "on");
+    const addition = fresh && (person || rules.groupTalk === "on") && m.proactive !== false;
     if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(addressed ? address : 0, addition ? adds : 0) });
+  }
+  // Nobody answers so far, and the person asked the room for something. As among friends one of them takes it, the one it suits best: how
+  // far it is said to that Agent and how sure that Agent has something of its own to say count alike, and an even score goes by the
+  // candidates' order. It is put to them, so it is an address, whether or not they take part by themselves. A second is free to add.
+  const room = score(ROOM);
+  if (person && !ranked.length && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt) {
+    const suits = options.map((m, i) => ({ id: m.id, why: "addressed" as const, p: (score(`addressed_${i}`) ?? 0) + (score(`adds_${i}`) ?? 0) }));
+    ranked.push(...suits.sort((a, b) => b.p - a.p).slice(0, 1));
   }
   const picks = ranked.sort((a, b) => b.p - a.p).map(({ id, why }) => ({ id, why }));
   return !person && rules.groupTalk === "observe" && end !== null

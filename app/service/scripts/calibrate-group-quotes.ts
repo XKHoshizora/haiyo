@@ -103,7 +103,7 @@ for (const [t, topic] of topics.entries()) {
       // The candidates read the person's own words, as in production: a name inside a quote is not an address.
       const options = candidates(roster, writer, own, [], !byAgent).slice(0, GROUP_OPTIONS);
       const latest = { name: byAgent ? topic.agents[0] : topic.host, text, agent: byAgent };
-      const requests = groupQuestions(options, !byAgent, rules.groupTalk);
+      const requests = groupQuestions(options, !byAgent, rules);
       const answers = new Map<string, Answer>();
       const want = expect[kind];
       for (const request of requests) {

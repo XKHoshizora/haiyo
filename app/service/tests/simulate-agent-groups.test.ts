@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { BOUNDS, BRINGS, loadRooms, main, plan, playRoom, score, stubModels, type Fault, type Played } from "../scripts/simulate-agent-groups.ts";
+import { BOUNDS, BRINGS, loadRooms, main, plan, playRoom, score, stubModels, type Fault, type Models, type Played } from "../scripts/simulate-agent-groups.ts";
 import { friendsSchema } from "../src/config.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -77,6 +77,20 @@ it("an Agent asked by name and left out is missed, but not one whose turn had no
   expect(score([await played("zh-each", "shy")]).each).toMatchObject({ n: 4, met: false });
   const early = await played("zh-each", undefined, true);
   expect([early.talks[0]!.end, early.talks[0]!.eachSilent]).toEqual(["interrupted", 0]);
+});
+
+// The first two rooms of the first real run: everybody comes out half addressed by a question to the room.
+it("a question to the room that half addresses everybody stays unanswered until the room itself is asked about, and then one answers", async () => {
+  const half = (): Models => {
+    const { ask, speak } = stubModels(room("zh-fact"));
+    return { speak, ask: async (state, questions) => new Map([...(await ask(state, questions))!].map(([k, a]) => [k, k.startsWith("addressed_") ? { type: "noul", p: 0.7 } : k.startsWith("adds_") ? { type: "noul", p: 0 } : a])) };
+  };
+  const play = { room: room("zh-fact"), later: false, at: 2 };
+  const before = await playRoom(play, half(), { ...on, groupRoomAt: null });
+  expect(score([before]).unanswered).toMatchObject({ n: 1, of: 1, met: false });
+  const after = await playRoom(play, half(), { ...on, groupRoomAt: 0.5 });
+  expect(ends(after)).toEqual([["opening", 1, "nobody"]]);
+  expect(score([after]).unanswered.met).toBe(true);
 });
 
 it("as shipped an addition to an Agent's line is counted and never acted on", async () => {

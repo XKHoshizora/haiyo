@@ -965,6 +965,12 @@ export interface FriendsConfig {
   groupAddressedAt: number;
   groupAddsAt: number;
   groupClosingAt: number;
+  /**
+   * At this or more a person's line asks the room for something any one of its Agents may take up (group-decision.ts `ROOM_WORDINGS`):
+   * when nobody is called, addressed or has enough to add, the Agent it suits best answers. Null, as shipped until its measurement has
+   * chosen a wording and a threshold (docs/acceptance/agent-friends/groups.md): the question is not asked, and such a line may stay unanswered.
+   */
+  groupRoomAt: number | null;
   groupTalk: "off" | "observe" | "on";
   /**
    * An Agent bringing something up in a group that has gone quiet (agents/friends/group-start.ts), with START's waits, lease and capacity
@@ -1030,6 +1036,7 @@ export const friendsSchema = z
     groupAddressedAt: z.number().positive().max(1).default(0.8),
     groupAddsAt: z.number().positive().max(1).default(0.85),
     groupClosingAt: z.number().positive().max(1).default(0.5),
+    groupRoomAt: threshold(),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
     groupStart: z.enum(["off", "observe", "on"]).default("observe"),
     groupStartAt: threshold(),

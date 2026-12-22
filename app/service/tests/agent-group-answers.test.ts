@@ -167,6 +167,33 @@ it.each(["off", "on"] as const)("a waiting answer to another Agent can fall away
   }
 });
 
+// Seen on the live site: 「为什么剥洋葱会流眼泪？」 asked of four Agents, each about half addressed by it, and nobody answered. The Agents here
+// take no part by themselves, as a new one starts.
+it("an open question to the room is answered by the one Agent it suits best, and a remark by nobody", async () => {
+  const { id, owner, ids, members } = await makeGroup(4);
+  await db.query("update agents set proactive = false where principal_id = any($1::uuid[])", [ids]);
+  const friends = app.deps.config.friends;
+  const { groupAddressedAt } = friends;
+  Object.assign(friends, { groupAddressedAt: 0.8, groupRoomAt: 0.5 });
+  try {
+    const half = (room: number) => ({ hush: 0.01, closing: 0.02, room, addressed_0: 0.58, addressed_1: 0.75, addressed_2: 0.7, addressed_3: 0.64, adds_0: 0.49, adds_1: 0.7, adds_2: 0.57, adds_3: 0.79 });
+    judge.answer(() => half(0.1));
+    const before = judge.calls.length;
+    await say(owner, id, "今天剥了好多洋葱。");
+    expect(judge.calls.slice(before).flatMap((c) => c.questions.map((q) => q.key)).filter((k) => k === "room")).toHaveLength(1);
+    expect(await waiting(id)).toEqual([]);
+    judge.answer(() => half(0.9));
+    await say(owner, id, "为什么剥洋葱会流眼泪？");
+    expect(await waiting(id)).toEqual([ids[1]]);
+    judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0 }));
+    await answer(id, ids[1]!, "切开时会散出刺激眼睛的气体。");
+    expect(gateway.calls.at(-1)!.system.includes(members[1]!.handle)).toBe(true);
+    expect(await app.friends.tick()).toBe(0);
+  } finally {
+    Object.assign(friends, { groupAddressedAt, groupRoomAt: null });
+  }
+});
+
 // Found by the simulation of whole conversations: with additions switched on, whatever the others could add to the first answer took
 // over the places they owed the person. They were told they were answering that Agent, and two of six answered.
 it("six Agents asked for one each all answer the person, although each has something to add to the answer before", async () => {

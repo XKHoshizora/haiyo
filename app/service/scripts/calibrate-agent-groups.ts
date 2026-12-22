@@ -83,7 +83,7 @@ async function measure(half: number) {
         owed = [...new Set([...wanted, ...owed])];
         const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
         const room = roster.map((m) => ({ name: options.find((o) => o.id === m.id)?.label ?? m.name, owner: host, persona: "" }));
-        const requests = groupQuestions(options, !agent, rules.groupTalk);
+        const requests = groupQuestions(options, !agent, rules);
         const questions = requests.flatMap((r) => r.questions);
         const answers = new Map<string, Answer>();
         for (const request of requests) {

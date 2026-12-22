@@ -14,7 +14,7 @@ const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app } = useApp({
   ...hermetic(SITE_ENV, {
-    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "on" }, agentOthersRunsPerMinute: 100,
+    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "on", groupRoomAt: 0.5 }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
   }),
   models: gateway, judge, agentWorker: false, tools: true,
@@ -39,7 +39,7 @@ function answer(state: string, keys: readonly string[]): ScriptedAnswers {
   const { latest, x } = JSON.parse(state) as { latest: { text: string }; x: (typeof NAMES)[number] };
   const row = answersTo[latest.text]!;
   const mine = row[x] ?? [0, 0, 0];
-  return Object.fromEntries(keys.map((k) => [k, k === "hush" ? 0 : k === "closing" ? row.closing : k === "adds_waiting" ? mine[2] ?? 0 : mine[k.startsWith("addressed_") ? 0 : 1]]));
+  return Object.fromEntries(keys.map((k) => [k, k === "hush" || k === "room" ? 0 : k === "closing" ? row.closing : k === "adds_waiting" ? mine[2] ?? 0 : mine[k.startsWith("addressed_") ? 0 : 1]]));
 }
 
 it("the bench asks the judge and the speakers exactly what the service asks them, line after line", async () => {
