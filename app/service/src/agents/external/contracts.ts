@@ -102,8 +102,8 @@ export const CONNECTOR_CHAT_SEND_PATH = "/api/connector/chat/send";
  * One conversation at the desk and on Haiyo (docs/design/2026-12-12-dsh-native-session.md revision 3 and the third review's rulings): two
  * more requests of the same kind, the same check, the same refusals — and `{refused: "paused"}` (403) once the check passed, for an Agent
  * its owner paused (no session is started for it, no turn is recorded).
- * self `{agentId}` → `{name, persona, appellation, ownerName, notes}`: who the Agent is, for the desk session's one prompt section —
- * `appellation` as the site's prompt shows it (null: none), `notes` the site's own passage for the owner's own chat ("" with none).
+ * self `{agentId}` → `{name, persona, appellation, ownerName, care, notes}`: who the Agent is, for the desk session's one prompt section —
+ * `appellation` as the site's prompt shows it (null: none), `care` the passage that follows any persona (a plugin older than it drops it), `notes` the site's own passage for the owner's own chat ("" with none).
  * turn `{agentId, turn, more, endedAt, said, answer}` → `{seqs}`: a finished desk turn recorded whole — `turn` `<session id>/<turn id>`,
  * `more` the continuation (0 first), `endedAt` when it ended at the desk (ISO; the payload's `at` stays the signature's time, refreshed on
  * every send), `said` the owner's typed words, `answer` the Agent's last answer or null (stopped, failed, cut off). `seqs`: the messages it

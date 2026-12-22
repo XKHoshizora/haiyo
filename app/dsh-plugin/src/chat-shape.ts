@@ -108,6 +108,8 @@ export interface SelfAnswer {
   /** How the Agent calls its owner; null when the owner set none. */
   appellation: string | null;
   ownerName: string;
+  /** The site's passage that follows any persona; "" from a site that does not send one yet. */
+  care: string;
   /** The site's own notes passage for the owner's own chat (empty when there is nothing, or memory is off). */
   notes: string;
 }
@@ -120,10 +122,10 @@ export interface SelfReply extends SelfAnswer {
 /** `/chat/self`'s answer in the contract's shape; null when it is not one. */
 export function selfAnswerOf(v: unknown): SelfAnswer | null {
   if (!isRecord(v)) return null;
-  const { name, persona, appellation, ownerName, notes } = v;
+  const { name, persona, appellation, ownerName, care = "", notes } = v;
   if (typeof name !== "string" || name.trim() === "" || typeof persona !== "string" || typeof ownerName !== "string" || typeof notes !== "string") return null;
-  if (appellation !== null && typeof appellation !== "string") return null;
-  return { name, persona, appellation, ownerName, notes };
+  if ((appellation !== null && typeof appellation !== "string") || typeof care !== "string") return null;
+  return { name, persona, appellation, ownerName, care, notes };
 }
 
 /** A self reply as the worker hands it on; null when it is not one. */

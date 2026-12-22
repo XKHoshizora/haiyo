@@ -15,7 +15,7 @@ import { MESSAGE_TEXT_MAX } from "../../messages/send.ts";
 import { hasVisibleText, stripUnsafeText, uuidParam } from "../../schemas.ts";
 import { accountEligible } from "../../session.ts";
 import { resetTopic } from "../conversation.ts";
-import { fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
+import { CARE, fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
 import { lockAgent, readOwnedAgent, type AgentRow } from "../store.ts";
 import { exchangeDesk, exchangeFields, requestId, topicOf } from "./desk.ts";
 import { CHAT_SKEW_MS, CONNECTOR_CHAT_DESK_PATH, hubControl, CONNECTOR_CHAT_READ_PATH, CONNECTOR_CHAT_SELF_PATH, CONNECTOR_CHAT_SEND_PATH, CONNECTOR_CHAT_TURN_PATH, connectorChatMessage } from "./contracts.ts";
@@ -245,13 +245,15 @@ export async function ownerChatPage(
 
 // ───────── the desk (docs/design/2026-12-12-dsh-native-session.md revision 3, and the third review's rulings, which win)
 
-/** What a desk session is told of who the Agent is (`/chat/self`): the saved fields themselves and the notes passage — no composed prompt. */
+/** What a desk session is told of who the Agent is (`/chat/self`): the saved fields themselves, what goes before any persona, and the notes passage — no composed prompt. */
 export interface DeskSelf {
   name: string;
   persona: string;
   /** How it calls its owner, as the site's prompt shows it (`shownAppellation`); null: by name. */
   appellation: string | null;
   ownerName: string;
+  /** What every persona is followed by here too (runtime/prompt.ts CARE): the owner's own computer is where he may say it. */
+  care: string;
   /** The site's own notes passage for the owner's own chat (`notesPassage`, place `own`) of `loadOwnRooms`; "" when there is none. */
   notes: string;
 }
@@ -273,7 +275,7 @@ export async function deskSelf(q: Queryable, ownerId: string, binding: OwnerChat
   const profile = profileOf(binding.product);
   const room = passageBudget(profile.contextTokens, profile.call.maxOutputTokens, memory.passageShare);
   const { notes } = fitNotes(await loadOwnRooms(q, agent, memory.learn.manner === "on" ? memory.learn.mannerAt : null), "own", zone, ownerName, room);
-  return { name: agent.name, persona: agent.persona, appellation: shownAppellation(agent.ownerAppellation), ownerName, notes: notesPassage(notes, "own", zone, labelSafe(ownerName)) };
+  return { name: agent.name, persona: agent.persona, appellation: shownAppellation(agent.ownerAppellation), ownerName, care: CARE, notes: notesPassage(notes, "own", zone, labelSafe(ownerName)) };
 }
 
 /** The most a desk turn's request may be (ruling 1: its own payload limit, large; a turn larger than this goes on in further requests). */

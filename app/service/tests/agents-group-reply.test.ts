@@ -2,7 +2,7 @@ import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
-import { groupSystemText, systemPrompt, UNASKED_PASSAGE } from "../src/agents/runtime/prompt.ts";
+import { CARE, groupSystemText, systemPrompt, UNASKED_PASSAGE } from "../src/agents/runtime/prompt.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -182,8 +182,8 @@ describe("the system text", () => {
         "了解得够写设定了就停下来，不要再问，直接整理成一份完整的人格设定，写成设定提议。",
       ].join("\n");
     const normal = (call: boolean) =>
-      `${head}主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n${pronoun}\n\n${format(call)}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n第二行。`;
-    const onboarding = (call: boolean) => `${head}${ask(call)}\n${pronoun}\n\n${format(call)}`;
+      `${head}主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n${pronoun}\n\n${format(call)}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n第二行。\n\n${CARE}`;
+    const onboarding = (call: boolean) => `${head}${ask(call)}\n${pronoun}\n\n${format(call)}\n\n${CARE}`;
     expect(systemPrompt(agent, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(normal(true));
     expect(systemPrompt({ ...agent, persona: "" }, { displayName: "主人甲" }, NOW, "onboarding", "Asia/Shanghai")).toBe(onboarding(true));
     // An appellation that shows as nothing (as a label shows a name) is as none.
@@ -195,7 +195,7 @@ describe("the system text", () => {
     expect(called(normal(false))).not.toBe(normal(false));
   });
 
-  it("in a group: whose Agent it is, the group's name, labelled speakers, answer whoever called it, the other Agents and when to call one, what it must never reveal, then the persona — and nothing about proposals", () => {
+  it("in a group: whose Agent it is, the group's name, labelled speakers, answer whoever called it, the other Agents and when to call one, what it must never reveal, then the persona and what goes before it — and nothing about proposals", () => {
     const agents = [
       { name: "阿杰", handle: "other_bot", intro: "擅长查资料" },
       { name: "小美", handle: "mei_bot", intro: "" },
@@ -226,7 +226,7 @@ describe("the system text", () => {
     ]) {
       expect([piece, text.includes(piece)]).toEqual([piece, true]);
     }
-    expect(text.endsWith("以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。")).toBe(true);
+    expect(text.endsWith(`以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n\n${CARE}`)).toBe(true);
     for (const absent of ["<af-", "设定提议", "现在和你对话的是你的主人", "还有别的 Agent", "“名字：”", "名字（Agent）："]) {
       expect([absent, text.includes(absent)]).toEqual([absent, false]);
     }

@@ -163,7 +163,8 @@ describe("an errand passes on the question and brings back the result", () => {
 });
 
 describe("the Agent errand's prompts keep their pinned hashes (errands-p4-person.test.ts AGENT_PROMPT_HASHES)", () => {
-  const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+  // Without CARE, which care-prompt.test.ts reads: these pins say that nothing else has moved.
+  const sha = (s: string) => createHash("sha256").update(s.replace(`\n\n${prompt.CARE}`, "")).digest("hex").slice(0, 16);
   test("opening, opening with tools, step, extension, report", () => {
     const a = { name: "小助", persona: "我是小助。" };
     const o = { displayName: "阿丽" };

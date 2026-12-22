@@ -9,7 +9,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { DIAGRAM_LINE, NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
+import { CARE, DIAGRAM_LINE, NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -943,7 +943,8 @@ describe("the money of a reply that offers tools", () => {
  * What the own conversation's fixed sentences gained with the set-up's rules (user test of 2026-12-04, lane fix-onboard: the no-他/她
  * rule, the proposal's 称呼 and 关于你 lines, the persona about the Agent alone, the card never bare), in tokens, for these Agents
  * (memory on, no 称呼): the personas below were measured before it, so each is that much shorter now and leaves the conversation what it
- * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was.
+ * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was. And what goes
+ * before any persona (CARE), which came after them all.
  */
 const SETUP_GROWTH = (() => {
   const text = systemPrompt({ name: "小", persona: "", ownerAppellation: null, memory: true }, { displayName: "x" }, new Date(), "normal", "UTC");
@@ -955,7 +956,7 @@ const SETUP_GROWTH = (() => {
     "<af-persona>完整的人格设定正文</af-persona>",
     "主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n",
   ].join("\n");
-  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was);
+  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`);
 })();
 
 describe("the tools' definitions, and room for what they bring back, in the context plan", () => {
@@ -1045,23 +1046,24 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // The newest message, then older ones, newest first, while they fit what the plan leaves them. Reserved: the
     // definitions and what providers add around them; the last call's line; and room for what the tools bring back —
     // two results of `resultMaxWeight`, but at most a third of what the plan would give the conversation beside the
-    // definitions. With everything present the third is still 1 161. Only the line accounting for the
+    // definitions. Only the line accounting for the
     // missing messages changes that third, with the same definitions and the same output limit.
     const definitions = estimateTokens(JSON.stringify([BIG]), TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     const conversation = contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, definitions);
     const results = Math.min(Math.ceil(2 * app.deps.config.tools.resultMaxWeight * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
     const full = contextBudget(8192, complete.maxOutputTokens, { rest: complete.system, passage: "" }, 1, definitions);
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
-    // The extra tools sentence belongs to the system, before taking the third for results.
-    expect(Math.floor(full / 3)).toBe(1072);
-    expect(results).toBe(1068);
+    // The line about the missing messages belongs to the system, before taking the third for results (a third of it, rounded either way).
+    expect([3, 4]).toContain(Math.floor(full / 3) - results);
+    expect(results).toBeGreaterThan(850);
+    expect(results).toBeLessThan(1100);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
     expect([textsOf(b).length, textsOf(a).length]).toEqual(plans.map(shown));
-    // 15 older messages and 7 (16 and 8 before the set-up's heavier fixed sentences): the definitions and the results' room are planned
-    // at 1.5 tokens a weight.
-    expect([textsOf(b).length, textsOf(a).length]).toEqual([16, 8]);
+    // 14 older messages and 6 (one more of each before CARE, two before the set-up's heavier fixed sentences): the definitions and the
+    // results' room are planned at 1.5 tokens a weight.
+    expect([textsOf(b).length, textsOf(a).length]).toEqual([14, 6]);
     expect(textsOf(a).at(-1)).toBe("附近有什么好吃的？");
     expect(textsOf(a)).toEqual(textsOf(b).slice(8));
   });

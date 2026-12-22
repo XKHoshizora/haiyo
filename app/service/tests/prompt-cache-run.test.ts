@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { OWN_WORDS_TURN } from "../src/agents/runtime/prompt.ts";
+import { CARE, OWN_WORDS_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import { PROTOCOLS } from "../src/config.ts";
@@ -68,14 +68,14 @@ describe("the deployment's switch", () => {
     }
   });
 
-  it("on: both texts end their lasting part after the persona, and all but the newest question is finished history", async () => {
+  it("on: both texts end their lasting part after the persona and what goes before it, and all but the newest question is finished history", async () => {
     const { owner, own } = await owned();
     const models = scriptedGateway().reply("一").reply("二");
     const calls = await talk(workerOf(models), models, owner, own, ["第一个问题", "第二个问题"]);
     expect(calls.map((c) => [c.messages.length, c.cachePrefix!.turns])).toEqual([[1, 0], [3, 2]]);
     for (const { system, systemWithoutTools, cachePrefix } of calls) {
-      expect(system.slice(0, cachePrefix!.system).endsWith("\n\n简短地回答。")).toBe(true);
-      expect(systemWithoutTools!.slice(0, cachePrefix!.withoutTools).endsWith("\n\n简短地回答。")).toBe(true);
+      expect(system.slice(0, cachePrefix!.system).endsWith(`\n\n简短地回答。\n\n${CARE}`)).toBe(true);
+      expect(systemWithoutTools!.slice(0, cachePrefix!.withoutTools).endsWith(`\n\n简短地回答。\n\n${CARE}`)).toBe(true);
       expect(cachePrefix!.system).toBeGreaterThan(cachePrefix!.withoutTools!);
     }
   });

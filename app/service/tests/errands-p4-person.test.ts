@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
+  CARE,
   EXTENSION_TASK,
   extensionSystemText,
   OPENING_TASK,
@@ -234,7 +235,7 @@ describe("an Agent errand's prompts with person errands enabled", () => {
       extension: extensionSystemText(agent, owner, { to, opening: "开场", instructions: [], notes: [], thread, instruction: "周日也行" }, now, "Asia/Shanghai").text,
       report: reportSystemText(agent, owner, { kind: "final", to, opening: "开场", instructions: [], notes: [], thread }, now, "Asia/Shanghai").text,
     };
-    const hashes = Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, sha(v)]));
+    const hashes = Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, sha(v.replace(`\n\n${CARE}`, ""))]));
     expect(hashes).toEqual(AGENT_PROMPT_HASHES);
   });
 
@@ -252,7 +253,7 @@ describe("an Agent errand's prompts with person errands enabled", () => {
   });
 });
 
-/** The Agent system texts above. The step and extension still match the pre-P4 baseline. */
+/** The Agent system texts above, without CARE (care-prompt.test.ts reads it). The step and extension still match the pre-P4 baseline. */
 const AGENT_PROMPT_HASHES = {
   opening: "29f6c51b3059d30d",
   openingTools: "77aeea138c2c2e96",

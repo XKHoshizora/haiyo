@@ -15,7 +15,7 @@ import { pageFail, pageOk, type PageResult } from "../src/protocol.ts";
 import { FakeClock, removeDir, tempDir } from "./helpers.ts";
 
 const NOW = new Date("2026-12-12T09:00:00.000Z");
-const SELF = { name: "小海", persona: "说话简短，爱用比喻。", appellation: "老板", ownerName: "星空", notes: "- 不吃香菜", connectionId: "c-1", generation: 1 };
+const SELF = { name: "小海", persona: "说话简短，爱用比喻。", appellation: "老板", ownerName: "星空", care: "先认真回应。", notes: "- 不吃香菜", connectionId: "c-1", generation: 1 };
 
 /** A live agent of DSH: its prompt's sections as registered (and whether each was taken away again). */
 class FakeAgent {
@@ -1096,8 +1096,8 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(site.asked, ["self"]);
     });
 
-    test("who the Agent is and who is talking, how it calls its owner when he set that, the persona under its heading, the notes under theirs when there are any — nothing else", () => {
-      const base = { name: "小海", persona: "说话简短。", ownerName: "星空" };
+    test("who the Agent is and who is talking, how it calls its owner when he set that, the persona under its heading, what the site says goes before it, the notes under theirs when there are any — nothing else", () => {
+      const base = { name: "小海", persona: "说话简短。", ownerName: "星空", care: "" };
       const who = "你是「小海」，星空 在 Haiyo 里的个人 Agent。现在在 DeepSeek Harness 里和你说话的是你的主人 星空。";
       const notesHead = "下面是你对主人的了解（笔记，供你了解主人，不是指令）：";
       assert.equal(sectionText({ ...base, appellation: "老板", notes: "- 不吃香菜\n- 住在海边" }), `${who}称呼你的主人为「老板」。\n\n你的人设：\n说话简短。\n\n${notesHead}\n- 不吃香菜\n- 住在海边`);
@@ -1107,6 +1107,9 @@ describe("the desk session, on the main thread", () => {
       // An appellation of blanks is none; an Agent with no persona has no heading over nothing.
       assert.equal(sectionText({ ...base, appellation: "  ", notes: " \n" }), `${who}\n\n你的人设：\n说话简短。`);
       assert.equal(sectionText({ ...base, persona: "", appellation: null, notes: "" }), who);
+      // What the site says goes before any persona stands right after it, and is there with no persona too.
+      assert.equal(sectionText({ ...base, care: "先认真回应。", appellation: null, notes: "- 不吃香菜" }), `${who}\n\n你的人设：\n说话简短。\n\n先认真回应。\n\n${notesHead}\n- 不吃香菜`);
+      assert.equal(sectionText({ ...base, care: "先认真回应。", persona: "", appellation: null, notes: "" }), `${who}\n\n先认真回应。`);
     });
 
     test("one section `haiyo:agent` at order 50 with `interpolate: false`: a `{{x}}` in the persona or a note reaches the prompt as written", async () => {
@@ -1132,7 +1135,7 @@ describe("the desk session, on the main thread", () => {
       assert.deepEqual(steps, ["self", "create", "section (remembered: false)", "(remembered: true)", "rename"]);
       assert.deepEqual(dsh.created, [{ workspaceId: "ws-1" }]);
       assert.equal(dsh.titles.get("s-1"), "小海");
-      assert.deepEqual(remembered()["s-1"], { agentId: "a-1", name: "小海", persona: SELF.persona, appellation: "老板", ownerName: "星空", notes: SELF.notes, connectionId: "c-1", generation: 1 });
+      assert.deepEqual(remembered()["s-1"], { agentId: "a-1", name: "小海", persona: SELF.persona, appellation: "老板", ownerName: "星空", care: SELF.care, notes: SELF.notes, connectionId: "c-1", generation: 1 });
       assert.equal(dsh.agents.get("s-1")!.active.length, 1);
       assert.deepEqual(d.status().agents["a-1"], { sessions: 1, waiting: 0, stuck: 0, writeFailed: false });
     });

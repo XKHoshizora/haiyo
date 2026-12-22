@@ -1791,8 +1791,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .handle-input .handle-prefix { color: var(--ink-3); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
 .handle-input input { flex: 1; min-width: 0; }
 
-/* ───────── the terms, the privacy policy and the contact page (src/legal/): linked under every account screen, confirmed with
-   two boxes at registration (and when they change), and shown as a document of their own at /terms, /privacy and /contact */
+/* ───────── the public pages (src/legal/): linked under every account screen; the terms and the privacy policy confirmed with two boxes
+   at registration (and when they change); each shown as a document of its own (/terms, /privacy, /contact, /helplines) */
 .auth-legal {
   display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 18px;
   margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line);
@@ -1829,9 +1829,21 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .legal-doc a { color: var(--purple-dark); text-decoration: underline; text-underline-offset: 3px; }
 /* The owner's blanks ({{…}} in the text files) stand out until they are filled in. */
 .legal-todo { padding: 1px 4px; border-radius: 4px; background: var(--todo-bg); color: var(--todo-ink); }
+/* 需要帮助时 (HelpLines.jsx): each number is a line of its own to press, the largest thing beside it. */
+.help-region { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; }
+.help-region > span { color: var(--ink-2); white-space: nowrap; }
+.help-region .select-trigger { flex: 0 1 220px; }
+.help-line { margin: 16px 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.legal-doc .help-line h2 { margin: 0; font-size: 17px; }
+.legal-doc .help-line p { margin: 4px 0; }
+.help-number { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; min-height: 44px; }
+.legal-doc .help-number a { display: inline-flex; align-items: center; min-height: 44px; font-size: 22px; font-weight: 700; text-decoration: none; }
+.help-number span { font-size: 15px; color: var(--ink-2); }
+.legal-doc .help-source { font-size: 14px; color: var(--ink-3); }
 .legal-nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 20px; padding: 14px 0 4px; }
 /* Japanese in Japanese letterforms: the app's own stack starts with Chinese fonts. */
 .legal-page :lang(ja) { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", system-ui, sans-serif; }
+.legal-page :lang(ja) :lang(zh) { font-family: var(--font-sans); }
 @media (max-width: 480px) {
   .legal-doc { padding: 20px 16px 24px; border-radius: 14px; }
   .legal-doc h1 { font-size: 23px; }

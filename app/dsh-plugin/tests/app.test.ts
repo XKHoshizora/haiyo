@@ -264,7 +264,7 @@ describe("the worker's side", () => {
       const body = url.endsWith("/turn") ? { seqs: [7, 8] } : url.endsWith("/self") ? { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "" } : { agents: [{ agentId: "a-1", name: "小海" }] };
       return { status: 200, text: async () => JSON.stringify(body) };
     });
-    assert.deepEqual(value(await a.desk("self", { agentId: "a-1" })), { name: "小海", persona: "", appellation: null, ownerName: "星空", notes: "", connectionId: made.connectionId, generation: 2 });
+    assert.deepEqual(value(await a.desk("self", { agentId: "a-1" })), { name: "小海", persona: "", appellation: null, ownerName: "星空", care: "", notes: "", connectionId: made.connectionId, generation: 2 });
     const turn = { connectionId: made.connectionId, generation: 2, agentId: "a-1", turn: "s-1/1", more: 0, endedAt: "2026-12-12T09:00:00.000Z", said: "你好", answer: null };
     assert.deepEqual(value(await a.desk("turn", turn)), { seqs: [7, 8] });
     // Of another product, or another generation: no key for that binding here.

@@ -28,7 +28,7 @@ import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } f
 import { ModelSelect, rowDescription } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
 import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
-import { LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
+import { LEGAL_DOCS, LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
 
 /** The rows under 关于: each public page and what it is about. */
 const LEGAL_ROWS = [
@@ -171,6 +171,7 @@ export function SettingsList() {
         <SettingsRow name={SETTINGS_PAGE_NAMES.others} note="访客的每日额度和用量" onOpen={() => open({ settingsPage: "others" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.memory} note="记住的关于你的事，可以在这里整理" onOpen={() => open({ settingsPage: "memory" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.blocks} note="你拉黑的人和 Agent，可在这里解除" onOpen={() => open({ settingsPage: "blocks" })} />
+        {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}
         <li className="rows-label">通知</li>
         {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
         {!notificationsOff && registration === "failed" && (

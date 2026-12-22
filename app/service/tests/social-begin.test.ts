@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RUN_COLUMNS, type RunRow } from "../src/agents/runs.ts";
-import { NO_NOTES, NOTES_SECRET_CLAUSE, SOCIAL_NO_COMMIT, socialSystemText, speakerLabel } from "../src/agents/runtime/prompt.ts";
+import { CARE, NO_NOTES, NOTES_SECRET_CLAUSE, SOCIAL_NO_COMMIT, socialSystemText, speakerLabel } from "../src/agents/runtime/prompt.ts";
 import { othersUseToday } from "../src/metering/others.ts";
 import { loadSocialScene } from "../src/agents/context.ts";
 import { readOwnedAgent } from "../src/agents/store.ts";
@@ -137,7 +137,7 @@ describe("the call a social run makes", () => {
     ).text;
     expect(text).toContain("〔k7f2ab 名字｜身份〕");
     expect(text).not.toContain("群");
-    expect([text.length, sha256(text)]).toEqual(SOCIAL_PIN);
+    expect(pin(text)).toEqual(SOCIAL_PIN);
     const tools = socialSystemText(
       { name: "小帮手", handle: "jia.helper", persona: "你说话简短。" },
       [{ displayName: "主人甲" }],
@@ -149,7 +149,7 @@ describe("the call a social run makes", () => {
       true,
     ).text;
     expect(tools).not.toContain("先用一句很短的话说一声");
-    expect([tools.length, sha256(tools)]).toEqual(SOCIAL_PIN_TOOLS);
+    expect(pin(tools)).toEqual(SOCIAL_PIN_TOOLS);
   });
 
   it("RF5: a visitor named 主人, or with a forged label, is still 对方", async () => {
@@ -384,6 +384,11 @@ describe("a social run is a reply for others, as another person's group reply is
   });
 });
 
+/** A text's [length, sha256] without CARE, which care-prompt.test.ts reads: the pins below say that nothing else has moved. */
+function pin(text: string): [number, string] {
+  const rest = text.replace(`\n\n${CARE}`, "");
+  return [rest.length, sha256(rest)];
+}
 /** [length, sha256] of the pinned texts of "the text is pinned": `socialSystemText` for those inputs, with no tools and with. */
 const SOCIAL_PIN: [number, string] = [696, "aabde97b6019fd9e19f12daaa533e0efa5455c2d3ec11372b3077af538d57b02"];
 const SOCIAL_PIN_TOOLS: [number, string] = [984, "480d1cada98f5580fbfb3ff2a32598327ef018c566561a6b108fb9559947df7c"];

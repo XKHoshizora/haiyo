@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DIAGRAM_LINE, CONFIRMED_LINE, GREETING_LINE, LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT, lookPassage } from "../src/agents/runtime/prompt.ts";
+import { CARE, DIAGRAM_LINE, CONFIRMED_LINE, GREETING_LINE, LOOK_AFTER, LOOK_BEFORE, LOOK_NO_TEXT, lookPassage } from "../src/agents/runtime/prompt.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createElsewhere } from "../src/agents/tools/elsewhere.ts";
@@ -17,7 +17,7 @@ import { SOCIAL_ON, seedSocial, seedSocialAgents } from "./helpers/social.ts";
 /**
  * The Agent's look, task L3 (design docs/design/2026-12-07-agent-look.md §4 "How it enters the prompt", with the controller's corrections of
  * 2026-12-07): the description is in the prompt ONLY for a human-facing reply of that Agent — its owner's chat, a person's one-to-one chat,
- * a group reply answering a person — right after the persona, between fixed sentences; never in a greeting, a hello, a confirmation's reply,
+ * a group reply answering a person — after the persona and what goes before it (CARE), between fixed sentences; never in a greeting, a hello, a confirmation's reply,
  * a told reply, an Agent↔Agent chat, a group reply only Agents called, nor anything another Agent is shown. Every case is read at the
  * outbound request (the scripted gateway's calls). With no look the text is byte-identical. (The errand runs: look-prompt-errands.test.ts.)
  */
@@ -86,12 +86,12 @@ describe("the passage", () => {
 });
 
 describe("included: the owner's own conversation", () => {
-  it("a reply to its owner: the passage right after the persona", async () => {
+  it("a reply to its owner: the passage after the persona and what goes before it", async () => {
     const { owner, agent } = await owned();
     await look(agent.id, MINE);
     await say(owner, agent.conversationId, "你长什么样？");
     await answer("银色短发。");
-    expect(lastSystem()).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+    expect(lastSystem()).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
   });
 
   it("a private look (a held Agent's upload: its owner alone sees it) is still its owner's to talk about", async () => {
@@ -99,7 +99,7 @@ describe("included: the owner's own conversation", () => {
     await look(agent.id, MINE, "private");
     await say(owner, agent.conversationId, "你长什么样？");
     await answer("银色短发。");
-    expect(lastSystem()).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+    expect(lastSystem()).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
   });
 
   it("a picture with no text yet: the one sentence, after the persona", async () => {
@@ -107,7 +107,7 @@ describe("included: the owner's own conversation", () => {
     await look(agent.id, "");
     await say(owner, agent.conversationId, "你长什么样？");
     await answer("去看我的资料吧。");
-    expect(lastSystem()).toContain(`${PERSONA}\n\n${LOOK_NO_TEXT}`);
+    expect(lastSystem()).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_NO_TEXT}`);
     expect(lastSystem()).not.toContain(LOOK_BEFORE);
   });
 
@@ -161,7 +161,7 @@ describe("included and excluded: a person's and an Agent's one-to-one chat", () 
     await look(agent.id, MINE);
     await say(visitor, conversationId, "你长什么样？");
     await answer("银色短发。");
-    expect(lastSystem()).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+    expect(lastSystem()).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
     await look(agent.id, MINE, "private");
     await say(visitor, conversationId, "再说一次？");
     await answer("不方便说。");
@@ -232,7 +232,7 @@ describe("in a group", () => {
     await say(member, g, `@${mine.agent.handle} 你长什么样？`);
     await answer(`@${theirs.agent.handle} 你也说说？`);
     const asked = callsHere().at(-1)!;
-    expect(String(asked.system)).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+    expect(String(asked.system)).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
     expect(all(asked)).not.toContain(THEIRS);
     expect(await queued(theirs.agent.id, g)).toEqual([{ triggered_by: "agent", lane: "others" }]);
     await answer("不说了。");
@@ -259,7 +259,7 @@ describe("in a group", () => {
     }
     await say(member, g, `@${mine.agent.handle} 现在呢？`);
     await answer("银色短发。");
-    expect(lastSystem()).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+    expect(lastSystem()).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
   });
 
   it("a private look: not in the group, even for a person's call", async () => {
@@ -352,6 +352,6 @@ describe("a reply nobody asked for (proactive)", () => {
     expect((await pro.db.query("select lane, triggered_by from agent_runs where agent_id = $1 and status = 'queued'", [agent.id])).rows).toEqual([{ lane: "proactive", triggered_by: "human" }]);
     gateway.reply("番茄炒蛋。");
     expect(await pro.app.agentWorker.runOnce()).toBe(true);
-    expect(String(gateway.calls.at(-1)!.system)).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+    expect(String(gateway.calls.at(-1)!.system)).toContain(`${PERSONA}\n\n${CARE}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
   });
 });

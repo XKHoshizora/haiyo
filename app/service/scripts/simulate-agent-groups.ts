@@ -47,7 +47,7 @@ const TURN_TOKENS = 12_000;
 const MAX_OUTPUT = 2048;
 const ZONE = "Asia/Shanghai";
 /** US dollars per million input tokens of the judge, output free (docs/design/2026-12-15-said-it-would.md). */
-const JUDGE_PRICE = 0.042;
+export const JUDGE_PRICE = 0.042;
 
 // ───────── the rooms
 
@@ -392,9 +392,11 @@ const TRIES = 3;
 export interface Usage { judgeCalls: number; judgeTokens: number; chatCalls: number; chatIn: number; chatOut: number }
 export type Endpoint = Pick<ModelCall, "protocol" | "baseUrl" | "apiKey" | "model">;
 
-export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, endpoint: Endpoint, usage: Usage, wait: (ms: number) => Promise<unknown> = sleep): Models {
-  /** One round, tried again only for a failure that passes. No error's words are kept: they may quote the request. */
-  const round = async (call: ModelCall): Promise<{ text: string; finish: Extract<ModelEvent, { type: "finish" }> } | null> => {
+type Wait = (ms: number) => Promise<unknown>;
+
+/** One request to the chat model, tried again only for a failure that passes. No error's words are kept: they may quote the request. */
+export function chatRounds(gateway: Pick<ModelGateway, "stream">, usage: Usage, wait: Wait = sleep) {
+  return async (call: ModelCall): Promise<{ text: string; finish: Extract<ModelEvent, { type: "finish" }> } | null> => {
     for (let attempt = 1; ; attempt++) {
       usage.chatCalls++;
       try {
@@ -414,17 +416,26 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
       }
     }
   };
+}
+
+/** Questions to the judge about one state, tried again whatever failed. Null: no answer. */
+export function judgeAsks(judge: Judge, usage: Usage, wait: Wait = sleep): Models["ask"] {
+  return async (state, questions) => {
+    const text = JSON.stringify(state);
+    for (let attempt = 1; ; attempt++) {
+      usage.judgeCalls++;
+      usage.judgeTokens += estimateTokens(text) + estimateTokens(JSON.stringify(questions));
+      const answers = await judge.ask(text, questions, undefined, "json").catch(() => null);
+      if (answers || attempt === TRIES) return answers;
+      await wait(attempt * 1000);
+    }
+  };
+}
+
+export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, endpoint: Endpoint, usage: Usage, wait: Wait = sleep): Models {
+  const round = chatRounds(gateway, usage, wait);
   return {
-    async ask(state, questions) {
-      const text = JSON.stringify(state);
-      for (let attempt = 1; ; attempt++) {
-        usage.judgeCalls++;
-        usage.judgeTokens += estimateTokens(text) + estimateTokens(JSON.stringify(questions));
-        const answers = await judge.ask(text, questions, undefined, "json").catch(() => null);
-        if (answers || attempt === TRIES) return answers;
-        await wait(attempt * 1000);
-      }
-    },
+    ask: judgeAsks(judge, usage, wait),
     async speak(turn) {
       const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: { [CURRENT_TIME]: DEFAULT_TOOLS.timePerReply } });
       const steps: NonNullable<ModelCall["steps"]> = [];
@@ -486,8 +497,8 @@ export function estimate(plays: readonly Play[], rules: FriendsConfig, price: Pr
   return { rooms: plays.length, likely: told(totals.likely), most: told(totals.most) };
 }
 /** US dollars per million tokens. The catalogue in the repository has no prices, so the chat model's is an argument. */
-interface Price { in: number; out: number }
-const dollars = (perMillion: number) => Number((perMillion / 1e6).toFixed(4));
+export interface Price { in: number; out: number }
+export const dollars = (perMillion: number) => Number((perMillion / 1e6).toFixed(4));
 
 // ───────── offline
 
@@ -567,7 +578,7 @@ async function check(rooms: readonly Room[], env: NodeJS.ProcessEnv, price: Pric
 const USAGE = "usage: simulate-agent-groups.ts --check | [--talk on|off] [--half tuning|heldout] [--rooms <n>] [--concurrency 1-5] [--seed <n>] [--dump <file>]; with either [--price <in>,<out>]";
 
 /** The chat model's address from the environment, by either of the names the other benches use. Null: not all there. */
-function endpointOf(env: NodeJS.ProcessEnv): Endpoint | null {
+export function endpointOf(env: NodeJS.ProcessEnv): Endpoint | null {
   const bench = Boolean(env.BENCH_BASE_URL);
   const [url, apiKey, model] = (bench ? [env.BENCH_BASE_URL, env.BENCH_KEY, env.BENCH_MODEL] : [env.MEMORY_CHAT_URL, env.MEMORY_CHAT_KEY, env.MEMORY_CHAT_MODEL]).map((v) => v?.trim());
   const protocol = (bench && env.BENCH_PROTOCOL?.trim()) || "openai_chat";
@@ -575,7 +586,7 @@ function endpointOf(env: NodeJS.ProcessEnv): Endpoint | null {
   return { protocol: protocol as Protocol, baseUrl: url.replace(/\/+$/, "").replace(/\/chat\/completions$/, ""), apiKey, model };
 }
 
-export interface Deps { judge?: Judge; gateway?: Pick<ModelGateway, "stream">; wait?: (ms: number) => Promise<unknown> }
+export interface Deps { judge?: Judge; gateway?: Pick<ModelGateway, "stream">; wait?: Wait }
 
 /** 0: every bound met (`--talk off`: played to the end); 1: not; 2: not run. */
 export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line: string) => void = console.log, deps: Deps = {}): Promise<number> {

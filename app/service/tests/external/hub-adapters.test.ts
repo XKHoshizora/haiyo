@@ -9,7 +9,7 @@ import { WAITING_HEAD, waitingPassage } from "../../src/agents/external/view.ts"
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import { stopRun } from "../../src/agents/runs.ts";
-import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
+import { CARE, NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
 import { RUN_MCP_PATH, runTools } from "../../src/mcp/server.ts";
@@ -181,6 +181,7 @@ describe("the offer's envelope and tools (the real adapters)", () => {
     expect(envelope.asked).toHaveLength(1);
     expect(envelope.asked[0].place).toBe(seq);
     expect(envelope.system).not.toContain(NO_TOOLS);
+    expect(envelope.system).toContain(CARE);
     expect(envelope.system).toContain(runToolsPassage(mayAskOf(await rowOf(run.id))));
     expect(mcp.url).toBe(new URL(RUN_MCP_PATH, app.deps.config.appOrigin).href);
     expect(mcp.token).toMatch(new RegExp(`^hyr_${run.id}\\.`));

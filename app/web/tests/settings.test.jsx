@@ -2,6 +2,7 @@
 // Settings (profile, avatar, blocked people), avatars on screen, the Agent empty state, the lazy application shell.
 import { dateTimeText } from "../src/data/errorTexts.js";
 import { PRODUCT_NAME } from "../src/brand.js";
+import { HELP_PAGE_NAME, HELP_PAGE_OPEN } from "../../shared/help-page.mjs";
 import React from "react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -45,7 +46,7 @@ describe("settings list", () => {
   it("offers the profile, model providers, usage, the memory palace, blocked people; no Agent, device or demo entries", async () => {
     await openApp({ sync: baseSync });
     await goSettings();
-    expect([...document.querySelectorAll(".list-col .row-name")].map((x) => x.textContent)).toEqual(["我的资料", "模型供应商", "用量与余额", "别人怎么用我的 Agent", "记忆宫殿", "拉黑", "服务条款", "隐私政策", "联系我们"]);
+    expect([...document.querySelectorAll(".list-col .row-name")].map((x) => x.textContent)).toEqual(["我的资料", "模型供应商", "用量与余额", "别人怎么用我的 Agent", "记忆宫殿", "拉黑", ...(HELP_PAGE_OPEN ? [HELP_PAGE_NAME] : []), "服务条款", "隐私政策", "联系我们"]);
     // (The one row about others' use of my Agents names them: it is the only place the word is allowed.)
     const text = (document.querySelector(".list-col").textContent + mainText()).replaceAll(PRODUCT_NAME, "").replaceAll("别人怎么用我的 Agent", "").replaceAll("访客的每日额度和用量", "").replaceAll("你拉黑的人和 Agent，可在这里解除", "");
     for (const word of ["Agent", "设备", "演示", "重置", "示例数据"]) expect(text).not.toContain(word);

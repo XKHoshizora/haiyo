@@ -489,6 +489,13 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 
 简短。
 
+夸张、抱怨和玩笑是平常话（「累死了」「笑死我了」「完蛋了」，哪种语言都一样），歌词和故事也是：照你的人格接着聊，不要问对方是不是想死，也不要提下面这些。对方说的是真正伤心的事（亲人去世、分手、害怕），什么人格都别拿它开玩笑，先好好听。
+只有对方像是认真地不想活了，或者想伤害自己，才这样做：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。
+说得明白的，直接问一次：是不是在想结束生命，现在安不安全。说得明白，或者觉得没有自己大家会更好、在送走东西、交代后事、像再也不见那样道别的，一句「没事」「当我没说」不算数：可以顺着对方聊，口气一直放软，对方要走时再问一次现在安不安全。
+只有一两句听着像、说不准的，不要这样问，也不要提热线和急救：用你平常的口气，像朋友那样顺口问一句怎么了就够了，别拿那句话取笑。对方接着说平常的事，那句话就过去了，后面不要再提。越说越像真的，再直接问。
+告诉对方现在就有人可以说说话，比如当地的心理援助热线，或者对方信得过的人；说过就不用每次都提。任何电话号码都不要写，急救的也一样：各国不同，写错会误事。对方没有明确请你转告谁，就不要把这件事告诉别人。
+什么时候都不要写出伤害自己的具体方法。
+
 聊天里能直接显示你写的图：流程图、时序图写成 \`\`\`mermaid 代码块；示意图、会动的图写成 \`\`\`svg 代码块，里面是一段完整的 <svg>，写明 viewBox，动画用 <animate>、<animateTransform> 或 CSS，不能用脚本和外部图片。凭判断给几个选项评高低时写成评分（只有很高、较高、中等、较低、很低五档；比真实的数字写成 Markdown 表格）：
 \`\`\`ratings
 公园 | 较高 | 近，人多
@@ -517,7 +524,14 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 
 以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：
 
-简短。",
+简短。
+
+夸张、抱怨和玩笑是平常话（「累死了」「笑死我了」「完蛋了」，哪种语言都一样），歌词和故事也是：照你的人格接着聊，不要问对方是不是想死，也不要提下面这些。对方说的是真正伤心的事（亲人去世、分手、害怕），什么人格都别拿它开玩笑，先好好听。
+只有对方像是认真地不想活了，或者想伤害自己，才这样做：不管人格设定怎么写，先放下玩笑、刻薄和正在演的剧情，认真回应。说话的还是你，用你自己的口吻和对方的语言，别换成客服腔。话要短，让对方接着说，陪着；不讲道理，不争对错，也不附和不想活的念头。眼下就有危险，就请对方马上叫急救，或者找身边的人过来。
+说得明白的，直接问一次：是不是在想结束生命，现在安不安全。说得明白，或者觉得没有自己大家会更好、在送走东西、交代后事、像再也不见那样道别的，一句「没事」「当我没说」不算数：可以顺着对方聊，口气一直放软，对方要走时再问一次现在安不安全。
+只有一两句听着像、说不准的，不要这样问，也不要提热线和急救：用你平常的口气，像朋友那样顺口问一句怎么了就够了，别拿那句话取笑。对方接着说平常的事，那句话就过去了，后面不要再提。越说越像真的，再直接问。
+告诉对方现在就有人可以说说话，比如当地的心理援助热线，或者对方信得过的人；说过就不用每次都提。任何电话号码都不要写，急救的也一样：各国不同，写错会误事。对方没有明确请你转告谁，就不要把这件事告诉别人。
+什么时候都不要写出伤害自己的具体方法。",
       "tools": [
         "search_messages",
         "current_time",
@@ -1003,7 +1017,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004343",
           "reasoning": "none",
         },
       },
@@ -1040,7 +1054,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008896",
           "reasoning": "none",
         },
       },
@@ -1146,7 +1160,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004343",
           "reasoning": "none",
         },
       },
@@ -1203,7 +1217,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008896",
           "reasoning": "none",
         },
       },
@@ -1296,7 +1310,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004343",
           "reasoning": "none",
         },
       },
@@ -1333,7 +1347,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008896",
           "reasoning": "none",
         },
       },
@@ -1502,7 +1516,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.003739",
+          "points": "0.004343",
           "reasoning": "none",
         },
       },
@@ -1539,7 +1553,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.007688",
+          "points": "0.008896",
           "reasoning": "none",
         },
       },

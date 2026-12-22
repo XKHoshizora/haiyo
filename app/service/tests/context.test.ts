@@ -54,6 +54,8 @@ const ENV = {
     model("short", { protocol: "gemini", model: pick("hears", (e) => e.audioIn === true).id, contextTokens: 8000, maxOutputTokens: 500 }),
     model("blind", { vision: false, pdf: false, reasoning: [] }),
     model("tiny", { contextTokens: 2000, maxOutputTokens: 200 }),
+    // As small as still holds a group's fixed sentences with a full roster, and a short line beside them.
+    model("snug", { contextTokens: 2300, maxOutputTokens: 200 }),
     model("mid", { contextTokens: 8000, maxOutputTokens: 500 }),
   ]),
 };
@@ -867,7 +869,7 @@ describe("the context budget", () => {
   it("with a 2 000-token context the oldest turns are gone and the newest owner message is there", async () => {
     const { owner, agent, conv } = await owned("tiny", "tiny");
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
-    const sent = Array.from({ length: 10 }, (_, i) => `M${i}:${"字".repeat(296)}`);
+    const sent = Array.from({ length: 10 }, (_, i) => `M${i}:${"字".repeat(196)}`);
     for (const text of sent) await say(owner, conv, text);
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/resume`)).status).toBe(200);
     await say(owner, conv, "最后一句");
@@ -882,7 +884,7 @@ describe("the context budget", () => {
     expect(kept).toEqual(sent.slice(sent.length - kept.length));
     const used = estimateTokens(call.system) + texts.reduce((n, t) => n + estimateTokens(t), 0);
     expect(used).toBeLessThanOrEqual(2000 - 200);
-    expect(used + 300).toBeGreaterThan(2000 - 200);
+    expect(used + 200).toBeGreaterThan(2000 - 200);
   });
 
   it("the newest owner message alone over the budget is cut from the front", async () => {
@@ -898,10 +900,10 @@ describe("the context budget", () => {
     expect(estimateTokens(text!)).toBe(Math.floor((2000 - 200 - estimateTokens(call.system)) * (1 - CONTEXT_HEADROOM)));
   });
 
-  // An 8 000-token context with 500 for the output: about 7 300 tokens for the conversation; an image counts 1 500.
+  // An 8 000-token context with 500 for the output: about 6 800 tokens for the conversation; an image counts 1 500.
   it("an older message's attachment goes, leaving its name, before older messages do", async () => {
     const { owner, agent, conv } = await owned("midold", "mid");
-    const early = `早${"文".repeat(5999)}`;
+    const early = `早${"文".repeat(5599)}`;
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     await say(owner, conv, early);
     await sendFile(owner, conv, "old.png", PNG, "旧图");
@@ -955,7 +957,7 @@ describe("the context budget", () => {
   it("in a group the budget is what the system text leaves, its roster included: a full roster still leaves the newest message whole; once a longer persona leaves too little for it, the run fails context_too_small with no call", async () => {
     const [owner, mia, ned] = [await signUp(app, "rosterown"), await signUp(app, "rostermia"), await signUp(app, "rosterned")];
     const g = await group(app, owner, "大群", [mia, ned]);
-    const agent = await mustCreateAgent(app, owner, { handle: "roster_bot", model: { source: "site", id: "tiny" }, persona: PERSONA });
+    const agent = await mustCreateAgent(app, owner, { handle: "roster_bot", model: { source: "site", id: "snug" }, persona: PERSONA });
     expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
     for (let i = 1; i <= 40; i++) await seatPerson(app, g, `成员${String(i).padStart(2, "0")}`, 1000 + i);
     await say(mia, g, "@roster_bot 你好");
@@ -965,7 +967,7 @@ describe("the context budget", () => {
     expect(call.system).toContain("\n……群里还有别的人，这里没有一一列出。\n");
     const [newest] = textsOf(call);
     expect(textsOf(call)).toEqual([`〔${markOf(call)} rostermia｜群成员〕@roster_bot 你好`]);
-    const left = 2000 - 200 - estimateTokens(call.system);
+    const left = 2300 - 200 - estimateTokens(call.system);
     expect(estimateTokens(newest!)).toBeLessThan(left);
 
     // A persona longer by all but 10 of the tokens left: the system text, roster and all, leaves too little.

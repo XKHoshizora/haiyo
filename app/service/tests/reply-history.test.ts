@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { groupSystemText, HOW_TOLD, NO_NOTES, REPLY_LANGUAGE, REPLY_LANGUAGE_FOR, systemText } from "../src/agents/runtime/prompt.ts";
+import { CARE, groupSystemText, HOW_TOLD, NO_NOTES, REPLY_LANGUAGE, REPLY_LANGUAGE_FOR, systemText } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
@@ -286,6 +286,8 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
   // The two own-conversation texts are pinned as the set-up's user test of 2026-12-04 (lane fix-onboard) changed them for every model,
   // tools or none, by the owner's decision: one question a message, the 称呼, never 他/她 for the owner, the persona about the Agent alone
   // with 关于你 apart, the card never bare (eee4a70's were 1025 / 27733cd7… and 577 / c3f37d22…). The group texts are eee4a70's.
+  // The passage for somebody who wants to die (CARE, care-prompt.test.ts) came into every one of them on 2026-12-23: it is taken out
+  // before the text is measured, so that these pins go on saying that nothing else has moved.
   const pinned: Record<string, [string, number, string]> = {
     ownNormal: [
       systemText({ name: "小帮手", persona: "你说话简短。", ownerAppellation: "老板", memory: true }, { displayName: "主人甲" }, NOW, "normal", TZ, notes, false).text,
@@ -301,8 +303,10 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
     groupUnasked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", true, notes, false).text, 1476, "f21fa416d2383b5cd7db68cd3055fc78a18a0361dd06204cea744210f87aeba6"],
     groupTold: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, "told").text, 1409, "4656e5dc716fa0297db283ddfa3f7038659721b4ce1d91b12b64223e2c8a650b"],
   };
-  for (const [name, [text, length, sha]] of Object.entries(pinned)) {
+  for (const [name, [whole, length, sha]] of Object.entries(pinned)) {
     it(`${name}: byte for byte`, () => {
+      expect(whole.split(`\n\n${CARE}`)).toHaveLength(2);
+      const text = whole.replace(`\n\n${CARE}`, "");
       expect([name, text.length, createHash("sha256").update(text).digest("hex")]).toEqual([name, length, sha]);
     });
   }

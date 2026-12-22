@@ -354,18 +354,22 @@ describe("the desk session: the worker's two requests", () => {
 
   test("self: through the connection the Agent came from, signed for its path; who the Agent is, with that connection and generation", async () => {
     // Two connections here; the Agent comes through A.
+    let care: Record<string, unknown> = { care: "先认真回应。" };
     const net = network((x) =>
       x.payload.agentId === undefined
         ? { body: { agents: x.payload.connectionId === A.connectionId ? [{ agentId: "a-1", name: "小海" }] : [] } }
-        : { body: { name: "小海", persona: "简短", appellation: "老板", ownerName: "星空", notes: "- 笔记", extra: "dropped" } },
+        : { body: { name: "小海", persona: "简短", appellation: "老板", ownerName: "星空", ...care, notes: "- 笔记", extra: "dropped" } },
     );
     const c = chat([B, A], net.fetch);
-    assert.deepEqual(await c.self({ agentId: "a-1" }), { name: "小海", persona: "简短", appellation: "老板", ownerName: "星空", notes: "- 笔记", connectionId: A.connectionId, generation: 3 });
+    assert.deepEqual(await c.self({ agentId: "a-1" }), { name: "小海", persona: "简短", appellation: "老板", ownerName: "星空", care: "先认真回应。", notes: "- 笔记", connectionId: A.connectionId, generation: 3 });
     const asked = net.asked.at(-1)!;
     assert.equal(asked.url, `${SITE}${CHAT_SELF_PATH}`);
     assert.deepEqual(asked.payload, { connectionId: A.connectionId, generation: 3, at: NOW.toISOString(), agentId: "a-1" });
     assert.equal(signedBy(A, CHAT_SELF_PATH, asked.body), true);
     assert.equal(signedBy(A, CHAT_READ_PATH, asked.body), false);
+    // A site older than that passage sends none: the session starts all the same.
+    care = {};
+    assert.equal(((await c.self({ agentId: "a-1" })) as { care?: string }).care, "");
     // The same key selection as a read: an Agent of no connection here is not_allowed (nothing but the lists asked).
     net.asked.length = 0;
     assert.deepEqual(await c.self({ agentId: "nobody" }), { refused: "not_allowed" });

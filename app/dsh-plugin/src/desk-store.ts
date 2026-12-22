@@ -21,6 +21,8 @@ export interface Snapshot {
   persona: string;
   appellation: string | null;
   ownerName: string;
+  /** The site's passage that follows any persona; "" in a session remembered before there was one. */
+  care: string;
   notes: string;
   connectionId: string;
   generation: number;
@@ -29,7 +31,7 @@ export interface Snapshot {
 function snapshotOf(v: unknown): Snapshot | null {
   if (!isRecord(v) || !isId(v.agentId) || typeof v.name !== "string" || typeof v.persona !== "string" || typeof v.ownerName !== "string" || typeof v.notes !== "string") return null;
   if ((v.appellation !== null && typeof v.appellation !== "string") || !isId(v.connectionId) || !isSeq(v.generation)) return null;
-  return { agentId: v.agentId, name: v.name, persona: v.persona, appellation: v.appellation, ownerName: v.ownerName, notes: v.notes, connectionId: v.connectionId, generation: v.generation };
+  return { agentId: v.agentId, name: v.name, persona: v.persona, appellation: v.appellation, ownerName: v.ownerName, care: typeof v.care === "string" ? v.care : "", notes: v.notes, connectionId: v.connectionId, generation: v.generation };
 }
 
 export class SnapshotFile {
