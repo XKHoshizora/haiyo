@@ -10,6 +10,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 /** The most pixels Safari on a phone draws a canvas of; a larger one stays empty without an error. */
 const CANVAS_MAX_AREA = 16_777_216;
+/** … and the longest side some phones draw at all (a long receipt stays under the area and still drew nothing). */
+const CANVAS_MAX_SIDE = 4096;
 
 /**
  * Opens the PDF at `url`: `ready` is `{pages, ratio, draw}` (`ratio`: the first page's height over its width, what a page not drawn yet is
@@ -37,7 +39,7 @@ function drawPage(pdf, number, box, onRatio) {
     if (stopped) return;
     const { width, height } = page.getViewport({ scale: 1 });
     onRatio(height / width);
-    const scale = Math.min((box.clientWidth * (window.devicePixelRatio || 1)) / width, Math.sqrt(CANVAS_MAX_AREA / (width * height)));
+    const scale = Math.min((box.clientWidth * (window.devicePixelRatio || 1)) / width, Math.sqrt(CANVAS_MAX_AREA / (width * height)), CANVAS_MAX_SIDE / Math.max(width, height));
     const viewport = page.getViewport({ scale });
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));

@@ -209,12 +209,13 @@ function SentFile({ item, msg }) {
   const { name, size, mime, url, preview } = item;
   const [opener, setOpener] = useState(null);
   if (isSvgName(name)) return <SvgFile name={name} size={size} mime={mime} url={url} upload={msg?.upload} />;
-  const onOpen = url && !msg?.upload && canOpenFile(item) ? setOpener : null;
+  // (The view belongs to the file it was opened on: this row may come to show another conversation's message of the same number.)
+  const onOpen = url && !msg?.upload && canOpenFile(item) ? (from) => setOpener({ id: item.id, from }) : null;
   return (
     <>
       {msg ? <MediaBody msg={msg} onOpen={onOpen} /> : <FileCard name={name} size={size} mime={mime} url={url} onOpen={onOpen} />}
       {preview && (preview.title !== undefined ? <DocumentPreview preview={preview} /> : <TablePreview preview={preview} name={name} />)}
-      {opener && <FileViewer file={item} opener={opener} onClose={() => setOpener(null)} />}
+      {opener && opener.id === item.id && <FileViewer key={item.id} file={item} opener={opener.from} onClose={() => setOpener(null)} />}
     </>
   );
 }

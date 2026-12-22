@@ -21,13 +21,19 @@ const PDF = "application/pdf";
 /** Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: one whose beginning the service could read, or a PDF. */
 export const canOpenFile = (file) => Boolean(file.preview) || file.mime === PDF;
 
+/** A file dragged onto the view is not for the chat under it (React hands the view's events on to the message that opened it). */
+const stay = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+};
+
 /** `file`: `{id, name, url, mime}`; `opener`: what was pressed, where the focus goes back to. */
 export function FileViewer({ file, opener = null, onClose }) {
   const box = useRef(null);
   const nameId = useId();
   useLayer(box, { onClose, returnTo: () => opener });
   return createPortal(
-    <div className="file-view" role="dialog" aria-modal="true" aria-labelledby={nameId} tabIndex={-1} ref={box}>
+    <div className="file-view" role="dialog" aria-modal="true" aria-labelledby={nameId} tabIndex={-1} ref={box} onDragOver={stay} onDrop={stay}>
       <header className="file-view-bar">
         <IconBtn label="返回" className="file-view-back" data-autofocus="" onClick={onClose}>
           <ChevronLeft size={24} aria-hidden="true" />
