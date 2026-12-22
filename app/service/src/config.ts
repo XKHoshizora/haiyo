@@ -1233,7 +1233,7 @@ export interface MemoryConfig {
    */
   learn: {
     /**
-     * 用上了: "off" — the review is asked nothing about it and nothing is written; "observe" (default) — a review of the owner's own
+     * 用上了: "off" (default) — the review is asked nothing about it and nothing is written; "observe" — a review of the owner's own
      * conversation may say which reply used which newly learned note, what the program can prove is written (`note_uses`) and counted,
      * and nobody is shown anything; "on" — the owner is shown the mark under that reply (`usedNotes`). "on" only after the bench
      * (`calibration/used-marks.jsonl`: accuracy at least 0.9).
