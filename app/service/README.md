@@ -6041,7 +6041,7 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
 - `judgePerOwnerDay` (6000; 1–100 000), `judgeShare` (0.3; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with the other shares at most 1 together: The day's judgements).
   **Milestone 2** (the plan's §5): a reference thread costs about 94 judge calls (157 at its bound; 366 / 669 run to the far fuse), so
-  6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 40 000 and `judgeShare` 0.3 errands get 12 000 calls a day, all owners
+  6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 1 000 000 and `judgeShare` 0.3 errands get 300 000 calls a day, all owners
   together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.2 (8 000). Past an owner's count routing is unsure
   (bounded continuation) and X's steps stop with `privacy_spent`.
   **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
@@ -9014,7 +9014,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   neither, the channel gives no answer (`key_unset`) and one line at start says so.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
   times the number of channels.
-- `dailyLimit` (1–10 000 000, default 40 000; 20 000 before errands' milestone 2): judgements the site asks for in a site day (`judge_usage`, below).
+- `dailyLimit` (1–10 000 000, default 1 000 000, about 25 dollars a day; 40 000 until 2026-12-23): judgements the site asks for in a site day (`judge_usage`, below).
 
 Unset or empty, there are no proactive replies: no scheduler is built (`Deps.proactive` null: nothing is read or timed
 for a message), `"proactive": true` is 409 `proactive_unavailable`, and `GET /api/models` says

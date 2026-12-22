@@ -367,7 +367,7 @@ describe("the judgement model's configuration", () => {
 
   test("timeout and daily limit default; one channel is enough", () => {
     const one = { model: "m", channels: [judge.channels[0]] };
-    expect(loadConfig(withJudge(one)).judge).toEqual({ model: "m", channels: [judge.channels[0]], timeoutMs: 4000, dailyLimit: 40_000 });
+    expect(loadConfig(withJudge(one)).judge).toEqual({ model: "m", channels: [judge.channels[0]], timeoutMs: 4000, dailyLimit: 1_000_000 });
   });
 
   test("a key variable that is not set (or empty) starts all the same — its key may be kept in the back office (外部服务, revision 2 §2)", () => {

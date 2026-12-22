@@ -196,7 +196,10 @@ const judgeSchema = z.strictObject({
     .min(1)
     .max(2),
   timeoutMs: z.number().int().min(500).max(30_000).default(4000),
-  dailyLimit: z.number().int().min(1).max(10_000_000).default(40_000),
+  // A million is about 25 dollars of the decision model a day. At 40 000 it guarded one dollar, and a thousand people arriving on one day
+  // would have used it up by noon: nobody then speaks up in groups and friends' chats stop (the owner's rule: no site-wide limit an
+  // ordinary person meets). Each owner's own numbers stay what holds one runaway account.
+  dailyLimit: z.number().int().min(1).max(10_000_000).default(1_000_000),
 });
 
 /**
@@ -228,7 +231,7 @@ export interface LookConfig {
 const lookSchema = z.strictObject({
   model: z.string().min(1).max(64).nullable().default(null),
   perOwnerDay: z.number().int().min(1).max(100_000).default(10),
-  siteDay: z.number().int().min(1).max(10_000_000).default(300),
+  siteDay: z.number().int().min(1).max(10_000_000).default(5_000),
   timeoutMs: z.number().int().min(1000).max(120_000).default(30_000),
   maxOutputTokens: z.number().int().min(100).max(8000).default(1000),
 });
