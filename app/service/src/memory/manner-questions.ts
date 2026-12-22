@@ -6,8 +6,8 @@ import type { Question } from "../judge/client.ts";
  * (it imports this file: there is no copy to keep equal, and it prints a hash of them). Change a sentence and its measurement is void.
  *
  * Small questions, joined in code: each is one thing a person could say at a glance, and a whole judgement is the LEAST of its answers
- * (`least`), so one number a judgement is compared with one threshold. The thresholds are settings (`MEMORY.learn.mannerAt`), null until
- * measured: with a null nothing is ever concluded, and what was noticed stays 还在留意.
+ * (`least`), so one number a judgement is compared with one threshold. The thresholds are settings (`MEMORY.learn.mannerAt`), by
+ * default the ones measured for these texts: with a null nothing is ever concluded, and what was noticed stays 还在留意.
  */
 
 /**

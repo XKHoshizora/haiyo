@@ -1270,10 +1270,14 @@ export interface MemoryConfig {
      */
     manner: "off" | "observe" | "on";
     /**
-     * How sure the decision model must be (memory/manner-questions.ts; scripts/calibrate-manners.mjs measures it). Null — as each is until
-     * it was measured — concludes nothing, so nothing is kept: only what reaches them is, and every use checks it again. `complaint`: a line is the owner's own complaint of that kind,
-     * at this or more. `form`: the wish is only about wording, at this or more. `persona`: it turns round what the persona sets, at this
-     * or more (such a one never starts by itself).
+     * How sure the decision model must be (memory/manner-questions.ts; scripts/calibrate-manners.mjs measures it, and
+     * docs/acceptance/memory/manners-2026-12-23.md has the runs). Null concludes nothing, so nothing is kept: only what reaches them is,
+     * and every use checks it again. A sentence of a question changed makes its number void.
+     * - `complaint` 0.7: a line is the owner's own complaint of that kind, at this or more. On 160 fresh lines nothing else passed, and 21
+     *   of 45 complaints did. The tuning half would have allowed 0.65, one step from three mistakes: a complaint missed is made again, a
+     *   wish nobody made is a wrong.
+     * - `form` 0.3: the wish is only about wording, at this or more (held out: 0 wrong, 48 of 48 kept).
+     * - `persona` 0.8: it turns round what the persona sets, at this or more, and never starts by itself (held out: 0 missed of 35).
      */
     mannerAt: { complaint: number | null; form: number | null; persona: number | null };
   };
@@ -1286,8 +1290,8 @@ const renamedReviewWeight = (v: unknown): unknown => {
   return Object.hasOwn(rest, "reviewMessageWeight") ? rest : { ...rest, reviewMessageWeight: reviewMessageChars };
 };
 
-/** A threshold that holds nothing until it was measured: null by default. */
-const measured = z.number().gt(0).max(1).nullable().default(null);
+/** A threshold of something kept: the number measured for it, or null, which keeps nothing. Never 0, at which every answer would be a yes. */
+const surely = (measured: number) => z.number().gt(0).max(1).nullable().default(measured);
 
 const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   model: z.string().min(1).max(200).nullable().default(null),
@@ -1351,8 +1355,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digestTesters: z.array(z.uuid()).max(100).default([]),
     // "off" until the review bench has run with it (above): observing already changes the review's request.
     manner: z.enum(["off", "observe", "on"]).default("off"),
-    // Above 0, as `explicitAt`: at 0 every answer would be a yes.
-    mannerAt: defaulted({ complaint: measured, form: measured, persona: measured }),
+    mannerAt: defaulted({ complaint: surely(0.7), form: surely(0.3), persona: surely(0.8) }),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 
