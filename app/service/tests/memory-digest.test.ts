@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readPlaced } from "../src/agents/summary/store.ts";
+import { runDigestJob } from "../src/memory/digest.ts";
 import { settled } from "../src/memory/stats.ts";
+import { sweepMemoryChanges } from "../src/memory/sweep.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -10,10 +12,10 @@ import { scriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
- * 每周小结 (越用越懂你 T0.4, the owner's answer 乙; src/memory/digest.ts): when an Agent really learned three things in a week, one memory
- * call writes its own few words about them; they are handed over as an inert notice right after the Agent's reply the next time its
- * owner talks to it — never on its own, never pushed. The words and the notes are fetched when the notice is read, so nothing of it
- * outlives a note taken back, the memory switch, or 以后不用说.
+ * What an Agent learned, mentioned in passing (越用越懂你 T0.4; docs/design/2026-12-23-weekly-note-at-delivery.md; src/memory/digest.ts):
+ * right after its reply to its owner one memory call sees the talk and what it learned on earlier days, and says a few words of its own or
+ * nothing. Once in seven of the owner's days, one try a day, across restarts and processes; inert afterwards but for the Agent's next
+ * reply, which is told that it said so; nothing of it outlives a note taken back, the memory switch, or 以后不用说.
  */
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -21,7 +23,10 @@ const { app, db, clock } = useApp({ env: SITE_ENV, models: gateway, judge, agent
 const { memory, say } = flagHelpers({ app, db, clock, gateway });
 const learn = () => app.deps.config.memory.learn;
 const PERSONA = "你是一个说话简洁的助手，名叫小结测试。";
-const WORDS = "这周我记住了你不吃香菜、住在杭州，还有周五要交稿。";
+const WORDS = "对了，我还记得你不吃香菜，周五要交稿。";
+const NOT_NOW = JSON.stringify({ say: null });
+/** What marks the one call among the recorded ones: a phrase of its instructions no other call has. */
+const MARK = "顺口提一句";
 
 let first = 0;
 beforeEach(async () => {
@@ -42,266 +47,372 @@ afterEach(async () => {
   expect(gateway.pending()).toBe(0);
 });
 
-const digestCalls = () => gateway.calls.slice(first).filter((c) => c.system.includes("这一周"));
-const replyCalls = () => gateway.calls.slice(first).filter((c) => !c.system.includes("这一周") && !c.system.includes("记忆整理员"));
+const digestCalls = () => gateway.calls.slice(first).filter((c) => c.system.includes(MARK));
+const replyCalls = () => gateway.calls.slice(first).filter((c) => !c.system.includes(MARK) && !c.system.includes("记忆整理员"));
 async function stats(): Promise<Record<string, number>> {
   await memory().idle();
   await settled();
   const { rows } = await db.query<{ name: string; n: number }>("select name, sum(n)::int as n from memory_stats where name like 'digest_%' group by name order by name");
   return Object.fromEntries(rows.map((r) => [r.name, r.n]));
 }
-async function owned(name: string, tester = true) {
+async function owned(name: string, over: { tester?: boolean; persona?: string } = {}) {
   const owner = await signUp(app, name);
-  const agent = await mustCreateAgent(app, owner, { model: FAST, persona: PERSONA });
-  if (tester) learn().digestTesters = [...learn().digestTesters, owner.id];
+  const agent = await mustCreateAgent(app, owner, { model: FAST, persona: over.persona ?? PERSONA });
+  if (over.tester !== false) learn().digestTesters = [...learn().digestTesters, owner.id];
   return { owner, agent, conv: agent.conversationId as string };
 }
 type Owned = Awaited<ReturnType<typeof owned>>;
-/** A note the owner typed (learned, by T0.1's count), `age` ago. */
-const typed = async (w: Owned, text: string, over: { age?: string; vault?: boolean; origin?: string } = {}) =>
-  (await db.query<{ id: string }>(
-    "insert into owner_notes (owner_id, text, origin, vault, created_at, updated_at) values ($1, $2, $4, $5, now() - $3::interval, now() - $3::interval) returning id",
-    [w.owner.id, text, over.age ?? "1 day", over.origin ?? "owner", over.vault ?? false],
+/** A note a review of this Agent's wrote (or, `op` replace, corrected), `days` days ago: the note, and the record of the change. */
+async function learnt(w: Owned, text: string, over: { days?: number; vault?: boolean; op?: "add" | "replace"; kind?: "owner" | "self"; written?: number } = {}): Promise<string> {
+  const { days = 2, vault = false, op = "add", kind = "owner" } = over;
+  const id = (await db.query<{ id: string }>(
+    `insert into ${kind === "owner" ? "owner_notes (owner_id" : "agent_notes (agent_id"}, text, origin, vault, created_at, updated_at)
+     values ($1, $2, 'review', $3, now() - $4::int * interval '1 day', now() - $5::int * interval '1 day') returning id`,
+    [kind === "owner" ? w.owner.id : w.agent.id, text, vault, over.written ?? days, days],
   )).rows[0]!.id;
-const three = async (w: Owned) => [await typed(w, "不吃香菜"), await typed(w, "住在杭州"), await typed(w, "周五要交稿")];
-/** The owner says `text`, the Agent answers `answer`; then the review the quiet time brings changes nothing. */
-async function exchange(w: Owned, text: string, answer: string): Promise<void> {
+  await db.query(
+    `insert into memory_changes (owner_id, agent_id, conversation_id, status, ops, phase, created_at)
+     values ($1, $2, $3, 'applied', $4::jsonb, 'rest', now() - $5::int * interval '1 day')`,
+    [w.owner.id, w.agent.id, w.conv, JSON.stringify([{ op, kind, noteId: id }]), days],
+  );
+  return id;
+}
+/** The owner says `text`, the Agent answers `answer`; `mention`: what the one call answers then (null: none may be made). */
+async function exchange(w: Owned, text: string, answer: string, mention: string | null = null): Promise<void> {
   await say(w.owner, w.conv, text);
   gateway.reply(answer);
+  if (mention !== null) gateway.reply(mention);
   expect(await app.agentWorker.runOnce()).toBe(true);
   await memory().idle();
 }
-async function quiet(): Promise<void> {
-  gateway.reply(JSON.stringify({ ops: [] }));
-  clock.advance(10 * MIN);
+/** As `exchange`, with `meanwhile` happening between the one call's start and its answer. */
+async function exchangeWhile(w: Owned, text: string, answer: string, mention: string, meanwhile: () => Promise<unknown>): Promise<void> {
+  await say(w.owner, w.conv, text);
+  gateway.reply(answer);
+  const held = gateway.hang();
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await held.reached;
+  await meanwhile();
+  held.release(mention);
   await memory().idle();
 }
-/** The sweep comes (every 15 minutes); a digest it asks for answers `words` (none expected: null). */
-async function sweep(words: string | null = WORDS): Promise<void> {
-  if (words !== null) gateway.reply(words);
-  clock.advance(15 * MIN + 1);
-  await memory().idle();
-}
-const digests = async (w: Owned) =>
-  (await db.query<{ id: string; text: string | null; items_total: number; delivered: boolean; items: number }>(
-    `select d.id, d.text, d.items_total, d.delivered_at is not null as delivered, (select count(*)::int from lesson_digest_items i where i.digest_id = d.id) as items
-       from lesson_digests d where d.agent_id = $1 order by d.created_at`,
+const mentions = (text: string) => JSON.stringify({ say: text });
+const rowsOf = async (w: Owned) =>
+  (await db.query<{ id: string; text: string | null; items_total: number; said: boolean; items: number }>(
+    `select d.id, d.text, d.items_total, d.delivered_at is not null as said, (select count(*)::int from lesson_digest_items i where i.digest_id = d.id) as items
+       from lesson_digests d where d.agent_id = $1 order by d.week`,
     [w.agent.id],
   )).rows;
+/** `days` days pass: every mention, try and learned thing of this Agent's is that much older. */
+async function age(w: Owned, days: number): Promise<void> {
+  await db.query("update lesson_digests set week = week - $2::int, created_at = created_at - $2::int * interval '1 day', delivered_at = delivered_at - $2::int * interval '1 day' where agent_id = $1", [w.agent.id, days]);
+  await db.query("update memory_changes set created_at = created_at - $2::int * interval '1 day' where agent_id = $1", [w.agent.id, days]);
+}
 const wire = async (w: Owned) => (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages as Array<Record<string, any>>;
 const cards = async (w: Owned) => (await wire(w)).filter((m) => m.system?.event === "learned_week");
-/** Written and handed over: three notes, a talk, the sweep, and the next talk. */
-async function delivered(name: string) {
+async function mentioned(name: string) {
   const w = await owned(name);
-  const ids = await three(w);
-  await exchange(w, "早", "早。");
-  await quiet();
-  await sweep();
-  await exchange(w, "在吗", "在。");
+  const ids = [await learnt(w, "不吃香菜"), await learnt(w, "周五要交稿")];
+  await exchange(w, "在吗", "在。", mentions(WORDS));
   return { w, ids };
 }
 
-describe("when a week's note is written", () => {
-  it("three things learned this week, the owner talked to it: one memory call in the Agent's own voice, stored, not yet said", async () => {
-    const w = await owned("dg_write");
-    await three(w);
-    await typed(w, "银行卡密码是一二三四", { vault: true });
-    await exchange(w, "早", "早。");
-    await quiet();
-    await sweep();
+describe("what an Agent learned, mentioned after its reply", () => {
+  it("one thing learned on an earlier day is enough: one call that sees the talk and the notes, and its words follow the reply it was made after", async () => {
+    const w = await owned("dg_say");
+    const id = await learnt(w, "周五要交稿");
+    await exchange(w, "在吗", "在。", mentions(WORDS));
     expect(digestCalls()).toHaveLength(1);
     const call = digestCalls()[0]!;
     expect(call.system).toContain("小结测试");
     const sent = JSON.parse(textOf(call));
-    expect([...sent.learned].sort()).toEqual(["不吃香菜", "住在杭州", "周五要交稿"].sort());
-    // What is in the vault is only counted.
-    expect(sent.in_vault).toBe(1);
-    expect(textOf(call)).not.toContain("银行卡");
-    expect(await digests(w)).toEqual([{ id: expect.any(String), text: WORDS, items_total: 4, delivered: false, items: 4 }]);
-    expect(await cards(w)).toEqual([]);
-    expect(await stats()).toEqual({ digest_written: 1 });
-    // And not again for six days, whatever else is learned.
-    await typed(w, "喜欢爬山");
-    await sweep(null);
-    expect(digestCalls()).toHaveLength(1);
-  });
+    expect(sent.talk).toEqual([{ who: "owner", text: "在吗" }, { who: "you", text: "在。" }]);
+    expect(sent.learned).toEqual([{ text: "周五要交稿", on: expect.stringMatching(/^\d{4} 年 \d+ 月 \d+ 日$/) }]);
 
-  it("fewer than three is nothing; what a dream's tidying or a review's merge left is not learned and cannot make three", async () => {
-    const w = await owned("dg_few");
-    await typed(w, "不吃香菜");
-    await typed(w, "住在杭州");
-    // Parts a tidying wrote (no review added them, the owner did not type them), and something only heard.
-    await typed(w, "周五要交稿", { origin: "review" });
-    await typed(w, "听说要搬家", { origin: "hearsay" });
-    // Typed long ago: learned, but not this week.
-    await typed(w, "喜欢爬山", { age: "9 days" });
-    await exchange(w, "早", "早。");
-    await quiet();
-    await sweep(null);
-    expect(digestCalls()).toHaveLength(0);
-    expect(await digests(w)).toEqual([]);
-    expect(await stats()).toEqual({});
-  });
-
-  it("not for an owner who is no tester, not with it off, not when the owner said nothing this week, not for an Agent told 以后不用说", async () => {
-    const outsider = await owned("dg_out", false);
-    await three(outsider);
-    await exchange(outsider, "早", "早。");
-    await quiet();
-    const silent = await owned("dg_silent");
-    await three(silent);
-    const muted = await owned("dg_muted");
-    await three(muted);
-    expect((await api(app, muted.owner, "PATCH", `/api/agents/${muted.agent.id}`, { learnedDigest: false })).status).toBe(200);
-    await exchange(muted, "早", "早。");
-    await quiet();
-    await sweep(null);
-    expect([(await digests(outsider)).length, (await digests(silent)).length, (await digests(muted)).length]).toEqual([0, 0, 0]);
-    expect(digestCalls()).toHaveLength(0);
-    expect(await stats()).toEqual({ digest_muted: 1 });
-    // Saying it again counts nothing; someone else's Agent is not there to be told.
-    expect((await api(app, muted.owner, "PATCH", `/api/agents/${muted.agent.id}`, { learnedDigest: false })).status).toBe(200);
-    expect((await api(app, silent.owner, "PATCH", `/api/agents/${muted.agent.id}`, { learnedDigest: false })).status).toBe(404);
-    expect(await stats()).toEqual({ digest_muted: 1 });
-
-    learn().digest = "off";
-    const w = await owned("dg_off");
-    await three(w);
-    await exchange(w, "早", "早。");
-    await quiet();
-    await sweep(null);
-    expect(digestCalls()).toHaveLength(0);
-    // Open to everyone: the outsider's is written.
-    learn().digest = "on";
-    learn().digestTesters = [];
-    await db.query("update agents set learned_digest = false where principal_id = $1", [w.agent.id]);
-    await sweep();
-    expect(digestCalls()).toHaveLength(1);
-    expect(await digests(outsider)).toHaveLength(1);
-  });
-});
-
-describe("when it is said", () => {
-  it("right after the Agent's reply the next time the owner talks to it — one inert notice that carries only the digest's id; the words and notes come when it is read", async () => {
-    const w = await owned("dg_say");
-    const ids = await three(w);
-    await exchange(w, "早", "早。");
-    await quiet();
-    await sweep();
-    expect(await cards(w)).toEqual([]);
-    await exchange(w, "在吗", "在。");
     const all = await wire(w);
     const at = all.findIndex((m) => m.system?.event === "learned_week");
     expect(all[at - 1]!.text).toBe("在。");
-    const [digest] = await digests(w);
-    expect(digest!.delivered).toBe(true);
-    expect(all[at]!.system.card).toEqual({
-      text: WORDS,
-      items: expect.arrayContaining(ids.map((id) => ({ kind: "owner", id, text: expect.any(String) }))),
-      vault: 0,
-      muted: false,
-    });
-    expect(all[at]!.system.card.items).toHaveLength(3);
-    // Stored: the id alone, and a fixed title — never the words or a note.
-    const stored = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'learned_week'", [w.conv])).rows;
-    expect(stored).toEqual([{ body: { event: "learned_week", actorId: w.agent.id, digestId: digest!.id, text: "这周记下的" } }]);
-    // Once only.
-    await exchange(w, "好", "好的。");
+    expect(all[at]!.system.card).toEqual({ text: WORDS, items: [{ kind: "owner", id, text: "周五要交稿" }], vault: 0, muted: false });
+    // Stored in the chat: the id and a fixed title alone, never the words or a note.
+    const [row] = await rowsOf(w);
+    const stored = (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and body ->> 'event' = 'learned_week'", [w.conv])).rows;
+    expect(stored).toEqual([{ body: { event: "learned_week", actorId: w.agent.id, digestId: row!.id, text: "最近记下的" } }]);
+    expect(row).toEqual({ id: row!.id, text: WORDS, items_total: 1, said: true, items: 1 });
+    expect(await stats()).toEqual({ digest_said: 1 });
+  });
+
+  it("a correction of an old note counts, whenever the note was first written; the newest three are given, in the order they were learned", async () => {
+    const w = await owned("dg_three");
+    await learnt(w, "住在杭州", { days: 9 });
+    await learnt(w, "养了一只猫", { days: 5 });
+    await learnt(w, "回答要短", { days: 4, kind: "self" });
+    await learnt(w, "改成每周四开会", { days: 3, op: "replace", written: 90 });
+    await exchange(w, "在吗", "在。", mentions(WORDS));
+    expect(JSON.parse(textOf(digestCalls()[0]!)).learned.map((l: { text: string }) => l.text)).toEqual(["养了一只猫", "回答要短", "改成每周四开会"]);
+    expect((await rowsOf(w))[0]).toMatchObject({ items_total: 3, items: 3 });
+  });
+
+  it("nothing is asked for what was learned today, what the owner typed in, a note in the vault, or a dream's tidying: with only those there is no call", async () => {
+    const w = await owned("dg_none");
+    await learnt(w, "刚刚说的", { days: 0 });
+    await learnt(w, "银行卡密码是一二三四", { vault: true });
+    await db.query("insert into owner_notes (owner_id, text, origin, created_at, updated_at) values ($1, '主人自己写的', 'owner', now() - interval '2 days', now() - interval '2 days')", [w.owner.id]);
+    const tidied = await learnt(w, "梦里改写的");
+    await db.query("update memory_changes set phase = 'dream' where agent_id = $1 and ops -> 0 ->> 'noteId' = $2", [w.agent.id, tidied]);
+    await exchange(w, "在吗", "在。");
+    expect(digestCalls()).toHaveLength(0);
+    expect(await rowsOf(w)).toEqual([]);
+
+    // Beside something it may mention, a note in the vault is not even counted.
+    await learnt(w, "住在杭州");
+    await exchange(w, "今天呢", "也在。", mentions(WORDS));
+    expect(textOf(digestCalls()[0]!)).not.toMatch(/银行卡|vault|保险箱|刚刚说的|主人自己写的|梦里改写的/);
+  });
+
+  it("how its owner wants it to speak goes with the call: its own notes, never one in the vault", async () => {
+    const w = await owned("dg_wishes");
+    await learnt(w, "以后都用敬语", { kind: "self", days: 40 });
+    await learnt(w, "密语是芝麻开门", { kind: "self", days: 40, vault: true });
+    await learnt(w, "住在杭州");
+    await exchange(w, "在吗", "在。", mentions(WORDS));
+    const sent = JSON.parse(textOf(digestCalls()[0]!));
+    expect(sent.wishes).toEqual(["以后都用敬语"]);
+    expect(textOf(digestCalls()[0]!)).not.toContain("芝麻开门");
+  });
+});
+
+describe("when it does not fit, or goes wrong, nothing is said", () => {
+  it("not now: nothing appears, and it is not asked again that day; the next day it is", async () => {
+    const w = await owned("dg_later");
+    await learnt(w, "不吃香菜");
+    await exchange(w, "我今天被裁了", "先坐一会儿，我在。", NOT_NOW);
+    expect(await cards(w)).toEqual([]);
+    expect(await stats()).toEqual({ digest_not_now: 1 });
+    await exchange(w, "嗯", "我在。");
+    expect(digestCalls()).toHaveLength(1);
+    await age(w, 1);
+    await exchange(w, "今天好多了", "那就好。", mentions(WORDS));
     expect(await cards(w)).toHaveLength(1);
   });
 
-  it("is in nothing a model reads afterwards: not the next reply's context, not the review's input, not the summary's", async () => {
-    const { w } = await delivered("dg_inert");
-    const before = replyCalls().length;
-    await say(w.owner, w.conv, "今天吃什么");
-    gateway.reply("面。");
+  it("an answer that is no such object, empty words, words too long for a passing remark, and a failed call: nothing, and one call a day", async () => {
+    for (const [name, answer] of [["dg_bad1", WORDS], ["dg_bad2", mentions("  ")], ["dg_bad3", mentions("字".repeat(3001))], ["dg_bad4", JSON.stringify({ words: WORDS })]] as const) {
+      const w = await owned(name);
+      await learnt(w, "不吃香菜");
+      await exchange(w, "在吗", "在。", answer);
+      await exchange(w, "再问一句", "你说。");
+      expect(await cards(w)).toEqual([]);
+      expect((await rowsOf(w)).map((r) => [r.text, r.said])).toEqual([[null, false]]);
+    }
+    const w = await owned("dg_fail");
+    await learnt(w, "不吃香菜");
+    await say(w.owner, w.conv, "在吗");
+    gateway.reply("在。").fail("provider_unavailable");
     expect(await app.agentWorker.runOnce()).toBe(true);
     await memory().idle();
-    const reply = replyCalls()[before]!;
-    expect(JSON.stringify(reply.messages) + reply.system).not.toContain("这周我记住了");
-    expect(JSON.stringify(reply.messages) + reply.system).not.toContain("这周记下的");
+    await exchange(w, "再问一句", "你说。");
+    expect(await cards(w)).toEqual([]);
+    expect(digestCalls()).toHaveLength(5);
+    expect(await stats()).toEqual({ digest_dropped: 5 });
+  });
+
+  it("a note of it taken back while the call was made: what it wrote is not said", async () => {
+    const w = await owned("dg_gone");
+    const id = await learnt(w, "不吃香菜");
+    await learnt(w, "周五要交稿");
+    await exchangeWhile(w, "在吗", "在。", mentions(WORDS), () => db.query("delete from owner_notes where id = $1", [id]));
+    expect(await cards(w)).toEqual([]);
+    expect(await stats()).toEqual({ digest_dropped: 1 });
+  });
+
+  it("the owner already said the next thing: it does not come between their words and the answer to them", async () => {
+    const w = await owned("dg_on");
+    await learnt(w, "不吃香菜");
+    await exchangeWhile(w, "在吗", "在。", mentions(WORDS), () => say(w.owner, w.conv, "帮我看个东西"));
+    expect(await cards(w)).toEqual([]);
+    gateway.reply("好，发来。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await memory().idle();
+    expect(await cards(w)).toEqual([]);
+    expect(digestCalls()).toHaveLength(1);
+  });
+
+  it("not after words nobody asked for: only after a reply to its owner, in their own conversation", async () => {
+    const w = await owned("dg_unasked");
+    await learnt(w, "不吃香菜");
+    await exchange(w, "在吗", "在。", NOT_NOW);
+    await age(w, 1);
+    // The same reply, had the Agent spoken by itself.
+    await db.query("update agent_runs set lane = 'proactive' where agent_id = $1 and purpose = 'reply'", [w.agent.id]);
+    memory().noted(w.agent.id, w.conv);
+    await memory().idle();
+    expect(digestCalls()).toHaveLength(1);
+  });
+});
+
+describe("once, and to whom", () => {
+  it("seven of the owner's days apart, each time only what was learned since", async () => {
+    const { w } = await mentioned("dg_week");
+    await exchange(w, "还有", "你说。");
+    await age(w, 6);
+    await learnt(w, "喜欢爬山", { days: 1 });
+    await exchange(w, "今天呢", "也在。");
+    expect(digestCalls()).toHaveLength(1);
+    await age(w, 1);
+    await exchange(w, "又来了", "在。", mentions("对了，你喜欢爬山，我记着呢。"));
+    expect(digestCalls()).toHaveLength(2);
+    expect(JSON.parse(textOf(digestCalls()[1]!)).learned.map((l: { text: string }) => l.text)).toEqual(["喜欢爬山"]);
+    expect(await cards(w)).toHaveLength(2);
+    // Nothing new since: nothing to say, whatever the day.
+    await age(w, 7);
+    await exchange(w, "在不在", "在。");
+    expect(digestCalls()).toHaveLength(2);
+  });
+
+  it("two processes, or a restart in the middle of the call: the day's one try is taken in the database, so it is asked and said once", async () => {
+    const w = await owned("dg_two");
+    await learnt(w, "不吃香菜");
+    // The reply is posted with the feature closed, so the two "processes" below both start from the same moment.
+    learn().digestTesters = [];
+    await exchange(w, "在吗", "在。");
+    learn().digestTesters = [w.owner.id];
+    const deps = { db, config: app.deps.config, models: gateway, judge, log: app.log, inFlight: new Set<string>(), conversations: app.deps.conversations, now: Date.now };
+    const job = { kind: "digest", agentId: w.agent.id, conversationId: w.conv } as const;
+    gateway.reply(mentions(WORDS));
+    const ctx = { closing: new AbortController().signal };
+    await Promise.all([runDigestJob(deps as never, job, ctx), runDigestJob(deps as never, job, ctx)]);
+    expect(digestCalls()).toHaveLength(1);
+    expect(await cards(w)).toHaveLength(1);
+    expect(await stats()).toEqual({ digest_said: 1 });
+
+    // Stopped after the try was taken and before anything was said: that day it stays quiet.
+    const late = await owned("dg_two_b");
+    await learnt(late, "住在杭州");
+    await db.query("insert into lesson_digests (agent_id, owner_id, week, items_total) values ($1, $2, (now() at time zone 'UTC')::date, 0)", [late.agent.id, late.owner.id]);
+    await exchange(late, "在吗", "在。");
+    expect(digestCalls()).toHaveLength(1);
+  });
+
+  it("not for an owner who is no tester, not with it off, not for an Agent told 以后不用说, nor one without a persona, nor one another program speaks for; open to everyone, for anyone", async () => {
+    const outsider = await owned("dg_out", { tester: false });
+    const muted = await owned("dg_muted");
+    const plain = await owned("dg_plain");
+    const external = await owned("dg_ext");
+    for (const w of [outsider, muted, plain, external]) await learnt(w, "不吃香菜");
+    expect((await api(app, muted.owner, "PATCH", `/api/agents/${muted.agent.id}`, { learnedDigest: false })).status).toBe(200);
+    await db.query("update agents set persona = '' where principal_id = $1", [plain.agent.id]);
+    for (const w of [outsider, muted, plain]) await exchange(w, "在吗", "在。");
+    await exchange(external, "在吗", "在。", NOT_NOW);
+    await age(external, 1);
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [external.agent.id]);
+    memory().noted(external.agent.id, external.conv);
+    await memory().idle();
+    expect(digestCalls()).toHaveLength(1);
+    expect(await stats()).toEqual({ digest_muted: 1, digest_not_now: 1 });
+    // Saying it again counts nothing; someone else's Agent is not there to be told.
+    expect((await api(app, muted.owner, "PATCH", `/api/agents/${muted.agent.id}`, { learnedDigest: false })).status).toBe(200);
+    expect((await api(app, outsider.owner, "PATCH", `/api/agents/${muted.agent.id}`, { learnedDigest: false })).status).toBe(404);
+    expect(await stats()).toEqual({ digest_muted: 1, digest_not_now: 1 });
+
+    learn().digest = "off";
+    await exchange(outsider, "在吗", "在。");
+    expect(digestCalls()).toHaveLength(1);
+    learn().digest = "on";
+    learn().digestTesters = [];
+    await exchange(outsider, "还在吗", "在。", mentions(WORDS));
+    expect(await cards(outsider)).toHaveLength(1);
+  });
+});
+
+describe("what is left of it afterwards", () => {
+  it("is in nothing a model reads: not the next reply, not the review's input, not the summary's", async () => {
+    const { w } = await mentioned("dg_inert");
     const reviewsBefore = gateway.calls.length;
-    await quiet();
+    await exchange(w, "不对，是周六", "记错了，是周六。");
+    expect(JSON.stringify(replyCalls().at(-1))).not.toContain(WORDS);
+
+    gateway.reply(JSON.stringify({ ops: [] }));
+    clock.advance(10 * MIN);
+    await memory().idle();
     const review = gateway.calls.slice(reviewsBefore).find((c) => c.system.includes("记忆整理员"))!;
-    expect(textOf(review)).not.toContain("这周我记住了");
-    expect(textOf(review)).not.toContain("这周记下的");
+    expect(textOf(review)).not.toContain(WORDS);
+    expect(textOf(review)).not.toContain("最近记下的");
     const placed = await readPlaced(db, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, group: false }, 0, 1_000_000, 100);
     expect(placed.length).toBeGreaterThan(0);
-    expect(JSON.stringify(placed)).not.toContain("这周");
+    expect(JSON.stringify(placed)).not.toMatch(/最近记下的|我还记得/);
   });
 
-  it("a note of it taken back before it was said: it is never said", async () => {
-    const w = await owned("dg_gone");
-    const ids = await three(w);
-    await exchange(w, "早", "早。");
-    await quiet();
-    await sweep();
-    expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${ids[0]}`)).status).toBeLessThan(300);
-    await exchange(w, "在吗", "在。");
-    expect(await cards(w)).toEqual([]);
-    expect(await digests(w)).toEqual([{ id: expect.any(String), text: null, items_total: 3, delivered: false, items: 2 }]);
-  });
-
-  it("a note of it taken back or changed afterwards: the words are no longer sent (and are cleared by the next sweep); the card keeps the notes still there", async () => {
-    const { w, ids } = await delivered("dg_after");
+  it("a note of it taken back or changed: the words are no longer sent, and the clean-up clears them even with it off; the notes still there stay", async () => {
+    const { w, ids } = await mentioned("dg_after");
     expect((await cards(w))[0]!.system.card.text).toBe(WORDS);
-    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${ids[1]}`, { text: "住在上海" })).status).toBe(200);
+    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${ids[1]}`, { text: "周六要交稿" })).status).toBe(200);
     let card = (await cards(w))[0]!.system.card;
     expect(card.text).toBeNull();
     // (The corrected note is sorted again: listed as it reads now, or counted in the vault — never as it read.)
-    expect(card.items.length + card.vault).toBe(3);
-    expect(JSON.stringify(card)).not.toContain("住在杭州");
+    expect(card.items.length + card.vault).toBe(2);
+    expect(JSON.stringify(card)).not.toContain("周五要交稿");
+    await exchange(w, "嗯", "好。");
+    expect(JSON.stringify(replyCalls().at(-1))).not.toContain(WORDS);
     expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${ids[0]}`)).status).toBeLessThan(300);
     card = (await cards(w))[0]!.system.card;
-    expect(card.text).toBeNull();
-    expect(card.items.length + card.vault).toBe(2);
     expect(card.items.map((i: { id: string }) => i.id)).not.toContain(ids[0]);
-    expect((await digests(w))[0]!.text).toBe(WORDS);
-    await quiet();
-    await sweep(null);
-    expect((await digests(w))[0]!.text).toBeNull();
+    expect((await rowsOf(w))[0]!.text).toBe(WORDS);
+    learn().digest = "off";
+    await sweepMemoryChanges(db);
+    expect((await rowsOf(w))[0]).toMatchObject({ text: null, said: true });
     // Every note gone: nothing of the notice is sent.
-    for (const id of [ids[1], ids[2]]) expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${id}`)).status).toBeLessThan(300);
+    expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${ids[1]}`)).status).toBeLessThan(300);
     expect(await cards(w)).toEqual([]);
   });
 
-  it("memory switched off: the Agent's digests are deleted in the switch, and the notice is sent to nobody", async () => {
-    const { w } = await delivered("dg_switch");
+  it("memory switched off: the rows are deleted in the switch, and the notice is sent to nobody", async () => {
+    const { w } = await mentioned("dg_switch");
     expect(await cards(w)).toHaveLength(1);
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: false })).status).toBe(200);
-    expect(await digests(w)).toEqual([]);
-    expect(await cards(w)).toEqual([]);
-    expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: true })).status).toBe(200);
+    expect(await rowsOf(w)).toEqual([]);
     expect(await cards(w)).toEqual([]);
   });
 
-  it("以后不用说: one not yet said is never said, the card says it is muted, and saying it again is one PATCH back", async () => {
-    const { w } = await delivered("dg_mute");
+  it("以后不用说: the card says it is muted, nothing more is asked, and it is one PATCH back", async () => {
+    const { w } = await mentioned("dg_mute");
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { learnedDigest: false })).status).toBe(200);
     expect((await cards(w))[0]!.system.card.muted).toBe(true);
+    await age(w, 7);
+    await learnt(w, "喜欢爬山", { days: 1 });
+    await exchange(w, "在吗", "在。");
+    expect(digestCalls()).toHaveLength(1);
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { learnedDigest: true })).status).toBe(200);
     expect((await cards(w))[0]!.system.card.muted).toBe(false);
-    expect(await stats()).toEqual({ digest_muted: 1, digest_written: 1 });
-
-    const late = await owned("dg_mute2");
-    await three(late);
-    await exchange(late, "早", "早。");
-    await quiet();
-    await sweep();
-    expect(await digests(late)).toHaveLength(1);
-    expect((await api(app, late.owner, "PATCH", `/api/agents/${late.agent.id}`, { learnedDigest: false })).status).toBe(200);
-    await exchange(late, "在吗", "在。");
-    expect(await cards(late)).toEqual([]);
   });
 
-  it("a digest call that answers nothing usable, or too long for its column, writes nothing", async () => {
-    const w = await owned("dg_long");
-    await three(w);
-    await exchange(w, "早", "早。");
-    await quiet();
-    await sweep("字".repeat(3001));
+  it("rows of the form before this one: one written and never said is never said and goes with the clean-up; one that was said reads as it did, and starts the week", async () => {
+    const w = await owned("dg_old");
+    const id = await learnt(w, "不吃香菜", { days: 3 });
+    const old = async (daysAgo: number, said: boolean) => {
+      const row = (await db.query<{ id: string }>(
+        `insert into lesson_digests (agent_id, owner_id, week, text, items_total, created_at, delivered_at)
+         values ($1, $2, (now() at time zone 'UTC')::date - $3::int, '这周我记住了你不吃香菜。', 1, now() - $3::int * interval '1 day', case when $4 then now() - $3::int * interval '1 day' end) returning id`,
+        [w.agent.id, w.owner.id, daysAgo, said],
+      )).rows[0]!.id;
+      await db.query("insert into lesson_digest_items (digest_id, owner_note_id) values ($1, $2)", [row, id]);
+      return row;
+    };
+    const unsaid = await old(3, false);
+    await exchange(w, "在吗", "在。", NOT_NOW);
+    expect(await cards(w)).toEqual([]);
+    await sweepMemoryChanges(db);
+    expect((await rowsOf(w)).map((r) => r.id)).not.toContain(unsaid);
+    // (The clean-up leaves the day's try: it is what keeps the day to one.)
+    expect(await rowsOf(w)).toHaveLength(1);
+    await age(w, 1);
+    const said = await old(2, true);
+    await db.query(
+      "insert into messages (conversation_id, seq, sender_id, kind, body) select $1, max(seq) + 1, $2, 'system', $3::jsonb from messages where conversation_id = $1",
+      [w.conv, w.agent.id, JSON.stringify({ event: "learned_week", actorId: w.agent.id, digestId: said, text: "这周记下的" })],
+    );
+    await db.query("update conversations set seq = seq + 1 where id = $1", [w.conv]);
+    expect((await cards(w))[0]!.system.card.text).toBe("这周我记住了你不吃香菜。");
+    await exchange(w, "还在吗", "在。");
     expect(digestCalls()).toHaveLength(1);
-    expect(await digests(w)).toEqual([]);
-    expect(await stats()).toEqual({});
   });
 });

@@ -43,19 +43,7 @@ type Learner = { id: string; ownerId: string; memory: boolean; sharedNotes: bool
 
 /** What `agent` learned in the last `CHANGE_KEEP_DAYS` days, newest first; empty when its memory is off. Reads only. */
 export async function recentLearned(q: Queryable, agent: Learner, now: Date): Promise<Learned> {
-  const items = await read(q, agent, now);
-  return { items: items.map(({ createdAt: _c, ...item }) => item), week: items.filter((i) => thisWeek(i, now)).length };
-}
-
-/** Of what `recentLearned` lists, the notes first written in the last seven days — exactly the ones its `week` counts (the week's note, digest.ts). */
-export async function learnedThisWeek(q: Queryable, agent: Learner, now: Date): Promise<LearnedItem[]> {
-  return (await read(q, agent, now)).filter((i) => thisWeek(i, now)).map(({ createdAt: _c, ...item }) => item);
-}
-
-const thisWeek = (i: { createdAt: Date }, now: Date): boolean => i.createdAt.getTime() > now.getTime() - WEEK_MS;
-
-async function read(q: Queryable, agent: Learner, now: Date): Promise<Array<LearnedItem & { createdAt: Date }>> {
-  if (!agent.memory) return [];
+  if (!agent.memory) return { items: [], week: 0 };
   // In sequence: `q` may be one transaction client.
   const notes: Note[] = [...(agent.sharedNotes ? await listOwnerNotes(q, agent.ownerId) : []), ...(await listAgentNotes(q, agent.id))];
   const { rows } = await q.query<{ change_id: string; at: Date; how: "add" | "replace"; kind: string; note_id: string }>(
@@ -71,12 +59,15 @@ async function read(q: Queryable, agent: Learner, now: Date): Promise<Array<Lear
   const latest = new Map<string, (typeof rows)[number]>();
   for (const r of rows) if (!latest.has(key(r.kind, r.note_id))) latest.set(key(r.kind, r.note_id), r);
   const since = now.getTime() - CHANGE_KEEP_DAYS * 86_400_000;
-  const items: Array<LearnedItem & { createdAt: Date }> = [];
+  const items: LearnedItem[] = [];
+  let week = 0;
   for (const n of notes) {
     const change = latest.get(key(n.kind, n.id));
-    if (change) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: change.how, at: change.at, changeId: change.change_id, createdAt: n.createdAt });
-    else if (n.origin === "owner" && n.createdAt.getTime() > since) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: "manual", at: n.createdAt, changeId: null, createdAt: n.createdAt });
+    if (change) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: change.how, at: change.at, changeId: change.change_id });
+    else if (n.origin === "owner" && n.createdAt.getTime() > since) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: "manual", at: n.createdAt, changeId: null });
+    else continue;
+    if (n.createdAt.getTime() > now.getTime() - WEEK_MS) week++;
   }
   items.sort((a, b) => b.at.getTime() - a.at.getTime() || a.noteId.localeCompare(b.noteId));
-  return items;
+  return { items, week };
 }
