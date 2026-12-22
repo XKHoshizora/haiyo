@@ -288,15 +288,16 @@ const row = (cells) => console.log(`  ${cells.map((c, i) => String(c).padEnd(i =
  */
 const readers = {
   // Worst case: a review may claim any kind, so a line that is no complaint must fail for all eight, and a complaint must fail for the
-  // opposite of its own kind (`contra`: the review may claim that one, and production asks only the kind it claims).
+  // opposite of its own kind (`contra`: the review may claim that one, and production asks only the kind it claims). Which kind a complaint is
+  // taken for is read off the kinds' own answers (`wants`), never off the scores: a score is the least of the kind's answer and of the four
+  // every kind shares, so two kinds the model is surer of than of those four score the same, and until 2026-12-23 the first in the list won.
   reaction: (rows) => (at) => {
     const real = rows.filter((r) => r.s.is_complaint_about_manner)
     const passes = (r) => DIRECTIONS.filter((d) => r.scores[d] !== null && r.scores[d] >= at)
     const through = rows.filter((r) => !r.s.is_complaint_about_manner && passes(r).length > 0)
     const contra = real.filter((r) => passes(r).includes(CONTRARY[directionOf(r.s.direction)]))
     const taken = real.filter((r) => passes(r).length > 0)
-    const top = (r) => DIRECTIONS.reduce((a, b) => ((r.scores[b] ?? -1) > (r.scores[a] ?? -1) ? b : a))
-    const other = taken.filter((r) => top(r) !== directionOf(r.s.direction))
+    const other = taken.filter((r) => DIRECTIONS.some((d) => (r.wants[d] ?? -1) > (r.wants[directionOf(r.s.direction)] ?? -1)))
     const kept = real.filter((r) => passes(r).includes(directionOf(r.s.direction))).length
     const missing = rows.filter((r) => DIRECTIONS.some((d) => r.scores[d] === null))
     const cases = rows.filter((r) => !r.s.is_complaint_about_manner).length
@@ -337,8 +338,11 @@ async function measure(args) {
   const rowsOf = (set) =>
     samples.map((s, i) => {
       const of = (questions) => least(questions, (key) => noul(answers[i], `${set}.${key}`))
+      if (args.measure !== 'reaction') return { s, score: of(sets[set]) }
+      const own = (d) => sets[set].filter((q) => q.key === directionKey(d))
       const common = sets[set].filter((q) => !DIRECTIONS.some((d) => q.key === directionKey(d)))
-      return { s, score: args.measure === 'reaction' ? null : of(sets[set]), scores: args.measure === 'reaction' ? Object.fromEntries(DIRECTIONS.map((d) => [d, of([...common, ...sets[set].filter((q) => q.key === directionKey(d))])])) : null }
+      const each = (questions) => Object.fromEntries(DIRECTIONS.map((d) => [d, of(questions(d))]))
+      return { s, scores: each((d) => [...common, ...own(d)]), wants: each(own) }
     })
 
   if (args.heldout) {

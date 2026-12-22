@@ -129,6 +129,15 @@ describe("--measure", () => {
     expect((await run(["--measure", "reaction", "--heldout", "--dir", dir], { JUDGE_URL: url, JUDGE_KEY: "k" })).code).toBe(2);
   });
 
+  it("reaction: a complaint is of the kind the model is surest of, though the questions every kind shares hold both to one score", async () => {
+    const dir = folder({ "style-reaction": [line("好冷淡", "tone"), line("真冷淡", "tone"), line("明天呢", null), line("后天呢", null)] });
+    // (Its own four answers at 0.85: "plainer", earlier in the list, and "tone" both score 0.85.)
+    const judge = (wants: Record<string, number>) => serve((body) => answers(body, (key) => (key === "task" || key === "once" ? 0.05 : key.startsWith("wants_") ? (wants[key] ?? 0.1) : body.state.owner_line!.includes("冷淡") ? 0.85 : 0.1)));
+    const held = async (wants: Record<string, number>) => run(["--measure", "reaction", "--heldout", "--at", "0.8", "--dir", dir], { JUDGE_URL: (await judge(wants)).url, JUDGE_KEY: "k" });
+    expect(await held({ wants_plainer: 0.9, wants_tone: 0.97 })).toMatchObject({ code: 0, out: expect.stringMatching(/方向认错 0%[\s\S]*PASS/) });
+    expect(await held({ wants_plainer: 0.97, wants_tone: 0.9 })).toMatchObject({ code: 1, out: expect.stringMatching(/方向认错 100%[\s\S]*style-reaction-1[\s\S]*FAIL/) });
+  });
+
   it("persona: the highest step that misses no contradiction; a model that gives none leaves no threshold, and no key is printed", async () => {
     const dir = folder({ "style-persona": [0.72, 0.7, 0.2, 0.2].map((p, i) => ({ persona: `爱长谈${i}`, habit: `短一点 ${p}`, opposite: p > 0.5 })) });
     const ok = await serve((body) => answers(body, () => Number(body.state.habit!.split(" ")[1])));
