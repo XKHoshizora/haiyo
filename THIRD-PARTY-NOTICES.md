@@ -6,7 +6,7 @@ Haiyo 自有代码采用 MIT（见 [LICENSE](LICENSE)）。第三方组件的版
 
 | 应用 | 生产依赖（按锁文件安装位置计） |
 | --- | ---: |
-| app/service | 241 |
+| app/service | 238 |
 | app/web | 214 |
 | app/admin | 75 |
 | app/connector | 0 |
@@ -139,15 +139,12 @@ DSH 插件使用宿主提供的 React。当前目录树没有 iOS 原生壳。�
 
 | 包或资源 | 版本或来源 | 使用位置 |
 | --- | --- | --- |
-| @isaacs/nonrecursive-glob-match | 1.1.0 | app/service |
-| glob | 13.0.7 | app/service |
-| glob | 14.0.6 | app/service |
-| lru-cache | 11.5.3 | app/service |
-| minimatch | 10.2.6 | app/service |
-| minimatch | 11.0.13 | app/service |
+| @isaacs/nonrecursive-glob-match | 1.1.10 | app/service |
+| glob | 14.0.9 | app/service |
+| lru-cache | 11.6.6 | app/service |
+| minimatch | 11.0.22 | app/service |
 | minipass | 7.1.3 | app/service |
-| path-scurry | 2.0.2 | app/service |
-| path-scurry | 3.0.0 | app/service |
+| path-scurry | 3.0.3 | app/service |
 
 ## EPL-2.0 OR GPL-3.0-or-later
 
@@ -378,7 +375,7 @@ DSH 插件使用宿主提供的 React。当前目录树没有 iOS 原生壳。�
 | better-auth | 1.7.25 | app/service |
 | better-call | 1.4.5 | app/service |
 | bowser | 2.15.0 | app/service |
-| brace-expansion | 5.0.13 | app/service |
+| brace-expansion | 5.1.6 | app/service |
 | brotli | 2.2.0 | app/service |
 | buffer | 5.6.0 | app/service |
 | ccount | 2.0.1 | app/web |
@@ -506,7 +503,7 @@ DSH 插件使用宿主提供的 React。当前目录树没有 iOS 原生壳。�
 | ms | 2.1.3 | app/service, app/web |
 | nanoid | 6.0.2 | app/service |
 | nanostores | 1.5.5 | app/service |
-| node-pg-migrate | 9.0.0 | app/service |
+| node-pg-migrate | 9.0.1 | app/service |
 | on-exit-leak-free | 2.1.2 | app/service |
 | openapi-types | 12.1.3 | app/service |
 | package-manager-detector | 1.10.0 | app/web |
