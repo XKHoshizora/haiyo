@@ -54,5 +54,4 @@ describe("the opening of a document", () => {
     expect(previewFromText("pptx", "## 第 1 页\n \n")).toBeNull();
     for (const kind of ["docx", "text"] as const) expect(previewFromText(kind, text)).toStrictEqual({ title: "## 第 1 页", lines: ["封面", "## 第 2 页", "目录"] });
   });
-  });
 });
