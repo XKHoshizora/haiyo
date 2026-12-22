@@ -5,7 +5,7 @@ import type { SiteModel } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { inSearchBudget } from "../messages/search.ts";
 import { formatPoints, siteDay } from "../accounts/store.ts";
-import { siteModelSpend } from "../metering/site-spend.ts";
+import { siteSpend, type SpendPart } from "../metering/site-spend.ts";
 import { catalogSchedule } from "../providers/catalog-refresh.ts";
 import { keyMaySend } from "../providers/interfaces.ts";
 import { modelHints } from "../providers/hints.ts";
@@ -98,8 +98,8 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         )
       ).rows,
       linked: (await t.query("select 1 from operators where id = $1 and link_confirmed_at is not null", [s.operatorId])).rowCount === 1,
-      // What the site spent on its models a day (metering/site-spend.ts): today and the 6 site days before it that spent anything.
-      spend: await siteModelSpend(t, config, now, 7),
+      // What the site spent a day (metering/site-spend.ts): today and the 6 site days before it that spent anything.
+      spend: await siteSpend(t, config, now, 7),
     }));
     const keys = app.deps.siteKeys;
     const body = bodyOf(live);
@@ -180,6 +180,8 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     // (Micro-dollars are written as micro-points are: exact, at most six decimals.)
     const days = read.spend.map((d) => ({ day: d.day, usd: formatPoints(d.microUsd), estimated: d.estimated }));
     const today = days.find((d) => d.day === siteDay(now, config.siteTimezone));
+    const parts = read.spend.find((d) => d.day === today?.day)?.parts;
+    const part = (p: SpendPart) => formatPoints(parts?.[p] ?? 0n);
     void reply.header("cache-control", "no-store");
     return {
       version: live?.id ?? null,
@@ -187,9 +189,15 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       versions: [...read.versions.map((v) => ({ id: v.id, at: v.at.toISOString(), command: v.command })), { id: "0", at: null, command: null }],
       // Whether the catalogue knows official prices yet, and when it is read again (a price not known now may be known then).
       prices: { known: pricesKnown(), nextAt: schedule.nextAt?.toISOString() ?? null },
-      // What the site spent on these models, in US dollars, newest first (each saying whether it holds an estimate: a call whose usage
-      // its upstream did not report), and the day's amount operators are warned at (`SITE_MODELS_WARN_USD_PER_DAY`, null: none).
-      spent: { today: today?.usd ?? "0", todayEstimated: today?.estimated ?? false, days, warnUsdPerDay: config.siteModelsWarnUsdPerDay },
+      // Everything the site spent, in US dollars, newest first (each saying whether some of it is an estimate), today's by part, and the
+      // day's amount operators are warned at (`SITE_MODELS_WARN_USD_PER_DAY`, null: none).
+      spent: {
+        today: today?.usd ?? "0",
+        todayEstimated: today?.estimated ?? false,
+        parts: { models: part("models"), searches: part("searches"), pictures: part("pictures"), judgements: part("judgements") },
+        days,
+        warnUsdPerDay: config.siteModelsWarnUsdPerDay,
+      },
       linked: read.linked,
       models,
       jobs: { memory: job(config.siteJobs?.memory, memoryModel(config)), look: job(config.siteJobs?.look, lookWriterModel(config)) },

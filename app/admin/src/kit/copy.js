@@ -1,4 +1,4 @@
-import { NUMBERS, REASONS, TRIAL_LINES } from "../../../shared/admin-copy.mjs";
+import { NUMBERS, REASONS, SPEND_PARTS, TRIAL_LINES } from "../../../shared/admin-copy.mjs";
 
 /**
  * The back office's fixed copy (plain Simplified Chinese, each line saying what is true or what to do next). The design's own strings
@@ -144,19 +144,21 @@ export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问
  * himself, often on a phone. What a choice does, never how; a model is named by its name, a vendor by its own.
  */
 /**
- * What the site itself spent on these models, worked out at the prices on the page (one point is $0.001 of the vendor's list price).
- * `spent`: the service's (app/service/src/admin/reads/routes.ts), US dollars as decimal strings. A figure that holds a call whose usage
- * the vendor did not report (the service counted its characters instead: `todayEstimated`, a day's `estimated`) is said with 约.
+ * Everything the site itself spent, today by where it went: its models at the prices on the page (one point is $0.001 of the vendor's list
+ * price), searches, pictures and judgements. `spent`: the service's (app/service/src/admin/site-routes.ts), US dollars as decimal strings.
+ * A figure some of which was worked out — pictures and judgements always, a call whose usage the vendor did not report — is said with 约.
  */
 export function siteSpendLine(spent) {
   const usd = (n) => (n > 0 && n < 0.01 ? "不到 $0.01" : `$${n.toFixed(2)}`);
   const week = spent.days.reduce((sum, d) => sum + Number(d.usd), 0);
-  const today = spent.todayEstimated === true;
   const inWeek = spent.days.some((d) => d.estimated === true);
-  const about = (yes) => (yes ? "约 " : " ");
-  const guessed = today || inWeek ? "带“约”的有服务商没报用量、按字数估的调用；" : "";
-  const warn = spent.warnUsdPerDay === null ? "" : `一天花到 $${spent.warnUsdPerDay} 的 80% 和 100% 时，服务日志里各提醒一次，不影响任何人使用。`;
-  return `本站今天在这些模型上花了${about(today)}${usd(Number(spent.today))}，最近 7 天${about(inWeek)}${usd(week)}（按下面的价格折算，1 点是 $0.001；${guessed}不含联网搜索和画图）。${warn}`;
+  /** 「约 $1.25」, 「约不到 $0.01」; without 约, a space before the figure. */
+  const said = (n, about) => `${about ? "约" : ""}${n > 0 && n < 0.01 ? "" : " "}${usd(n)}`;
+  const parts = SPEND_PARTS.filter((p) => Number(spent.parts[p.key]) > 0).map((p) => `${p.label}${said(Number(spent.parts[p.key]), p.about)}`);
+  const where = parts.length > 0 ? `（${parts.join("，")}）` : "";
+  const warn = spent.warnUsdPerDay === null ? "" : `一天花到 $${spent.warnUsdPerDay} 的 80% 和 100% 时会发邮件提醒，不影响任何人使用。`;
+  const line = `本站今天花了${said(Number(spent.today), spent.todayEstimated === true)}${where}，最近 7 天${said(week, inWeek)}。`;
+  return `${line}聊天按下面的价格折算，1 点是 $0.001。${line.includes("约") ? "带“约”的是按大概的用量或单价算的。" : ""}${warn}`;
 }
 export const tierLabel = (tier) => ({ free: "免费", paid: "付费", none: "不花点数" })[tier];
 /** The choices the service says a model has (app/service/src/admin/commands/site.ts `tiersFor`). */
@@ -219,6 +221,8 @@ export const recipientLine = (vendor) => `大家用它聊天时，内容会发�
  * 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the free points a day, others' daily part, memory's daily amount and two prices,
  * changed over the deployment's own values. Every name is said as what it is for a person, never as the variable behind it.
  */
+/** How the day is going (`people`: the service's two counts): what the numbers below are judged by. */
+export const peopleLine = ({ came, usedUp }) => `今天来过 ${came} 人，${usedUp === 0 ? "没有人用完免费点数" : `有 ${usedUp} 人用完了免费点数`}。`;
 export const SITE_NUMBERS_LINE = "改每天的数量，从下次恢复时起生效，今天谁的点数都不变，在那之前可以撤回；改价格，从下一条回复起生效，已经开始的回复仍按开始时的价格。";
 /** The numbers by the service's names (app/service/src/site-numbers.ts SITE_NUMBER_NAMES): what each is, and one line of what it does. */
 export const numberLabel = (name) => NUMBERS[name]?.label ?? name;

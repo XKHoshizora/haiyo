@@ -102,7 +102,8 @@ values among \`low\`, \`medium\`, \`high\`, \`xhigh\`, \`max\`, when it has them
 \`true\` (absent: no, or the catalogue does not say): \`tools\` (the catalogue's \`tool_call\`), \`audioIn\` and \`videoIn\`
 (takes audio, video), \`imageOut\`, \`videoOut\` and \`audioOut\` (answers with images, video, audio). And \`cost\`, when the catalogue gives
 both halves: the lab's official price, \`{input, output}\` in US dollars per million tokens (what the site's own models' points
-follow; never shown for a person's provider).
+follow; never shown for a person's provider), with \`costUpTo\`, the longest prompt in tokens it holds for, when the lab asks more
+for a longer one (a site model's window ends there).
 
 An ability is answered only for the model itself (its id, or the id without a \`-latest\` or date suffix), never for a
 name that merely starts with an id. This catalogue's \`tools\` reaches a client as \`reportedTools\`, beside the \`tools\` a

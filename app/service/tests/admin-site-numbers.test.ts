@@ -9,7 +9,7 @@ import { settle } from "../src/metering/settle.ts";
 import { othersLimitOf, othersReplyCeilingMicro } from "../src/metering/others.ts";
 import { lockPots } from "../src/metering/wallet.ts";
 import { nextDay, publishSiteNumbers, searchRoom, siteNumber } from "../src/site-numbers.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ESTIMATE, METER_ENV, meteredAgent, runningRun, type MeteredAgent } from "./helpers/metering.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Answer, type Owner } from "./helpers/operators.ts";
@@ -19,7 +19,7 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, type Answer, type Owner } fro
  * others' daily part, memory's daily amount and the search and picture prices with `siteNumber.set` / `siteNumber.clear`.
  * The page reads `GET /api/admin/site-numbers`. A daily amount changes at the next reset and can be taken back before; a price at once, and
  * a reply keeps the prices it was admitted at; typing errors are refused; every change is in the audit, its receipt and the page's list.
- * The deployment here: 200 points a day, 300 for others, 20 for memory, 13 a search (Exa's default), 25 a picture.
+ * The deployment here: 200 points a day, 300 for others, 20 for memory, 13 a search, 25 a picture.
  */
 
 const M = 1_000_000n;
@@ -29,6 +29,7 @@ const { app, db } = useApp({
     ...METER_ENV,
     RATE_LIMIT_SCALE: "1000",
     FREE_DAILY_POINTS: "200",
+    TOOLS: JSON.stringify({ web: { pointsMicroPerSearch: 13_000_000 } }),
     IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://pictures.example.test/v1", apiKeyEnv: "METER_UPSTREAM_KEY", pointsMicro: 25_000_000, costMicroUsd: 25_000 }, siteUsdPerDay: 5 }),
   },
   agentWorker: false,
@@ -100,7 +101,7 @@ describe("每日额度: the page", () => {
       ["picturePrice", "25", "25", "deployment", null, null],
     ]);
     expect(p.numbers.map((r: Row) => [r.name, r.kind, r.min, r.max, r.whole, r.available])).toEqual([
-      ["freeDaily", "daily", "50", "2000", true, true],
+      ["freeDaily", "daily", "50", "10000", true, true],
       ["othersDaily", "daily", "10", "2000", true, true],
       ["memoryDaily", "daily", "0", "200", true, true],
       ["searchPrice", "price", "0", "100", false, true],
@@ -109,6 +110,39 @@ describe("每日额度: the page", () => {
     // The search is off in this deployment (no engine): the page says the price is not used now.
     expect(p.rows.searchPrice!.on).toBe(false);
     expect(p.history).toEqual([]);
+  });
+});
+
+describe("每日额度: today's people", () => {
+  it("says how many came today and how many used up their free points, from the rows there are: who signed in or said something, whose day's use reached the amount", async () => {
+    const o = await enrolledOwner(app, db);
+    expect((await page(o)).people).toEqual({ came: 0, usedUp: 0 });
+    const signedIn = await signUp(people, "sn_came");
+    const spoke = await signUp(people, "sn_spoke");
+    const away = await signUp(people, "sn_away");
+    const { conversationId } = await befriend(people, spoke, away);
+    /** Two of them signed in days ago, and their sign-in was last extended then. */
+    const signedInLongAgo = () =>
+      db.query(`update "session" set "createdAt" = now() - interval '3 days', "updatedAt" = now() - interval '3 days'
+                 where "userId" in (select auth_user_id from principals where id = any($1::uuid[]))`, [[spoke.id, away.id]]);
+    await signedInLongAgo();
+    await db.query("update messages set created_at = now() - interval '3 days'");
+    expect((await page(o)).people).toEqual({ came: 1, usedUp: 0 });
+    expect((await api(people, spoke, "POST", `/api/conversations/${conversationId}/messages`, { text: "在吗", clientTxn: "sn-came" })).status).toBe(201);
+    // What was said counts by itself, whatever the request did to the sign-in. The one away did neither.
+    await signedInLongAgo();
+    expect((await page(o)).people).toEqual({ came: 2, usedUp: 0 });
+    const used = (who: Actor, day: string, micro: bigint) =>
+      db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, $3) on conflict (owner_id, day) do update set used_micro = excluded.used_micro", [who.id, day, micro.toString()]);
+    // The amount itself is used up; a little less is not; yesterday's is over. The one away counts: others' use of an Agent spends its owner's.
+    await used(signedIn, today(), 200n * M);
+    await used(spoke, today(), 200n * M - 1n);
+    await used(away, today(), 200n * M);
+    await used(spoke, yesterday(), 200n * M);
+    expect((await page(o)).people).toEqual({ came: 2, usedUp: 2 });
+    // Against today's amount, which a change waiting for the next reset does not move.
+    expect((await set(o, "freeDaily", null, 300n * M)).status).toBe(200);
+    expect((await page(o)).people).toEqual({ came: 2, usedUp: 2 });
   });
 });
 
@@ -320,7 +354,7 @@ describe("每日额度: a price", () => {
 describe("每日额度: refused, changing nothing", () => {
   it("outside the range, not whole points for a daily amount, more than threefold without the number typed again, another tab, another role, a picture's price while pictures are not priced", async () => {
     const o = await enrolledOwner(app, db);
-    expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 2000 之间的整数") });
+    expect((await set(o, "freeDaily", null, 49n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("50 到 10000 之间的整数") });
     expect((await set(o, "freeDaily", null, 300_500_000n)).json).toMatchObject({ error: "site_number_out_of_range" });
     expect((await set(o, "searchPrice", null, 101n * M)).json).toMatchObject({ error: "site_number_out_of_range", message: expect.stringContaining("最多 6 位小数") });
     for (const value of [-1, 1.5, "300"]) expect((await post(o, "siteNumber.set", body({ name: "freeDaily", expected: null, day: today(), value }))).json).toMatchObject({ error: "invalid_input" });

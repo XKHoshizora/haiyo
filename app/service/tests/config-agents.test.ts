@@ -461,9 +461,9 @@ describe("the proactive replies' configuration", () => {
 
 describe("the tools configuration", () => {
   /**
-   * The web search's defaults (lane websearch; the owner's rules, lane websearch2): off; Exa the engine; the price one
-   * value (13 points for Exa: its $0.013 estimate at one micro-USD to 1 000 micro-points); 3 a reply; no cap per owner;
-   * the site's money fuse ($20 a day).
+   * The web search's defaults (lane websearch; the owner's rules, lane websearch2): off; Exa the engine; the price what
+   * the site estimates one search costs, a point being $0.001 of the vendor's list price (7 points for Exa's $0.007);
+   * 3 a reply; no cap per owner; the site's money fuse ($20 a day).
    */
   const web = {
     enabled: false,
@@ -472,9 +472,9 @@ describe("the tools configuration", () => {
     apiKeyEnv: "WEB_SEARCH_API_KEY",
     model: "deepseek-flash",
     exaType: "auto",
-    pointsMicroPerSearch: 13_000_000,
+    pointsMicroPerSearch: 7_000_000,
     perReply: 3,
-    costMicroUsdPerSearch: 13_000,
+    costMicroUsdPerSearch: 7000,
     siteUsdPerDay: 20,
     maxAtOnce: 4,
     timeoutMs: 15_000,
@@ -491,6 +491,8 @@ describe("the tools configuration", () => {
       pointsMicroPerSearch: 0,
       exaType: "fast",
     });
+    // An estimate set alone sets the price too: they are one figure said in two units, and must not drift apart.
+    expect(loadConfig({ ...base, TOOLS: '{"web":{"costMicroUsdPerSearch":4000}}' }).tools.web).toEqual({ ...web, costMicroUsdPerSearch: 4000, pointsMicroPerSearch: 4_000_000 });
     // DeepSeek, chosen by configuration: its own address, key variable, estimate and price unless set — so a switch of
     // engine never sends one vendor's key to the other (review M5).
     expect(loadConfig({ ...base, TOOLS: '{"web":{"engine":"deepseek_messages"}}' }).tools.web).toEqual({
@@ -499,7 +501,7 @@ describe("the tools configuration", () => {
       baseUrl: "https://api.deepseek.com",
       apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY",
       costMicroUsdPerSearch: 2000,
-      pointsMicroPerSearch: 770_350,
+      pointsMicroPerSearch: 2_000_000,
     });
     expect(loadConfig({ ...base, TOOLS: '{"web":{"engine":"deepseek_messages","baseUrl":"https://api.deepseek.com/v2","pointsMicroPerSearch":5}}' }).tools.web).toMatchObject({
       baseUrl: "https://api.deepseek.com/v2",

@@ -1,8 +1,9 @@
-import { NUMBERS, REASONS } from "../../../shared/admin-copy.mjs";
+import { NUMBERS, REASONS, SPEND_PARTS } from "../../../shared/admin-copy.mjs";
 import { PRODUCT_NAME } from "../brand.ts";
 import { formatPoints } from "../accounts/store.ts";
 import { offsetName, siteDateTime } from "../agents/tools/clock.ts";
 import { RESET_PASSWORD_TTL_SECONDS } from "../auth/mail-copy.ts";
+import type { DaySpend } from "../metering/site-spend.ts";
 import { isSiteNumberName } from "../site-numbers.ts";
 import type { AuditRow } from "./audit.ts";
 import type { Receipt } from "./operations.ts";
@@ -139,14 +140,20 @@ export function modelAlertMail(id: string, failed: number, reason: string) {
   };
 }
 
-export function spendAlertMail(share: number, amount: number, spent: { microUsd: bigint; estimated: boolean }, closedDay?: string) {
+/** A day's money and where it went, in dollars: 「花了约 3.4 美元：聊天和记忆 2.1，画图约 0.75」, a part with nothing left out. */
+export function spentWords(spent: Omit<DaySpend, "day">): string {
+  const parts = SPEND_PARTS.filter((p) => spent.parts[p.key] > 0n).map((p) => `${p.label}${p.about ? "约" : ""} ${formatPoints(spent.parts[p.key])}`);
+  return `花了${spent.estimated ? "约" : ""} ${formatPoints(spent.microUsd)} 美元${parts.length > 0 ? `：${parts.join("，")}` : ""}`;
+}
+
+export function spendAlertMail(share: number, amount: number, spent: Omit<DaySpend, "day">, closedDay?: string) {
   const when = closedDay ? closedDay + " " : "今天";
   return {
-    subject: `${PRODUCT_NAME} 运营后台：${when}站点模型的花费已达到提醒金额的 ${share}%`,
+    subject: `${PRODUCT_NAME} 运营后台：${when}站点的花费已达到提醒金额的 ${share}%`,
     body: [
       "你好，",
-      `站点模型每天的提醒金额是 ${amount} 美元，${when}已达到这个金额的 ${share}%。`,
-      `${closedDay ? "当天" : "今天到目前为止"}花了 ${formatPoints(spent.microUsd)} 美元${spent.estimated ? "（估算）" : ""}。`,
+      `站点每天的提醒金额是 ${amount} 美元，${when}已达到这个金额的 ${share}%。`,
+      `${closedDay ? "当天" : "今天到目前为止"}${spentWords(spent)}。`,
       "这只是提醒，站点不会因此拒绝任何人。",
     ].join("\n"),
   };

@@ -164,6 +164,16 @@ export function officialPrice(raw: string): { input: number; output: number } | 
   return same ? { input: cost.input, output: cost.output } : null;
 }
 
+/**
+ * The longest prompt, in tokens, that `officialPrice` holds for: past it the vendor asks more for the whole request (Claude Haiku 5.5
+ * five times as much past 100 000). The shortest any lab that lists the id states; null: it holds for any length, or nothing is known.
+ */
+export function officialPriceUpTo(raw: string): number | null {
+  const id = findEntry(lastPart(raw))?.itself?.id;
+  const steps = id === undefined ? [] : catalogue().models.flatMap((m) => (m.id === id && m.costUpTo !== undefined ? [m.costUpTo] : []));
+  return steps.length > 0 ? Math.min(...steps) : null;
+}
+
 /** Null from `officialPrice` although the catalogue does state a price: labs that disagree, or one half of it. Somebody charges. */
 export function priceUnclear(raw: string): boolean {
   if (officialPrice(raw) !== null) return false;

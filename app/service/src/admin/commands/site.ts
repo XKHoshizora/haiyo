@@ -6,7 +6,7 @@ import type { Config, SiteModel } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { costsNothing } from "../../metering/prices.ts";
 import { providerAbilities, providerDefaultContext } from "../../models/resolve.ts";
-import { modelHints } from "../../providers/hints.ts";
+import { modelHints, officialPriceUpTo } from "../../providers/hints.ts";
 import { buildSite, deploymentOf, parseBody, type ModelEntry, type SiteBody, type SiteConnection } from "../../site-config.ts";
 import { clearSiteKey, connectionSlot, storeSiteKey, type SiteSecretRow } from "../../site-keys.ts";
 import { destination, processors } from "../../site-takeovers.ts";
@@ -42,8 +42,15 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
 
 /** The share of the vendor's official price that points follow, for the whole site (After review 2): 照厂商价. 额度与价格 chooses it later. */
 export const PRICE_SHARE = 1;
-/** The longest window a model of a connection is given (longer contexts cost more per token at some vendors: §5). */
+/** The longest window a model of a connection is given. */
 export const MAX_WINDOW = 200_000;
+/**
+ * The window of `model`, which itself has room for `own` tokens: no longer than `MAX_WINDOW`, and never past the prompt length its price
+ * holds for. A site model has ONE price per token, and a vendor whose price steps up asks the higher one for the whole request, so a
+ * reply past the step would cost the site several times what it is charged for. Ending the window there keeps the two equal; an older
+ * part of a long chat then leaves the window a little sooner, as it does on any model with less room.
+ */
+const windowOf = (model: string, own: number): number => Math.min(own, MAX_WINDOW, officialPriceUpTo(model) ?? MAX_WINDOW);
 
 const version = z.string().regex(/^[0-9]{1,19}$/).nullable();
 const modelId = z.string().min(1).max(64);
@@ -197,7 +204,7 @@ function connectionEntry(config: Pick<Config, "providerDefaultMaxOutputTokens" |
   if (!trial.listing.includes(choice.model) || tried === undefined || !tried.answered) throw new CommandRefused(400, "model_not_tried");
   const hints = modelHints(choice.model);
   const abilities = providerAbilities({ name: choice.model }, trial.protocol);
-  const contextTokens = Math.min(hints.contextTokens ?? providerDefaultContext(config), MAX_WINDOW);
+  const contextTokens = windowOf(choice.model, hints.contextTokens ?? providerDefaultContext(config));
   const maxOutputTokens = config.providerDefaultMaxOutputTokens;
   if (contextTokens <= maxOutputTokens) throw new CommandRefused(400, "model_window_small");
   const { official, price } = priceForTier(choice.model, choice.tier, { contextTokens, maxOutputTokens, tools: tried.tools });

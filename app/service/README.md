@@ -158,15 +158,16 @@ DeepSeek model reached through a proxy host needs the key in a variable of its o
 one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), optionally `cachedInputMicroPerToken` (input the
 vendor read from its prompt cache, never charged above the input price; absent: at the input price, as all input was before),
 `maxOutputTokens`, `contextTokens` (larger than
-`maxOutputTokens`, else start-up fails naming the model),
+`maxOutputTokens`, else start-up fails naming the model; no more than the prompt length its price holds for — Claude Haiku 5.5 asks
+five times as much for a whole request past 100 000 tokens, and the model has one price here),
 `vision`, `pdf`, `reasoning` (levels from `low`..`max`), and optionally `thinkingSwitch` (`true` for an `openai_chat`
 upstream that thinks unless told not to, such as DeepSeek: it is then sent `thinking: {"type": ...}`, see Calling a
 model; default false) and `tools` (whether its replies may be offered tools, Agents and runs, Tools in a reply; default
 true: every model is given them until it is known not to cope — set `false` for one measured unable; the service never
 changes it, a site model whose upstream refuses tools is only logged, Metrics in the log)), `FREE_DAILY_POINTS` (free
 daily allowance of site-model use, whole points, default 200),
-`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when what the
-site spent on those models reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
+`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when all the
+site spent that day — models, searches, pictures, judgements — reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
 `SITE_TIMEZONE` (IANA name whose midnight starts a new accounting day — the day allowances, limits and fuses count by — and
 nothing else; default `UTC`. What a person reads or an Agent is told as "now" is that person's own zone, The account's time
 zone), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
@@ -264,12 +265,11 @@ for DeepSeek —: it may only repeat that name, and any other is refused at star
 it was given, so no setting can send another variable — a service secret, the database's address, another vendor's key —
 to the engine or to a proxy; with `enabled` on and that variable empty the search is not offered and one
 line at start says so, as with a `siteUsdPerDay` below one search's `costMicroUsdPerSearch`, 0 among them), `exaType` (Exa's search type: `auto`, the
-default, `lite` or `fast`), `model` (DeepSeek's, default `deepseek-flash`), `pointsMicroPerSearch` (what one search
-costs the owner, fixed, in micro-points — the one value to retune when the engine changes; default by engine, a
-placeholder the product owner sets: 13 000 000 for Exa, its estimate of $0.013 at one micro-USD to 1 000 micro-points,
-the owner's ruling "one point is $0.001 of the upstream's list price"; 770 350 for DeepSeek, the first version's),
-`perReply` (1–20, default 3), `costMicroUsdPerSearch` (the site's estimate of one search's cost in micro-USD, default by
-engine: 13 000 for Exa — $7 a 1 000 searches and $1 a 1 000 pages for the highlights of 6 —, 2 000 for DeepSeek),
+default, `lite` or `fast`), `model` (DeepSeek's, default `deepseek-flash`), `costMicroUsdPerSearch` (the site's estimate of
+one search's cost in micro-USD, default by engine: 7 000 for Exa — $7 a 1 000 searches, the highlights of the first 10 results
+included —, 2 000 for DeepSeek, whose search is billed as its call's tokens alone), `pointsMicroPerSearch` (the most one search
+costs the owner, in micro-points; default that estimate at 1 000 micro-points a micro-USD, the owner's ruling "one point is
+$0.001 of the upstream's list price": 7 points for Exa, 2 for DeepSeek), `perReply` (1–20, default 3),
 `siteUsdPerDay` (the site's money fuse, USD a site day, default 20; Metering, A web search's price), `maxAtOnce` (engine
 calls at once in the service, default 4), `timeoutMs` (1 000–120 000, default 15 000), `maxResults` (1–20, default
 6)); the first version's `perOwnerPerDay` and `sitePerDay` are gone and refused at start, the error naming the key and
@@ -733,6 +733,8 @@ A model offered to no new people, or only to someone else, is left out of that p
 that read one variable get a copy each and never share a key afterwards, and nothing reads the deployment's entry for it again.
 Every site model's call carries its key's origins as `keyOrigins`. A connection's model's id is `<vendor>/<model>` (`other` for
 其他地址; 60 characters at most, else the model name's hash; `~2`… when taken), never an address, and never changes once given.
+Its window is the model's own, at most 200 000 tokens, and ends where the vendor's price steps up for a longer prompt (the
+catalogue's `costUpTo`): a site model has one price a token, so a reply never costs the vendor's higher one.
 - `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
   site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
   no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 8000 tokens in, 100 out), agents, usable,
@@ -741,9 +743,10 @@ Every site model's call carries its key's origins as `keyOrigins`. A connection'
   in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
   app/shared/official-endpoints.json — one per vendor and host, so a vendor with regions is one tile per region — and `other`
   (其他地址), each `{id, vendor, name, sub, host}`; `version` (a command's `expected`); `versions`: the last 20, newest first, each
-  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today` and, newest
+  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today`, by part in
+  `parts` `{models, searches, pictures, judgements}`, and, newest
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
-  for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the
+  for today): some of it was worked out rather than reported; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
   and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
   operator's own account is linked for 先只给我自己试.
@@ -787,6 +790,8 @@ models list's 每次约 n 点), which reads the entries published on the running
 amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
 (`agent_runs.search_price_micro`, `picture_price_micro`, migration 147), as it keeps its model's.
 - `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset), `timeZone` (`SITE_TIMEZONE`),
+  `people` `{came, usedUp}` (the day so far, counted from the rows there are: who signed in, had their sign-in extended or said
+  something; whose day's use in `free_usage` has reached the free amount),
   `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none), `searchesPerReply` (how many
   searches one reply may make, whatever their price) and one row per number — `value` (today's,
   in points), `deployed`, `source` (`deployment` | `backOffice`), `entry` (null when none), `next` (a change waiting for the next
@@ -1600,7 +1605,7 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
 - `{ "metric": "elsewhere_skipped", "runId" }`, once for each "not here, but elsewhere" lookup skipped because as many as
   may run at once (2) already did (Whispers, `found_elsewhere`): how often an owner gets no whisper for that reason alone
   (nothing of what was asked is logged).
-- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: what the site spent on its models
+- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: all the site spent that day
   has reached that share of `SITE_MODELS_WARN_USD_PER_DAY` (Metering, What the site spends on its models); with `"passed": [80, 100]`
   when it passed both since it was last read (one line). Nobody is refused.
 - The web search's (Agents and runs, Web search; Metering, A web search's price), only while the site offers it, never
@@ -4581,7 +4586,7 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   pictures sends its description and the chosen pictures to: that engine's vendor, Google for `gemini`, OpenAI for `openai`) and
   `pictureInputPoints` (about what each picture sent adds, `IMAGES.edit.inputPointsMicro` written as `picturePoints` is). Absent
   otherwise: the answer is exactly as before.
-- `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"13"`) — what the form says under 联网搜索 (每次约 n 点).
+- `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"7"`) — what the form says under 联网搜索 (每次约 n 点).
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group
   (`MEMORY.catchUpLines`) — what the client's question under 记忆 says.
@@ -9664,15 +9669,20 @@ on site and provider models alike; `GET /api/usage` shows them as their own line
 reply could not be stored) forgives the searches that answered too, as it forgives everything; their count stands. A reply that made none
 is settled exactly as before.
 
-**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`). A day's free allowances, the memory
-allowances and what is forgiven are the site's money, and their sum grows with the number of accounts. `siteModelSpend` sums what was
-really spent: each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
+**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`) — and on everything else. A day's free
+allowances, the memory allowances and what is forgiven are the site's money, and their sum grows with the number of accounts.
+`siteSpend` sums what the site paid a site day, in four parts: `models`, `searches` (the day's `web_search_days`: what the engine said
+each cost, else the estimate), `pictures` (`image_days`: each request at what one is configured to cost) and `judgements`
+(`judge_usage`'s calls at `JUDGEMENT_MICRO_USD`, 25 micro-USD each: about 600 tokens at $0.042 a million — the calls are counted, their
+size is not; a measured cost would be written where every judgement passes, `judge/client.ts` `ask`, into a column of its own). Not in
+it: the descriptions of Agents' looks (`look_days`), a few hundred calls a day at most, which keep no cost.
+`models` is each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
 true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a call that failed with nothing written (settled at 0,
 paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
 price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
-A day holding a call whose usage its upstream did not report (the record's `estimated`: the service counted characters) is an estimate
-and says so (`estimated`; 模型与功能 writes 约). Searches, pictures and the judgement model are not in it (each has its own
-figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`), and
+A day holding pictures, judgements or a call whose usage its upstream did not report (the record's `estimated`: the service counted
+characters) is an estimate and says so (`estimated`; 模型与功能 and the mails write 约). Calls on people's own keys are not the
+site's money. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`) and in the daily health mail, and
 with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
 "usdPerDay" }` (WARN), each once a site day (and again after a restart; both passed between two reads: one line, `"passed": [80, 100]`), read once a minute with the stale-run sweep — one indexed read of
 the day's records for the log, none without the number. With the back office enabled, the spending mail also checks the

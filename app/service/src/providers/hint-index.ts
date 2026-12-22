@@ -42,6 +42,7 @@ export const catalogEntry = z.strictObject({
   tools: z.literal(true).optional(),
   ...mediaAbilities,
   cost: z.strictObject({ input: z.number().min(0), output: z.number().min(0) }).optional(),
+  costUpTo: z.number().int().positive().optional(),
   costPartial: z.literal(true).optional(),
 });
 export type CatalogEntry = z.infer<typeof catalogEntry>;

@@ -15,6 +15,13 @@ export const TRIAL_LINES = {
   trial_gone: "试过的结果已经过期（10 分钟），请再试一次",
   key_needed_again: "这家的地址变了，原来的密钥不会发到新地址。请重新填写密钥",
 };
+/** Where a day's money of the site went, in the order it is said; `about`: worked out from what one is taken to cost. */
+export const SPEND_PARTS = [
+  { key: "models", label: "聊天和记忆", about: false },
+  { key: "searches", label: "联网搜索", about: false },
+  { key: "pictures", label: "画图", about: true },
+  { key: "judgements", label: "判断", about: true },
+];
 export const NUMBERS = {
   freeDaily: { label: "每人每天的免费点数", hint: "每个人每天免费用的点数，用完后再从余额扣。" },
   othersDaily: { label: "别人每天最多能用多少", hint: "别人用某人的 Agent，每天合计最多花掉这个人多少点；本人在自己的设置里改过的，按本人的。" },

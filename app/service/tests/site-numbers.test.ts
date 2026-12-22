@@ -94,7 +94,7 @@ describe("each number as the day and the back office make it", () => {
       { value: 10 * M },
       { value: 300 * M + 1 },
       { value: 300 * M, from: "2026-02-30", earlier: null },
-      { value: 300 * M, from: TOMORROW, earlier: 5000 * M },
+      { value: 300 * M, from: TOMORROW, earlier: 50_000 * M },
       { value: null, from: "2026-13-01", earlier: null },
     ]) {
       expect([bad, readableEntry("freeDaily", bad)]).toEqual([bad, null]);
@@ -106,7 +106,8 @@ describe("each number as the day and the back office make it", () => {
 
 describe("typing errors", () => {
   it("the range of each number, whole points for a daily amount", () => {
-    expect([inRange("freeDaily", 49n * 1_000_000n), inRange("freeDaily", 50n * 1_000_000n), inRange("freeDaily", 2000n * 1_000_000n), inRange("freeDaily", 2001n * 1_000_000n)]).toEqual([false, true, true, false]);
+    // Every amount in use or under discussion fits (300, 1 000 and 5 000), and each with one digit too many from 5 000 up does not.
+    expect([49n, 50n, 300n, 1000n, 5000n, 10_000n, 10_001n, 50_000n].map((points) => inRange("freeDaily", points * 1_000_000n))).toEqual([false, true, true, true, true, true, false, false]);
     expect([inRange("freeDaily", 300_500_000n), inRange("searchPrice", 7_500_000n), inRange("searchPrice", 0n), inRange("searchPrice", 100_000_001n)]).toEqual([false, true, true, false]);
     expect([inRange("memoryDaily", 0n), inRange("othersDaily", 9n * 1_000_000n), inRange("picturePrice", 500n * 1_000_000n)]).toEqual([true, false, true]);
   });

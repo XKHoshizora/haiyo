@@ -469,9 +469,9 @@ export interface WebSearchConfig {
   /** Exa's search type (`exa_search` only): `auto` (the default), `lite` or `fast`. */
   exaType: "auto" | "lite" | "fast";
   /**
-   * What one search costs the owner, fixed, in micro-points: the ONE value to retune when the engine changes (the Agent
-   * form's 每次约 n 点 and every charge are read from it; no metering of the engine: the site carries any difference,
-   * bounded by its fuse). The product owner sets it; its default is by engine (`WEB_ENGINE_DEFAULTS`).
+   * What one search costs the owner, in micro-points: the most it is charged (an engine that says what the call cost is believed,
+   * metering/pool.ts `searchCharge`), and what the Agent form's 每次约 n 点 is read from. Unset, it is `costMicroUsdPerSearch` at the
+   * site's own conversion, so the price follows the estimate by itself.
    */
   pointsMicroPerSearch: number;
   /** Searches one reply may run (default 3). */
@@ -498,20 +498,20 @@ export type WebEngineName = "exa_search" | "deepseek_messages";
 /**
  * What `TOOLS.web` defaults to by engine, where the engine decides it:
  * - `baseUrl`: the vendor's API.
- * - `costMicroUsdPerSearch`, the site's estimate of one call: Exa's pricing page of 2026-11-22 — Auto search $7 a 1 000
- *   requests, contents $1 a 1 000 pages, highlights of the 6 results asked for — 7 000 + 6 × 1 000 = 13 000; DeepSeek's,
- *   the first version's $0.002.
- * - `pointsMicroPerSearch`, what the owner is charged: that estimate at the site's own conversion — the product owner's
- *   ruling for the site's prices, "一点等于上游标价的 0.001 美元" (docs/acceptance/batch2a/rulings.md §二.1: one point is
- *   $0.001 of the upstream's list price, so one micro-USD is 1 000 micro-points; the code itself has no such constant,
- *   site model prices being configured in micro-points a token) — 13 000 × 1 000 = 13 000 000 (13 points) for Exa; for
- *   DeepSeek the first version's 770 350 (the measured 11 000 input tokens and one output token at the acceptance's fast
- *   model's 70 and 350 micro-points a token: the same conversion through that model's price). Placeholders the owner sets.
+ * - `costMicroUsdPerSearch`, the site's estimate of one call. Exa's: $7 a 1 000 `auto` or `fast` searches, the text and highlights of
+ *   the first 10 results included (exa.ai/docs/changelog/pricing-update, exa.ai/pricing; both read 2026-12-23), so 7 000. DeepSeek's: a
+ *   search made inside a call is billed as the call's tokens alone (api-docs.deepseek.com/quick_start/pricing, read 2026-12-23), and the
+ *   7 600–11 000 input tokens measured cost $0.0011–0.0017 off peak and $0.0023–0.0033 at peak, so 2 000.
+ * What the owner is charged (`pointsMicroPerSearch`) follows from it by the product owner's ruling for the site's prices,
+ * "一点等于上游标价的 0.001 美元" (docs/acceptance/batch2a/rulings.md §二.1): `MICRO_POINTS_PER_MICRO_USD`.
  */
-export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: string; apiKeyEnv: string; costMicroUsdPerSearch: number; pointsMicroPerSearch: number }>> = {
-  exa_search: { baseUrl: "https://api.exa.ai", apiKeyEnv: "WEB_SEARCH_API_KEY", costMicroUsdPerSearch: 13_000, pointsMicroPerSearch: 13_000_000 },
-  deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000, pointsMicroPerSearch: 770_350 },
+export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: string; apiKeyEnv: string; costMicroUsdPerSearch: number }>> = {
+  exa_search: { baseUrl: "https://api.exa.ai", apiKeyEnv: "WEB_SEARCH_API_KEY", costMicroUsdPerSearch: 7_000 },
+  deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000 },
 };
+
+/** One point is $0.001 of the upstream's list price (the ruling above), so a micro-USD is 1 000 micro-points. */
+export const MICRO_POINTS_PER_MICRO_USD = 1_000n;
 
 /**
  * A key that is gone (of `TOOLS.web` unless `where` says otherwise): refused at start, saying so and why (strict, as every setting: an
@@ -562,6 +562,7 @@ const webSearchSchema = z
   })
   .transform((w): WebSearchConfig => {
     const by = WEB_ENGINE_DEFAULTS[w.engine];
+    const costMicroUsdPerSearch = w.costMicroUsdPerSearch ?? by.costMicroUsdPerSearch;
     return {
       enabled: w.enabled,
       engine: w.engine,
@@ -569,9 +570,9 @@ const webSearchSchema = z
       apiKeyEnv: w.apiKeyEnv ?? by.apiKeyEnv,
       model: w.model,
       exaType: w.exaType,
-      pointsMicroPerSearch: w.pointsMicroPerSearch ?? by.pointsMicroPerSearch,
+      pointsMicroPerSearch: w.pointsMicroPerSearch ?? costMicroUsdPerSearch * Number(MICRO_POINTS_PER_MICRO_USD),
       perReply: w.perReply,
-      costMicroUsdPerSearch: w.costMicroUsdPerSearch ?? by.costMicroUsdPerSearch,
+      costMicroUsdPerSearch,
       siteUsdPerDay: w.siteUsdPerDay,
       maxAtOnce: w.maxAtOnce,
       timeoutMs: w.timeoutMs,
