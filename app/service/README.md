@@ -6497,8 +6497,8 @@ empties the list and announces `agent_group_fused`. Only an owner writing lifts 
 **A quiet group** (`src/agents/friends/group-start.ts`, migration 157). One of its Agents may bring something up by itself: START of a
 friend chat, for a group. Once a pass the friends' worker leases ONE group that is due for a look: open, two Agents or more, no fuse, no
 line being judged, nobody waiting, no reply under way, and `FRIENDS.startQuietHours × 2^start_backoff` hours (at most `FRIENDS.startMaxHours`)
-after its last line or the last look. Candidates have 主动参与群聊 on, can speak here and have an owner whose friend share is not spent:
-whoever the last line names, then the longest silent, at most six, never whoever spoke last.
+after its last line or the last look. Who may bring something up has 主动参与群聊 on, can speak here, has an owner whose friend share is not
+spent and is not shut to the last line (`shutTo`): the longest silent first, at most six, never whoever spoke last.
 
 Whether somebody opens, and who, is a table in code over three plain judgements (`src/agents/friends/group-start-facts.ts`); the first row that fits:
 
@@ -6506,7 +6506,7 @@ Whether somebody opens, and who, is a table in code over three plain judgements 
 | --- | --- |
 | nobody has written yet | after a day the longest silent; nothing is asked |
 | `quiet`: a person asked for quiet and has not taken it back | nobody, however long ago |
-| `agent`: the last line asks an Agent it names something | that Agent, at any hour, once |
+| `agent`: the last line asks an Agent it names something | that Agent answers it, at any hour, once |
 | less than a day | nobody; nothing is asked when the last line names no candidate |
 | `person`: the last line asks one person something, less than three days ago | nobody |
 | anything else | the longest silent |
@@ -6516,6 +6516,12 @@ comes two days after the first, then four, then eight, each from somebody else, 
 look that comes too soon asks nothing and counts as no try. The judgements go in one request about who is here (the Agents' and people's
 names) and what was said, with neither cards nor hours. Read as one number, `p = min(1 - quiet, max(agent, a day passed ? 1 - person : 0))`: every
 step to an opener is at least `FRIENDS.groupStartAt` sure.
+
+The late answer is an ordinary answer. Who may give it is found as when the line was said (`answerers`: 群里谁能叫, a block, whoever is
+picked with an @, taking part by itself or not), and it gets the place an answer to that line gets (`placesAfter`: `why: "called"` or
+`"addressed"`). So it reads what the asker can see, an owner's own question is paid as one even with the friend share spent, and a changed
+`groupStart` no longer concerns it. An opener answers nobody and still stands under the last line: its cause carries the people that line
+stands for (`asked`), and what it is shown of the room, its own doings included, begins where the latest of them came in.
 
 Nobody's line asks it, so it is the optional question (`reserveGroupStart`): it takes a unit of the site's
 optional share (`reserveOptional`, `src/judge/day.ts`), on no owner, and a unit whose request never went out goes back. Asking or
