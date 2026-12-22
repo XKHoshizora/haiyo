@@ -15,6 +15,7 @@ import { IconBtn } from "./primitives.jsx";
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
 
 const PDF = "application/pdf";
 
@@ -182,17 +183,21 @@ function PdfFile({ file }) {
   return (
     <div className="file-view-body" tabIndex={0} role="region" aria-label="文件内容">
       {Array.from({ length: doc.pages }, (_, i) => (
-        <PdfPage key={i} doc={doc} number={i + 1} onFail={() => setFailed(true)} />
+        <PdfPage key={i} file={file} doc={doc} number={i + 1} />
       ))}
     </div>
   );
 }
 
-/** A page's place, in its shape. It is drawn while it is within a screen of what is on screen, and its memory is given back when it is not. */
-function PdfPage({ doc, number, onFail }) {
+/**
+ * A page's place, in its shape. It is drawn while it is within a screen of what is on screen, and its memory is given back when it is not.
+ * One that cannot be drawn says so in its own place, and is tried again when the reader comes back to it.
+ */
+function PdfPage({ file, doc, number }) {
   const box = useRef(null);
   const [ratio, setRatio] = useState(doc.ratio);
   const [near, setNear] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const watcher = new IntersectionObserver((entries) => setNear(entries.at(-1).isIntersecting), { root: box.current.parentElement, rootMargin: "100% 0px" });
     watcher.observe(box.current);
@@ -200,9 +205,17 @@ function PdfPage({ doc, number, onFail }) {
   }, []);
   useEffect(() => {
     if (!near) return undefined;
+    setFailed(false);
     const drawing = doc.draw(number, box.current, setRatio);
-    drawing.done.catch(onFail);
+    drawing.done.catch(() => {
+      drawing.stop();
+      setFailed(true);
+    });
     return drawing.stop;
   }, [doc, number, near]);
-  return <div className="file-view-page" ref={box} role="img" aria-label={`第 ${number} 页`} style={{ aspectRatio: `1 / ${ratio}` }} />;
+  return (
+    <div className="file-view-page" ref={box} role={failed ? "group" : "img"} aria-label={`第 ${number} 页`} style={{ aspectRatio: `1 / ${ratio}` }}>
+      {failed && <Note file={file}>{NOT_THIS_PAGE}</Note>}
+    </div>
+  );
 }

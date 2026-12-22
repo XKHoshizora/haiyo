@@ -222,16 +222,32 @@ describe("a PDF", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("that does not load, or has a page that cannot be drawn, says the one line beside 下载", async () => {
+  it("that does not load says the one line beside 下载", async () => {
     pdf.openPdf = () => ({ ready: Promise.reject(new Error("broken")), close: () => {} });
     await openOne(contract(1));
     await vi.waitFor(() => expect(view().textContent).toContain(CANNOT_OPEN));
-    cleanup();
-    watchers.length = 0;
-    pdf.openPdf = () => ({ ready: Promise.resolve({ pages: 1, ratio: 1, draw: () => ({ done: Promise.reject(new Error("broken")), stop: () => {} }) }), close: () => {} });
-    await openOne(contract(2));
-    await vi.waitFor(() => expect(watchers).toHaveLength(1));
-    await near(1, true);
     expect(within(view()).getByText(CANNOT_OPEN).parentElement.querySelector("a").getAttribute("download")).toBe("合同.pdf");
+  });
+
+  it("one page that cannot be drawn says so in its own place, the others stay; come back to, it is tried again", async () => {
+    const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
+    let broken = true;
+    const stops = [vi.fn(), vi.fn(), vi.fn()];
+    const draw = vi.fn((number) => ({ done: number === 2 && broken ? Promise.reject(new Error("broken")) : Promise.resolve(), stop: stops[number - 1] }));
+    const close = vi.fn();
+    pdf.openPdf = () => ({ ready: Promise.resolve({ pages: 3, ratio: 1, draw }), close });
+    await openOne(contract(1));
+    await vi.waitFor(() => expect(watchers).toHaveLength(3));
+    for (const n of [1, 2, 3]) await near(n, true);
+    expect(watchers.map((w) => w.node.textContent.includes(NOT_THIS_PAGE))).toEqual([false, true, false]);
+    expect(within(watchers[1].node).getByRole("link").getAttribute("download")).toBe("合同.pdf");
+    expect(view().textContent).not.toContain(CANNOT_OPEN);
+    expect(within(view()).getAllByRole("img").map((page) => page.getAttribute("aria-label"))).toEqual(["第 1 页", "第 3 页"]);
+    expect([close, stops[0], stops[2]].map((stop) => stop.mock.calls.length)).toEqual([0, 0, 0]);
+    broken = false;
+    await near(2, false);
+    await near(2, true);
+    expect(draw.mock.calls.map(([n]) => n)).toEqual([1, 2, 3, 2]);
+    expect(view().textContent).not.toContain(NOT_THIS_PAGE);
   });
 });

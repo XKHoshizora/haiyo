@@ -62,8 +62,9 @@ which is for Node and never reaches a browser):
 - no text layer, no link layer, no scripting: a link in somebody's PDF cannot move the app (the iOS shell review's R3-3).
 - the page's policy forbids WebAssembly: pdf.js runs with its JavaScript decoders (the option that turns wasm off; the worker checks a
   scanned-image PDF fixture draws).
-- **an older browser** (pdf.js 6 needs what Safari 17.4 brought; the app still supports 16.4) or any failure to load or draw: the one
+- **an older browser** (pdf.js 6 needs what Safari 17.4 brought; the app still supports 16.4) or any failure to load: the one
   line beside 下载. Nothing is polyfilled.
+- a single page that cannot be drawn says so in its own place, the others stay (2026-12-23; it used to take the whole file away).
 
 ## What it costs
 
