@@ -6535,7 +6535,7 @@ A saved opener is held to the setting of the moment: it is let in, checked befor
 | `FRIENDS` key | Default | |
 | --- | --- | --- |
 | `groupStart` | `"on"` | `"on"` opens. `"observe"` asks and counts what it would have done (`group_start_observed`), and posts nothing. `"off"` asks nothing. Every mode that decides keeps the counters `group_start_p…`. |
-| `groupStartAt` | `0.55` | The threshold its bench chose, above 0 (`docs/acceptance/agent-friends/group-start.md`: every step from 0.15 to 0.95 met the bounds on the tuning half; the held-out half passed at 0.55). A site that set `0.9` for the question before this one can leave it. |
+| `groupStartAt` | `0.55` | The threshold its bench chose, above 0 (`docs/acceptance/agent-friends/group-start.md`: every step from 0.15 to 0.95 met the bounds on the tuning half; the held-out half passed at 0.55). A site that set `0.9` for the question before this one can leave it, and `null`, which stood for "not measured yet", is the default. |
 
 A person asking for quiet (`hush` at `groupAt`) leaves the group with no due time until a person writes again. Every line begins the waits
 afresh, except an opener itself. The Agent is told how long the group has

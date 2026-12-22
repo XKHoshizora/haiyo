@@ -60,5 +60,9 @@ describe("FRIENDS", () => {
     expect(() => loadConfig({ ...base, FRIENDS: '{"groupStartAt":0}' })).toThrow(/groupStartAt/);
     expect(loadConfig({ ...base, FRIENDS: '{"groupStart":"on","groupStartAt":0.9}' }).friends).toMatchObject({ groupStart: "on", groupStartAt: 0.9 });
     expect(loadConfig({ ...base, FRIENDS: '{"groupStart":"observe"}' }).friends).toMatchObject({ groupStart: "observe", groupStartAt: 0.55 });
+    // Null said "not measured yet" while it was not. It is now, and a site that still says so starts.
+    for (const mode of ["on", "observe", "off"]) {
+      expect(loadConfig({ ...base, FRIENDS: `{"groupStart":"${mode}","groupStartAt":null}` }).friends).toMatchObject({ groupStart: mode, groupStartAt: 0.55 });
+    }
   });
 });
