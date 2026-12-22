@@ -93,6 +93,29 @@ describe("which cards open", () => {
   });
 });
 
+describe("the preview under a card", () => {
+  it.each([["the table", book(1), ".table-preview td", "报价.xlsx"], ["the lines", note(1), ".doc-preview p", "草案.docx"]])("%s: a tap opens the file as its card does, and it is no second button", async (_what, attachment, part, name) => {
+    await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment })]);
+    expect(opens(1)).toHaveLength(1);
+    expect(row(1).querySelector(".table-preview, .doc-preview").closest("[role=button], button, a")).toBeNull();
+    fireEvent.click(row(1).querySelector(part));
+    await flush();
+    expect(screen.getByRole("dialog", { name })).toBe(view());
+    await press(within(view()).getByRole("button", { name: "返回" }));
+    expect(view()).toBeNull();
+    // (The card's button is what the keyboard and a screen reader have: the focus goes there.)
+    expect(document.activeElement).toBe(opens(1)[0]);
+  });
+
+  it("selecting words in it with the mouse opens nothing", async () => {
+    await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment: book(1) })]);
+    vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "苹果", rangeCount: 0 });
+    fireEvent.click(row(1).querySelector(".table-preview td"));
+    await flush();
+    expect(view()).toBeNull();
+  });
+});
+
 describe("closing", () => {
   const ways = {
     "←": () => fireEvent.click(within(view()).getByRole("button", { name: "返回" })),

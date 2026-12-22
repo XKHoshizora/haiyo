@@ -93,6 +93,13 @@ test("the Agent makes a table: 正在做表格… while it is made, then the car
   const box = await preview.boundingBox();
   expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport.width);
 
+  // A tap on the preview opens the file, as the card does (what the view says of a workbook is tests/file-viewer.test.jsx's: here the service may not read one).
+  await preview.locator("tbody td").first().click();
+  const view = ann.page.getByRole("dialog", { name: `三家报价对比${tag}.xlsx` });
+  await expect(view).toBeVisible();
+  await view.getByRole("button", { name: "返回" }).click();
+  await expect(view).toHaveCount(0);
+
   // The card downloads a real workbook.
   const href = await card.getAttribute("href");
   const got = await ann.request.get(href);

@@ -214,10 +214,23 @@ function SentFile({ item, msg }) {
   return (
     <>
       {msg ? <MediaBody msg={msg} onOpen={onOpen} /> : <FileCard name={name} size={size} mime={mime} url={url} onOpen={onOpen} />}
-      {preview && (preview.title !== undefined ? <DocumentPreview preview={preview} /> : <TablePreview preview={preview} name={name} />)}
+      {preview && <Preview preview={preview} name={name} onOpen={onOpen} />}
       {opener && opener.id === item.id && <FileViewer key={item.id} file={item} opener={opener.from} onClose={() => setOpener(null)} />}
     </>
   );
+}
+
+/**
+ * The opening of a file under its card: it looks like the file, so a tap on it opens the file as the card does. For the keyboard and a screen
+ * reader the card's button is the one way in, and where the focus goes back to. Words selected in it with a mouse end in a click too: no tap.
+ */
+function Preview({ preview, name, onOpen }) {
+  const tap = useTapToOpen((node) => {
+    if (!onOpen || String(window.getSelection?.() ?? "") !== "") return;
+    onOpen(node.previousElementSibling?.querySelector("button") ?? null);
+  });
+  const shown = { preview, tap: onOpen ? tap : null };
+  return preview.title !== undefined ? <DocumentPreview {...shown} /> : <TablePreview {...shown} name={name} />;
 }
 
 /**

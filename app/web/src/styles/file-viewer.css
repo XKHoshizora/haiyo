@@ -38,6 +38,8 @@
 .file-card-body:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 12px; }
 .file-card-body .file-card-text, .file-card-body .file-card-meta { display: block; }
 .file-card-open .btn { position: relative; z-index: 1; }
+/* The preview under the card opens it too. */
+.table-preview[data-opens], .doc-preview[data-opens] { cursor: pointer; }
 @media (hover: hover) { .file-card-open:hover { background: var(--surface-solid); border-color: var(--purple); } }
 @media (max-width: 480px) { .file-card-body { flex: 1 1 100%; } }
 @media (pointer: coarse) { .file-card-open .btn, .file-view .btn { min-height: 44px; } }
