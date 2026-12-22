@@ -386,7 +386,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     : null;
   const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
   // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
-  const { picks, observed } = decideLine(options, answers, message.human, rules);
+  const { picks, observed } = decideLine(options, answers, message.human, rules, snapshot.called);
   // A person asked for quiet. Nobody brings anything up here until a person writes again, however long that takes.
   const quiet = message.human && toldToStop(answers, config.friends) === true;
 
@@ -556,16 +556,19 @@ export async function finishGroupTurn(t: Tx, run: { id: string; conversationId: 
   if (taken.rows[0]) await skipGroupHead(t, run, taken.rows[0].revision);
 }
 
+/** Why a line was not posted: a note's own words in it, a note given away, the notes moved meanwhile, or nobody there to check it. */
+export type WithheldFor = "verbatim" | "reveals" | "changed" | "unchecked";
+
 /** The conversation, the Agent, then the group, as for a post. Leave the first hit due for the same Agent; a second hit
- * ends only that Agent's turn. Nobody is told if a stop, interjection or change of audience got here first. */
-export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number, kind: "verbatim" | "reveals" | "changed"): Promise<"redraft" | "tell" | "gone"> {
+ * ends only that Agent's turn, and so does a line nobody could check: a new draft would meet the same end and be paid for again. Nobody is told if a stop, interjection or change of audience got here first. */
+export async function groupWithheld(t: Tx, config: Config, run: { id: string; agentId: string; conversationId: string }, revision: number, kind: WithheldFor): Promise<"redraft" | "tell" | "gone"> {
   await lockAgent(t, run.agentId, run.conversationId);
   if (await groupSpeaks(t, config, run, revision)) return "gone";
   const draft = (await t.query<{ friend_redraft: boolean | null }>(
     "select friend_redraft from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id],
   )).rows[0];
   if (!draft) return "gone";
-  if (draft.friend_redraft) {
+  if (draft.friend_redraft || kind === "unchecked") {
     await skipGroupHead(t, run, revision);
     return "tell";
   }

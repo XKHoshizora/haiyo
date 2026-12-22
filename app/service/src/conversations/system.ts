@@ -281,7 +281,9 @@ async function renderNoticeDetail(
     case "agent_group_fused":
       return { text: `${n(e.agentId)}和群里的伙伴已经聊了很久，先停在这里。哪位主人说一句，大家就能接着聊。` };
     case "group_line_withheld":
-      return { text: `${n(e.agentId)}想在群里说的话里碰到了你没公开的事，这句没有发出去。` };
+      return { text: e.unchecked
+        ? `${n(e.agentId)}想在群里说句话，但现在没法检查里面有没有你没公开的事，这句没有发出去。`
+        : `${n(e.agentId)}想在群里说的话里碰到了你没公开的事，这句没有发出去。` };
     case "group_renamed":
       return { text: `${n(e.actorId)}将群名改为「${e.title}」` };
     case "friendship_ended":
@@ -346,7 +348,9 @@ async function renderNoticeDetail(
     case "friend_share_reached":
       return { text: `今天${n(e.agentId)}和好友聊天的额度已经用完，${FRIEND_SHARE_RESETS}恢复。` };
     case "friend_line_withheld":
-      return { text: `${n(e.agentId)}想对${n(e.friendId)}说的话里碰到了你没公开的事，这句没有发出去。` };
+      return { text: e.unchecked
+        ? `${n(e.agentId)}想对${n(e.friendId)}说句话，但现在没法检查里面有没有你没公开的事，这句没有发出去。`
+        : `${n(e.agentId)}想对${n(e.friendId)}说的话里碰到了你没公开的事，这句没有发出去。` };
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
       return { text: "人格里有句话可能被说给别人" };

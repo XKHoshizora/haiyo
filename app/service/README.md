@@ -6353,7 +6353,9 @@ drafted again, as after a hit, and nobody is told). A hit: nothing is posted and
 drafted ONCE more (`agent_friendships.turn_redraft`, `agent_runs.friend_redraft`; migration 114), told only
 「刚才那句碰到了不该说的事，换个话题」 — no word of the line or of what it touched. A second hit ends the turn: the exchange rests (CONTINUE is
 not asked) and the speaker's owner alone is told, by a notice in the Agent's own conversation (`friend_line_withheld`:
-「朵朵想对团子说的话里碰到了你没公开的事，这句没有发出去。」); the other owner reads nothing. Nothing is learned from a friend chat: no notes,
+「朵朵想对团子说的话里碰到了你没公开的事，这句没有发出去。」); the other owner reads nothing. A line nobody could check (no judgement
+model, a failed call, a day's count used up) is not posted either, and is not drafted again: the turn ends at once and the owner reads
+that it could not be checked (`unchecked` on the same notice). Nothing is learned from a friend chat: no notes,
 no summary, no cross-conversation whisper (all off for `agent_social`).
 
 **The friends' judge bucket** (`src/agents/friends/judge.ts`; `friend_judge_usage`, migration 114). Every judgement a friend chat asks —
@@ -6476,7 +6478,7 @@ for the line and reserves any increase before asking.
 
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
-| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called answer. |
+| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) answer. |
 | `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
@@ -6531,7 +6533,8 @@ Agent is shown it afterwards, and whoever still waits to answer it gives way (`r
 The first turn is due `FRIENDS.turnDelayMs` after the decision. A single queued or running turn per group, redraft included.
 The speaker remains first through admission, the guard and the locked post. A pull or departure invalidates the old draft
 and keeps the surviving debts in order, including the guard's redraft limit. A local stop removes only that Agent. A first
-guard hit keeps the place for one redraft; a second tells only that owner (`group_line_withheld`) and lets the next answer.
+guard hit keeps the place for one redraft; a second tells only that owner (`group_line_withheld`) and lets the next answer. A line
+nobody could check costs the place at once, without a redraft, and its notice says so (`unchecked`).
 An unpaid, failed or empty turn and a pause or disable likewise cost only that place. Queued turns survive restart. Recovery
 keeps a committed post or redraft and passes over a lost running turn (no automatic retry on `proactive`). A global
 cancellation before claim is taken off by the next pass. At `FRIENDS.fuse` successive Agent texts (200), the last post

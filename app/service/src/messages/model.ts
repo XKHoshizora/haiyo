@@ -15,7 +15,9 @@ export type SystemEvent =
   /** `watching`: only the person was taken out. Their Agents stayed, so they still read here. */
   | { event: "member_removed"; actorId: string; principalId: string; watching?: true }
   | { event: "agent_pulled"; actorId: string; agentId: string; ownerId: string }
-  | { event: "agent_group_fused" | "group_line_withheld"; actorId: string; agentId: string }
+  | { event: "agent_group_fused"; actorId: string; agentId: string }
+  /** `unchecked`: nothing was found in the line; the check itself could not be made. */
+  | { event: "group_line_withheld"; actorId: string; agentId: string; unchecked?: true }
   | { event: "group_renamed"; actorId: string; title: string }
   /** In an Agent's conversation: its owner started a new topic; nothing before it is shown to the model again. */
   | { event: "topic_reset"; actorId: string }
@@ -118,7 +120,7 @@ export type SystemEvent =
    * In Agent `agentId`'s own conversation (also `actorId`), for its owner alone: a line it wrote for its friend `friendId` touched
    * something the owner keeps private and was not posted. Nothing of the line, or of what it touched, is kept.
    */
-  | { event: "friend_line_withheld"; actorId: string; agentId: string; friendId: string }
+  | { event: "friend_line_withheld"; actorId: string; agentId: string; friendId: string; unchecked?: true }
   | PairEvent;
 
 /** Notices in a pair's direct conversation: `actorId` acted on `principalId`. */

@@ -160,13 +160,12 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
     expect((await db.query<{ calls: number }>("select calls from judge_usage")).rows).toEqual([{ calls: 2 }]);
   });
 
-  it("an item judged revealed, a question left unanswered, a failed call: each is a hit", async () => {
-    for (const how of ["revealed", "unanswered", "failed"] as const) {
+  it("an item judged revealed, a question left unanswered: each is a hit", async () => {
+    for (const how of ["revealed", "unanswered"] as const) {
       const p = await friends();
       await vault(p.a.id, "下周要和前同事私下见面谈跳槽");
       if (how === "revealed") judged(0.9);
       if (how === "unanswered") judge.answer(() => ({}));
-      if (how === "failed") judge.answer(() => new Error("down"));
       expect(await app.friends.tick()).toBe(1);
       gateway.reply("我主人最近在考虑换工作。");
       expect(await app.agentWorker.runOnce()).toBe(true);
@@ -177,7 +176,23 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
     }
   });
 
-  it("a refused count is a hit: the owner's day used up, nothing is sent to the judge", async () => {
+  // 2026-12-23: the judgement model was away for hours. A second draft met the same end, was paid for, and its owner read that the line
+  // had touched something private.
+  it("a line nobody could check is not posted and not drafted again; the speaker's owner reads that it could not be checked", async () => {
+    const p = await friends();
+    await vault(p.a.id, "下周要和前同事私下见面谈跳槽");
+    judge.answer(() => new Error("down"));
+    expect(await app.friends.tick()).toBe(1);
+    gateway.reply("团子你好，很高兴认识你。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await posted(p.conv)).toEqual([]);
+    expect((await db.query("select turn_agent, turn_redraft from agent_friendships where id = $1", [p.id])).rows).toEqual([{ turn_agent: null, turn_redraft: false }]);
+    expect(await app.friends.tick()).toBe(0);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    expect((await notices(p.x.conversationId)).at(-1)).toEqual({ event: "friend_line_withheld", text: "朵朵想对团子说句话，但现在没法检查里面有没有你没公开的事，这句没有发出去。" });
+  });
+
+  it("a refused count holds the line back too: the owner's day used up, nothing is sent to the judge, nothing is drafted again", async () => {
     const p = await friends();
     await vault(p.a.id, "下周要和前同事私下见面谈跳槽");
     judged(0);
@@ -189,6 +204,8 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(await posted(p.conv)).toEqual([]);
     expect(judge.calls).toHaveLength(calls);
+    expect((await runs(p.conv)).map((r) => r.friend_redraft)).toEqual([false]);
+    expect(await app.friends.tick()).toBe(0);
   });
 
   it("no item, no call: an owner with nothing private is asked about nothing", async () => {

@@ -24,7 +24,7 @@ import { lockErrand } from "../../errands/store.ts";
 import { countedJudge } from "../../judge/day.ts";
 import { fuseAfterPost } from "../friends/continue.ts";
 import { NOTHING_TO_SAY } from "../runtime/prompt.ts";
-import { groupPosted, groupWithheld, turnSpeaks, type FriendTurn } from "../friends/groups.ts";
+import { groupPosted, groupWithheld, turnSpeaks, type FriendTurn, type WithheldFor } from "../friends/groups.ts";
 import { friendBasisNow, friendGuard } from "../friends/guard.ts";
 import { lineWithheld } from "../friends/turns.ts";
 import { appendSystem } from "../../conversations/system.ts";
@@ -590,13 +590,13 @@ export const postingMethods = {
 
   /**
    * A friend chat's line not posted because the guard refused it (`tell`) or the items it was checked against moved before its post
-   * (review #2: not `tell` — nothing hit): `lineWithheld` writes the one redraft, or ends the turn; a redraft the guard refused is told
-   * to the speaker's owner alone. In order: conversation, Agent, then friendship or group; any notice is a second
+   * (review #2: not `tell` — nothing hit): `lineWithheld` writes the one redraft, or ends the turn; a redraft the guard refused, and
+   * a line nobody could check (`unchecked`: never drafted again), is told to the speaker's owner alone. In order: conversation, Agent, then friendship or group; any notice is a second
    * transaction, taking the dedicated conversation then the Agent.
    */
-  async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean, kind: "verbatim" | "reveals" | "changed" = "changed"): Promise<void> {
+  async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean, kind: WithheldFor = "changed"): Promise<void> {
     const { db, config, log } = this.deps;
-    const next = await db.tx((t) => friend.kind === "group" ? groupWithheld(t, config, run, friend.revision, kind) : lineWithheld(t, config, run, friend));
+    const next = await db.tx((t) => friend.kind === "group" ? groupWithheld(t, config, run, friend.revision, kind) : lineWithheld(t, config, run, friend, kind === "unchecked"));
     log.info({ metric: "friend_line_withheld", next, moved: !tell }, "a friend chat's line was not posted");
     if (next === "tell" && tell) {
       // The owner's line, in a transaction of its own (one conversation row a transaction): the Agent's own conversation, its owner's alone.
@@ -604,9 +604,10 @@ export const postingMethods = {
         const notice = await db.tx(async (t) => {
           const agent = await lockAgent(t, run.agentId);
           if (agent.deleted || agent.ownerId !== run.ownerId) return null;
+          const why = kind === "unchecked" ? { unchecked: true as const } : {};
           return appendSystem(t, agent.conversationId, friend.kind === "group"
-            ? { event: "group_line_withheld", actorId: agent.id, agentId: agent.id }
-            : { event: "friend_line_withheld", actorId: agent.id, agentId: agent.id, friendId: friend.friendId });
+            ? { event: "group_line_withheld", actorId: agent.id, agentId: agent.id, ...why }
+            : { event: "friend_line_withheld", actorId: agent.id, agentId: agent.id, friendId: friend.friendId, ...why });
         });
         if (notice) this.deps.conversations.publish({ messages: [notice], conversations: [] }, log);
       } catch (err) {

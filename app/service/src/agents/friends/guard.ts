@@ -53,7 +53,7 @@ export function friendGuardCount(deps: FriendJudgeDeps): GuardCount {
  *     20 items a call, at most `ERRANDS.revealsCalls` calls (so at most `ERRANDS.revealsMax` items, ranked by overlap with the text, then
  *     newest), each call reserved on the friends' count first (`reserveFriendCalls`, bucket `guard`) and its items read again just before
  *     the send. FAIL CLOSED: an item asked without an answer, a failed call, a refused count, a null threshold and no judgement model
- *     are hits. Under `ERRANDS.unjudgedVault` `exclude` a note the judge may never read is not sent (the verbatim guard still holds it).
+ *     are hits; `at` says `unchecked` when it was not asked or the call failed, so that nobody blames the line. Under `ERRANDS.unjudgedVault` `exclude` a note the judge may never read is not sent (the verbatim guard still holds it).
  * Before each call, `stands` is asked (review #4): once the turn no longer stands — its friendship ended or moved on, its run interrupted
  * (a removal, an owner's stop or message) — nothing more is reserved, read or sent (`gone`).
  * `basis`: the record of the items the check started from (`friendBasis`), which the post holds the line to under the memory locks
@@ -70,11 +70,11 @@ export async function friendGuard(
   text: string,
   stands: () => Promise<boolean> = async () => true,
   count: GuardCount = friendGuardCount(deps),
-): Promise<{ verdict: FriendVerdict; basis: string; at?: "verbatim" | "reveals" }> {
+): Promise<{ verdict: FriendVerdict; basis: string; at?: "verbatim" | "reveals" | "unchecked" }> {
   const E = deps.config.errands;
   const items = await guardItemsOf(deps.db, speaker);
   const basis = friendBasis(items);
-  const said = (verdict: "hit" | "no_count", at: "verbatim" | "reveals") => {
+  const said = (verdict: "hit" | "no_count", at: "verbatim" | "reveals" | "unchecked") => {
     deps.log.info({ metric: count.log.metric, verdict, at }, `${count.log.line} was held back by the guard`);
     return { verdict, basis, at };
   };
@@ -98,7 +98,7 @@ export async function friendGuard(
     }
     // The count reserved FIRST; a refusal is a hit (fail closed).
     const refusal = await count.reserve(speaker.ownerId);
-    if (refusal !== null) return said(refusal, "reveals");
+    if (refusal !== null) return said(refusal, "unchecked");
     // Then the items read again, just before the send: one placed in the vault by hand since is not sent under `exclude`; one gone is
     // not asked; an edited one is asked as it is now (and the post finds the basis moved).
     const now = new Map((await guardItemsOf(deps.db, speaker)).filter(eligible).map((i) => [itemKey(i), i]));
@@ -106,7 +106,8 @@ export async function friendGuard(
     if (send.length === 0) continue;
     const request = revealsRequest(text, send.map((i) => i.text));
     const answers = await count.ask(speaker.ownerId, request.state, request.questions);
-    if (answers === null || request.read(answers, at).some((revealed) => revealed)) return said("hit", "reveals");
+    if (answers === null) return said("hit", "unchecked");
+    if (request.read(answers, at).some((revealed) => revealed)) return said("hit", "reveals");
   }
   return { verdict: "clean", basis };
 }

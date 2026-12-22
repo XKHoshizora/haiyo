@@ -202,7 +202,8 @@ export async function friendFacts(q: Queryable, friendId: string): Promise<Frien
  * The guard refused a line of a friend chat's turn (guard.ts; design §3.2): nothing of it is posted. A first draft's refusal writes the
  * ONE redraft — the same turn again for the same Agent (an opener stays an opener, with a key of its own), marked `turn_redraft`, due
  * now; it is queued once the refused run has ended (`queueTurn`: waits while that run is active). Returns `redraft`. A redraft's refusal
- * writes nothing here: the turn ends and the exchange rests (`tell`: the caller tells the speaker's owner, alone). `gone`: the friendship
+ * writes nothing here: the turn ends and the exchange rests (`tell`: the caller tells the speaker's owner, alone). So does the first
+ * refusal of a line nobody could check (`unchecked`): a new draft would meet the same end and be paid for again. `gone`: the friendship
  * is no longer the run's (ended, another revision, the side stopped), or the run was interrupted (its owner spoke): nothing is written
  * and nobody is told.
  * In the lock order: the chat's row → the Agent's → the friendship's.
@@ -212,6 +213,7 @@ export async function lineWithheld(
   config: Pick<Config, "social">,
   run: { id: string; agentId: string; conversationId: string },
   friend: { friendshipId: string; revision: number },
+  unchecked = false,
 ): Promise<"redraft" | "tell" | "gone"> {
   await lockAgent(t, run.agentId, run.conversationId);
   const row = await t.query<{ revision: number }>("select revision from agent_friendships where id = $1 for update", [friend.friendshipId]);
@@ -225,7 +227,7 @@ export async function lineWithheld(
   // The run was stopped meanwhile — its owner wrote in the chat or stopped it, the friendship was removed (each marks it under the
   // friendship's row, held here): the interruption stands, no redraft brings the turn back (review #9).
   if (mine.rows[0].status !== "running" || mine.rows[0].interrupted !== null) return "gone";
-  if (mine.rows[0].friend_redraft === true) return "tell";
+  if (mine.rows[0].friend_redraft === true || unchecked) return "tell";
   await t.query(
     `update agent_friendships
         set turn_agent = $2, turn_kind = $3, turn_at = now(), turn_key = gen_random_uuid(), turn_redraft = true

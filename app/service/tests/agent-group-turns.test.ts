@@ -257,6 +257,26 @@ it("the writer pays for asking and only the answering Agent's owner pays for che
   expect((await row(id)).waiting).toEqual([]);
 });
 
+it("with the judge away, the Agent a person calls by name answers once and nobody else does; a line nobody could check is told as that and not drafted again", async () => {
+  const { a, x, y, id } = await group();
+  judge.answer(() => new Error("down"));
+  const name = async (who: { id: string }) => (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [who.id])).rows[0]!.name;
+  await say(a, id, `${await name(y)}，你周末一般怎么过？`);
+  expect((await row(id)).waiting).toEqual([y.id]);
+  await run("我一般在家看书。");
+  expect((await db.query("select sender_id from messages where conversation_id = $1 and kind = 'text' order by seq desc limit 1", [id])).rows).toEqual([{ sender_id: y.id }]);
+  expect(await app.friends.tick()).toBe(0);
+  await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [a.id, "5月2日去医院复查"]);
+  await say(a, id, `${await name(x)}，你呢？`);
+  expect((await row(id)).waiting).toEqual([x.id]);
+  const drafts = gateway.calls.length;
+  await run("我喜欢出门走走。");
+  expect(gateway.calls.length - drafts).toBe(1);
+  expect(await row(id)).toMatchObject({ waiting: [], redraft: false });
+  expect(await app.friends.tick()).toBe(0);
+  expect((await db.query("select body ->> 'unchecked' as unchecked from messages where conversation_id = $1 and body ->> 'event' = 'group_line_withheld'", [x.conversationId])).rows).toEqual([{ unchecked: "true" }]);
+});
+
 it("a private date is held twice, the redraft keeps public tools without the note and only the owner is told", async () => {
   const before = judge.calls.length;
   const { a, x, id } = await group();

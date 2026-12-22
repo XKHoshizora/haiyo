@@ -60,7 +60,12 @@ it("whom a person called answers though nobody can say whether the line asked fo
   for (const unknown of [null, votes({}), votes({ closing: 0, room: 1, each: 1, "addressed_0": 1, "addressed_1": 1, "addressed_2": 1, "adds_2": 1 })]) {
     expect(decideLine(some, unknown, true, { ...settings, groupRoomAt: 0.5, groupEachAt: 0.5 }).picks.map((p) => [p.id, p.why])).toEqual([[roster[1]!.id, "called"]]);
   }
-  expect(decideLine(candidates(roster, "9", "", []).slice(0, 3), votes({ closing: 0, room: 1 }), true, { ...settings, groupRoomAt: 0.5 }).picks).toEqual([]);
+  const open = candidates(roster, "9", "", []).slice(0, 3);
+  expect(decideLine(open, votes({ closing: 0, room: 1 }), true, { ...settings, groupRoomAt: 0.5 }).picks).toEqual([]);
+  // Called by name, without an @: heard as a call only while nobody can say more about the line.
+  expect(decideLine(open, null, true, settings, [open[2]!.id]).picks).toEqual([{ id: open[2]!.id, why: "called" }]);
+  expect(decideLine(open, votes({ hush: 0, closing: 0 }), true, settings, [open[2]!.id]).picks).toEqual([]);
+  expect(decideLine(open, votes({ hush: 1 }), true, settings, [open[2]!.id]).picks).toEqual([]);
 });
 
 it("a closing line starts no turn by address for a person or an Agent and an addition always needs an open line", () => {

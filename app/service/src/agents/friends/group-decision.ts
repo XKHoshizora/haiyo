@@ -186,7 +186,7 @@ export function groupQuestions(options: readonly Option[], person: boolean, rule
   return requests;
 }
 
-/** Whether a person's line asks for quiet. Null when nobody could say: that keeps the room quiet for this line only. */
+/** Whether a person's line asks for quiet. Null when nobody could say: then only those the line calls answer it (`decideLine`). */
 export function toldToStop(answers: ReadonlyMap<string, Answer> | null, rules: Pick<FriendsConfig, "groupAt">): boolean | null {
   const hush = answers?.get(HUSH);
   return hush?.type === "noul" ? hush.p >= rules.groupAt : null;
@@ -196,13 +196,14 @@ export function toldToStop(answers: ReadonlyMap<string, Answer> | null, rules: P
  * speakers an addition would admit. It cannot change even the order of two Agents who were both addressed. A tie keeps
  * the candidates' order (picked mentions, names in prose, then time since speaking). */
 export function decideLine(
-  options: readonly Option[], answers: ReadonlyMap<string, Answer> | null, person: boolean, rules: Rules,
+  options: readonly Option[], answers: ReadonlyMap<string, Answer> | null, person: boolean, rules: Rules, called: readonly string[] = [],
 ): { picks: Picked[]; observed?: { candidates: number; would_speak: number; closing: boolean } } {
   const score = (key: string) => {
     const a = answers?.get(key);
     return a?.type === "noul" ? a.p : null;
   };
-  // A person's request for quiet empties the room. While nobody can say whether the line was one, only those the person called answer:
+  // A person's request for quiet empties the room. While nobody can say whether the line was one, only those the person called (an @, a
+  // handle or a name: `whomItCalls`) answer:
   // silence would leave them without a word for as long as the judge is away, and one answer too many to a 「别说了」 is the smaller harm.
   // An address needs no opinion about anyone's addition, and only an addition needs positive evidence that the exchange is still open.
   const stop = person ? toldToStop(answers, rules) : false;
@@ -218,7 +219,7 @@ export function decideLine(
   const ranked: Array<Picked & { p: number }> = [];
   let extra = 0;
   for (const [i, m] of options.entries()) {
-    if (m.mentioned) {
+    if (m.mentioned || (stop === null && called.includes(m.id))) {
       ranked.push({ id: m.id, why: "called", p: 1 });
       continue;
     }
