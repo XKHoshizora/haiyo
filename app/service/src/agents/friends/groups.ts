@@ -86,13 +86,15 @@ export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
          on s.sender_id = p.id and s.last_seq > m.joined_seq
       where m.conversation_id = $1 and m.left_seq is null order by m.joined_seq, m.id`, [id],
   );
-  // The opening judge already sees introduction and specialty (optionsFor, 200 characters). A private
-  // persona belongs only to its own speaker. Never read one for the judge, even to shorten it.
   return rows.map(({ intro, field, ...m }) => ({
-    ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner), intro, field,
-    persona: Array.from([oneLine(intro), oneLine(field)].filter(Boolean).join("；")).slice(0, 200).join(""),
+    ...m, name: labelName(m.name, m.handle), owner: labelSafe(m.owner), intro, field, persona: publicCard(intro, field),
   }));
 }
+
+/** What the judge is told an Agent is. The opening judge already sees introduction and specialty (optionsFor, 200 characters). A private
+ * persona belongs only to its own speaker. Never read one for the judge, even to shorten it. */
+export const publicCard = (intro: string, field: string): string =>
+  Array.from([oneLine(intro), oneLine(field)].filter(Boolean).join("；")).slice(0, 200).join("");
 
 /** The owner watching a group can also take a speaking seat. A person's seat, never the ownership of an Agent,
  * tells us which it is. Keep the speakers too: they are part of the room the Agent needs to know about. */
