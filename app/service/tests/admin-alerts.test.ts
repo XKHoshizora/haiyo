@@ -12,7 +12,8 @@ const midnight = new Date("2026-12-18T15:00:00Z");
 const warn = vi.fn();
 const policy = () => mailPolicy(app.deps.config, { warn });
 const models = (at = now) => mailModelAlerts(db, app.deps.config, policy(), at);
-const spend = (at = now) => mailSpendAlert(db, app.deps.config, policy(), at);
+// (On the app's own connections, as its sweep sends it: one test counts the statements there.)
+const spend = (at = now) => mailSpendAlert(app.deps.db, app.deps.config, policy(), at);
 const alerts = async () => (await db.query<{ notice_key: string; body: string }>("select notice_key, body from mail_outbox where kind = 'site_alert' order by id")).rows;
 let ownerId: string;
 

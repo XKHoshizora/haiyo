@@ -29,7 +29,7 @@ Development (TypeScript run directly by `tsx`; tests by vitest):
 
 ```
 npm install
-npm run migrate      # node-pg-migrate up against DATABASE_URL
+npm run migrate      # node-pg-migrate up against DATABASE_URL (MIGRATION_DATABASE_URL when set: Deployment, Two database accounts)
 npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [--in-production]   # the take-back of a deploy only (Deployment): prints what the Down removes; undoes the LAST migration applied, when it is the one named and the loss is confirmed
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
@@ -58,6 +58,7 @@ no TypeScript at run time; a production install `npm ci --omit=dev` is enough):
 npm run build                    # tsc -p tsconfig.build.json: src/ → dist/ (git-ignored), with source maps
 npm run migrate:prod             # node dist/cli.js migrate (finds migrations/ next to dist/)
 node dist/cli.js migrate:down --name <migration> [--i-understand-this-deletes-data] [--in-production]   # the same on a built service (Deployment)
+node dist/cli.js database:account   # whether DATABASE_URL names the small database account (Deployment, Two database accounts); changes nothing
 npm start                        # node dist/server.js
 npm run invite:create:prod -- --reason <category> [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod (create and revoke sign in to ADMIN_ORIGIN; no database credential)
 npm run inbox:list:prod -- [--to <email>]
@@ -150,7 +151,7 @@ provider's is stored: lower-case host, no default port, no trailing slash; its a
 no secret — a name of at most 64 characters; the key itself is read at each call from the back office's 外部服务 when one is
 kept there for that use, else from the variable (Back office, Outside services), so an unset variable no longer stops the
 start: one line says a key is nowhere, and the model is not there to call until one is set; start-up fails naming the model if
-the name is one of the service's own `DATABASE_URL`,
+the name is one of the service's own `DATABASE_URL`, `MIGRATION_DATABASE_URL`,
 `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
@@ -527,8 +528,9 @@ come from the session, never from the request.
   reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
   `invite.revoke` `{alreadyRevoked}`) and the row's SHA-256 over all of these. A refusal is a row with its code only, in a
   transaction of its own. Never free text, an e-mail, a message, a code or a key: the database's checks refuse a value
-  with a space or an `@`. **Insert-only by a trigger** (update, delete, truncate refused): the design's named interim
-  until the service runs as a non-owner role; whoever holds the database owner credential can still set it aside.
+  with a space or an `@`. **Insert-only by a trigger** (update, delete, truncate refused), which whoever holds the database
+  owner credential can set aside; and by the database account itself where the service runs as a smaller one (Deployment,
+  Two database accounts).
 - **The witness**: every row is also one log line (`metric: "admin_audit"`, the same fields and hash), and once each UTC
   day closes the sweep timer mails every active owner a checkpoint — the day's row count and the SHA-256 over its rows'
   hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
@@ -669,7 +671,7 @@ change is live for the next one with no restart (a reply keeps the key it starte
 search and pictures are offered only while their key is there, asked each time. A stored value that cannot be opened reads
 as no key (the variable is not used in its place) until it is set again or cleared. A slot the running configuration does
 not have is refused by the lookup and by the commands (400 `secret_slot_refused`); a variable that is one of the service's
-own secrets (`DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, the file store's, mail's and push's) is never
+own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, the file store's, mail's and push's) is never
 read as a key, and start-up refuses every `apiKeyEnv` that names one (the picture engines' included) — but the mail's own,
 `RESEND_API_KEY`, for the slot `mail` alone: its variable is fixed by the code, not named by the configuration, and its value
 goes only to the mail service. The mail's key is read at each delivery (`MAIL_MODE=resend` no longer asks for it at start;
@@ -828,6 +830,20 @@ at, command, outcome, operator, reasonCategory, caseRef, fields}`.
 ## Deployment
 
 **Build and start.** See Commands: `npm run build`, `npm run migrate:prod`, `npm start`.
+
+**Two database accounts** (`src/db-role.ts`; docs/design/2026-12-23-smaller-db-role.md; how to switch it on, check it and go back:
+`app/deploy/README.md`, A smaller database account). Optional: with `MIGRATION_DATABASE_URL` set, that account applies the
+migrations, and `migrate` then makes the account `DATABASE_URL` names, or gives it the password that address carries, and its
+rights: every table and sequence but the few that hold records — added to only (`admin_audit`, `admin_checkpoints`,
+`balance_ledger`, `usage_records`, `erasures`, `erased_handles`, `site_versions`), never removed from (`admin_operations`,
+`operators`, `role_day_ceilings`), or only read (`pgmigrations`, `admin_ledger_cutover`). **A migration that makes a table or a
+sequence needs nothing for it** (the account's default rights); one whose rows are a record nobody may rewrite adds its name to a list in
+`src/db-role.ts`. The whole step holds the migration lock, so two deploys at once take turns; the password goes to Postgres only in the
+form it keeps (SCRAM) and into no log. A deploy whose small account cannot be made or cannot sign in stops there, as with a failed
+migration. The server is started without `MIGRATION_DATABASE_URL` (`app/deploy/Dockerfile`) and says once which account it runs as
+(`metric: "database_account"`): a warning when it is the large one after all, or when that address reached it; it starts in any case.
+`migrate:down` uses `MIGRATION_DATABASE_URL` too when it is there. The service's code sends no statement the small account is refused:
+the workflow runs a part of the suite on a real one (Tests).
 
 **Migration 166 (`166_site_run_alerts.sql`).** The minute sweep uses a partial index on `agent_runs.finished_at` for site
 runs with a model. Creating the index holds up writes to the table while it builds. Down drops just that index.
@@ -1415,7 +1431,11 @@ in `process.env` while the file runs (a site model's key is read from there when
 (`maxWorkers` in `vitest.config.ts`, `--maxWorkers` to change it), and one after another within a worker; shards (`--shard=i/n`)
 split the files by their measured time (`tests/durations.json`, refreshed with `scripts/dev/test-durations.mjs`). Tests never call a real model: rule tests inject `scriptedGateway()`, and
 the gateway's own tests talk to `protocolStub()`, a local server speaking the four protocols' wire formats
-(`tests/helpers/models.ts`). `useApp({ agentWorker: false })` drives the reply worker by hand (`app.agentWorker.runOnce()`);
+(`tests/helpers/models.ts`). `TEST_SMALL_ROLE=1` runs files with the app on the small database account of its own (Deployment, Two
+database accounts; `tests/helpers/small-role.ts`), the test's own statements staying on the account that owns the tables; any statement
+Postgres refuses the app then fails its file. It needs a test account that may make others: the workflow runs
+`tests/small-role-files.txt` so. Where it may not, `scripts/dev/service-role/` asks Postgres the same of recorded statements.
+`useApp({ agentWorker: false })` drives the reply worker by hand (`app.agentWorker.runOnce()`);
 files that insert queued runs themselves use it too, so no background worker picks them up. `useApp()` starts no
 stale-run sweep timer unless asked (`staleRunSweep`); tests sweep with `app.staleRunSweep.run()`. Nor does it build the
 proactive scheduler unless asked (`proactive`, with a judgement model configured: `tests/proactive-scheduler.test.ts`);

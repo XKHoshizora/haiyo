@@ -1,7 +1,8 @@
 import pg from "pg";
-import { runMigrations } from "../../src/migrate.ts";
+import { afterAll } from "vitest";
 import { testDatabaseUrl } from "./env.ts";
 import { migrationNames } from "./migrations.ts";
+import { toNewest, watchRefusals } from "./small-role.ts";
 
 /**
  * Brings the database at `url` to the newest migration when what it has applied is not every migration, in order (vitest
@@ -20,7 +21,9 @@ export async function toNewestSchema(url: string): Promise<void> {
   } finally {
     await c.end();
   }
-  if (applied.join("\n") !== migrationNames().join("\n")) await runMigrations(url, { quiet: true });
+  if (applied.join("\n") !== migrationNames().join("\n")) await toNewest(url);
 }
+
+watchRefusals(afterAll);
 
 await toNewestSchema(testDatabaseUrl());

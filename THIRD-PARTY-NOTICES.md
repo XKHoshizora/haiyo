@@ -144,7 +144,7 @@ DSH 插件使用宿主提供的 React。当前目录树没有 iOS 原生壳。�
 | glob | 14.0.6 | app/service |
 | lru-cache | 11.5.3 | app/service |
 | minimatch | 10.2.6 | app/service |
-| minimatch | 11.0.8 | app/service |
+| minimatch | 11.0.13 | app/service |
 | minipass | 7.1.3 | app/service |
 | path-scurry | 2.0.2 | app/service |
 | path-scurry | 3.0.0 | app/service |

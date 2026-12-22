@@ -59,9 +59,10 @@ export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medi
 
 /**
  * The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). `PGPASSWORD` is
- * the database's when `DATABASE_URL` carries no password (the driver reads it).
+ * the database's when `DATABASE_URL` carries no password (the driver reads it); `MIGRATION_DATABASE_URL` is read by `migrate` alone
+ * (db-role.ts) and is no part of the configuration.
  */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "MIGRATION_DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
 
 /**
  * A model the site itself offers: one of the deployment's `SITE_MODELS`, or one the back office added from a vendor connected on its

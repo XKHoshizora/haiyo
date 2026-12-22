@@ -67,4 +67,6 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 # Migrations first (idempotent), then the server. `exec` makes node PID 1's replacement, so SIGTERM reaches it.
-CMD ["sh", "-c", "node --enable-source-maps dist/cli.js migrate && exec node --enable-source-maps dist/server.js"]
+# With MIGRATION_DATABASE_URL (README, A smaller database account) the migrations run as the account that owns the database, and the
+# server is started without that variable: DATABASE_ACCOUNT=small tells it which account to expect. Without it, nothing of this applies.
+CMD ["sh", "-c", "node --enable-source-maps dist/cli.js migrate && exec env -u MIGRATION_DATABASE_URL ${MIGRATION_DATABASE_URL:+DATABASE_ACCOUNT=small} node --enable-source-maps dist/server.js"]

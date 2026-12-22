@@ -6,6 +6,7 @@ import { createDb, type Db } from "../../src/db.ts";
 import { externalRowsExist } from "../../src/agents/external/wire.ts";
 import { settled as memoryCountsSettled } from "../../src/memory/stats.ts";
 import { testDatabaseUrl } from "./env.ts";
+import { smallRole, smallUrl } from "./small-role.ts";
 
 const MIGRATIONS_TABLE = "pgmigrations";
 
@@ -256,7 +257,8 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * as before tools).
  * `config` replaces fields of the loaded configuration, past `loadConfig`'s rules (a file that needs a value they
  * refuse, such as a connection timeout of under a second, for what it tests; nothing else is affected).
- * `app` is a stable handle that forwards to the instance built in beforeAll.
+ * `app` is a stable handle that forwards to the instance built in beforeAll. `db` is the test's own way to the tables; with
+ * `TEST_SMALL_ROLE` (tests/helpers/small-role.ts) the app has another, on the account a site's server runs as.
  * Before each truncate the harness waits for the app's own background work to be over (`untilIdle`), and the truncate
  * runs outside the app's statement timeout.
  */
@@ -312,6 +314,7 @@ export function useApp(
   };
   let instance: FastifyInstance | undefined;
   let database: Db | undefined;
+  let appDatabase: Db | undefined;
   const current = <T>(v: T | undefined): T => {
     if (!v) throw new Error("useApp(): app is only available inside tests and hooks");
     return v;
@@ -362,7 +365,9 @@ export function useApp(
     // External Agents' rows a run that was cut short left behind (afterAll, below, clears a finished file's): the app must not be built
     // wired by them (wire.ts reads at build whether any exists). One cheap look; nothing to do on a schema below 103.
     if (await externalRowsExist(database).catch(() => false)) await truncateAll(database, true);
-    instance = await buildApp({ config, db: database, ...overrides }, options);
+    const its = smallRole ? { ...config, databaseUrl: smallUrl(config.databaseUrl) } : config;
+    appDatabase = smallRole ? createDb(its.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs }) : database;
+    instance = await buildApp({ config: its, db: appDatabase, ...overrides }, options);
     await instance.ready();
   });
 
@@ -373,6 +378,7 @@ export function useApp(
 
   afterAll(async () => {
     await instance?.close();
+    if (appDatabase !== database) await appDatabase?.close();
     // The database is emptied BEFORE each test, so a file's last test leaves its rows to the next file. An errand to a person, a tagged
     // message or a held supplement makes 086's and 087's Down refuse — a migration test that rolls back in its beforeAll would be refused
     // by rows that are none of its business (seen in the cloud's shards, 2026-12-06). A file that leaves such rows empties the errands
