@@ -117,7 +117,7 @@ it("the first sweep after site midnight catches a last-minute crossing under the
   const rows = await alerts();
   expect(rows.map(r => r.notice_key).sort()).toEqual(["spend:2026-12-18:100", "spend:2026-12-18:80", "spend:2026-12-19:80"]);
   const closed = rows.find(r => r.notice_key === "spend:2026-12-18:100")!;
-  expect(["2026-12-18", "100%", "估算"].every(word => closed.body.includes(word)) && !closed.body.includes("今天")).toBe(true);
+  expect(["2026-12-18", "100%", "花了约"].every(word => closed.body.includes(word)) && !closed.body.includes("今天")).toBe(true);
   expect(await spend(new Date(midnight.getTime() + 86_400_000 * 2))).toBe(0);
 });
 
@@ -147,9 +147,21 @@ it("spending warns first at 80 then at 100, with an estimate only when the reade
   expect(await spend()).toBe(0);
   const rows = await alerts();
   expect(rows.map(r => r.notice_key)).toEqual(["spend:2026-12-18:80", "spend:2026-12-18:100"]);
-  expect(rows[0]!.body.includes("估算")).toBe(false);
+  expect(rows[0]!.body.includes("约")).toBe(false);
   expect(rows[0]!.body.includes("80%")).toBe(true);
-  expect(["100%", "1 美元", "1.03 美元", "估算", "不会因此拒绝任何人"].every(word => rows[1]!.body.includes(word))).toBe(true);
+  expect(["100%", "1 美元", "约 1.03 美元", "不会因此拒绝任何人"].every(word => rows[1]!.body.includes(word))).toBe(true);
+});
+
+it("what the site paid for searches, pictures and judgements counts towards the line, and the mail says where the money went", async () => {
+  await spent(500);
+  await db.query("insert into web_search_days (scope, day, searches, spent_micro_usd) values ('site', '2026-12-18', 30, 210000)");
+  expect(await spend()).toBe(0);
+  await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ('2026-12-18', 6, 90000)");
+  expect(await spend()).toBe(1);
+  const [mail] = await alerts();
+  expect(mail!.notice_key).toBe("spend:2026-12-18:80");
+  expect(mail!.body).toContain("今天到目前为止花了约 0.8 美元：聊天和记忆 0.5，联网搜索 0.21，画图约 0.09。");
+  expect(mail!.body).not.toContain("判断");
 });
 
 it("crossing both lines at once writes just the higher one, and an unset amount reads nothing", async () => {

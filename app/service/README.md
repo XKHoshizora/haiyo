@@ -166,8 +166,8 @@ model; default false) and `tools` (whether its replies may be offered tools, Age
 true: every model is given them until it is known not to cope — set `false` for one measured unable; the service never
 changes it, a site model whose upstream refuses tools is only logged, Metrics in the log)), `FREE_DAILY_POINTS` (free
 daily allowance of site-model use, whole points, default 200),
-`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when what the
-site spent on those models reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
+`SITE_MODELS_WARN_USD_PER_DAY` (US dollars a site day, above 0, such as `20` or `2.5`; default none: operators are warned when all the
+site spent that day — models, searches, pictures, judgements — reaches 80 % and 100 % of it, and nobody is refused; Metering, What the site spends on its models),
 `SITE_TIMEZONE` (IANA name whose midnight starts a new accounting day — the day allowances, limits and fuses count by — and
 nothing else; default `UTC`. What a person reads or an Agent is told as "now" is that person's own zone, The account's time
 zone), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
@@ -743,9 +743,10 @@ catalogue's `costUpTo`): a site model has one price a token, so a reply never co
   in, each `{token, host, protocol, models, keyLast4, keySource}` (a token, never its variable); `vendors`: the tiles of
   app/shared/official-endpoints.json — one per vendor and host, so a vendor with regions is one tile per region — and `other`
   (其他地址), each `{id, vendor, name, sub, host}`; `version` (a command's `expected`); `versions`: the last 20, newest first, each
-  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today` and, newest
+  `{id, at, command}`, then `{id: "0"}` (部署时的设置); `spent` (What the site spends on its models, Metering): `today`, by part in
+  `parts` `{models, searches, pictures, judgements}`, and, newest
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
-  for today): it holds a call whose usage its upstream did not report, so the figure is an estimate; `warnUsdPerDay`, the
+  for today): some of it was worked out rather than reported; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
   and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
   operator's own account is linked for 先只给我自己试.
@@ -1602,7 +1603,7 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
 - `{ "metric": "elsewhere_skipped", "runId" }`, once for each "not here, but elsewhere" lookup skipped because as many as
   may run at once (2) already did (Whispers, `found_elsewhere`): how often an owner gets no whisper for that reason alone
   (nothing of what was asked is logged).
-- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: what the site spent on its models
+- `{ "metric": "site_models_spend", "share": 80 | 100, "usdPerDay" }` (WARN), each once a site day: all the site spent that day
   has reached that share of `SITE_MODELS_WARN_USD_PER_DAY` (Metering, What the site spends on its models); with `"passed": [80, 100]`
   when it passed both since it was last read (one line). Nobody is refused.
 - The web search's (Agents and runs, Web search; Metering, A web search's price), only while the site offers it, never
@@ -9636,15 +9637,20 @@ on site and provider models alike; `GET /api/usage` shows them as their own line
 reply could not be stored) forgives the searches that answered too, as it forgives everything; their count stands. A reply that made none
 is settled exactly as before.
 
-**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`). A day's free allowances, the memory
-allowances and what is forgiven are the site's money, and their sum grows with the number of accounts. `siteModelSpend` sums what was
-really spent: each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
+**What the site spends on its models** (`src/metering/site-spend.ts`; `tests/site-spend.test.ts`) — and on everything else. A day's free
+allowances, the memory allowances and what is forgiven are the site's money, and their sum grows with the number of accounts.
+`siteSpend` sums what the site paid a site day, in four parts: `models`, `searches` (the day's `web_search_days`: what the engine said
+each cost, else the estimate), `pictures` (`image_days`: each request at what one is configured to cost) and `judgements`
+(`judge_usage`'s calls at `JUDGEMENT_MICRO_USD`, 25 micro-USD each: about 600 tokens at $0.042 a million — the calls are counted, their
+size is not; a measured cost would be written where every judgement passes, `judge/client.ts` `ask`, into a column of its own). Not in
+it: the descriptions of Agents' looks (`look_days`), a few hundred calls a day at most, which keep no cost.
+`models` is each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
 true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a call that failed with nothing written (settled at 0,
 paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
 price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
-A day holding a call whose usage its upstream did not report (the record's `estimated`: the service counted characters) is an estimate
-and says so (`estimated`; 模型与功能 writes 约). Searches, pictures and the judgement model are not in it (each has its own
-figure: `web_search_days`, `image_days`, `judge_usage`), nor are calls on people's own keys. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`), and
+A day holding pictures, judgements or a call whose usage its upstream did not report (the record's `estimated`: the service counted
+characters) is an estimate and says so (`estimated`; 模型与功能 and the mails write 约). Calls on people's own keys are not the
+site's money. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`) and in the daily health mail, and
 with `SITE_MODELS_WARN_USD_PER_DAY` set they are warned as the two fuses warn: `{ "metric": "site_models_spend", "share": 80 | 100,
 "usdPerDay" }` (WARN), each once a site day (and again after a restart; both passed between two reads: one line, `"passed": [80, 100]`), read once a minute with the stale-run sweep — one indexed read of
 the day's records for the log, none without the number. With the back office enabled, the spending mail also checks the

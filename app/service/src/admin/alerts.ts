@@ -3,7 +3,7 @@ import { addDays, siteDay } from "../accounts/store.ts";
 import type { MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import { siteModelSpend, spendWarnings } from "../metering/site-spend.ts";
+import { siteSpend, spendWarnings } from "../metering/site-spend.ts";
 import type { ModelErrorCode } from "../models/gateway.ts";
 import { modelAlertMail, spendAlertMail } from "./mail.ts";
 import { mailOwners } from "./owners.ts";
@@ -52,7 +52,7 @@ export async function mailSpendAlert(q: Queryable, config: Config, policy: MailP
   const day = siteDay(now, config.siteTimezone);
   const yesterday = addDays(day, -1);
   const days = checkedThrough.get(q) === yesterday ? 1 : 2;
-  const totals = await siteModelSpend(q, config, now, days);
+  const totals = await siteSpend(q, config, now, days);
   let written = 0;
   for (const spent of totals) {
     if (spent.day !== day && spent.day !== yesterday) continue;

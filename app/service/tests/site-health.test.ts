@@ -95,9 +95,20 @@ describe("when it is sent", () => {
     );
     expect(await mailSiteHealth(db, config, policy, log, at("2026-12-15"))).toBe(1);
     const [mail] = await healthMails();
-    expect(mail?.body.includes("站点模型的花费已达到提醒金额的 80%")).toBe(true);
-    expect(mail?.body.includes("站点模型花费 0.85 美元")).toBe(true);
+    expect(mail?.body.includes("站点的花费已达到提醒金额的 80%")).toBe(true);
+    expect(mail?.body.includes("站点一共花了 0.85 美元：聊天和记忆 0.85。")).toBe(true);
   });
+
+  it("what the closed day's searches, pictures and judgements cost is in the day's money, and in its warning", async () => {
+    await owner();
+    const config = { ...withoutDisk(), siteModelsWarnUsdPerDay: 1 };
+    await db.query("insert into web_search_days (scope, day, searches, spent_micro_usd) values ('site', '2026-12-14', 40, 280000)");
+    await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ('2026-12-14', 40, 560000)");
+    expect(await mailSiteHealth(db, config, policy, log, at("2026-12-15"))).toBe(1);
+    const [mail] = await healthMails();
+    expect(mail!.body).toContain("需要注意：站点的花费已达到提醒金额的 80%。");
+    expect(mail!.body).toContain("站点一共花了约 0.84 美元：联网搜索 0.28，画图约 0.56。");
+  }, 60_000);
 
   it("the judgement model near its day's limit is something wrong", async () => {
     await owner();
@@ -137,7 +148,7 @@ describe("what it says", () => {
     const quiet: SiteHealth = {
       day: "2026-12-13", monday: false, replies: { ended: 100, failed: 4, byReason: [["rate_limited", 4]] }, waiting: { replies: 0, mails: 0 },
       judge: { calls: 10, limit: 100 }, search: { searches: 3, spentMicroUsd: 100_000n, fuseMicroUsd: 1_000_000n }, mailFailed: 0,
-      models: { microUsd: 0n, estimated: false, warning: undefined },
+      spend: { microUsd: 0n, estimated: false, parts: { models: 0n, searches: 0n, pictures: 0n, judgements: 0n } }, spendWarning: undefined,
       databaseBytes: 1, storage: { used: 0, limit: 100 }, disk: { freeBytes: 50, totalBytes: 100 }, newAccounts: 0, freeMicro: 0n,
     };
     expect(troubles(quiet)).toEqual([]);

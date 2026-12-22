@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { loadConfig } from "../src/config.ts";
-import { siteModelSpend, siteSpendWatch } from "../src/metering/site-spend.ts";
+import { JUDGEMENT_MICRO_USD, siteSpend, siteSpendWatch } from "../src/metering/site-spend.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner } from "./helpers/operators.ts";
 
 /**
- * What the site itself spends on its models a day (src/metering/site-spend.ts): summed from what was really spent, read by operators on
- * 站点模型, with a warning at 80 % and 100 % of one deployment number. Nobody is refused because of it (the product owner, 2026-12-16).
+ * What the site itself spends a day (src/metering/site-spend.ts) — its models, web searches, pictures and judgements —, summed from the
+ * records there are, read by operators on 模型与功能, with a warning at 80 % and 100 % of one deployment number. Nobody is refused because
+ * of it (the product owner, 2026-12-16).
  * Synthetic records only.
  */
 const { app, db } = useApp({ env: { ...SITE_ENV, ...ADMIN_ENV, SITE_TIMEZONE: "Asia/Shanghai" }, agentWorker: false });
@@ -49,11 +50,20 @@ async function failed(ownerId: string, input: number, inPrice: number, reported 
   );
 }
 
+/** The days' totals alone. */
+const totals = async (now: Date, days?: number) => (await siteSpend(db, app.deps.config, now, days)).map(({ parts: _parts, ...d }) => d);
+/** A site day's money for searches, its pictures and its judgements, as their own rows keep them. */
+async function others(day: string, o: { searches?: number; pictures?: number; judgements?: number }) {
+  if (o.searches !== undefined) await db.query("insert into web_search_days (scope, day, searches, spent_micro_usd) values ('site', $1::date, 1, $2)", [day, o.searches]);
+  if (o.pictures !== undefined) await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ($1::date, 1, $2)", [day, o.pictures]);
+  if (o.judgements !== undefined) await db.query("insert into judge_usage (day, calls) values ($1::date, $2)", [day, o.judgements]);
+}
+
 describe("what the site spent on its models", () => {
   it("is every settled call on a site model at its true cost — replies, memory, drafts, and what was forgiven —, per accounting day; not searches, not people's own keys", async () => {
     const a = await signUp(people, "spenda");
     const b = await signUp(people, "spendb");
-    expect(await siteModelSpend(db, app.deps.config, NOON)).toEqual([]);
+    expect(await totals(NOON)).toEqual([]);
     await settled(a.id, 1000);
     await settled(b.id, 250, { purpose: "memory" });
     await settled(b.id, 50, { purpose: "draft" });
@@ -66,8 +76,8 @@ describe("what the site spent on its models", () => {
     await settled(a.id, 4000, { at: new Date("2026-12-15T15:59:59Z") });
     await settled(a.id, 9000, { at: new Date("2026-12-09T04:00:00Z") });
     // One point is $0.001: 1 600.5 points are $1.6005.
-    expect(await siteModelSpend(db, app.deps.config, NOON)).toEqual([{ day: "2026-12-16", microUsd: 1_600_500n, estimated: false }]);
-    expect(await siteModelSpend(db, app.deps.config, NOON, 7)).toEqual([
+    expect(await totals(NOON)).toEqual([{ day: "2026-12-16", microUsd: 1_600_500n, estimated: false }]);
+    expect(await totals(NOON, 7)).toEqual([
       { day: "2026-12-16", microUsd: 1_600_500n, estimated: false },
       { day: "2026-12-15", microUsd: 4_000_000n, estimated: false },
     ]);
@@ -77,19 +87,43 @@ describe("what the site spent on its models", () => {
     const a = await signUp(people, "spendfail");
     // 1 000 000 tokens read at 3 micro-points: 3 points, $0.003.
     await failed(a.id, 1_000_000, 3);
-    expect(await siteModelSpend(db, app.deps.config, NOON)).toEqual([{ day: "2026-12-16", microUsd: 3_000n, estimated: false }]);
+    expect(await totals(NOON)).toEqual([{ day: "2026-12-16", microUsd: 3_000n, estimated: false }]);
     // The upstream said nothing of what it read: the service's own count is an estimate, and so is the day's figure.
     await failed(a.id, 2_000_000, 3, false);
-    expect(await siteModelSpend(db, app.deps.config, NOON)).toEqual([{ day: "2026-12-16", microUsd: 9_000n, estimated: true }]);
+    expect(await totals(NOON)).toEqual([{ day: "2026-12-16", microUsd: 9_000n, estimated: true }]);
     // A call whose usage was not reported and that cost something: estimated too. One that cost nothing changes nothing.
     await settled(a.id, 1, { estimated: true, at: new Date("2026-12-15T04:00:00Z") });
     await settled(a.id, 0, { estimated: true, at: new Date("2026-12-14T04:00:00Z") });
     await settled(a.id, 2, { at: new Date("2026-12-14T04:00:00Z") });
-    expect(await siteModelSpend(db, app.deps.config, NOON, 7)).toEqual([
+    expect(await totals(NOON, 7)).toEqual([
       { day: "2026-12-16", microUsd: 9_000n, estimated: true },
       { day: "2026-12-15", microUsd: 1_000n, estimated: true },
       { day: "2026-12-14", microUsd: 2_000n, estimated: false },
     ]);
+  });
+
+  it("counts everything the site paid that day, each part by itself: searches at what they cost, pictures and judgements at what one is taken to cost, which makes the day an estimate", async () => {
+    const a = await signUp(people, "spendall");
+    await settled(a.id, 2100);
+    await others("2026-12-16", { searches: 310_000, pictures: 750_000, judgements: 10_000 });
+    // A day with nothing but searches is a day the site paid for; nothing of a day before the ones asked for is read.
+    await others("2026-12-15", { searches: 7_000 });
+    await others("2026-12-01", { searches: 9_000_000, pictures: 9_000_000, judgements: 9_000 });
+    // The first version's per-owner counters are nobody's money.
+    await db.query("insert into web_search_days (scope, day, searches, spent_micro_usd) values ('someone', '2026-12-16', 1, 5000000)");
+    const judged = 10_000n * JUDGEMENT_MICRO_USD;
+    expect(await siteSpend(db, app.deps.config, NOON, 7)).toEqual([
+      { day: "2026-12-16", microUsd: 3_160_000n + judged, estimated: true, parts: { models: 2_100_000n, searches: 310_000n, pictures: 750_000n, judgements: judged } },
+      { day: "2026-12-15", microUsd: 7_000n, estimated: false, parts: { models: 0n, searches: 7_000n, pictures: 0n, judgements: 0n } },
+    ]);
+  });
+
+  it("the warning is about all of it: pictures and searches alone reach the line with no reply at all", async () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const watch = siteSpendWatch({ db, config: { ...app.deps.config, siteModelsWarnUsdPerDay: 1 }, log: { warn: (o: object) => void lines.push(o as Record<string, unknown>) } });
+    await others("2026-12-16", { searches: 300_000, pictures: 500_000 });
+    await watch(NOON);
+    expect(lines).toEqual([{ metric: "site_models_spend", share: 80, usdPerDay: 1 }]);
   });
 
   it("operators are warned at 80 % and at 100 % of the deployment's number, each once a site day; with none set nothing is read", async () => {
@@ -123,14 +157,17 @@ describe("what the site spent on its models", () => {
     await clearOperators(db);
     const o = await enrolledOwner(app, db);
     const read = async () => (await o.b.call("GET", "/api/admin/site")).json.spent;
-    expect(await read()).toEqual({ today: "0", todayEstimated: false, days: [], warnUsdPerDay: null });
+    const none = { models: "0", searches: "0", pictures: "0", judgements: "0" };
+    expect(await read()).toEqual({ today: "0", todayEstimated: false, parts: none, days: [], warnUsdPerDay: null });
     const a = await signUp(people, "spendread");
     const now = new Date();
     const day = siteDay(now, app.deps.config.siteTimezone);
     await settled(a.id, 1234.5, { at: now });
-    expect(await read()).toEqual({ today: "1.2345", todayEstimated: false, days: [{ day, usd: "1.2345", estimated: false }], warnUsdPerDay: null });
+    expect(await read()).toEqual({ today: "1.2345", todayEstimated: false, parts: { ...none, models: "1.2345" }, days: [{ day, usd: "1.2345", estimated: false }], warnUsdPerDay: null });
     await settled(a.id, 1, { at: now, estimated: true });
-    expect(await read()).toEqual({ today: "1.2355", todayEstimated: true, days: [{ day, usd: "1.2355", estimated: true }], warnUsdPerDay: null });
+    expect(await read()).toEqual({ today: "1.2355", todayEstimated: true, parts: { ...none, models: "1.2355" }, days: [{ day, usd: "1.2355", estimated: true }], warnUsdPerDay: null });
+    await others(day, { searches: 7_000, pictures: 14_000 });
+    expect(await read()).toEqual({ today: "1.2565", todayEstimated: true, parts: { ...none, models: "1.2355", searches: "0.007", pictures: "0.014" }, days: [{ day, usd: "1.2565", estimated: true }], warnUsdPerDay: null });
   });
 
   it("the number is US dollars above 0, or none; anything else stops the start, naming it", () => {

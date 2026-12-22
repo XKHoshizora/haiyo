@@ -6,7 +6,8 @@ import type { MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import { PRODUCT_NAME } from "../brand.ts";
-import { siteModelSpend, spendWarnings } from "../metering/site-spend.ts";
+import { siteSpend, spendWarnings, type DaySpend } from "../metering/site-spend.ts";
+import { spentWords } from "./mail.ts";
 import { mailOwners } from "./owners.ts";
 
 /**
@@ -41,7 +42,9 @@ export interface SiteHealth {
   waiting: { replies: number; mails: number };
   judge: { calls: number; limit: number } | null;
   search: { searches: number; spentMicroUsd: bigint; fuseMicroUsd: bigint } | null;
-  models: { microUsd: bigint; estimated: boolean; warning: number | undefined };
+  /** Everything the site paid that day (metering/site-spend.ts), and the line of the operators' warning it reached. */
+  spend: Omit<DaySpend, "day">;
+  spendWarning: number | undefined;
   mailFailed: number;
   databaseBytes: number;
   storage: { used: number; limit: number };
@@ -59,7 +62,7 @@ export function troubles(h: SiteHealth): string[] {
   if (h.replies.failed >= FAILED_MIN && h.replies.failed >= FAILED_SHARE * h.replies.ended) out.push("失败的回复偏多");
   if (h.judge && h.judge.calls >= NEAR_LIMIT * h.judge.limit) out.push("判断模型的每日次数快用完了");
   if (h.search && h.search.spentMicroUsd * 10n >= h.search.fuseMicroUsd * BigInt(Math.round(NEAR_LIMIT * 10))) out.push("联网搜索的每日花费快到上限了");
-  if (h.models.warning) out.push(`站点模型的花费已达到提醒金额的 ${h.models.warning}%`);
+  if (h.spendWarning) out.push(`站点的花费已达到提醒金额的 ${h.spendWarning}%`);
   if (h.storage.used >= h.storage.limit) out.push("附件空间已满");
   if (h.disk && h.disk.freeBytes < DISK_FREE_MIN * h.disk.totalBytes) out.push("存文件的磁盘快满了");
   return out;
@@ -97,8 +100,8 @@ export function healthMail(h: SiteHealth): { subject: string; body: string } {
       h.disk ? `存文件的磁盘：剩 ${gb(h.disk.freeBytes)} / 共 ${gb(h.disk.totalBytes)}（剩 ${pct(h.disk.freeBytes, h.disk.totalBytes)}）` : "存文件的磁盘：这里看不到磁盘余量",
       "备份：在托管商那里，这里看不到最近一次是什么时候",
       `新账号：${h.newAccounts} 个`,
-      `站点模型花费${h.models.estimated ? "约" : ""} ${formatPoints(h.models.microUsd)} 美元`,
-      `站点出的钱：免费额度用掉 ${formatPoints(h.freeMicro)} 点${h.search ? `，联网搜索 ${usd(h.search.spentMicroUsd)}` : ""}`,
+      `站点一共${spentWords(h.spend)}。`,
+      `免费额度：大家用掉 ${formatPoints(h.freeMicro)} 点`,
     ].join("\n"),
   };
 }
@@ -136,11 +139,11 @@ export async function readHealth(q: Queryable, config: Config, now: Date): Promi
             (select coalesce(sum(used_micro), 0)::text from free_usage where day = $3::date) as free_micro`,
     [from, to, day],
   );
-  const spend = (await siteModelSpend(q, config, now, 2)).find((row) => row.day === day);
-  const microUsd = spend?.microUsd ?? 0n;
+  const spend = (await siteSpend(q, config, now, 2)).find((row) => row.day === day) ?? { microUsd: 0n, estimated: false, parts: { models: 0n, searches: 0n, pictures: 0n, judgements: 0n } };
   return {
     day,
-    models: { microUsd, estimated: spend?.estimated ?? false, warning: spendWarnings(microUsd, config.siteModelsWarnUsdPerDay).at(-1) },
+    spend,
+    spendWarning: spendWarnings(spend.microUsd, config.siteModelsWarnUsdPerDay).at(-1),
     monday: new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 1,
     replies: { ended: runs.rows.reduce((s, r) => s + r.n, 0), failed: failed.reduce((s, r) => s + r.n, 0), byReason },
     waiting: { replies: w!.replies, mails: w!.mails },
