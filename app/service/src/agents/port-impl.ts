@@ -17,7 +17,7 @@ import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, CURRENT_TIME, SEARCH_MESSAGES, SEARCH_WEB } from "./tools/index.ts";
+import { CONSULT_OWNER, CURRENT_TIME, mayBeDocument, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import {
   askedByOf,
@@ -910,7 +910,7 @@ export class DbAgentPort implements AgentPort {
         // Polls exist only in groups. There, the maker may see the card call alone, never another tool's history.
         const tools = inSite && refs && offer ? offer.tools.filter(t => !away || (group && choices && isCard(t.name))) : [];
         const replay = tools.length ? { replay: { tools: new Map(tools.map(tool => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved, ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // Like an opening this turn has no new author. The original call still anchors the
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).

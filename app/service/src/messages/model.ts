@@ -319,6 +319,9 @@ export const COVERAGE_REASONS = [
   "audio_length",
   "text_budget",
   "not_text",
+  // A file the Agent could open with its tool and did not (`read_file`: Word, Excel, PPT, text in an old encoding). The line counts it and
+  // names no reason: none of the file's own is true (2026-12-22, 「内容不是文字，看不了」 was said of a workbook).
+  "not_opened",
   "read_failed",
   // A call of the run from at or before its asker's line (a newcomer it hears from joined after it): shown as its text only, never its
   // files (agents/context.ts `callsSeen`) — still the sender's, so still counted (T4 part 3, item 5).

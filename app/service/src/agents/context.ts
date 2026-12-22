@@ -63,6 +63,8 @@ import {
   isAlbumEntry,
   holdsNewest,
   minimalTokens,
+  OPEN_FIRST,
+  OPEN_WANTED,
   MODEL_IMAGE_MIMES,
   pastBudget,
   PDF_MAX_BYTES,
@@ -160,6 +162,12 @@ export interface ContextRun {
    * reads them. Absent: labels carry none.
    */
   refs?: RunRefs;
+  /**
+   * A reply offered `read_file`: whether the tool has something to say of a file whose bytes are not UTF-8 text (tools/file.ts
+   * `mayBeDocument`, by its first bytes). A numbered file the call does not show is then labelled with the way to it
+   * (runtime/context.ts `OPEN_FIRST`), never as something the Agent cannot see. Absent: no such tool.
+   */
+  opens?: (head: Uint8Array, file: Pick<Downloadable, "name" | "mime">) => boolean;
   /**
    * Only a later tooled reply by this Agent reads the trace. In groups only a visible card can return. Keep the parameters
    * the worker will actually offer: a name alone cannot distinguish an invitation to draw a portrait
@@ -275,6 +283,8 @@ export interface LoadedContext {
   summary: Summary | null;
   /** A reply offered tools: its numbers (`ContextRun.refs`), which a file's text is read into as `buildContext` shows it. */
   refs: RunRefs | null;
+  /** A reply offered `read_file`: `ContextRun.opens`. */
+  opens?: ContextRun["opens"];
   /**
    * The messages the run's coverage record may name (`BuiltContext.coverage`), by seq: in a group (or a social conversation) the calls
    * the run answers — the messages addressed to it, not one somebody posted beside them; none for a run that answers no call
@@ -1684,6 +1694,7 @@ export async function loadContext(
     ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
     summary: carried,
     refs: run.refs ?? null,
+    ...(run.opens ? { opens: run.opens } : {}),
     ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
     ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
     ...(hidden.length > 0 ? { hidden } : {}),
@@ -1969,6 +1980,11 @@ export async function buildContext(
       if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data }, index);
       else omit("read_failed");
     } else {
+      // Left out here, it is not out of the Agent's reach: `read_file` takes it by its number, and its label says so. To be read first when
+      // it was sent to the Agent just now (the messages the record names); any other, when it is wanted.
+      const opens = attachment.ref === undefined ? undefined : loaded.opens;
+      const sentNow = !older && (loaded.recorded === undefined || (seq !== null && loaded.recorded.includes(seq)));
+      if (opens) plan.toOpen(slot, index, sentNow ? OPEN_FIRST : OPEN_WANTED);
       const maxChars = Math.min(FILE_MAX_CHARS, plan.fileCharsLeft);
       if (maxChars === 0) return omit("text_budget");
       if (plan.bytesLeft === 0) return omit("call_bytes");
@@ -1976,9 +1992,12 @@ export async function buildContext(
       if (room < plan.textTokens(attachmentLabel(attachment)) + 2) return omit("budget");
       const max = Math.min(found.size, maxChars * UTF8_MAX_BYTES_PER_CHAR, plan.bytesLeft);
       const got = await read(attachment.id, found.blobKey, max, startsLikeText);
-      if (!got) return omit("read_failed");
-      const text = fileText(got.data, got.complete, maxChars);
-      if (!text) return omit("not_text");
+      const text = got && fileText(got.data, got.complete, maxChars);
+      if (!text) {
+        if (got && opens?.(got.data, found)) return omit("not_opened");
+        plan.toOpen(slot, index, null);
+        return omit(got ? "not_text" : "read_failed");
+      }
       // `fileText` marks a text it cut (or whose bytes were cut) after the characters it shows: the record says `truncated`.
       const cut = Array.from(text.text).length > text.chars;
       // What it shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.

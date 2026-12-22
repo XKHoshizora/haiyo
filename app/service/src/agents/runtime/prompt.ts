@@ -223,10 +223,10 @@ function toolsPassageOf(place: Place, web: WebPrompt | undefined, following: boo
   const social = isSocial(place);
   return [
     social
-      ? "你可以用三个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
+      ? "你可以用三个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
       : group
-        ? "你可以用三个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
-        : "你可以用三个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。",
+        ? "你可以用三个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。"
+        : "你可以用三个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。",
     ...(social ? [SOCIAL_SEARCH_ONLY] : group ? ["你只能查这个群里的记录。查不到就照实说没找到，不要提别的地方。"] : []),
     when,
     TOOL_MATERIAL,
@@ -265,10 +265,10 @@ function webToolsPassage(place: Place, when: string): string {
   const social = isSocial(place);
   return [
     social
-      ? "你可以用四个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
+      ? "你可以用四个工具：search_messages 按原文查这段对话的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
       : group
-        ? "你可以用四个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
-        : "你可以用四个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文本文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。",
+        ? "你可以用四个工具：search_messages 按原文查这个群的聊天记录；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
+        : "你可以用四个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）；search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。",
     ...(social ? ["聊天记录只能查这段对话里的。查不到就照实说没找到，不要提别的地方。"] : group ? ["聊天记录只能查这个群里的。查不到就照实说没找到，不要提别的地方。"] : []),
     when,
     TOOL_MATERIAL,

@@ -40,8 +40,9 @@ export type { ReasoningLevel } from "../config.ts";
 
 export type Part =
   | { type: "audio"; mime: string; data: Uint8Array; label: string; windowTokens: number; billableTokens: number }
-  // Dated card facts regain their question and labels if the matching call is lowered.
-  | { type: "text"; text: string; whenLowered?: string }
+  // Dated card facts regain their question and labels if the matching call is lowered. `whenNoTools`: what it is in a request that sends
+  // no tools (a file's label then names no tool to open it with: agents/runtime/context.ts `namePart`).
+  | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string }
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array };
 
@@ -961,14 +962,14 @@ const resultPart = (toolCallId: string, toolName: string, output: unknown): Tool
  * turn as the protocol's tool results, ids in the protocol's style (`replayWireId`) — what `stepMessages` builds for a
  * round; without, it is lowered: calls and `tool` turns left out, an assistant turn left with nothing dropped, and an
  * assistant turn after a `tool` turn joined to the one before it — the turns as they were before any replay. A call
- * whose turns hold no replay is converted exactly as it always was.
+ * whose turns hold no replay is converted exactly as it always was. `tools`: whether the request sends any (a text's `whenNoTools`).
  */
-function toModelMessages(messages: ModelCall["messages"], native: Protocol | null = null, audio?: Map<string, string>): ModelMessage[] {
+function toModelMessages(messages: ModelCall["messages"], native: Protocol | null = null, audio?: Map<string, string>, tools = true): ModelMessage[] {
   const userTurn = (parts: TurnPart[]) => ({
     role: "user" as const,
     content: parts.flatMap((p): Array<TextPart | FilePart> =>
       p.type === "text"
-        ? [{ type: "text" as const, text: native === null ? p.whenLowered ?? p.text : p.text }]
+        ? [{ type: "text" as const, text: (tools ? undefined : p.whenNoTools) ?? (native === null ? p.whenLowered : undefined) ?? p.text }]
         : p.type === "audio" && audio
           ? [audioPosition(audio, p)]
           : p.type === "image" || p.type === "audio"
@@ -1683,7 +1684,7 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     const audio = call.protocol === "openai_responses" && (off || hasAudio(call)) ? new Map<string, string>() : undefined;
     const send = audio ? responsesFetch(fetch, audio, off) : tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const wire = native && tools !== undefined ? call.protocol : null;
-    const conversation = toModelMessages(call.messages, wire, audio);
+    const conversation = toModelMessages(call.messages, wire, audio, tools !== undefined);
     // Never in this answer's own rounds (`steps`): they are still growing, and the next reply shows them in another form.
     if (hints && hints.turns > 0) hintHistory(conversation, call.messages, wire, hints.turns);
     const result = streamText({

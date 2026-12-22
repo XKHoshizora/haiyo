@@ -6764,7 +6764,8 @@ them but not addressed to the Agent — someone else's in a group, or its owner'
 called — is never in it. A file the reply then reads with `read_file` counts by the characters model calls that were answered actually
 received of it: the union of the non-empty ranges of its pages (a page cut to fit, what came through the cut; never a round a refusal
 dropped; a page that held no character, nothing), with the first characters the call itself showed of a text it cut. Shown only when
-that union covers the whole text — reading only the last page is truncated; anything less, truncated. In a
+that union covers the whole text — reading only the last page is truncated; anything less, truncated. A file `read_file` could have
+opened and was not read is `not_opened`: counted, and the web names no reason for it, since none of the file's own is true. In a
 group, a call from at or before the reply's asker's line (a newcomer it hears from joined after it) is shown as its text only; its
 files are still its sender's, counted as not looked at with the reason `not_visible` — that reason comes from the membership cutoff
 alone: a call kept to its text for any other cause (the pair's rolling summary ends after it, a new topic) is counted with the
@@ -7727,8 +7728,13 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
   byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
-  `[文件：name]` alone. A file is read at most 4 bytes per character it may still show, and its first 4 KB decide whether
-  the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
+  `[文件：name]` alone. In a reply offered `read_file`, a file named so that the tool has something to say of (`tools/file.ts`
+  `mayBeDocument`, by its first bytes, no child started: a modern, old or encrypted Office file or text that is not UTF-8, while
+  reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
+  `（这里只有文件名，先用 read_file 读内容）` in a message the reply answers, `（这里只有文件名，要看内容就用 read_file 读）` in any other
+  (`runtime/context.ts` `OPEN_FIRST`, `OPEN_WANTED`; from what the budget has left, and not in a request that sends no tools). In
+  an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
+  show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
   pass it is named), each checked on its stored size before a byte is read. **Memory:** the worst case for one reply is
   20 MiB of attachment bytes, held in up to about five copies at its peak (the bytes, the model library's base64 text of

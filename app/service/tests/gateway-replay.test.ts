@@ -286,6 +286,23 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
     expect(stub.requests[0]!.raw).toBe(await rawOf(call(protocol, { system: WITHOUT, messages: TODAY })));
   });
 
+  it("a file's label names the tool that opens it only in a request that sends tools, with an earlier call in it or without", async () => {
+    const label = { type: "text" as const, text: "LABEL_WITH_TOOL", whenNoTools: "LABEL_ALONE" };
+    const asked: ModelCall["messages"] = [{ role: "user", parts: [label] }];
+    const later: ModelCall["messages"] = [...REPLAYED, { role: "assistant", parts: [{ type: "text", text: "也晴。" }] }, ...asked];
+    for (const messages of [asked, later]) {
+      for (const [tools, has, not] of [[[WEB], "LABEL_WITH_TOOL", "LABEL_ALONE"], [undefined, "LABEL_ALONE", "LABEL_WITH_TOOL"]] as const) {
+        const raw = await rawOf(call(protocol, { messages, ...(tools ? { tools: [...tools] } : {}) }));
+        expect([raw.includes(has), raw.includes(not)]).toEqual([true, false]);
+      }
+    }
+    // The upstream refuses the replay, then the tools themselves: the label keeps the tool as long as it is sent.
+    stub.reset();
+    stub.answer(refusingFirst(2));
+    await collect(gateway.stream(call(protocol, { messages: later, tools: [WEB], systemWithoutTools: WITHOUT })));
+    expect(stub.requests.map((r) => [r.raw.includes("LABEL_WITH_TOOL"), r.raw.includes("LABEL_ALONE")])).toEqual([[true, false], [true, false], [false, true]]);
+  });
+
   it("a replayed call to a tool this request does not offer: the whole replay is lowered (the tools still sent)", async () => {
     const raw = await rawOf(call(protocol, { tools: [CLOCK] }));
     expect(raw).toBe(await rawOf(call(protocol, { tools: [CLOCK], messages: TODAY })));
