@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.spyOn(gate, "readingLauncher").mockReturnValue(launcher);
   vi.spyOn(launch, "extract").mockImplementation(async (_launcher, _job, bytes) =>
     book.equals(bytes)
-      ? { ok: true, kind: "xlsx", end: false, text: "## 清单\n1\t名称\n2\t苹果\t0.15" }
+      ? { ok: true, kind: "xlsx", end: false, text: "## 清单\n1\t名称\n2\t苹果\t0.15\n3\t香" }
       : { ok: true, kind: "docx", end: true, text: "标题\n正文\n" },
   );
 });
@@ -79,7 +79,8 @@ describe("a preview before the upload answers", () => {
 
   it("a UTF-8 page ends at the requested character without the cut mark and starts no child", async () => {
     const { a, conv } = await pair();
-    const data = " ".repeat(PREVIEW_CHARS - 1) + "🍎\n下一行";
+    // (The page stops inside the line of spaces: that line is dropped, and no cut mark stands in its place.)
+    const data = "🍎\n" + " ".repeat(PREVIEW_CHARS) + "下一行";
     expect((await upload(a, conv, "笔记.txt", data)).preview).toStrictEqual({ title: "🍎", lines: [] });
     expect(launch.extract).not.toHaveBeenCalled();
     expect(metrics()).toEqual([["made", "text"]]);
