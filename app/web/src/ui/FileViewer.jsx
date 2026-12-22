@@ -145,7 +145,9 @@ function Table({ rows, numbers = null }) {
           <tr key={r}>
             {numbers && <th scope="row">{numbers[r]}</th>}
             {cells.map((value, c) => (
-              <td key={c}>{value}</td>
+              <td key={c}>
+                <span>{value}</span>
+              </td>
             ))}
             {cells.length < width && <td colSpan={width - cells.length} />}
           </tr>

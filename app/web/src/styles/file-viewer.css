@@ -19,9 +19,12 @@
 .file-view-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A table wider than the text scrolls sideways by itself. */
 .file-view-wide { margin: 8px 0; overflow-x: auto; }
-.file-view-table { border-collapse: collapse; background: var(--surface-solid); font-size: 14px; line-height: 1.5; }
+/* A table is as wide as its cells want, never squeezed to the screen (Chinese breaks after any character: a squeezed column stands
+   its words on end); a cell wraps only past 24em, inside the span that carries that width. */
+.file-view-table { width: max-content; border-collapse: collapse; background: var(--surface-solid); font-size: 14px; line-height: 1.5; }
 .file-view-table th, .file-view-table td { padding: 5px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
-.file-view-table td { min-width: 3em; max-width: 24em; white-space: pre-wrap; overflow-wrap: break-word; }
+.file-view-table td { min-width: 3em; }
+.file-view-table td > span { display: block; width: max-content; max-width: 24em; white-space: pre-wrap; overflow-wrap: break-word; }
 .file-view-table th { color: var(--ink-3); font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
 .file-view-page { width: calc(100% - 16px); max-width: 900px; margin: 8px auto; background: var(--surface-solid); box-shadow: 0 0 0 1px var(--line); }
 .file-view-page canvas { display: block; width: 100%; height: 100%; }
