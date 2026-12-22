@@ -21,7 +21,7 @@ The old form asked for all of this at once: three notes **first written** in the
 
 **The one call.** The memory model gets the persona, how its owner wants it to speak (its own notes), the last six lines of the talk, and those notes with their dates. It answers with a sentence or two of its own, or with "not now": the owner is busy with something, upset, waiting for an answer, or it was just talked about. No sentence of ours.
 
-**When it goes wrong, nothing is said.** No answer, an unreadable one, a note changed or deleted meanwhile, the owner already said the next thing: nothing appears, and it is tried on another day. The day's try is used up whatever came of it, so nothing can retry in a loop.
+**When it goes wrong, nothing is said.** No answer, an unreadable one, a note changed or deleted meanwhile, a line it was given recalled, a new topic begun, the owner already said the next thing: nothing appears, and it is tried on another day. The day's try is used up whatever came of it, so nothing can retry in a loop.
 
 **Never twice.** The try is a row written before the call (`lesson_digests`, unique per Agent and day), so a second process or a restart finds it. Saying it fills that row in and posts the line in one transaction, under the Agent's lock.
 

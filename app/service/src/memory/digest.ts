@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { addDays, siteDay } from "../accounts/store.ts";
 import { personZone } from "../accounts/zone.ts";
 import { unaskedSql } from "../agents/origin.ts";
@@ -30,9 +31,9 @@ import { listAgentNotes } from "./store.ts";
  * an Agent), and ONE memory call (`memoryCall`: the memory allowance, as a review's) sees the talk and those notes and answers with a few
  * words of the Agent's own, or that now is not the moment. Nothing else ever writes a sentence for it.
  *
- * Said (one transaction, the Agent locked): only while the reply is still the last thing said and every note is still what the call
- * read. The day's row takes the words and pointers to the notes (`lesson_digest_items`), and one system notice (`learned_week`) that
- * carries ONLY its id is appended. A notice is inert by construction: a reply's history, a review and the rolling summary read `text` and
+ * Said (one transaction, the Agent locked): only while the moment is the very one the call was given (`momentOf`): the same reply still
+ * the last thing said, no new topic, every line and every note as it was read. The day's row takes the words and pointers to the notes
+ * (`lesson_digest_items`), and one system notice (`learned_week`) that carries ONLY its id is appended. A notice is inert by construction: a reply's history, a review and the rolling summary read `text` and
  * `file` messages only, search does not index notices, and a notice is never pushed (push/alert.ts). The Agent's next reply alone is told
  * that it said so (agents/activity.ts `recentSql`).
  *
@@ -161,9 +162,6 @@ async function untold(q: Queryable, agent: AgentRow, days: Days): Promise<Learne
   return items.filter((i) => i.how !== "manual" && !i.vault && day(i) < days.today && (days.last === null || day(i) >= days.last.made)).slice(0, AT_ONCE).reverse();
 }
 
-const sameItems = (a: readonly LearnedItem[], b: readonly LearnedItem[]): boolean =>
-  a.length === b.length && a.every((i, n) => i.kind === b[n]!.kind && i.noteId === b[n]!.noteId && i.version === b[n]!.version);
-
 /** The last lines of the talk up to `reply`, oldest first, of the topic it is in. */
 async function talkOf(q: Queryable, agent: AgentRow, reply: number): Promise<Mentionable["talk"]> {
   const { rows } = await q.query<{ own: boolean; text: string }>(
@@ -174,6 +172,34 @@ async function talkOf(q: Queryable, agent: AgentRow, reply: number): Promise<Men
     [agent.id, agent.conversationId, reply, TALK_LINES],
   );
   return rows.reverse().map((m) => ({ who: m.own ? "you" : "owner", text: shown(m.text, 500) }));
+}
+
+/** A moment to mention something: the reply it would follow, the notes it may rest on, and word for word what the call is given. */
+interface Moment {
+  reply: number;
+  items: LearnedItem[];
+  given: Mentionable;
+}
+
+/**
+ * The moment as it is NOW; null when there is none: no such reply, a new topic begun since, or nothing untold. Read once more when the call
+ * has answered, and only the very same moment takes its words: a line it was given may have been recalled meanwhile, and what was made from it
+ * goes with it.
+ */
+async function momentOf(q: Queryable, agent: AgentRow, days: Days): Promise<Moment | null> {
+  const reply = await lastReply(q, agent);
+  if (reply === null) return null;
+  const items = await untold(q, agent, days);
+  if (items.length === 0) return null;
+  const talk = await talkOf(q, agent, reply);
+  if (talk.length === 0) return null;
+  const given = {
+    today: todayIn(days.now, days.zone),
+    talk,
+    learned: items.map((i) => ({ text: i.text, on: todayIn(i.at, days.zone) })),
+    wishes: (await listAgentNotes(q, agent.id)).filter((n) => !n.vault).map((n) => n.text),
+  };
+  return { reply, items, given };
 }
 
 /** What the call decided: the words to say, null for "not now", undefined for no answer that can be used. */
@@ -191,10 +217,9 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
   if (agent === null || agent.conversationId !== job.conversationId || agent.persona === "" || !openFor(config, agent.ownerId)) return;
   const days = await daysFor(db, agent, new Date(deps.now()));
   if (days === null) return;
-  const reply = await lastReply(db, agent);
-  if (reply === null) return;
-  const items = await untold(db, agent, days);
-  if (items.length === 0) return;
+  const moment = await momentOf(db, agent, days);
+  if (moment === null) return;
+  const { items } = moment;
 
   // The day's try, taken before anything is spent: whoever finds the row leaves it at that.
   const taken = await db.query<{ id: string }>(
@@ -208,12 +233,7 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
     { db, models: deps.models, config, log, inFlight: deps.inFlight },
     agent.ownerId,
     {
-      ...mentionRequest(agent, {
-        today: todayIn(days.now, days.zone),
-        talk: await talkOf(db, agent, reply),
-        learned: items.map((i) => ({ text: i.text, on: todayIn(i.at, days.zone) })),
-        wishes: (await listAgentNotes(db, agent.id)).filter((n) => !n.vault).map((n) => n.text),
-      }),
+      ...mentionRequest(agent, moment.given),
       // The limit a review's answer has: no number of its own.
       maxOutputTokens: config.memory.reviewMaxOutputTokens,
     },
@@ -227,8 +247,8 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
     text === undefined
       ? null
       : await inLockedAgent(db, agent.id, async (t, locked) => {
-          // Under the lock no message can come in between: still the last thing said, still what the call read, still wanted.
-          if ((await lastReply(t, locked)) !== reply || !sameItems(items, await untold(t, locked, days))) return null;
+          // Under the lock no message can come in between: still the very moment the call was given, and still wanted.
+          if (!isDeepStrictEqual(await momentOf(t, locked, days), moment)) return null;
           // Nor did another process say something since: one that began the day before.
           if ((await lastSaid(t, locked.id))?.at.getTime() !== days.last?.at.getTime()) return null;
           const said = await t.query(

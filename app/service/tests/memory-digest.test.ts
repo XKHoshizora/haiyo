@@ -226,6 +226,34 @@ describe("when it does not fit, or goes wrong, nothing is said", () => {
     expect(await stats()).toEqual({ digest_dropped: 1 });
   });
 
+  it("a line it was given is recalled, or a new topic is begun, while the call was made: what it wrote is not said; nor is anything asked once a new topic has begun", async () => {
+    const recalled = await owned("dg_recall");
+    await learnt(recalled, "不吃香菜");
+    learn().digestTesters = [];
+    await exchange(recalled, "刚跟他吵了一架", "我在听。");
+    const { seq } = (await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1 and sender_id = $2", [recalled.conv, recalled.owner.id])).rows[0]!;
+    learn().digestTesters = [recalled.owner.id];
+    await exchangeWhile(recalled, "没事了", "好。", mentions(WORDS), async () =>
+      expect((await api(app, recalled.owner, "POST", `/api/conversations/${recalled.conv}/messages/${seq}/recall`, {})).status).toBe(200),
+    );
+    expect(textOf(digestCalls()[0]!)).toContain("吵了一架");
+    expect(await cards(recalled)).toEqual([]);
+
+    const moved = await owned("dg_topic");
+    await learnt(moved, "不吃香菜");
+    const begin = async () => expect((await api(app, moved.owner, "POST", `/api/conversations/${moved.conv}/topic`)).status).toBe(201);
+    await exchangeWhile(moved, "在吗", "在。", mentions(WORDS), begin);
+    expect(await cards(moved)).toEqual([]);
+    expect(await stats()).toEqual({ digest_dropped: 2 });
+
+    // The new topic is already there when the moment is looked at: no call, and the day's try is not used up.
+    await age(moved, 1);
+    memory().noted(moved.agent.id, moved.conv);
+    await memory().idle();
+    expect(digestCalls()).toHaveLength(2);
+    expect(await rowsOf(moved)).toHaveLength(1);
+  });
+
   it("the owner already said the next thing: it does not come between their words and the answer to them", async () => {
     const w = await owned("dg_on");
     await learnt(w, "不吃香菜");
