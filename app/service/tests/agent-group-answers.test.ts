@@ -123,6 +123,62 @@ it("recalling the person's question stops the queued speaker and nobody else ans
   expect(await app.agentWorker.runOnce()).toBe(false);
 });
 
+/** The line at `seq` loses its words (a recall by its writer, or an operator's removal) and, when asked, is judged again as after a restart. */
+async function removed(id: string, seq: number, unjudged = false, recalled = true) {
+  await db.query("update messages set body = $3::jsonb, mentions = null, removed_at = now() where conversation_id = $1 and seq = $2",
+    [id, seq, JSON.stringify({ removed: true, ...(recalled ? { recalled: true } : {}) })]);
+  if (unjudged) await db.query("update agent_groups set judged_seq = $2::bigint - 1, judge_at = now() where conversation_id = $1", [id, seq]);
+}
+const newest = async (id: string) => Number((await db.query("select max(seq) as seq from messages where conversation_id = $1 and kind = 'text'", [id])).rows[0].seq);
+const judgedAs = (from: number) => judge.calls.slice(from).filter((c) => c.state.startsWith('{"room"')).map((c) => JSON.parse(c.state) as { earlier: Array<{ text: string }>; latest: { text: string } });
+
+it("a message taken back before it is judged is judged by nobody, and nobody later is shown a blank line in its place", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(owner, id, "昨天去看海了。");
+  await say(owner, id, "发错了");
+  const seq = await newest(id);
+  await removed(id, seq, true);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  const before = judge.calls.length;
+  await app.friends.tick();
+  await app.friends.idle();
+  expect(judgedAs(before)).toEqual([]);
+  // Settled, not left for every later pass to try again.
+  expect((await db.query("select judged_seq::int as judged, judge_at, waiting from agent_groups where conversation_id = $1", [id])).rows).toEqual([{ judged: seq, judge_at: null, waiting: [] }]);
+  await say(owner, id, "你们喜欢海边吗？");
+  expect(judgedAs(before).map((s) => s.earlier.map((l) => l.text))).toEqual(Array(2).fill(["昨天去看海了。"]));
+  judge.answer(() => ({ closing: 1, "addressed_*": 0, "adds_*": 0 }));
+  await answer(id, ids[0]!, "喜欢。");
+  const shown = gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : "")));
+  expect(shown.map((text) => text.replace(/^〔[^〕]*〕/, ""))).toEqual(["昨天去看海了。", "你们喜欢海边吗？"]);
+});
+
+it("an Agent's line removed before it is judged leaves those still waiting for the person their places", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0, adds_waiting: 1 }));
+  await say(owner, id, "你们喜欢海边吗？");
+  await answer(id, ids[0]!, "喜欢。");
+  await removed(id, await newest(id), true, false);
+  const before = judge.calls.length;
+  await app.friends.tick();
+  await app.friends.idle();
+  expect(judgedAs(before)).toEqual([]);
+  expect(await waiting(id)).toEqual([ids[1]]);
+  await answer(id, ids[1]!, "更喜欢山。");
+  expect(JSON.stringify(gateway.calls.at(-1)!.messages)).not.toContain("｜Agent〕");
+});
+
+it("nobody still waiting answers a question an operator has removed", async () => {
+  const { id, owner, ids } = await makeGroup(2);
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  await say(owner, id, "question");
+  expect(await waiting(id)).toEqual(ids);
+  await removed(id, await newest(id), false, false);
+  for (const _ of ids) expect(await app.friends.tick()).toBe(0);
+  expect(await waiting(id)).toEqual([]);
+});
+
 it("a second Agent called by the person answers even when the first answer leaves nothing to add", async () => {
   const { id, owner, ids, members } = await makeGroup(2);
   const first = `@${members[0]!.name}`, second = `@${members[1]!.name}`;

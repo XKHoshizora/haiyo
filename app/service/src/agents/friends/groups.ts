@@ -285,6 +285,9 @@ export function placesAfter(
  * concurrent calls about this line, then one per possible head. Only candidates judged on this line can lose a place,
  * so even a long list cannot keep another worker waiting past the candidate limit after a crash.
  *
+ * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it and it
+ * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on.
+ *
  * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question.
  * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
  * owe an answer to a line before the Agent joined, even if the old stay had the same principal id.
@@ -297,7 +300,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const snapshot = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
     const found = await t.query<{
-      lease: string; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string;
+      lease: string; sender: string; owner: string; human: boolean; mentions: Mention[] | null; text: string; removed: boolean;
       waiting: string[]; causes: Record<string, GroupCause>; wrote: GroupCause | null;
     }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
@@ -307,7 +310,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
         returning g.judge_at::text as lease, p.id as sender, coalesce(p.owner_id, p.id) as owner,
-                  p.kind = 'human' as human, m.mentions, m.body ->> 'text' as text, g.waiting, g.causes,
+                  p.kind = 'human' as human, m.mentions, coalesce(m.body ->> 'text', '') as text, m.removed_at is not null as removed, g.waiting, g.causes,
                   (select w.group_cause from agent_runs w where w.id::text = m.client_txn and w.agent_id = m.sender_id
                       and w.conversation_id = m.conversation_id) as wrote`,
       [id, seq, timeout, config.friends.pollMs, GROUP_OPTIONS],
@@ -326,7 +329,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const options: typeof ranked = [];
   const now = new Date();
   // An Agent needs company to speak: another Agent, or a person with a seat here. Somebody only watching is neither.
-  if (roster.length >= 2 || snapshot.people.some((m) => !m.watching)) {
+  if (!message.removed && (roster.length >= 2 || snapshot.people.some((m) => !m.watching))) {
     for (const member of ranked) {
       // The same question can be an owner's own for one candidate and use the friend share for
       // another. An Agent asking on its owner's behalf still spends the share, even among siblings.
@@ -471,12 +474,12 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   }
   // Each waiting place keeps its own cause. A later speaker and a change of seats can both leave
   // this debt standing. Charge by the person who actually wrote that line, as admission does below.
-  const author = cause?.writer === "person" ? (await t.query<{ own: boolean; recalled: boolean | null }>(
-    "select sender_id = $3 as own, body -> 'recalled' = 'true'::jsonb as recalled from messages where conversation_id = $1 and seq = $2",
+  const author = cause?.writer === "person" ? (await t.query<{ own: boolean; removed: boolean }>(
+    "select sender_id = $3 as own, removed_at is not null as removed from messages where conversation_id = $1 and seq = $2",
     [id, cause.seq, agent.ownerId],
   )).rows[0] : undefined;
-  // Only the first speaker had a run to stop when the person recalled a question to several Agents.
-  if (author?.recalled) {
+  // Only the first speaker had a run to stop when the person recalled a question to several Agents (or an operator removed it).
+  if (author?.removed) {
     await skip();
     return { dropped: "ended" };
   }

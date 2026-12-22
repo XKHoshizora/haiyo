@@ -203,13 +203,14 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 /** The first `chars` characters of `text` once it is on one line. */
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
-/** The newest `limit` messages of friend chat `conversationId` up to `upTo`, oldest first, their text whole (a file: its caption or its names). */
+/** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
+ * first, their text whole (a file: its caption or its names). */
 async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
   const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
     `select m.seq::text as seq, m.body -> 'replyToSeq' as reply_to, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
             (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
-      where m.conversation_id = $1 and m.kind in ('text', 'file') and ($2::bigint is null or m.seq <= $2::bigint)
+      where m.conversation_id = $1 and m.kind in ('text', 'file') and m.removed_at is null and ($2::bigint is null or m.seq <= $2::bigint)
       order by m.seq desc limit $3`,
     [conversationId, upTo, limit],
   );
