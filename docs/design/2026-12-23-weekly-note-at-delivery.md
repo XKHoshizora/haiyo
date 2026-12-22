@@ -37,4 +37,5 @@ The old form asked for all of this at once: three notes **first written** in the
 
 - A new note the nightly tidying merged into an older one is not mentioned: it is known, only not told.
 - An external Agent does not do this: another program speaks for it. Nor does an Agent still without a persona, whose replies are given no notes either.
-- Whether the model picks its moments well is not measured. The counters `digest_said`, `digest_not_now` and `digest_dropped` say how often each happens.
+- Whether the model picks its moments well is not measured. `scripts/try-mention.ts` shows what a model says in thirteen invented talks, half of them no moment for it; on a site the counters `digest_said`, `digest_not_now` and `digest_dropped` say how often each happens.
+- Switching the Agent's memory off and on deletes these rows, so the week starts over. It is the owner's own doing, and the way to try this twice in a day.
