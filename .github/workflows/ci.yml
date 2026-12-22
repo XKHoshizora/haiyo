@@ -121,6 +121,38 @@ jobs:
         if: failure()
         run: docker logs --tail 80 pg
 
+  # A part of the suite with the app on a second, smaller database account, as a site may run its server (app/deploy/README.md): made by
+  # the same `migrate` a deploy runs. A statement Postgres refuses that account fails the file it was sent in (tests/helpers/small-role.ts).
+  small-account:
+    name: service tests on the small database account
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app/service
+    env:
+      TEST_SMALL_ROLE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/service/package-lock.json
+      - name: Start Postgres
+        run: |
+          docker run -d --name pg -p 5432:5432 --tmpfs /var/lib/postgresql \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=af_test \
+            postgres:18 -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200
+          for i in $(seq 1 60); do docker exec pg pg_isready -h 127.0.0.1 -U postgres -d af_test && exit 0; sleep 1; done
+          docker logs pg; exit 1
+      - run: npm ci
+      - name: Run the files chosen for it
+        run: npx vitest run --maxWorkers=3 $(cat tests/small-role-files.txt)
+      - name: Postgres log on failure
+        if: failure()
+        run: docker logs --tail 80 pg
+
   calibrate:
     name: memory calibration check
     runs-on: ubuntu-24.04
