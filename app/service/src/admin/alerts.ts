@@ -5,7 +5,9 @@ import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { siteSpend, spendWarnings } from "../metering/site-spend.ts";
 import type { ModelErrorCode } from "../models/gateway.ts";
-import { modelAlertMail, spendAlertMail } from "./mail.ts";
+import type { JudgeFailure } from "../judge/client.ts";
+import type { JudgeWatch } from "../judge/watch.ts";
+import { judgeAlertMail, modelAlertMail, spendAlertMail } from "./mail.ts";
 import { mailOwners } from "./owners.ts";
 
 /**
@@ -40,6 +42,32 @@ export async function mailModelAlerts(q: Queryable, config: Config, policy: Mail
     written += await mailOwners(q, "site_alert", modelAlertMail(id, failed, MODEL_FAILURES[reason]), { ...policy, day }, `model:${id}:${day}`);
   }
   return written;
+}
+
+/** Why a channel of the judgement model gave no answer, in the mail's words. */
+const JUDGE_FAILURES = {
+  auth: "对方不认这个密钥",
+  unpaid: "账户余额不足，需要充值",
+  status: "对方返回了错误",
+  timeout: "等不到回答",
+  oversize: "对方的回答不合规格",
+  shape: "对方的回答不合规格",
+  network: "连不上",
+  busy: "正忙",
+  key_unset: "还没有密钥",
+} satisfies Record<JudgeFailure, string>;
+
+/**
+ * Tells the operators that channels of the judgement model have stopped answering (judge/watch.ts), once a site day for "some" and once
+ * for "none left": without it group talk and memory's sorting stop in silence, as nobody's reply fails.
+ */
+export async function mailJudgeAlert(q: Queryable, config: Config, watch: Pick<JudgeWatch, "down" | "someLeft">, policy: MailPolicy, now = new Date()): Promise<number> {
+  const channels = config.judge?.channels ?? [];
+  const down = watch.down(now.getTime()).flatMap(({ channel, reason }) => (channels[channel] ? [{ host: new URL(channels[channel].url).host, reason: JUDGE_FAILURES[reason] }] : []));
+  if (down.length === 0) return 0;
+  const day = siteDay(now, config.siteTimezone);
+  const none = !watch.someLeft(channels.length, now.getTime());
+  return mailOwners(q, "site_alert", judgeAlertMail(down, none), { ...policy, day }, `judge:${none ? "none" : "some"}:${day}`);
 }
 
 // Read the closed day on the first sweep after midnight or a restart. Only a successful sweep can skip it next time.

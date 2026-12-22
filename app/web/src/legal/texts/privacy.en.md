@@ -98,7 +98,7 @@ These providers process what they receive under their own terms, and may keep it
 - Records of memory changes: deleted after 30 days.
 - Whispers: ones nobody acts on expire after 7 days (the "found elsewhere" kind after 24 hours by default); ones acted on or expired are deleted 30 days after they appeared.
 - Conversation summaries: deleted when a new topic starts or the Agent leaves the group.
-- Sign-in: you are signed out after 90 days without use; using it extends it. Address verification links work for 24 hours, password reset links for 1 hour. Sign-in records are not cleared on a schedule today.
+- Sign-in: you are signed out after 90 days without use; using it extends it. Address verification links work for 24 hours, password reset links for 1 hour. Expired sign-in records are deleted automatically.
 - Accounts, Agents and memory: kept until you delete your account.
 - Usage, points changes and run records: kept, for the accounts; after you delete your account only an internal number stands for you there. In run records, numbers such as how many times tools were used are cleared after 30 days.
 - Remark names: kept until you change or clear them or delete your account; your time zone: updated when your browser says another one, deleted with your account.

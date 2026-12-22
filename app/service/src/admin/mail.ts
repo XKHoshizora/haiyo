@@ -140,6 +140,21 @@ export function modelAlertMail(id: string, failed: number, reason: string) {
   };
 }
 
+/** Channels of the judgement model that stopped answering, each with why; `none`: no other is left to answer. */
+export function judgeAlertMail(down: ReadonlyArray<{ host: string; reason: string }>, none: boolean) {
+  return {
+    subject: `${PRODUCT_NAME} 运营后台：判断模型${none ? "停止回答了" : "有一条线路停止回答了"}`,
+    body: [
+      "你好，",
+      ...down.map((d) => `判断模型的线路 ${d.host} 已经至少 15 分钟没有答过。最近一次的原因：${d.reason}。`),
+      none
+        ? "现在没有一条线路能回答。群里 Agent 自己接话、一部分记忆整理这类要先判断一下的功能会停着，直接找 Agent 说话不受影响。"
+        : "其他线路还没有出现同样的情况，功能暂时照常。",
+      "请到对方网站查看账户；密钥在运营后台的「外部服务」里，可以在那里测试。",
+    ].join("\n"),
+  };
+}
+
 /** A day's money and where it went, in dollars: 「花了约 3.4 美元：聊天和记忆 2.1，画图约 0.75」, a part with nothing left out. */
 export function spentWords(spent: Omit<DaySpend, "day">): string {
   const parts = SPEND_PARTS.filter((p) => spent.parts[p.key] > 0n).map((p) => `${p.label}${p.about ? "约" : ""} ${formatPoints(spent.parts[p.key])}`);

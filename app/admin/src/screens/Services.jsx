@@ -59,7 +59,7 @@ const KEY_SHAPE = /^[\x21-\x7e]{8,1000}$/;
 /** While the push row is on the page, its row is read again this often: a push delivered later shows without a reload. */
 const PUSH_REREAD_MS = 15_000;
 const SOURCE_COLORS = { table: "green", variable: "blue", none: "default", unreadable: "red" };
-const OUTCOME_DOTS = { works: "success", refused: "error", unreachable: "warning", not_set: "default", cannot_test: "default", not_refused: "processing" };
+const OUTCOME_DOTS = { works: "success", refused: "error", unreachable: "warning", not_set: "default", cannot_test: "default", not_refused: "processing", unpaid: "error" };
 /** Fixed column widths (px): the layout never shifts with a spinner or a result. The table scrolls inside itself when narrower. */
 const WIDTHS = { use: 150, source: 200, updatedAt: 150, outcome: 180, act: 210 };
 const TABLE_WIDTH = Object.values(WIDTHS).reduce((a, b) => a + b, 0);

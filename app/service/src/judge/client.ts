@@ -4,6 +4,7 @@ import { guardedFetch, GuardGaveUp } from "../providers/guard.ts";
 import { keyRefused } from "../providers/probe.ts";
 import { judgeSlots, variableSiteKey, type SiteKeys } from "../site-keys.ts";
 import { createSlots } from "../slots.ts";
+import type { JudgeWatch } from "./watch.ts";
 
 /**
  * The judgement model: a small upstream that answers typed questions about a piece of text with probabilities. The
@@ -24,12 +25,12 @@ export type Answer = { type: "noul"; p: number } | { type: "choice"; probabiliti
 
 /**
  * Why a channel gave no answer, coarsely (to count, never with any text of it): the upstream refused the key (401, 403:
- * `auth`) or answered another status (`status`); no answer in time (`timeout`); an answer over the size cap
+ * `auth`), wants money first (402: `unpaid`) or answered another status (`status`); no answer in time (`timeout`); an answer over the size cap
  * (`oversize`) or not of the protocol's shape (`shape`); the key's variable not set (`key_unset`); no place among the calls
  * in flight (`busy`: nothing was sent, and a moment later there may be one); anything else on the way — the connection, the
  * address (`network`).
  */
-export type JudgeFailure = "auth" | "status" | "timeout" | "oversize" | "shape" | "key_unset" | "busy" | "network";
+export type JudgeFailure = "auth" | "unpaid" | "status" | "timeout" | "oversize" | "shape" | "key_unset" | "busy" | "network";
 
 /**
  * No channel gave an answer; `reason` is why the last one tried did not. `sent`: whether any channel's request went out — every
@@ -123,8 +124,9 @@ export function createJudge(
    * host (`judgeSlots`: stable when the channels swap places) —, whose key is the back office's for that slot, else the channel's
    * deployment variable.
    * Without it a channel's key is the variable of its name in `env` (default the process's), never one of the service's own secrets.
+   * `watch`: told how each call to a channel ended (watch.ts).
    */
-  opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv; keys?: Pick<SiteKeys, "siteKey"> } = {},
+  opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv; keys?: Pick<SiteKeys, "siteKey">; watch?: Pick<JudgeWatch, "saw"> } = {},
 ): Judge {
   const slots = judgeSlots(config.channels);
   const keyOf = (channel: { url: string; apiKeyEnv: string }): string | null =>
@@ -160,7 +162,7 @@ export function createJudge(
       });
       if (res.status !== 200) {
         await res.body?.cancel().catch(() => {});
-        return keyRefused(res.status) ? "auth" : "status";
+        return keyRefused(res.status) ? "auth" : res.status === 402 ? "unpaid" : "status";
       }
       return parse(await res.text(), questions) ?? "shape";
     } catch (err) {
@@ -188,10 +190,11 @@ export function createJudge(
       let failure: JudgeFailure = "network";
       let sent = false;
       let busy = false;
-      for (const channel of config.channels) {
+      for (const [i, channel] of config.channels.entries()) {
         const answers = await attempt(channel, body, sendable, signal, optional);
         // The caller gave up: that is its abort, not a channel's failure, and no other channel is tried.
         signal?.throwIfAborted();
+        opts.watch?.saw(i, typeof answers === "string" ? answers : null);
         if (typeof answers !== "string") return answers;
         failure = answers;
         if (answers === "busy") busy = true;

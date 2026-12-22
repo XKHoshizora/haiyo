@@ -9395,7 +9395,7 @@ option answered otherwise counts as unanswered. One attempt per channel, in orde
 and without progress), its answer at most 64 KiB; any failure — a status, the network, the time, the body, the key's
 variable unset at that moment — goes on to the next channel, and after the last the call has failed: `JudgeError`, whose
 `reason` says coarsely why the last channel tried gave no answer (and `sent` whether any channel's request went out: not for
-`key_unset` or `busy`; `busy` whether any channel found no place) — `auth` (401 or 403), `status` (any other status but
+`key_unset` or `busy`; `busy` whether any channel found no place) — `auth` (401 or 403), `unpaid` (402), `status` (any other status but
 200), `timeout`, `oversize`, `shape` (not `{"answers": {…}}`), `key_unset`, `busy` (no place among the calls in flight:
 nothing was sent, and a moment later there may be one), `network` (anything else: the connection, the address). The caller giving up (its signal) is its own abort, never a `JudgeError`,
 and no further channel is tried. It goes through the address guard (Model providers) with slots of its own: at most 32
@@ -9447,8 +9447,12 @@ at `info`, so the two `debug` lines show only when the level is lowered.
   owners' numbers for others' use are low for how often the Agents are picked; `owner_minute`: their minute for others is full; `fuse`
   should practically never appear — it guards against the judgement misbehaving, so look at what is being picked;
   `hushed` counts mild complaints about the very Agent picked.
+- A channel that stopped answering is told to the operators (with the back office on): the client tells `src/judge/watch.ts` how each
+  call to a channel ended, and the stale-run sweep mails them (`site_alert`, `admin/alerts.ts` `mailJudgeAlert`) once a site day when a
+  channel failed three times in a row over at least fifteen minutes, and once more when none is left to answer. Counted in this
+  process alone. Nobody's reply fails without a judgement, so nothing else would say it (2026-12-23: the account ran out of money).
 - `{ "metric": "judge_failed", "reason", "conversationId" }` (info): no channel answered; `reason` is the client's
-  (`JudgeError.reason`: `auth`, `status`, `timeout`, `oversize`, `shape`, `key_unset`, `busy`, `network`; `timeout` too when
+  (`JudgeError.reason`: `auth`, `unpaid` (402: the account is out of money), `status`, `timeout`, `oversize`, `shape`, `key_unset`, `busy`, `network`; `timeout` too when
   all the channels' time together ran out). `auth`: a key is wrong; `timeout`: the upstream is slow (`timeoutMs`);
   `busy`: the process had its 32 judgement calls in flight; `network`: down, or a channel's address refused; `shape`/`oversize`: it answers in another protocol.
 - `{ "metric": "judge_partial", "conversationId" }` (info): an answer without the pick, missing one of its options, or

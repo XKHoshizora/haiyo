@@ -108,6 +108,7 @@ export const onlyThisUse = (label) => `只更换 ${label} 的密钥，其他功�
 const KEY_TEST_OUTCOMES = {
   works: "能正常调用",
   refused: "密钥被拒绝",
+  unpaid: "账户余额不足",
   unreachable: "连不上",
   cannot_test: "没有免费的测试方法",
   not_set: "还没有密钥",

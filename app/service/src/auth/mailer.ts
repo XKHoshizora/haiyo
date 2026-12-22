@@ -126,6 +126,19 @@ export const MAIL_KEEP_DAYS = 30;
 export const MAIL_SWEEP_BATCH = 500;
 export const MAIL_SWEEP_BATCHES = 20;
 
+/** Runs `sql` — a delete whose last parameter is how many rows it takes — until a batch comes back short, at most `batches` times; how many rows went. */
+export async function deleteInBatches(q: Queryable, sql: string, params: unknown[], limits: { batch?: number; batches?: number } = {}): Promise<number> {
+  const batch = limits.batch ?? MAIL_SWEEP_BATCH;
+  const batches = limits.batches ?? MAIL_SWEEP_BATCHES;
+  let gone = 0;
+  for (let i = 0; i < batches; i++) {
+    const n = (await q.query(sql, [...params, batch])).rowCount ?? 0;
+    gone += n;
+    if (n < batch) break;
+  }
+  return gone;
+}
+
 /**
  * One run of the mail's retention (on the changes' sweep, app.ts `changeSweep`): rows of `mail_outbox` queued `MAIL_KEEP_DAYS` days
  * ago are deleted — every one but a mail still to be delivered (queued, to deliver, not past its expiry: none is, a mail's link
@@ -134,25 +147,16 @@ export const MAIL_SWEEP_BATCHES = 20;
  * Returns the counts (the caller logs them; nothing else).
  */
 export async function sweepMail(q: Queryable, now: Date = new Date(), limits: { batch?: number; batches?: number } = {}): Promise<{ mails: number; links: number }> {
-  const batch = limits.batch ?? MAIL_SWEEP_BATCH;
-  const batches = limits.batches ?? MAIL_SWEEP_BATCHES;
-  const run = async (sql: string, params: unknown[]): Promise<number> => {
-    let gone = 0;
-    for (let i = 0; i < batches; i++) {
-      const n = (await q.query(sql, [...params, batch])).rowCount ?? 0;
-      gone += n;
-      if (n < batch) break;
-    }
-    return gone;
-  };
-  const mails = await run(
+  const mails = await deleteInBatches(
+    q,
     `delete from mail_outbox where id in (
        select id from mail_outbox
         where created_at < $1::timestamptz - $2::int * interval '1 day'
           and not (status = 'queued' and deliver and expires_at > $1::timestamptz)
         order by id limit $3)`,
     [now, MAIL_KEEP_DAYS],
+    limits,
   );
-  const links = await run(`delete from verification where id in (select id from verification where "expiresAt" < $1::timestamptz order by "expiresAt" limit $2)`, [now]);
+  const links = await deleteInBatches(q, `delete from verification where id in (select id from verification where "expiresAt" < $1::timestamptz order by "expiresAt" limit $2)`, [now], limits);
   return { mails, links };
 }

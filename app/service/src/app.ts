@@ -73,6 +73,7 @@ import { registerMemoryRoutes } from "./memory/routes.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, within, type AgentWorker } from "./agents/runtime/worker.ts";
 import { registerPrincipalRoutes } from "./principals/routes.ts";
 import { createJudge, type Judge } from "./judge/client.ts";
+import { JudgeWatch } from "./judge/watch.ts";
 import { createMailSender, RESEND_API_URL, type MailSender } from "./auth/mail-sender.ts";
 import { SiteRest } from "./models/site-rest.ts";
 import { createModelGateway, type ModelGateway } from "./models/gateway.ts";
@@ -129,10 +130,11 @@ import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
 import { mailSiteHealth } from "./admin/health.ts";
-import { mailModelAlerts, mailSpendAlert } from "./admin/alerts.ts";
+import { mailJudgeAlert, mailModelAlerts, mailSpendAlert } from "./admin/alerts.ts";
 import { registerAdminClient } from "./admin/files.ts";
 import { sweepDiagnostics } from "./agents/diagnostics.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
+import { sweepSessions } from "./auth/session-sweep.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
 export interface Deps {
@@ -385,7 +387,8 @@ export interface BuildOptions {
  * - unverified accounts whose verification link has expired are removed with their invite note, at most 100 a run
  *   (auth/invites.ts `sweepExpiredSignups`; the count is logged, nothing else);
  * - mail rows queued 30 days ago (but one still to be delivered) and Better Auth's expired `verification` rows (reset links) are
- *   deleted (auth/mailer.ts `sweepMail`; the counts are logged, nothing else).
+ *   deleted (auth/mailer.ts `sweepMail`; the counts are logged, nothing else);
+ * - sign-in rows past their expiry are deleted (auth/session-sweep.ts; the count is logged, nothing else).
  * (The phones of expired sessions are swept on the push's own timer, src/push/notify.ts: not here, so that turning this one
  * off never keeps them.)
  * `hub` null: nobody to tell yet.
@@ -419,6 +422,11 @@ export async function changeSweep(
     return { mails: 0, links: 0 };
   });
   if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
+  const signIns = await sweepSessions(deps.db).catch((err: unknown) => {
+    log.warn({ code: (err as { code?: string }).code }, "expired sign-in sweep failed; trying again next interval");
+    return 0;
+  });
+  if (signIns > 0) log.info({ metric: "expired_sessions_removed", count: signIns }, "sign-in rows past their expiry were removed");
   // Accounts whose 14 days after their person asked to delete them are over (and ids on the erasure list a restore brought back) are
   // erased for good (accounts/erase.ts; it logs its own failures, one person at a time).
   if (deps.conversations && deps.blobs) {
@@ -654,6 +662,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // reads as empty —, and the lookup is on the configuration from here on (`config.siteKeys`), where every reader of such a key finds
   // it. Always this app's own, built from ITS configuration and database: one a caller's configuration carries (a second app made
   // from the first's) is replaced.
+  const judgeWatch = new JudgeWatch();
   const siteKeys = createSiteKeys({ db, config: loaded, log: { warn: (details, msg) => app.log.warn(details, msg) } });
   await siteKeys.reload().catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
@@ -715,7 +724,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
         mail: { sendUrl: options.mail?.apiUrl ?? RESEND_API_URL },
         ...(config.apple.app ? { push: { teamId: config.apple.app.teamId, topic: config.apple.app.bundleId, ...(options.apnsOrigins ? { origins: options.apnsOrigins } : {}) } } : {}),
       }),
-    judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys }) : null,
+    judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys, watch: judgeWatch }) : null,
     // Built with the reply worker's port, below.
     proactive: null,
     memory: null,
@@ -1244,6 +1253,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       if (config.admin) {
         const policy = mailPolicy(config, app.log);
         await mailModelAlerts(deps.db, config, policy).catch(() => app.log.warn({ metric: "model_alert_failed" }, "the next sweep will retry model alerts"));
+        await mailJudgeAlert(deps.db, config, judgeWatch, policy).catch(() => app.log.warn({ metric: "judge_alert_failed" }, "the next sweep will retry the judgement model's alert"));
         await mailSpendAlert(deps.db, config, policy).catch(() => app.log.warn({ metric: "spend_alert_failed" }, "the next sweep will retry the spending alert"));
       }
       return released;

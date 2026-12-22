@@ -27,9 +27,10 @@ import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
 
 /**
  * `not_set`: there is no key to test. `cannot_test`: the service has no call that proves a key without spending. `not_refused`: push's
- * alone — Apple did not refuse the key, and no call can say more without a phone.
+ * alone — Apple did not refuse the key, and no call can say more without a phone. `unpaid`: the judgement model's — the key is known, and its
+ * account is out of money.
  */
-export type KeyTestOutcome = "works" | "refused" | "unreachable" | "not_set" | "cannot_test" | "not_refused";
+export type KeyTestOutcome = "works" | "refused" | "unreachable" | "not_set" | "cannot_test" | "not_refused" | "unpaid";
 
 /** Tests the key of the use `slot` (one the configuration does not have: `cannot_test`). Never throws. */
 export type SiteKeyTester = (slot: string) => Promise<KeyTestOutcome>;
@@ -109,7 +110,8 @@ export function createSiteKeyTester(deps: {
           await judge.ask("ok", [{ key: "test", type: "noul", instructions: "Is this text the word ok?" }]);
           return "works";
         } catch (err) {
-          return err instanceof JudgeError && err.reason === "auth" ? "refused" : "unreachable";
+          const reason = err instanceof JudgeError ? err.reason : null;
+          return reason === "auth" ? "refused" : reason === "unpaid" ? "unpaid" : "unreachable";
         }
       }
       case "image":
