@@ -12,6 +12,7 @@ a throwaway Postgres that each job starts for itself.
 | --- | --- | --- |
 | service typecheck | `npm ci`, `npx tsc --noEmit` in `app/service` | about 1.5 min |
 | service tests (shard 1/6 .. 6/6) | each shard has its own Postgres 18 and runs a sixth of the suite's time, three files at a time: `npx vitest run --shard=i/6 --maxWorkers=3` | about 4 to 6 min each (expected; was 9 to 19) |
+| service tests on the small database account | its own Postgres 18; `TEST_SMALL_ROLE=1` and the files of `app/service/tests/small-role-files.txt`, with the app on a second, smaller database account (below) | not measured yet; meant to end before the shards do |
 | memory calibration check | From `app/service`, run `node scripts/calibrate-memory.mjs --check`, `node scripts/calibrate-errands.mjs --check` and `node scripts/calibrate-friends.mjs --check --require-all` | under 1 min |
 | web lint, tests, build | `npm test` (lint, then unit tests) and `npm run build` in `app/web` | about 3 min |
 | connector tests | Install the web bundler and run `npm ci` and `npm test` in `app/connector` | unmeasured |
@@ -29,6 +30,15 @@ minutes while another took 9. More shards only add about a minute of set-up each
 added or grown), refresh the measured times from a run's logs: `gh run view <run id> --job <job id> --log > shard-<i>.log`
 for each service shard, then `node scripts/dev/test-durations.mjs shard-*.log`.
 The browser suite is split the same way in 4 parts.
+
+**The small database account.** A site may run its server as a database account that cannot empty or rewrite the audit log and the
+ledger (`app/deploy/README.md`, A smaller database account). The job makes that account with the same `migrate` a deploy runs and gives
+it to the app under test; the tests' own statements stay on the large one. When Postgres refuses the app a statement the job is red and the
+file's failure names the table and the statement: either the code should not do that, or the table is wrongly on a list in
+`app/service/src/db-role.ts`. Its files were chosen so that nearly every source file that sends SQL is reached; add one when a new part of the
+service sends SQL of its own. The shards do not use it. On your own machine, with a test account that may make others:
+`TEST_SMALL_ROLE=1 npx vitest run tests/<file>`; with one that may not, `TEST_SMALL_ROLE=rehearse` shows whether a file's tests hold with
+the two apart, and the head of `scripts/dev/service-role/check.mjs` says how to ask Postgres what would be refused.
 
 The Postgres of each job is started with `docker run` (not a service container) so it can run without waiting for the
 disk: the tests empty the tables after every test and this database is thrown away with the job. The version is 18,

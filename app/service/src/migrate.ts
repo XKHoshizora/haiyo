@@ -1,5 +1,7 @@
 import { PG_MIGRATE_LOCK_ID, runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { makeSmallRole } from "./db-role.ts";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
@@ -11,9 +13,12 @@ const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
  * database, a new site) applies the whole chain in one transaction.
  */
 export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean } = {}): Promise<void> {
-  const quiet = opts.quiet ?? false;
-  await runner({
-    databaseUrl,
+  await runner({ databaseUrl, ...every(opts.quiet ?? false) });
+}
+
+/** The runner's options for every pending migration (above). */
+function every(quiet: boolean) {
+  return {
     dir: MIGRATIONS_DIR,
     direction: "up",
     migrationsTable: "pgmigrations",
@@ -26,7 +31,31 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
         console.warn("WARNING: 165 permanently discards retired run, limit, summary, whisper and proof data, refused_agent_calls and site_model_overrides. Down restores only empty storage and defaults.");
       }
     },
-  });
+  } as const;
+}
+
+/**
+ * What a deploy runs before the server starts (`cli.ts migrate`). Without `migrationUrl` (`MIGRATION_DATABASE_URL`): `runMigrations` on
+ * the one account, as ever. With it: that account applies the migrations, then the small account `databaseUrl` names is made and given its
+ * rights (db-role.ts), all on one connection that holds THE migration lock (below) from the first to the last. So two deploys at once take
+ * turns, the second finding nothing left to apply, and a deploy whose small account cannot be made serves nothing.
+ */
+export async function migrateForDeploy(databaseUrl: string, migrationUrl: string | undefined, opts: { quiet?: boolean } = {}): Promise<void> {
+  if (!migrationUrl) return runMigrations(databaseUrl, opts);
+  const quiet = opts.quiet ?? false;
+  const owner = new pg.Client({ connectionString: migrationUrl });
+  await owner.connect();
+  try {
+    await owner.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
+    try {
+      await runner({ dbClient: owner, noLock: true, ...every(quiet) });
+      await makeSmallRole(owner, databaseUrl, quiet ? () => {} : (line) => console.log(line));
+    } finally {
+      await owner.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]).catch(() => {});
+    }
+  } finally {
+    await owner.end();
+  }
 }
 
 /**

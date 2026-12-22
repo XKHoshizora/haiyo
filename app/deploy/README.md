@@ -44,6 +44,85 @@ To turn the back office on:
 3. Create the first operator: `docker exec <container> node dist/cli.js operator:bootstrap --email <owner's address>`
    (`app/service/README.md`, Back office).
 
+## A smaller database account
+
+By default one database account does everything: it migrates, and the server runs as it. With one more variable the server gets an account
+of its own, which uses every table and cannot empty or rewrite the audit log, the points ledger and the other records of what happened
+(`docs/design/2026-12-23-smaller-db-role.md`; the list is `app/service/src/db-role.ts`). Without the variable nothing below applies.
+
+| | |
+| --- | --- |
+| `MIGRATION_DATABASE_URL` | the large account: what `DATABASE_URL` holds before the switch. Only `migrate` and `migrate:down` read it |
+| `DATABASE_URL` | the same address with the small account's name and password. **Nobody makes that account by hand:** `migrate` makes it from this address at the next deploy, and gives it its rights again at every one |
+
+`migrate` needs the large account to be one that may make others (Railway's `postgres` is). Two deploys at once take turns. The start
+command (`Dockerfile`, `CMD`) drops `MIGRATION_DATABASE_URL` before the server starts, so the server never holds it.
+
+**Switch it on** (Git Bash; nothing here prints a value). `P` names the service, as for every Railway command.
+
+1. The running deployment must already be of a version that has this section, and the Railway service must have no Start Command of its own
+   (Settings, Deploy): one there replaces the image's. Take a database backup.
+2. Set both variables. The first waits (`--skip-deploys`), the second starts the one deploy that uses both:
+
+   ```bash
+   P="--project <id> --environment <id> --service <id>"
+   LARGE=$(railway variable list $P --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).DATABASE_URL')
+   case "$LARGE" in
+     *//haiyo_service:*) echo "nothing set: DATABASE_URL names the small account already" ;;
+     postgres*://*)
+       SMALL=$(LARGE="$LARGE" node -p 'const u = new URL(process.env.LARGE); u.username = "haiyo_service"; u.password = require("crypto").randomBytes(24).toString("hex"); u.href')
+       printf %s "$LARGE" | railway variable set MIGRATION_DATABASE_URL --stdin --skip-deploys $P > /dev/null &&
+       printf %s "$SMALL" | railway variable set DATABASE_URL --stdin $P > /dev/null && echo "both set" ;;
+     *) echo "nothing set: DATABASE_URL could not be read" ;;
+   esac
+   unset LARGE SMALL
+   ```
+
+   In the dashboard instead: `MIGRATION_DATABASE_URL` gets exactly what `DATABASE_URL` shows (a reference such as
+   `${{Postgres.DATABASE_URL}}` stays a reference), and `DATABASE_URL` the same address with the other name and a new password of
+   letters and digits; deploy both changes together.
+
+**Check that it is on.** Both must hold:
+
+1. The new deployment's log has these two lines, and no `database_account` warning:
+
+   ```bash
+   railway logs $P --deployment --lines 500 | grep -iE "database account|database_account"
+   # the server's database account is ready: it can use every table, and cannot empty or rewrite the audit log and the ledger   (migrate)
+   # {… "metric":"database_account","state":"small" …}                                                                        (the server)
+   ```
+
+2. Postgres itself refuses the running container's account (asked for a removal that could take no row either way):
+
+   ```bash
+   railway ssh $P -- node dist/cli.js database:account
+   # small: this account cannot empty or rewrite the audit log and the ledger (Postgres: permission denied for table balance_ledger)
+   ```
+
+**When a line says otherwise.** The site runs in all of these but the last:
+
+| In the log | What it means |
+| --- | --- |
+| `WARNING: DATABASE_URL names an account with rights over the whole database` (migrate), `"state":"large"` (the server) | `DATABASE_URL` still names the large account: do step 2 |
+| `started with MIGRATION_DATABASE_URL in its environment` | the service has a Start Command of its own: remove it, or use the image's |
+| `migrate` fails: `may not make or change accounts`, `cannot sign in where DATABASE_URL points`, `two different databases` | nothing new is served, as with any failed migration. Correct the variable it names, or go back |
+
+**Go back** at any time; no data changes. The large account's address returns to `DATABASE_URL`, and removing the other variable starts
+the deploy (if it does not: `railway redeploy $P --yes`):
+
+```bash
+LARGE=$(railway variable list $P --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).MIGRATION_DATABASE_URL')
+case "$LARGE" in
+  postgres*) printf %s "$LARGE" | railway variable set DATABASE_URL --stdin --skip-deploys $P > /dev/null &&
+             railway variable delete MIGRATION_DATABASE_URL $P > /dev/null && echo "back to one account" ;;
+  *) echo "nothing changed: MIGRATION_DATABASE_URL is not set" ;;
+esac
+unset LARGE
+```
+
+The small account stays in the database, unused. **Another password:** put it in `DATABASE_URL` and deploy. If the platform changes the
+large account's password, `MIGRATION_DATABASE_URL` has to follow it unless it is a reference.
+
 ## Run
 
 ```
@@ -73,6 +152,7 @@ start-up with a message naming the variable. Values in the right column are for 
 | Variable | Meaning | Acceptance value |
 | --- | --- | --- |
 | `DATABASE_URL` | Postgres connection string. Needs the extensions `citext`, `pgcrypto`, `pg_trgm`. | the acceptance database |
+| `MIGRATION_DATABASE_URL` | Optional, a **secret**: the account that owns the database, read by `migrate` and `migrate:down` only. Set, the server runs as the small account `DATABASE_URL` names (A smaller database account, above). Unset or empty: one account, as before. (`DATABASE_ACCOUNT` is set by the start command, never by hand.) | unset |
 | `APP_ORIGIN` | The public origin users type, no path (`https://…`). Used for the Origin check, cookies (`Secure` when https), mail links, HSTS (https only). | the public https URL |
 | `AUTH_SECRET` | Signs sessions and tokens; at least 32 characters; keep it stable (changing it signs everyone out). | a long random string |
 | `PROVIDER_KEY_SECRET` | Encrypts the API keys people save for their own model providers; at least 32 characters. **Back it up with the database**: a database restored without it (or with another value) cannot open those keys — each provider then fails until its owner saves the key again. Keep it stable. | a long random string, other than `AUTH_SECRET` |
@@ -158,7 +238,8 @@ Two things hold all state: the Postgres database and the attachment store (the b
 must travel with them: `PROVIDER_KEY_SECRET`, which the providers' saved keys in the database are encrypted under.
 
 - Database: `pg_dump -Fc -d <db> -f af.dump`, restore into an empty database with
-  `pg_restore --no-owner -d <newdb> af.dump` (the dump carries the three extensions).
+  `pg_restore --no-owner --no-acl -d <newdb> af.dump` (the dump carries the three extensions; `--no-acl` leaves out the
+  small account's rights, which the new server may not know yet: the next deploy's `migrate` makes the account and gives them).
 - Attachments: copy every object to the new bucket under the same key (or copy `BLOB_DIR`).
 - Start the service against the restored pair with the **same `AUTH_SECRET`** and **the same `PROVIDER_KEY_SECRET`**
   (without it the providers' saved keys cannot be opened) and the new `APP_ORIGIN`.

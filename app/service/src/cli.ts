@@ -10,6 +10,7 @@ import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
+import { roleState } from "./db-role.ts";
 import { errorLine, exitOnUncaught } from "./log-errors.ts";
 import { describeSiteModels, loadSiteModels } from "./site-models.ts";
 import { configureStats, formatStats, readStats } from "./memory/stats.ts";
@@ -17,7 +18,7 @@ import { CHANGE_KEEP_DAYS, sweepMemoryChanges } from "./memory/sweep.ts";
 import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
 import { askHidden } from "./prompt.ts";
-import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, runMigrations, undoMigration } from "./migrate.ts";
+import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, migrateForDeploy, undoMigration } from "./migrate.ts";
 
 // An error a command does not catch is written as the service's log writes one (log-errors.ts): never a database error's row.
 exitOnUncaught();
@@ -26,7 +27,7 @@ loadDotenv({ quiet: true });
 applyConnectTuning(); // the sweep reaches an S3 endpoint and every command a database: the same allowance as the service
 
 const USAGE =
-  "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | invite:create --reason trial|compensation|test|other [--case <ref>] [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> --reason trial|compensation|test|other [--case <ref>] (create and revoke sign in to ADMIN_ORIGIN as an operator: e-mail, password, code) | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
+  "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | database:account (whether DATABASE_URL names the small account; changes nothing) | invite:create --reason trial|compensation|test|other [--case <ref>] [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> --reason trial|compensation|test|other [--case <ref>] (create and revoke sign in to ADMIN_ORIGIN as an operator: e-mail, password, code) | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
@@ -76,15 +77,31 @@ function requiredFlag(args: string[], name: string): string {
 const [command, ...args] = process.argv.slice(2);
 
 if (command === "migrate") {
-  await runMigrations(databaseUrl());
+  await migrateForDeploy(databaseUrl(), process.env.MIGRATION_DATABASE_URL);
 } else if (command === "migrate:down") {
   // The operator's way back from a deploy that went wrong (README, Deployment): one migration, the last, and only the one named.
   const name = flag(args, "--name");
   if (!name || !/^[0-9]{3}_[a-z0-9_]+$/.test(name)) throw new Error("--name must be a migration's name, such as 074_others_step_l");
   // What it removes is said first, whatever follows; without the operator's confirmation nothing is undone (and in production, without a second one).
   console.log(DOWN_REMOVES[name] ?? `what ${name}'s Down removes is not declared here: read the Down part of migrations/${name}.sql before going on`);
-  await undoMigration(databaseUrl(), name, { confirmed: args.includes(CONFIRM_FLAG), nodeEnv: process.env.NODE_ENV, inProduction: args.includes(PRODUCTION_FLAG) });
+  // (By the account that owns the tables, when the server has a smaller one of its own: db-role.ts.)
+  await undoMigration(process.env.MIGRATION_DATABASE_URL || databaseUrl(), name, { confirmed: args.includes(CONFIRM_FLAG), nodeEnv: process.env.NODE_ENV, inProduction: args.includes(PRODUCTION_FLAG) });
   console.log(`undone: ${name}`);
+} else if (command === "database:account") {
+  // Whether the server's account is the small one (db-role.ts): what Postgres says of its rights, and a removal it is asked for that
+  // could take no row whoever asks.
+  const db = createDb(databaseUrl());
+  try {
+    const { owns, open } = await roleState(db);
+    const said = await db.query("delete from balance_ledger where false").then(() => null, (err: { code?: string; message: string }) => (err.code === "42501" ? err.message : Promise.reject(err)));
+    if (!owns && open.length === 0 && said !== null) console.log(`small: this account cannot empty or rewrite the audit log and the ledger (Postgres: ${said})`);
+    else {
+      console.log(`LARGE: this account ${owns ? "owns the tables" : `may still: ${open.join(", ")}`}, so it can empty the audit log and the ledger`);
+      process.exitCode = 1;
+    }
+  } finally {
+    await db.close();
+  }
 } else if (command === "invite:create" || command === "invite:revoke") {
   // Routine commands of the back office (docs/design/2026-12-07-admin-foundation.md §2d): the CLI signs in as a named operator over
   // HTTPS to ADMIN_ORIGIN and sends the command to the same dispatcher as the admin app (one permission, the operation id and its

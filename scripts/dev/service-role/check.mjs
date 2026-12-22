@@ -1,5 +1,6 @@
 // Development tool, half two of the smaller database role's proof (docs/design/2026-12-23-smaller-db-role.md): asks Postgres itself which
-// of the statements the service sent (record.cjs wrote them down) a role with only `grants.mjs`'s privileges would be refused.
+// of the statements the service sent (record.cjs wrote them down) the small account (app/service/src/db-role.ts) would be refused. For a
+// machine whose test account may make no second one; where it may, the files run on a real one (TEST_SMALL_ROLE, tests/helpers/small-role.ts).
 //   node ../../scripts/dev/service-role/check.mjs <record folder> [--out <file>]        (from app/service; reads TEST_DATABASE_URL as the tests do)
 //
 // How: a test database of its own is made and migrated, and dropped at the end. The lane's test role may not make a second role, so the
@@ -15,7 +16,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isTestDatabaseName } from "../test-databases.mjs";
-import { APPEND_ONLY, NEVER_DELETED, READ_ONLY, SCHEMAS, grantStatements } from "./grants.mjs";
 
 const args = process.argv.slice(2);
 const outAt = args.indexOf("--out");
@@ -28,6 +28,8 @@ if (!folder) {
 const cwd = process.cwd();
 const { Client } = createRequire(path.join(cwd, "package.json"))("pg");
 const { runMigrations } = await import(pathToFileURL(path.join(cwd, "src/migrate.ts")).href);
+const { APPEND_ONLY, NEVER_DELETED, READ_ONLY, grantSmallRole } = await import(pathToFileURL(path.join(cwd, "src/db-role.ts")).href);
+const SCHEMAS = ["public", "operator_auth"];
 const named = process.env.TEST_DATABASE_URL
   || readFileSync(path.join(cwd, ".env"), "utf8").split(/\r?\n/).find((l) => l.startsWith("TEST_DATABASE_URL="))?.slice("TEST_DATABASE_URL=".length);
 if (!named) throw new Error("TEST_DATABASE_URL is neither set nor in ./.env (run from app/service)");
@@ -105,7 +107,9 @@ try {
 
     // The database's owner holds `create` on `public` through this built-in group, not in its own name.
     await c.query("revoke create on schema public from pg_database_owner");
-    for (const g of grantStatements(role)) await c.query(g);
+    await c.query("begin");
+    await grantSmallRole(c, role);
+    await c.query("commit");
 
     for (const s of fine) {
       const t = await trouble(c, s);

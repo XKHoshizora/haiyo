@@ -1,9 +1,9 @@
 import { appendFileSync } from "node:fs";
 import pg from "pg";
 import type { TestProject } from "vitest/node";
-import { runMigrations } from "../../src/migrate.ts";
 import { baseTestDatabaseUrl, workerDatabaseUrl } from "./env.ts";
 import { migrationsFingerprint } from "./migrations.ts";
+import { toNewest } from "./small-role.ts";
 
 const nameOf = (url: string): string => decodeURIComponent(new URL(url).pathname.replace(/^\/+/, ""));
 const quoted = (name: string): string => `"${name.replace(/"/g, '""')}"`;
@@ -70,7 +70,7 @@ async function baseDatabase(base: string, mark: string): Promise<void> {
     await c.query(`create database ${quoted(name)}`);
     made(name);
   });
-  await runMigrations(base, { quiet: true });
+  await toNewest(base);
   await onServer(base, (c) => settle(c, name, mark));
 }
 
@@ -95,7 +95,7 @@ export async function workerDatabase(base: string, k: number, mark: string): Pro
     made(name);
   });
   // (A copy is at the newest already: nothing to apply. A kept one or a new empty one is brought there.)
-  await runMigrations(url, { quiet: true });
+  await toNewest(url);
   await onServer(base, (c) => settle(c, name, mark));
 }
 
