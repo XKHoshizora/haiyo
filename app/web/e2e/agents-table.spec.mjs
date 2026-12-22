@@ -74,7 +74,7 @@ test("the Agent makes a table: 正在做表格… while it is made, then the car
   const reply = agentMessagesWith(chat, `做好了。${tag}`);
   await expect(reply).toHaveCount(1);
   await expect(streamingBubble(chat)).toHaveCount(0);
-  const card = reply.locator("a.file-card-link");
+  const card = reply.locator(".file-card a[download]");
   await expect(card).toHaveCount(1);
   await expect(card).toHaveAttribute("download", `三家报价对比${tag}.xlsx`);
 
@@ -128,7 +128,7 @@ test("the Agent makes a PDF: 正在排 PDF… while it is made, then the card wi
   await expect(preview.locator(".doc-preview-title")).toHaveText(`周会纪要${tag}`);
   await expect(preview.locator("p")).toHaveText(["今天定了三件事。", "• 下周一交方案", "• 预算三千元"]);
   await expect(preview.locator("figcaption")).toHaveText("共 1 页");
-  const got = await ann.request.get(await reply.locator("a.file-card-link").getAttribute("href"));
+  const got = await ann.request.get(await reply.locator(".file-card a[download]").getAttribute("href"));
   expect(got.headers()["content-type"]).toBe("application/pdf");
   expect((await got.body()).subarray(0, 5).toString()).toBe("%PDF-");
 });

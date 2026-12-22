@@ -1,0 +1,86 @@
+// A file opened inside the app (design 2026-12-22), in a real browser against the real service and under the page's own policy: opened from
+// its card and closed by Back, a PDF drawn page by page by pdf.js in its worker, a scanned one through the JavaScript decoder (the policy forbids
+// WebAssembly), and what is said of a file that is no PDF inside. PDFs alone: the service reads the other formats only on Linux, so an upload
+// here may have no preview and no view; what the view shows of them is tests/file-viewer.test.jsx's.
+import { test, expect } from "./support/fixtures.mjs";
+import { befriend, uniq } from "./support/accounts.mjs";
+import { openChat, sendFile } from "./support/app.mjs";
+import { scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
+
+const PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
+const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+
+async function chatOf(people, contextOptions) {
+  const ann = await people.member("Ann", contextOptions ? { contextOptions } : {});
+  const bo = await people.member("Bo");
+  await befriend(ann, bo);
+  const chat = await openChat(ann.page, bo.displayName);
+  const send = (name, mimeType, buffer) => sendFile(ann.page, bo.displayName, { name, mimeType, buffer });
+  return { page: ann.page, chat, send };
+}
+const open = async (page, chat, name) => {
+  await chat.getByRole("button", { name: new RegExp(`^打开 ${name}`) }).click();
+  const view = page.getByRole("dialog", { name });
+  await expect(view).toBeVisible();
+  return view;
+};
+/** How light page `n`'s drawing is at that part of it (0 black, 255 white); null while it has none, or is not drawn there yet. */
+const dot = (view, n, x, y) =>
+  view.getByRole("img", { name: `第 ${n} 页` }).evaluate((page, [px, py]) => {
+    const canvas = page.querySelector("canvas");
+    const data = canvas?.getContext("2d").getImageData(Math.floor(canvas.width * px), Math.floor(canvas.height * py), 1, 1).data;
+    return data?.[3] === 255 ? data[0] : null;
+  }, [x, y]);
+
+test("on a phone a file opens from its card over the whole screen; Back closes the view and stays in the chat; 下载 on the card still downloads", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people, PHONE);
+  const name = `合同${uniq(4)}.pdf`;
+  await send(name, "application/pdf", twoPagePdf());
+  const address = page.url();
+  const view = await open(page, chat, name);
+  await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
+  expect(await view.boundingBox()).toEqual({ x: 0, y: 0, ...PHONE.viewport });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.goBack();
+  await expect(view).toHaveCount(0);
+  expect(page.url()).toBe(address);
+  await expect(chat).toBeVisible();
+  const download = page.waitForEvent("download");
+  await chat.getByRole("link", { name: new RegExp(`^下载 ${name}`) }).click();
+  expect((await download).suggestedFilename()).toBe(name);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a PDF is drawn page by page, and a scanned one through the JavaScript decoder, with nothing the page's policy refuses", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people);
+  const refused = [];
+  page.on("console", (line) => /Content Security Policy/i.test(line.text()) && refused.push(line.text()));
+  const [two, scanned] = [`合同${uniq(4)}.pdf`, `扫描${uniq(4)}.pdf`];
+  await send(two, "application/pdf", twoPagePdf());
+  await send(scanned, "application/pdf", scannedPdf());
+
+  let view = await open(page, chat, two);
+  await expect(view.getByRole("img", { name: /^第 \d 页$/ })).toHaveCount(2);
+  await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
+  expect(await dot(view, 1, 0.05, 0.95)).toBe(255);
+  await view.getByRole("img", { name: "第 2 页" }).scrollIntoViewIfNeeded();
+  await expect.poll(() => dot(view, 2, 0.25, 0.5)).toBe(0);
+  expect(await dot(view, 2, 0.75, 0.5)).toBe(255);
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(chat.getByRole("button", { name: new RegExp(`^打开 ${two}`) })).toBeFocused();
+
+  view = await open(page, chat, scanned);
+  await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
+  expect(await dot(view, 1, 0.02, 0.02)).toBe(255);
+  expect(refused).toEqual([]);
+});
+
+test("a PDF that cannot be read says one plain line beside 下载", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people);
+  const name = `坏的${uniq(4)}.pdf`;
+  await send(name, "application/pdf", Buffer.from("%PDF-1.4\n%%EOF\n"));
+  const view = await open(page, chat, name);
+  await expect(view.getByText(CANNOT_OPEN)).toBeVisible();
+  await expect(view.locator(".file-view-note a[download]")).toHaveAttribute("download", name);
+});
