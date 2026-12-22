@@ -142,7 +142,7 @@ describe("a different site model uses the existing retry", () => {
     return config;
   }
 
-  it.each(["provider_rejected", "model_refused", "provider_unavailable"] as const)("answers %s on the backup without waiting", async code => {
+  it.each(["provider_rejected", "provider_unpaid", "model_refused", "provider_unavailable"] as const)("answers %s on the backup without waiting", async code => {
     const { owner, conv } = await own("standretry");
     const { worker } = instance(withBackup());
     await say(owner, conv, "好");
@@ -170,6 +170,7 @@ describe("a different site model uses the existing retry", () => {
     expect(causeOf({ status: "failed", error: "model_refused" })).toBe("model");
     expect(causeOf({ status: "failed", error: "model_refused", transient: true })).toBeNull();
     expect(causeOf({ status: "failed", error: "provider_rejected", upstreamProgress: true })).toBe("model");
+    expect(causeOf({ status: "failed", error: "provider_unpaid", upstreamProgress: true })).toBe("model");
     // (A passing failure in the middle of an errand still has its one requeue, as before there were stand-ins.)
     expect(causeOf({ status: "failed", error: "provider_unavailable", upstreamProgress: true, upstreamStatus: 503 })).toBeNull();
     expect(causeOf(failedEnd("provider_rejected", { kind: "upstream", code: "provider_rejected", progress: true }))).toBe("model");

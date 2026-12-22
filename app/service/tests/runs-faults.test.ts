@@ -154,6 +154,13 @@ describe("a model upstream that misbehaves", () => {
     await app.agentWorker.runOnce();
     expect(await settled(down.owner, down.conv, { status: "failed", error: "provider_unavailable", retryable: true })).toMatchObject({ cost: "0" });
 
+    // Nothing to change on this side: once the account has money again, 重试 is the way.
+    const unpaid = await owned("unpaid");
+    gateway.fail("provider_unpaid");
+    await say(unpaid.owner, unpaid.conv, "你好");
+    await app.agentWorker.runOnce();
+    expect(await settled(unpaid.owner, unpaid.conv, { status: "failed", error: "provider_unpaid", retryable: true })).toMatchObject({ cost: "0" });
+
     const refused = await owned("refused");
     gateway.fail("provider_rejected");
     await say(refused.owner, refused.conv, "你好");

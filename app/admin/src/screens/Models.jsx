@@ -129,7 +129,7 @@ export function ModelsScreen() {
       {resting.map(m => {
         const at = new Date(m.rest.since).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
         const key = m.rest.reason === "provider_rejected";
-        const reason = key ? "的密钥被供应商拒绝了" : m.rest.reason === "model_refused" ? " 已不在供应商的服务范围内" : " 现在连不上";
+        const reason = key ? "的密钥被供应商拒绝了" : m.rest.reason === "provider_unpaid" ? "的供应商账户余额不足" : m.rest.reason === "model_refused" ? " 已不在供应商的服务范围内" : " 现在连不上";
         const result = m.rest.answering ? `正由 ${m.rest.answering} 回答` : m.standIn ? "备用模型也连不上，大家可能收不到回复" : "没有备用，大家可能收不到回复";
         return <Alert key={m.id} type="warning" showIcon style={{ marginBottom: 12 }} title={`${m.label}${reason}（${at} 起），${result}`}
           action={key && <Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />;

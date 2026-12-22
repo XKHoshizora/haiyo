@@ -217,6 +217,7 @@ export interface Estimated {
  */
 export type RunErrorCode =
   | "provider_rejected"
+  | "provider_unpaid"
   | "provider_unavailable"
   | "address_not_allowed"
   | "no_quota"

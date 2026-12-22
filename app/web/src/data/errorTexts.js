@@ -382,6 +382,7 @@ const AGENT_NOT_FOUND = "找不到这个 Agent。";
 const PROACTIVE_UNAVAILABLE = "现在还不能打开主动参与：站点没有配置判断模型。";
 const MODEL_FAILED = {
   provider_rejected: "供应商拒绝了这个密钥，请检查密钥是否正确。",
+  provider_unpaid: "供应商说这个账户的余额不足，请先去供应商那里充值。",
   provider_unavailable: "暂时连不上供应商，或它没有给出可用的回答，请稍后再试。",
   address_not_allowed: "这个接口地址不被允许：需要是 https 开头的公网地址。",
 };
@@ -670,6 +671,7 @@ export const MODEL_GONE = Object.freeze({ tag: "模型不可用", action: "换�
 const runFailed = (retry) => ({
   picture_not_made: "这次没有画出图片。",
   provider_rejected: "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。",
+  provider_unpaid: `你在模型供应商那里的余额不足，这次没有回复。充值后${retry ? "可以重试" : "再发一次"}，或换一个模型。`,
   provider_unavailable: `暂时连不上模型服务，这次没有回复。${retry ? "可以重试。" : ""}`,
   address_not_allowed: "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。",
   context_too_small: "人格文档太长或模型的上下文太小，放不下你的消息。请缩短人格文档或换一个模型。",
@@ -692,7 +694,7 @@ const RUN_ENDED_IN_GROUP = {
 };
 /** A site model's key and address are the site's: the owner can only wait or choose another model. */
 const siteModelFailed = (retry) => `站点提供的这个模型暂时用不了，请${retry ? "稍后重试，或" : ""}换一个模型。`;
-const SITE_MODEL_CODES = ["provider_rejected", "provider_unavailable", "address_not_allowed"];
+const SITE_MODEL_CODES = ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed"];
 const RUN_CANCELLED = {
   agent_paused: "已暂停，这次回复已取消。",
   agent_deleted: "已删除，这次回复已取消。",

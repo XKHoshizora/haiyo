@@ -74,6 +74,7 @@ export type TrialRefusal =
   | { error: "key_of_other_vendor"; vendor: string }
   | { error: "address_refused" }
   | { error: "key_refused" }
+  | { error: "unpaid" }
   | { error: "unreachable" }
   | { error: "nothing_answers" }
   | { error: "model_refused" }
@@ -122,7 +123,7 @@ const originOf = (address: string): string => new URL(address).origin;
 
 /** A failure of a listing or a probe as the page's word. */
 const refusalOf = (failure: ProviderCallError): TrialRefusal =>
-  failure.code === "provider_rejected" ? { error: "key_refused" } : failure.code === "address_not_allowed" ? { error: "address_refused" } : { error: "unreachable" };
+  failure.code === "provider_rejected" ? { error: "key_refused" } : failure.code === "provider_unpaid" ? { error: "unpaid" } : failure.code === "address_not_allowed" ? { error: "address_refused" } : { error: "unreachable" };
 
 /** The model names at `baseUrl` through `protocol` with `key` (the vendor's own list; else a sibling's or the catalogue's), or the refusal. */
 async function listAt(deps: TrialDeps, protocol: Protocol, baseUrl: string, key: string): Promise<string[] | TrialRefusal> {
@@ -288,6 +289,7 @@ export async function tryModel(deps: TrialDeps, trial: Trial, model: string, o: 
         return tried;
       }
       if (err.code === "model_refused") return { error: "model_refused" };
+      if (err.code === "provider_unpaid") return { error: "unpaid" };
       if (err.upstreamStatus === 401 || err.upstreamStatus === 403) return { error: "key_refused" };
     }
     return { error: "unreachable" };

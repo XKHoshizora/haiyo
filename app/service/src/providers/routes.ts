@@ -141,7 +141,7 @@ const detailView = z.object({
  */
 const callFailure = z.object({
   ok: z.literal(false),
-  error: z.enum(["provider_rejected", "provider_unavailable", "address_not_allowed", "model_refused"]),
+  error: z.enum(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused"]),
   protocol: protocolEnum.optional(),
   upstreamStatus: z.string().optional(),
   detail: detailView.optional(),

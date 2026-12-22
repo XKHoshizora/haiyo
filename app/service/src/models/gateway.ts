@@ -26,7 +26,7 @@ import { AppError } from "../errors.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { addressNotAllowed, guardedFetch } from "../providers/guard.ts";
 import { keyMaySend } from "../providers/interfaces.ts";
-import { createProviderProbe, keyRefused, PROBE_GUARD, ProviderCallError, type ProviderCallCode } from "../providers/probe.ts";
+import { createProviderProbe, failureOf, PROBE_GUARD, ProviderCallError, type ProviderCallCode } from "../providers/probe.ts";
 import type { Slots } from "../slots.ts";
 import { ChatReasoningTap, ThinkTags } from "./chat-reasoning.ts";
 
@@ -326,6 +326,7 @@ export function passingFailure(code: string, upstreamStatus: number | undefined)
 /** One fixed sentence per code: nothing the upstream said is ever kept. */
 const MESSAGES: Readonly<Record<ModelErrorCode, string>> = {
   provider_rejected: "The model provider refused the API key.",
+  provider_unpaid: "The account at the model provider is out of money.",
   provider_unavailable: "The model provider could not be reached or did not answer properly.",
   address_not_allowed: "The model provider's address is not allowed.",
   thinking_exhausted: "The model used its whole output limit thinking and gave no answer.",
@@ -1133,7 +1134,8 @@ function usageOf(usage: LanguageModelUsage, protocol: Protocol, hits?: number): 
 
 /**
  * Any failure as a `ModelError`, looking through causes: the guard's refusal is `address_not_allowed`; an upstream
- * error status is `provider_rejected` for 401/403 and `provider_unavailable` otherwise; everything else (network,
+ * error status is `provider_rejected` for 401/403, `provider_unpaid` for an account without money and `provider_unavailable` otherwise
+ * (providers/probe.ts `failureOf`); everything else (network,
  * timeout, size, a redirect, a stream that is malformed or cut short) is `provider_unavailable`.
  */
 function toModelError(err: unknown): ModelError {
@@ -1148,7 +1150,7 @@ function toModelError(err: unknown): ModelError {
       const hint = e.statusCode === 429 ? e.responseHeaders?.["retry-after"]?.trim() : undefined;
       const retryAfter = !hint ? undefined : /^\d+$/.test(hint) ? { seconds: Number(hint) }
         : /GMT$/i.test(hint) && Number.isFinite(Date.parse(hint)) ? { until: Date.parse(hint) } : undefined;
-      return new ModelError(keyRefused(e.statusCode) ? "provider_rejected" : "provider_unavailable", e.statusCode, undefined, retryAfter);
+      return new ModelError(failureOf(e.statusCode, e.responseBody), e.statusCode, undefined, retryAfter);
     }
   }
   return new ModelError("provider_unavailable");

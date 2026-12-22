@@ -67,6 +67,12 @@ describe("the vendor tiles", () => {
 });
 
 describe("a key goes only to the host the operator sees", () => {
+  it("an account without money is said so, not that the vendor cannot be reached", async () => {
+    clearTrials();
+    const { probe } = recordingProbe(() => new ProviderCallError("provider_unpaid", 402));
+    expect(await connectTrial(deps(probe), "op", { vendor: "minimax_global", key: "mm-key-0123456789" })).toEqual({ error: "unpaid" });
+  });
+
   it("a tile's key is read at that tile's one address: refused there, it is said so — no other region is tried", async () => {
     clearTrials();
     const { asked, probe } = recordingProbe(() => new ProviderCallError("provider_rejected"));

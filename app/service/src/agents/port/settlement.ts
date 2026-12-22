@@ -513,7 +513,7 @@ export const settlementMethods = {
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
       const model = runFlags?.model;
       const refusal = final.status === "failed" && final.upstreamProgress === false &&
-        (final.error === "provider_rejected" || final.error === "model_refused");
+        (final.error === "provider_rejected" || final.error === "provider_unpaid" || final.error === "model_refused");
       const nextModel = (transientFailure(final) || refusal) &&
         !s.progressed && !s.stop_asked && model?.source === "site" && agent.model?.source === "site" && agent.model.id === model.choice
         ? siteCallable(config, model.choice)?.site : undefined;

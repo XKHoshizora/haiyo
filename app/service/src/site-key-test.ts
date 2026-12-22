@@ -27,8 +27,8 @@ import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
 
 /**
  * `not_set`: there is no key to test. `cannot_test`: the service has no call that proves a key without spending. `not_refused`: push's
- * alone — Apple did not refuse the key, and no call can say more without a phone. `unpaid`: the judgement model's — the key is known, and its
- * account is out of money.
+ * alone — Apple did not refuse the key, and no call can say more without a phone. `unpaid`: the key is known,
+ * and its account is out of money.
  */
 export type KeyTestOutcome = "works" | "refused" | "unreachable" | "not_set" | "cannot_test" | "not_refused" | "unpaid";
 
@@ -40,7 +40,7 @@ export const KEY_TEST_DEADLINE_MS = 20_000;
 
 /** The outcome of several calls for one use (a chat-model key whose models are at two gateways): the worst of them. */
 const worst = (outcomes: KeyTestOutcome[]): KeyTestOutcome =>
-  (["refused", "unreachable", "cannot_test", "works"] as const).find((o) => outcomes.includes(o)) ?? "cannot_test";
+  (["refused", "unpaid", "unreachable", "cannot_test", "works"] as const).find((o) => outcomes.includes(o)) ?? "cannot_test";
 
 /**
  * The mail key's test (Resend): `GET /domains` beside the send endpoint `sendUrl` (https://resend.com/docs/api-reference/domains/list-domains)
@@ -89,7 +89,8 @@ export function createSiteKeyTester(deps: {
       await deps.probe.test(target);
       return "works";
     } catch (err) {
-      return err instanceof ProviderCallError && err.code === "provider_rejected" ? "refused" : "unreachable";
+      const code = err instanceof ProviderCallError ? err.code : null;
+      return code === "provider_rejected" ? "refused" : code === "provider_unpaid" ? "unpaid" : "unreachable";
     }
   };
 

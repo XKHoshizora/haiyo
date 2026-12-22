@@ -23,6 +23,7 @@ export type ErrorCode =
   | "provider_in_use"
   | "address_not_allowed"
   | "provider_rejected"
+  | "provider_unpaid"
   | "provider_unavailable"
   | "context_too_small"
   | "thinking_exhausted"

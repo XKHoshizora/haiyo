@@ -7,6 +7,7 @@ export const REASONS = [
 ];
 export const TRIAL_LINES = {
   key_refused: "这家供应商不认这个密钥，请检查有没有复制完整",
+  unpaid: "这家供应商的账户余额不足，请先去充值",
   unreachable: "连不上这家供应商，请稍后再试",
   address_refused: "这个地址不能用：要以 https:// 开头，而且不能是内网地址",
   nothing_answers: "这个地址没有回答，请检查地址和密钥",

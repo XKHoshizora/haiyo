@@ -17,6 +17,7 @@ import { mailOwners } from "./owners.ts";
  */
 export const MODEL_FAILURES = {
   provider_rejected: TRIAL_LINES.key_refused,
+  provider_unpaid: TRIAL_LINES.unpaid,
   provider_unavailable: TRIAL_LINES.unreachable,
   address_not_allowed: TRIAL_LINES.address_refused,
   model_refused: TRIAL_LINES.model_refused,

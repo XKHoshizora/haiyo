@@ -106,7 +106,7 @@ export interface ProviderProbe {
   detect?(t: DetectTarget, options?: DetectOptions): Promise<Detected[]>;
 }
 
-export type ProviderCallCode = "provider_rejected" | "provider_unavailable" | "address_not_allowed";
+export type ProviderCallCode = "provider_rejected" | "provider_unpaid" | "provider_unavailable" | "address_not_allowed";
 
 /**
  * A failed call to a provider: a code for the owner and, for the log only, the upstream's HTTP status. `detail` is what
@@ -147,6 +147,17 @@ export function toProviderCallError(err: unknown): ProviderCallError {
 
 /** Whether an upstream's HTTP status says it refused the key (401, 403): `provider_rejected`, the judgement's `auth`. */
 export const keyRefused = (status: number): boolean => status === 401 || status === 403;
+
+/**
+ * What a vendor's 429 says when the account has no money left, not that calls come too fast (read 2026-12-23): OpenAI's `insufficient_quota`
+ * and `credit_balance_exhausted` (developers.openai.com/api/docs/guides/error-codes), Kimi's `exceeded_current_quota_error`
+ * (platform.kimi.ai/docs/api/errors). DeepSeek, Anthropic and OpenRouter answer 402.
+ */
+const OUT_OF_MONEY = /"(?:type|code)"\s*:\s*"(?:insufficient_quota|credit_balance_exhausted|exceeded_current_quota_error)"/;
+
+/** The code of an upstream's error status, with its body when there is one: a refused key, an account without money, or neither. */
+export const failureOf = (status: number, body: string | null | undefined): "provider_rejected" | "provider_unpaid" | "provider_unavailable" =>
+  keyRefused(status) ? "provider_rejected" : status === 402 || (status === 429 && OUT_OF_MONEY.test(body ?? "")) ? "provider_unpaid" : "provider_unavailable";
 
 /** The guard a probe goes through (`guardedFetch` options): a model list is small, and an upstream that stalls is given up on. */
 export const PROBE_GUARD = { maxResponseBytes: 2 * 1024 * 1024, timeoutMs: 15_000 } as const;
@@ -410,7 +421,7 @@ const failedAt = new WeakMap<ProviderCallError, string>();
 
 /**
  * The default probe: one authenticated `GET {baseUrl}/models` in the protocol's own headers, through `fetch`
- * (always a `guardedFetch`). 401/403 → `provider_rejected`; anything but a 200 with JSON → `provider_unavailable`;
+ * (always a `guardedFetch`). 401/403 → `provider_rejected`; no money left → `provider_unpaid` (`failureOf`); anything but a 200 with JSON → `provider_unavailable`;
  * the guard's refusal → `address_not_allowed`. Of a failed answer, the first `DETAIL_BODY_BYTES` are read for the
  * error's `detail` (`upstreamDetail`: bounded, cleaned, dropped when it holds a piece of the key) and nothing else kept;
  * of a good one, only the parsed names.
@@ -443,7 +454,7 @@ export function createProviderProbe(
 ): Required<ProviderProbe> {
   /** The failure for an upstream answer of `status` whose body was `body`. */
   const failed = (p: ProbeTarget, status: number, body: string | null) =>
-    new ProviderCallError(keyRefused(status) ? "provider_rejected" : "provider_unavailable", status, upstreamDetail(status, body, p.apiKey));
+    new ProviderCallError(failureOf(status, body), status, upstreamDetail(status, body, p.apiKey));
 
   /** `fetch`, once `url` passes `keyMaySend`: else `address_not_allowed`, and nothing is sent. */
   function send(url: string, keyOrigins: readonly string[], init: RequestInit): Promise<Response> {
@@ -513,7 +524,7 @@ export function createProviderProbe(
           throw failure;
         }
         // A guessed path that refuses the key says nothing about the key: no more tries, and the answer stays the base's own.
-        if (failure.code === "provider_rejected") break;
+        if (failure.code === "provider_rejected" || failure.code === "provider_unpaid") break;
       }
     }
     throw first;

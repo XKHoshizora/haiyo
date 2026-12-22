@@ -142,6 +142,28 @@ describe("upstream refusals and failures become ModelError codes", () => {
     }
   });
 
+  // The vendors' own pages, read 2026-12-23 (providers/probe.ts `failureOf`): some answer 402, some a 429 that only its code tells from too many calls.
+  it.each([
+    ["DeepSeek", "openai_chat", 402, { error: { message: "Insufficient Balance", type: "unknown_error" } }],
+    ["Anthropic", "anthropic", 402, { type: "error", error: { type: "billing_error", message: "billing" } }],
+    ["OpenAI", "openai_chat", 429, { error: { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" } }],
+    ["OpenAI, the newer code", "openai_responses", 429, { error: { message: "No credit", type: "insufficient_quota", code: "credit_balance_exhausted" } }],
+    ["Kimi", "openai_chat", 429, { error: { message: "Account balance is insufficient", type: "exceeded_current_quota_error" } }],
+  ] as const)("%s: an account without money is provider_unpaid, and nothing of the answer is kept", async (_vendor, protocol, status, body) => {
+    stub.answer(respond(status, JSON.stringify({ ...body, echo: KEY })));
+    const { events, error } = await run(gateway.stream(call(protocol)));
+    expect(events).toEqual([]);
+    expectModelError(error, "provider_unpaid", status);
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it("a 429 that says calls come too fast stays provider_unavailable", async () => {
+    for (const type of ["rate_limit_error", "rate_limit_reached_error", "engine_overloaded_error"]) {
+      stub.answer(respond(429, JSON.stringify({ error: { message: "slow down: insufficient_quota is another thing", type } })));
+      expectModelError((await run(gateway.stream(call("openai_chat")))).error, "provider_unavailable", 429);
+    }
+  });
+
   it("each status is answered once: nothing is retried", async () => {
     stub.answer(respond(503, JSON.stringify({ error: { message: "overloaded" } })));
     await run(gateway.stream(call("anthropic")));
@@ -533,6 +555,16 @@ it("a site's stand-in answers during Retry-After, with dates and seconds measure
     expect(current()).toBe("b");
     stub.answer(answerCanned);
     expect((await run(ask(current()!))).error).toBeNull();
+    now++;
+    expect(current()).toBe("a");
+  }
+  // Out of money, by a 402 or by a 429's code: ten minutes at once, not the minute of a busy vendor.
+  for (const [status, body] of [[402, "{}"], [429, '{"error":{"code":"insufficient_quota"}}']] as const) {
+    stub.answer(respond(status, body));
+    await run(ask("a"));
+    expect(siteRest.resting(a)?.reason).toBe("provider_unpaid");
+    now += 599_999;
+    expect(current()).toBe("b");
     now++;
     expect(current()).toBe("a");
   }

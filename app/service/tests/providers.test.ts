@@ -414,6 +414,7 @@ describe("testing the connection", () => {
     const cases: Array<[number, string, Record<string, string>, string, string | undefined, string | undefined]> = [
       [401, '{"error":"bad key"}', {}, "provider_rejected", "401", "bad key"],
       [403, '{"error":"forbidden"}', {}, "provider_rejected", "403", "forbidden"],
+      [402, '{"error":"Insufficient Balance"}', {}, "provider_unpaid", "402", "Insufficient Balance"],
       [500, '{"error":"oops"}', {}, "provider_unavailable", "500", "oops"],
       [404, '{"error":"no such path"}', {}, "provider_unavailable", "404", "no such path"],
       [405, '{"error":"method not allowed"}', {}, "provider_unavailable", "405", "method not allowed"],

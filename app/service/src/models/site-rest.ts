@@ -45,7 +45,9 @@ export class SiteRest {
     const now = this.now();
     const previous = this.resting(m);
     let duration: number;
-    if (error.upstreamStatus === 429) {
+    // An account without money (some vendors say it with a 429) is not back in a minute.
+    if (error.code === "provider_unpaid") duration = 600000;
+    else if (error.upstreamStatus === 429) {
       const hint = error.retryAfter;
       const ms = !hint ? 60000 : "seconds" in hint ? hint.seconds * 1000 : hint.until - now;
       duration = Math.min(600000, Math.max(10000, ms));

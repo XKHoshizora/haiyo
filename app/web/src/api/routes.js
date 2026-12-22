@@ -393,7 +393,7 @@ export const deleteProvider = (providerId) => request("DELETE", `/api/providers/
 /**
  * With `model`: one tiny real call to that model; without: the model list is asked for; through `protocol` when given (else
  * the model's own interface, or the provider's first). → {ok: true, mode: "chat" | "list", protocol, latencyMs} or {ok: false,
- * error: "provider_rejected" | "provider_unavailable" | "address_not_allowed" | "model_refused", protocol?, upstreamStatus?,
+ * error: "provider_rejected" | "provider_unpaid" | "provider_unavailable" | "address_not_allowed" | "model_refused", protocol?, upstreamStatus?,
  * detail?: {upstreamStatus?, message?, redacted?}} (a 200 either way)
  */
 export const testProvider = (providerId, model, protocol) => {

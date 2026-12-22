@@ -84,7 +84,7 @@ const AGENT_ROUTES = {
   resume: ["agent_deleted", "not_found", "rate_limited"],
   delete: ["not_found", "rate_limited"],
   avatar: ["invalid_request", "too_large", "agent_deleted", "not_found", "rate_limited"],
-  draft: ["invalid_request", "no_quota", "context_too_small", "thinking_exhausted", "rate_limited", "provider_rejected", "provider_unavailable", "address_not_allowed", "model_refused", "busy"],
+  draft: ["invalid_request", "no_quota", "context_too_small", "thinking_exhausted", "rate_limited", "provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "busy"],
   confirm: ["not_found", "agent_deleted", "stale_proposal", "invalid_request", "rate_limited"],
   discard: ["not_found", "agent_deleted", "stale_proposal", "rate_limited"],
 };
@@ -100,8 +100,8 @@ const PROVIDER_ROUTES = {
   create: ["provider_limit", "name_taken", "invalid_request", "rate_limited"],
   edit: ["name_taken", "invalid_request", "not_found", "rate_limited"],
   delete: ["provider_in_use", "not_found", "rate_limited"],
-  test: ["provider_rejected", "provider_unavailable", "address_not_allowed", "not_found", "rate_limited"],
-  list: ["provider_rejected", "provider_unavailable", "address_not_allowed", "not_found", "rate_limited"],
+  test: ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "not_found", "rate_limited"],
+  list: ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "not_found", "rate_limited"],
 };
 
 for (const [label, textOf, routes] of [
@@ -252,9 +252,12 @@ describe("the sentences batch 2A names", () => {
   it("a run's failure, for the status line under the conversation", () => {
     const tonight = new Date(2026, 10, 17, 0, 0).toISOString();
     const failed = (error, fields = {}) => ({ id: "r", status: "failed", error, retryable: true, ...fields });
-    const texts = ["provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "busy"].map((code) => runFailureText(failed(code), NOW));
+    const texts = ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "context_too_small", "busy"].map((code) => runFailureText(failed(code), NOW));
     for (const text of texts) expect(text).toMatch(/[一-鿿]/);
     expect(new Set(texts).size).toBe(texts.length);
+    // An account at the vendor without money: said as such for my own provider; the site's is not mine to pay.
+    expect(runFailureText(failed("provider_unpaid"), NOW, "provider")).toBe("你在模型供应商那里的余额不足，这次没有回复。充值后可以重试，或换一个模型。");
+    expect(runFailureText(failed("provider_unpaid"), NOW, "site")).toBe(runFailureText(failed("provider_unavailable"), NOW, "site"));
     expect(runFailureText(failed("no_quota", { resetsAt: tonight }), NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。");
     expect(runFailureText(failed("no_quota"), NOW)).toBe("余额不足：这个模型需要余额才能使用。");
     expect(runFailureText(failed("busy"), NOW)).toContain("没有扣费");

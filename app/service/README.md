@@ -1533,6 +1533,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |
 | 502 | `provider_rejected` | The provider refused the key (it answered 401 or 403), or the provider's saved key cannot be opened (Model providers; save it again) |
+| 502 | `provider_unpaid` | The account at the provider is out of money: it answered 402, or a 429 whose code says so (`providers/probe.ts` `failureOf`) |
 | 502 | `provider_unavailable` | The provider could not be reached or gave no usable answer: another status, a redirect, a timeout, a body over the limit, not JSON |
 | 502 | `thinking_exhausted` | A run's error (as an HTTP answer only from `POST /api/agents/draft-persona`): the model stopped at its output limit having only thought — no answer, though it reasoned. Retryable; charged what the upstream reported, as a failed answer is |
 | 503 | `busy` | A database statement ran past its timeout (the pool's or a search's), no database connection was free in time (`DB_ACQUIRE_TIMEOUT_MS`), or the site-wide search cap is reached. Nothing was changed; try again later |
@@ -1981,7 +1982,7 @@ save the Agent to keep it.
   calls together); 502 `provider_unavailable` when the model cannot be called (a site model whose key variable is unset); 502
   `provider_rejected` when your provider's saved key cannot be opened (Model providers: save it again); 400
   `address_not_allowed` when the model's interface address is on an origin the saved key was not entered for.
-- The call failing: 502 `provider_rejected` / `provider_unavailable` / `thinking_exhausted` / `model_refused`, 400
+- The call failing: 502 `provider_rejected` / `provider_unpaid` / `provider_unavailable` / `thinking_exhausted` / `model_refused`, 400
   `address_not_allowed`, charged as a failed reply is (only what the upstream reported). An answer with nothing usable in it is 502 `provider_unavailable`. After
   its deadline — `AGENT_RUN_TIMEOUT_MS`, but at most `HTTP_CONNECTION_TIMEOUT_MS` less 10 s, so it answers before the
   server closes the idle connection (110 s with the defaults) — the call is ended: what it had written is the answer
@@ -2445,7 +2446,7 @@ an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
 "retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
-the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
+the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unpaid`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
 `picture_not_made` — the reply finished with a drawing label alone and no picture, retryable by its owner —,
 `thinking_exhausted` — the model used its whole output limit thinking and gave no answer; charged what the upstream
@@ -4132,12 +4133,12 @@ upstream as a reply does (`provider:<id>:<interface>@<address>`), so what the ga
 shared with replies. `latencyMs`: how long the call took, whole milliseconds. The call costs no points, as any provider
 model's: nothing is admitted, held, metered or recorded (no usage record, no run).
 
-A failure, either way: `{"ok": false, "error": "provider_rejected" | "provider_unavailable" | "address_not_allowed" |
+A failure, either way: `{"ok": false, "error": "provider_rejected" | "provider_unpaid" | "provider_unavailable" | "address_not_allowed" |
 "model_refused", "protocol"?, "upstreamStatus"?: "<HTTP status>", "detail"?}`, with `protocol` the interface it went
 through. A saved key that cannot be opened is `provider_rejected`, with `protocol` only when the body named one; nothing
 is sent. An interface address the saved key was not entered for is `address_not_allowed`, and nothing is sent.
 `model_refused` (with a model only): the provider refused the model on that interface (Calling a model, Failures). 401 or
-403 is `provider_rejected`; anything else that is not a good answer is `provider_unavailable` (for the model list:
+403 is `provider_rejected`; an account without money (402, or a 429 whose code says so) `provider_unpaid`; anything else that is not a good answer is `provider_unavailable` (for the model list:
 anything but a 200 with a JSON body). `upstreamStatus` is the
 provider's HTTP status as a string (`"404"`), present when it answered with one (not for a refused address, an
 unreachable host, a timeout or a redirect): without `model`, a 404 or 405 means the provider has no model list there —
@@ -4547,7 +4548,9 @@ slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker'
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
 
-**Failures** are a `ModelError` with one of five codes and a fixed sentence: 401 or 403 is `provider_rejected`; a
+**Failures** are a `ModelError` with one of six codes and a fixed sentence: 401 or 403 is `provider_rejected`; an account
+without money (402, or a 429 whose code says so) is `provider_unpaid`, which rests a site model ten minutes and passes its reply to the
+backup as a refused key does; a
 refusal of the model on the interface it was called through is `model_refused` (below); any other error status, a
 network failure, silence, a redirect, an oversized answer, and a stream that is malformed or ends without the protocol's
 completion are `provider_unavailable`; the guard's refusal, or a request on an origin the key was not entered for, is
