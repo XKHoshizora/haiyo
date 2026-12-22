@@ -52,11 +52,19 @@
     "view": { "blocks": ["第一行\n<img src=x onerror=alert(1)>\n  缩进"] }
   },
   {
-    "name": "a text file that goes on: the half line is dropped",
+    "name": "a text file that goes on: the preview drops the half line, the view keeps it (half a paragraph is still its words)",
     "kind": "text",
     "end": false,
     "text": "标题\n正文\n只读到一",
     "preview": { "title": "标题", "lines": ["正文"] },
-    "view": { "blocks": ["标题\n正文"] }
+    "view": { "blocks": ["标题\n正文\n只读到一"] }
+  },
+  {
+    "name": "a Word file that goes on inside a table's row: that row is not shown; tabs that only indent a line make no table",
+    "kind": "docx",
+    "end": false,
+    "text": "清单\n\t缩进的一行\n品名\t数量\n苹果\t1",
+    "preview": { "title": "清单", "lines": ["缩进的一行", "品名 数量"] },
+    "view": { "blocks": ["清单\n\t缩进的一行", [["品名", "数量"]]] }
   }
 ]

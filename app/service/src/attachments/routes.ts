@@ -319,7 +319,7 @@ async function readGivingWay(
   // (Who left before the line above makes no other event.)
   if (req.raw.socket?.destroyed) gone();
   try {
-    const take = () => takePreviewSlot(signal, () => controller.abort("busy"));
+    const take = () => takePreviewSlot(signal, () => controller.abort("busy"), recheck !== undefined);
     const page = await Promise.race([readPage(blobs, file, { from: 0, chars, signal }, { launcher, take, recheck }), stopped]);
     return signal.aborted ? await stopped : page;
   } finally {

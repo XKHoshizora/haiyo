@@ -6,6 +6,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { attachmentText } from "../api/routes.js";
 import { fileTextView } from "../data/fileText.js";
+import { optionalChunk } from "../staleChunk.js";
 import { ChevronLeft, Download } from "../icons.js";
 import { FileName } from "./FileCard.jsx";
 import { useLayer } from "./layers.js";
@@ -155,7 +156,7 @@ function PdfFile({ file }) {
     if (failed) return undefined;
     let left = false;
     let opened = null;
-    import("./pdfDocument.js")
+    optionalChunk(() => import("./pdfDocument.js"))
       .then(async ({ openPdf }) => {
         if (left) return;
         opened = openPdf(file.url);

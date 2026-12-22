@@ -12,8 +12,9 @@ describe("the shared samples of the reader's text", () => {
 });
 
 describe("a text with nothing to draw", () => {
-  it("an empty file, and one whose first part is one unfinished line, have no blocks", () => {
+  it("an empty file has no blocks; a file that is one long unfinished paragraph shows what was read of it", () => {
     expect(fileTextView({ kind: "text", text: "", end: true })).toStrictEqual({ blocks: [] });
-    expect(fileTextView({ kind: "text", text: "一行没完", end: false })).toStrictEqual({ blocks: [] });
+    expect(fileTextView({ kind: "text", text: "一行没完", end: false })).toStrictEqual({ blocks: ["一行没完"] });
+    expect(fileTextView({ kind: "xlsx", text: "## 表\n1\t12", end: false })).toStrictEqual({ sheets: [{ name: "表", rows: [] }] });
   });
 });

@@ -194,6 +194,30 @@ describe("one child at a time", () => {
     agent.release();
   });
 
+  it("an upload's preview stops a person's view that is running and goes before the views that wait", async () => {
+    const sig = () => new AbortController().signal;
+    let stops = 0;
+    const view = (await takePreviewSlot(sig(), () => stops++, true))!;
+    const order: string[] = [];
+    const waitingView = takePreviewSlot(sig(), () => {}, true).then((s) => (order.push("view"), s!));
+    const preview = takePreviewSlot(sig(), () => {}).then((s) => (order.push("preview"), s!));
+    expect(stops).toBe(1);
+    // A second preview does not stop it twice, and waits behind the first one, still before the view.
+    const second = takePreviewSlot(sig(), () => {}).then((s) => (order.push("preview 2"), s!));
+    expect(stops).toBe(1);
+    view.release();
+    (await preview).release();
+    (await second).release();
+    (await waitingView).release();
+    expect(order).toEqual(["preview", "preview 2", "view"]);
+    // A view never stops a preview: it waits.
+    const running = (await takePreviewSlot(sig(), () => stops++))!;
+    const after = takePreviewSlot(sig(), () => {}, true);
+    expect(stops).toBe(1);
+    running.release();
+    (await after)!.release();
+  });
+
   it("an Agent that gives up while the preview stops leaves its place to the next one", async () => {
     const preview = (await takePreviewSlot(new AbortController().signal, () => {}))!;
     const ac = new AbortController();

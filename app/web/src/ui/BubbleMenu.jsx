@@ -299,6 +299,8 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     },
     onKeyDown(e) {
       if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+      // (A key pressed in a layer this message opened — the file view — reaches here through React, not through the page: not ours.)
+      if (!e.currentTarget.contains(e.target)) return;
       const target = container.current?.querySelector(TARGETS);
       if (!target) return;
       if (open(target, null, e.target)) e.preventDefault();

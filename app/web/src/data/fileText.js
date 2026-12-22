@@ -28,7 +28,8 @@ function blocksOf(lines) {
   };
   let rows = null;
   for (const line of lines) {
-    if (!line.includes("\t")) {
+    // (A tab after something is a column; tabs that only indent a line — code, an outline — are that line's own.)
+    if (!/\S\t/.test(line)) {
       rows = null;
       plain.push(line);
       continue;
@@ -57,7 +58,9 @@ function slidesOf(lines) {
  */
 export function fileTextView({ kind, text, end }) {
   const lines = text.split(/\r\n?|\n/);
-  if (!end || lines.at(-1) === "") lines.pop();
+  // An unfinished part may stop inside its last line. Half a row of a table would show a wrong value, so it goes; half a paragraph is
+  // still the file's own words, and a file that is one long paragraph would otherwise show nothing.
+  if (lines.at(-1) === "" || (!end && (kind === "xlsx" || lines.at(-1).includes("\t")))) lines.pop();
   if (kind === "xlsx") return { sheets: sheetsOf(lines) };
   if (kind === "pptx") return { slides: slidesOf(lines) };
   return { blocks: blocksOf(lines) };

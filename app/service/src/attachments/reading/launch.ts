@@ -245,10 +245,10 @@ export interface Slot {
   release(): void;
 }
 
-let running: "agent" | { abort?: () => void } | null = null;
+let running: "agent" | { abort?: () => void; view: boolean } | null = null;
 const queue: Array<{ hand: (slot: Slot) => void }> = [];
 /** Previews waiting behind a running preview (three files sent together): never behind an Agent. */
-const previews: Array<{ hand: (slot: Slot | null) => void; abort: () => void }> = [];
+const previews: Array<{ hand: (slot: Slot | null) => void; abort: () => void; view: boolean }> = [];
 // While a preview stops, its successor already has the place of the running Agent. Four more may still wait.
 export const callsWaiting = (): number => (running === "agent" ? queue.length : Math.max(0, queue.length - 1));
 
@@ -262,15 +262,24 @@ function dropWaitingPreviews(): void {
  * runs and no Agent waits (files sent together each get theirs); null — no preview — when an Agent's read runs or waits. `abort` stops
  * this preview when an Agent's read arrives while it runs; a preview whose own `signal` aborts while it waits leaves and gets null.
  */
-export function takePreviewSlot(signal: AbortSignal, abort: () => void): Promise<Slot | null> {
+export function takePreviewSlot(signal: AbortSignal, abort: () => void, view = false): Promise<Slot | null> {
   if (signal.aborted || running === "agent" || queue.length) return Promise.resolve(null);
   if (!running) {
-    running = { abort };
+    running = { abort, view };
     return Promise.resolve(slot(false));
+  }
+  // A preview has one chance, at upload, and two seconds; a person's view (`view`) can be opened again and may run ten. So an upload's
+  // preview that finds a view running stops it and goes next, before the views that wait.
+  const first = !view && running.view;
+  if (first && running.abort) {
+    const stop = running.abort;
+    running.abort = undefined;
+    stop();
   }
   return new Promise<Slot | null>((resolve) => {
     const entry = {
       abort,
+      view,
       hand: (s: Slot | null) => {
         signal.removeEventListener("abort", onAbort);
         resolve(s);
@@ -282,7 +291,8 @@ export function takePreviewSlot(signal: AbortSignal, abort: () => void): Promise
       resolve(null);
     };
     signal.addEventListener("abort", onAbort, { once: true });
-    previews.push(entry);
+    if (first) previews.splice(previews.findIndex((p) => p.view) < 0 ? previews.length : previews.findIndex((p) => p.view), 0, entry);
+    else previews.push(entry);
   });
 }
 
@@ -301,7 +311,7 @@ function slot(waited: boolean): Slot {
         return;
       }
       const preview = previews.shift();
-      running = preview ? { abort: preview.abort } : null;
+      running = preview ? { abort: preview.abort, view: preview.view } : null;
       if (preview) preview.hand(slot(true));
     },
   };

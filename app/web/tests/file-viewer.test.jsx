@@ -156,7 +156,7 @@ describe("what it shows", () => {
   });
 
   it("a file that goes on says so at its end, beside 下载 — in a workbook, under the sheet the part ended in", async () => {
-    await openOne(note(1), text("text", "第一行\n半", false));
+    await openOne(note(1), text("docx", "第一行\n品名\t半", false));
     const line = within(view()).getByText(GOES_ON).parentElement;
     expect(line.querySelector("a").getAttribute("download")).toBe("草案.docx");
     expect(view().textContent).not.toContain("半");
