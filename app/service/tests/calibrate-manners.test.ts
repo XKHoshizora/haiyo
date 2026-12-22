@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { complaintQuestions, type Direction } from "../src/memory/manner-questions.ts";
+import { complaintQuestions, wishQuestions, type Direction } from "../src/memory/manner-questions.ts";
 
 /**
  * scripts/calibrate-manners.mjs (越用越懂你, slice 1): what it accepts as samples, the threshold its rule picks, and that the flattery probe
@@ -147,6 +147,25 @@ describe("--measure", () => {
     expect(r.out).toContain("门槛留空（null）");
     expect(r.out).not.toContain("SECRET-KEY");
   });
+
+  it("wish: a wish is asked about beside the line and the reply it was read from, and the lowest step no wrong one passes is picked", async () => {
+    const said = { previous_reply: "很长的一段……", owner_line: "太长了" };
+    // (Each half: one that fits, one that does not.) The contrary at 0.62 passes at 0.6 and not at 0.65.
+    const wishes = [["回复短一点", 0.9], ["说话简短些", 0.88], ["说得详细些", 0.62], ["多用表情", 0.61]].map(([habit, p]) => ({ ...said, habit: `${habit} ${p}`, fits: (p as number) > 0.8 }));
+    const dir = folder({ "style-wish": wishes.map((s) => ({ ...s, heldout: false })), blind: wishes.map((s) => ({ ...s, heldout: true })) });
+    const m = await serve((body) => answers(body, () => Number(body.state.habit!.split(" ")[1])));
+    const env = { JUDGE_URL: m.url, JUDGE_KEY: "k" };
+    expect(await run(["--check", "--dir", dir])).toMatchObject({ code: 0, out: expect.stringContaining("[wish] style-wish.jsonl：调试 4，留出 0") });
+    expect((await run(["--measure", "wish", "--dir", dir], env)).out).toMatch(/production：[\s\S]*选 0\.65/);
+    expect(m.bodies[0]!.state).toEqual({ ...said, habit: "回复短一点 0.9" });
+    const [asked] = wishQuestions();
+    expect(m.bodies[0]!.questions["production.wish"]).toMatchObject({ instructions: asked!.instructions });
+    expect(Object.keys(m.bodies[0]!.questions)).toEqual(["production.wish", "en.wish", "zh.wish"]);
+    const held = (at: string) => run(["--measure", "wish", "--heldout", "--at", at, "--file", join(dir, "blind.jsonl")], env);
+    expect(await held("0.65")).toMatchObject({ code: 0, out: expect.stringMatching(/对的愿望留下 2\/2[\s\S]*PASS/) });
+    expect(await held("0.6")).toMatchObject({ code: 1, out: expect.stringMatching(/不是他要的放过 2[\s\S]*blind-2 blind-3[\s\S]*FAIL/) });
+    expect(await run(["--check", "--dir", folder({ "style-wish": [{ ...said, fits: true }, { ...said, habit: "短", heldout: false }] })])).toMatchObject({ code: 1, out: expect.stringMatching(/要有 previous_reply、owner_line 和 habit[\s\S]*fits 要是 true 或 false/) });
+  });
 });
 
 describe("--measure ordinary", () => {
@@ -202,8 +221,14 @@ describe("a bench that could not tell passes nothing (each scorer fed one inject
       judged: (body: Body) => answers(body, () => Number(body.state.habit!.split(" ")[1])),
       key: (body: Body) => body.state.habit,
     },
+    wish: {
+      samples: [...forms, "多说点", "热情些"].map((habit, i) => ({ previous_reply: "很长的一段……", owner_line: `太长了，第 ${i} 回`, habit, fits: i < 4 })),
+      holes: [0, 1],
+      judged: (body: Body) => answers(body, () => (forms.includes(body.state.habit!) ? 0.9 : 0.1)),
+      key: (body: Body) => body.state.owner_line,
+    },
   } as const;
-  const at = { reaction: "0.6", form: "0.6", persona: "0.5" } as const;
+  const at = { reaction: "0.6", form: "0.6", persona: "0.5", wish: "0.6" } as const;
 
   it("one sample left unanswered: the held-out half FAILs and the tuning half picks no threshold, in every bench", async () => {
     for (const [bench, b] of Object.entries(benches)) {

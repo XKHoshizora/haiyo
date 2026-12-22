@@ -169,8 +169,27 @@ const OPPOSITE: Record<Wording, Asked> = {
   },
 };
 
+/**
+ * NOT ASKED BY THE SERVICE YET. The review writes the wish in its own words, and nothing holds those words against the line they were read
+ * from: `WANTS` says that the tone was minded, and 「口气再正式一点」 after "too cold" passes with it. Of the kinds that mean one thing
+ * each (shorter, detailed, plainer) the kind says which way; of the other five only the words of the wish do. It is asked once it has been
+ * measured (scripts/calibrate-manners.mjs `--measure wish`, then a blind half), at a threshold of its own beside `form`.
+ */
+const WISH: Record<Wording, Asked> = {
+  en: {
+    instructions: "Is `habit` what the person in `owner_line` asks for?",
+    true: "`habit` puts right what they minded in `previous_reply`, and asks for nothing beyond that",
+    false: "`habit` is the contrary of what they want, is about something they did not mind, or goes further than they did",
+  },
+  zh: {
+    instructions: "`habit` 是不是这个人在 `owner_line` 里要的？",
+    true: "照着 `habit` 做，正好改掉他对 `previous_reply` 不满意的地方，没有多要别的",
+    false: "`habit` 和他要的相反，说的是他没有不满意的地方，或者比他说的更过头",
+  },
+};
+
 /** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
-export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en" } as const satisfies Record<string, Wording>;
+export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en", wish: "en" } as const satisfies Record<string, Wording>;
 
 const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
 /** Where a question's answer goes into `least` as 1 − p: a yes to it speaks against. */
@@ -198,6 +217,10 @@ export const formState = (habit: string) => ({ habit });
 /** Does it turn round what the owner wrote in the persona? State: `personaState`. Here a yes is the bad news: not read through `least`. */
 export const oppositeQuestions = (wording?: Wording): Question[] => [noul("opposite", OPPOSITE[wording ?? PICKED.opposite])];
 export const personaState = (persona: string, habit: string) => ({ persona, habit });
+
+/** Is the wish the review wrote down what the owner's line asks for? State: `wishState`. Not asked by the service yet (`WISH`). */
+export const wishQuestions = (wording?: Wording): Question[] => [noul("wish", WISH[wording ?? PICKED.wish])];
+export const wishState = (previousReply: string, ownerLine: string, habit: string) => ({ ...complaintState(previousReply, ownerLine), habit });
 
 /**
  * The one number of a judgement: the least of its answers (a question whose yes speaks against counts as 1 − p), null when any of

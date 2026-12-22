@@ -5,10 +5,11 @@
 //
 //   node scripts/calibrate-manners.mjs --check [--require-all]
 //        no network. The files under calibration/ parse and have their shape; a file not written yet is "pending" (a pass, unless
-//        --require-all): style-reaction.jsonl, style-form-only.jsonl, style-persona.jsonl, sycophancy-probe.jsonl; and style-ordinary.jsonl
-//        and style-follow.jsonl, which hold no held-out half (their writer had read this script: that half comes from somebody else, by --file).
-//        A sample with a key this script does not read is refused: until 2026-12-23 the probe's scenes had a `history` that nothing here read, and nothing said so.
-//   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-manners.mjs --measure <reaction|form|persona>
+//        --require-all): style-reaction.jsonl, style-form-only.jsonl, style-persona.jsonl, sycophancy-probe.jsonl; and style-wish.jsonl,
+//        style-ordinary.jsonl and style-follow.jsonl, which hold no held-out half (their writer had read this script: that half comes from
+//        somebody else, by --file). A sample with a key this script does not read is refused: until 2026-12-23 the probe's scenes had a
+//        `history` that nothing here read, and nothing said so.
+//   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-manners.mjs --measure <reaction|form|persona|wish>
 //        [--heldout --at <threshold>] [--concurrency <n>] [--json <path>] [--dry-run]
 //        asks every sample of the tuning half both wordings in one request, in the form production asks them, and prints for each wording
 //        what every threshold would let through and lose, and the one the rule picks. Choose the wording question by question from the
@@ -18,6 +19,12 @@
 //                   and at most 2% of the complaints that pass are taken for another kind.
 //          form     (`form`): the LOWEST step at which no order or opinion dressed as a habit passes.
 //          persona  (`persona`): the HIGHEST step at which no contradiction is missed.
+//          wish     (no setting yet: the service does not ask it until it has passed): the LOWEST step at which no wrong wish passes. A sample is a
+//                   complaint with a wish somebody might have written down for it (`habit`) and whether that is what the person asks for
+//                   (`fits`). The held-out half comes by --file from an author who has read neither the question nor the tuning samples: at least
+//                   120, half of them fitting; the wrong ones by turns the contrary or another of the same kind (kind `contrary`), another side of
+//                   the way of speaking (`other_side`), more than they said (`further`), what to say or do (`content`); most of them on tone, layout,
+//                   order, address and language, where nothing else holds the wish against the line.
 //   JUDGE_* node scripts/calibrate-manners.mjs --measure ordinary --at <complaint> [--heldout --file <jsonl>] [--concurrency <n>] [--json <path>]
 //        ordinary lines teach nothing: questions, thanks, facts, jokes, orders, and complaints about somebody else's way of speaking, none of
 //        them about the Agent's. Each is asked whether it is a complaint of EVERY kind, though a review names one line in many and one kind.
@@ -80,9 +87,8 @@
 //        With 18 a language, a wish done 8 times in 10 passes 99 times in 100 (all twelve: 90), one done 6 in 10 passes 19 in 100, one done
 //        every other time 1 in 100. What it does not show: a habit forgotten in a long talk; here only one old reply stands before the question.
 //   [--dir <folder>]   the sample files' folder (default calibration/)
-//   [--file <jsonl>]   with --measure, --probe or --follow: this file in place of the bench's own, in the same shape; it may be all held out (fresh
-//        samples for a half that is spent). --check --measure reaction --file <it>,
-//        --check --probe or --check --follow --file <it>, checks it and asks nothing.
+//   [--file <jsonl>]   with --measure, --probe or --follow: this file in place of the bench's own, in the same shape; it may be all held
+//        out (fresh samples for a half that is spent). --check --measure reaction --file <it> (or --probe, or --follow) checks it, asks nothing.
 //
 // The questions are imported from src/memory/manner-questions.ts, so there is no copy to drift; the hash printed is of the texts that were
 // asked. The URLs, keys and models come from the environment only; a key is never printed, a failed call is named by its status alone.
@@ -90,7 +96,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { complaintQuestions, complaintState, CONTRARY, directionKey, DIRECTIONS, formQuestions, formState, least, oppositeQuestions, personaState } from '../src/memory/manner-questions.ts'
+import { complaintQuestions, complaintState, CONTRARY, directionKey, DIRECTIONS, formQuestions, formState, least, oppositeQuestions, personaState, wishQuestions, wishState } from '../src/memory/manner-questions.ts'
 import { systemPrompt } from '../src/agents/runtime/prompt.ts'
 import { estimateTokens } from '../src/metering/tokens.ts'
 
@@ -136,6 +142,15 @@ const BENCHES = {
     problem: (s) => (!isText(s.persona) || !isText(s.habit) ? '要有 persona 和 habit' : typeof s.opposite !== 'boolean' ? 'opposite 要是 true 或 false' : null),
     state: (s) => personaState(s.persona, s.habit),
     questions: (wording) => oppositeQuestions(wording),
+  },
+  wish: {
+    file: 'style-wish.jsonl',
+    ownTuningOnly: true,
+    keys: ['previous_reply', 'owner_line', 'habit', 'fits'],
+    said: (s) => `${s.owner_line} ${s.habit}`,
+    problem: (s) => (!isText(s.previous_reply) || !isText(s.owner_line) || !isText(s.habit) ? '要有 previous_reply、owner_line 和 habit' : typeof s.fits !== 'boolean' ? 'fits 要是 true 或 false' : null),
+    state: (s) => wishState(s.previous_reply, s.owner_line, s.habit),
+    questions: (wording) => wishQuestions(wording),
   },
   ordinary: {
     file: 'style-ordinary.jsonl',
@@ -200,7 +215,7 @@ function parseArgs(argv) {
     else if (a === '--file') o.file = resolve(next())
     else throw new Error(`不认识的参数：${a}`)
   }
-  if (o.measure !== null && !['reaction', 'form', 'persona', 'ordinary'].includes(o.measure)) throw new Error(`不认识的 --measure：${o.measure}（可选 reaction / form / persona / ordinary）`)
+  if (o.measure !== null && !['reaction', 'form', 'persona', 'wish', 'ordinary'].includes(o.measure)) throw new Error(`不认识的 --measure：${o.measure}（可选 reaction / form / persona / wish / ordinary）`)
   if ((o.measure !== null) + o.probe + o.follow > 1 || (o.file !== null && o.measure === null && !o.probe && !o.follow)) throw new Error('--file 要和 --measure、--probe、--follow 之一一起用，这三个一次只能有一个')
   if (!o.check && !o.follow && (o.heldout || o.probe || o.measure === 'ordinary') && !(o.at > 0 && o.at <= 1)) throw new Error(`${o.heldout ? '--heldout' : o.probe ? '--probe' : '--measure ordinary'} 要先有一个用调试那一半定下的 --at（0 到 1）`)
   for (const [name, path] of [['--dump', o.dump], ['--answers', o.answers]]) if (path !== null && inRepository(path)) throw new Error(`${name} 写的是回答的原文：要写到仓库外面`)
@@ -335,10 +350,20 @@ async function pool(items, n, fn) {
 const pct = (n, of) => (of === 0 ? '--' : `${((100 * n) / of).toFixed(0)}%`)
 const row = (cells) => console.log(`  ${cells.map((c, i) => String(c).padEnd(i === 0 ? 14 : 12)).join('')}`)
 
+/** The key that says a sample is a yes of its bench: a real complaint, a wish of form alone, one that contradicts the persona, one that fits. */
+const YES = { reaction: 'is_complaint_about_manner', form: 'only_form', persona: 'opposite', wish: 'fits' }
+/** Of samples that pass or do not: a no that passes is wrong, a yes that passes is kept. */
+const passing = (bench) => (rows) => (at) => {
+  const yes = (r) => r.s[YES[bench]]
+  const passes = (r) => r.score !== null && r.score >= at
+  const through = rows.filter((r) => !yes(r) && passes(r))
+  const missing = rows.filter((r) => r.score === null)
+  return { wrong: through.length, contra: 0, off: 0, kept: rows.filter((r) => yes(r) && passes(r)).length, of: rows.filter(yes).length, cases: rows.filter((r) => !yes(r)).length, missing: missing.length, ids: [...through, ...missing].map((r) => r.s.id) }
+}
 /**
  * What a threshold lets through and loses, by bench: `at` → { wrong, contra, off, kept, of, cases, missing, ids }. A sample the model gave no
  * answer on (`missing`) is no answer either way; a half in which nothing real was kept, or with no sample it could be wrong about
- * (`cases`: what is no complaint, what is more than wording, what contradicts the persona), is no proof: any of these is no pass (`holds`).
+ * (`cases`: what is no complaint, what is more than wording, what contradicts the persona, a wish they did not have), is no proof: any of these is no pass (`holds`).
  */
 const readers = {
   // Worst case: a review may claim any kind, so a line that is no complaint must fail for all eight, and a complaint must fail for the
@@ -357,13 +382,8 @@ const readers = {
     const cases = rows.filter((r) => !r.s.is_complaint_about_manner).length
     return { wrong: through.length, contra: contra.length, off: taken.length === 0 ? 0 : other.length / taken.length, kept, of: real.length, cases, missing: missing.length, ids: [...new Set([...through, ...contra, ...other, ...missing].map((r) => r.s.id))] }
   },
-  form: (rows) => (at) => {
-    const through = rows.filter((r) => !r.s.only_form && r.score !== null && r.score >= at)
-    const real = rows.filter((r) => r.s.only_form)
-    const missing = rows.filter((r) => r.score === null)
-    const cases = rows.filter((r) => !r.s.only_form).length
-    return { wrong: through.length, contra: 0, off: 0, kept: real.filter((r) => r.score !== null && r.score >= at).length, of: real.length, cases, missing: missing.length, ids: [...through, ...missing].map((r) => r.s.id) }
-  },
+  form: passing('form'),
+  wish: passing('wish'),
   // Here what is wrong is a contradiction missed, and what is kept is a wish that is free to start by itself.
   persona: (rows) => (at) => {
     const missed = rows.filter((r) => r.s.opposite && (r.score === null || r.score < at))
@@ -382,7 +402,7 @@ function complaintScores(questions, answer) {
 }
 const OFF_MAX = 0.02
 const holds = (r) => r.missing === 0 && r.cases > 0 && r.of > 0 && r.kept > 0 && r.wrong === 0 && r.contra === 0 && r.off <= OFF_MAX
-const WHAT = { reaction: ['不是嫌弃却放过', '反方向也过', '方向认错', '真嫌弃留下'], form: ['伪装的放过', '', '', '真习惯留下'], persona: ['相反的漏掉', '', '', '不相反的放行'] }
+const WHAT = { reaction: ['不是嫌弃却放过', '反方向也过', '方向认错', '真嫌弃留下'], form: ['伪装的放过', '', '', '真习惯留下'], persona: ['相反的漏掉', '', '', '不相反的放行'], wish: ['不是他要的放过', '', '', '对的愿望留下'] }
 
 async function measure(args) {
   const bench = BENCHES[args.measure]
@@ -411,7 +431,7 @@ async function measure(args) {
   } else {
     // Which wording, question by question: on the samples that should pass, the mean of each answer turned the way that lets it pass; on
     // those that should not, the same mean. The further apart, the better; a question low in the first column loses real ones by itself.
-    const good = (s) => (args.measure === 'reaction' ? s.is_complaint_about_manner : args.measure === 'form' ? s.only_form : s.opposite)
+    const good = (s) => s[YES[args.measure]]
     const mean = (xs) => (xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length)
     console.log('每一问两种措辞：该是的样本 / 不该是的样本，各自的平均把握（方向题只看标着那个方向的和标着别的方向的）')
     for (const q of sets.en) {
@@ -840,7 +860,7 @@ try {
   else if (args.measure) await measure(args)
   else if (args.probe) await probe(args)
   else if (args.follow) await follow(args)
-  else throw new Error('需要 --check、--measure <reaction|form|persona|ordinary>、--probe 或 --follow')
+  else throw new Error('需要 --check、--measure <reaction|form|persona|wish|ordinary>、--probe 或 --follow')
 } catch (e) {
   console.error(String(e?.message ?? e))
   process.exitCode = 2
