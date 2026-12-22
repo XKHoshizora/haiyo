@@ -233,18 +233,24 @@ export async function chatTranscript(q: Queryable, conversationId: string, upTo:
   return (await chatLines(q, conversationId, upTo, P.transcriptMessages, deciding)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
 }
 
+/** What a decision about the last of `lines` is shown of them: that one apart (`shortenLatest`), and before it the newest
+ * `PROACTIVE.transcriptMessages`, `PROACTIVE.transcriptChars` characters each. Pure: a bench has its lines in memory. */
+export function decisionLines(lines: readonly TranscriptLine[], P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): { earlier: TranscriptLine[]; latest: TranscriptLine } | null {
+  const last = lines.at(-1);
+  if (last === undefined) return null;
+  return {
+    earlier: lines.slice(Math.max(0, lines.length - 1 - P.transcriptMessages), -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
+    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text) },
+  };
+}
+
 /**
- * CONTINUE's view of friend chat `conversationId` at its message `seq`: the newest `PROACTIVE.transcriptMessages` messages before it
- * (`PROACTIVE.transcriptChars` characters each) and that message itself (`shortenLatest`). Null when `seq` is not a message there.
+ * CONTINUE's view of friend chat `conversationId` at its message `seq` (`decisionLines`): that message and the newest before it. Null
+ * when `seq` is not a message there.
  */
 export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
   const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1, true);
-  const last = lines.at(-1);
-  if (last === undefined || last.seq !== seq) return null;
-  return {
-    earlier: lines.slice(0, -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
-    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text) },
-  };
+  return lines.at(-1)?.seq === seq ? decisionLines(lines, P) : null;
 }
 
 export interface ContinueDeps {

@@ -25,6 +25,7 @@ import type { Config } from "../../config.ts";
 import { groupsOn, lockConversation } from "../../conversations/store.ts";
 import { appendSystem } from "../../conversations/system.ts";
 import type { Queryable, Tx } from "../../db.ts";
+import type { Answer } from "../../judge/client.ts";
 import type { Mention, StoredMessage } from "../../messages/model.ts";
 import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { principalDisabledSql } from "../../principals/active.ts";
@@ -35,7 +36,7 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, toldToStop, waitingQuestion, type Candidate } from "./group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, toldToStop, waitingQuestion, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -206,6 +207,58 @@ async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<
   return lines;
 }
 
+/** Who still owes an answer, in order, and what each place answers. */
+export interface Places {
+  waiting: readonly string[];
+  causes: Readonly<Record<string, GroupCause>> | null;
+}
+
+/** The earlier places a line lets us ask about again, in order: whether anything is left to add to what each of them answers (`origin`).
+ * Pure, as `placesAfter` is: the bench of whole conversations (scripts/simulate-agent-groups.ts) goes by the same two. */
+export function placesToCheck(
+  line: { seq: number; person: boolean; picks: readonly Picked[]; options: ReadonlyArray<{ id: string; label: string }>; answers: ReadonlyMap<string, Answer> | null },
+  before: Places,
+): Array<{ agent: string; x: string; origin: number }> {
+  const checks: Array<{ agent: string; x: string; origin: number }> = [];
+  // A fresh invitation goes first. Until that Agent has spoken we cannot know what the next
+  // one could add. The same holds for a call or any other place we have to keep. In particular
+  // a failed call about this Agent can leave a perfectly good answer about another one. Look
+  // for the address on THIS line before a no about the older question can cost anyone a turn.
+  if (line.person || line.picks.length) return checks;
+  for (const agent of before.waiting) {
+    const cause = before.causes?.[agent];
+    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.writer === "notice") break;
+    const i = line.options.findIndex((m) => m.id === agent);
+    if (i < 0 || line.answers?.get(`addressed_${i}`)?.type !== "noul") break;
+    checks.push({ agent, x: line.options[i]!.label, origin: cause.seq });
+  }
+  return checks;
+}
+
+/** The list once a line is decided: its fresh places first, then those still owed (a person's line keeps nothing older), without the
+ * `redundant` ones. `causes`: those this line makes. `wrote`: the cause of the turn that wrote the line, when an Agent did. */
+export function placesAfter(
+  line: { seq: number; person: boolean; picks: readonly Picked[]; wrote: GroupCause | null },
+  before: Places, redundant: ReadonlySet<string>,
+): { waiting: string[]; causes: Record<string, GroupCause>; dropped: number } {
+  const owed = line.person ? [] : before.waiting;
+  const kept = owed.filter((agent) => !redundant.has(agent));
+  // The speaker answering second can still be answering the person, even though the last line is now
+  // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front —
+  // and then keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from a line:
+  // a person's line answers that person alone; an Agent's line carries the people the turn that wrote it
+  // answered (its own cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what
+  // the newcomer can see, however long the chain; and a place still owed keeps the people it owed.
+  const older = before.causes ?? {};
+  const chain = line.person ? [line.seq] : askedOf(line.wrote);
+  const causes = Object.fromEntries(line.picks.filter((m) => older[m.id]?.why !== "called")
+    .map(({ id, why }) => [id, {
+      seq: line.seq, writer: line.person ? "person" : "agent", why,
+      asked: [...new Set([...chain, ...(line.person ? [] : askedOf(kept.includes(id) ? older[id] : undefined))])].sort((p, q) => p - q),
+    } satisfies GroupCause]));
+  return { waiting: [...new Set([...line.picks.map((m) => m.id), ...kept])], causes, dropped: owed.length - kept.length };
+}
+
 /**
  * Two short transactions, each taking the conversation then the group. Never hold either over a model call. The post has
  * already taken its speaker off the list, or the owner has emptied it. Leave the rest there, with no turn due, until this
@@ -289,21 +342,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // A person asked for quiet. Nobody brings anything up here until a person writes again, however long that takes.
   const quiet = message.human && toldToStop(answers, config.friends) === true;
 
-  // A fresh invitation goes first. Until that Agent has spoken we cannot know what the next
-  // one could add. The same holds for a call or any other place we have to keep. In particular
-  // a failed call about this Agent can leave a perfectly good answer about another one. Look
-  // for the address on THIS line before a no about the older question can cost anyone a turn.
-  const fresh = new Set(picks.map((m) => m.id));
-  const checks = [];
-  if (!message.human && !fresh.size) {
-    for (const agent of message.waiting) {
-      const cause = message.causes[agent];
-      if (!cause || cause.seq >= seq || cause.why === "called" || cause.writer === "notice") break;
-      const i = options.findIndex((m) => m.id === agent);
-      if (i < 0 || answers?.get(`addressed_${i}`)?.type !== "noul") break;
-      checks.push({ agent, x: options[i]!.label, origin: cause.seq });
-    }
-  }
+  const checks = placesToCheck({ seq, person: message.human, picks, options, answers }, message);
   const redundant = new Set<string>();
   if (checks.length) {
     const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive);
@@ -327,23 +366,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
          select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
     );
     if (!current.rows[0]) return null;
-    const owed = message.human ? [] : current.rows[0].waiting;
-    const kept = owed.filter((agent) => !redundant.has(agent));
-    const dropped = owed.length - kept.length;
-    const waiting = [...new Set([...fresh, ...kept])];
-    // The speaker answering second can still be answering the person, even though the last line is now
-    // another Agent's. Keep each surviving cause unless a fresh invitation moved that Agent to the front —
-    // and then keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from a line:
-    // a person's line answers that person alone; an Agent's line carries the people the turn that wrote it
-    // answered (its own cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what
-    // the newcomer can see, however long the chain; and a place still owed keeps the people it owed.
-    const before = current.rows[0].causes ?? {};
-    const chain = message.human ? [seq] : askedOf(message.wrote);
-    const causes = Object.fromEntries(picks.filter((m) => before[m.id]?.why !== "called")
-      .map(({ id, why }) => [id, {
-        seq, writer: message.human ? "person" : "agent", why,
-        asked: [...new Set([...chain, ...(message.human ? [] : askedOf(kept.includes(id) ? before[id] : undefined))])].sort((p, q) => p - q),
-      } satisfies GroupCause]));
+    const { waiting, causes, dropped } = placesAfter({ seq, person: message.human, picks, wrote: message.wrote }, current.rows[0], redundant);
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(
