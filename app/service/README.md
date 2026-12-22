@@ -5366,7 +5366,9 @@ system notices and other senders' messages) return 404 `not_found`.
 
 The original seq, sender and time stay. Every reader gets `kind: "text"`, empty text, `removed: true` and
 `recalled: true`, with no files. A visible source that was recalled is quoted as `{seq, visible:false, recalled:true}`.
-The live `removed` event also includes `recalled:true`. A recall leaves ongoing replies and saved memory notes alone.
+The live `removed` event also includes `recalled:true`. A reply that answers the message and is not posted yet stops — in every kind of
+conversation, one nobody asked for too (`agents/runs.ts` `callsForRecall`) —, one that answers other people's messages with it goes on
+without it, and the message is no longer judged. Posted replies and saved memory notes stay.
 
 #### `POST /api/conversations/:id/messages/:seq/card`
 
@@ -7134,6 +7136,7 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   that person for `BADGE_QUIET_MS` (10 s; a read in it is corrected once, at its end): at most one a phone every ten seconds. At
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
+- **After a recall**: with the line that takes the banner's place (A recalled message, below).
 - Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that
   changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
   clears the icon at sign-out and sets it from sync at sign-in.
@@ -7249,7 +7252,7 @@ owner-only rule of the wire). When that reader is given nothing of the message a
 errand's card or report that is not theirs), for a system card outside the notices above,
 or when anything of it cannot be read — the setting included (a column taken back,
 a timeout: never `full` by default) — the push says `你有新消息` as before; a failed reading is counted (`unreadDetail` in the
-counters' line), never logged with a name, a text or an id. Whispers are never messages. A push already sent is not recalled.
+counters' line), never logged with a name, a text or an id. Whispers are never messages.
 The cut is by what a person sees (grapheme clusters: never inside an emoji sequence, a flag or a letter's marks): a name at 40,
 a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
 under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
@@ -7257,6 +7260,15 @@ under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
 `apns-collapse-id` is `message:` followed by the base64url SHA-256 digest of its stored id as decimal text. A retry
 after a lost answer replaces just that banner. Other messages stack under the conversation's `thread-id`. The badge is not read
 then: it is the number read while the push was prepared (The number, above), put in at each attempt if it is there.
+
+**A recalled message** (`Notifier.messageRecalled`, the recall route after its commit) leaves the phones its banner went to: each is
+sent one push under the banner's own `apns-collapse-id`, so the phone shows it in the banner's place —
+`{"aps": {"alert": {"title": "Haiyo", "body": "一条消息已撤回"}, "interruption-level": "passive", "thread-id": <c>, "badge": <n>}, "c": <c>}`:
+no sound, the screen stays dark, nothing of the message, its sender or its group, at any preview choice; the number read for it
+(this push waits for it; left out when no reading can start). It goes whether or not the message was read elsewhere since (that
+clears no phone), and only where a banner went: a phone in front, muted or not yet pushed hears nothing of the recall. Which phones
+those are is kept in memory for `BANNER_KEPT_MS` (3 minutes; a message can be recalled for two), so a restart in between leaves the
+banner. An operator's removal (`message.hide`) replaces no banner. A push not yet sent when the message goes is not sent at all.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
 (`POST /api/friend-requests` → 201, to its recipient) and an add of an Agent that waits for its owner's decision
@@ -8293,7 +8305,10 @@ what looks like one is what someone wrote.
   Office container is answered `这里现在读不了 Word、Excel 和 PPT 文件，只能读文本文件。`), a file that is not UTF-8
   text is also read when it is a .docx, .xlsx or .pptx (decided by the zip's parts; stored at most 20 MiB) or text in
   GB18030/GBK, Big5, Shift_JIS or EUC-KR (its first 4 MB): its visible text only — no comments, tracked deletions (of text,
-  rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas — extracted
+  rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas; a workbook's
+  numbers as its sheet shows them (`attachments/reading/number-format.ts`: `19.99`, `12,000.00`, `15%`, `¥-` for an accounting zero, a
+  day as `2026-12-23`, at most 15 significant digits; a format it does not draw leaves the plain number; a negative number marked by
+  colour alone gets its minus) — extracted
   afresh for every call by one short-lived child process
   (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
   The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.
@@ -9901,16 +9916,17 @@ logs only `file_preview`, its outcome (`made`, `none`, `busy`, `off`, `slow` or 
 The attachment's own insert keeps `preview` with `made` null. The upload answer is unchanged. Once sent, the preview travels
 with the message to its readers in `attachment.preview` or `attachments[].preview` (also on the album's compatibility first
 file). Recall or removal takes it away with the file. A workbook shows the first visible sheet's first non-empty row as
-titles and up to five more rows, at most six columns and 40 characters per cell. Values are as read (0.15 for 15%).
+titles and up to five more rows, at most six columns and 40 characters per cell. Values are as the sheet shows them (`15%`, `12,000.00`;
+`read_file` above), so an Agent's own workbook opens with the numbers its card has.
 A document, slides or text shows a title and up to three more lines, each at most 60 characters. Uploads have no row,
 column or page counts. Existing uploads are left alone.
 
-**File views.** `GET /api/attachment-text/:id` reads the first 16,000 characters (`VIEW_CHARS`) of a sent file for the person who
-opened it, with the same reader and limits as the preview; nothing is kept. A view waits behind previews and other views, never
-behind an Agent's read, and an Agent's read that arrives stops it (`busy`). One 10 s deadline (`VIEW_WAIT_MS`) covers the wait, the
-blob reads and the child, and a client that leaves stops the child. After a wait the right to read is asked again. UTF-8 text is read
-in process, also where reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format
-when known.
+**File views.** `GET /api/attachment-text/:id` reads the first 16,000 characters (`VIEW_CHARS`) of a sent file for the person
+who opened it, with the same reader and limits as the preview; nothing is kept. A view waits behind Agents' reads, previews and
+other views, without taking one of the places Agents wait in; an Agent's read or an upload's preview that arrives stops it, and
+it starts again behind them. One 10 s deadline (`VIEW_WAIT_MS`) covers every wait, the blob reads and the child (`timeout`), and
+a client that leaves stops the child. After a wait the right to read is asked again. UTF-8 text is read in process, also where
+reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates

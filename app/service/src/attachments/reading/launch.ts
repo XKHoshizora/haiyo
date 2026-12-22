@@ -248,33 +248,40 @@ export interface Slot {
 
 let running: "agent" | { abort?: () => void; view: boolean } | null = null;
 const queue: Array<{ hand: (slot: Slot) => void }> = [];
-/** Previews waiting behind a running preview (three files sent together): never behind an Agent. */
+/**
+ * Those that wait without any Agent waiting for them: uploads' previews behind a running preview (three files sent together), never behind
+ * an Agent; and people's views behind everybody. They are no part of `queue`, so an Agent finds the places it always had (`callsWaiting`).
+ */
 const previews: Array<{ hand: (slot: Slot | null) => void; abort: () => void; view: boolean }> = [];
 // While a preview stops, its successor already has the place of the running Agent. Four more may still wait.
 export const callsWaiting = (): number => (running === "agent" ? queue.length : Math.max(0, queue.length - 1));
 
-/** An Agent's read is here: the previews that wait get none (they never wait behind an Agent). */
+/** An Agent's read is here: the uploads' previews that wait get none (their two seconds are not spent behind an Agent); a view goes on waiting. */
 function dropWaitingPreviews(): void {
-  for (const waiting of previews.splice(0)) waiting.hand(null);
+  for (const waiting of previews.splice(0)) {
+    if (waiting.view) previews.push(waiting);
+    else waiting.hand(null);
+  }
 }
 
 /**
  * The slot for an upload's preview, which is disposable: at once when the slot is free; after the previews before it when a preview
- * runs and no Agent waits (files sent together each get theirs); null — no preview — when an Agent's read runs or waits. `abort` stops
- * this preview when an Agent's read arrives while it runs; a preview whose own `signal` aborts while it waits leaves and gets null.
+ * runs and no Agent waits (files sent together each get theirs); null — no preview — when an Agent's read runs or waits. A person's
+ * `view` waits then too, after every Agent: its own deadline (`signal`) is all that ends the wait. `abort` stops this preview when an
+ * Agent's read arrives while it runs; a preview whose own `signal` aborts while it waits leaves and gets null.
  */
 export function takePreviewSlot(signal: AbortSignal, abort: () => void, view = false): Promise<Slot | null> {
-  if (signal.aborted || running === "agent" || queue.length) return Promise.resolve(null);
+  if (signal.aborted || (!view && (running === "agent" || queue.length))) return Promise.resolve(null);
   if (!running) {
     running = { abort, view };
     return Promise.resolve(slot(false));
   }
   // A preview has one chance, at upload, and two seconds; a person's view (`view`) can be opened again and may run ten. So an upload's
   // preview that finds a view running stops it and goes next, before the views that wait.
-  const first = !view && running.view;
-  if (first && running.abort) {
-    const stop = running.abort;
-    running.abort = undefined;
+  const opened = !view && running !== "agent" && running.view ? running : null;
+  if (opened?.abort) {
+    const stop = opened.abort;
+    opened.abort = undefined;
     stop();
   }
   return new Promise<Slot | null>((resolve) => {
@@ -292,7 +299,7 @@ export function takePreviewSlot(signal: AbortSignal, abort: () => void, view = f
       resolve(null);
     };
     signal.addEventListener("abort", onAbort, { once: true });
-    if (first) previews.splice(previews.findIndex((p) => p.view) < 0 ? previews.length : previews.findIndex((p) => p.view), 0, entry);
+    if (opened) previews.splice(previews.findIndex((p) => p.view) < 0 ? previews.length : previews.findIndex((p) => p.view), 0, entry);
     else previews.push(entry);
   });
 }

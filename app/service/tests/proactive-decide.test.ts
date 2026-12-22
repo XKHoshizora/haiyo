@@ -1150,6 +1150,33 @@ describe.each([false, true])("what happens while the judgement is out (memory %s
     expect((await proactiveRuns(anna.id, w.g)).length).toBe(1);
   });
 
+  const recall = (who: Actor, conv: string, seq: number) => api(app, who, "POST", `/api/conversations/${conv}/messages/${seq}/recall`, {});
+
+  it("the message recalled before it is judged is no message to judge: nothing is asked about a line without words", async () => {
+    const w = await world();
+    const anna = await agentOf(w.owner, "anna", w.g);
+    judge.answer(byName({ anna: 0.9 }));
+    const asked = await say(w.member, w.g, "谁知道哪家牙医好？");
+    expect((await recall(w.member, w.g, asked)).status).toBe(200);
+    expect(await decide(w.g, asked)).toEqual(noneTriggered());
+    expect(judge.calls).toHaveLength(0);
+    // Nor is it a line of what the next message is judged by.
+    const next = await say(w.third, w.g, "今晚吃什么？");
+    expect((await decide(w.g, next)).runs).toHaveLength(1);
+    expect(judge.calls[0]!.state.split("\n").slice(1)).toEqual(["【新】third：今晚吃什么？"]);
+    expect((await proactiveRuns(anna.id, w.g)).map((r) => r.covers)).toEqual([next]);
+  });
+
+  it("the message recalled while the judgement is out: nobody replies", async () => {
+    const w = await world();
+    const anna = await agentOf(w.owner, "anna", w.g);
+    judge.answer(byName({ anna: 0.9 }));
+    const asked = await say(w.member, w.g, "谁知道哪家牙医好？");
+    expect(await decide(w.g, asked, {}, judgeAfter(() => recall(w.member, w.g, asked)))).toEqual(noneTriggered());
+    expect(judge.calls).toHaveLength(1);
+    expect(await runsOf(anna.id, w.g)).toEqual([]);
+  });
+
   it("the winner turned off meanwhile: nobody replies", async () => {
     const w = await world();
     const anna = await agentOf(w.owner, "anna", w.g);

@@ -208,7 +208,7 @@ describe("Excel", () => {
     ],
   });
 
-  it("## and the name per visible sheet; one line per non-empty row: its number, then the cells by tabs (escaped), values as saved, dates in ISO form", async () => {
+  it("## and the name per visible sheet; one line per non-empty row: its number, then the cells by tabs (escaped), numbers as shown, dates in ISO form", async () => {
     expect(await read(honest)).toEqual({
       ok: true,
       end: true,
@@ -222,6 +222,35 @@ describe("Excel", () => {
         "7\t\t名称!\t0.1\n" +
         "## 空表\n",
     });
+  });
+
+  it("a price list as Excel saves one — 17 digits in the file, a format on every cell — says what the sheet shows", async () => {
+    const file = xlsx({
+      shared: ["品名", "单价", "折扣", "数量", "金额", "报价日", "耳机", "数据线", "合计", "未税"],
+      // 0 General; 1 text (49); 2 0.00 (2); 3 a percent (9); 4 #,##0 (3); 5 the ¥ accounting format; 6 a day (14); 7 0.0%.
+      xfs: [0, 49, 2, 9, 3, 44, 14, 165],
+      formats: { 44: '_ "¥"* #,##0.00_ ;_ "¥"* \\-#,##0.00_ ;_ "¥"* "-"??_ ;_ @_ ', 165: "0.0%" },
+      sheets: [
+        {
+          name: "报价",
+          xml:
+            '<cols><col min="2" max="2" width="11" style="2" customWidth="1"/></cols><sheetData>' +
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c><c r="F1" t="s"><v>5</v></c></row>' +
+            '<row r="2"><c r="A2" s="1" t="s"><v>6</v></c><c r="B2" s="2"><v>19.989999999999998</v></c><c r="C2" s="3"><v>0.14999999999999999</v></c><c r="D2" s="4"><v>1200</v></c><c r="E2" s="5"><f>B2*(1-C2)*D2</f><v>20389.799999999999</v></c><c r="F2" s="6"><v>46379</v></c></row>' +
+            '<row r="3"><c r="A3" s="1" t="s"><v>7</v></c><c r="B3"><v>4.0999999999999996</v></c><c r="C3" s="7"><v>6.5000000000000002E-2</v></c><c r="D3"><v>30</v></c><c r="E3" s="5"><v>0</v></c><c r="F3" s="6"><v>46380</v></c></row>' +
+            '<row r="4"><c r="A4" t="s"><v>8</v></c><c r="B4" s="0"><v>1.1000000000000001</v></c><c r="E4" s="5"><f>SUM(E2:E3)</f><v>-20389.799999999999</v></c><c r="F4" t="s"><v>9</v></c></row>' +
+            "</sheetData>",
+        },
+      ],
+    });
+    expect((await read(file)).text).toBe(
+      "## 报价\n" +
+        "1\t品名\t单价\t折扣\t数量\t金额\t报价日\n" +
+        "2\t耳机\t19.99\t15%\t1,200\t¥20,389.80\t2026-12-23\n" +
+        // (B3 has no style of its own: its column's.)
+        "3\t数据线\t4.10\t6.5%\t30\t¥-\t2026-12-24\n" +
+        "4\t合计\t1.1\t\t\t¥-20,389.80\t未税\n",
+    );
   });
 
   it("the 1904 date system", async () => {

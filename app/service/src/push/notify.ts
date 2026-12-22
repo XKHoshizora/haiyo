@@ -30,6 +30,13 @@ export const REQUEST_PUSH_BODY = "你有新的申请";
  * wait, a later one replacing the earlier. A constant: it names no person and no request.
  */
 export const REQUESTS_COLLAPSE_ID = "requests";
+/** What stands on the phone in place of a recalled message's banner: that one was recalled, and nothing of it, of who wrote it or where. */
+export const RECALLED_PUSH_BODY = "一条消息已撤回";
+/**
+ * How long the phones a message's banner went to are remembered: as long as the message can be recalled (messages/recall.ts: two minutes
+ * from its sending), and a minute for a banner that went late and a recall that waited.
+ */
+export const BANNER_KEPT_MS = 3 * 60_000;
 /**
  * The quiet window of a phone for pushes about requests: once APNs took one for that phone (`sent`), no other goes to it for
  * this long, whoever asks and whatever is asked (counted `coalesced`: the notification would be the same one, and the requests
@@ -109,6 +116,15 @@ export function pushPayload(conversationId: string, alert: Alert = { title: PROD
  */
 export function badgePayload(badge: number): string {
   return JSON.stringify({ aps: { badge } });
+}
+
+/**
+ * The push that takes the place of a recalled message's banner (docs/design/2026-12-16-changed-messages.md, Lock-screen previews): sent
+ * under that banner's collapse id, so the phone shows this line instead, without a sound or lighting up (`passive`), with the person's
+ * number as it is now.
+ */
+export function recalledPayload(conversationId: string, badge?: number): string {
+  return JSON.stringify({ aps: { alert: { title: PRODUCT_NAME, body: RECALLED_PUSH_BODY }, "interruption-level": "passive", "thread-id": conversationId, ...badged(badge) }, c: conversationId });
 }
 
 /**
@@ -259,6 +275,13 @@ export interface Notifier {
    */
   badgeMayHaveChanged(principalId: string, sessionId: string): void;
   /**
+   * The message was recalled (the route, after its commit): each phone its banner went to in the last `BANNER_KEPT_MS` — whatever its
+   * person chose to be shown, and whether or not they read it elsewhere since, which clears no phone — is sent `recalledPayload` in the
+   * banner's place. A phone that got no banner gets no line. In memory only: a restart in between leaves the banner. Never throws, never
+   * waits.
+   */
+  messageRecalled(conversationId: string, seq: number): void;
+  /**
    * The stop: stops listening, closes the sender (its retry waits end at once), waits at most `STOP_WAIT_MS` for what is
    * under way, and writes the last counters. Again: nothing more.
    */
@@ -408,6 +431,10 @@ const notRead = (n: number, t: MessageTarget): string =>
                   and m.mentions @> jsonb_build_array(jsonb_build_object('id', ms.principal_id::text)))))
    ${t.sourceId ? `and ${sourceAudible(`$${n + 2}`)}` : ""}`;
 
+const messageKey = (t: { conversationId: string; pushSeq: number }): string => `${t.conversationId}:${t.pushSeq}`;
+/** A message's collapse id: its banner's, and that of the line a recall puts in the banner's place. */
+const bannerId = (messageId: string): string => `message:${createHash("sha256").update(messageId).digest("base64url")}`;
+
 /**
  * A message gets a banner of its own, even if the previous message is still waiting on a ping.
  * Keep the conversation as the thread only. APNs may have taken the first POST even when we
@@ -420,9 +447,9 @@ const notRead = (n: number, t: MessageTarget): string =>
  * read on the original stay, even if it has ended. The join marker of a later stay is not a read.
  */
 const MESSAGE_PUSH: PushKind<MessageTarget> = {
-  key: (t) => `${t.conversationId}:${t.pushSeq}`,
+  key: messageKey,
   badgeKey: (t) => t.conversationId,
-  collapseId: (t) => t.messageId === undefined ? undefined : `message:${createHash("sha256").update(t.messageId).digest("base64url")}`,
+  collapseId: (t) => t.messageId === undefined ? undefined : bannerId(t.messageId),
   payload: (t, badge) => pushPayload(t.conversationId, undefined, badge),
   alert: (db, read, t, detail) => namedMessage(db, read, t.principalId, t.conversationId, t.pushSeq, detail),
   withAlert: (t, alert, badge) => pushPayload(t.conversationId, alert, badge),
@@ -776,6 +803,23 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     const at = now();
     for (const [key, until] of quietUntil) if (until <= at) quietUntil.delete(key);
   };
+  /**
+   * The phones each message's banner went to, by `messageKey`, the oldest message first; those past `BANNER_KEPT_MS` go as the next banner
+   * is noted. Noted once APNs may have it, whatever it then answers. Ids and tokens alone, never what the banner said.
+   */
+  const banners = new Map<string, { until: number; collapseId: string; phones: Map<string, Phone> }>();
+  function noteBanner(t: MessageTarget): void {
+    if (t.messageId === undefined) return;
+    const at = now();
+    for (const [key, banner] of banners) {
+      if (banner.until > at) break;
+      banners.delete(key);
+    }
+    const key = messageKey(t);
+    const banner = banners.get(key) ?? { until: at + BANNER_KEPT_MS, collapseId: bannerId(t.messageId), phones: new Map<string, Phone>() };
+    banner.phones.set(t.id, { id: t.id, principalId: t.principalId, sessionId: t.sessionId, token: t.token, env: t.env, seenAt: t.seenAt });
+    banners.set(key, banner);
+  }
   let stats: PushStats = { sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {} };
   let closed = false;
   let closing: Promise<void> | null = null;
@@ -942,7 +986,12 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     const badge = prepareBadge();
     // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
     // Each attempt keeps its own seq and membership. Only the number is shared between banners.
-    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, { ...t }, badge) });
+    const payload = async (): Promise<string | null> => {
+      const said = await payloadOf(kind, { ...t }, badge);
+      if (said !== null && "pushSeq" in t) noteBanner(t as Phone as MessageTarget);
+      return said;
+    };
+    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload });
     if (result.outcome === "sent") stats.sent++;
     else if (result.outcome === "withdrawn") stats.stale++;
     else if (result.outcome === "gone") {
@@ -1180,21 +1229,45 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
       return;
     }
+    await sendQuietly(client, phones, { spare: true, payload });
+  }
+
+  /**
+   * A push that rings nobody (a correction, a recalled message's line) to each of `phones`, sent only while the phone is still theirs when
+   * it goes (`stillTheirs`, else `stale`). A correction (`spare`) has counters of its own. Never rejects.
+   */
+  async function sendQuietly(client: ApnsClient, phones: readonly Phone[], push: { payload: string; collapseId?: string; spare?: true }): Promise<void> {
     await Promise.all(
       phones.map(async (t) => {
         try {
-          const result = await client.send({ token: t.token, env: t.env, spare: true, payload: async () => ((await stillTheirs(t).catch(() => false)) ? payload : null) });
-          if (result.outcome === "sent") stats.badge_sent = (stats.badge_sent ?? 0) + 1;
-          else if (result.outcome === "withdrawn") stats.stale++;
+          const result = await client.send({ ...push, token: t.token, env: t.env, payload: async () => ((await stillTheirs(t).catch(() => false)) ? push.payload : null) });
+          if (result.outcome === "sent") {
+            if (push.spare) stats.badge_sent = (stats.badge_sent ?? 0) + 1;
+            else stats.sent++;
+          } else if (result.outcome === "withdrawn") stats.stale++;
           else if (result.outcome === "gone") {
             if (await removeDeadDevice(db, t)) stats.removed++;
-          } else if (result.why === "overloaded") stats.badge_skipped_busy = (stats.badge_skipped_busy ?? 0) + 1;
+          } else if (push.spare && result.why === "overloaded") stats.badge_skipped_busy = (stats.badge_skipped_busy ?? 0) + 1;
           else count(result.why, t.env);
         } catch (err) {
           log.warn({ metric: "push_failed", code: (err as { code?: string }).code }, "push: a push could not be finished");
         }
       }),
     );
+  }
+
+  /**
+   * The line in a recalled message's banner's place (`messageRecalled`), to every phone it went to. Unlike an alert this push waits for the
+   * number, since it is also what corrects it: one person's reading after another's (`countOf`), and without one the line goes alone.
+   */
+  async function replaceBanner(client: ApnsClient, conversationId: string, banner: { collapseId: string; phones: ReadonlyMap<string, Phone> }): Promise<void> {
+    const phones = [...banner.phones.values()];
+    const sends: Promise<void>[] = [];
+    for (const person of new Set(phones.map((t) => t.principalId))) {
+      const badge = await countOf(person)?.catch(() => undefined);
+      sends.push(sendQuietly(client, phones.filter((t) => t.principalId === person), { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId }));
+    }
+    await Promise.all(sends);
   }
 
   const off = deps.conversations.onMessages((messages) => {
@@ -1274,6 +1347,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     ]);
     clearTimeout(waited);
     quietUntil.clear();
+    banners.clear();
     flush();
   }
 
@@ -1306,6 +1380,13 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       start(pushWaiting(apns, () => waitingTargets(db, n)));
     },
     badgeMayHaveChanged: askCorrection,
+    messageRecalled(conversationId, seq) {
+      const key = messageKey({ conversationId: conversationId.toLowerCase(), pushSeq: seq });
+      const banner = banners.get(key);
+      if (banner === undefined || banner.until <= now() || apns === null || !ready()) return;
+      banners.delete(key);
+      start(replaceBanner(apns, conversationId, banner));
+    },
     close() {
       closing ??= stop();
       return closing;

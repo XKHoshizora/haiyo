@@ -237,6 +237,13 @@ describe("what people and the model are shown of a table", () => {
     const read: Record<string, string> = { f1: "A公司 单价 ¥12,000 运费 1,500", f2: "B公司报价：单价 12,800，免运费 0 元" };
     expect(sourceMisses(ok(QUOTES).table, (f) => read[f] ?? null)).toBe(1);
   });
+
+  it("the source check reads a workbook as it shows: 12.50, 1,200.00 and 6.50% are 12.5, 1200 and 6.5; 12.505 is another number", () => {
+    const columns = [{ title: "价", type: "money" }, { title: "量", type: "number" }, { title: "税", type: "percent" }, { title: "出处", type: "source" }];
+    const table = ok(sheet(columns, [[12.5, 1200, 6.5, "f1"]])).table;
+    expect(sourceMisses(table, () => "## 报价\n2\t12.50\t1,200.00\t6.50%")).toBe(0);
+    expect(sourceMisses(table, () => "## 报价\n2\t12.505\t1,200.00\t6.50%")).toBe(1);
+  });
 });
 
 describe("what changed since an earlier table", () => {

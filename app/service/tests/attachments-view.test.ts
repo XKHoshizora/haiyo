@@ -176,7 +176,7 @@ describe("what is read", () => {
 });
 
 describe("the reader's turn", () => {
-  it("a view waits behind a preview, and is busy at once while an Agent reads", async () => {
+  it("a view waits behind a preview, and behind an Agent that reads", async () => {
     const { a, conv } = await pair();
     const { id } = await send(a, conv, "报价.xlsx", book);
     const preview = await launch.takePreviewSlot(new AbortController().signal, () => {});
@@ -187,15 +187,19 @@ describe("the reader's turn", () => {
     preview!.release();
     expect((await waiting).status).toBe(200);
     const agent = await launch.takeSlot(new AbortController().signal);
-    try {
-      expect(await view(a, id)).toMatchObject({ status: 503, json: { error: "busy" } });
-      expect(launch.callsWaiting()).toBe(0);
-    } finally {
-      agent!.release();
-    }
+    probe.gets = [];
+    vi.mocked(launch.extract).mockClear();
+    const behind = view(a, id);
+    await vi.waitFor(() => expect(probe.gets).toHaveLength(1));
+    // (It takes none of the places Agents may wait in.)
+    expect(launch.callsWaiting()).toBe(0);
+    expect(launch.extract).not.toHaveBeenCalled();
+    agent!.release();
+    expect(await behind).toMatchObject({ status: 200, json: { text: read.text } });
+    await expectFree();
   });
 
-  it("an Agent's read that arrives stops a running view and takes its place", async () => {
+  it("an Agent's read that arrives stops a running view and takes its place; the view starts again after it", async () => {
     const { a, conv } = await pair();
     const { id } = await send(a, conv, "报价.xlsx", book);
     const child = endless();
@@ -204,8 +208,27 @@ describe("the reader's turn", () => {
     const agent = await launch.takeSlot(new AbortController().signal);
     expect(child).toEqual({ running: false, reason: "busy" });
     agent!.release();
-    expect(await shown).toMatchObject({ status: 503, json: { error: "busy" } });
-    expect(metrics()).toEqual([["busy", "unknown"]]);
+    expect(await shown).toMatchObject({ status: 200, json: { text: read.text } });
+    expect(metrics()).toEqual([["shown", "xlsx"]]);
+    await expectFree();
+  });
+
+  it("an Agent that reads for longer than a view may take: the view ends at its own deadline, one line in the log", { timeout: 30_000 }, async () => {
+    const { a, conv } = await pair();
+    const { id } = await send(a, conv, "报价.xlsx", book);
+    const child = endless();
+    const started = Date.now();
+    const shown = view(a, id);
+    await vi.waitFor(() => expect(child.running).toBe(true));
+    const agent = await launch.takeSlot(new AbortController().signal);
+    try {
+      expect(await shown).toMatchObject({ status: 503, json: { error: "timeout" } });
+      expect(Date.now() - started).toBeLessThan(VIEW_WAIT_MS + 2_000);
+      expect(metrics()).toEqual([["timeout", "unknown"]]);
+    } finally {
+      agent!.release();
+    }
+    await expectFree();
   });
 
   it("one deadline covers the wait for the reader and the child, and stops the child", { timeout: 30_000 }, async () => {

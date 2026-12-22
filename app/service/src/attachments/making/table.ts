@@ -1,5 +1,5 @@
 import { isRecord } from "../../record.ts";
-import { add, decimalText, DIGITS_MAX, div, exactScale, HUNDRED, mul, neg, parseDecimal, rat, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
+import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
 
 /**
  * A table an Agent makes (design 2026-12-16, docs/design/2026-12-16-office-files.md §1, §5; the second review's rules): what the model
@@ -631,24 +631,6 @@ const divides = (e: Expr): boolean => (e.k === "op" ? e.op === "/" || divides(e.
 
 // --- what Excel computes ---------------------------------------------------------------------------------------------------------
 
-/**
- * What Excel makes of a number it computed (IEEE-754 binary64, as every spreadsheet does): what it shows is the double's 15 significant
- * digits, and its ROUND rounds those half away from zero. Our cached values are exact; a cell whose formula Excel would recalculate to
- * something it SHOWS differently is refused rather than cached (`calculate`).
- */
-export function excelDigits(x: number): Rat {
-  if (!Number.isFinite(x)) throw new RangeError("not finite");
-  if (x === 0) return ZERO;
-  return shortestDecimal(Number(x.toPrecision(DIGITS_MAX)));
-}
-/** `r` rounded to `decimals` places half away from zero: how Excel's ROUND, and its number formats, round. */
-export function roundHalfAway(r: Rat, decimals: number): Rat {
-  const scaled = r.p * 10n ** BigInt(decimals);
-  let n = scaled / r.q;
-  const rest = (scaled % r.q) * 2n;
-  if ((rest < 0n ? -rest : rest) >= r.q) n += r.p < 0n ? -1n : 1n;
-  return rat(n, 10n ** BigInt(decimals));
-}
 /** Excel's ROUND(x, n) on a double. */
 const excelRound = (x: number, n: number): number => Number(decimalText(roundHalfAway(excelDigits(x), n)));
 
@@ -701,17 +683,6 @@ export const formatsOf = (sheet: Sheet): Format[] =>
     return formatOf(col, t === undefined ? values : [...values, t]);
   });
 
-/** `r` in `decimals` places, rounded half away from zero, with thousands separators when `grouped`. */
-function fixed(r: Rat, decimals: number, grouped: boolean): string {
-  const text = decimalText(roundHalfAway(r, decimals));
-  const negative = text.startsWith("-");
-  let [whole = "", fraction = ""] = (negative ? text.slice(1) : text).split(".");
-  if (grouped) whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
-  fraction = fraction.padEnd(decimals, "0");
-  const shown = `${whole}${decimals > 0 ? `.${fraction}` : ""}`;
-  // (Excel shows a negative zero as zero: so do we.)
-  return negative && /[1-9]/.test(shown) ? `-${shown}` : shown;
-}
 /** A value as `format` shows it, from its exact value in the model's terms (a percent as 15). */
 export function shownExact(format: Format, v: Rat): string {
   switch (format.kind) {
@@ -1127,7 +1098,8 @@ export function sourceMisses(table: Table, readText: (fileNumber: string) => str
   const textOf = (f: string): string | null => {
     if (!normalised.has(f)) {
       const t = readText(f);
-      normalised.set(f, t === null ? null : t.normalize("NFKC").replace(/[,，\s¥$€£円元]/g, ""));
+      // (Not a tab or a line break: one cell's number would run into the next one's.)
+      normalised.set(f, t === null ? null : t.normalize("NFKC").replace(/[,，¥$€£円元]|[^\S\t\r\n]/g, ""));
     }
     return normalised.get(f)!;
   };
@@ -1142,7 +1114,8 @@ export function sourceMisses(table: Table, readText: (fileNumber: string) => str
         const v = row[c];
         if (col.calc !== undefined || typeof v !== "number" || (col.type !== "number" && col.type !== "money" && col.type !== "percent")) continue;
         const written = decimalText(ratOf(v)).replace(/^-/, "");
-        const pattern = new RegExp(`(?<![0-9.])${written.replace(/\./g, "\\.")}(?![0-9])`);
+        // (A file is read as it shows: 12.5 may stand there as 12.50.)
+        const pattern = new RegExp(`(?<![0-9.])${written.replace(".", "\\.")}${written.includes(".") ? "0*" : ""}(?![0-9])`);
         if (!texts.some((t) => pattern.test(t))) misses++;
       }
     }

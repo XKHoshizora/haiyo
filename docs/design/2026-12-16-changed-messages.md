@@ -82,6 +82,7 @@ Its existing ticket drops older answers. A removed message's words are gone from
 - The phone shows it in place of the first: no sound, no sender, no words, 一条消息已撤回 or 一条消息已被移除, and the current icon number.
 - The phones are chosen inside the change's transaction, before the words and mentions go. They are those of people who could see the message, chose `full`, and were not silenced by mute (mentions as they were).
 - Whether they have read it since does not matter, since reading elsewhere does not clear the phone. Someone who never got the first notification sees one quiet line instead.
+- *Built 2026-12-23 for 撤回, chosen more simply:* the notifier remembers for three minutes which phones each banner went to, and sends the line to exactly those, at every preview choice. So nobody gets a line for a banner they never had, and no mute, mention or visibility is read again. A removal by an operator comes later than that and still leaves the banner.
 
 ## 3. Cost per reconnect
 

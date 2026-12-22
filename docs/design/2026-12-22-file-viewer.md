@@ -22,8 +22,8 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
 - When it cannot be shown now (the reader is busy or slow, the file is gone, the browser is too old for a PDF): one plain line —
   「现在打不开，稍后再试，或者下载后查看。」 — beside 下载. When it never will be (damaged, too big, no document at all):
   「这个文件在这里打不开，下载后查看。」; with a password: 「这个文件设了密码，下载后打开。」
-- Not shown, and said nowhere in the app: fonts, colours and merged cells of Word, Excel and slides; a percentage
-  appears as its number (0.15).
+- Not shown, and said nowhere in the app: fonts, colours and merged cells of Word, Excel and slides. (A percentage
+  appeared as its number, 0.15; since 2026-12-23 every number appears as its sheet shows it.)
 
 ## Which files open
 
@@ -40,6 +40,7 @@ every file sent while the reader was busy only downloaded. A web page (.html) wi
 2. **The reader's turn**: a view takes the slot the way a preview does (`takePreviewSlot`: it waits behind previews and other views,
    never behind an Agent's read, and an Agent's read arriving stops it). An Agent's `read_file` keeps all of its capacity; a preview
    and a view are equals. A view that is stopped or finds an Agent reading answers `busy`, and the person sees the one line.
+   (Changed 2026-12-23: such a view waits behind the Agent instead, within its one deadline; what an Agent finds is unchanged.)
 3. **One deadline**: one `AbortController`, `VIEW_WAIT_MS` = 10 s, covers waiting for the slot, both reads of the bytes and the child;
    it also fires when the client goes away. Refusals are the route's ordinary JSON errors with `readPage`'s codes; the web shows the
    one line for every one of them.

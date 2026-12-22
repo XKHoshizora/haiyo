@@ -1,3 +1,4 @@
+import { allBlank, GENERAL, numberShown, styleOf, textBlank, type Style } from "./number-format.ts";
 import { NOTHING, ReadError, relationships, scanPart, type Emitter, type XmlEvents } from "./scan.ts";
 import type { Zip } from "./zip.ts";
 
@@ -8,8 +9,9 @@ import type { Zip } from "./zip.ts";
  *
  * What is read: `## <sheet name>` per visible sheet in workbook order, then one line per non-empty visible row — its number, then
  * its visible cells from column A to its last value, by tabs (an empty cell is an empty field; a hidden column is left out). Values
- * as last saved (a formula's cached value, never the formula); a date in ISO form; a value its number format shows blank is blank;
- * a tab, line break or backslash inside a cell is written `\t`, `\n`, `\\`. Not read: comments, phonetic guides, defined names.
+ * as last saved (a formula's cached value, never the formula), a number as its format shows it (number-format.ts: `12,000.00`, `15%`,
+ * a date in ISO form, blank where the format shows it blank); a tab, line break or backslash inside a cell is written `\t`, `\n`, `\\`.
+ * Not read: comments, phonetic guides, defined names.
  */
 
 /** The part that makes a zip a workbook. */
@@ -50,117 +52,7 @@ async function workbook(zip: Zip): Promise<Workbook> {
   return { sheets, shared: of("sharedStrings"), styles: of("styles"), date1904 };
 }
 
-// --- number formats ---------------------------------------------------------------------------------------------------
-
-/** Built-in formats that show a date (with or without a time), and ones that show only a time. */
-const BUILT_IN_DATES = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-const BUILT_IN_TIMES = new Set([18, 19, 20, 21, 45, 46, 47]);
-
-/** A format code's sections (split at `;` outside quotes, escapes and brackets). */
-function sections(code: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  for (let i = 0; i < code.length; i++) {
-    const c = code[i]!;
-    if (c === '"') {
-      const close = code.indexOf('"', i + 1);
-      const to = close < 0 ? code.length : close + 1;
-      current += code.slice(i, to);
-      i = to - 1;
-    } else if (c === "\\") {
-      current += code.slice(i, i + 2);
-      i++;
-    } else if (c === "[") {
-      const close = code.indexOf("]", i + 1);
-      const to = close < 0 ? code.length : close + 1;
-      current += code.slice(i, to);
-      i = to - 1;
-    } else if (c === ";") {
-      out.push(current);
-      current = "";
-    } else current += c;
-  }
-  out.push(current);
-  return out;
-}
-
-/** A pair of quotes contributes no visible character, including in the text section of a number format. */
-const blank = (section: string): boolean => section.replace(/\[[^\]]*\]|""/g, "").trim() === "";
-
-/** Only the first two numeric sections can carry a comparison. Quoted and escaped brackets are literal text. */
-function condition(section: string): ((n: number) => boolean) | null {
-  const match = /\[(<=|>=|<>|=|<|>)\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\]/i.exec(section.replace(/"[^"]*"|\\./g, ""));
-  if (!match) return null;
-  const limit = Number(match[2]);
-  switch (match[1]) {
-    case "<":
-      return (n) => n < limit;
-    case ">":
-      return (n) => n > limit;
-    case "<=":
-      return (n) => n <= limit;
-    case ">=":
-      return (n) => n >= limit;
-    case "<>":
-      return (n) => n !== limit;
-    default:
-      return (n) => n === limit;
-  }
-}
-/** What of a code says date or time: quoted text, escapes and brackets (but elapsed time) taken out. */
-const dateLetters = (code: string): string =>
-  code
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/\[(?![hms]+\])[^\]]*\]/gi, "");
-
-interface Style {
-  /** The format's sections; none for a built-in format (none of which shows anything blank). */
-  sections: string[];
-  first?: ((n: number) => boolean) | null;
-  second?: ((n: number) => boolean) | null;
-  date: boolean;
-  timeOnly: boolean;
-}
-
-function style(numFmtId: number, custom: ReadonlyMap<number, string>): Style {
-  const code = custom.get(numFmtId);
-  if (code === undefined) return { sections: [], date: BUILT_IN_DATES.has(numFmtId) || BUILT_IN_TIMES.has(numFmtId), timeOnly: BUILT_IN_TIMES.has(numFmtId) };
-  const parts = sections(code);
-  const letters = dateLetters(parts[0] ?? "");
-  const date = /[dmyhs]/i.test(letters) && !/^general$/i.test(code.trim());
-  return { sections: parts, first: condition(parts[0]!), second: condition(parts[1] ?? ""), date, timeOnly: date && !/[dy]/i.test(letters) };
-}
-
-/** Whether a number shows blank under `s`. */
-function numberBlank(s: Style, n: number): boolean {
-  const all = s.sections;
-  if (all.length === 0) return false;
-  // A visible alternative says nothing about this cell. Follow the comparisons in order, then the remaining numeric
-  // section. In particular, the fourth section belongs to text and can never make a hidden number visible.
-  if (s.first || s.second) {
-    if (s.first ? s.first(n) : n >= 0) return blank(all[0]!);
-    if (s.second ? s.second(n) : all.length >= 2) return blank(all[1]!);
-    return all.length >= 3 && blank(all[2]!);
-  }
-  const section = all.length === 1 ? all[0]! : all.length === 2 ? (n < 0 ? all[1]! : all[0]!) : n > 0 ? all[0]! : n < 0 ? all[1]! : all[2]!;
-  return blank(section);
-}
-/** Whether text shows blank under `s`: its fourth section is blank. */
-const textBlank = (s: Style): boolean => s.sections.length >= 4 && blank(s.sections[3]!);
-/** Whether everything shows blank under `s` (`;;;`). */
-const allBlank = (s: Style): boolean => s.sections.length >= 3 && s.sections.every(blank);
-
-const DAY_MS = 86_400_000;
-/** An Excel serial date in ISO form (a date; a date and time; or a time only), or null when it is none. */
-function isoDate(serial: number, date1904: boolean, timeOnly: boolean): string | null {
-  if (!(serial >= 0) || serial > 2_958_465) return null;
-  // The 1900 system counts a 29 February 1900 that never was: a serial before 1 March 1900 is one day later than it says.
-  const days = !date1904 && serial < 61 ? serial + 1 : serial;
-  const at = new Date((date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)) + Math.round((days * DAY_MS) / 1000) * 1000).toISOString();
-  if (timeOnly) return at.slice(11, 19);
-  return Number.isInteger(serial) ? at.slice(0, 10) : `${at.slice(0, 10)}T${at.slice(11, 19)}`;
-}
+// --- the cells --------------------------------------------------------------------------------------------------------
 
 /** A cell's text written on one line: a backslash, tab or line break as `\\`, `\t`, `\n`. */
 const oneLine = (s: string): string => s.replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\r\n|\r|\n/g, "\\n");
@@ -192,7 +84,7 @@ async function stylesOf(zip: Zip, part: string | null): Promise<Style[]> {
     },
     text() {},
   });
-  return ids.map((id) => style(Number.isFinite(id) ? id : 0, custom));
+  return ids.map((id) => styleOf(Number.isFinite(id) ? id : 0, custom));
 }
 
 async function sharedStrings(zip: Zip, part: string | null): Promise<string[]> {
@@ -237,7 +129,6 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
 
   const styles = await stylesOf(zip, book.styles);
   const strings = await sharedStrings(zip, book.shared);
-  const plain: Style = { sections: [], date: false, timeOnly: false };
   const shown = (type: string, s: Style, value: string, inline: string): string => {
     switch (type) {
       case "s":
@@ -251,13 +142,8 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
       case "e":
       case "d":
         return allBlank(s) ? "" : value;
-      default: {
-        if (value === "") return "";
-        const n = Number(value);
-        if (!Number.isFinite(n)) return value;
-        if (numberBlank(s, n)) return "";
-        return s.date ? (isoDate(n, book.date1904, s.timeOnly) ?? value) : value;
-      }
+      default:
+        return numberShown(s, value, book.date1904);
     }
   };
 
@@ -271,7 +157,7 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
     let rowHidden = false;
     let values = new Map<number, string>();
     let column = 0;
-    let cell = { type: "n", style: plain, value: "", inline: "" };
+    let cell = { type: "n", style: GENERAL, value: "", inline: "" };
     let where: "" | "v" | "is" = "";
     let inText = false;
     let phonetic = 0;
@@ -281,7 +167,7 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
           case "col":
             if (yes(attrs.get("hidden"))) hiddenColumns.push([Number(attrs.get("min")), Number(attrs.get("max"))]);
             if (attrs.get("style") !== undefined) {
-              columnStyles.push({ lo: Number(attrs.get("min")), hi: Number(attrs.get("max")), style: styles[Number(attrs.get("style"))] ?? plain });
+              columnStyles.push({ lo: Number(attrs.get("min")), hi: Number(attrs.get("max")), style: styles[Number(attrs.get("style"))] ?? GENERAL });
             }
             break;
           case "row": {
@@ -303,7 +189,7 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
             // selects the workbook's first style, even when the rest of the row is blank.
             const own = attrs.get("s");
             const s = own === undefined ? rowStyle ?? columnStyles.find(({ lo, hi }) => lo <= c && c <= hi)?.style : styles[Number(own)];
-            cell = { type: attrs.get("t") ?? "n", style: s ?? styles[0] ?? plain, value: "", inline: "" };
+            cell = { type: attrs.get("t") ?? "n", style: s ?? styles[0] ?? GENERAL, value: "", inline: "" };
             break;
           }
           case "v":
