@@ -100,6 +100,39 @@ describe("最近学到的", () => {
     expect(got.week).toBe(1);
   });
 
+  it("a learned note whose words the owner rewrote by hand is what they typed, from then on and with nothing to undo, also when a dream tidies it after; one they only moved, or a dream only tidied, is still learned; a review's correction after that is learned again", async () => {
+    const w = await owned("lrn_hand");
+    await sayAndReview(w, "记住我周五交稿", ops({ op: "add", kind: "owner", text: "周五要交稿" }, { op: "add", kind: "owner", text: "养了一只猫" }, { op: "add", kind: "owner", text: "住在杭州" }));
+    await db.query("update memory_changes set created_at = created_at - interval '1 day' where owner_id = $1", [w.owner.id]);
+    const before = await learned(w);
+    const id = (text: string) => before.items.find((i) => i.text === text)!.noteId;
+    const [due, cat, home] = [id("周五要交稿"), id("养了一只猫"), id("住在杭州")];
+    const change = before.items[0]!.changeId;
+    const patch = async (noteId: string, body: object) => (await api(app, w.owner, "PATCH", `/api/memory/notes/${noteId}`, body)).json as { updatedAt: string };
+    /** A change on record that rewrites the note, by a dream or a review, as they write one. */
+    const rewrite = async (phase: string, noteId: string, was: string, now: string) => {
+      await db.query("update owner_notes set text = $2, updated_at = clock_timestamp() where id = $1", [noteId, now]);
+      return (await db.query<{ id: string }>(
+        "insert into memory_changes (owner_id, agent_id, conversation_id, status, ops, phase) values ($1, $2, $3, 'applied', $4::jsonb, $5) returning id",
+        [w.owner.id, w.agent.id, w.conv, JSON.stringify([{ op: "replace", kind: "owner", noteId, before: was, after: now }]), phase],
+      )).rows[0]!.id;
+    };
+    const item = async (noteId: string) => (await learned(w)).items.find((i) => i.noteId === noteId)!;
+
+    const edited = await patch(due, { text: "周六要交稿" });
+    expect(await item(due)).toMatchObject({ text: "周六要交稿", how: "manual", changeId: null, at: edited.updatedAt });
+    await patch(cat, { vault: false });
+    expect(await item(cat)).toMatchObject({ how: "add", changeId: change });
+    await rewrite("dream", home, "住在杭州", "住在杭州西湖边");
+    expect(await item(home)).toMatchObject({ text: "住在杭州西湖边", how: "add", changeId: change });
+    await rewrite("dream", due, "周六要交稿", "每周六要交稿");
+    expect(await item(due)).toMatchObject({ text: "每周六要交稿", how: "manual", changeId: null });
+    const corrected = await rewrite("rest", due, "每周六要交稿", "每周日要交稿");
+    expect(await item(due)).toMatchObject({ text: "每周日要交稿", how: "replace", changeId: corrected });
+    // How many are new this week goes by when each note was first written, whoever wrote what since.
+    expect((await learned(w)).week).toBe(3);
+  });
+
   it("is its owner's alone (anyone else: 404), and says nothing with memory off or without the shared notes", async () => {
     const w = await owned("lrn_own");
     const other = await signUp(app, "lrn_other");
