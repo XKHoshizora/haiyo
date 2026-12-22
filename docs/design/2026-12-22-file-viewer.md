@@ -58,7 +58,7 @@ which is for Node and never reaches a browser):
 - loaded from our own origin only when a PDF is first opened (a chunk of about 0.47 MB and its worker of about 1.27 MB before
   compression; the character maps and standard fonts only when a file needs them). Not in the main bundle.
 - it reads the bytes from the existing download route (same origin, ranges), draws each page on a canvas, and draws only the pages
-  near the screen, releasing the others (a phone's memory).
+  near the screen, releasing the others (a phone's memory). A page whose width changes (the phone turned) is drawn again for it.
 - no text layer, no link layer, no scripting: a link in somebody's PDF cannot move the app (the iOS shell review's R3-3).
 - the page's policy forbids WebAssembly: pdf.js runs with its JavaScript decoders (the option that turns wasm off; the worker checks a
   scanned-image PDF fixture draws).

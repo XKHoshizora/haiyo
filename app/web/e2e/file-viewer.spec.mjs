@@ -41,6 +41,14 @@ test("on a phone a file opens from its card over the whole screen; Back closes t
   await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
   expect(await view.boundingBox()).toEqual({ x: 0, y: 0, ...PHONE.viewport });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // The phone turned, and turned back: the page is drawn again for its new width, so it is as sharp as before (one canvas, a dot of it a dot of the screen).
+  const sharp = () => view.getByRole("img", { name: "第 1 页" }).evaluate((box) => [...box.querySelectorAll("canvas")].map((c) => Math.abs(c.width - box.clientWidth * window.devicePixelRatio) <= 1));
+  const { width, height } = PHONE.viewport;
+  for (const turned of [{ width: height, height: width }, PHONE.viewport]) {
+    await page.setViewportSize(turned);
+    await expect.poll(sharp).toEqual([true]);
+    await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
+  }
   await page.goBack();
   await expect(view).toHaveCount(0);
   expect(page.url()).toBe(address);
