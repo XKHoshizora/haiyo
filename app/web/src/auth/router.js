@@ -1,5 +1,6 @@
 // A small path router on the History API. Everything that is not an account screen is the app (a share link `/a/<agent id>` too).
 import { useSyncExternalStore } from "react";
+import { LEGAL_DOCS, LEGAL_PATHS } from "../legal/docs.js";
 import { shareLinkOf } from "../state/location.js";
 
 /** Failure codes Better Auth puts in `?error=` when the verification link redirects back. */
@@ -7,7 +8,7 @@ export const VERIFY_ERRORS = ["INVALID_TOKEN", "TOKEN_EXPIRED", "USER_NOT_FOUND"
 
 const SCREENS = { "/signin": "signin", "/register": "register", "/verify": "verify", "/forgot": "forgot", "/reset-password": "reset" };
 /** The public pages (src/legal/): open to anyone, signed in or not, whatever the session is doing. */
-const LEGAL = { "/terms": "terms", "/privacy": "privacy", "/contact": "contact" };
+const LEGAL = Object.fromEntries(LEGAL_DOCS.map((doc) => [LEGAL_PATHS[doc], doc]));
 const RESET_PATH = "/reset-password";
 /** An assistant in a vendor's cloud asks to connect (ConnectPage.jsx): its sign-in leaves a handle after the `#`. */
 const CONNECT_PATH = "/connect";
@@ -15,7 +16,7 @@ const CONNECT_PATH = "/connect";
 const cleanPath = (pathname) => pathname.replace(/\/+$/, "") || "/";
 
 /**
- * @returns {{name: "signin"|"register"|"verify"|"forgot"|"reset"|"legal"|"connect"|"app", error?: string|null, verified?: boolean, doc?: "terms"|"privacy"|"contact"}}
+ * @returns {{name: "signin"|"register"|"verify"|"forgot"|"reset"|"legal"|"connect"|"app", error?: string|null, verified?: boolean, doc?: string}}
  * Verification links return to /verify. A resend without a callback returns to / with a known code on failure.
  */
 export function parseRoute({ pathname, search = "" }) {

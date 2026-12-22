@@ -1,5 +1,5 @@
-// The terms (/terms), the privacy policy (/privacy) and the contact page (/contact): public pages, shown with or without a
-// session (App Review opens them from the store page; the app's screens link them in a new tab). Their own chunk; each text is
+// The terms (/terms), the privacy policy (/privacy), the contact page (/contact) and, once it is open (app/shared/help-page.mjs),
+// 「需要帮助时」 (/helplines): public pages, shown with or without a session (App Review opens them from the store page; the app's screens link them in a new tab). Their own chunk; each text is
 // a file of ./texts/ loaded when it is shown. The app has no language setting, so these pages carry their own switch between
 // the three languages they are written in (docs.js `pickLanguage` chooses the first).
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -7,7 +7,8 @@ import { PRODUCT_NAME, titled } from "../brand.js";
 import { navigate } from "../auth/router.js";
 import { BrandMark, TextLink } from "../ui/primitives.jsx";
 import { focusOn, lost } from "../ui/focusRules.js";
-import { LEGAL_DOCS, LEGAL_LANGS, LEGAL_PATHS, pickLanguage } from "./docs.js";
+import { LEGAL_DOCS, LEGAL_LANGS, LEGAL_LINK_NAMES, LEGAL_PATHS, pickLanguage } from "./docs.js";
+import { HelpLines } from "./HelpLines.jsx";
 import { parseLegal } from "./legalText.js";
 import { LEGAL_VERSIONS } from "./versions.js";
 import WORDS from "../../../shared/recipient-words.json";
@@ -16,9 +17,9 @@ const TEXTS = import.meta.glob("./texts/*.md", { query: "?raw", import: "default
 
 /** What the page itself says around the text, in each language. */
 const CHROME = {
-  zh: { names: { terms: "服务条款", privacy: "隐私政策", contact: "联系我们" }, version: "生效版本", others: "其他页面", loading: "正在加载…", failed: "没能读取这一页，请刷新再试。" },
-  en: { names: { terms: "Terms of Service", privacy: "Privacy Policy", contact: "Contact" }, version: "Version in effect", others: "Other pages", loading: "Loading…", failed: "This page could not be read. Please reload." },
-  ja: { names: { terms: "利用規約", privacy: "プライバシーポリシー", contact: "お問い合わせ" }, version: "適用バージョン", others: "ほかのページ", loading: "読み込み中…", failed: "このページを読み込めませんでした。再読み込みしてください。" },
+  zh: { names: LEGAL_LINK_NAMES, version: "生效版本", others: "其他页面", loading: "正在加载…", failed: "没能读取这一页，请刷新再试。" },
+  en: { names: { terms: "Terms of Service", privacy: "Privacy Policy", contact: "Contact", help: "When you need help" }, version: "Version in effect", others: "Other pages", loading: "Loading…", failed: "This page could not be read. Please reload." },
+  ja: { names: { terms: "利用規約", privacy: "プライバシーポリシー", contact: "お問い合わせ", help: "助けが必要なとき" }, version: "適用バージョン", others: "ほかのページ", loading: "読み込み中…", failed: "このページを読み込めませんでした。再読み込みしてください。" },
 };
 const LANG_NAMES = { zh: "中文", en: "English", ja: "日本語" };
 const HTML_LANG = { zh: "zh-CN", en: "en", ja: "ja" };
@@ -127,6 +128,8 @@ function Block({ block, api, lang }) {
   switch (block.type) {
     case "recipients":
       return <Recipients api={api} lang={lang} />;
+    case "helplines":
+      return <HelpLines lang={lang} />;
     case "h2":
       return <h2><Parts parts={block.parts} /></h2>;
     case "h3":
@@ -144,7 +147,7 @@ function Block({ block, api, lang }) {
   }
 }
 
-/** `doc`: "terms" | "privacy" | "contact". */
+/** `doc`: one of `LEGAL_DOCS`. */
 export default function LegalPage({ doc, api }) {
   const [lang, setLang] = useState(() => pickLanguage(globalThis.location?.search, globalThis.navigator?.languages ?? [globalThis.navigator?.language]));
   const key = `${doc}.${lang}`;
@@ -168,7 +171,7 @@ export default function LegalPage({ doc, api }) {
   useEffect(() => {
     document.title = titled(title);
   }, [title]);
-  // Another of the three pages, opened from this one: the link pressed went with the old page, so the focus goes to the new
+  // Another of the public pages, opened from this one: the link pressed went with the old page, so the focus goes to the new
   // page's heading, which names it (the rule of ui/routeFocus.js, by its helpers in ui/focusRules.js). The first page of a
   // visit, and a focus still on something shown (the language switch), are left alone.
   const heading = useRef(null);
@@ -204,7 +207,7 @@ export default function LegalPage({ doc, api }) {
       </header>
       <article className="legal-doc" lang={HTML_LANG[lang]}>
         <h1 ref={heading}>{title}</h1>
-        {doc !== "contact" && <p className="legal-version">{`${chrome.version} ${LEGAL_VERSIONS[doc]}`}</p>}
+        {LEGAL_VERSIONS[doc] && <p className="legal-version">{`${chrome.version} ${LEGAL_VERSIONS[doc]}`}</p>}
         {parsed ? (
           parsed.blocks.map((block, i) => <Block key={i} block={block} api={api} lang={lang} />)
         ) : loaded.key === key && loaded.failed ? (

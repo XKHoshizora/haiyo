@@ -1,0 +1,198 @@
+{
+  "about": "The numbers of the page 「需要帮助时」 (help-page.mjs), the only place they are written. Every fact is from the pages under its `sources`, read on the day under `checked`; what those pages do not say is not said here. A place without a confirmed emergency number is left out (Korea, 2026-12-23). `zones`: the device's time zones that open the page here; one ending in / stands for all below it.",
+  "elsewhere": { "url": "https://findahelpline.com/", "checked": "2026-12-23" },
+  "regions": [
+    {
+      "id": "JP",
+      "name": { "zh": "日本", "en": "Japan", "ja": "日本" },
+      "zones": ["Asia/Tokyo", "Japan"],
+      "lines": [
+        {
+          "name": "よりそいホットライン",
+          "lang": "ja",
+          "numbers": [
+            { "call": "0120-279-338" },
+            { "call": "0120-279-226", "for": { "zh": "从福岛县打", "en": "from Fukushima", "ja": "福島県から" } },
+            { "call": "050-3655-0279", "for": { "zh": "从 050 开头的电话打", "en": "from a 050 phone", "ja": "050 で始まる電話から" } }
+          ],
+          "facts": {
+            "zh": "24 小时；0120 开头的号码免费。说日语；接通后按 2，10:00–22:00 还有中文、英语等十种语言，哪种语言在什么时间请看官方网页。",
+            "en": "24 hours; the 0120 numbers are free. Japanese; press 2 for ten more languages, Chinese and English among them, between 10:00 and 22:00 (the official page has each language's hours).",
+            "ja": "24 時間、0120 の番号は通話無料。日本語のほか、つながったら 2 を押すと、10:00～22:00 に中国語や英語など 10 言語で話せます（言語ごとの時間は公式ページへ）。"
+          },
+          "sources": ["https://www.since2011.net/yorisoi/n2/", "https://www.mhlw.go.jp/mamorouyokokoro/soudan/tel/"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "119" }], "sources": ["https://www.fdma.go.jp/mission/enrichment/kyukyumusen_kinkyutuhou/119.html"], "checked": "2026-12-23" }
+    },
+    {
+      "id": "CN",
+      "name": { "zh": "中国大陆", "en": "Mainland China", "ja": "中国本土" },
+      "zones": ["Asia/Shanghai", "Asia/Urumqi", "Asia/Chongqing", "Asia/Harbin", "Asia/Kashgar", "PRC"],
+      "lines": [
+        {
+          "name": "心理援助热线",
+          "lang": "zh-CN",
+          "numbers": [{ "call": "12356" }],
+          "facts": { "zh": "每天至少 18 小时有人接听。", "en": "Answered at least 18 hours a day.", "ja": "1 日 18 時間以上受け付けています。" },
+          "sources": ["https://www.beijing.gov.cn/ywdt/zybwdt/202412/t20241226_3973938.html"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": {
+        "numbers": [
+          { "call": "120", "for": { "zh": "急救", "en": "ambulance", "ja": "救急" } },
+          { "call": "110", "for": { "zh": "报警", "en": "police", "ja": "警察" } }
+        ],
+        "sources": ["https://www.gov.cn/ztzl/yjzn/content_562406.htm"],
+        "checked": "2026-12-23"
+      }
+    },
+    {
+      "id": "TW",
+      "name": { "zh": "台湾", "en": "Taiwan", "ja": "台湾" },
+      "zones": ["Asia/Taipei", "ROC"],
+      "lines": [
+        {
+          "name": "安心專線",
+          "lang": "zh-TW",
+          "numbers": [{ "call": "1925" }],
+          "facts": { "zh": "24 小时，免费。", "en": "24 hours, free.", "ja": "24 時間、通話無料。" },
+          "sources": ["https://www.mohw.gov.tw/cp-4250-50587-1.html"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": {
+        "numbers": [
+          { "call": "119", "for": { "zh": "急救", "en": "ambulance", "ja": "救急" } },
+          { "call": "110", "for": { "zh": "报警", "en": "police", "ja": "警察" } }
+        ],
+        "sources": ["https://www.klchb.klcg.gov.tw/tw/klchb/713.html?q_topCat=45"],
+        "checked": "2026-12-23"
+      }
+    },
+    {
+      "id": "HK",
+      "name": { "zh": "香港", "en": "Hong Kong", "ja": "香港" },
+      "zones": ["Asia/Hong_Kong", "Hongkong"],
+      "lines": [
+        {
+          "name": "精神健康支援熱線",
+          "lang": "zh-HK",
+          "numbers": [{ "call": "18111" }],
+          "facts": {
+            "zh": "24 小时；粤语、普通话、英语，还有另外九种语言。也可以用 WhatsApp。",
+            "en": "24 hours; Cantonese, Putonghua, English and nine more languages. Also on WhatsApp.",
+            "ja": "24 時間。広東語、中国語（普通話）、英語のほか 9 言語。WhatsApp でも相談できます。"
+          },
+          "sources": ["https://www.shallwetalk.hk/zh/get-help/mental-health-support-hotline-18111/", "https://www.info.gov.hk/gia/general/202511/04/P2025110400342.htm"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "999" }], "sources": ["https://www.shallwetalk.hk/zh/get-help/emergency-helplines/"], "checked": "2026-12-23" }
+    },
+    {
+      "id": "US",
+      "name": { "zh": "美国", "en": "United States", "ja": "アメリカ" },
+      "zones": [
+        "US/", "America/New_York", "America/Detroit", "America/Kentucky/", "America/Louisville", "America/Indiana/", "America/Indianapolis", "America/Fort_Wayne",
+        "America/Chicago", "America/Menominee", "America/North_Dakota/", "America/Denver", "America/Boise", "America/Phoenix", "America/Los_Angeles",
+        "America/Anchorage", "America/Juneau", "America/Sitka", "America/Metlakatla", "America/Yakutat", "America/Nome", "America/Adak", "Pacific/Honolulu"
+      ],
+      "lines": [
+        {
+          "name": "988 Suicide & Crisis Lifeline",
+          "lang": "en",
+          "numbers": [{ "call": "988" }, { "text": "988" }],
+          "facts": {
+            "zh": "24 小时，免费；英语、西班牙语。打电话时可以要翻译，有 240 多种语言。官方网页上也能打字聊。",
+            "en": "24 hours, free; English and Spanish, and interpreters for over 240 languages on calls. You can also chat on the official page.",
+            "ja": "24 時間、無料。英語とスペイン語。電話では 240 以上の言語の通訳を頼めます。公式ページではチャットもできます。"
+          },
+          "sources": ["https://988lifeline.org/", "https://988lifeline.org/faq/calling-the-988-lifeline/faq-is-the-988-lifeline-available-in-other-languages-for-non-english-speakers/"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "911" }], "sources": ["https://988lifeline.org/contact-us/"], "checked": "2026-12-23" }
+    },
+    {
+      "id": "GB",
+      "name": { "zh": "英国", "en": "United Kingdom", "ja": "イギリス" },
+      "zones": ["Europe/London", "Europe/Belfast", "GB"],
+      "lines": [
+        {
+          "name": "Samaritans",
+          "lang": "en",
+          "numbers": [{ "call": "116 123" }],
+          "facts": { "zh": "24 小时，免费；英语。", "en": "24 hours, free; English.", "ja": "24 時間、通話無料。英語。" },
+          "sources": ["https://www.samaritans.org/how-we-can-help/contact-samaritan/"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "999" }], "sources": ["https://www.nhs.uk/every-mind-matters/urgent-support/"], "checked": "2026-12-23" }
+    },
+    {
+      "id": "SG",
+      "name": { "zh": "新加坡", "en": "Singapore", "ja": "シンガポール" },
+      "zones": ["Asia/Singapore", "Singapore"],
+      "lines": [
+        {
+          "name": "SOS",
+          "lang": "en",
+          "numbers": [{ "call": "1767" }],
+          "facts": { "zh": "24 小时。", "en": "24 hours.", "ja": "24 時間。" },
+          "sources": ["https://www.moh.gov.sg/seeking-healthcare/find-a-facility-or-service/mental-health-services/"],
+          "checked": "2026-12-23"
+        },
+        {
+          "name": "mindline",
+          "lang": "en",
+          "numbers": [{ "call": "1771" }],
+          "facts": { "zh": "24 小时。", "en": "24 hours.", "ja": "24 時間。" },
+          "sources": ["https://www.moh.gov.sg/seeking-healthcare/find-a-facility-or-service/mental-health-services/"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "995" }], "sources": ["https://www.scdf.gov.sg/home/about-scdf/emergency-medical-services"], "checked": "2026-12-23" }
+    },
+    {
+      "id": "CA",
+      "name": { "zh": "加拿大", "en": "Canada", "ja": "カナダ" },
+      "zones": [
+        "Canada/", "America/Toronto", "America/Montreal", "America/Nipigon", "America/Thunder_Bay", "America/Iqaluit", "America/Pangnirtung", "America/Atikokan",
+        "America/Coral_Harbour", "America/Winnipeg", "America/Rainy_River", "America/Rankin_Inlet", "America/Resolute", "America/Regina", "America/Swift_Current",
+        "America/Edmonton", "America/Cambridge_Bay", "America/Yellowknife", "America/Inuvik", "America/Creston", "America/Dawson_Creek", "America/Fort_Nelson",
+        "America/Vancouver", "America/Whitehorse", "America/Dawson", "America/Halifax", "America/Glace_Bay", "America/Moncton", "America/Goose_Bay",
+        "America/Blanc-Sablon", "America/St_Johns"
+      ],
+      "lines": [
+        {
+          "name": "9-8-8: Suicide Crisis Helpline",
+          "lang": "en",
+          "numbers": [{ "call": "9-8-8" }, { "text": "9-8-8" }],
+          "facts": { "zh": "24 小时。", "en": "24 hours.", "ja": "24 時間。" },
+          "sources": ["https://988.ca/"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "911" }], "sources": ["https://988.ca/get-help/help-right-now"], "checked": "2026-12-23" }
+    },
+    {
+      "id": "AU",
+      "name": { "zh": "澳大利亚", "en": "Australia", "ja": "オーストラリア" },
+      "zones": ["Australia/"],
+      "lines": [
+        {
+          "name": "Lifeline",
+          "lang": "en",
+          "numbers": [{ "call": "13 11 14" }, { "text": "0477 13 11 14" }],
+          "facts": { "zh": "24 小时，电话免费；英语。", "en": "24 hours, calls are free; English.", "ja": "24 時間、通話無料。英語。" },
+          "sources": ["https://www.lifeline.org.au/crisis-support/"],
+          "checked": "2026-12-23"
+        }
+      ],
+      "danger": { "numbers": [{ "call": "000" }], "sources": ["https://www.lifeline.org.au/crisis-support/"], "checked": "2026-12-23" }
+    }
+  ]
+}

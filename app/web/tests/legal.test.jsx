@@ -18,11 +18,14 @@ vi.setConfig({ testTimeout: 15_000 });
 
 const TEXTS = path.join(import.meta.dirname, "..", "src", "legal", "texts");
 const DOCS = ["terms", "privacy", "contact"];
+// (The page 「需要帮助时」 has its texts here whether it is open or not: tests/help-page.test.jsx.)
+const TEXT_DOCS = [...DOCS, "help"];
 const LANGS = ["zh", "en", "ja"];
 const TITLES = {
   terms: { zh: "服务条款", en: "Terms of Service", ja: "利用規約" },
   privacy: { zh: "隐私政策", en: "Privacy Policy", ja: "プライバシーポリシー" },
   contact: { zh: "联系我们", en: "Contact", ja: "お問い合わせ" },
+  help: { zh: "需要帮助时", en: "When you need help", ja: "助けが必要なとき" },
 };
 const ANN = { id: "p-ann", handle: "ann", displayName: "小安", email: "ann@x.com", termsAccepted: true };
 
@@ -75,8 +78,8 @@ describe("the documents' versions", () => {
 
 describe("the texts", () => {
   it("are one file per document and language, each titled, each giving the contact address", () => {
-    expect(readdirSync(TEXTS).sort()).toEqual(DOCS.flatMap((d) => LANGS.map((l) => `${d}.${l}.md`)).sort());
-    for (const doc of DOCS) {
+    expect(readdirSync(TEXTS).sort()).toEqual(TEXT_DOCS.flatMap((d) => LANGS.map((l) => `${d}.${l}.md`)).sort());
+    for (const doc of TEXT_DOCS) {
       for (const lang of LANGS) {
         const text = readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8");
         const parsed = parseLegal(text);
@@ -91,7 +94,7 @@ describe("the texts", () => {
   it("the terms and the privacy policy say 18 in every language; no line is marked TODO any more (deleting an account shipped)", () => {
     for (const lang of LANGS) {
       for (const doc of ["terms", "privacy"]) expect([doc, lang, readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8").includes("18")]).toEqual([doc, lang, true]);
-      const all = DOCS.map((doc) => readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8")).join("\n");
+      const all = TEXT_DOCS.map((doc) => readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8")).join("\n");
       expect([lang, all.match(/\{\{TODO/g)?.length ?? 0]).toEqual([lang, 0]);
     }
   });
@@ -99,7 +102,7 @@ describe("the texts", () => {
   it("the three languages of a document say the same, part for part: the same headings, paragraphs and list items in the same order", () => {
     const shape = (doc, lang) =>
       parseLegal(readFileSync(path.join(TEXTS, `${doc}.${lang}.md`), "utf8")).blocks.map((b) => (b.type === "ul" ? `ul${b.items.length}` : b.type)).join(" ");
-    for (const doc of DOCS) for (const lang of ["en", "ja"]) expect([doc, lang, shape(doc, lang)]).toEqual([doc, lang, shape(doc, "zh")]);
+    for (const doc of TEXT_DOCS) for (const lang of ["en", "ja"]) expect([doc, lang, shape(doc, lang)]).toEqual([doc, lang, shape(doc, "zh")]);
   });
 
   it("parses headings, paragraphs, lists, bold, links, addresses and the owner's placeholders, and nothing else", () => {
