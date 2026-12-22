@@ -19,7 +19,7 @@ import { closeLayerEntry, isLayerTraversal, layerLeftByBack, layerOnEntry, openL
 const FOCUSABLE = "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex='-1'])";
 const focusables = (node) => [...node.querySelectorAll(FOCUSABLE)];
 
-/** The open layers, bottom to top: {node, close(), held()}. */
+/** The open layers, bottom to top: {node, own (it has a history entry of its own), close(), held()}. */
 const stack = [];
 /** The elements this module made inert (it never touches an `inert` it did not set). */
 const madeInert = new Set();
@@ -35,6 +35,18 @@ export const pageCovered = () => stack.length > 0;
 export function onUncovered(run) {
   uncovered.add(run);
   return () => uncovered.delete(run);
+}
+
+/**
+ * Closes the open layers, the top one first, as Back would one after the other: what the person just asked for is the page under them. One that
+ * may not be left now (a save under way) stays, with what is under it. (The conversation's picture viewer is a key of the page's own entry:
+ * state/appHistory.js `closeViewerEntry`.)
+ */
+export function closeLayers() {
+  for (const layer of [...stack].reverse()) {
+    if (layer.held()) return;
+    if (layer.own) layer.close();
+  }
 }
 
 /** The child of document.body that holds `node`. */
@@ -131,7 +143,7 @@ export function useLayer(ref, { onClose, returnTo = null, held = null, active = 
     // Where the opener sits (its list, its section, its column…): where the focus goes if the opener is gone when this closes.
     const anchors = anchorsOf(previous);
     const neighbours = neighboursOf(previous);
-    const layer = { node, close: () => latest.current.onClose?.(), held: () => Boolean(latest.current.held?.()) };
+    const layer = { node, own: history, close: () => latest.current.onClose?.(), held: () => Boolean(latest.current.held?.()) };
     stack.push(layer);
     if (stack.length === 1) lockDocument();
     settleInert();

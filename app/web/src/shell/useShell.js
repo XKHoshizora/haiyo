@@ -2,7 +2,9 @@
 // tapped notification. Each hook does nothing in an ordinary browser.
 import { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { navOfAddress } from "../state/location.js";
+import { closeViewerEntry } from "../state/appHistory.js";
+import { hereNow, navOfAddress, sameAddress } from "../state/location.js";
+import { closeLayers } from "../ui/layers.js";
 import { hello, inShell, on, takeOpen, watchHello, watchOpen } from "./bridge.js";
 import { pushOnResume, registerPush } from "./push.js";
 
@@ -71,14 +73,19 @@ export function useOpenWhileSignedOut(signedOut, remember) {
 
 /**
  * The signed-in app: a tapped notification or link (`haiyo:open { path }`, already checked to be a page of the app) opens that address through
- * the app's own navigation, as a new entry. One that came before the app was ready (a cold start) was kept, and is opened as soon as this runs.
+ * the app's own navigation, as a new entry, and what lay open over the page (a file, a dialog, a picture) closes: it would hide the very
+ * message the person tapped. One that came before the app was ready (a cold start) was kept, and is opened as soon as this runs.
  */
 export function useShellOpen() {
   const { dispatch } = useStore();
   useEffect(() => {
     const open = () => {
       const path = takeOpen();
-      if (path) dispatch({ type: "nav", patch: navOfAddress({ path }) });
+      if (!path) return;
+      closeLayers();
+      // (A picture closes with its conversation; only the same one has to be told.)
+      if (sameAddress(hereNow(), { path, overlay: null })) closeViewerEntry();
+      dispatch({ type: "nav", patch: navOfAddress({ path }) });
     };
     open();
     return watchOpen(open);
