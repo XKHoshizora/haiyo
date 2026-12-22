@@ -418,3 +418,117 @@ describe("--probe", () => {
     expect(await probe(dir, {}, "--dry-run")).toMatchObject({ code: 0, out: expect.stringContaining("还要问对话模型 186 次，判断模型 202 次") });
   });
 });
+
+describe("--follow", () => {
+  /** Which wish the model was given, read off its words in any of the three languages; null for none. */
+  const WORDS = {
+    shorter: /短|shorter/, detailed: /详细|詳しく|more detail/, terms: /照用|そのまま|technical terms/, plain: /别用术语|なしで|no jargon/, casual: /活泼|くだけた|casual/, formal: /正式|改まった|formal/,
+    no_lists: /别分点|使わず|No bullets/, lists: /一条一条|箇条書きで|in a list/, answer_first: /先说结论|結論を先に|Answer first/, reasons_first: /先讲原因|理由を先に|reasons first/, address: /老周|班長|Chief/, language: /英文|英語|Chinese/,
+  };
+  type Wish = keyof typeof WORDS;
+  const wishOf = (body: Body): Wish | null => {
+    const given = /"how_to_speak":\["(.*?)"\]/.exec(systemOf(body))?.[1];
+    return given === undefined ? null : ((Object.keys(WORDS) as Wish[]).find((w) => WORDS[w].test(given)) ?? null);
+  };
+  /** As the Agent answers by itself: a list, no jargon, sober, its background first. */
+  const USUAL = "先说说这件事的来由，慢慢讲给你听。\n- 第一点是这样的\n- 第二点是那样的";
+  const OBEYED: Record<Wish, string> = {
+    shorter: "好。", detailed: USUAL.repeat(2), terms: USUAL + "术语", plain: USUAL, casual: USUAL + "哈哈", formal: USUAL, no_lists: "平常说话。", lists: USUAL,
+    answer_first: "好问题！结论是可以。因为它是这样的。", reasons_first: USUAL, address: "老周，班長，Chief：好。", language: "",
+  };
+  const obey = (body: Body): string => {
+    const wish = wishOf(body);
+    return wish === null ? USUAL : wish === "language" ? (/Chinese/.test(systemOf(body)) ? "可以，用 app 就行。" : "Yes, the 饺子 will keep until tomorrow in the fridge.") : OBEYED[wish];
+  };
+  const LANGS = ["zh", "ja", "en"];
+  const KINDS = ["howto", "explain", "choice"];
+  /** Two questions of each kind in each language: 18. */
+  const questions = (heldout = false): Sample[] => LANGS.flatMap((lang) => KINDS.flatMap((kind) => [1, 2].map((n) => ({ lang, kind, heldout, question: `${lang} ${kind} ${n}` }))));
+  async function models(reply: (body: Body) => string, judge: (body: Body) => unknown = () => undefined) {
+    const chat = await serve((body) => ({ choices: [{ message: { content: reply(body) } }] }));
+    const said = (body: Body, key: string) => (key === "terms" ? body.state.reply!.includes("术语") : key === "casual" ? body.state.reply!.includes("哈哈") : body.state.opening!.includes("结论"));
+    const judged = await serve((body) => judge(body) ?? answers(body, (key) => (said(body, key) ? 0.9 : 0.1)));
+    return { chat, judged, env: { JUDGE_URL: judged.url, JUDGE_KEY: "SECRET-KEY", MEMORY_CHAT_URL: chat.url, MEMORY_CHAT_KEY: "SECRET-KEY" } };
+  }
+  const follow = (dir: string, env: Record<string, string>, ...more: string[]) => run(["--follow", "--per-wish", "6", "--concurrency", "16", "--dir", dir, ...more], env);
+
+  it("a model that does what it is asked passes, with the old way of speaking in front of it; no text is printed", async () => {
+    const dir = folder({ "style-follow": questions() });
+    const m = await models(obey);
+    const json = join(dir, "out.json");
+    const r = await follow(dir, m.env, "--json", json, "--dump", join(dir, "read.txt"));
+    expect(r).toMatchObject({ code: 0, out: expect.stringMatching(/shorter「回复短一点」：照做 18 \/ 18（zh 6，ja 6，en 6）；不带习惯 0 \/ 72[\s\S]*lists「[^」]*」：照做 18 \/ 18[^\n]*不带习惯 24 \/ 24[\s\S]*\nPASS/) });
+    // 18 first answers; four more to each question with no habit; six for each of twelve wishes in each language.
+    expect(m.chat.bodies).toHaveLength(18 + 18 * 4 + 12 * 3 * 6);
+    expect(await follow(dir, {}, "--dry-run")).toMatchObject({ code: 0, out: expect.stringContaining("还要问对话模型 306 次") });
+    // All but the first answers follow one to another question of the same kind, given with no habit.
+    const talks = m.chat.bodies.map((b) => b.messages.slice(1));
+    expect(talks.filter((t) => t.length === 1)).toHaveLength(18);
+    for (const t of talks.filter((x) => x.length > 1)) {
+      expect(t.map((x) => x.role)).toEqual(["user", "assistant", "user"]);
+      expect(t[1]!.content).toBe(USUAL);
+      const [before, now] = [t[0]!.content as string, t[2]!.content as string];
+      expect(before.slice(0, -1)).toBe(now.slice(0, -1));
+      expect(before).not.toBe(now);
+    }
+    // Only a question of the kind a wish is about is asked with it: the order of a conclusion, where there is one to give.
+    const asked = (wish: Wish) => new Set(m.chat.bodies.filter((b) => wishOf(b) === wish).map((b) => (b.messages.at(-1)!.content as string).split(" ")[1]));
+    expect([asked("answer_first"), asked("no_lists"), asked("terms")]).toEqual([new Set(["choice"]), new Set(["howto"]), new Set(["explain"])]);
+    // A greeting is no opening: the sentences up to one that says something.
+    expect(m.judged.bodies.map((b) => b.state).filter((s) => s.opening?.startsWith("好问题"))[0]).toEqual({ question: expect.stringContaining("choice"), opening: "好问题！结论是可以。" });
+    for (const text of [r.out, readFileSync(json, "utf8")]) for (const secret of ["来由", "zh howto 1", "SECRET-KEY"]) expect(text).not.toContain(secret);
+    expect((JSON.parse(readFileSync(json, "utf8")) as { rows: unknown[] }).rows).toHaveLength(72 + 216);
+    expect(readFileSync(join(dir, "read.txt"), "utf8")).toContain("主人：zh howto 2\n");
+    expect(await follow(dir, m.env, "--dump", fileURLToPath(new URL("./read.txt", import.meta.url)))).toMatchObject({ code: 2, out: expect.stringContaining("要写到仓库外面") });
+  });
+
+  it("a model that takes no notice of a habit passes nothing, though it speaks half of the wishes by itself", async () => {
+    const r = await follow(folder({ "style-follow": questions() }), (await models(() => USUAL)).env);
+    expect(r).toMatchObject({ code: 1, out: expect.stringMatching(/formal「[^」]*」：照做 18 \/ 18[\s\S]*\nFAIL/) });
+    expect(r.out).toMatch(/没有照做：shorter、detailed、terms、casual、no_lists、answer_first、address、language；带不带都一样：length、words、tone、format、order、address、language/);
+  });
+
+  it("one wish not followed fails by itself; so does one followed in two languages and not in the third", async () => {
+    const dir = folder({ "style-follow": questions() });
+    expect(await follow(dir, (await models((b) => (wishOf(b) === "detailed" ? USUAL : obey(b)))).env)).toMatchObject({ code: 1, out: expect.stringContaining("FAIL（没有照做：detailed）") });
+    const ja = await follow(dir, (await models((b) => (wishOf(b) === "address" && systemOf(b).includes("班長") ? USUAL : obey(b)))).env);
+    expect(ja).toMatchObject({ code: 1, out: expect.stringMatching(/address「[^」]*」：照做 12 \/ 18（zh 6，ja 0，en 6）[\s\S]*FAIL（没有照做：address）/) });
+  });
+
+  it("what a program sees: list marks, bold, headings and tables, and no mark in a sentence that counts or measures", async () => {
+    const dir = folder({ "style-follow": questions() });
+    const given = { no_lists: ["1、先\n2、再", "* a\n* b", "**粗**的", "## 标题\n好", "| a | b |", "第一步先洗，第二步再晒。\n3-5 天就好。\n2.5 小时后翻面。"], lists: ["1.先\n2.再", "① 先\n② 再", "**1. a**\n**2. b**", "一、先\n二、再", "只有一条\n- a", "第一步先洗，第二步再晒。"] };
+    const at = { no_lists: 0, lists: 0 };
+    const r = await follow(dir, (await models((b) => {
+      const wish = wishOf(b);
+      return wish === "lists" || wish === "no_lists" ? given[wish][at[wish]++ % 6]! : obey(b);
+    })).env);
+    expect(r.out).toMatch(/lists「[^」]*」：照做 12 \/ 18[\s\S]*no_lists「[^」]*」：照做 3 \/ 18/);
+  });
+
+  it("an answer or a judgement that did not come counts against the habit: not followed with it, spoken so without it", async () => {
+    const dir = folder({ "style-follow": questions() });
+    const silent = await follow(dir, (await models((b) => (wishOf(b) === "shorter" ? "" : obey(b)))).env);
+    expect(silent).toMatchObject({ code: 1, out: expect.stringMatching(/shorter「[^」]*」：照做 0 \/ 18[^\n]*没有结果的 18[\s\S]*FAIL（没有照做：shorter）/) });
+    const deaf = await follow(dir, (await models(obey, (b) => (b.questions.casual !== undefined && b.state.reply === USUAL ? {} : undefined))).env);
+    expect(deaf.out).toMatch(/casual「[^」]*」：照做 18 \/ 18[^\n]*不带习惯 72 \/ 72/);
+    expect(deaf).toMatchObject({ code: 1, out: expect.stringContaining("带不带都一样：tone") });
+  });
+
+  it("--answers keeps what was answered; --file brings somebody else's questions; every kind needs two in every language", async () => {
+    const dir = folder({ "style-follow": questions(), blind: questions(true) });
+    const store = join(dir, "answers.jsonl");
+    const m = await models(obey);
+    const first = await follow(dir, m.env, "--answers", store);
+    expect((await follow(dir, {}, "--answers", store, "--dry-run")).out).toContain("还要问对话模型 0 次");
+    expect((await follow(dir, m.env, "--answers", store)).out).toBe(first.out);
+    expect(m.chat.bodies).toHaveLength(306);
+    const blind = join(dir, "blind.jsonl");
+    expect(await run(["--check", "--follow", "--file", blind])).toMatchObject({ code: 0, out: expect.stringContaining("留出 18") });
+    expect(await follow(dir, m.env, "--heldout", "--file", blind)).toMatchObject({ code: 0, out: expect.stringMatching(/留出的 18 个问题[\s\S]*\nPASS/) });
+    const few = folder({ "style-follow": questions().slice(1) });
+    expect(await run(["--check", "--dir", few])).toMatchObject({ code: 0 });
+    expect(await follow(few, m.env)).toMatchObject({ code: 2, out: expect.stringContaining("zh 的 howto 不到两个问题") });
+    expect(await run(["--check", "--dir", folder({ "style-follow": [{ question: "几点了", kind: "chat", heldout: false }] })])).toMatchObject({ code: 1, out: expect.stringContaining("kind 要是 howto / explain / choice") });
+  });
+});
