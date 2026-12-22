@@ -6,9 +6,9 @@ const KEY = "stale-chunk-reload";
 
 /** Reloads the page to get the newest build's files — unless that was done just now already, or could not be remembered: no loop. */
 function reloadOnce({ storage = sessionStorageForTab(), now = () => Date.now(), reload = () => window.location.reload() } = {}) {
-  if (recentlyReloaded(storage, KEY, now)) return;
+  if (!storage || recentlyReloaded(storage, KEY, now)) return;
   try {
-    storage?.setItem(KEY, String(now()));
+    storage.setItem(KEY, String(now()));
   } catch {
     return; // cannot remember it: do not risk a loop
   }
