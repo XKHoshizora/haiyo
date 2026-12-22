@@ -11,7 +11,8 @@ import { reencodeImage } from "../../attachments/reencode.ts";
 import { COLUMN_TYPES, DECIMALS_MAX, problemLines, TOTAL_KINDS, XLSX_MIME, type Problem } from "../../attachments/making/table.ts";
 import { sanitizeFileName } from "../../attachments/names.ts";
 import { discardBlob, holdBlob } from "../../attachments/pending.ts";
-import { storeGenerated, type AttachmentQuotas } from "../../attachments/store.ts";
+import { previewOfWritten } from "../../attachments/reading/preview.ts";
+import { storeGenerated, type AttachmentQuotas, type NewAttachment } from "../../attachments/store.ts";
 import type { Db, Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import type { AttachmentRef } from "../../messages/model.ts";
@@ -358,7 +359,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     // What may not be said here may not be sent as a file here.
     if (await guarded(content)) return refused("vault", FILE_NOT_HERE);
     if (signal.aborted) return error(UNUSABLE);
-    const out = await store(deps, scope, send, { name, bytes: Buffer.from(content, "utf8"), mime }, signal, fullText, refused);
+    const out = await store(deps, scope, send, { name, bytes: Buffer.from(content, "utf8"), mime, preview: previewOfWritten({ name, mime }, content) }, signal, fullText, refused);
     if ("output" in out) return out;
     const note = parts.extension === "svg" ? "这张图已附在回复里，会在聊天里直接显示，不用在浏览器里打开。不要再贴图的代码。" : FILE_ATTACHED;
     return { output: { ...(out.ref === null ? {} : { file: out.ref }), note, ...(protectedCells > 0 ? { cells: delimitedProtected(protectedCells) } : {}) } };
@@ -518,7 +519,7 @@ async function store(
   deps: Deps,
   scope: Scope,
   send: SendScope,
-  file: { name: string; bytes: Buffer; mime: string },
+  file: { name: string; bytes: Buffer; mime: string; preview?: NewAttachment["preview"] },
   signal: AbortSignal,
   fullText: string,
   refused: (by: string, text: string) => ToolOutcome,
@@ -539,7 +540,7 @@ async function store(
   try {
     stored = await send.locked(async (t, state) => {
       if (state.interrupted !== null) throw new NotStorable();
-      const ref = await storeGenerated(t, { conversationId: scope.conversationId, uploaderId: scope.agentId, blobKey, name: file.name, size: file.bytes.length, mime: file.mime }, send.quotas, false);
+      const ref = await storeGenerated(t, { conversationId: scope.conversationId, uploaderId: scope.agentId, blobKey, name: file.name, size: file.bytes.length, mime: file.mime, preview: file.preview }, send.quotas, false);
       if (beside) await beside(t, ref.id);
       return ref;
     });

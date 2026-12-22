@@ -9,6 +9,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { previewOfWritten } from "../src/attachments/reading/preview.ts";
 
 /**
  * `send_file` (an Agent can hand over a file, docs/design/2026-12-10-agent-sends-files.md; agents/tools/send-file.ts), on the real
@@ -241,6 +242,10 @@ describe("a reply that writes a file carries it", () => {
     const wire = await lastWire(w.owner, w.conv);
     expect(wire.text).toBe("两个文件都在这里。");
     expect((wire.files as Array<{ name: string }>).map((f) => f.name)).toEqual(["周报.md", "名单.csv"]);
+    // Each has the preview the same file would have if a person had sent it: what its card shows, and what makes it open in the app.
+    const written = (name: string, content: string) => previewOfWritten({ name, mime: "text/plain" }, content);
+    expect((wire.files as Array<{ preview?: unknown }>).map((f) => f.preview)).toEqual([written("周报.md", REPORT), written("名单.csv", TABLE)]);
+    expect(written("周报.md", REPORT)).toMatchObject({ title: expect.stringMatching(/\S/), lines: expect.any(Array) });
     // Found by a file's name that its words do not hold, a hit brings its files' names: what a list of hits can say of it.
     for (const where of [`/api/conversations/${w.conv}/search`, "/api/search"]) {
       const { messages } = (await api(app, w.owner, "GET", `${where}?q=${encodeURIComponent("名单.csv")}`)).json;

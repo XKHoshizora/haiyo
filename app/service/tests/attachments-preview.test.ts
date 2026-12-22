@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PREVIEW_CHARS, PREVIEW_WAIT_MS } from "../src/attachments/routes.ts";
+import { PREVIEW_CHARS } from "../src/attachments/reading/preview.ts";
+import { PREVIEW_WAIT_MS } from "../src/attachments/routes.ts";
 import * as gate from "../src/attachments/reading/gate.ts";
 import * as launch from "../src/attachments/reading/launch.ts";
 import * as store from "../src/attachments/making/store.ts";

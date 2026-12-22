@@ -10017,7 +10017,8 @@ file). Recall or removal takes it away with the file. A workbook shows the first
 titles and up to five more rows, at most six columns and 40 characters per cell. Values are as the sheet shows them (`15%`, `12,000.00`;
 `read_file` above), so an Agent's own workbook opens with the numbers its card has.
 A document, slides or text shows a title and up to three more lines, each at most 60 characters. Uploads have no row,
-column or page counts. Existing uploads are left alone.
+column or page counts. Existing uploads are left alone. A text file an Agent writes (`send_file`: `.md`, `.txt`, `.csv` …) gets the same
+preview from its own words as it is stored (`previewOfWritten`), so it opens in the app as an uploaded one does; an `.svg` gets none, as it is drawn.
 
 **File views.** `GET /api/attachment-text/:id` reads the first 16,000 characters (`VIEW_CHARS`) of a sent file for the person
 who opened it, with the same reader and limits as the preview; nothing is kept. A view waits behind Agents' reads, previews and

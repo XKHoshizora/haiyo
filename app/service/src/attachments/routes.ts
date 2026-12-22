@@ -17,7 +17,7 @@ import { discardBlob, holdBlob } from "./pending.ts";
 import { readingLauncher } from "./reading/gate.ts";
 import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.ts";
 import { readPage, type Page, type PageFailure } from "./reading/page.ts";
-import { previewFromText } from "./reading/preview.ts";
+import { PREVIEW_CHARS, previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
 import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
@@ -287,7 +287,6 @@ function stopReading(req: FastifyRequest): void {
 const attachmentView = z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean() });
 
 export const PREVIEW_WAIT_MS = 2_000;
-export const PREVIEW_CHARS = 8_000;
 
 /** How long a person's view of a file may take, the wait for the reader included, and the most of the file it shows (code points). */
 export const VIEW_WAIT_MS = 10_000;

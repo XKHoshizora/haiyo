@@ -1,6 +1,10 @@
 import { PREVIEW_LINES, shorten, type DocumentPreview } from "../making/document.ts";
 import { PREVIEW_CELL_MAX, PREVIEW_COLUMNS, PREVIEW_ROWS, shortenCell, type Preview } from "../making/table.ts";
+import { withoutText } from "../names.ts";
 import type { ReadKind } from "./launch.ts";
+
+/** How much of a file's text its preview is made from. */
+export const PREVIEW_CHARS = 8_000;
 
 /** Undo xlsx.ts's escaping in one pass so a literal backslash followed by a letter stays literal. */
 function unescapeCell(value: string): string {
@@ -45,3 +49,7 @@ export function previewFromText(kind: ReadKind, text: string, end = true): Previ
   const [title, ...rest] = lines.map((s) => s.trim()).filter((s) => s !== "" && !(kind === "pptx" && /^## 第 \d+ 页$/.test(s)));
   return title ? { title: shorten(title), lines: rest.slice(0, PREVIEW_LINES).map(shorten) } : null;
 }
+
+/** The preview of a text file whose words are at hand (one an Agent wrote): the same as an upload's; null for a drawing. */
+export const previewOfWritten = (file: { name: string; mime: string }, content: string): Preview | DocumentPreview | null =>
+  withoutText({ ...file, inline: false }) ? null : previewFromText("text", content.slice(0, PREVIEW_CHARS), content.length <= PREVIEW_CHARS);
