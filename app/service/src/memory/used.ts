@@ -1,17 +1,17 @@
 import type { Queryable } from "../db.ts";
-import { postingRun } from "../messages/read.ts";
+import { postingRun } from "../messages/model.ts";
 import type { NoteKind } from "./store.ts";
 import { exactTs } from "./write.ts";
 
 /**
  * 用上了 (docs/design/2026-12-08-knows-you-better.md, T0.3): the first reply of an Agent, in its owner's OWN conversation with it, that
- * used a note it had just learned. A review's claim (`{"op":"used"}`, memory/ops.ts) is never taken on its word: a mark is written only
- * when the program can prove that the run which posted that reply carried this note at this version (`agent_runs.shown_notes`, written
- * at its admission — T0.2). One row a note (`note_uses`, migration 119): the first time only. Pointers only, no text; the rows go with
- * their note, their message, their Agent.
+ * used a note it had just learned. A review's claim (`{"op":"used"}`, memory/ops.ts) is never taken on its word: a review is only offered
+ * the pairs that can be true (`usable`), and a mark is written only when the program can prove that the run which posted that reply
+ * carried this note at this version (`agent_runs.shown_notes`, written at its admission — T0.2). One row a note (`note_uses`, migration
+ * 119): the first time only. Pointers only, no text; the rows go with their note, their message, their Agent.
  *
- * `note_uses` has ONE reader, `usedNotesOf` below, for the owner's own conversation alone (messages/read.ts, and only with
- * `MEMORY.learn.used` "on"). Nothing else reads it: no group, no social reply, no errand, no prompt.
+ * `note_uses` has ONE reader for a person, `usedNotesOf` below, for the owner's own conversation alone (messages/read.ts, and only with
+ * `MEMORY.learn.used` "on"). Nothing else shows it: no group, no social reply, no errand, no prompt.
  */
 
 /** A claim a review made: note `kind`/`noteId` was used by the Agent's message at `seq` of its own conversation. */
@@ -21,51 +21,67 @@ export interface UseClaim {
   seq: number;
 }
 
+type Learner = { id: string; ownerId: string };
+
 /**
- * Writes the marks among `claims` that can be proved, in the caller's transaction (the review's, the Agent locked); how many were
- * written (`marked`) and how many were refused because the reply's run was not shown that note at the version it has now (`refused`: no
- * such reply of this Agent's, a run that recorded nothing, a note changed or gone since). A note already marked is passed over, neither.
- *
- * One statement a claim proves and writes: the message is this Agent's own text reply at `seq` of `conversationId` (its own conversation
- * with its owner: the caller passes no other), posted by the reply run its `client_txn` names (never an acknowledgement), whose
- * `shown_notes` lists this note with exactly the note's `updated_at` as it is now (`exactTs`, to the microsecond) — the note read in its
- * owner's room (`ownerId`) or the Agent's own.
+ * SQL, THE proof: which notes without a mark yet each of the Agent's replies was given, at the version the note still has. `$1` the
+ * Agent, `$2` its own conversation with its owner (a caller passes no other), `$3` the owner, `$4` the replies' seqs. A reply is this
+ * Agent's own text message, posted by the reply run its `client_txn` names, whose `shown_notes` lists the note with exactly the note's
+ * `updated_at` as it is now (`exactTs`, to the microsecond) — the note read in its owner's room or the Agent's own.
  */
-export async function markUsed(
-  q: Queryable,
-  agent: { id: string; ownerId: string },
-  conversationId: string,
-  claims: ReadonlyArray<UseClaim>,
-): Promise<{ marked: number; refused: number }> {
-  const done = { marked: 0, refused: 0 };
-  for (const c of claims) {
-    const column = c.kind === "owner" ? "owner_note_id" : "agent_note_id";
-    const had = await q.query(`select 1 from note_uses where ${column} = $1`, [c.noteId]);
-    if ((had.rowCount ?? 0) > 0) continue;
-    const note =
-      c.kind === "owner"
-        ? `select n.id, ${exactTs("n.updated_at")} as version from owner_notes n where n.id = $4 and n.owner_id = $5`
-        : `select n.id, ${exactTs("n.updated_at")} as version from agent_notes n where n.id = $4 and n.agent_id = $1 and $5::uuid is not null`;
-    const written = await q.query(
-      `insert into note_uses (${column}, message_id, agent_id)
-       select note.id, m.id, $1
-         from messages m
-         join agent_runs run on ${postingRun("m", "run")} and m.client_txn = run.id::text
-         join (${note}) note on true
-        where m.conversation_id = $2 and m.seq = $3 and m.sender_id = $1 and m.kind = 'text'
-          and exists (
-            select 1 from jsonb_array_elements(case when jsonb_typeof(run.shown_notes) = 'array' then run.shown_notes else '[]'::jsonb end) s
-             where s ->> 'kind' = $6 and s ->> 'id' = note.id::text and s ->> 'version' = note.version)
-       on conflict do nothing`,
-      [agent.id, conversationId, c.seq, c.noteId, agent.ownerId, c.kind],
-    );
-    if ((written.rowCount ?? 0) > 0) done.marked++;
-    else done.refused++;
-  }
-  return done;
+const GIVEN = `select m.seq, m.id as message_id, s ->> 'kind' as kind, n.id as note_id, n.created_at
+   from messages m
+   join agent_runs run on ${postingRun("m", "run")} and m.client_txn = run.id::text
+   cross join lateral jsonb_array_elements(case when jsonb_typeof(run.shown_notes) = 'array' then run.shown_notes else '[]'::jsonb end) s
+   join lateral (
+     select o.id, o.created_at from owner_notes o
+      where s ->> 'kind' = 'owner' and o.owner_id = $3 and o.id::text = s ->> 'id' and ${exactTs("o.updated_at")} = s ->> 'version'
+     union all
+     select g.id, g.created_at from agent_notes g
+      where s ->> 'kind' = 'self' and g.agent_id = $1 and g.id::text = s ->> 'id' and ${exactTs("g.updated_at")} = s ->> 'version'
+   ) n on true
+  where m.conversation_id = $2 and m.seq = any($4::bigint[]) and m.sender_id = $1 and m.kind = 'text'
+    and not exists (select 1 from note_uses u where u.owner_note_id = n.id or u.agent_note_id = n.id)`;
+
+/**
+ * What a review may be asked about: of the Agent's replies at `seqs`, which was given (`GIVEN`) which NEWLY LEARNED note. Learned since
+ * `since` is what 最近学到的 calls learned (memory/learned.ts): the note was first written then, or a review corrected it then. Never
+ * merely touched: a dream's rewrite, a merge, a lock or a change of language gives an old note a new `updated_at` and teaches nothing,
+ * and 「用上了刚记下的」 under a reply would be untrue of it.
+ */
+export async function usable(q: Queryable, agent: Learner, conversationId: string, seqs: readonly number[], since: Date): Promise<UseClaim[]> {
+  if (seqs.length === 0) return [];
+  const { rows } = await q.query<{ seq: string; kind: NoteKind; note_id: string }>(
+    `select g.seq::text as seq, g.kind, g.note_id from (${GIVEN}) g
+      where g.created_at > $5
+         or exists (select 1 from memory_changes c cross join lateral jsonb_array_elements(c.ops) op
+                     where c.owner_id = $3 and c.status = 'applied' and c.phase = 'rest' and coalesce(c.resolved_at, c.created_at) > $5
+                       and op ->> 'op' = 'replace' and op ->> 'noteId' = g.note_id::text)
+      order by g.seq`,
+    [agent.id, conversationId, agent.ownerId, seqs, since],
+  );
+  return rows.map((r) => ({ kind: r.kind, noteId: r.note_id, seq: Number(r.seq) }));
 }
 
-/** A used note as its owner is shown it under the reply: the note as it reads now. */
+/**
+ * Writes the marks among `claims` that can be proved NOW, in the caller's transaction (the review's, the Agent locked); how many were
+ * written (`marked`) and how many were not (`refused`: the note changed, went or was marked while the model was answering). One
+ * statement proves and writes.
+ */
+export async function markUsed(q: Queryable, agent: Learner, conversationId: string, claims: ReadonlyArray<UseClaim>): Promise<{ marked: number; refused: number }> {
+  if (claims.length === 0) return { marked: 0, refused: 0 };
+  const { rowCount } = await q.query(
+    `insert into note_uses (owner_note_id, agent_note_id, message_id, agent_id)
+     select case when g.kind = 'owner' then g.note_id end, case when g.kind = 'self' then g.note_id end, g.message_id, $1
+       from (${GIVEN}) g join unnest($5::text[], $6::uuid[], $4::bigint[]) as c (kind, id, seq) on c.kind = g.kind and c.id = g.note_id and c.seq = g.seq
+     on conflict do nothing`,
+    [agent.id, conversationId, agent.ownerId, claims.map((c) => c.seq), claims.map((c) => c.kind), claims.map((c) => c.noteId)],
+  );
+  const marked = rowCount ?? 0;
+  return { marked, refused: claims.length - marked };
+}
+
+/** A used note as its owner is shown it under the reply: in the words the reply was given. */
 export interface UsedNote {
   kind: NoteKind;
   id: string;
@@ -73,24 +89,33 @@ export interface UsedNote {
 }
 
 /**
- * THE reader of `note_uses`: for each reader among `readerIds` and each message among `messageIds`, the notes that reply was the first
- * to use — only for the owner of the Agent that sent it, only in that Agent's own conversation with them (`agent_conversations`), each
- * note read in the reader's own room or that Agent's. By `reader|message`. A note that is gone has no row any more.
+ * THE reader of `note_uses` for a person: for each reader among `readerIds` and each message among `messageIds`, the notes that reply
+ * was the first to use — only for the owner of the Agent that sent it, only in that Agent's own conversation with them
+ * (`agent_conversations`), only while the Agent keeps notes, each note read in the reader's own room or that Agent's. By
+ * `reader|message`.
+ *
+ * Only while the note is still the version the reply was given (its run's `shown_notes`, as a social reply's `shownNotes` are read): a
+ * mark says a reply used these words, so a note edited, tidied or merged since would make it say the reply used words it never saw. A
+ * note that is gone has no row any more.
  */
 export async function usedNotesOf(q: Queryable, readerIds: ReadonlyArray<string>, messageIds: ReadonlyArray<string>): Promise<Map<string, UsedNote[]>> {
   const out = new Map<string, UsedNote[]>();
   if (readerIds.length === 0 || messageIds.length === 0) return out;
   const { rows } = await q.query<{ reader_id: string; message_id: string; kind: NoteKind; id: string; text: string }>(
-    `select a.owner_id as reader_id, u.message_id::text as message_id, case when u.owner_note_id is null then 'self' else 'owner' end as kind,
-            coalesce(o.id, g.id) as id, coalesce(o.text, g.text) as text
+    `select a.owner_id as reader_id, u.message_id::text as message_id, n.kind, n.id, n.text
        from note_uses u
        join principals a on a.id = u.agent_id and a.owner_id = any($1::uuid[])
+       join agents keeps on keeps.principal_id = u.agent_id and keeps.memory
        join messages m on m.id = u.message_id and m.sender_id = u.agent_id
        join agent_conversations ac on ac.agent_id = u.agent_id and ac.conversation_id = m.conversation_id
-       left join owner_notes o on o.id = u.owner_note_id and o.owner_id = a.owner_id
-       left join agent_notes g on g.id = u.agent_note_id and g.agent_id = u.agent_id
-      where u.message_id = any($2::bigint[]) and coalesce(o.id, g.id) is not null
-      order by u.created_at, coalesce(o.id, g.id)`,
+       join agent_runs run on ${postingRun("m", "run")} and m.client_txn = run.id::text
+       join lateral (
+         select 'owner' as kind, o.id, o.text, ${exactTs("o.updated_at")} as version from owner_notes o where o.id = u.owner_note_id and o.owner_id = a.owner_id
+         union all
+         select 'self', g.id, g.text, ${exactTs("g.updated_at")} from agent_notes g where g.id = u.agent_note_id and g.agent_id = u.agent_id
+       ) n on run.shown_notes @> jsonb_build_array(jsonb_build_object('kind', n.kind, 'id', n.id, 'version', n.version))
+      where u.message_id = any($2::bigint[])
+      order by u.created_at, n.id`,
     [readerIds, messageIds],
   );
   for (const r of rows) {

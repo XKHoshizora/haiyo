@@ -8,6 +8,7 @@ import { languageRule, type MemoryLanguage } from "./language.ts";
 import { counts, readManners, type Answered, type Manner } from "./manners.ts";
 import type { GateTurn } from "./sort.ts";
 import { getMemoryLanguage, listAgentNotes, listOwnerNotes, notesFor, roomOf, type Note, type NoteKind } from "./store.ts";
+import { usable } from "./used.ts";
 import { cutToWeight, weightOf } from "./weight.ts";
 
 /**
@@ -71,8 +72,6 @@ export interface RefNote {
   updatedAt: Date;
   /** When it was written first: the order a review's merge joins notes in (oldest first). */
   createdAt: Date;
-  /** Written or last changed within `MEMORY.learn.freshDays` of the review: the only notes a `used` may name (越用越懂你 T0.3). */
-  fresh?: boolean;
 }
 
 export interface ReviewInput {
@@ -95,10 +94,12 @@ export interface ReviewInput {
   more: boolean;
   /**
    * 用上了 (越用越懂你 T0.3): the Agent's replies the review was shown with an id (`a1`…), each with its message's seq — those among the
-   * conversation, then those after the owner's last line (`after`). Empty when the review is not asked about use: in a group, with
-   * `MEMORY.learn.used` "off", with no new note among the notes shown, or with no reply of the Agent's to point at.
+   * conversation, then those after the owner's last line (`after`) — and, by note (`n1`…), the ones that were given it: the only pairs a
+   * `used` may name. Both empty when the review is not asked about use: in a group, with `MEMORY.learn.used` "off", or when no reply here
+   * was given a newly learned note that has no mark yet (memory/used.ts `usable`).
    */
   replies: Map<string, number>;
+  given: Map<string, Set<string>>;
   /**
    * 怎么跟你说话 (越用越懂你, slice 1; manners.ts): the owner's lines that came after a reply, which the review was shown with an id (`o1`…),
    * and what the Agent had noticed of how they like to be spoken to (`h1`…). Both empty when the review is not asked about it: in a group,
@@ -127,9 +128,12 @@ const nothingNew = (used: boolean, manner: boolean): string =>
  * offers `add` and `seen` and nothing else (and says nothing of the other operations: they are not applied there).
  *
  * `used` (越用越懂你 T0.3; never in a group, where not a word is added): the review is also asked which reply of the Agent's used which
- * newly learned note — the Agent's entries then carry an id, the replies after the owner's last line come apart as `after` (they may be
- * pointed at, never taken as evidence), new notes carry `"new": true`, and one more operation is offered. Without it the text is, to
- * the character, what it was before for that gate setting.
+ * newly learned note — a new note then lists the replies that were given it (`"new":["a2"]`), those replies carry their id, the ones
+ * after the owner's last line come apart as `after` (they may be pointed at, never taken as evidence), and one more operation is offered.
+ * The model is told which replies had the note because it cannot know: the reply to 「我不吃香菜，晚上吃什么」 already leaves the coriander
+ * out, before there was any note of it. And it is not asked to hold back where the owner had just said the fact themselves — told so, it
+ * named those replies all the same — but to copy, beside each use, the words they said it in: where there are any, ops.ts refuses the
+ * claim. Without `used` the text is, to the character, what it was before for that gate setting.
  *
  * `manner` (越用越懂你, slice 1; never in a group either): the review also names the owner's lines that complain about HOW the reply before
  * them was said — those lines then carry an id, what was noticed before comes as `manners`, and one more operation is offered. One such
@@ -149,9 +153,9 @@ const reviewSystem = (group: boolean, today: string, language: MemoryLanguage | 
     "- room_left：每个 room 还能记多少（数字越小越要精简）。",
     ...(used
       ? [
-          '- conversation 里助手的每一项另带 "id"（a1、a2…）。',
+          '- conversation 里助手的有些项另带 "id"（a1、a2…）。',
           '- after：主人最后一句话之后助手的回复，每一项是 {"id":"a3","text":"…"}。它们只能被下面的 used 指到，绝不是依据，也不能据此新增或修改任何笔记。',
-          '- notes 里带 "new": true 的，是最近才记下或改过的笔记。',
+          '- notes 里带 "new" 的，是最近才记下的笔记；"new":["a2","a3"] 列的是助手写的时候手边已经有这条笔记的那几条回复。',
         ]
       : []),
     ...(manner
@@ -192,7 +196,8 @@ const reviewSystem = (group: boolean, today: string, language: MemoryLanguage | 
         ]),
     ...(used
       ? [
-          '- 助手的某一条回复确实用上了一条带 "new": true 的笔记（回复里的内容依据的就是这条笔记，而不只是话题相近）：用 {"op":"used","ref":"n3","reply":"a2"} 指出是哪条笔记、哪条回复。一条笔记只指它最早被用上的那一条回复；拿不准就不指；不带 "new" 的笔记不指。used 不改变任何笔记。',
+          '- 助手的某一条回复确实用上了一条带 "new" 的笔记（回复里的内容依据的就是这条笔记）：用 {"op":"used","ref":"n3","reply":"a2","said":"…"} 指出是哪条笔记、哪条回复。只是话题相近，或者说的和笔记相反，都不算用上。一条笔记只指它最早被用上的那一条回复；拿不准就不指。used 不改变任何笔记。',
+          '- used 的 said 必须填：在 conversation 里找主人在那条回复之前说的话（它正在回答的那一句也算），其中有没有一句自己就说了这条笔记说的事？有就把那句原话抄进 said，没有就写 ""。只是问到相关的事、没有说出这件事的，写 ""。',
         ]
       : []),
     ...(manner
@@ -209,7 +214,7 @@ const reviewSystem = (group: boolean, today: string, language: MemoryLanguage | 
       ? []
       : ['{"op":"replace","ref":"n3","text":"…"}', '{"op":"remove","ref":"n3"}', '{"op":"lock","ref":"n3"}', '{"op":"unlock","ref":"n3"}', '{"op":"merge","refs":["n3","n4"]}']),
     '{"op":"seen","ref":"n3"}',
-    ...(used ? ['{"op":"used","ref":"n3","reply":"a2"}'] : []),
+    ...(used ? ['{"op":"used","ref":"n3","reply":"a2","said":"…"}'] : []),
     ...(manner
       ? [
           '{"op":"manner","line":"o2","direction":"shorter","text":"…"}，可以另带 "against":"h1"',
@@ -217,7 +222,7 @@ const reviewSystem = (group: boolean, today: string, language: MemoryLanguage | 
         ]
       : []),
     group ? "其中 ref 必须是 notes 里已有笔记的 ref。" : "其中 ref 和 refs 里的必须是 notes 里已有笔记的 ref。",
-    ...(used ? ["used 里的 reply 必须是 conversation 或 after 里助手那一项的 id。"] : []),
+    ...(used ? ['used 里的 reply 必须是那条笔记的 "new" 里列的 id。'] : []),
     ...(manner
       ? ["manner 里的 line 是 conversation 里主人那一项的 id，ref 和 against 是 manners 里的 ref；direction 只能是 shorter（短些）、detailed（详细些）、plainer（直白些）、tone（口气）、format（排版）、order（先后）、address（称呼）、language（语言）。"]
       : []),
@@ -229,6 +234,50 @@ export function todayIn(now: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(now);
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? "";
   return `${get("year")} 年 ${get("month")} 月 ${get("day")} 日`;
+}
+
+/** What a review's request is made of, once `readReview` has read it. */
+export interface RequestParts {
+  group: boolean;
+  /** `todayIn`. */
+  today: string;
+  language: MemoryLanguage | null;
+  /** `MEMORY.writeGate` "on". */
+  gate: boolean;
+  /** One topic's lines, oldest first, the Agent's after the owner's last line included. */
+  spoken: ReadonlyArray<{ who: "owner" | "agent"; text: string; seq: number }>;
+  notes: ReadonlyArray<{ ref: string; room: NoteKind; text: string }>;
+  roomLeft: Partial<Record<NoteKind, number>>;
+  /** 用上了: by note (`ref`), the replies among `spoken` (their seqs) that were given it. Empty: the review is not asked about it. */
+  usable: ReadonlyMap<string, readonly number[]>;
+  /** 怎么跟你说话: the owner's lines that answer a reply, their ids by seq, and what was noticed before. No line: it is not asked. */
+  complaints: ReadonlyMap<number, string>;
+  noticed: ReadonlyMap<string, Manner>;
+}
+
+/**
+ * The request itself, made of what was read and nothing else, so that the bench of 用上了 (scripts/calibrate-memory.mjs --mode used) sends
+ * exactly what the service sends; and what a `used` of its answer may name (`ReviewInput`).
+ */
+export function reviewRequest(r: RequestParts): Pick<ReviewInput, "system" | "user" | "replies" | "given"> {
+  const shownLines = r.spoken.slice(0, r.spoken.findLastIndex((m) => m.who === "owner") + 1);
+  const pointed = new Set([...r.usable.values()].flat());
+  const used = pointed.size > 0;
+  const manner = r.complaints.size > 0;
+  const ids = new Map(r.spoken.filter((m) => m.who === "agent" && pointed.has(m.seq)).map((m, i) => [m.seq, `a${i + 1}`]));
+  const given = new Map([...r.usable].map(([ref, seqs]) => [ref, new Set(seqs.flatMap((seq) => ids.get(seq) ?? []))]));
+  const user = JSON.stringify({
+    conversation: shownLines.map(({ who, text, seq }) => {
+      const id = who === "owner" ? r.complaints.get(seq) : ids.get(seq);
+      return id === undefined ? { who, text } : { who, id, text };
+    }),
+    // The Agent's replies after the owner's last line: what a `used` may point at, never evidence (the window still ends at that line).
+    ...(used ? { after: r.spoken.slice(shownLines.length).flatMap(({ text, seq }) => (ids.has(seq) ? [{ id: ids.get(seq), text }] : [])) } : {}),
+    notes: r.notes.map(({ ref, room, text }) => (given.has(ref) ? { ref, room, text, new: [...given.get(ref)!] } : { ref, room, text })),
+    ...(manner ? { manners: [...r.noticed].map(([ref, { direction, text }]) => ({ ref, direction, text })) } : {}),
+    room_left: r.roomLeft,
+  });
+  return { system: reviewSystem(r.group, r.today, r.language, used, r.gate, manner), user, replies: new Map([...ids].map(([seq, id]) => [id, seq])), given };
 }
 
 /** A message text as a memory call is shown it: cleaned (`cleanText`), cut to `max` weight (whole characters). */
@@ -331,10 +380,8 @@ export async function readReview(
 
   const refs = new Map<string, RefNote>();
   const existing: string[] = [];
-  const notes: Array<{ ref: string; room: NoteKind; text: string; fresh: boolean }> = [];
+  const notes: Array<{ ref: string; room: NoteKind; text: string }> = [];
   const roomLeft: Partial<Record<NoteKind, number>> = {};
-  // A note is new for `learn.freshDays` after it was written or last changed (what a reply of this conversation records as shown, T0.2).
-  const freshSince = opts.now.getTime() - memory.learn.freshDays * 86_400_000;
   for (const kind of ["owner", "self"] as const) {
     if (!opts.kinds.has(kind)) continue;
     const mine: readonly Note[] = visible[kind];
@@ -344,23 +391,22 @@ export async function readReview(
       const text = cleanText(n.text);
       if (text === "") continue;
       const ref = `n${refs.size + 1}`;
-      const fresh = Math.max(n.updatedAt.getTime(), n.createdAt.getTime()) > freshSince;
-      refs.set(ref, { kind, id: n.id, text: n.text, vault: n.vault, updatedAt: n.updatedAt, createdAt: n.createdAt, fresh });
-      notes.push({ ref, room: kind, text, fresh });
+      refs.set(ref, { kind, id: n.id, text: n.text, vault: n.vault, updatedAt: n.updatedAt, createdAt: n.createdAt });
+      notes.push({ ref, room: kind, text });
     }
   }
 
-  // 用上了 (T0.3): asked only in the owner's own conversation, unless switched off, and only when there is something to ask about — a new
-  // note among those shown and a reply of the Agent's to point at. Otherwise the request is exactly what it was before.
-  const after = spoken.slice(lastOwner + 1);
-  const used = !group && memory.learn.used !== "off" && notes.some((n) => n.fresh) && [...shownLines, ...after].some((m) => m.who === "agent");
-  const replies = new Map<string, number>();
-  const idOf = (seq: number): string => {
-    sources.add(seq);
-    const id = `a${replies.size + 1}`;
-    replies.set(id, seq);
-    return id;
-  };
+  // 用上了 (T0.3): asked only in the owner's own conversation, unless switched off, and only of the pairs that can be true — a newly learned
+  // note without a mark, and a reply here that was given it. With none the request is exactly what it was before.
+  const usedPairs = new Map<string, number[]>();
+  if (!group && memory.learn.used !== "off") {
+    const since = new Date(opts.now.getTime() - memory.learn.freshDays * 86_400_000);
+    const refOf = new Map([...refs].map(([ref, n]) => [`${n.kind}|${n.id}`, ref]));
+    for (const u of await usable(q, agent, conversationId, spoken.filter((m) => m.who === "agent").map((m) => m.seq), since)) {
+      const ref = refOf.get(`${u.kind}|${u.noteId}`);
+      if (ref !== undefined) usedPairs.set(ref, [...(usedPairs.get(ref) ?? []), u.seq]);
+    }
+  }
   // 怎么跟你说话 (slice 1): asked only in the owner's own conversation, unless switched off, and only when a line of theirs came after a
   // reply: there is nothing to complain of before one. The reply is the Agent's last line before it. Otherwise the request is as before.
   const manners: ReviewInput["manners"] = { lines: new Map(), refs: new Map() };
@@ -378,24 +424,24 @@ export async function readReview(
     const noticed = manners.lines.size === 0 ? [] : (await readManners(q, agent.id)).filter((m) => counts(m, memory.learn.mannerAt));
     for (const m of noticed) manners.refs.set(`h${manners.refs.size + 1}`, m);
   }
-  const manner = manners.lines.size > 0;
-  const user = JSON.stringify({
-    conversation: shownLines.map(({ who, text, seq }) => {
-      const id = who === "owner" ? complaintIds.get(seq) : used ? idOf(seq) : undefined;
-      return id === undefined ? { who, text } : { who, id, text };
-    }),
-    // The Agent's replies after the owner's last line: what a `used` may point at, never evidence (the window still ends at that line).
-    ...(used ? { after: after.map(({ text, seq }) => ({ id: idOf(seq), text })) } : {}),
-    notes: notes.map(({ ref, room, text, fresh }) => (used && fresh ? { ref, room, text, new: true } : { ref, room, text })),
-    ...(manner ? { manners: [...manners.refs].map(([ref, { direction, text }]) => ({ ref, direction, text })) } : {}),
-    room_left: roomLeft,
+  const { system, user, replies, given } = reviewRequest({
+    group,
+    // (Task TZ: "today" is the owner's — the memory is theirs —, never the accounting day.)
+    today: todayIn(opts.now, await personZone(q, agent.ownerId)),
+    language: await getMemoryLanguage(q, agent.ownerId),
+    gate: memory.writeGate === "on",
+    spoken,
+    notes,
+    roomLeft,
+    usable: usedPairs,
+    complaints: complaintIds,
+    noticed: manners.refs,
   });
-  // (Task TZ: "today" is the owner's — the memory is theirs —, never the accounting day.)
-  const system = reviewSystem(group, todayIn(opts.now, await personZone(q, agent.ownerId)), await getMemoryLanguage(q, agent.ownerId), used, memory.writeGate === "on", manner);
+  for (const seq of replies.values()) sources.add(seq);
   const owner = spoken.filter((m) => m.who === "owner");
   const said = owner.map((m) => m.text);
   return {
-    input: { system, user, refs, existing, upToSeq, sources, said, turns, ownerAt: owner.map((m) => m.at), more, replies, manners },
+    input: { system, user, refs, existing, upToSeq, sources, said, turns, ownerAt: owner.map((m) => m.at), more, replies, given, manners },
     seen,
   };
 }
