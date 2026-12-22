@@ -5363,7 +5363,11 @@ system notices and other senders' messages) return 404 `not_found`.
 
 The original seq, sender and time stay. Every reader gets `kind: "text"`, empty text, `removed: true` and
 `recalled: true`, with no files. A visible source that was recalled is quoted as `{seq, visible:false, recalled:true}`.
-The live `removed` event also includes `recalled:true`. A recall leaves ongoing replies and saved memory notes alone.
+The live `removed` event also includes `recalled:true`. A recall leaves an answer already given and saved memory notes alone.
+What was made from the message goes with it, as between two people (`tests/recall-made-from.test.ts`): a timer set from it stops and
+its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」), an errand it asked for that has not gone
+out ends `withdrawn` with its opening no longer shown (one already sent stays), and a 留言 it left for an external Agent leaves its
+owner's list. A timer or an errand still being understood when the message went is not made.
 
 #### `POST /api/conversations/:id/messages/:seq/card`
 

@@ -3,9 +3,11 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { plainDeskInput, queueDesk } from "../agents/external/desk.ts";
 import type { HubControl } from "../agents/external/contracts.ts";
+import { endWaitingWhere } from "../agents/external/waiting.ts";
 import { afterStop } from "../agents/run-routes.ts";
 import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, recallCalls, type Triggered } from "../agents/runs.ts";
-import type { PostDeps } from "../errands/opening.ts";
+import { announceTimers } from "../agents/timers/announce.ts";
+import { withdrawRecalled, type PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
 import { personSend, type PersonSend } from "../errands/person-thread.ts";
 import { AppError, albumsUnavailable, notFound } from "../errors.ts";
@@ -271,7 +273,10 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
         // Keep the conversation lock through the stop, but let the recall commit even after a SQL error.
         await t.query("savepoint recalled_calls");
         try {
-          return { ...removed, stops: await recallCalls(t, id, seq, config) };
+          const stops = await recallCalls(t, id, seq, config);
+          // What it left for an external Agent whose owner answers later is taken off that owner's list with it.
+          await endWaitingWhere(t, "r.conversation_id = $1 and r.seq = $2", [id, seq]);
+          return { ...removed, stops };
         } catch {
           await t.query("rollback to savepoint recalled_calls");
           req.log.warn({ conversationId: id, seq }, "could not stop replies to a recalled message");
@@ -282,6 +287,9 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
         const discarding = discardRemovedFiles(app.deps, result.keys, req.log);
         void app.realtime.pushRemoved(id, seq, true);
         for (const n of result.notices) void app.realtime.pushNoticeAgain(n.conversationId, n.ownerId, n.seq);
+        if (result.timers) announceTimers(db, app.realtime, req.log, id);
+        // An errand it asked for that has not gone out yet is withdrawn, as by its own 撤回.
+        await withdrawRecalled(errandPostDeps(), id, seq, me.id).catch(() => req.log.warn({ conversationId: id, seq }, "could not withdraw an errand of a recalled message"));
         for (const { runId, result: stop } of result.stops) {
           try {
             await afterStop(app, runId, stop);

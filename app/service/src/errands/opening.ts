@@ -355,7 +355,7 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
  * state (posted already, ended), another person, an unknown errand → `not_found`, nothing changed (the route's 404, A11). After commit
  * the ending's runs and line to `AfterCommit`, A's card drawn again.
  */
-export async function withdraw(deps: PostDeps, errandId: string, byId: string, holdUntil?: string): Promise<"withdrawn" | "not_found"> {
+export async function withdraw(deps: PostDeps, errandId: string, byId: string, holdUntil?: string, o: { recalled?: true } = {}): Promise<"withdrawn" | "not_found"> {
   const head = await readErrand(deps.db, errandId);
   if (!head || head.ownerId !== byId) return "not_found";
   // The integrated fix round, C: 撤回 on an OPEN person card withdraws its held supplement (the card stays as it was) — one life, §4: only
@@ -367,6 +367,8 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string, h
     const e = await lockErrand(t, errandId);
     if (!e || !(e.state === "drafting" || e.state === "holding")) return "not_found";
     ended = await endErrand(t, errandId, "withdrawn", { by: byId });
+    // (The ask itself was recalled: what was written from it is not shown any more.)
+    if (o.recalled) await t.query("update errands set opening_text = null where id = $1", [errandId]);
     await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
     return "withdrawn";
   });
@@ -375,6 +377,21 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string, h
     deps.afterCommit?.(errandId, { ended });
   }
   return outcome;
+}
+
+/**
+ * A recalled message of `byId`'s own conversation `conversationId` (messages/recall.ts, after its commit): each errand it asked for that has
+ * not gone out — `drafting`, `holding` — is withdrawn, and so is a supplement to a person still held for its owner's look. As between two
+ * people: "ask her whether…" taken back before I asked is not asked. What was sent already stays (its post won): that cannot be unsaid.
+ */
+export async function withdrawRecalled(deps: PostDeps, conversationId: string, seq: number, byId: string): Promise<void> {
+  const { rows } = await deps.db.query<{ id: string; hold_until: Date | null }>(
+    `select distinct e.id, x.hold_until from errand_instructions i join errands e on e.id = i.errand_id and e.owner_id = $3
+       left join errand_extensions x on x.errand_id = e.id and x.revision = e.revision + 1 and $2::bigint = any(x.call_seqs) and x.held_text is not null
+      where i.own_conversation_id = $1 and $2::bigint = any(i.call_seqs) and (e.state in ('drafting', 'holding') or (e.state = 'open' and x.errand_id is not null))`,
+    [conversationId, seq, byId],
+  );
+  for (const r of rows) await withdraw(deps, r.id, byId, r.hold_until?.toISOString(), { recalled: true });
 }
 
 /**

@@ -186,6 +186,12 @@ export async function forgetAsked(t: Tx, conversations: readonly string[], ids: 
   if (gone.length > 0) await t.query("delete from errand_marks where key = any($1::text[])", [gone]);
 }
 
+/** The message at `seq` of `conversationId` is gone (messages/removed.ts): the records of the asks it was part of, which hold the names typed in it. */
+export async function forgetAskedFrom(t: Tx, conversationId: string, seq: number): Promise<void> {
+  const { rows } = await t.query<{ id: string }>("select id from errand_instructions where own_conversation_id = $1 and $2::bigint = any(call_seqs)", [conversationId, seq]);
+  for (const { id } of rows) await t.query("delete from errand_marks where key like $1", [`${PREFIX}${id}:%`]);
+}
+
 /** The record of instruction `instructionId`, or null (none, or not readable: a stored set that cannot be read is no stored set). */
 export async function readRecord(q: Queryable, instructionId: string): Promise<AskRecord | null> {
   const { rows } = await q.query<{ key: string }>("select key from errand_marks where key like $1", [`${PREFIX}${instructionId}:%`]);

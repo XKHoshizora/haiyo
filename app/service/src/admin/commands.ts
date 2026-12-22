@@ -27,6 +27,7 @@ import { mailOwners } from "./owners.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
+import { announceTimers } from "../agents/timers/announce.ts";
 import { discardRemovedFiles } from "../messages/removed.ts";
 import { requireOperator, type OperatorSession } from "./sessions.ts";
 
@@ -292,6 +293,9 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
     if (app.hasDecorator("realtime")) void app.realtime.pushRemoved(conversationId, seq);
     return discardRemovedFiles(app.deps, keys, app.log);
   };
+  const timersChanged = (conversationId: string) => {
+    if (app.hasDecorator("realtime")) announceTimers(app.deps.db, app.realtime, app.log, conversationId);
+  };
   const noticeAgain = (conversationId: string, ownerId: string, seq: number) => {
     if (app.hasDecorator("realtime")) void app.realtime.pushNoticeAgain(conversationId, ownerId, seq);
   };
@@ -303,7 +307,7 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   // (每日额度: the app's numbers published from what is committed, tried again until that succeeds, src/site-numbers.ts.)
   const siteNumbers = { publish: () => republishSiteNumbers(db, config, app.log) };
   const services: CommandServices = {
-    config, runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
+    config, runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, timersChanged, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
   };
   const env: DispatchEnv = { db, op, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));

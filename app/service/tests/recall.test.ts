@@ -52,7 +52,7 @@ it("the transaction clock admits 119999 milliseconds and refuses exactly 120000"
     return recallMessage(t, a.id, id, seq);
   });
   await expect(at(120000)).rejects.toMatchObject({ code: "recall_expired" });
-  expect(await at(119999)).toEqual({ keys: [], notices: [] });
+  expect(await at(119999)).toEqual({ keys: [], notices: [], timers: false });
 });
 
 it("only the sender can recall a direct message, and a repeat still succeeds after two minutes", async () => {

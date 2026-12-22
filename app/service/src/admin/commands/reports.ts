@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { endWaitingWhere } from "../../agents/external/waiting.ts";
 import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
@@ -203,7 +204,10 @@ export const messageHide: Command<ReportInput> = {
     const message = removed.rows[0] ? toStored(removed.rows[0]) : null;
     // ... and from every copy of its words: a picture's record, other Agents' hearsay of it, summaries (messages/removed.ts); the memory
     // notices that changed are sent again to their owners' open pages.
-    const notices = message ? await forgetRemovedContext(t, message) : [];
+    const { notices, timers } = message ? await forgetRemovedContext(t, message) : { notices: [], timers: false };
+    if (message) await endWaitingWhere(t, "r.conversation_id = $1 and r.seq = $2", [message.conversationId, message.seq]);
+    const timersChanged = ctx.services?.timersChanged;
+    if (timersChanged && timers && message) ctx.afterCommit(() => timersChanged(message.conversationId));
     const noticeAgain = ctx.services?.noticeAgain;
     if (noticeAgain && notices.length > 0) ctx.afterCommit(() => { for (const n of notices) noticeAgain(n.conversationId, n.ownerId, n.seq); });
     await t.query(
