@@ -7106,6 +7106,7 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   that person for `BADGE_QUIET_MS` (10 s; a read in it is corrected once, at its end): at most one a phone every ten seconds. At
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
+- **After a recall**: with the line that takes the banner's place (A recalled message, below).
 - Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that
   changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
   clears the icon at sign-out and sets it from sync at sign-in.
@@ -7221,7 +7222,7 @@ owner-only rule of the wire). When that reader is given nothing of the message a
 errand's card or report that is not theirs), for a system card outside the notices above,
 or when anything of it cannot be read — the setting included (a column taken back,
 a timeout: never `full` by default) — the push says `你有新消息` as before; a failed reading is counted (`unreadDetail` in the
-counters' line), never logged with a name, a text or an id. Whispers are never messages. A push already sent is not recalled.
+counters' line), never logged with a name, a text or an id. Whispers are never messages.
 The cut is by what a person sees (grapheme clusters: never inside an emoji sequence, a flag or a letter's marks): a name at 40,
 a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
 under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
@@ -7229,6 +7230,15 @@ under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
 `apns-collapse-id` is `message:` followed by the base64url SHA-256 digest of its stored id as decimal text. A retry
 after a lost answer replaces just that banner. Other messages stack under the conversation's `thread-id`. The badge is not read
 then: it is the number read while the push was prepared (The number, above), put in at each attempt if it is there.
+
+**A recalled message** (`Notifier.messageRecalled`, the recall route after its commit) leaves the phones its banner went to: each is
+sent one push under the banner's own `apns-collapse-id`, so the phone shows it in the banner's place —
+`{"aps": {"alert": {"title": "Haiyo", "body": "一条消息已撤回"}, "interruption-level": "passive", "thread-id": <c>, "badge": <n>}, "c": <c>}`:
+no sound, the screen stays dark, nothing of the message, its sender or its group, at any preview choice; the number read for it
+(this push waits for it; left out when no reading can start). It goes whether or not the message was read elsewhere since (that
+clears no phone), and only where a banner went: a phone in front, muted or not yet pushed hears nothing of the recall. Which phones
+those are is kept in memory for `BANNER_KEPT_MS` (3 minutes; a message can be recalled for two), so a restart in between leaves the
+banner. An operator's removal (`message.hide`) replaces no banner. A push not yet sent when the message goes is not sent at all.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
 (`POST /api/friend-requests` → 201, to its recipient) and an add of an Agent that waits for its owner's decision

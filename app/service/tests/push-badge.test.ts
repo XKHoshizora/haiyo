@@ -3,12 +3,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { createConversationEvents } from "../src/conversations/events.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
 import { createApnsClient, type ApnsClient, type ApnsNotification } from "../src/push/apns.ts";
-import { BADGE_COUNTS_MAX, BADGE_DEBOUNCE_MS, BADGE_QUIET_MS, BADGE_TIMERS_MAX, createNotifier, namedPayload, type Notifier, type NotifierDeps, type PushStats } from "../src/push/notify.ts";
+import { BADGE_COUNTS_MAX, BADGE_DEBOUNCE_MS, BADGE_QUIET_MS, BADGE_TIMERS_MAX, BANNER_KEPT_MS, createNotifier, namedPayload, type Notifier, type NotifierDeps, type PushStats } from "../src/push/notify.ts";
 import { PUSH_PAYLOAD_BYTES } from "../src/push/preview.ts";
 import { unreadTotal } from "../src/sync/unread.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
 import { testClock, useApp } from "./helpers/harness.ts";
+import { connect } from "./helpers/ws.ts";
 
 /**
  * The number on the app icon (docs/design/2026-12-12-app-icon-number.md; README "Push notifications", The number). Part 2: every alert
@@ -562,6 +563,75 @@ describe("part 2: every alert carries the number", () => {
     // A name that cannot fit at all: the content-free payload, with the number.
     const fallback = namedPayload(c, { title: "群", body: "名：字", prefix: "名：" }, identity("名".repeat(1500)), badge);
     expect(JSON.parse(fallback)).toEqual({ aps: { alert: { title: "Haiyo", body: "你有新消息" }, sound: "default", "thread-id": c, badge }, c });
+  });
+});
+
+describe("a recalled message's banner (design 2026-12-16-changed-messages.md, Lock-screen previews)", () => {
+  const recall = async (who: Actor, conv: string, seq: number) => {
+    expect((await api(app, who, "POST", `/api/conversations/${conv}/messages/${seq}/recall`, {})).status).toBe(200);
+    await app.push.idle();
+  };
+
+  test("its words go from the phone: one quiet line in the same banner's place, with the number as it is now, and nothing of the message or its sender", async () => {
+    const { a, b, conversationId } = await pair("recall");
+    const token = await phone(b);
+    await say(a, conversationId, "一");
+    const seq = await say(a, conversationId, "CANARY-WORDS 发错人了");
+    const banner = to(token)[1]!;
+    expect(JSON.parse(banner.body).aps.alert.body).toBe("CANARY-WORDS 发错人了");
+    fake.apns!.reset();
+    app.push.flush();
+    await recall(a, conversationId, seq);
+    expect(requests()).toHaveLength(1);
+    const line = to(token)[0]!;
+    // The whole payload: no sound, no name, no word of it; the first message and the request still count.
+    expect(line.body).toBe(
+      JSON.stringify({ aps: { alert: { title: "Haiyo", body: "一条消息已撤回" }, "interruption-level": "passive", "thread-id": conversationId, badge: 2 }, c: conversationId }),
+    );
+    expect(await syncNumber(b)).toBe(2);
+    expect(line.headers["apns-collapse-id"]).toBe(banner.headers["apns-collapse-id"]);
+    // Kept for a phone that is off, as the banner it replaces is.
+    expect(Number(line.headers["apns-expiration"])).toBeGreaterThan(0);
+    expect(app.push.flush()).toMatchObject({ sent: 1, failed: {} });
+    // A repeat of the recall changes nothing, on the phone neither.
+    await recall(a, conversationId, seq);
+    expect(requests()).toHaveLength(1);
+  });
+
+  test("only where the banner went: a phone in front or muted when the message came hears nothing of its recall; one whose person read it on the web since still has the words, and loses them", async () => {
+    const { a, b, c } = await pair("where");
+    const d = await signUp(app, "bd_where_d");
+    const g = await group(app, a, "群聊", [b, c, d]);
+    const [tb, tc, td] = [await phone(b), await phone(c), await phone(d)];
+    const front = await connect(app, c);
+    expect((await api(app, d, "PUT", `/api/conversations/${g}/mute`, { muted: true })).status).toBe(200);
+    const seq = await say(a, g, "发错群了");
+    expect(requests().map((r) => r.path)).toEqual([`/3/device/${tb}`]);
+    front.close();
+    await read(await anotherSession(b), g, seq);
+    fake.apns!.reset();
+    await recall(a, g, seq);
+    expect(to(tb)).toHaveLength(1);
+    expect([to(tc), to(td)]).toEqual([[], []]);
+    expect(JSON.parse(to(tb)[0]!.body).aps.alert.body).toBe("一条消息已撤回");
+  });
+
+  test("a phone that changed hands since is told nothing; and a banner is remembered only as long as its message can be recalled", async () => {
+    const { a, b, c, conversationId } = await pair("hands");
+    const token = await phone(b);
+    const seq = await say(a, conversationId, "一");
+    await phone(c, token);
+    fake.apns!.reset();
+    await recall(a, conversationId, seq);
+    expect(requests()).toEqual([]);
+
+    await phone(b, token);
+    const later = await say(a, conversationId, "二");
+    fake.apns!.reset();
+    clock.advance(BANNER_KEPT_MS);
+    app.push.messageRecalled(conversationId, later);
+    await app.push.idle();
+    expect(requests()).toEqual([]);
   });
 });
 
