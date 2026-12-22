@@ -869,7 +869,7 @@ describe("the context budget", () => {
   it("with a 2 000-token context the oldest turns are gone and the newest owner message is there", async () => {
     const { owner, agent, conv } = await owned("tiny", "tiny");
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
-    const sent = Array.from({ length: 10 }, (_, i) => `M${i}:${"字".repeat(296)}`);
+    const sent = Array.from({ length: 10 }, (_, i) => `M${i}:${"字".repeat(196)}`);
     for (const text of sent) await say(owner, conv, text);
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/resume`)).status).toBe(200);
     await say(owner, conv, "最后一句");
@@ -884,7 +884,7 @@ describe("the context budget", () => {
     expect(kept).toEqual(sent.slice(sent.length - kept.length));
     const used = estimateTokens(call.system) + texts.reduce((n, t) => n + estimateTokens(t), 0);
     expect(used).toBeLessThanOrEqual(2000 - 200);
-    expect(used + 300).toBeGreaterThan(2000 - 200);
+    expect(used + 200).toBeGreaterThan(2000 - 200);
   });
 
   it("the newest owner message alone over the budget is cut from the front", async () => {
@@ -900,7 +900,7 @@ describe("the context budget", () => {
     expect(estimateTokens(text!)).toBe(Math.floor((2000 - 200 - estimateTokens(call.system)) * (1 - CONTEXT_HEADROOM)));
   });
 
-  // An 8 000-token context with 500 for the output: about 6 900 tokens for the conversation; an image counts 1 500.
+  // An 8 000-token context with 500 for the output: about 6 800 tokens for the conversation; an image counts 1 500.
   it("an older message's attachment goes, leaving its name, before older messages do", async () => {
     const { owner, agent, conv } = await owned("midold", "mid");
     const early = `早${"文".repeat(5599)}`;
