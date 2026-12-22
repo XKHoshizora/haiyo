@@ -6,7 +6,7 @@ import { friendSpent } from "../../metering/others.ts";
 import { continueLines } from "./continue.ts";
 import { candidates, GROUP_OPTIONS } from "./group-decision.ts";
 import { dayPassed, factsQuestions, factsState, openerOf, readFacts, type Facts, type Quiet } from "./group-start-facts.ts";
-import { answerers, groupPeople, groupRoster, isOwners, LINE_COLUMNS, placesAfter, shutTo, standsFor, type GroupCause, type Line } from "./groups.ts";
+import { answerers, calledIn, groupPeople, groupRoster, isOwners, LINE_COLUMNS, placesAfter, shutTo, standsFor, type GroupCause, type Line } from "./groups.ts";
 import { askFriendJudge, reserveGroupStart } from "./judge.ts";
 import type { StartDeps } from "./start.ts";
 
@@ -15,9 +15,10 @@ import type { StartDeps } from "./start.ts";
  * chat (start.ts), for a group: the same worker, the same waits between two looks, a lease on the group's own row. What differs:
  *  - Whether somebody opens, and who, is a table in code over a few plain judgements (group-start-facts.ts has the table and the
  *    wordings). Most looks need no judgement at all: in less than a day only an Agent the latest line asks something may speak.
- *  - A question the last line asks an Agent is no opening. It is taken up late, and as it would have been at once: by whoever may answer
- *    that line (groups.ts `answerers`), in the place an answer to it is given (`placesAfter`). So everything an answer is held to holds
- *    for it: who may call that Agent and who is blocked, what the asker can see, and at whose expense.
+ *  - A question the last line asks an Agent is no opening. It is taken up late, and as it would have been at once: by the one Agent the
+ *    line calls (groups.ts `calledIn`), if that one may answer it (`answerers`), in the place an answer to it is given (`placesAfter`). So
+ *    everything an answer is held to holds for it: who may call that Agent and who is blocked, what the asker can see, and at whose expense.
+ *    When it may not, nobody answers in its place.
  *  - Who can open: in-site Agents with 主动参与群聊 on that can speak here and whose owner's share is not spent, the longest silent first, at
  *    most `GROUP_OPTIONS`. Never whoever spoke last: speaking again into a silence is chasing. An opener answers nobody, and yet its words
  *    stand under the last line and may well take it up: nobody shut to that line opens on top of it, and what is written there is written
@@ -141,10 +142,10 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
       if (!spent.has(ownerId)) spent.set(ownerId, await friendSpent(db, config, ownerId, now));
       return !spent.get(ownerId);
     };
-    for (const m of line && lease.tried === 0 ? answerers(roster, line, shut).filter((a) => a.named) : []) {
-      if (!isOwners(line!, m) && !(await covered(m.ownerId))) continue;
-      asked = m;
-      break;
+    if (line && lease.tried === 0) {
+      const called = calledIn(roster, line);
+      const one = called.length === 1 ? answerers(roster, line, shut).find((m) => m.id === called[0]) : undefined;
+      if (one && (isOwners(line, one) || await covered(one.ownerId))) asked = one;
     }
     for (const m of ranked) {
       if (!shut.has(m.id) && await covered(m.ownerId)) openers.push(m);

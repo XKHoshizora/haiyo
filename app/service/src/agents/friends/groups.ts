@@ -37,7 +37,7 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, toldToStop, waitingQuestion, type Candidate, type Picked } from "./group-decision.ts";
+import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -124,7 +124,9 @@ export async function groupPeople(q: Queryable, id: string) {
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
 }
 
-const calledBy = (line: Line): string[] => (line.mentions ?? []).map((m) => m.id);
+const pickedIn = (line: Line): string[] => (line.mentions ?? []).map((m) => m.id);
+/** Whom a line calls (`whomItCalls`). `everybody` is the group's whole roster, not only who may answer. */
+export const calledIn = (everybody: readonly Member[], line: Line): string[] => whomItCalls(everybody, line.sender, line.text, pickedIn(line));
 
 /**
  * The Agents here that a line may not reach, by the rule of every group (runs.ts `triggerInGroup`, proactive/candidates.ts
@@ -138,7 +140,7 @@ export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<
       where m.conversation_id = $1 and m.left_seq is null
         and (exists (select 1 from messages am where am.conversation_id = $1 and am.seq = any($2::bigint[]) and ${refusedInGroup("am.sender_id", "p.id")})
           or (p.id = any($3::uuid[]) and a.group_mentions = 'owner' and p.owner_id <> $4))`,
-    [id, standsFor(line.seq, line.human, line.wrote), calledBy(line), line.sender],
+    [id, standsFor(line.seq, line.human, line.wrote), pickedIn(line), line.sender],
   );
   return new Set(rows.map((r) => r.id));
 }
@@ -146,7 +148,7 @@ export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<
 /** Who may answer a line, in the order to ask about them: whoever has been here since before it and is not `shut` to it. Those are left
  * out altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on them. */
 export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string>) =>
-  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, calledBy(line), line.human).filter((m) => !shut.has(m.id));
+  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, pickedIn(line), line.human).filter((m) => !shut.has(m.id));
 
 /** An owner's own question to their own Agent: answered at their own expense, never from the friends' share. */
 export const isOwners = (line: Line, agent: { ownerId: string }): boolean => line.human && agent.ownerId === line.sender;

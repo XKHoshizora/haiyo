@@ -79,9 +79,9 @@ export interface Offered {
   named: boolean;
 }
 /** Who there is to speak. Two different things: one answers the latest line, and is held to whatever its answer always was (groups.ts
- * `answerers`); any other says something of its own accord. */
+ * `calledIn`, `answerers`); any other says something of its own accord. */
 export interface Offers<T extends Offered> {
-  /** The Agent the latest line names that may answer it. Its turn comes once: null from then on, or one with nothing to say is asked for ever. */
+  /** The one Agent the latest line calls, if it may answer it. Its turn comes once: null from then on, or one with nothing to say is asked for ever. */
   asked: T | null;
   /** Who may bring something up, the longest silent first. */
   openers: readonly T[];

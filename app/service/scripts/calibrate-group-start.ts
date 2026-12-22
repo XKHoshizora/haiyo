@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { candidates, GROUP_OPTIONS } from "../src/agents/friends/group-decision.ts";
+import { candidates, GROUP_OPTIONS, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { A_DAY, factsQuestions, factsState, openerOf, PERSON_ASKED, QUIET_ASKED, readFacts, THREE_DAYS, WAITS_FOR, type Facts, type Quiet } from "../src/agents/friends/group-start-facts.ts";
 import { createJudge, type Answer, type Judge } from "../src/judge/client.ts";
 
@@ -64,15 +64,17 @@ export const wording = createHash("sha256")
   .update(JSON.stringify([A_DAY, THREE_DAYS, everyQuestion, factsState(["{agent}"], ["{person}"], [{ name: "{agent}", agent: true, text: "{text}" }])]))
   .digest("hex").slice(0, 16);
 
-/** Who there is to speak, as the service finds them: whoever the last line names may answer it, and the longest silent six may open. Never
+/** Who there is to speak, as the service finds them: the one the last line calls may answer it, and the longest silent six may open. Never
  * the last speaker. */
 function offered(item: Item) {
   const roster = item.agents.map((a, i) => ({
     id: a.name, name: a.name, handle: `${i}`, unavailable: false, proactive: true,
     last: item.tail.findLastIndex(([who]) => who === a.name) < 0 ? i - item.agents.length : item.tail.findLastIndex(([who]) => who === a.name),
   }));
-  const openers = candidates(roster, item.tail.at(-1)?.[0] ?? "", item.tail.at(-1)?.[1] ?? "", []).slice(0, GROUP_OPTIONS);
-  return { asked: openers.find((o) => o.named) ?? null, openers };
+  const [writer, text] = item.tail.at(-1) ?? ["", ""];
+  const here = candidates(roster, writer, text, []);
+  const called = whomItCalls(roster, writer, text, []);
+  return { asked: (called.length === 1 && here.find((m) => m.id === called[0])) || null, openers: here.slice(0, GROUP_OPTIONS) };
 }
 /** A sample is the first look at its quiet: nothing has been tried yet. */
 const quietOf = (item: Item, hours = item.quietHours): Quiet => ({ said: item.tail.length > 0, hours, spent: 0 });
@@ -247,7 +249,9 @@ export async function calibrate(args: string[], emit: (row: Row) => void, makeJu
   if (problems.length) fail([`${problems.length} problem(s) in the samples`, ...problems.slice(0, 40)].join("\n"));
   if (v.check) {
     // The tuning half alone: a held-out item the table cannot read would show here, before the one run that half is kept for.
-    const clean = table(items.filter((i) => !i.heldout).map((item) => readNow({ item, answers: perfect(item) })), 0.5);
+    // (But for a line that asks two Agents: its writer lets either answer, and the service neither, so its names are not the table's to give.)
+    const tuning = items.filter((i) => !i.heldout && !(Array.isArray(i.label) && i.label.length > 1));
+    const clean = table(tuning.map((item) => readNow({ item, answers: perfect(item) })), 0.5);
     if (!clean.met || clean.wrong || clean.opened !== clean.open_of) fail("the table does not give the tuning half's labels");
     emit({ event: "group_start_check", items: items.length, heldout: items.filter((i) => i.heldout).length, wording });
     return 0;

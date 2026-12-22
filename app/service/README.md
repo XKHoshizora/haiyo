@@ -6513,8 +6513,8 @@ Whether somebody opens, and who, is a table in code over three plain judgements 
 | --- | --- |
 | nobody has written yet | after a day the longest silent; nothing is asked |
 | `quiet`: a person asked for quiet and has not taken it back | nobody, however long ago |
-| `agent`: the last line asks an Agent it names something | that Agent answers it, at any hour, once |
-| less than a day | nobody; nothing is asked when the last line names no candidate |
+| `agent`: the last line asks the one Agent it calls something | that Agent answers it, at any hour, once |
+| less than a day | nobody; nothing is asked when the last line calls no one Agent that may answer it |
 | `person`: the last line asks one person something, less than three days ago | nobody |
 | anything else | the longest silent |
 
@@ -6524,8 +6524,12 @@ nothing there: it only makes the looks rarer (`start_backoff`). A look that come
 names) and what was said, with neither cards nor hours. Read as one number, `p = min(1 - quiet, max(agent, a day passed ? 1 - person : 0))`: every
 step to an opener is at least `FRIENDS.groupStartAt` sure.
 
-The late answer is an ordinary answer. Who may give it is found as when the line was said (`answerers`: 群里谁能叫, a block, whoever is
-picked with an @, taking part by itself or not), and it gets the place an answer to that line gets (`placesAfter`: `why: "called"` or
+Whom a line calls is settled first, out of everybody here (`whomItCalls`): the Agents picked with an @; without any, the full `@handles` in
+it; without those, the names in its words. A line that calls exactly one may be answered late by that one. When that Agent is stopped,
+spent, closed to the writer or came in after the line, nobody answers in its place, and a line that calls two has no late answer.
+
+The late answer is an ordinary answer. Whether that Agent may give it is found as when the line was said (`answerers`: 群里谁能叫, a block,
+whoever is picked with an @, taking part by itself or not), and it gets the place an answer to that line gets (`placesAfter`: `why: "called"` or
 `"addressed"`). So it reads what the asker can see, an owner's own question is paid as one even with the friend share spent, and a changed
 `groupStart` no longer concerns it. An opener answers nobody and still stands under the last line: its cause carries the people that line
 stands for (`asked`), and what it is shown of the room, its own doings included, begins where the latest of them came in.
