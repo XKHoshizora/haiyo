@@ -340,7 +340,7 @@ export default function Shell() {
     // what was open or under way in them — a message's menu, whose 撤回 then took back a message of the chat before.)
     else if (nav.view === "profile") main = <GroupProfile key={conv.id} conv={conv} />;
     else {
-      main = <ChatView key={conv.id} conv={conv} />;
+      main = <ChatView key={conv.id} conv={conv} covered={oneColumn && nav.detailsOpen} />;
       if (nav.detailsOpen) side = <DetailsPanel conv={conv} />;
     }
   } else if (nav.section === "contacts") {
