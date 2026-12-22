@@ -13,18 +13,38 @@ const CANVAS_MAX_AREA = 16_777_216;
 /** … and the longest side some phones draw at all (a long receipt stays under the area and still drew nothing). */
 const CANVAS_MAX_SIDE = 4096;
 
+/** A page's height over its width. */
+function ratioOf(page) {
+  const { width, height } = page.getViewport({ scale: 1 });
+  return height / width;
+}
+
+/** `ratioOf` the first page that opens: a broken one takes only itself away. Where none does, neither does the file, for the first one's reason. */
+async function firstRatio(pdf) {
+  let failure;
+  for (let number = 1; number <= pdf.numPages; number += 1) {
+    try {
+      return ratioOf(await pdf.getPage(number));
+    } catch (err) {
+      failure ??= err;
+    }
+  }
+  throw failure;
+}
+
 /**
- * Opens the PDF at `url`: `ready` is `{pages, ratio, draw}` (`ratio`: the first page's height over its width, what a page not drawn yet is
- * taken to have) or fails; `close()` ends everything it holds, also while it still loads.
+ * Opens the PDF at `url`: `ready` is `{pages, ratio, draw}` (`ratio`: what a page not drawn yet is taken to have, `firstRatio`) or fails;
+ * `close()` ends everything it holds, also while it still loads.
  */
 export function openPdf(url) {
   // (Whole addresses: the worker asks for these itself, and it has another base than the page.)
   const files = new URL(`/assets/pdfjs-${pdfjs.version}/`, window.location.href).href;
   const task = pdfjs.getDocument({ url, cMapUrl: `${files}cmaps/`, standardFontDataUrl: `${files}standard_fonts/`, wasmUrl: `${files}wasm/`, useWasm: false });
-  const ready = task.promise.then(async (pdf) => {
-    const { width, height } = (await pdf.getPage(1)).getViewport({ scale: 1 });
-    return { pages: pdf.numPages, ratio: height / width, draw: (number, box, onRatio) => drawPage(pdf, number, box, onRatio) };
-  });
+  const ready = task.promise.then(async (pdf) => ({
+    pages: pdf.numPages,
+    ratio: await firstRatio(pdf),
+    draw: (number, box, onRatio) => drawPage(pdf, number, box, onRatio),
+  }));
   return { ready, close: () => void task.destroy().catch(() => {}) };
 }
 
@@ -82,8 +102,7 @@ function drawPage(pdf, number, box, onRatio) {
   const draw = async () => {
     page = await pdf.getPage(number);
     if (stopped) return;
-    const { width, height } = page.getViewport({ scale: 1 });
-    onRatio(height / width);
+    onRatio(ratioOf(page));
     shown = drawingOf(page, box);
     box.append(shown.canvas);
     watcher.observe(box);

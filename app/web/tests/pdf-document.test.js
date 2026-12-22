@@ -6,13 +6,15 @@ import { pathToFileURL } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
-import { brokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "./pdf-files.js";
+import { brokenPdf, firstPageBrokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "./pdf-files.js";
 
 const DIST = path.join(import.meta.dirname, "../node_modules/pdfjs-dist");
 
+const opening = (bytes) =>
+  getDocument({ data: new Uint8Array(bytes), useWasm: false, wasmUrl: `${pathToFileURL(DIST).href}/wasm/`, standardFontDataUrl: `${DIST}/standard_fonts/`, cMapUrl: `${DIST}/cmaps/` });
 /** Each page as `{size, at(x, y)}`: how light the dot at that part of the page is (0 black, 255 white). */
 async function draw(bytes) {
-  const task = getDocument({ data: new Uint8Array(bytes), useWasm: false, wasmUrl: `${pathToFileURL(DIST).href}/wasm/`, standardFontDataUrl: `${DIST}/standard_fonts/`, cMapUrl: `${DIST}/cmaps/` });
+  const task = opening(bytes);
   const pdf = await task.promise;
   const pages = [];
   for (let n = 1; n <= pdf.numPages; n += 1) {
@@ -31,6 +33,19 @@ async function draw(bytes) {
 describe("a PDF that never opens", () => {
   it.each([["a password", lockedPdf, "PasswordException"], ["nothing of a PDF inside", brokenPdf, "InvalidPDFException"]])("%s: pdf.js names it", async (_what, bytes, name) => {
     await expect(draw(bytes())).rejects.toMatchObject({ name });
+  });
+});
+
+// (The view keeps the other pages: src/ui/pdfDocument.js `firstRatio`.)
+describe("a PDF whose first page is damaged", () => {
+  it("opens, and only that page fails", async () => {
+    const task = opening(firstPageBrokenPdf());
+    const pdf = await task.promise;
+    expect(pdf.numPages).toBe(2);
+    await expect(pdf.getPage(1)).rejects.toThrow();
+    const { width, height } = (await pdf.getPage(2)).getViewport({ scale: 1 });
+    expect([width, height]).toEqual([400, 200]);
+    await task.destroy();
   });
 });
 
