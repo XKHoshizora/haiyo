@@ -977,6 +977,15 @@ export interface FriendsConfig {
    * line may stay unanswered.
    */
   groupRoomAt: number | null;
+  /**
+   * At this or more a person's line asks each Agent it is said to for an answer of their own (group-decision.ts `EACH_WORDINGS`): it is said
+   * to whoever scores this much too, and none of them gives a place up for what another has said. Null: the question is not asked, and a place falls away as after any other line.
+   */
+  groupEachAt: number | null;
+  /**
+   * An Agent adding something to what another Agent said: `on`, as shipped, lets it; `observe` only counts who would have; `off` does not
+   * ask. On since whole simulated talks end by themselves (docs/acceptance/agent-friends/group-ends.md).
+   */
   groupTalk: "off" | "observe" | "on";
   /**
    * An Agent bringing something up in a group that has gone quiet (agents/friends/group-start.ts), with START's waits and lease below.
@@ -1045,7 +1054,10 @@ export const friendsSchema = z
     // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md): the middle between a line to another person and one any Agent may take up.
     // On although the second held-out set broke its bound of none: 1 of 90 lines interrupted, against 14 left unanswered without the question.
     groupRoomAt: threshold(0.65),
-    groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
+    // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md): the zh wording meets the bounds from 0.55 to 0.7 on the tuning half; the
+    // held-out half, once, at 0.6: no mistake in 60.
+    groupEachAt: threshold(0.6),
+    groupTalk: z.enum(["off", "observe", "on"]).default("on"),
     // Measured 2026-12-23 (docs/acceptance/agent-friends/group-start.md). Tuning half: every step from 0.15 to 0.95 meets the bounds, and
     // 0.55 is the middle. Held-out half, once, at 0.55: nothing opened after a goodbye or a stop, nor in the 34 other places to leave
     // alone; 36 of 37 wanted openings. A site that set 0.9 for the question before this one keeps working: on the tuning half 0.9 meets

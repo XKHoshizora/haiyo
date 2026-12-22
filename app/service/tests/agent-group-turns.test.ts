@@ -16,7 +16,7 @@ const judge = scriptedJudge();
 const gateway = scriptedGateway();
 let searches = 0, refused = 0;
 const { app, db } = useApp({
-  ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true, fuse: 2, turnDelayMs: 0 },
+  ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true, fuse: 2, turnDelayMs: 0, groupTalk: "observe" },
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never }),
   models: gateway, judge, agentWorker: false, tools: true,
   logStream: { write(line) {
@@ -205,7 +205,7 @@ it("a pair spending the last of a share excludes its owner from group candidates
   expect(await eventCount(x.conversationId, "friend_share_reached")).toBe(1);
   expect((await row(id)).waiting).toEqual([y.id]);
   await say(b, id);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "room"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "room", "each"]);
   expect((await row(id)).waiting).toEqual([y.id]);
 });
 
@@ -900,7 +900,7 @@ it("a question to a spent Agent alone rests, even when another Agent is free", a
   await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0 }));
   await say(b, id, `@${x.handle} 你怎么看？`);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "each"]);
   expect(await eventCount(id, "friend_idle")).toBe(1);
   expect((await row(id)).waiting).toEqual([]);
   expect(await app.friends.tick()).toBe(0);

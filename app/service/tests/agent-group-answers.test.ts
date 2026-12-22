@@ -13,7 +13,7 @@ const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, {
-    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0 }, agentOthersRunsPerMinute: 100,
+    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "observe" }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
   }),
   models: gateway, judge, agentWorker: false, tools: true,
@@ -285,6 +285,57 @@ it("six Agents asked for one each all answer the person, although each has somet
   }
 });
 
+// The bench of whole conversations, 2026-12-23: whether anything is left to add cannot tell 「每人说一个」 from a question one answer settles.
+it.each([
+  ["each of them is asked for one of their own", 0.5, 4],
+  ["one answer will do", 0.49, 1],
+] as const)("with nothing left to add to the first answer, the others still answer only where %s", async (_, each, speakers) => {
+  const { id, owner, ids } = await makeGroup(4);
+  const friends = app.deps.config.friends;
+  const { groupEachAt } = friends;
+  friends.groupEachAt = 0.5;
+  try {
+    const before = judge.calls.length;
+    judge.answer(() => ({ hush: 0, closing: 0, room: 0, each, "addressed_*": 1, "adds_*": 0 }));
+    await say(owner, id, "说说周末想去哪儿。");
+    // One question more in a request that went out already, and no request more.
+    const asked = judge.calls.slice(before).map((c) => c.questions.map((q) => q.key));
+    expect([asked.length, asked.flat().filter((k) => k === "each").length, asked[0]!.includes("each")]).toEqual([4, 1, true]);
+    expect(await waiting(id)).toEqual(ids);
+    judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0 }));
+    const later = judge.calls.length;
+    for (const speaker of ids.slice(0, speakers)) await answer(id, speaker);
+    expect(await waiting(id)).toEqual([]);
+    expect(await app.friends.tick()).toBe(0);
+    const again = judge.calls.slice(later).filter((c) => c.questions[0]!.key === "adds_waiting").length;
+    expect(again).toBe(speakers === 1 ? 3 : 0);
+    // Whom it answers and how it is paid are as for any question of a person's.
+    const runs = await db.query("select triggered_by, group_cause -> 'each' as each, group_cause ->> 'why' as why from agent_runs where conversation_id = $1", [id]);
+    expect(runs.rows).toEqual(Array(speakers).fill({ triggered_by: "human", each: speakers === 1 ? null : true, why: "addressed" }));
+  } finally {
+    friends.groupEachAt = groupEachAt;
+  }
+});
+
+it("two of four asked for one each both answer, and a third who only had something to add gives its place up as before", async () => {
+  const { id, owner, ids } = await makeGroup(4);
+  const friends = app.deps.config.friends;
+  const { groupEachAt } = friends;
+  friends.groupEachAt = 0.5;
+  try {
+    judge.answer(() => ({ hush: 0, closing: 0, room: 0, each: 1, addressed_0: 1, addressed_1: 0.95, "addressed_*": 0.2, adds_2: 0.9, "adds_*": 0 }));
+    await say(owner, id, "你们俩都说说吧。");
+    expect(await waiting(id)).toEqual(ids.slice(0, 3));
+    judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0 }));
+    await answer(id, ids[0]!);
+    expect(await waiting(id)).toEqual(ids.slice(1, 3));
+    await answer(id, ids[1]!);
+    expect(await waiting(id)).toEqual([]);
+  } finally {
+    friends.groupEachAt = groupEachAt;
+  }
+});
+
 it.each(["on", "observe"] as const)("an Agent with nothing left for the person may still add to the line before it, when additions are switched %s", async (talk) => {
   const { id, owner, ids } = await makeGroup(3);
   const friends = app.deps.config.friends;
@@ -478,8 +529,8 @@ it.each([3, 9])("a question to everybody gives each candidate one answer and nev
   expect(requests.length).toBe(Math.min(6, size));
   expect(requests.every((r, i) => JSON.parse(r.state).x === members[i]!.name)).toBe(true);
   const keys = requests.flatMap((r) => r.questions.map((q) => q.key));
-  expect(keys.filter((k) => k === "hush" || k === "closing")).toEqual(["hush", "closing"]);
-  expect(keys).toHaveLength(Math.min(6, size) * 2 + 2);
+  expect(keys.filter((k) => !/^(addressed|adds)_/.test(k))).toEqual(["hush", "closing", "each"]);
+  expect(keys).toHaveLength(Math.min(6, size) * 2 + 3);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {

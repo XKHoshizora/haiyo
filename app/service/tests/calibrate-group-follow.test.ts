@@ -62,6 +62,83 @@ it("--room is no pass with a call lost, and the held-out half needs its file, a 
   expect(offline).not.toHaveBeenCalled();
 });
 
+// ───────── --each
+
+type EachFile = { casts: Array<{ id: string; heldout: boolean }>; lines: Array<{ id: string; cast: string; class: string; message: string }> };
+const eachFile = JSON.parse(readFileSync(new URL("../calibration/group-each.json", import.meta.url), "utf8")) as EachFile;
+const wantsEach = new Set(["round", "all", "vote", "pair"]);
+/** `zh` tells them apart but for the 「大家觉得呢」 kind, half sure; `en` hears one from each in everything, `others` in nothing. */
+const eachJudge = () => scriptedJudge().answer((state, questions) => {
+  const { latest } = JSON.parse(state) as { latest: { text: string } };
+  const { class: kind } = eachFile.lines.find((l) => l.message === latest.text)!;
+  return Object.fromEntries(questions.map((q) => [q.key, q.key === "each_zh" ? (wantsEach.has(kind) ? 0.8 : kind === "opinion" ? 0.4 : 0.1) : q.key === "each_en" ? 1 : 0]));
+});
+
+it("--each asks every wording in the one request that asks about the line, sixty in all, and keeps the middle of the steps that hold", async () => {
+  const judge = eachJudge();
+  const rows: Record<string, any>[] = [];
+  expect(await calibrate(["--each", "--tune"], (r) => rows.push(r), () => judge)).toBe(true);
+  expect(judge.calls).toHaveLength(60);
+  for (const c of judge.calls) expect(c.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "each_zh", "each_en", "each_others"]);
+  const at = (wording: string, step: number) => rows.find((r) => r.event === "group_each_tune" && r.wording === wording && r.at === step)!;
+  expect(at("zh", 0.5)).toMatchObject({ missed: 0, crowded: 0, loose: 0, lost: 0, met: true, wrong: [] });
+  expect(at("zh", 0.4)).toMatchObject({ missed: 0, crowded: 0, loose: 7, met: false });
+  expect(at("zh", 0.85)).toMatchObject({ missed: 24, met: false });
+  expect(at("en", 0.5)).toMatchObject({ missed: 0, crowded: 22, loose: 14, met: false });
+  const chosen = Object.fromEntries(rows.filter((r) => r.event === "group_each_chosen").map((r) => [r.wording, r.chosen]));
+  expect(chosen).toEqual({ zh: { at: 0.6, errors: 0, steps: 8 }, en: null, others: null });
+  // Ids and numbers alone, and of the tuning half alone.
+  const said = JSON.stringify(rows);
+  for (const line of eachFile.lines) expect(said.includes(line.message)).toBe(false);
+  const heldout = new Set(eachFile.casts.filter((c) => c.heldout).map((c) => c.id));
+  const kept = eachFile.lines.filter((l) => heldout.has(l.cast)).map((l) => l.id);
+  expect(kept).toHaveLength(60);
+  expect(rows.some((r) => kept.includes(r.id))).toBe(false);
+});
+
+it("--each is no pass with a call lost, and the held-out half is judged once at one wording and threshold", async () => {
+  const offline = vi.fn(() => { throw new Error("unexpected judge"); });
+  const emit = vi.fn();
+  expect(await calibrate(["--each", "--check"], emit, offline)).toBe(true);
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ event: "group_each_check", lines: 120, heldout: 60, each: 48 }));
+  for (const args of [["--heldout"], ["--heldout", "--at", "0.5", "--wording", "noReply"], ["--tune", "--at", "0.5"], ["--room", "--check"]]) await expect(calibrate(["--each", ...args], () => {}, offline)).rejects.toThrow(/Use --check/);
+  expect(offline).not.toHaveBeenCalled();
+  const judge = eachJudge();
+  const rows: Record<string, any>[] = [];
+  expect(await calibrate(["--each", "--heldout", "--at", "0.6", "--wording", "zh"], (r) => rows.push(r), () => judge)).toBe(true);
+  expect(rows.filter((r) => r.event).map((r) => [r.event, r.at, r.met])).toEqual([["group_each_heldout", 0.6, true]]);
+  let calls = 0;
+  const losing = { ask: async (...args: Parameters<typeof judge.ask>) => (++calls === 2 ? Promise.reject(new Error("down")) : judge.ask(...args)) };
+  rows.length = 0;
+  expect(await calibrate(["--each", "--heldout", "--at", "0.6", "--wording", "zh"], (r) => rows.push(r), () => losing)).toBe(false);
+  expect(rows.at(-1)).toMatchObject({ lost: 1, met: false });
+  expect(JSON.stringify(rows)).not.toContain("down");
+});
+
+it("--each --blind sends the service's own questions about every line and counts each way its decision can be wrong", async () => {
+  type Line = { message: string; each: boolean; to: string[] };
+  const { lines } = JSON.parse(readFileSync(new URL("../calibration/group-each-blind.json", import.meta.url), "utf8")) as { lines: Line[] };
+  const run = async (each: (line: Line) => number, meant: (line: Line, name: string) => number) => {
+    const judge = scriptedJudge().answer((state, questions) => {
+      const seen = JSON.parse(state) as { latest: { text: string }; x: string };
+      const line = lines.find((l) => l.message === seen.latest.text)!;
+      return Object.fromEntries(questions.map((q) => [q.key, q.key === "each" ? each(line) : q.key.startsWith("addressed_") ? meant(line, seen.x) : 0]));
+    });
+    const rows: Record<string, unknown>[] = [];
+    const ok = await calibrate(["--each", "--blind"], (r) => rows.push(r), () => judge);
+    expect(rows).toHaveLength(81);
+    for (const { message } of lines) expect(JSON.stringify(rows)).not.toContain(message);
+    expect(judge.calls[0]!.questions.map((q) => q.key)).toEqual(expect.arrayContaining(["hush", "closing", "room", "each"]));
+    return { ok, ...rows.at(-1) };
+  };
+  const right = (line: Line, name: string) => (line.to.includes(name) ? 0.7 : 0.4);
+  expect(await run((l) => (l.each ? 0.6 : 0.1), right)).toMatchObject({ ok: true, short: 0, astray: 0, crowded: 0, loose: 0, lost: 0, wrong: [] });
+  expect(await run(() => 0.59, right)).toMatchObject({ ok: false, short: 40, crowded: 0 });
+  // Eight lines ask the Agents for nothing (`aside`) and get a place only when they are taken for the ones spoken to.
+  expect(await run(() => 1, right)).toMatchObject({ ok: false, short: 0, astray: 0, crowded: 24, loose: 8 });
+  expect(await run(() => 1, () => 1)).toMatchObject({ ok: false, short: 0, astray: 14, crowded: 24, loose: 16 });
+});
+
 it("sweeps tuning twice and evaluates the disjoint held-out half only at the chosen threshold", async () => {
   const judge = scriptedJudge().answer(() => ({ follow: 0.7 }));
   const rows: Record<string, unknown>[] = [];
