@@ -2,10 +2,19 @@ import { PREVIEW_LINES, shorten, type DocumentPreview } from "../making/document
 import { PREVIEW_CELL_MAX, PREVIEW_COLUMNS, PREVIEW_ROWS, shortenCell, type Preview } from "../making/table.ts";
 import type { ReadKind } from "./launch.ts";
 
+/**
+ * A picture, a sound, a video or a PDF somebody sent has no text here: neither a preview nor a view of it as text. The web shows an SVG by
+ * name as a drawing even when the sniffer kept its markup opaque. (`mime`: absent on a message from before it was kept.)
+ */
+export const withoutText = (file: { inline: boolean; name: string; mime?: string | undefined }): boolean =>
+  file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime ?? "") || file.mime === "application/pdf";
+
 /** Undo xlsx.ts's escaping in one pass so a literal backslash followed by a letter stays literal. */
 function unescapeCell(value: string): string {
   return value.replace(/\\([tn\\])/g, (_, c) => (c === "t" ? "\t" : c === "n" ? "\n" : "\\"));
 }
+
+const blank = (s: string): boolean => s.trim() === "";
 
 /** A page can end in the middle of a sheet. Even a complete page gives no counts for the workbook. */
 function workbook(lines: string[]): Preview | null {
@@ -18,15 +27,17 @@ function workbook(lines: string[]): Preview | null {
       continue;
     }
     if (!sheet || !/^\d+\t/.test(line)) continue;
-    const row = line.split("\t", PREVIEW_COLUMNS + 1).slice(1).map(unescapeCell);
-    if (!kept.length && row.every((s) => s.trim() === "")) continue;
-    kept.push(row.map((s) => shortenCell(s, PREVIEW_CELL_MAX)));
+    const row = line.split("\t").slice(1).map(unescapeCell);
+    if (!kept.length && row.every(blank)) continue;
+    kept.push(row);
     if (kept.length === PREVIEW_ROWS + 1) break;
   }
-  const [columns, ...rows] = kept;
+  // A table that starts in column B is shown from there, not beside an empty column.
+  const left = Math.min(...kept.map((row) => row.findIndex((s) => !blank(s))).filter((at) => at >= 0));
+  const [columns, ...rows] = kept.map((row) => row.slice(left, left + PREVIEW_COLUMNS).map((s) => shortenCell(s, PREVIEW_CELL_MAX)));
   if (!columns) return null;
   // A merged heading can occupy just A1 above a table several columns wide.
-  const width = Math.max(...kept.map((r) => r.length));
+  const width = Math.max(columns.length, ...rows.map((r) => r.length));
   while (columns.length < width) columns.push("");
   return { columns, rows };
 }

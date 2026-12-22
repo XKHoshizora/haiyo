@@ -17,7 +17,7 @@ import { discardBlob, holdBlob } from "./pending.ts";
 import { readingLauncher } from "./reading/gate.ts";
 import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.ts";
 import { readPage, type Page, type PageFailure } from "./reading/page.ts";
-import { previewFromText } from "./reading/preview.ts";
+import { previewFromText, withoutText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
 import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
@@ -292,9 +292,6 @@ export const PREVIEW_CHARS = 8_000;
 /** How long a person's view of a file may take, the wait for the reader included, and the most of the file it shows (code points). */
 export const VIEW_WAIT_MS = 10_000;
 export const VIEW_CHARS = 16_000;
-
-/** A picture, a sound, a video or a PDF has no text here. The web shows an SVG by name as a drawing even when the sniffer kept its markup opaque. */
-const withoutText = (file: Downloadable) => file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime) || file.mime === "application/pdf";
 
 /**
  * The file's first `chars` characters by a read that gives way: it waits behind other such reads, never behind an Agent's, and an

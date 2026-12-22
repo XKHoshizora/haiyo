@@ -14,6 +14,7 @@ import { withdrawnLabels } from "../site-config.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { previewsOf } from "../attachments/making/store.ts";
+import { withoutText } from "../attachments/reading/preview.ts";
 import { inputsSeenBy, picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
@@ -683,8 +684,9 @@ export async function toWireForReaders(
   // A preview travels only with the message that owns the file. All readers share one lookup for uploads and made files.
   const files = msgs.flatMap((m) => {
     if (!shownToAnyone.has(m.id) || m.body.removed === true) return [];
-    const attached = m.kind === "file" ? attachmentsOf(m.body) : m.kind === "text" ? replyFilesOf(m.body) : [];
-    return attached.filter((f) => !f.inline).map((f) => ({ id: f.id, messageId: m.id }));
+    // (An Agent's reply: a PDF it made has one, its title and pages.)
+    const attached = m.kind === "file" ? attachmentsOf(m.body).filter((f) => !withoutText(f)) : m.kind === "text" ? replyFilesOf(m.body) : [];
+    return attached.map((f) => ({ id: f.id, messageId: m.id }));
   });
   const previews = await previewsOf(q, files);
   // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
