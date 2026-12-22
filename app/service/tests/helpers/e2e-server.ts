@@ -5,6 +5,7 @@
 // (neither a model nor the judgement model). It is test code only: the production
 // build compiles src/ alone (tsconfig.build.json), and it refuses to start unless NODE_ENV is `test` and its database
 // is one whose name ends in `_e2e` (tests/e2e-entry.test.ts).
+import type { AgentPortDeps } from "../../src/agents/port/types.ts";
 import { buildApp } from "../../src/app.ts";
 import { loadConfig, type Config } from "../../src/config.ts";
 import { catalogue, replaceCatalogue } from "../../src/providers/catalogue.ts";
@@ -99,6 +100,10 @@ if (process.env.E2E_CATALOGUE_COSTS) {
 }
 // (NODE_ENV=test silences the app's own log; the suite keeps it, as src/server.ts would write it.)
 const app = await buildApp({ config }, { allowInsecureLocal: true, logStream: process.stdout });
+// E2E_EXTERNAL_MAY_ASK=1: an external Agent's own reply is offered `ask_agent` on THIS service (the port's `externalMayAsk`, "tests lift it") —
+// for the live check that decides whether the source's gate opens (scripts/dev/live/ext-errands-local.mjs, E-ERR I1–I4). The constant
+// `EXTERNAL_MAY_ASK` and the site stay as they are: nothing in src/ reads this variable.
+if (process.env.E2E_EXTERNAL_MAY_ASK === "1") (app.agentPort as unknown as { deps: AgentPortDeps }).deps.externalMayAsk = true;
 
 const shutdown = async (): Promise<void> => {
   await app.close();
