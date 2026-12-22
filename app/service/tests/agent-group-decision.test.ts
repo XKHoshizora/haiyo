@@ -54,6 +54,15 @@ it("only a resolved call reaches a quiet Agent and neither a call nor a name bri
   expect(decideLine(called, votes({ hush: 0.5, closing: 0 }), true, settings).picks).toEqual([]);
 });
 
+// 2026-12-23: the judgement model's account was out of money, and nobody a person called in a group of Agents answered, for hours.
+it("whom a person called answers though nobody can say whether the line asked for quiet; nobody else does", () => {
+  const some = candidates(roster, "9", "", [roster[1]!.id]).slice(0, 3);
+  for (const unknown of [null, votes({}), votes({ closing: 0, room: 1, each: 1, "addressed_0": 1, "addressed_1": 1, "addressed_2": 1, "adds_2": 1 })]) {
+    expect(decideLine(some, unknown, true, { ...settings, groupRoomAt: 0.5, groupEachAt: 0.5 }).picks.map((p) => [p.id, p.why])).toEqual([[roster[1]!.id, "called"]]);
+  }
+  expect(decideLine(candidates(roster, "9", "", []).slice(0, 3), votes({ closing: 0, room: 1 }), true, { ...settings, groupRoomAt: 0.5 }).picks).toEqual([]);
+});
+
 it("a closing line starts no turn by address for a person or an Agent and an addition always needs an open line", () => {
   const one = candidates(roster, "9", "", []).slice(0, 1);
   for (const [addressed, adds, closing, why] of [

@@ -2970,7 +2970,8 @@ It acts only for a message its owner TYPED (a text message the reply answers: ne
 anyone else's request is answered `owner_only`. Before a timer is saved (`set`, `change`) the decision model is asked one question about
 the timer proposed itself — its task (`what`) and its time — against that message: did the owner ask for this timer? Each timer is asked
 about alone, so instructions pasted beside a real request authorise nothing. Counted as the friends' judge calls are; yes above 0.7 saves
-it, anything else (no, unsure, no answer) saves nothing and the model is told so (`unsure`). `what` is required: the Agent's own few words,
+it, no or unsure saves nothing and the model is told so (`unsure`), and so does no answer, said as what it is (`unchecked`: the owner is
+asked to say it again later, not to explain). `what` is required: the Agent's own few words,
 never the owner's sentence copied. The next moment is counted in the
 OWNER's zone (`accounts.time_zone`): a clock time a spring-forward night skips moves on by the gap, one that happens twice is the first,
 day 31 is the last day of a shorter month; relative times count from the owner's message, and one message makes one running timer per
@@ -6475,7 +6476,7 @@ for the line and reserves any increase before asking.
 
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
-| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. |
+| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called answer. |
 | `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |

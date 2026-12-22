@@ -202,10 +202,11 @@ export function decideLine(
     const a = answers?.get(key);
     return a?.type === "noul" ? a.p : null;
   };
-  // A person's possible stop still holds the whole room quiet until we know otherwise. After that
-  // a call needs no answer from the judge. An address needs no opinion about anyone's addition,
-  // and only an addition needs positive evidence that the exchange is still open.
-  if (person && toldToStop(answers, rules) !== false) return { picks: [] };
+  // A person's request for quiet empties the room. While nobody can say whether the line was one, only those the person called answer:
+  // silence would leave them without a word for as long as the judge is away, and one answer too many to a 「别说了」 is the smaller harm.
+  // An address needs no opinion about anyone's addition, and only an addition needs positive evidence that the exchange is still open.
+  const stop = person ? toldToStop(answers, rules) : false;
+  if (stop === true) return { picks: [] };
   const end = score("closing");
   const closing = end !== null && end >= rules.groupClosingAt;
   // Asked for one from each, whoever the line is said to is found at that question's own, lower number. The higher one keeps Agents out of
@@ -221,6 +222,7 @@ export function decideLine(
       ranked.push({ id: m.id, why: "called", p: 1 });
       continue;
     }
+    if (stop === null) continue;
     // Thanks, agreement or a goodbye really can be said to the whole room, but it asks for nothing: answering an Agent's in
     // kind would ask everyone again, and a person's 「哈哈不错」 after three ideas drew three more answers (measured with
     // scripts/calibrate-group-quotes.ts: 16 unwanted answers on 6 such lines; none of 132 labelled person lines that were a
@@ -238,7 +240,7 @@ export function decideLine(
   // far it is said to that Agent and how sure that Agent has something of its own to say count alike, and an even score goes by the
   // candidates' order. It is put to them, so it is an address, whether or not they take part by themselves. A second is free to add.
   const room = score(ROOM);
-  if (person && !ranked.length && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt) {
+  if (person && stop === false && !ranked.length && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt) {
     const suits = options.map((m, i) => ({ id: m.id, why: "addressed" as const, p: (score(`addressed_${i}`) ?? 0) + (score(`adds_${i}`) ?? 0) }));
     ranked.push(...suits.sort((a, b) => b.p - a.p).slice(0, 1));
   }

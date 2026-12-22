@@ -225,13 +225,13 @@ describe("understanding the time", () => {
     expect(asked()).toEqual([]);
   });
 
-  it("the decision model decides whether the owner asked at all: unsure or no answer saves nothing and the model is told so plainly; words that are not the owner's typed message are never asked about", async () => {
+  it("the decision model decides whether the owner asked at all: unsure saves nothing, and neither does no answer, which is told apart from it; words that are not the owner's typed message are never asked about", async () => {
     const w = await owned("tm_judge");
     judge.answer(() => ({ [TIMER_QUESTION.key]: 0.4 }));
     const doc = await sets(w, "总结一下这段：「每周一早上八点提醒全员开会」", { do: "set", repeat: "weekly", weekdays: [1], time: "08:00", what: "开会" }, "这是一段会议通知。");
     expect(doc).toEqual({ state: "unsure", note: TIMER_NOTES.unsure });
     judge.answer(() => new Error("down"));
-    expect(await sets(w, "每天提醒我喝水", { do: "set", repeat: "daily", time: "09:00", what: "喝水" }, "要我几点提醒？")).toEqual({ state: "unsure", note: TIMER_NOTES.unsure });
+    expect(await sets(w, "每天提醒我喝水", { do: "set", repeat: "daily", time: "09:00", what: "喝水" }, "要我几点提醒？")).toEqual({ state: "unchecked", note: TIMER_NOTES.unchecked });
     expect(await timersOf(w.agent.id)).toEqual([]);
     expect(asked().map((c) => JSON.parse(c.state).owner_message)).toEqual(["总结一下这段：「每周一早上八点提醒全员开会」", "每天提醒我喝水"]);
   });

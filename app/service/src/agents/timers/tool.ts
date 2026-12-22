@@ -16,7 +16,8 @@ import { TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
  * - Whether: before a timer is saved (`set`, `change`), the site's decision model is asked ONE question about the timer proposed itself
  *   — what is to be done, and when — against that typed message (`TIMER_QUESTION`; never a file, a page or anyone else's words): did the
  *   owner ask for this timer? Each timer is asked about alone: a real request authorises its own, never instructions pasted beside it. Yes
- *   above `TIMER_YES` saves it; no, unsure or no answer saves nothing, and the model is told so plainly (`unsure`), so it can ask. The
+ *   above `TIMER_YES` saves it; no or unsure saves nothing, and the model is told so plainly (`unsure`), so it can ask; no answer saves
+ *   nothing either and is told apart (`unchecked`): asking the owner again would only end the same way. The
  *   question is counted as the friends' judge calls are (friends/judge.ts, its `guard` bucket and the site's day). With no decision model
  *   the tool is not offered at all (tools/index.ts).
  * - What: the Agent's own note of the task (`what`, a few words) — required: it is what the owner is asked about, what is done at the hour
@@ -127,11 +128,11 @@ async function askedFor(
   call: { text: string; at: Date },
   zone: string,
   proposed: { what: string; rule: Rule; from?: Rule },
-): Promise<boolean> {
+): Promise<"asked" | "unsure" | "unchecked"> {
   const judge = { ...deps.judge, db: deps.db };
-  if ((await reserveFriendCalls(judge, ownerId, 1, "guard")) !== null) return false;
+  if ((await reserveFriendCalls(judge, ownerId, 1, "guard")) !== null) return "unchecked";
   const answer = (await askFriendJudge(judge, timerAsked(call.text, call.at, zone, proposed), [TIMER_QUESTION]))?.get(TIMER_QUESTION.key);
-  return answer?.type === "noul" && answer.p > TIMER_YES;
+  return answer?.type !== "noul" ? "unchecked" : answer.p > TIMER_YES ? "asked" : "unsure";
 }
 
 /** One call of `timer` for `scope`'s reply. `noted` hears each timer the call set or changed (its reply's line goes under it). */
@@ -174,7 +175,8 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     if (what === "") return { output: { error: NEED.what } };
     const count = countFrom({ rule, last_on: null }, clock, now);
     if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
-    if (!(await askedFor(deps, scope.ownerId, call, zone, { what, rule }))) return { output: { state: "unsure", note: TIMER_NOTES.unsure } };
+    const said = await askedFor(deps, scope.ownerId, call, zone, { what, rule });
+    if (said !== "asked") return { output: { state: said, note: TIMER_NOTES[said] } };
     const done = await db.tx((t) =>
       createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, said: cut(call.text, SAID_MAX), saidSeq: call.seq, count }),
     );
@@ -205,7 +207,8 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   if (typeof rule === "string") return { output: { error: rule } };
   const count = countFrom({ rule, last_on: seen.last_on }, clock, now);
   if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
-  if (!(await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) }))) return { output: { state: "unsure", note: TIMER_NOTES.unsure } };
+  const said = await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) });
+  if (said !== "asked") return { output: { state: said, note: TIMER_NOTES[said] } };
   const changed = await db.tx(async (t) => {
     const row = await timerByNumber(t, scope.agentId, number!, room);
     if (row === null || row.id !== seen.id || JSON.stringify(row.rule) !== JSON.stringify(seen.rule)) return null;
