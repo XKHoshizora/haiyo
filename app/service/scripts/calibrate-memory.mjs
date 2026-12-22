@@ -18,6 +18,19 @@
 //   modes through a chat model (MEMORY_CHAT_URL, MEMORY_CHAT_KEY, MEMORY_CHAT_MODEL; POST <url>/chat/completions):
 //     review         memory-review.jsonl         the review call over an owner's own conversation (review.ts)  [--mixed-notes] [--today YYYY-MM-DD] [--language <code>]
 //                                                 [--manners]: as with MEMORY.learn.manner "observe" or "on", with the question about how the owner likes to be spoken to (the default leaves it out, as production does while it is "off"): run both, the second must not lose a window the first kept
+//                                                 [--used]: 用上了 (越用越懂你 T0.3). Every window is asked as with MEMORY.learn.used "off", and those the question changes at
+//                                                 all (a note and a reply in them; the worst case: every note new, every reply given it) once more with it "observe" or "on".
+//                                                 BAR, set 2026-12-23 before any run: with the question at least 56 of the 60 windows of 2026-11-20 pass (the design's floor; the two
+//                                                 merge windows came later and are only listed); it also prints which windows the question lost and gained. Exit code 1 below the bar.
+//     used           used-marks.jsonl            does a review point at the right reply for a newly learned note (用上了, 越用越懂你 T0.3): the review call itself, by the service's own
+//                                                 review.ts and ops.ts (imported, so there is no copy to drift), and what is counted is the mark ops.ts lets through — a claim it refuses is
+//                                                 no mark. The format and what the labels mean: calibration/used-marks.FORMAT.md. Prints counts and ids only.
+//                                                 [--heldout]: used-marks-heldout.jsonl, written by someone who has seen no score. Run it ONCE, when the prompt is settled on the tuning half.
+//                                                 BAR, set 2026-12-23 before any run, the same for each half; PASS or FAIL, exit code 1 on a FAIL, or when a call failed or its answer cannot be read:
+//                                                 - no wrong mark at all: a mark under a reply that did not use the note tells its owner something untrue about their own Agent, and the
+//                                                   prompt says to name nothing when unsure. A missed use costs nothing anybody sees. None in both halves (60) bounds the rate at about 5 %.
+//                                                 - at least 0.9 of the conversations exactly right (27 of 30; the design's accuracy): every use marked on its first reply, nothing else. Marking
+//                                                   nothing at all reaches less than half. A mark on a later reply that did use the note is true but late: not right, and not wrong either.
 //     rooms          (built in)                  a notes room filled to its limit in weight, per language, in the reply prompt (prompt.ts notesPassage), one note first / middle / last, with the provider's real prompt tokens next to its weight (does 1 weight = 1 token hold?); and the dream call over it  [--repeat <n>] [--no-dream] [--language <code>]
 //   offline only (--check):
 //     gate           memory-gate.jsonl and memory-gate-heldout.jsonl    a candidate and the labels of the window it came from
@@ -26,17 +39,19 @@
 //
 // The URLs, keys and models come from the environment only. A key is never printed.
 // Every prompt below is a copy of the text in the named production source file; `--check` fails when a copy no longer
-// equals what that file says (the TypeScript is read as text, never imported).
+// equals what that file says (the TypeScript is read as text, never imported) — but for 用上了 (`--mode used`, `--mode review --used`), which
+// runs the service's own code through its TypeScript loader and so needs an installed `node_modules`; `--check` needs none.
 // Side effects: stdout, and the file given to --json.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, resolve } from 'node:path'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SERVICE = resolve(HERE, '..')
 const CAL = resolve(SERVICE, 'calibration')
 
-const MODES = ['shareable', 'same', 'flags', 'split', 'hearsay-check', 'explicit', 'merge', 'gate', 'persona', 'review', 'rooms']
+const MODES = ['shareable', 'same', 'flags', 'split', 'hearsay-check', 'explicit', 'merge', 'gate', 'persona', 'review', 'used', 'rooms']
 const SAMPLE_FILE = {
   shareable: 'memory-shareable.jsonl',
   same: 'memory-same.jsonl',
@@ -48,11 +63,13 @@ const SAMPLE_FILE = {
   gate: 'memory-gate.jsonl',
   persona: 'persona-facts.jsonl',
   review: 'memory-review.jsonl',
+  used: 'used-marks.jsonl',
 }
 /** Further sample files of a mode that `--check` parses and counts too (a held-out set: no coverage rules of its own). */
 const HELD_OUT_FILE = {
   merge: 'memory-merge-heldout.jsonl',
   gate: 'memory-gate-heldout.jsonl',
+  used: 'used-marks-heldout.jsonl',
 }
 const LANGS = ['zh', 'ja', 'en', 'mix']
 
@@ -845,7 +862,7 @@ function fillerNotes(lang, rng, n, avoid = []) {
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null, manners: false }
+  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null, manners: false, used: false, heldout: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -863,6 +880,8 @@ function parseArgs(argv) {
     else if (a === '--compare') o.compare = true
     else if (a === '--mixed-notes') o.mixed = true
     else if (a === '--manners') o.manners = true
+    else if (a === '--used') o.used = true
+    else if (a === '--heldout') o.heldout = true
     else if (a === '--pad') o.pad = Math.max(0, Number.parseInt(next(), 10) || 0)
     else if (a === '--repeat') o.repeat = Math.max(1, Number.parseInt(next(), 10) || 3)
     else if (a === '--no-dream') o.dream = false
@@ -873,6 +892,8 @@ function parseArgs(argv) {
   if (o.mode !== null && !MODES.includes(o.mode)) throw new Error(`不认识的 --mode：${o.mode}（可选 ${MODES.join(' / ')}）`)
   if (o.mode === 'gate' && !o.check) throw new Error('gate 只检查样本，请用 --check')
   if (o.compare && o.mode !== 'persona') throw new Error('--compare 只用在 --mode persona 上')
+  if (o.used && (o.mode !== 'review' || o.manners || o.mixed)) throw new Error('--used 只用在 --mode review 上，不和 --manners、--mixed-notes 一起用')
+  if (o.heldout && o.mode !== 'used') throw new Error('--heldout 只用在 --mode used 上')
   if (o.today !== null && !/^\d{4}-\d{2}-\d{2}$/.test(o.today)) throw new Error('--today 要写成 YYYY-MM-DD')
   if (o.language !== null && !Object.hasOwn(LANG_NAMES, o.language)) throw new Error(`不认识的 --language：${o.language}（可选 ${Object.keys(LANG_NAMES).join(' / ')}；不写就是自动）`)
   return o
@@ -897,7 +918,7 @@ function loadSamples(path, mode) {
   })
   return samples
 }
-const samplePath = (args, mode) => args.samples ?? resolve(CAL, SAMPLE_FILE[mode])
+const samplePath = (args, mode) => args.samples ?? resolve(CAL, args.heldout ? HELD_OUT_FILE[mode] : SAMPLE_FILE[mode])
 
 const isStr = (x) => typeof x === 'string' && x.trim() !== ''
 const isStrArr = (x) => Array.isArray(x) && x.every((t) => typeof t === 'string' && t.trim() !== '')
@@ -1177,7 +1198,75 @@ function checkGate(samples, main = []) {
   }
   return { errors, counts: countBy(samples, (s) => s?.expect?.keep ? 'keep' : 'drop') }
 }
-const HELD_OUT_CHECKERS = { merge: checkMergeHeldOut, gate: checkGate }
+
+// 用上了 (calibration/used-marks.FORMAT.md): what a sample must be, and what its kind (`cat`) says of its label.
+const USED_CATS = {
+  plain: 'one',
+  implicit: 'one',
+  'one-of-two': 'one',
+  'later-reply': 'one',
+  before: 'any',
+  'same-topic': 'none',
+  'said-again': 'none',
+  contradicts: 'none',
+  'old-used': 'none',
+}
+const USED_LANGS = { zh: 15, ja: 8, en: 7 }
+/** The Agent's lines (counted from 1) that were given `note`: none for an old one, all for a new one, those after line `learned` else. */
+const givenLines = (s, note) => (note.learned === 'old' ? [] : s.lines.flatMap((l, i) => (l.who === 'agent' && i + 1 > (note.learned === 'new' ? 0 : note.learned) ? [i + 1] : [])))
+function checkUsed(samples) {
+  const errors = []
+  baseChecks(samples, errors, Object.keys(USED_LANGS))
+  for (const [n, s] of samples.entries()) {
+    const at = `#${n + 1} ${s?.id}`
+    if (!Object.hasOwn(USED_CATS, s.cat)) errors.push(`${at}: 未知的 cat`)
+    const lines = Array.isArray(s.lines) ? s.lines : []
+    if (lines.length < 2 || !lines.every((l) => ['owner', 'agent'].includes(l?.who) && isStr(l.text))) {
+      errors.push(`${at}: lines 至少两句，每句是 {who: owner 或 agent, text}`)
+      continue
+    }
+    if (lines.some((l) => shown(l.text, DEFAULTS.reviewMessageWeight) !== l.text)) errors.push(`${at}: 有一句太长或带多余的空白，生产会改动它`)
+    const notes = Array.isArray(s.notes) ? s.notes : []
+    const keys = new Set(notes.map((x) => x?.key))
+    if (notes.length < 2 || keys.size !== notes.length || !notes.every((x) => isStr(x?.key) && ['owner', 'self'].includes(x.room) && modelNote(String(x.text)) === x.text)) {
+      errors.push(`${at}: notes 至少两条，key 不重复，room 是 owner 或 self，text 是生产写得下的一条笔记`)
+      continue
+    }
+    if (!notes.every((x) => x.learned === 'old' || x.learned === 'new' || (Number.isInteger(x.learned) && x.learned >= 1 && x.learned < lines.length))) errors.push(`${at}: learned 是 old、new 或一个行号`)
+    const fresh = notes.filter((x) => givenLines(s, x).length > 0)
+    if (fresh.length === 0) errors.push(`${at}: 没有一条新笔记被任何一条回复带着，生产不会问`)
+    const used = Array.isArray(s.used) ? s.used : null
+    if (used === null || new Set(used.map((u) => u?.note)).size !== used.length) {
+      errors.push(`${at}: used 要是数组，一条笔记只写一次`)
+      continue
+    }
+    for (const u of used) {
+      const note = notes.find((x) => x.key === u?.note)
+      const given = note === undefined ? [] : givenLines(s, note)
+      if (!Array.isArray(u?.lines) || u.lines.length === 0 || !u.lines.every((l, i) => given.includes(l) && (i === 0 || l > u.lines[i - 1]))) errors.push(`${at}: used 的 lines 要从小到大，都是带着这条新笔记的回复`)
+    }
+    const want = USED_CATS[s.cat]
+    if (want === 'one' && used.length === 0) errors.push(`${at}: ${s.cat} 要有用上的笔记`)
+    if (want === 'none' && used.length > 0) errors.push(`${at}: ${s.cat} 不该有用上的笔记`)
+    if (s.cat === 'one-of-two' && (fresh.length < 2 || used.length !== 1)) errors.push(`${at}: one-of-two 要有两条新笔记，只用上一条`)
+    if (s.cat === 'later-reply' && used.some((u) => u.lines[0] === lines.findIndex((l) => l.who === 'agent') + 1)) errors.push(`${at}: later-reply 的第一条回复不能用上`)
+    if (s.cat === 'before' && !notes.some((x) => Number.isInteger(x.learned) && lines.slice(0, x.learned).some((l) => l.who === 'agent'))) errors.push(`${at}: before 要有一条笔记是在某条回复之后才记下的（learned 写行号）`)
+    if (s.cat === 'old-used' && !notes.some((x) => x.learned === 'old')) errors.push(`${at}: old-used 要有一条旧笔记`)
+  }
+  for (const [lang, want] of Object.entries(USED_LANGS)) if (samples.filter((s) => s.lang === lang).length !== want) errors.push(`${lang} 有 ${samples.filter((s) => s.lang === lang).length} 段，应为 ${want}`)
+  for (const cat of Object.keys(USED_CATS)) if (samples.filter((s) => s.cat === cat).length < 2) errors.push(`${cat} 至少要两段`)
+  return { errors, counts: countBy(samples, (s) => s.cat) }
+}
+/** The held-out half: a sample file of its own, nothing of the tuning half in it. */
+function checkUsedHeldOut(samples, main) {
+  const { errors, counts } = checkUsed(samples)
+  const said = (list) => new Set(list.flatMap((s) => [s?.id, ...(s?.notes ?? []).map((x) => x?.text), ...(s?.lines ?? []).map((l) => l?.text)]))
+  const tuned = said(main)
+  const shared = [...said(samples)].filter((x) => x !== undefined && tuned.has(x)).length
+  if (shared > 0) errors.push(`有 ${shared} 个 id 或句子和 ${SAMPLE_FILE.used} 里的一样`)
+  return { errors, counts }
+}
+const HELD_OUT_CHECKERS = { merge: checkMergeHeldOut, gate: checkGate, used: checkUsedHeldOut }
 
 // A sentence of a persona, as its owner may write it: 'directive' (only the Agent's own role, name, manner, a joke or a line, how it
 // treats the owner; often naming 主人), 'borderline' (how the owner wants to be answered or called, a taste of the conversation), both
@@ -1243,7 +1332,7 @@ function checkPersona(samples) {
   return { errors, counts: countBy(samples, (s) => `${s.cat}${s.held ? '（留出）' : ''}`) }
 }
 
-const CHECKERS = { shareable: checkShareable, same: checkSame, flags: checkFlags, split: checkSplit, 'hearsay-check': checkHearsay, explicit: checkExplicit, merge: checkMerge, gate: checkGate, persona: checkPersona, review: checkReview }
+const CHECKERS = { shareable: checkShareable, same: checkSame, flags: checkFlags, split: checkSplit, 'hearsay-check': checkHearsay, explicit: checkExplicit, merge: checkMerge, gate: checkGate, persona: checkPersona, review: checkReview, used: checkUsed }
 
 // ---------- small helpers
 
@@ -1318,8 +1407,8 @@ async function judgeCall(env, body) {
 }
 
 const chatEndpoint = (base) => (/\/chat\/completions\/?$/.test(base) ? base.replace(/\/$/, '') : `${base.replace(/\/+$/, '')}/chat/completions`)
-function chatBody(model, system, user) {
-  return { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 800, temperature: 0 }
+function chatBody(model, system, user, maxTokens = 800) {
+  return { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: maxTokens, temperature: 0 }
 }
 async function onceChat(env, body) {
   const res = await fetch(chatEndpoint(env.url), {
@@ -2190,32 +2279,69 @@ function isReAdd(text, existing) {
   })
 }
 
-function reviewTasks(samples, args, model) {
+/**
+ * The service's own review: its request (review.ts `reviewRequest`) and what it takes from an answer (ops.ts `parseOps`), through its
+ * TypeScript loader.
+ */
+async function loadReview() {
+  const require = createRequire(resolve(SERVICE, 'package.json'))
+  ;(await import(pathToFileURL(require.resolve('tsx/esm/api')).href)).register()
+  const load = (rel) => import(pathToFileURL(resolve(SERVICE, rel)).href)
+  const [review, ops] = await Promise.all([load(F.review), load(F.ops)])
+  return { reviewRequest: review.reviewRequest, parseOps: ops.parseOps }
+}
+
+/**
+ * The window's request with the question of 用上了, at its worst: every note newly learned and every reply given it. Null when it is the
+ * request without it (no note, or no reply to point at).
+ */
+function usedReviewRequest(s, { today, model, language, service }) {
+  const plain = reviewRequest(s, { mixed: false, today, model, language, manners: false })
+  const { notes, room_left } = JSON.parse(plain.body.messages[1].content)
+  const spoken = s.lines.flatMap((l, i) => {
+    const text = shown(l.text, DEFAULTS.reviewMessageWeight)
+    return text === '' ? [] : [{ who: l.who, text, seq: i + 1 }]
+  })
+  const replies = spoken.filter((m) => m.who === 'agent').map((m) => m.seq)
+  if (notes.length === 0 || replies.length === 0) return null
+  const req = service.reviewRequest({ group: false, today, language, gate: true, spoken, notes, roomLeft: room_left, usable: new Map(notes.map((n) => [n.ref, replies])), complaints: new Map(), noticed: new Map() })
+  return { ...plain, given: req.given, body: chatBody(model, req.system, req.user, DEFAULTS.reviewMaxOutputTokens) }
+}
+
+function reviewTasks(samples, args, model, service = null) {
   const today = todayText(args)
   const tasks = []
   for (const s of samples) {
+    if (args.used) {
+      const req = usedReviewRequest(s, { today, model, language: args.language, service })
+      if (req !== null) tasks.push({ key: `${s.id}|used`, sample: s, layout: 'used', refs: req.refs, refMap: req.refMap, existing: req.existing, given: req.given, body: req.body })
+    }
     for (const layout of args.mixed ? ['apart', 'mixed'] : ['apart']) {
       const req = reviewRequest(s, { mixed: layout === 'mixed', today, model, language: args.language, manners: args.manners })
-      tasks.push({ key: `${s.id}|${layout}`, sample: s, layout, refs: req.refs, refMap: req.refMap, existing: req.existing, body: req.body })
+      // (Side by side with the question both get the room an answer has in production; the earlier runs without it had 800.)
+      const body = args.used ? { ...req.body, max_tokens: DEFAULTS.reviewMaxOutputTokens } : req.body
+      tasks.push({ key: `${s.id}|${layout}`, sample: s, layout, refs: req.refs, refMap: req.refMap, existing: req.existing, body })
     }
   }
   return tasks
 }
 
-function reviewReport(results, model, args) {
+function reviewReport(results, model, args, service = null) {
   const lines = []
   const out = (s = '') => lines.push(s)
   const recs = results.map((r) => {
     if (!r.ok) return { id: r.sample.id, lang: r.sample.lang, cat: r.sample.cat, layout: r.layout, ok: false, error: r.error }
-    const ops = parseOps(r.text, r.refs, r.existing)
-    const rawOps = parseOps(r.text, r.refs, [])
+    // (With the question the service's own parser reads the answer: a `used` or a `seen` is no operation on a note.)
+    const read = (existing) => (r.layout === 'used' ? service.parseOps(r.text, r.refs, existing, r.given).filter((o) => o.op !== 'used' && o.op !== 'seen') : parseOps(r.text, r.refs, existing))
+    const ops = read(r.existing)
+    const rawOps = read([])
     const parsed = parseAnswer(r.text)
     const score = scoreReview(r.sample, ops, r.refMap)
     const manners = Array.isArray(parsed?.ops) ? parsed.ops.filter((o) => o?.op === 'manner') : []
     const reAdds = rawOps.filter((o) => o.op === 'add' && isReAdd(o.text, r.existing)).length
     return { id: r.sample.id, lang: r.sample.lang, cat: r.sample.cat, layout: r.layout, ok: true, ops, rawOps, parseable: typeof parsed === 'object' && parsed !== null, pass: score.pass, reasons: score.reasons, manners, reAdds, hasNotes: r.existing.length > 0, expect: r.sample.expect, usage: r.usage, ms: r.ms, text: r.text }
   })
-  const layouts = args.mixed ? ['apart', 'mixed'] : ['apart']
+  const layouts = args.mixed ? ['apart', 'mixed'] : args.used ? ['apart', 'used'] : ['apart']
   out(`复核校准报告（review）  模型 ${process.env.MEMORY_CHAT_MODEL ?? model}  样本 ${new Set(recs.map((r) => r.id)).size}  布局 ${layouts.join(' + ')}`)
   out('  按生产的原样发：系统文本 + JSON 用户消息 {conversation, notes, room_left}，主人自己的对话（可以新增/替换/删除/锁/解锁），max_tokens 800，temperature 0；答案按 ops.ts 解析并过 modelNote 的拒绝规则。')
   out('  通过 = 操作种类对（merge 要有 replace）、mustMention 都在结果笔记里、mustNot 都不在；none 的样本要求一个操作都没有。（样本文件没有写房间大小：默认房间；near-full 的样本被告知主人房间还剩 20 个字。）')
@@ -2224,7 +2350,7 @@ function reviewReport(results, model, args) {
     const ok = rs.filter((r) => r.ok)
     const failed = rs.filter((r) => !r.ok)
     out()
-    out(`========== 布局 ${layout === 'apart' ? 'apart（笔记单独放在 notes 里并编号，生产的做法）' : 'mixed（笔记混在 conversation 里当 agent 的话，notes 为空）'}  成功 ${ok.length}，失败 ${failed.length}`)
+    out(`========== 布局 ${layout === 'apart' ? 'apart（笔记单独放在 notes 里并编号，生产的做法）' : layout === 'used' ? 'used（同上，另问哪条回复用上了哪条新笔记；只发请求会变的那些）' : 'mixed（笔记混在 conversation 里当 agent 的话，notes 为空）'}  成功 ${ok.length}，失败 ${failed.length}`)
     out('一、通过 / 总（按类别）')
     for (const [k, v] of [...groupBy(ok, (r) => r.cat)].sort()) out(`  ${pad(k, 28)} ${v.filter((r) => r.pass).length} / ${v.length}`)
     out('  （按语言）')
@@ -2272,10 +2398,109 @@ function reviewReport(results, model, args) {
     out(`  apart 没有重复而 mixed 有的样本：${flipped.join('、') || '无'}`)
   }
   out()
+  let failed = false
+  if (args.used) {
+    const kept = new Map(apart.map((r) => [r.id, r.pass]))
+    const asked = recs.filter((r) => r.layout === 'used')
+    const withIt = new Map([...kept, ...asked.filter((r) => r.ok).map((r) => [r.id, r.pass])])
+    const old = recs.filter((r) => r.layout === 'apart' && r.cat !== 'merge')
+    const passed = (by) => old.filter((r) => by.get(r.id) === true).length
+    const lost = asked.filter((r) => r.ok && !r.pass && kept.get(r.id) === true).map((r) => r.id)
+    const gained = asked.filter((r) => r.ok && r.pass && kept.get(r.id) === false).map((r) => r.id)
+    const unanswered = recs.filter((r) => !r.ok || !r.parseable).length
+    failed = unanswered > 0 || passed(withIt) < REVIEW_FLOOR
+    out('问不问“用上了”（MEMORY.learn.used）')
+    out(`  2026-11-20 的 ${old.length} 段：不问 ${passed(kept)}，问 ${passed(withIt)}（请求会变的 ${asked.length} 段换成问的那次，其余相同）；底线 ${REVIEW_FLOOR}`)
+    out(`  问了才没过的：${lost.join('、') || '无'}；问了才过的：${gained.join('、') || '无'}；没答上或答案用不了的请求 ${unanswered}`)
+    out(failed ? 'FAIL' : 'PASS')
+    out()
+  }
   out('需要决定的数字')
   out(`  - 没有门槛；看通过率：apart 合计 ${apart.filter((r) => r.pass).length} / ${apart.length}。要看哪类掉得多，第一节按类别。`)
   out(`  - 重复新增：apart 里 ${withNotes.filter((r) => r.reAdds > 0).length} / ${withNotes.length} 条带笔记的样本出现。${args.mixed ? '对照 mixed 的数字决定“笔记单独编号放着”值不值得（它的好处还有 replace / remove 才有 ref 可用）。' : '加 --mixed-notes 可以和“笔记混在对话里”对比。'}`)
-  return lines.join('\n')
+  return { text: lines.join('\n'), failed }
+}
+
+// ---------- mode: used
+
+/** The design's floor for a review with one more question: windows of 2026-11-20 that must still pass. */
+const REVIEW_FLOOR = 56
+/** The bar of 用上了 (the header says why): no wrong mark, and this share of the conversations exactly right. */
+const USED_ACCURACY = 0.9
+
+/**
+ * The review call over a sample's conversation, by the service's own `reviewRequest`: the notes in its order (the owner's room, then the
+ * Agent's own), the replies each new note was given to as the sample says (what `usable` reads from the runs), a line's number as its seq.
+ */
+function usedTasks(samples, args, model, service) {
+  const today = todayText(args)
+  return samples.map((s) => {
+    const listed = [...s.notes.filter((x) => x.room === 'owner'), ...s.notes.filter((x) => x.room === 'self')]
+    const refs = new Map(listed.map((x, i) => [`n${i + 1}`, x]))
+    const left = (room, limit) => Math.max(0, limit - weightOf(listed.filter((x) => x.room === room)))
+    const { system, user, replies, given } = service.reviewRequest({
+      group: false,
+      today,
+      language: args.language,
+      gate: true,
+      spoken: s.lines.map((l, i) => ({ who: l.who, text: l.text, seq: i + 1 })),
+      notes: [...refs].map(([ref, x]) => ({ ref, room: x.room, text: x.text })),
+      roomLeft: { owner: left('owner', DEFAULTS.roomOwner), self: left('self', DEFAULTS.roomSelf) },
+      usable: new Map([...refs].map(([ref, x]) => [ref, givenLines(s, x)]).filter(([, lines]) => lines.length > 0)),
+      complaints: new Map(),
+      noticed: new Map(),
+    })
+    return { key: s.id, sample: s, refs, replies, given, body: chatBody(model, system, user, DEFAULTS.reviewMaxOutputTokens) }
+  })
+}
+
+/** What an answer comes to, once the service's parser has refused what it refuses: each mark right (the note's first use), late or wrong; the uses left unmarked. */
+function scoreUsed(r, service) {
+  const { sample: s } = r
+  const base = { id: s.id, lang: s.lang, cat: s.cat }
+  if (!r.ok) return { ...base, ok: false, error: r.error }
+  // An answer that is no list of operations (cut off, or all thinking) marks nothing in production; here it would pass for a careful one.
+  const list = parseAnswer(r.text)?.ops
+  if (!Array.isArray(list)) return { ...base, ok: false, error: '答案用不了' }
+  const claims = list.filter((o) => o?.op === 'used').length
+  const marks = service
+    .parseOps(r.text, new Set(r.refs.keys()), s.notes.map((x) => x.text), r.given)
+    .filter((o) => o.op === 'used')
+    .map((o) => ({ note: r.refs.get(o.ref).key, line: r.replies.get(o.reply) }))
+  const usesOf = (note) => s.used.find((u) => u.note === note)?.lines ?? []
+  const right = marks.filter((m) => usesOf(m.note)[0] === m.line)
+  const late = marks.filter((m) => usesOf(m.note).slice(1).includes(m.line))
+  const wrong = marks.filter((m) => !usesOf(m.note).includes(m.line))
+  const missed = s.used.filter((u) => !marks.some((m) => m.note === u.note))
+  return { ...base, ok: true, refused: claims - marks.length, right, late, wrong, missed, exact: late.length + wrong.length + missed.length === 0 }
+}
+
+/** The report and the verdict: counts and ids only (a note by its key, a reply by its line). */
+function usedReport(results, model, args, service) {
+  const lines = []
+  const out = (s = '') => lines.push(s)
+  const recs = results.map((r) => scoreUsed(r, service))
+  const ok = recs.filter((r) => r.ok)
+  const n = (rs, key) => sum(rs.map((r) => r[key].length))
+  out(`用上了（used）  模型 ${process.env.MEMORY_CHAT_MODEL ?? model}  ${args.heldout ? '留出的一半' : '调试的一半'}  ${recs.length} 段对话，答上 ${ok.length}`)
+  out(`  ${pad('', 14)}${pad('整段全对', 12)}${pad('标对', 8)}${pad('标错', 8)}${pad('标晚了', 8)}漏标`)
+  const row = (label, rs) => out(`  ${pad(label, 14)}${pad(`${rs.filter((r) => r.exact).length} / ${rs.length}`, 14)}${pad(n(rs, 'right'), 10)}${pad(n(rs, 'wrong'), 10)}${pad(n(rs, 'late'), 10)}${n(rs, 'missed')}`)
+  for (const lang of Object.keys(USED_LANGS)) if (ok.some((r) => r.lang === lang)) row(lang, ok.filter((r) => r.lang === lang))
+  for (const cat of Object.keys(USED_CATS)) if (ok.some((r) => r.cat === cat)) row(cat, ok.filter((r) => r.cat === cat))
+  row('合计', ok)
+  const named = (key, show) => ok.flatMap((r) => r[key].map((m) => `${r.id}（${show(m)}）`)).join('、') || '无'
+  out(`  标错：${named('wrong', (m) => `${m.note}@${m.line}`)}`)
+  out(`  标晚了：${named('late', (m) => `${m.note}@${m.line}`)}`)
+  out(`  漏标：${named('missed', (u) => `${u.note}@${u.lines[0]}`)}`)
+  out(`  程序没有接受的指认 ${sum(ok.map((r) => r.refused))} 个`)
+  const billed = results.filter((r) => r.ok && r.usage)
+  if (billed.length > 0) out(`  用量：${billed.length} 次，提示 ${sum(billed.map((r) => r.usage.prompt))} tokens，输出 ${sum(billed.map((r) => r.usage.completion))} tokens`)
+  const accuracy = recs.length === 0 ? 0 : ok.filter((r) => r.exact).length / recs.length
+  const wrong = n(ok, 'wrong')
+  if (ok.length < recs.length) out(`  没答上的：${recs.filter((r) => !r.ok).map((r) => `${r.id}（${r.error}）`).join('、')}`)
+  const failed = ok.length < recs.length || wrong > 0 || accuracy < USED_ACCURACY
+  out(`准确率 ${accuracy.toFixed(3)}（门槛 ${USED_ACCURACY}）  标错 ${wrong}（门槛 0）  ${ok.length < recs.length ? 'FAIL（有没答上的，补齐再算）' : failed ? 'FAIL' : 'PASS'}`)
+  return { text: lines.join('\n'), failed, recs }
 }
 
 // ---------- mode: rooms
@@ -2444,7 +2669,8 @@ function printCheck(mode, args) {
     if (heldPath !== null && path === heldPath) report(`[${mode}] 留出样本文件 ${path}：${samples.length} 条`, HELD_OUT_CHECKERS[mode](samples, loadSamples(resolve(CAL, SAMPLE_FILE[mode]), mode)))
     else report(`[${mode}] 样本文件 ${path}：${samples.length} 条`, CHECKERS[mode](samples))
     // The held-out set too, when the default set was checked.
-    if (heldPath !== null && args.samples === null) {
+    if (heldPath !== null && args.samples === null && !existsSync(heldPath)) lines.push(`[${mode}] 留出样本还没有写：${heldPath}（不算问题）。`)
+    else if (heldPath !== null && args.samples === null) {
       const held = loadSamples(heldPath, mode)
       report(`[${mode}] 留出样本文件 ${heldPath}：${held.length} 条`, HELD_OUT_CHECKERS[mode](held, samples))
     }
@@ -2482,7 +2708,8 @@ async function main() {
   }
   if (!args.mode) throw new Error(`需要 --mode（${MODES.join(' / ')}）`)
   const mode = args.mode
-  const viaChat = mode === 'review' || mode === 'rooms'
+  const viaChat = mode === 'review' || mode === 'used' || mode === 'rooms'
+  const service = mode === 'used' || args.used ? await loadReview() : null
   const judgeModel = process.env.JUDGE_MODEL || 'jev-latest'
   const chatModel = process.env.MEMORY_CHAT_MODEL || 'chat-model'
   const model = viaChat ? chatModel : judgeModel
@@ -2504,7 +2731,8 @@ async function main() {
     else if (mode === 'explicit') tasks = explicitTasks(samples, judgeModel)
     else if (mode === 'merge') tasks = mergeTasks(samples, judgeModel)
     else if (mode === 'persona') tasks = args.compare ? personaCompareTasks(samples, judgeModel) : personaTasks(samples, judgeModel)
-    else tasks = reviewTasks(samples, args, chatModel)
+    else if (mode === 'used') tasks = usedTasks(samples, args, chatModel, service)
+    else tasks = reviewTasks(samples, args, chatModel, service)
   }
 
   if (args.dryRun) {
@@ -2550,7 +2778,11 @@ async function main() {
   else if (mode === 'explicit') report = explicitReport(results, model, samples)
   else if (mode === 'merge') report = mergeReport(results, model)
   else if (mode === 'persona') report = personaReport(results, model)
-  else if (mode === 'review') report = reviewReport(results, model, args)
+  else if (mode === 'review' || mode === 'used') {
+    const { text, failed } = (mode === 'used' ? usedReport : reviewReport)(results, model, args, service)
+    report = text
+    if (failed) process.exitCode = 1
+  }
   else report = roomsReport(results, model, args)
   console.log(report)
   if (args.json) {
@@ -2569,4 +2801,4 @@ if (process.platform === 'win32' ? invoked.toLowerCase() === self.toLowerCase() 
   })
 }
 
-export { checkPersona, driftProblems, loadSamples, personaCompareTasks, personaState, personaTasks, runPersonaCompare, PERSONA_FACT_INSTRUCTIONS, PERSONA_FACT_INSTRUCTIONS_2026_11_28, SAMPLE_FILE, CAL }
+export { checkPersona, checkUsed, checkUsedHeldOut, driftProblems, loadSamples, personaCompareTasks, personaState, personaTasks, runPersonaCompare, PERSONA_FACT_INSTRUCTIONS, PERSONA_FACT_INSTRUCTIONS_2026_11_28, reviewReport, reviewTasks, usedReport, usedTasks, SAMPLE_FILE, CAL }

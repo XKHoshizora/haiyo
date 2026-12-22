@@ -1,0 +1,190 @@
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parseOps } from "../src/memory/ops.ts";
+import { reviewRequest } from "../src/memory/review.ts";
+
+// The bench of 用上了 (scripts/calibrate-memory.mjs --mode used, and --mode review --used), offline: its samples, and what it makes of
+// answers written here. The live run is the controller's; what opens MEMORY.learn.used is its verdict.
+
+interface Sample {
+  id: string;
+  lang: string;
+  cat: string;
+  notes: Array<{ key: string; room: "owner" | "self"; text: string; learned: "old" | "new" | number }>;
+  lines: Array<{ who: "owner" | "agent"; text: string }>;
+  used: Array<{ note: string; lines: number[] }>;
+}
+interface Task {
+  key: string;
+  layout?: string;
+  sample: Sample;
+  refs: Map<string, { key: string }>;
+  replies: Map<string, number>;
+  given: Map<string, Set<string>>;
+  body: { messages: Array<{ role: string; content: string }> };
+}
+interface Args {
+  language: null;
+  today: string;
+  manners: boolean;
+  mixed: boolean;
+  used: boolean;
+  heldout: boolean;
+}
+interface Bench {
+  CAL: string;
+  SAMPLE_FILE: Record<string, string>;
+  loadSamples(path: string): Sample[];
+  checkUsed(samples: Sample[]): { errors: string[] };
+  checkUsedHeldOut(samples: Sample[], main: Sample[]): { errors: string[] };
+  usedTasks(samples: Sample[], args: Args, model: string, service: unknown): Task[];
+  usedReport(results: unknown[], model: string, args: Args, service: unknown): { text: string; failed: boolean; recs: Array<{ id: string; exact?: boolean; refused?: number; wrong?: unknown[]; late?: unknown[]; missed?: unknown[] }> };
+  reviewTasks(samples: Sample[], args: Args, model: string, service: unknown): Task[];
+  reviewReport(results: unknown[], model: string, args: Args, service: unknown): { text: string; failed: boolean };
+}
+
+const script = resolve(fileURLToPath(new URL(".", import.meta.url)), "../scripts/calibrate-memory.mjs");
+// A URL held in a variable: the script is plain JavaScript, loaded as it is (it runs nothing when imported).
+const url = pathToFileURL(script).href;
+const bench = (await import(url)) as Bench;
+const service = { reviewRequest, parseOps };
+const args: Args = { language: null, today: "2026-12-23", manners: false, mixed: false, used: false, heldout: false };
+const samples = bench.loadSamples(resolve(bench.CAL, bench.SAMPLE_FILE.used!));
+const tasks = bench.usedTasks(samples, args, "m", service);
+
+const claim = (ref: string, reply: string) => ({ op: "used", ref, reply });
+const answered = (t: Task, ops: unknown[]) => ({ ...t, ok: true, text: JSON.stringify({ ops }), usage: null });
+const refOf = (t: Task, key: string): string => [...t.refs].find(([, n]) => n.key === key)![0];
+const replyAt = (t: Task, line: number): string => [...t.replies].find(([, seq]) => seq === line)![0];
+/** What a model that is right says of `t`. */
+const rightOps = (t: Task) => t.sample.used.map((u) => claim(refOf(t, u.note), replyAt(t, u.lines[0]!)));
+
+describe("the samples", () => {
+  it("the tuning half passes --check; a use of an old note, of a reply before the note, or by an owner's line, a missing language and a line of the other half are refused", () => {
+    expect(bench.checkUsed(samples).errors).toEqual([]);
+    const one = (id: string, over: Partial<Sample>) => samples.map((s) => (s.id === id ? { ...s, ...over } : s));
+    for (const broken of [
+      one("um-zh-15", { cat: "plain", used: [{ note: "cathair", lines: [2] }] }),
+      one("um-zh-13", { used: [{ note: "caffeine", lines: [1] }] }),
+      one("um-zh-01", { used: [{ note: "cat", lines: [1] }] }),
+      samples.filter((s) => s.lang !== "ja"),
+    ]) {
+      expect(bench.checkUsed(broken).errors.length).toBeGreaterThan(0);
+    }
+    expect(bench.checkUsedHeldOut(samples, samples).errors.at(-1)).toContain("一样");
+    const other = samples.map((s) => ({ ...s, id: `uh-${s.id}`, notes: s.notes.map((n) => ({ ...n, text: `${n.text}.` })), lines: s.lines.map((l) => ({ ...l, text: `${l.text}.` })) }));
+    expect(bench.checkUsedHeldOut(other, samples).errors).toEqual([]);
+  });
+
+  it("each is asked as the service asks it: a new note lists the replies that were given it, an old one lists none", () => {
+    const user = (id: string) => JSON.parse(tasks.find((t) => t.key === id)!.body.messages[1]!.content);
+    // um-zh-13's first note was written after the reply the conversation opens with; its second was there all along.
+    expect(user("um-zh-13").conversation.map((l: { id?: string }) => l.id)).toEqual(["a1", undefined]);
+    expect(user("um-zh-13").after.map((l: { id?: string }) => l.id)).toEqual(["a2"]);
+    expect(user("um-zh-13").notes.map((n: { new?: string[] }) => n.new)).toEqual([["a2"], ["a1", "a2"]]);
+    expect(user("um-zh-14").notes.map((n: { new?: string[] }) => n.new)).toEqual([undefined, ["a1", "a2"]]);
+  });
+});
+
+describe("--mode used", () => {
+  it("every use marked on its first reply and nothing else: PASS, and the report holds no word of a note or a line", () => {
+    const { text, failed, recs } = bench.usedReport(tasks.map((t) => answered(t, rightOps(t))), "m", args, service);
+    expect(recs.every((r) => r.exact)).toBe(true);
+    expect(failed).toBe(false);
+    expect(text).toMatch(/准确率 1\.000.*标错 0.*PASS$/);
+    for (const s of samples) for (const said of [...s.notes, ...s.lines]) expect([s.id, text.includes(said.text)]).toEqual([s.id, false]);
+  });
+
+  it("one wrong mark alone fails it, whatever the accuracy; a mark on a later reply that did use the note is late, not wrong; missed uses fail it only below 0.9", () => {
+    const run = (over: Record<string, (t: Task) => unknown[]>) => bench.usedReport(tasks.map((t) => answered(t, (over[t.key] ?? rightOps)(t))), "m", args, service);
+    const wrong = run({ "um-zh-05": (t) => [claim(refOf(t, "coriander"), "a1")] });
+    expect([wrong.failed, wrong.text]).toEqual([true, expect.stringMatching(/准确率 0\.967.*标错 1.*FAIL$/)]);
+    expect(wrong.text).toContain("um-zh-05（coriander@2）");
+
+    const late = run({ "um-zh-04": (t) => [claim(refOf(t, "knee"), "a2")] });
+    expect([late.failed, late.recs.find((r) => r.id === "um-zh-04")]).toEqual([false, expect.objectContaining({ exact: false, wrong: [], missed: [], late: [{ note: "knee", line: 4 }] })]);
+
+    const quiet = (ids: string[]) => run(Object.fromEntries(ids.map((id) => [id, () => []])));
+    expect(quiet(["um-zh-01", "um-zh-02", "um-ja-01"]).failed).toBe(false);
+    expect(quiet(["um-zh-01", "um-zh-02", "um-ja-01", "um-en-01"]).failed).toBe(true);
+    // Marking nothing at all is no way to pass.
+    expect(quiet(samples.map((s) => s.id)).failed).toBe(true);
+  });
+
+  it("what the service's parser refuses is no mark: an old note, a reply from before the note, a reply not shown; a call that failed fails the run", () => {
+    const stray = (t: Task) => [
+      ...rightOps(t),
+      ...[...t.refs.keys()].filter((ref) => !t.given.has(ref)).map((ref) => claim(ref, [...t.replies.keys()][0]!)),
+      claim("n1", "a9"),
+    ];
+    const refused = bench.usedReport(tasks.map((t) => answered(t, stray(t))), "m", args, service);
+    expect([refused.failed, refused.recs.every((r) => r.exact && r.refused! > 0)]).toEqual([false, true]);
+
+    const cut = bench.usedReport(tasks.map((t, i) => (i === 0 ? { ...t, ok: false, error: "HTTP 503" } : answered(t, rightOps(t)))), "m", args, service);
+    expect([cut.failed, cut.text]).toEqual([true, expect.stringContaining("um-zh-01（HTTP 503）")]);
+    // An answer nobody can read is not a careful silence: um-zh-05 expects no mark, and still does not count as right.
+    const garbled = bench.usedReport(tasks.map((t) => (t.key === "um-zh-05" ? { ...t, ok: true, text: "", usage: null } : answered(t, rightOps(t)))), "m", args, service);
+    expect([garbled.failed, garbled.text]).toEqual([true, expect.stringContaining("um-zh-05（答案用不了）")]);
+  });
+
+  it("the script itself, run against a model on this machine: it loads the service's code, asks all 30, prints the verdict and exits by it", async () => {
+    let asked = 0;
+    const byUser = new Map(tasks.map((t) => [t.body.messages[1]!.content, t]));
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", () => {
+        asked++;
+        const t = byUser.get(JSON.parse(body).messages[1].content)!;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ops: rightOps(t) }) } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const env = { ...process.env, MEMORY_CHAT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, MEMORY_CHAT_KEY: "stub", MEMORY_CHAT_MODEL: "stub" };
+      const run = await new Promise<{ code: number; out: string }>((done) => {
+        execFile(process.execPath, [script, "--mode", "used"], { env }, (error, stdout, stderr) => done({ code: typeof error?.code === "number" ? error.code : error ? 1 : 0, out: stdout + stderr }));
+      });
+      expect(run.out).toMatch(/PASS\s*$/);
+      expect([run.code, asked]).toEqual([0, samples.length]);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+  }, 60_000);
+});
+
+describe("--mode review --used", () => {
+  const windows = bench.loadSamples(resolve(bench.CAL, bench.SAMPLE_FILE.review!));
+  const both = bench.reviewTasks(windows, { ...args, used: true }, "m", service);
+
+  it("without the question the script's copy of the request is, to the character, the service's; with it, only windows with a note and a reply are asked again", () => {
+    const plain = both.filter((t) => t.layout === "apart");
+    expect(plain).toHaveLength(windows.length);
+    for (const t of plain) {
+      const { notes, room_left } = JSON.parse(t.body.messages[1]!.content);
+      const own = reviewRequest({
+        group: false, today: "2026 年 12 月 23 日", language: null, gate: true, notes, roomLeft: room_left, usable: new Map(), complaints: new Map(), noticed: new Map(),
+        spoken: t.sample.lines.map((l, i) => ({ ...l, seq: i + 1 })),
+      });
+      expect([t.key, own.system === t.body.messages[0]!.content, own.user]).toEqual([t.key, true, t.body.messages[1]!.content]);
+    }
+    const asked = both.filter((t) => t.layout === "used");
+    expect(asked.length).toBeGreaterThan(30);
+    for (const t of asked) expect([t.key, t.body.messages[0]!.content.includes('{"op":"used"')]).toEqual([t.key, true]);
+  });
+
+  it("prints how many of the 60 windows pass with and without it, and fails below 56 or when a call failed", () => {
+    // Nothing answered anywhere: only the windows that expect no operation pass, far below the floor.
+    const silent = bench.reviewReport(both.map((t) => answered(t, [])), "m", { ...args, used: true }, service);
+    expect(silent.failed).toBe(true);
+    expect(silent.text).toMatch(/2026-11-20 的 60 段：不问 \d+，问 \d+/);
+    // A `used` in the answer is no operation on a note: it changes no window's verdict.
+    const pointing = bench.reviewReport(both.map((t) => answered(t, t.layout === "used" ? [claim("n1", "a1")] : [])), "m", { ...args, used: true }, service);
+    expect(pointing.text.split("\n").filter((l) => l.includes("2026-11-20"))).toEqual(silent.text.split("\n").filter((l) => l.includes("2026-11-20")));
+  });
+});
