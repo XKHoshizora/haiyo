@@ -368,7 +368,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
   // A line that calls somebody is not put to the room, also when the one it calls cannot answer (today's share is used up, or it is closed to
-  // the asker): nobody answers in its place, and the question is not asked.
+  // the asker): the question is not the room's. (An Agent with something of its own to add may still say it, as beside one that answers.)
   const able = new Set(options.map((m) => m.id));
   const toOne = (message.mentions ?? []).length > 0 || answerers(roster, message, new Set()).some((m) => m.named && !able.has(m.id));
   const rules = toOne ? { ...config.friends, groupRoomAt: null } : config.friends;

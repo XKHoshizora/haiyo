@@ -170,10 +170,10 @@ const OPPOSITE: Record<Wording, Asked> = {
 };
 
 /**
- * NOT ASKED BY THE SERVICE YET. The review writes the wish in its own words, and nothing holds those words against the line they were read
- * from: `WANTS` says that the tone was minded, and 「口气再正式一点」 after "too cold" passes with it. Of the kinds that mean one thing
- * each (shorter, detailed, plainer) the kind says which way; of the other five only the words of the wish do. It is asked once it has been
- * measured (scripts/calibrate-manners.mjs `--measure wish`, then a blind half), at a threshold of its own beside `form`.
+ * The review writes the wish in its own words, and this alone holds those words against the line they were read from: `WANTS` says that the
+ * tone was minded, and 「口气再正式一点」 after "too cold" passes with it. Of the kinds that mean one thing each (shorter, detailed,
+ * plainer) the kind says which way; of the other five only the words of the wish do. Its request is its own: with the wish in the state the
+ * complaint questions would be asked what they were not measured with.
  */
 const WISH: Record<Wording, Asked> = {
   en: {
@@ -218,7 +218,7 @@ export const formState = (habit: string) => ({ habit });
 export const oppositeQuestions = (wording?: Wording): Question[] => [noul("opposite", OPPOSITE[wording ?? PICKED.opposite])];
 export const personaState = (persona: string, habit: string) => ({ persona, habit });
 
-/** Is the wish the review wrote down what the owner's line asks for? State: `wishState`. Not asked by the service yet (`WISH`). */
+/** Is the wish the review wrote down what the owner's line asks for? State: `wishState`. */
 export const wishQuestions = (wording?: Wording): Question[] => [noul("wish", WISH[wording ?? PICKED.wish])];
 export const wishState = (previousReply: string, ownerLine: string, habit: string) => ({ ...complaintState(previousReply, ownerLine), habit });
 

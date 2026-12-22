@@ -403,7 +403,9 @@ export async function readReview(
     const since = new Date(opts.now.getTime() - memory.learn.freshDays * 86_400_000);
     const refOf = new Map([...refs].map(([ref, n]) => [`${n.kind}|${n.id}`, ref]));
     const replies = spoken.filter((m) => m.who === "agent").map((m) => m.seq);
-    const held = rows.filter((m) => m.topic === first.topic).map((m) => Number(m.seq));
+    // Only what the review is shown whole: a line cut short, or a picture, may have said the fact where it cannot see.
+    const whole = (m: TurnRow) => !m.picture && shown(m.text, memory.reviewMessageWeight) === cleanText(m.text);
+    const held = rows.filter((m) => m.topic === first.topic && whole(m)).map((m) => Number(m.seq));
     for (const u of await usable(q, agent, conversationId, replies, held, since)) {
       const ref = refOf.get(`${u.kind}|${u.noteId}`);
       if (ref !== undefined) usedPairs.set(ref, [...(usedPairs.get(ref) ?? []), u.seq]);

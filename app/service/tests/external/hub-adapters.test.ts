@@ -138,7 +138,7 @@ describe("how its owner likes to be spoken to (memory/manners.ts)", () => {
     const learn = app.deps.config.memory.learn;
     const was = { manner: learn.manner, mannerAt: learn.mannerAt };
     learn.manner = "on";
-    learn.mannerAt = { complaint: 0.7, form: 0.7, persona: 0.5 };
+    learn.mannerAt = { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 };
     try {
       for (const test of [false, true]) {
         const hub = hubWith();

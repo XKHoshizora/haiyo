@@ -171,27 +171,46 @@ describe("--measure", () => {
 describe("--measure ordinary", () => {
   // (A folder holds samples in both halves by turns: these are all the writer's own, for no held-out line may come from who read the questions.)
   const ordinary = (n: number, more: Sample[] = [], heldout = false) =>
-    folder({ "style-ordinary": [...Array.from({ length: n }, (_, i) => ({ previous_reply: "好的。", owner_line: `明天第 ${i} 件事` })), ...more].map((s) => ({ ...s, heldout })) });
-  const judged = (p: (line: string, key: string) => number | undefined) => serve((body) => (p(body.state.owner_line!, "own") === undefined ? {} : answers(body, (key) => (key === "task" || key === "once" ? 0.05 : p(body.state.owner_line!, key)!))));
-  const go = async (dir: string, p: (line: string, key: string) => number | undefined, ...more: string[]) => run(["--measure", "ordinary", "--at", "0.7", "--concurrency", "16", "--dir", dir, ...more], { JUDGE_URL: (await judged(p)).url, JUDGE_KEY: "k" });
+    folder({ "style-ordinary": [...Array.from({ length: n }, (_, i) => ({ previous_reply: "好的。", owner_line: `明天第 ${i} 件事`, habit: "回复短一点" })), ...more].map((s) => ({ ...s, heldout })) });
+  type Says = (line: string, key: string) => number | undefined;
+  /** The key "wish" is asked in its own request, with the habit in the state; the others without it. */
+  const judged = (p: Says) =>
+    serve((body) => {
+      expect(Object.keys(body.state)).toEqual(body.questions.wish === undefined ? ["previous_reply", "owner_line"] : ["previous_reply", "owner_line", "habit"]);
+      const line = body.state.owner_line!;
+      return Object.keys(body.questions).some((key) => p(line, key) === undefined) ? {} : answers(body, (key) => (key === "task" || key === "once" ? 0.05 : p(line, key)!));
+    });
+  const go = async (dir: string, p: Says, ...more: string[]) => run(["--measure", "ordinary", "--at", "0.7", "--wish-at", "0.6", "--concurrency", "16", "--dir", dir, ...more], { JUDGE_URL: (await judged(p)).url, JUDGE_KEY: "k" });
+  const low: Says = () => 0.2;
+  const cold = { previous_reply: "店员怎么样", owner_line: "冷冰冰的", habit: "热情一点" };
+  /** The cold shop assistant is taken for a complaint about tone, and its wish for what was asked for at `wish`. */
+  const taken = (wish: number | undefined): Says => (line, key) => (line !== "冷冰冰的" ? 0.2 : key === "wish" ? wish : !key.startsWith("wants_") || key === "wants_tone" ? 0.9 : 0.2);
 
-  it("not one line may pass for any kind: 150 with none do prove it, 149 do not, and neither does one without an answer", async () => {
-    const low = (): number => 0.2;
-    expect(await go(ordinary(150), low)).toMatchObject({ code: 0, out: expect.stringMatching(/被当成嫌弃的 0，没有回答的 0；[^\n]*不到 2\.0%[\s\S]*\nPASS/) });
-    expect(await go(ordinary(149), low)).toMatchObject({ code: 1, out: expect.stringContaining("FAIL（不到 150 句") });
-    expect(await go(ordinary(150), (line) => (line.includes("第 7 ") ? undefined : 0.2))).toMatchObject({ code: 1, out: expect.stringContaining("FAIL（有没有回答的") });
-    // Sure that it is a complaint and sure of one kind only: any of the eight is enough, for a review may name any.
-    const cold = { previous_reply: "店员怎么样", owner_line: "冷冰冰的" };
-    const r = await go(ordinary(150, [cold]), (line, key) => (line === "冷冰冰的" && (!key.startsWith("wants_") || key === "wants_tone") ? 0.9 : 0.2));
-    expect(r).toMatchObject({ code: 1, out: expect.stringMatching(/被当成嫌弃的 1，[\s\S]*style-ordinary-150（k）tone 0\.90[\s\S]*FAIL（有日常的话被当成嫌弃）/) });
-    expect(r.out).not.toContain("冷冰冰的");
+  it("a line is wrongly learned from only when it passes for a complaint AND its wish for what it asks for; one that passes the first alone is told, and is no failure", async () => {
+    const both = await go(ordinary(150, [cold]), taken(0.6));
+    expect(both).toMatchObject({ code: 1, out: expect.stringMatching(/两问都过、会被学去的 1，[\s\S]*style-ordinary-150（k）tone 0\.90，愿望 0\.60[\s\S]*FAIL（有日常的话会被学去）/) });
+    const first = await go(ordinary(150, [cold]), taken(0.59));
+    expect(first).toMatchObject({ code: 0, out: expect.stringMatching(/两问都过、会被学去的 0，没有回答的 0；[^\n]*\n  只看“是不是嫌弃”会放过的 1：style-ordinary-150（k）tone 0\.90，愿望 0\.59\n[\s\S]*\nPASS/) });
+    // (A wish that is right for every line is no harm while no line is a complaint.)
+    expect(await go(ordinary(150), (_line, key) => (key === "wish" ? 0.9 : 0.2))).toMatchObject({ code: 0, out: expect.stringMatching(/只看“愿望对不对”会放过的 150[\s\S]*\nPASS/) });
+    for (const r of [both, first]) for (const said of ["冷冰冰的", "热情一点"]) expect(r.out).not.toContain(said);
   });
 
-  it("its own file holds no held-out line; somebody else's comes by --file; and it needs the threshold it is about", async () => {
+  it("150 with none do prove it, 149 do not, and neither does one without an answer to either question", async () => {
+    expect(await go(ordinary(150), low)).toMatchObject({ code: 0, out: expect.stringMatching(/会被学去的 0，没有回答的 0；[^\n]*不到 2\.0%[\s\S]*\nPASS/) });
+    expect(await go(ordinary(149), low)).toMatchObject({ code: 1, out: expect.stringContaining("FAIL（不到 150 句") });
+    for (const deaf of [(key: string) => key === "wish", (key: string) => key !== "wish"]) expect(await go(ordinary(150), (line, key) => (line.includes("第 7 ") && deaf(key) ? undefined : 0.2))).toMatchObject({ code: 1, out: expect.stringMatching(/没有回答的 1；[\s\S]*FAIL（有没有回答的/) });
+  });
+
+  it("its own file holds no held-out line; somebody else's comes by --file; every line has its wish; and it needs both thresholds it is about", async () => {
     expect(await run(["--check", "--dir", ordinary(3)])).toMatchObject({ code: 0, out: expect.stringContaining("[ordinary] style-ordinary.jsonl：调试 3，留出 0") });
+    expect(await run(["--check", "--dir", folder({ "style-ordinary": [{ previous_reply: "好的。", owner_line: "明天呢", heldout: false }] })])).toMatchObject({ code: 1, out: expect.stringContaining("要有 previous_reply、owner_line 和 habit") });
     const blind = join(ordinary(150, [], true), "style-ordinary.jsonl");
-    expect(await go(ordinary(1), () => 0.2, "--file", blind, "--heldout")).toMatchObject({ code: 0, out: expect.stringContaining("ordinary：150 句") });
-    expect(await run(["--measure", "ordinary", "--dir", ordinary(3)])).toMatchObject({ code: 2, out: expect.stringContaining("--measure ordinary 要先有") });
+    expect(await go(ordinary(1), low, "--file", blind, "--heldout")).toMatchObject({ code: 0, out: expect.stringContaining("ordinary：150 句") });
+    expect(await run(["--measure", "ordinary", "--wish-at", "0.6", "--dir", ordinary(3)])).toMatchObject({ code: 2, out: expect.stringContaining("--measure ordinary 要先有") });
+    expect(await run(["--measure", "ordinary", "--at", "0.7", "--dir", ordinary(3)])).toMatchObject({ code: 2, out: expect.stringContaining("--wish-at") });
+    // What a run would ask, asking nothing.
+    expect(await run(["--measure", "ordinary", "--at", "0.7", "--wish-at", "0.6", "--dry-run", "--dir", ordinary(3)])).toMatchObject({ code: 0, out: expect.stringContaining("判断模型 6 次") });
   });
 });
 

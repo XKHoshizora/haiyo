@@ -196,7 +196,7 @@ it.each(kinds)("builds the declared prompt and offer for %s", async kind => {
   let c: ModelCall;
   try {
     learn.manner = "on";
-    learn.mannerAt = { complaint: 0.7, form: 0.7, persona: 0.5 };
+    learn.mannerAt = { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 };
     c = await run();
   } finally {
     Object.assign(learn, was);

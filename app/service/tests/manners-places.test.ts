@@ -108,7 +108,7 @@ describe("the shape of the code", () => {
 
 const gateway = scriptedGateway();
 const { app, db } = useApp({
-  env: { ...SITE_ENV, MEMORY: JSON.stringify({ learn: { manner: "on", mannerAt: { complaint: 0.7, form: 0.7, persona: 0.5 } } }) },
+  env: { ...SITE_ENV, MEMORY: JSON.stringify({ learn: { manner: "on", mannerAt: { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 } } }) },
   models: gateway,
   agentWorker: false,
   memory: true,

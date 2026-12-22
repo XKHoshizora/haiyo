@@ -311,6 +311,12 @@ describe("a claim is written only when the program can prove it", () => {
     expect(recalled.conversation.map((l: { text: string }) => l.text)).toEqual([reply, "那明天呢"]);
     expect(recalled).not.toHaveProperty("after");
 
+    // The line is too long to be shown whole, and what it says at its end is the fact: the review cannot know.
+    await exchange(w, `${"今天跟你说说我这一周。".repeat(80)}对了我不吃香菜`, reply);
+    const cut = await reviewNaming(reply);
+    expect(cut.conversation.at(-1).text).not.toContain("香菜");
+    expect(cut).not.toHaveProperty("after");
+
     // Something the Agent says of its own accord answers no line (lane `proactive`): there is no window that holds what it answers.
     await exchange(w, "后天呢", reply);
     await db.query(`update agent_runs set call_seqs = '{}' where id = ${run}`, [w.conv]);
