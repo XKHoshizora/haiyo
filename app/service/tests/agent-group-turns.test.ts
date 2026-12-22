@@ -205,7 +205,7 @@ it("a pair spending the last of a share excludes its owner from group candidates
   expect(await eventCount(x.conversationId, "friend_share_reached")).toBe(1);
   expect((await row(id)).waiting).toEqual([y.id]);
   await say(b, id);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "room"]);
   expect((await row(id)).waiting).toEqual([y.id]);
 });
 
@@ -900,7 +900,7 @@ it("a question to a spent Agent alone rests, even when another Agent is free", a
   await db.query("update agent_runs set friendship_id = $2, friendship_revision = 1 where id = $1", [paid, pair]);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 0 }));
   await say(b, id, `@${x.handle} 你怎么看？`);
-  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing"]);
+  expect(judge.calls.at(-1)!.questions.map((q) => q.key)).toEqual(["hush", "addressed_0", "adds_0", "closing", "room"]);
   expect(await eventCount(id, "friend_idle")).toBe(1);
   expect((await row(id)).waiting).toEqual([]);
   expect(await app.friends.tick()).toBe(0);

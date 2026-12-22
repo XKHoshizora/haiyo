@@ -109,10 +109,10 @@ export type GroupStarted = { opener: string } | { nobody: "ineligible" | "too_so
 /**
  * The look at a leased group (`lease`, this worker's). Nobody who could open, too soon with nothing to ask, or no room for an optional
  * question: the group is due again after the same wait. Otherwise at most ONE call. Once the day has passed, no answer and "nobody" are
- * one more try of this quiet (`start_backoff`): the next look comes after twice the wait. So is an opener, which is written as the
- * one place on the group's waiting list, due now, as is an answer to the last line, only while the group is exactly the one that was judged: the lease still this one, its
- * revision, its latest text, nobody waiting, no line being judged. The keeper's own pass makes the run (`queueGroup`), with its checks for
- * the Agent, the owner's pace and share. Every outcome releases the lease.
+ * one more try of this quiet (`start_backoff`): the next look comes after twice the wait. So is an opener, and an answer to the last line.
+ * Either is written as the one place on the group's waiting list, due now, only while the group is exactly the one that was judged: the
+ * lease still this one, its revision, its latest text, nobody waiting, no line being judged. The keeper's own pass makes the run
+ * (`queueGroup`), with its checks for the Agent, the owner's pace and share. Every outcome releases the lease.
  */
 export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease): Promise<GroupStarted> {
   const { db, config, log } = deps;
