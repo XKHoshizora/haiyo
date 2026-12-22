@@ -17,21 +17,23 @@ phishable, passkeys are not [1]).
 
 **Recommended: Cloudflare Access before the admin address only, its login a passkey** (offered since 2026-11-06 [6]). First time on a
 device: one mailed code and one fingerprint. After that: one fingerprint when Cloudflare's pass runs out, a month at its longest [7];
-"never again" is not to be had there. The people's site is not touched. **Price:** 0 up to 50 people [2]; no page says whether passkeys
+"never again" is not to be had there, but our own login asks for password and code at least that often already. The people's site is not
+touched. **Price:** 0 up to 50 people [2]; no page says whether passkeys
 are in the free plan. If they are not, "sign in with your Cloudflare account", a new team's default [8], takes their place.
 
 **What he clicks, once:** in Cloudflare, Zero Trust → a team name → the Free plan (it asks for a payment method and charges nothing [9]) →
 login method Passkeys → a new application for the admin address, session one month, allowed: the administrators' e-mail addresses. Then
 he sends us the team name and the application's AUD tag (neither is secret). A later administrator is added to that list first.
 
-**What we build (about a day):** `ADMIN_ACCESS=<team>,<aud>`; unset, all is as today. Set, the admin host answers only requests whose
+**What we build:** `ADMIN_ACCESS=<team>,<aud>`; unset, all is as today. Set, the admin host answers only requests whose
 `Cf-Access-Jwt-Assertion` that team signed for that application, else 404 (in `host.ts`, before any route, Node's own crypto). Without
 this check the layer is decoration: Railway answers whoever names the admin host to it directly, and Cloudflare asks for it too [10].
 Beside a valid pass `cf-connecting-ip` is the address the limits and the security log count. The admin app sends `X-Requested-With`, so a
 pass that ran out is a 401 and a reload, not 「连不上服务器」 [7]. The two command-line invite commands get no pass: 邀请码 in the back office
 replaces them. Tests: no pass, another application's, an expired, an altered and a right one, signed with a key of the test's own.
 
-**If Cloudflare is down** the site and every pause already set go on. On 2025-11-18 new Access logins failed while passes already given
+**If Cloudflare is down** pauses already set stay, and the site goes on unless its own address runs through Cloudflare too (to be
+looked up). On 2025-11-18 new Access logins failed while passes already given
 worked, and nobody got in unchecked [11]. The way around needs Railway alone: `ADMIN_ORIGIN` set to the service's own Railway address and
 `ADMIN_ACCESS` removed; password and code then guard it as today. Leaving the vendor for good is the same removal.
 
