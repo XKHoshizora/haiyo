@@ -66,6 +66,8 @@ describe("the documents' versions", () => {
     // A new use of what people send (an earlier raise: the errands' check, plan W7) and a new cost are things people agree to again
     // (src/legal/versions.js): everyone is asked at their next sign-in while the site requires the terms.
     // (.3: reporting a person, a group and a message in the app, and the attached message the operator may read.)
+    // The corrections of 2026-12-23 say what the product already did: no new version, so nobody is stopped and asked again for them
+    // (README "Accounts and sessions", Terms).
     expect(LEGAL_VERSIONS.privacy).toBe("2026-12-16.3");
     expect(LEGAL_VERSIONS.terms).toBe("2026-12-16.3");
   });
@@ -185,6 +187,37 @@ describe("the texts", () => {
   it.each(LANGS)("the privacy policy (%s) says the facts of 2026-12-16", (lang) => {
     const text = privacyText(lang);
     for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  // The facts of 2026-12-23: a message can be recalled for two minutes, and what a recall cannot take back; previews made by our own server
+  // and a PDF drawn in the reader's browser; what Agents keep of files, timers and how their owner likes to be spoken to; the vendors'
+  // caching; that an Agent's owner reads its chats with others; and that usage and run records outlive the account.
+  const FACTS_1223 = {
+    zh: ["两分钟内可以撤回", "已经送到手机上的通知", "Agent 已经说出的回答", "由我们自己的服务器读出", "PDF 在你的浏览器里画出来", "都不经过别的公司", "做文件用的原始内容", "到点做的事", "怎么跟你说话", "用上了", "这周记下的", "刷屏", "由外部服务商提供", "没有人 @ Agent 时也一样", "先留着，下次接着用", "主人能看到全部内容", "保险箱以外的笔记", "在投票和认领里选了什么", "满了就不能再发新文件", "30 天后清掉", "用量、点数变动和运行记录", "云端助手", "你的消息被管理员移除"],
+    en: ["within two minutes", "a notification already delivered to a phone", "an answer an Agent has already given", "our own server reads", "a PDF is drawn in your browser", "None of this goes to another company", "the original content it was made from", "do at a set time", "how you like the Agent to speak to you", "用上了", "这周记下的", "floods a group", "from an outside provider", "even when nobody @-mentions an Agent", "keep it for a while to use again", "owner can see everything in it", "notes outside the vault", "what you chose in polls and sign-ups", "once it is full no new file can be sent", "cleared after 30 days", "Usage, points changes and run records", "assistant in the cloud", "an administrator removes a message of yours"],
+    ja: ["2 分以内なら取り消せます", "すでに端末に届いた通知", "Agent がすでに述べた回答", "本サービス自身のサーバーが", "PDF は利用者のブラウザの中で描画", "他の会社を経由しません", "作成に使った元の内容", "決まった時刻にすること", "話し方の好み", "用上了", "这周记下的", "連投", "外部の事業者が提供", "誰も @ で Agent を呼んでいないときも", "しばらく保持し、次回に再利用", "オーナーはその内容をすべて見ることができ", "保管庫の外にあるメモ", "投票や分担の募集で何を選んだか", "上限に達すると新しいファイルは送れません", "30 日後に消去", "利用量、ポイントの増減、実行記録", "クラウド上の AI アシスタント", "管理者が利用者のメッセージを削除"],
+  };
+  // What they said until then and is no longer so: a sent message could not be taken back; only an owner's own chat sent recordings to a
+  // model; an Agent read only text files; usage and run records went with the account.
+  const GONE_1223 = {
+    zh: ["现在还不能删除已经发出的消息", "还有模型能听的录音，以及", "其中的文字文件；", "账号、Agent、记忆、用量和运行记录"],
+    en: ["You cannot delete messages once sent", "also recordings the model can listen to", "read text files in it", "Accounts, Agents, memory, usage and run records"],
+    ja: ["送信したメッセージは、現在は削除できません", "モデルが聞ける録音と、Agent が最近したこと", "その中のテキストファイルを読む", "アカウント、Agent、記憶、利用量、実行記録"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says the facts of 2026-12-23, and no longer what stopped being true", (lang) => {
+    const text = privacyText(lang);
+    for (const term of FACTS_1223[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+    for (const term of GONE_1223[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, false]);
+  });
+
+  const TERMS_1223 = {
+    zh: ["做文件（Excel、Word、PDF）", "到你说的时间做事", "不花点数", "两分钟内可以撤回", "都有上限"],
+    en: ["make files (Excel, Word, PDF)", "at the time you set", "不花点数", "within two minutes", "have limits"],
+    ja: ["ファイル（Excel、Word、PDF）の作成", "指定した時刻", "不花点数", "2 分以内なら取り消せます", "上限があります"],
+  };
+  it.each(LANGS)("the terms (%s) say what Agents do now, which replies cost nothing, that a message can be recalled, and that storage has limits", (lang) => {
+    const text = readFileSync(path.join(TEXTS, `terms.${lang}.md`), "utf8");
+    for (const term of TERMS_1223[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
   // The app reports someone else's Agent, an Agent's look, and (migration 150) a person, a group and a message: nothing is "still by mail".
