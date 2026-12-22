@@ -24,7 +24,8 @@ export type Op =
   | { op: "merge"; refs: string[] }
   /**
    * 用上了 (越用越懂你 T0.3): the Agent's reply `reply` (an id the review was shown: `a2`) used the newly learned note `ref`. A claim only —
-   * ids, no text, of a pair the review was offered (`Given`); nothing is written unless the program proves again, where it writes, that the
+   * ids, no text, of a pair the review was offered (`Given`), for which it found nothing the owner had said themselves before that reply
+   * (the answer's `said`, which is read and dropped here); nothing is written unless the program proves again, where it writes, that the
    * reply's run carried this note at this version (memory/used.ts).
    */
   | { op: "used"; ref: string; reply: string }
@@ -126,8 +127,10 @@ function one(raw: unknown, refs: ReadonlySet<string>, given: Given = NOTHING_GIV
     case "seen":
       return hasExactly(o, ["op", "ref"]) && ref !== null ? { op: o.op, ref } : null;
     case "used":
-      // Exactly `op`, `ref` and `reply`, and that reply was given that note: any other cannot have used it.
-      return hasExactly(o, ["op", "ref", "reply"]) && ref !== null && typeof o.reply === "string" && given.get(ref)?.has(o.reply) === true ? { op: "used", ref, reply: o.reply } : null;
+      // Exactly `op`, `ref`, `reply` and `said` (`parseOps` weighs it), and that reply was given that note: any other cannot have used it.
+      return hasExactly(o, ["op", "ref", "reply", "said"]) && ref !== null && typeof o.reply === "string" && given.get(ref)?.has(o.reply) === true && (o.said === null || typeof o.said === "string")
+        ? { op: "used", ref, reply: o.reply }
+        : null;
     case "manner": {
       if (typeof o.line !== "string" || !manners.lines.has(o.line)) return null;
       if (hasExactly(o, ["op", "line", "ref"])) return typeof o.ref === "string" && manners.refs.has(o.ref) ? { op: "manner", line: o.line, ref: o.ref } : null;
@@ -196,10 +199,13 @@ export function parseOps(
     for (const raw of lookedAt(list, manners.lines.size > 0)) {
       const op = one(raw, refs, given, manners);
       if (op === null) continue;
-      // A note is used once: the first claim of an answer that can be true stands.
+      // A note is used once: the first claim of an answer that can be true stands. It has to say what the owner had said of the fact
+      // themselves before that reply; when there is anything, the reply answers them and not the note, and so does any later one.
       if (op.op === "used") {
         if (usedRefs.has(op.ref)) continue;
         usedRefs.add(op.ref);
+        const { said } = raw as { said: string | null };
+        if (said !== null && said.trim() !== "") continue;
       }
       // One line can complain of two things; the same thing said twice of it is said once.
       if (op.op === "manner") {

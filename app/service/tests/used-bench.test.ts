@@ -1,14 +1,26 @@
 import { execFile } from "node:child_process";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { SiteModel } from "../src/config.ts";
+import { memoryCall } from "../src/memory/call.ts";
 import { parseOps } from "../src/memory/ops.ts";
 import { reviewRequest } from "../src/memory/review.ts";
+import { createModelGateway, type ModelCall } from "../src/models/gateway.ts";
+import { providerAbilities } from "../src/models/resolve.ts";
+import { createSlots } from "../src/slots.ts";
+import { signUp } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
+import { FAST, flagHelpers, JUDGE, MIN, PERSONA } from "./helpers/memory-flags.ts";
+import { protocolStub, scriptedGateway, type ProtocolStub } from "./helpers/models.ts";
 
-// The bench of 用上了 (scripts/calibrate-memory.mjs --mode used, and --mode review --used), offline: its samples, and what it makes of
-// answers written here. The live run is the controller's; what opens MEMORY.learn.used is its verdict.
+// The bench of 用上了 (scripts/calibrate-memory.mjs --mode used, and --mode review --used), offline: its samples, that it asks what the
+// service asks and sends what the service sends, and what it makes of answers written here. The live run is the controller's; what opens
+// MEMORY.learn.used is its verdict.
 
 interface Sample {
   id: string;
@@ -25,8 +37,9 @@ interface Task {
   refs: Map<string, { key: string }>;
   replies: Map<string, number>;
   given: Map<string, Set<string>>;
-  body: { messages: Array<{ role: string; content: string }> };
+  body: Pick<ModelCall, "model" | "system" | "messages" | "reasoning" | "maxOutputTokens">;
 }
+type Answer = { ok: boolean; text: string; thought: number; error?: string; usage: { prompt: number; completion: number } | null };
 interface Args {
   language: null;
   today: string;
@@ -39,6 +52,7 @@ interface Bench {
   CAL: string;
   SAMPLE_FILE: Record<string, string>;
   loadSamples(path: string): Sample[];
+  chatCaller(service: unknown, env: { url: string; key: string; protocol?: string }): (body: Task["body"]) => Promise<Answer>;
   checkUsed(samples: Sample[]): { errors: string[] };
   checkUsedHeldOut(samples: Sample[], main: Sample[]): { errors: string[] };
   usedTasks(samples: Sample[], args: Args, model: string, service: unknown): Task[];
@@ -51,12 +65,13 @@ const script = resolve(fileURLToPath(new URL(".", import.meta.url)), "../scripts
 // A URL held in a variable: the script is plain JavaScript, loaded as it is (it runs nothing when imported).
 const url = pathToFileURL(script).href;
 const bench = (await import(url)) as Bench;
-const service = { reviewRequest, parseOps };
+const service = { reviewRequest, parseOps, createModelGateway, createSlots, providerAbilities };
 const args: Args = { language: null, today: "2026-12-23", manners: false, mixed: false, used: false, heldout: false };
 const samples = bench.loadSamples(resolve(bench.CAL, bench.SAMPLE_FILE.used!));
 const tasks = bench.usedTasks(samples, args, "m", service);
 
-const claim = (ref: string, reply: string) => ({ op: "used", ref, reply });
+const claim = (ref: string, reply: string, said = "") => ({ op: "used", ref, reply, said });
+const userOf = (t: Task): string => (t.body.messages[0]!.parts[0] as { text: string }).text;
 const answered = (t: Task, ops: unknown[]) => ({ ...t, ok: true, text: JSON.stringify({ ops }), usage: null });
 const refOf = (t: Task, key: string): string => [...t.refs].find(([, n]) => n.key === key)![0];
 const replyAt = (t: Task, line: number): string => [...t.replies].find(([, seq]) => seq === line)![0];
@@ -81,7 +96,7 @@ describe("the samples", () => {
   });
 
   it("each is asked as the service asks it: a new note lists the replies that were given it, an old one lists none", () => {
-    const user = (id: string) => JSON.parse(tasks.find((t) => t.key === id)!.body.messages[1]!.content);
+    const user = (id: string) => JSON.parse(userOf(tasks.find((t) => t.key === id)!));
     // um-zh-13's first note was written after the reply the conversation opens with; its second was there all along.
     expect(user("um-zh-13").conversation.map((l: { id?: string }) => l.id)).toEqual(["a1", undefined]);
     expect(user("um-zh-13").after.map((l: { id?: string }) => l.id)).toEqual(["a2"]);
@@ -121,6 +136,10 @@ describe("--mode used", () => {
       ...[...t.refs.keys()].filter((ref) => !t.given.has(ref)).map((ref) => claim(ref, [...t.replies.keys()][0]!)),
       claim("n1", "a9"),
     ];
+    // The owner had said it themselves: the answer names the use, as it did in the first run, and copies their words.
+    const copied = bench.usedReport(tasks.map((t) => answered(t, t.key === "um-zh-07" ? [claim(refOf(t, "coriander"), "a1", t.sample.lines[0]!.text)] : rightOps(t))), "m", args, service);
+    expect([copied.failed, copied.text]).toEqual([false, expect.stringContaining("程序没有接受的指认 1 个（其中抄出了主人先说过的话的 1 个）")]);
+
     const refused = bench.usedReport(tasks.map((t) => answered(t, stray(t))), "m", args, service);
     expect([refused.failed, refused.recs.every((r) => r.exact && r.refused! > 0)]).toEqual([false, true]);
 
@@ -131,31 +150,121 @@ describe("--mode used", () => {
     expect([garbled.failed, garbled.text]).toEqual([true, expect.stringContaining("um-zh-05（答案用不了）")]);
   });
 
-  it("the script itself, run against a model on this machine: it loads the service's code, asks all 30, prints the verdict and exits by it", async () => {
-    let asked = 0;
-    const byUser = new Map(tasks.map((t) => [t.body.messages[1]!.content, t]));
-    const server = createServer((req, res) => {
-      let body = "";
-      req.on("data", (d) => (body += d));
-      req.on("end", () => {
-        asked++;
-        const t = byUser.get(JSON.parse(body).messages[1].content)!;
-        res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ops: rightOps(t) }) } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
-      });
+  it("the script itself, run against a model on this machine: it loads the service's code, asks all 30, writes the raw answers where told, prints the verdict and exits by it", async () => {
+    const byUser = new Map(tasks.map((t) => [userOf(t), t]));
+    stub.reset();
+    stub.answer((req, res) => {
+      const t = byUser.get(req.body.messages.at(-1).content)!;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(chatStream(JSON.stringify({ ops: rightOps(t) })));
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const dir = mkdtempSync(join(tmpdir(), "af-used-bench-"));
     try {
-      const env = { ...process.env, MEMORY_CHAT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, MEMORY_CHAT_KEY: "stub", MEMORY_CHAT_MODEL: "stub" };
+      const env = { ...process.env, MEMORY_CHAT_URL: `${stub.baseUrl}/chat/completions`, MEMORY_CHAT_KEY: "stub", MEMORY_CHAT_MODEL: "deepseek-v4-pro" };
       const run = await new Promise<{ code: number; out: string }>((done) => {
-        execFile(process.execPath, [script, "--mode", "used"], { env }, (error, stdout, stderr) => done({ code: typeof error?.code === "number" ? error.code : error ? 1 : 0, out: stdout + stderr }));
+        execFile(process.execPath, [script, "--mode", "used", "--dump", join(dir, "raw.jsonl")], { env }, (error, stdout, stderr) => done({ code: typeof error?.code === "number" ? error.code : error ? 1 : 0, out: stdout + stderr }));
       });
       expect(run.out).toMatch(/PASS\s*$/);
-      expect([run.code, asked]).toEqual([0, samples.length]);
+      expect([run.code, stub.requests.length]).toEqual([0, samples.length]);
+      const raw = readFileSync(join(dir, "raw.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(raw.map((r) => r.key)).toEqual(samples.map((s) => s.id));
+      expect(raw[0]).toEqual({ key: "um-zh-01", ok: true, text: JSON.stringify({ ops: rightOps(tasks[0]!) }), thought: 0, usage: { prompt: 10, completion: 2 }, ms: expect.any(Number) });
     } finally {
-      await new Promise((done) => server.close(done));
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+// ---------- against the service itself
+
+const gateway = scriptedGateway();
+const judge = scriptedJudge();
+const { app, db, clock } = useApp({ env: SITE_ENV, models: gateway, judge, agentWorker: false, memory: true, config: { judge: JUDGE } });
+const { memory, say } = flagHelpers({ app, db, clock, gateway });
+let stub: ProtocolStub;
+beforeAll(async () => {
+  stub = await protocolStub();
+});
+afterAll(async () => {
+  await stub?.close();
+});
+/** `text` as a Chat Completions stream. */
+const chatStream = (text: string, finish = "stop"): string =>
+  [{ delta: { role: "assistant", content: text }, finish_reason: null }, { delta: {}, finish_reason: finish }]
+    .map((c) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, ...c }] })}\n\n`)
+    .join("") + `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })}\n\ndata: [DONE]\n\n`;
+
+describe("what the bench asks is what the service asks, and it is sent the same way", () => {
+  it("a sample lived through — its notes written, its lines said, the quiet time passed — is reviewed with exactly the call the bench makes of it", async () => {
+    app.deps.config.memory.learn.used = "observe";
+    judge.answer(() => ({ sort: 0.05 }));
+    await memory().resume();
+    for (const id of ["um-en-05", "um-zh-04", "um-zh-09"]) {
+      const s = samples.find((x) => x.id === id)!;
+      const owner = await signUp(app, `bench_${id.replaceAll("-", "_")}`);
+      const agent = await mustCreateAgent(app, owner, { model: FAST, persona: PERSONA });
+      for (const [i, n] of s.notes.entries()) {
+        const [table, column, key] = n.room === "owner" ? ["owner_notes", "owner_id", owner.id] : ["agent_notes", "agent_id", agent.id];
+        const age = `${(n.learned === "old" ? 60 : 1) * 86_400 - i} seconds`;
+        await db.query(`insert into ${table} (${column}, text, created_at, updated_at) values ($1, $2, now() - $3::interval, now() - $3::interval)`, [key, n.text, age]);
+      }
+      for (const l of s.lines) {
+        if (l.who === "owner") await say(owner, agent.conversationId, l.text);
+        else {
+          gateway.reply(l.text);
+          expect(await app.agentWorker.runOnce()).toBe(true);
+          await memory().idle();
+        }
+      }
+      gateway.reply(JSON.stringify({ ops: [] }));
+      clock.advance(10 * MIN);
+      await memory().idle();
+      const sent = gateway.calls.at(-1)!;
+      const [, y, m, d] = /今天是 (\d+) 年 (\d+) 月 (\d+) 日/.exec(sent.system)!;
+      const [asked] = bench.usedTasks([s], { ...args, today: `${y}-${m!.padStart(2, "0")}-${d!.padStart(2, "0")}` }, "m", service);
+      const { model: _model, ...call } = asked!.body;
+      expect([id, call]).toEqual([id, { system: sent.system, messages: sent.messages, reasoning: sent.reasoning, maxOutputTokens: sent.maxOutputTokens }]);
+    }
+    expect(gateway.pending()).toBe(0);
+  }, 60_000);
+
+  it("the request that leaves is a memory call's, byte for byte, on a model that thinks unless told not to and on Anthropic's interface: no temperature, thinking off", async () => {
+    const owner = await signUp(app, "bench_bytes");
+    const models = createModelGateway({ calls: createSlots(4), allowInsecureLocal: true });
+    for (const [protocol, model] of [["openai_chat", "deepseek-v4-pro"], ["openai_chat", "claude-haiku-5-5"], ["anthropic", "claude-haiku-5-5"]] as const) {
+      // As the back office adds such a model (admin/commands/site.ts).
+      const { levels, reasoning } = providerAbilities({ name: model }, protocol);
+      const site: SiteModel = { id: "bench", label: "Bench", tier: "free", protocol, baseUrl: stub.baseUrl, apiKeyEnv: "UPSTREAM_TEST_KEY", model, inputMicroPerToken: 1, outputMicroPerToken: 1, maxOutputTokens: 8192, contextTokens: 200_000, vision: false, pdf: false, reasoning: [...levels], thinkingSwitch: reasoning, tools: true };
+      // (Named: a vendor that may train on what it is sent is never taken for the site's own jobs by itself.)
+      const config = { ...app.deps.config, siteModels: [site], memory: { ...app.deps.config.memory, model: site.id } };
+      const { body } = { ...tasks[0]!, body: { ...tasks[0]!.body, model } };
+      stub.reset();
+      await memoryCall({ db, config, models, log: app.log, inFlight: new Set() }, owner.id, { system: body.system, user: userOf(tasks[0]!), maxOutputTokens: config.memory.reviewMaxOutputTokens }, new AbortController().signal);
+      await bench.chatCaller(service, { url: `${stub.baseUrl}/`, key: "not-a-real-key", protocol })(body);
+      expect([protocol, model, stub.requests.length]).toEqual([protocol, model, 2]);
+      const [theirs, ours] = stub.requests;
+      expect([ours!.path, ours!.raw]).toEqual([theirs!.path, theirs!.raw]);
+      expect(ours!.body).not.toHaveProperty("temperature");
+      expect(ours!.body.thinking).toEqual({ type: "disabled" });
+    }
+  });
+
+  it("an answer cut at the limit, or all thinking, is named as such and never taken for an answer; a refusal by its code and status", async () => {
+    const ask = bench.chatCaller(service, { url: stub.baseUrl, key: "not-a-real-key" });
+    const body = { ...tasks[0]!.body, model: "deepseek-v4-pro" };
+    const answer = async (status: number, text: string) => {
+      stub.reset();
+      stub.answer((_req, res) => {
+        res.writeHead(status, { "content-type": status === 200 ? "text/event-stream" : "application/json" });
+        res.end(text);
+      });
+      return ask(body);
+    };
+    expect(await answer(200, chatStream('{"ops":[{"op"', "length"))).toMatchObject({ ok: false, error: "答案到上限被截断", text: '{"ops":[{"op"' });
+    const thinking = `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "想了很久" }, finish_reason: null }] })}\n\n`;
+    expect(await answer(200, thinking + chatStream("", "length"))).toMatchObject({ ok: false, error: "thinking_exhausted", text: "", thought: 4 });
+    expect(await answer(401, '{"error":{"message":"bad key"}}')).toMatchObject({ ok: false, error: expect.stringMatching(/^provider_rejected.* HTTP 401$/) });
+  });
 });
 
 describe("--mode review --used", () => {
@@ -166,16 +275,16 @@ describe("--mode review --used", () => {
     const plain = both.filter((t) => t.layout === "apart");
     expect(plain).toHaveLength(windows.length);
     for (const t of plain) {
-      const { notes, room_left } = JSON.parse(t.body.messages[1]!.content);
+      const { notes, room_left } = JSON.parse(userOf(t));
       const own = reviewRequest({
         group: false, today: "2026 年 12 月 23 日", language: null, gate: true, notes, roomLeft: room_left, usable: new Map(), complaints: new Map(), noticed: new Map(),
         spoken: t.sample.lines.map((l, i) => ({ ...l, seq: i + 1 })),
       });
-      expect([t.key, own.system === t.body.messages[0]!.content, own.user]).toEqual([t.key, true, t.body.messages[1]!.content]);
+      expect([t.key, own.system === t.body.system, own.user]).toEqual([t.key, true, userOf(t)]);
     }
     const asked = both.filter((t) => t.layout === "used");
     expect(asked.length).toBeGreaterThan(30);
-    for (const t of asked) expect([t.key, t.body.messages[0]!.content.includes('{"op":"used"')]).toEqual([t.key, true]);
+    for (const t of asked) expect([t.key, t.body.system.includes('{"op":"used"')]).toEqual([t.key, true]);
   });
 
   it("prints how many of the 60 windows pass with and without it, and fails below 56 or when a call failed", () => {

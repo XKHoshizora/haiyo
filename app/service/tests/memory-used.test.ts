@@ -40,7 +40,8 @@ afterEach(async () => {
 
 const reviewCalls = () => gateway.calls.slice(first).filter((c) => c.system.includes("记忆整理员"));
 const ops = (...o: unknown[]) => JSON.stringify({ ops: o });
-const used = (ref: string, reply: string) => ({ op: "used", ref, reply });
+/** A claim as the review is asked for it: `said` is what the owner had said of the fact themselves before that reply. */
+const used = (ref: string, reply: string, said: string | null = "") => ({ op: "used", ref, reply, said });
 async function stats(): Promise<Record<string, number>> {
   await memory().idle();
   await settled();
@@ -102,7 +103,7 @@ describe("what the review is asked", () => {
       { ref: "n1", room: "owner", text: "住在杭州" },
       { ref: "n2", room: "owner", text: "不吃香菜", new: ["a1", "a2"] },
     ]);
-    expect(sent.system).toContain('{"op":"used","ref":"n3","reply":"a2"}');
+    expect(sent.system).toContain('{"op":"used","ref":"n3","reply":"a2","said":"…"}');
     expect(sent.system.startsWith('你是一个 AI 助手的“记忆整理员”。大多数对话都没有新的内容要记，没有适用的操作才输出 {"ops":[]}（主人又提到已记下的事实仍用 seen，助手用上新笔记仍用 used）。')).toBe(true);
     expect(sent.system).toContain("绝不是依据");
   });
@@ -244,6 +245,18 @@ describe("a claim is written only when the program can prove it", () => {
     expect(await stats()).toEqual({});
   });
 
+  it("the owner says the fact again and the reply keeps to it: the answer copies their words, and there is no mark — not on a later reply either; what they had not said is marked", async () => {
+    const w = await owned("usd_said");
+    const coriander = await ownerNote(w, "不吃香菜");
+    const soup = await ownerNote(w, "晚饭爱喝汤");
+    await exchange(w, "我不吃香菜你记得吧？晚上吃什么", "来碗馄饨，汤里不放香菜。");
+    await exchange(w, "明天呢", "面片汤，也不放香菜。");
+    await review(ops(used("n1", "a1", "我不吃香菜你记得吧？"), used("n1", "a2"), used("n2", "a1")));
+    expect((await uses()).map((u) => u.owner_note_id)).toEqual([soup]);
+    expect(await stats()).toEqual({ used_marked: 1 });
+    expect(coriander).not.toBe(soup);
+  });
+
   it("the Agent's own note too; and a mark goes with its note", async () => {
     const w = await owned("usd_self");
     const mine = (await db.query<{ id: string }>("insert into agent_notes (agent_id, text) values ($1, '回答要短') returning id", [w.agent.id])).rows[0]!.id;
@@ -296,9 +309,16 @@ describe("who is told", () => {
 describe("parseOps", () => {
   const refs = new Set(["n1", "n2"]);
   const given: Given = new Map([["n1", new Set(["a1", "a2"])], ["n2", new Set(["a2"])]]);
-  it("keeps a `used` of exactly op, ref and reply, of a reply that was given that note; one per note, the first that can be true; and it never counts against a merge", () => {
-    expect(parseOps(ops(used("n1", "a1"), used("n1", "a2"), used("n2", "a1"), used("n2", "a2"), used("n3", "a1"), used("n2", "o1")), refs, [], given)).toEqual([used("n1", "a1"), used("n2", "a2")]);
+  const kept = (ref: string, reply: string) => ({ op: "used", ref, reply });
+  it("keeps a `used` of exactly op, ref, reply and said, of a reply that was given that note; one per note, the first that can be true; and it never counts against a merge", () => {
+    expect(parseOps(ops(used("n1", "a1"), used("n1", "a2"), used("n2", "a1"), used("n2", "a2"), used("n3", "a1"), used("n2", "o1")), refs, [], given)).toEqual([kept("n1", "a1"), kept("n2", "a2")]);
     expect(parseOps(ops(used("n1", "a1")), refs)).toEqual([]);
-    expect(parseOps(ops({ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")), refs, [], given)).toEqual([{ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")]);
+    expect(parseOps(ops({ op: "merge", refs: ["n1", "n2"] }, used("n1", "a1")), refs, [], given)).toEqual([{ op: "merge", refs: ["n1", "n2"] }, kept("n1", "a1")]);
+  });
+
+  it("a `used` has to say what the owner had said themselves: nothing (\"\" or null) keeps it, any words drop it and every later claim on that note, and leaving it out is no claim", () => {
+    expect(parseOps(ops(used("n1", "a1", " "), used("n2", "a2", null)), refs, [], given)).toEqual([kept("n1", "a1"), kept("n2", "a2")]);
+    expect(parseOps(ops(used("n1", "a1", "我不吃香菜"), used("n1", "a2")), refs, [], given)).toEqual([]);
+    expect(parseOps(ops(kept("n1", "a1"), { ...kept("n1", "a1"), said: true }), refs, [], given)).toEqual([]);
   });
 });

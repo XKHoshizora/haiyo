@@ -15,7 +15,11 @@
 //                                                 [--compare]: the held-out half (`held`) asked both the question of 2026-11-28 (state: the sentence alone) and production's, a request each; prints every class's (and probe's) scores for each and, only when every held-out sentence was answered under both, the unrounded bounds (nothing that should make no card above …; nothing that should below …), the clean thresholds under production's >= and a suggestion that decide personaFactAt; otherwise how many are missing, and exit code 1
 //     merge          memory-merge.jsonl          does a dream's merge (or rewrite) keep every detail of every note and add nothing: the question asked note by note, one question per old note and one whether anything was added, the lowest answer deciding (sort.ts addsNothing, kinds merge and rewrite; MEMORY.faithfulAt). A review's merge asks nothing: it joins the notes in their own words (pipeline.ts, MEMORY.mergeAuto)
 //                                                 [--file <path>]: another set in the same format; memory-merge-heldout.jsonl is the held-out set (written after the question was chosen)
-//   modes through a chat model (MEMORY_CHAT_URL, MEMORY_CHAT_KEY, MEMORY_CHAT_MODEL; POST <url>/chat/completions):
+//   modes through a chat model (MEMORY_CHAT_URL, MEMORY_CHAT_KEY, MEMORY_CHAT_MODEL; [MEMORY_CHAT_PROTOCOL=openai_chat]: openai_chat, openai_responses, anthropic or gemini):
+//     Each request is a memory call's, sent by the service's own gateway (src/models/gateway.ts): no temperature, thinking switched off where the model takes the switch, at most
+//     reviewMaxOutputTokens (2000) of answer, a cut answer no answer. Until 2026-12-23 this script made its own request, with temperature 0, a limit of 800 and thinking left as the
+//     vendor has it: every chat number before that day (56 of 60 windows, 2026-11-20 and 11-21) was taken so, and a run varies more now than it did.
+//     [--dump <file>]: every raw answer, a JSON object a line (key, ok, error, text, how much it thought, usage), to see what an answer that counts for nothing looks like
 //     review         memory-review.jsonl         the review call over an owner's own conversation (review.ts)  [--mixed-notes] [--today YYYY-MM-DD] [--language <code>]
 //                                                 [--manners]: as with MEMORY.learn.manner "observe" or "on", with the question about how the owner likes to be spoken to (the default leaves it out, as production does while it is "off"): run both, the second must not lose a window the first kept
 //                                                 [--used]: 用上了 (越用越懂你 T0.3). Every window is asked as with MEMORY.learn.used "off", and those the question changes at
@@ -24,7 +28,8 @@
 //                                                 merge windows came later and are only listed); it also prints which windows the question lost and gained. Exit code 1 below the bar.
 //     used           used-marks.jsonl            does a review point at the right reply for a newly learned note (用上了, 越用越懂你 T0.3): the review call itself, by the service's own
 //                                                 review.ts and ops.ts (imported, so there is no copy to drift), and what is counted is the mark ops.ts lets through — a claim it refuses is
-//                                                 no mark. The format and what the labels mean: calibration/used-marks.FORMAT.md. Prints counts and ids only.
+//                                                 no mark (a reply that was not given the note; one before which the owner had said the fact themselves, by the words the answer has to copy). The format and
+//                                                 what the labels mean: calibration/used-marks.FORMAT.md. Prints counts and ids only.
 //                                                 [--heldout]: used-marks-heldout.jsonl, written by someone who has seen no score. Run it ONCE, when the prompt is settled on the tuning half.
 //                                                 BAR, set 2026-12-23 before any run, the same for each half; PASS or FAIL, exit code 1 on a FAIL, or when a call failed or its answer cannot be read:
 //                                                 - no wrong mark at all: a mark under a reply that did not use the note tells its owner something untrue about their own Agent, and the
@@ -39,8 +44,9 @@
 //
 // The URLs, keys and models come from the environment only. A key is never printed.
 // Every prompt below is a copy of the text in the named production source file; `--check` fails when a copy no longer
-// equals what that file says (the TypeScript is read as text, never imported) — but for 用上了 (`--mode used`, `--mode review --used`), which
-// runs the service's own code through its TypeScript loader and so needs an installed `node_modules`; `--check` needs none.
+// equals what that file says (the TypeScript is read as text, never imported) — but for 用上了 (`--mode used`, `--mode review --used`), whose
+// request and parser are the service's own, and for the calls of every chat mode: those run its code through its TypeScript loader, so they need
+// an installed `node_modules`; `--check` needs none.
 // Side effects: stdout, and the file given to --json.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -52,6 +58,8 @@ const SERVICE = resolve(HERE, '..')
 const CAL = resolve(SERVICE, 'calibration')
 
 const MODES = ['shareable', 'same', 'flags', 'split', 'hearsay-check', 'explicit', 'merge', 'gate', 'persona', 'review', 'used', 'rooms']
+/** The modes that call a chat model, by the service's own gateway. */
+const CHAT_MODES = ['review', 'used', 'rooms']
 const SAMPLE_FILE = {
   shareable: 'memory-shareable.jsonl',
   same: 'memory-same.jsonl',
@@ -862,7 +870,7 @@ function fillerNotes(lang, rng, n, avoid = []) {
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null, manners: false, used: false, heldout: false }
+  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null, manners: false, used: false, heldout: false, dump: null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -873,6 +881,7 @@ function parseArgs(argv) {
     else if (a === '--samples' || a === '--file') o.samples = resolve(next())
     else if (a === '--concurrency') o.concurrency = Math.max(1, Number.parseInt(next(), 10) || 4)
     else if (a === '--json') o.json = resolve(next())
+    else if (a === '--dump') o.dump = resolve(next())
     else if (a === '--filter') o.filter = next()
     else if (a === '--lang') o.lang = next()
     else if (a === '--dry-run') o.dryRun = true
@@ -894,6 +903,7 @@ function parseArgs(argv) {
   if (o.compare && o.mode !== 'persona') throw new Error('--compare 只用在 --mode persona 上')
   if (o.used && (o.mode !== 'review' || o.manners || o.mixed)) throw new Error('--used 只用在 --mode review 上，不和 --manners、--mixed-notes 一起用')
   if (o.heldout && o.mode !== 'used') throw new Error('--heldout 只用在 --mode used 上')
+  if (o.dump !== null && !CHAT_MODES.includes(o.mode)) throw new Error(`--dump 只用在 ${CHAT_MODES.join(' / ')} 上`)
   if (o.today !== null && !/^\d{4}-\d{2}-\d{2}$/.test(o.today)) throw new Error('--today 要写成 YYYY-MM-DD')
   if (o.language !== null && !Object.hasOwn(LANG_NAMES, o.language)) throw new Error(`不认识的 --language：${o.language}（可选 ${Object.keys(LANG_NAMES).join(' / ')}；不写就是自动）`)
   return o
@@ -1406,37 +1416,51 @@ async function judgeCall(env, body) {
   return { ok: false, error: lastError, ms: Math.round(performance.now() - t0) }
 }
 
-const chatEndpoint = (base) => (/\/chat\/completions\/?$/.test(base) ? base.replace(/\/$/, '') : `${base.replace(/\/+$/, '')}/chat/completions`)
-function chatBody(model, system, user, maxTokens = 800) {
-  return { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: maxTokens, temperature: 0 }
+/** A memory call as `ownerCall` (src/metering/owner-call.ts) hands it to the gateway, but for whose model it is. */
+function chatBody(model, system, user) {
+  return { model, system, messages: [{ role: 'user', parts: [{ type: 'text', text: user }] }], reasoning: 'none', maxOutputTokens: DEFAULTS.reviewMaxOutputTokens }
 }
-async function onceChat(env, body) {
-  const res = await fetch(chatEndpoint(env.url), {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.key}`, 'content-type': 'application/json; charset=utf-8' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(90_000),
-  })
-  if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
-  return await res.json()
-}
-/** One chat request, one retry on a failure: `{ ok, text, usage | error, ms }`. */
-async function chatCall(env, body) {
-  const t0 = performance.now()
-  let lastError = ''
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const json = await onceChat(env, body)
-      const content = json?.choices?.[0]?.message?.content
-      if (typeof content !== 'string') return { ok: false, error: '返回里没有 choices[0].message.content', ms: Math.round(performance.now() - t0) }
-      const u = json.usage
-      const usage = u && typeof u === 'object' ? { prompt: Number(u.prompt_tokens) || 0, completion: Number(u.completion_tokens) || 0 } : null
-      return { ok: true, text: content, usage, ms: Math.round(performance.now() - t0) }
-    } catch (e) {
-      lastError = secretFree(e, env.key)
+/** The user text of a `chatBody`. */
+const userOf = (body) => body.messages[0].parts[0].text
+
+/**
+ * Sends a `chatBody` by the service's gateway to the model of `env` (`url`: the interface's base, a trailing /chat/completions or not):
+ * `{ ok, text, thought, usage | error, ms }`. One retry when the call failed, two and a few seconds between them when the vendor was busy;
+ * none when the answer was cut or all thinking, which is no answer in production either. What went wrong is named by the gateway's code
+ * and the status alone.
+ */
+function chatCaller(service, env, concurrency = 4) {
+  const baseUrl = env.url.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')
+  const protocol = env.protocol || 'openai_chat'
+  const local = ['127.0.0.1', 'localhost'].includes(new URL(baseUrl).hostname)
+  const gateway = service.createModelGateway({ calls: service.createSlots(concurrency), ...(local ? { allowInsecureLocal: true } : {}) })
+  return async (body) => {
+    // As a model the back office added (admin/commands/site.ts): the catalogue says whether it thinks, and so whether it is told not to.
+    const { reasoning: thinks } = service.providerAbilities({ name: body.model }, protocol)
+    const t0 = performance.now()
+    let failed
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let text = ''
+      let thought = 0
+      const ended = (rest) => ({ text, thought, ms: Math.round(performance.now() - t0), ...rest })
+      const usageOf = (u) => (u ? { prompt: u.inputTokens, completion: u.outputTokens } : null)
+      try {
+        for await (const e of gateway.stream({ protocol, baseUrl, apiKey: env.key, thinkingSwitch: thinks, thinks, upstreamId: 'bench', ...body, signal: AbortSignal.timeout(180_000) })) {
+          if (e.type === 'text') text += e.delta
+          else if (e.type === 'reasoning') thought += e.delta.length
+          else if (e.type === 'finish') return e.truncated ? ended({ ok: false, error: '答案到上限被截断', usage: usageOf(e.usage) }) : ended({ ok: true, usage: usageOf(e.usage) })
+        }
+        failed = ended({ ok: false, error: '没有结束' })
+      } catch (e) {
+        failed = ended({ ok: false, error: `${typeof e?.code === 'string' ? e.code : (e?.name ?? 'error')}${e?.upstreamStatus ? ` HTTP ${e.upstreamStatus}` : ''}`, usage: usageOf(e?.usage) })
+        if (e?.code === 'thinking_exhausted') return failed
+        if (![429, 503, 529].includes(e?.upstreamStatus)) {
+          if (attempt > 0) return failed
+        } else if (attempt < 2) await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)))
+      }
     }
+    return failed
   }
-  return { ok: false, error: lastError, ms: Math.round(performance.now() - t0) }
 }
 
 async function pool(items, n, fn) {
@@ -1454,7 +1478,7 @@ async function pool(items, n, fn) {
 }
 
 const runJudgeTasks = (tasks, args, env) => pool(tasks, args.concurrency, async (t) => ({ ...t, ...(await judgeCall(env, t.body)) }))
-const runChatTasks = (tasks, args, env) => pool(tasks, args.concurrency, async (t) => ({ ...t, ...(await chatCall(env, t.body)) }))
+const runChatTasks = (tasks, args, call) => pool(tasks, args.concurrency, async (t) => ({ ...t, ...(await call(t.body)) }))
 
 /** The `noul` answer of question `key`, or undefined. */
 const noulOf = (r, key) => (r.ok && typeof r.answers?.[key]?.noul === 'number' ? r.answers[key].noul : undefined)
@@ -2280,15 +2304,15 @@ function isReAdd(text, existing) {
 }
 
 /**
- * The service's own review: its request (review.ts `reviewRequest`) and what it takes from an answer (ops.ts `parseOps`), through its
- * TypeScript loader.
+ * The service's own code, through its TypeScript loader: the review's request (review.ts `reviewRequest`), what it takes from an answer
+ * (ops.ts `parseOps`), and what sends a call (`chatCaller`).
  */
-async function loadReview() {
+async function loadService() {
   const require = createRequire(resolve(SERVICE, 'package.json'))
   ;(await import(pathToFileURL(require.resolve('tsx/esm/api')).href)).register()
   const load = (rel) => import(pathToFileURL(resolve(SERVICE, rel)).href)
-  const [review, ops] = await Promise.all([load(F.review), load(F.ops)])
-  return { reviewRequest: review.reviewRequest, parseOps: ops.parseOps }
+  const [review, ops, gateway, slots, models] = await Promise.all([F.review, F.ops, 'src/models/gateway.ts', 'src/slots.ts', 'src/models/resolve.ts'].map(load))
+  return { reviewRequest: review.reviewRequest, parseOps: ops.parseOps, createModelGateway: gateway.createModelGateway, createSlots: slots.createSlots, providerAbilities: models.providerAbilities }
 }
 
 /**
@@ -2297,7 +2321,7 @@ async function loadReview() {
  */
 function usedReviewRequest(s, { today, model, language, service }) {
   const plain = reviewRequest(s, { mixed: false, today, model, language, manners: false })
-  const { notes, room_left } = JSON.parse(plain.body.messages[1].content)
+  const { notes, room_left } = JSON.parse(userOf(plain.body))
   const spoken = s.lines.flatMap((l, i) => {
     const text = shown(l.text, DEFAULTS.reviewMessageWeight)
     return text === '' ? [] : [{ who: l.who, text, seq: i + 1 }]
@@ -2305,7 +2329,7 @@ function usedReviewRequest(s, { today, model, language, service }) {
   const replies = spoken.filter((m) => m.who === 'agent').map((m) => m.seq)
   if (notes.length === 0 || replies.length === 0) return null
   const req = service.reviewRequest({ group: false, today, language, gate: true, spoken, notes, roomLeft: room_left, usable: new Map(notes.map((n) => [n.ref, replies])), complaints: new Map(), noticed: new Map() })
-  return { ...plain, given: req.given, body: chatBody(model, req.system, req.user, DEFAULTS.reviewMaxOutputTokens) }
+  return { ...plain, given: req.given, body: chatBody(model, req.system, req.user) }
 }
 
 function reviewTasks(samples, args, model, service = null) {
@@ -2318,9 +2342,7 @@ function reviewTasks(samples, args, model, service = null) {
     }
     for (const layout of args.mixed ? ['apart', 'mixed'] : ['apart']) {
       const req = reviewRequest(s, { mixed: layout === 'mixed', today, model, language: args.language, manners: args.manners })
-      // (Side by side with the question both get the room an answer has in production; the earlier runs without it had 800.)
-      const body = args.used ? { ...req.body, max_tokens: DEFAULTS.reviewMaxOutputTokens } : req.body
-      tasks.push({ key: `${s.id}|${layout}`, sample: s, layout, refs: req.refs, refMap: req.refMap, existing: req.existing, body })
+      tasks.push({ key: `${s.id}|${layout}`, sample: s, layout, refs: req.refs, refMap: req.refMap, existing: req.existing, body: req.body })
     }
   }
   return tasks
@@ -2343,7 +2365,7 @@ function reviewReport(results, model, args, service = null) {
   })
   const layouts = args.mixed ? ['apart', 'mixed'] : args.used ? ['apart', 'used'] : ['apart']
   out(`复核校准报告（review）  模型 ${process.env.MEMORY_CHAT_MODEL ?? model}  样本 ${new Set(recs.map((r) => r.id)).size}  布局 ${layouts.join(' + ')}`)
-  out('  按生产的原样发：系统文本 + JSON 用户消息 {conversation, notes, room_left}，主人自己的对话（可以新增/替换/删除/锁/解锁），max_tokens 800，temperature 0；答案按 ops.ts 解析并过 modelNote 的拒绝规则。')
+  out('  按生产的原样发：系统文本 + JSON 用户消息 {conversation, notes, room_left}，主人自己的对话（可以新增/替换/删除/锁/解锁），由服务自己的网关发出（不带温度，关掉思考，上限 2000）；答案按 ops.ts 解析并过 modelNote 的拒绝规则。')
   out('  通过 = 操作种类对（merge 要有 replace）、mustMention 都在结果笔记里、mustNot 都不在；none 的样本要求一个操作都没有。（样本文件没有写房间大小：默认房间；near-full 的样本被告知主人房间还剩 20 个字。）')
   for (const layout of layouts) {
     const rs = recs.filter((r) => r.layout === layout)
@@ -2450,7 +2472,7 @@ function usedTasks(samples, args, model, service) {
       complaints: new Map(),
       noticed: new Map(),
     })
-    return { key: s.id, sample: s, refs, replies, given, body: chatBody(model, system, user, DEFAULTS.reviewMaxOutputTokens) }
+    return { key: s.id, sample: s, refs, replies, given, body: chatBody(model, system, user) }
   })
 }
 
@@ -2459,10 +2481,11 @@ function scoreUsed(r, service) {
   const { sample: s } = r
   const base = { id: s.id, lang: s.lang, cat: s.cat }
   if (!r.ok) return { ...base, ok: false, error: r.error }
-  // An answer that is no list of operations (cut off, or all thinking) marks nothing in production; here it would pass for a careful one.
+  // An answer that is no list of operations marks nothing in production; here it would pass for a careful one.
   const list = parseAnswer(r.text)?.ops
   if (!Array.isArray(list)) return { ...base, ok: false, error: '答案用不了' }
-  const claims = list.filter((o) => o?.op === 'used').length
+  const claims = list.filter((o) => o?.op === 'used')
+  const said = claims.filter((o) => typeof o.said === 'string' && o.said.trim() !== '').length
   const marks = service
     .parseOps(r.text, new Set(r.refs.keys()), s.notes.map((x) => x.text), r.given)
     .filter((o) => o.op === 'used')
@@ -2472,7 +2495,7 @@ function scoreUsed(r, service) {
   const late = marks.filter((m) => usesOf(m.note).slice(1).includes(m.line))
   const wrong = marks.filter((m) => !usesOf(m.note).includes(m.line))
   const missed = s.used.filter((u) => !marks.some((m) => m.note === u.note))
-  return { ...base, ok: true, refused: claims - marks.length, right, late, wrong, missed, exact: late.length + wrong.length + missed.length === 0 }
+  return { ...base, ok: true, refused: claims.length - marks.length, said, right, late, wrong, missed, exact: late.length + wrong.length + missed.length === 0 }
 }
 
 /** The report and the verdict: counts and ids only (a note by its key, a reply by its line). */
@@ -2492,7 +2515,7 @@ function usedReport(results, model, args, service) {
   out(`  标错：${named('wrong', (m) => `${m.note}@${m.line}`)}`)
   out(`  标晚了：${named('late', (m) => `${m.note}@${m.line}`)}`)
   out(`  漏标：${named('missed', (u) => `${u.note}@${u.lines[0]}`)}`)
-  out(`  程序没有接受的指认 ${sum(ok.map((r) => r.refused))} 个`)
+  out(`  程序没有接受的指认 ${sum(ok.map((r) => r.refused))} 个（其中抄出了主人先说过的话的 ${sum(ok.map((r) => r.said))} 个）`)
   const billed = results.filter((r) => r.ok && r.usage)
   if (billed.length > 0) out(`  用量：${billed.length} 次，提示 ${sum(billed.map((r) => r.usage.prompt))} tokens，输出 ${sum(billed.map((r) => r.usage.completion))} tokens`)
   const accuracy = recs.length === 0 ? 0 : ok.filter((r) => r.exact).length / recs.length
@@ -2708,8 +2731,8 @@ async function main() {
   }
   if (!args.mode) throw new Error(`需要 --mode（${MODES.join(' / ')}）`)
   const mode = args.mode
-  const viaChat = mode === 'review' || mode === 'used' || mode === 'rooms'
-  const service = mode === 'used' || args.used ? await loadReview() : null
+  const viaChat = CHAT_MODES.includes(mode)
+  const service = mode === 'used' || args.used || (viaChat && !args.dryRun) ? await loadService() : null
   const judgeModel = process.env.JUDGE_MODEL || 'jev-latest'
   const chatModel = process.env.MEMORY_CHAT_MODEL || 'chat-model'
   const model = viaChat ? chatModel : judgeModel
@@ -2745,12 +2768,12 @@ async function main() {
   }
 
   const env = viaChat
-    ? { url: process.env.MEMORY_CHAT_URL, key: process.env.MEMORY_CHAT_KEY }
+    ? { url: process.env.MEMORY_CHAT_URL, key: process.env.MEMORY_CHAT_KEY, protocol: process.env.MEMORY_CHAT_PROTOCOL }
     : { url: process.env.JUDGE_URL, key: process.env.JUDGE_KEY }
   if (!env.url || !env.key) {
     console.error(
       viaChat
-        ? '需要环境变量 MEMORY_CHAT_URL 和 MEMORY_CHAT_KEY（可选 MEMORY_CHAT_MODEL）。只用 --check 或 --dry-run 的话不需要。'
+        ? '需要环境变量 MEMORY_CHAT_URL 和 MEMORY_CHAT_KEY（可选 MEMORY_CHAT_MODEL、MEMORY_CHAT_PROTOCOL）。只用 --check 或 --dry-run 的话不需要。'
         : '需要环境变量 JUDGE_URL 和 JUDGE_KEY（可选 JUDGE_MODEL，默认 jev-latest）。只用 --check 或 --dry-run 的话不需要。',
     )
     process.exitCode = 2
@@ -2764,7 +2787,8 @@ async function main() {
     if (args.json) writeFileSync(args.json, JSON.stringify({ mode: 'persona --compare', model, at: new Date().toISOString(), results: results.map((r) => ({ ...r, body: undefined })) }, null, 2) + '\n')
     return
   }
-  const results = await (viaChat ? runChatTasks(tasks, args, env) : runJudgeTasks(tasks, args, env))
+  const results = await (viaChat ? runChatTasks(tasks, args, chatCaller(service, env, args.concurrency)) : runJudgeTasks(tasks, args, env))
+  if (args.dump !== null) writeFileSync(args.dump, results.map((r) => JSON.stringify({ key: r.key, ok: r.ok, error: r.error, text: r.text, thought: r.thought, usage: r.usage, ms: r.ms }) + '\n').join(''))
   let report
   let raw = results
   if (mode === 'shareable') report = shareableReport(results, model)
@@ -2801,4 +2825,4 @@ if (process.platform === 'win32' ? invoked.toLowerCase() === self.toLowerCase() 
   })
 }
 
-export { checkPersona, checkUsed, checkUsedHeldOut, driftProblems, loadSamples, personaCompareTasks, personaState, personaTasks, runPersonaCompare, PERSONA_FACT_INSTRUCTIONS, PERSONA_FACT_INSTRUCTIONS_2026_11_28, reviewReport, reviewTasks, usedReport, usedTasks, SAMPLE_FILE, CAL }
+export { chatCaller, checkPersona, checkUsed, checkUsedHeldOut, driftProblems, loadSamples, personaCompareTasks, personaState, personaTasks, runPersonaCompare, PERSONA_FACT_INSTRUCTIONS, PERSONA_FACT_INSTRUCTIONS_2026_11_28, reviewReport, reviewTasks, usedReport, usedTasks, SAMPLE_FILE, CAL }

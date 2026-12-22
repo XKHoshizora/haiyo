@@ -131,7 +131,9 @@ const nothingNew = (used: boolean, manner: boolean): string =>
  * newly learned note — a new note then lists the replies that were given it (`"new":["a2"]`), those replies carry their id, the ones
  * after the owner's last line come apart as `after` (they may be pointed at, never taken as evidence), and one more operation is offered.
  * The model is told which replies had the note because it cannot know: the reply to 「我不吃香菜，晚上吃什么」 already leaves the coriander
- * out, before there was any note of it. Without `used` the text is, to the character, what it was before for that gate setting.
+ * out, before there was any note of it. And it is not asked to hold back where the owner had just said the fact themselves — told so, it
+ * named those replies all the same — but to copy, beside each use, the words they said it in: where there are any, ops.ts refuses the
+ * claim. Without `used` the text is, to the character, what it was before for that gate setting.
  *
  * `manner` (越用越懂你, slice 1; never in a group either): the review also names the owner's lines that complain about HOW the reply before
  * them was said — those lines then carry an id, what was noticed before comes as `manners`, and one more operation is offered. One such
@@ -194,7 +196,8 @@ const reviewSystem = (group: boolean, today: string, language: MemoryLanguage | 
         ]),
     ...(used
       ? [
-          '- 助手的某一条回复确实用上了一条带 "new" 的笔记（回复里的内容依据的就是这条笔记）：用 {"op":"used","ref":"n3","reply":"a2"} 指出是哪条笔记、哪条回复。只是话题相近、说的和笔记相反，或者主人在 conversation 里那条回复之前自己就说了这件事，都不算用上。一条笔记只指它最早被用上的那一条回复；拿不准就不指。used 不改变任何笔记。',
+          '- 助手的某一条回复确实用上了一条带 "new" 的笔记（回复里的内容依据的就是这条笔记）：用 {"op":"used","ref":"n3","reply":"a2","said":"…"} 指出是哪条笔记、哪条回复。只是话题相近，或者说的和笔记相反，都不算用上。一条笔记只指它最早被用上的那一条回复；拿不准就不指。used 不改变任何笔记。',
+          '- used 的 said 必须填：在 conversation 里找主人在那条回复之前说的话（它正在回答的那一句也算），其中有没有一句自己就说了这条笔记说的事？有就把那句原话抄进 said，没有就写 ""。只是问到相关的事、没有说出这件事的，写 ""。',
         ]
       : []),
     ...(manner
@@ -211,7 +214,7 @@ const reviewSystem = (group: boolean, today: string, language: MemoryLanguage | 
       ? []
       : ['{"op":"replace","ref":"n3","text":"…"}', '{"op":"remove","ref":"n3"}', '{"op":"lock","ref":"n3"}', '{"op":"unlock","ref":"n3"}', '{"op":"merge","refs":["n3","n4"]}']),
     '{"op":"seen","ref":"n3"}',
-    ...(used ? ['{"op":"used","ref":"n3","reply":"a2"}'] : []),
+    ...(used ? ['{"op":"used","ref":"n3","reply":"a2","said":"…"}'] : []),
     ...(manner
       ? [
           '{"op":"manner","line":"o2","direction":"shorter","text":"…"}，可以另带 "against":"h1"',
