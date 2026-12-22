@@ -216,6 +216,17 @@ test("a reply the worker is too slow for: the worker is ended and made again, th
   const name = `慢速${uniq(4)}`;
   const workers = [];
   ann.page.on("worker", (worker) => workers.push(worker.url()));
+  // A stored message holds about 8,000 characters, which a fast machine reads within the 250 ms an answer is waited for. So that this is
+  // about a late answer, and not about the machine, this text reaches the worker half a second late.
+  await ann.page.evaluate(() => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      postMessage(message, ...rest) {
+        if (typeof message?.text === "string" && message.text.startsWith("a\n=")) setTimeout(() => super.postMessage(message, ...rest), 500);
+        else super.postMessage(message, ...rest);
+      }
+    };
+  });
   const chat = await createAgentUi(ann.page, { name, persona: "你回答。" });
   await startHeartbeat(ann.page);
 

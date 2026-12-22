@@ -540,7 +540,18 @@ describe("the debt bound: one reply that started alone, and one call more for ea
 
   async function contend(name: string, n: number, balance: bigint, config: Config, model: typeof PAID | typeof FREE = PAID) {
     const gateway = searcher(CALL);
-    const { worker } = workerWith(gateway, { box: toolbox(), config });
+    // The replies that hold money whenever one of them calls its model. (`mostAtOnce` reads when a reply was taken from the queue, which may
+    // be a moment before the one ahead of it has ended: it then waits for that one's money without having begun.)
+    let holding = 0;
+    const counted: ModelGateway = {
+      ...gateway,
+      async *stream(...args: Parameters<ModelGateway["stream"]>) {
+        const { rows } = await db.query<{ n: number }>("select count(*)::int as n from agent_runs where owner_id = $1 and purpose = 'reply' and status = 'running' and hold_micro > 0", [owner.id]);
+        holding = Math.max(holding, rows[0]!.n);
+        yield* gateway.stream(...args);
+      },
+    };
+    const { worker } = workerWith(counted, { box: toolbox(), config });
     const owner = await signUp(app, name);
     const agents = [];
     for (let i = 0; i < n; i++) agents.push(await agentOf(owner, model, `A${i}`));
@@ -559,7 +570,7 @@ describe("the debt bound: one reply that started alone, and one call more for ea
     const forgiven = rows.reduce((sum, r) => sum + BigInt(r.forgiven), 0n);
     const statuses = (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where owner_id = $1 and purpose = 'reply'", [owner.id])).rows;
     await expectSettledBooks(owner.id);
-    return { owner, records, forgiven, statuses, end: await balanceOf(owner.id), calls: gateway.calls.length, atOnce: await mostAtOnce(owner.id) };
+    return { owner, records, forgiven, statuses, end: await balanceOf(owner.id), calls: gateway.calls.length, atOnce: await mostAtOnce(owner.id), holding };
   }
 
   it("six tool replies of one owner called at once on 3 points of balance: every reply ends — answered, or refused once nothing is left —, no lock waits for ever, and the balance ends no lower than one reply's cost and one last call for each other reply that was open beside it (were extension blind to money, two at once would end near −4.2, below that)", { timeout: 120_000 }, async () => {
@@ -575,10 +586,10 @@ describe("the debt bound: one reply that started alone, and one call more for ea
   });
 
   it("the free allowance: a reply offered tools holds room for its last call beside its first, so six at once on the day's 3 points run one at a time, and the overrun the site forgives is at most one reply", { timeout: 120_000 }, async () => {
-    const { owner, records, statuses, forgiven, atOnce } = await contend("freesix", 6, 0n, app.deps.config, FREE);
+    const { owner, records, statuses, forgiven, holding } = await contend("freesix", 6, 0n, app.deps.config, FREE);
     expect(statuses).toHaveLength(6);
     for (const s of statuses) expect([["done", null], ["failed", "no_quota"]]).toContainEqual([s.status, s.error]);
-    expect(atOnce).toBe(1);
+    expect(holding).toBe(1);
     const largest = records.reduce((a, b) => (a > b ? a : b), 0n);
     expect(forgiven).toBeLessThanOrEqual(largest);
     expect(await balanceOf(owner.id)).toBe(0n);
