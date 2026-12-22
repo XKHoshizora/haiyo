@@ -95,8 +95,9 @@ it("a question to the room that half addresses everybody stays unanswered until 
   expect(score([after]).unanswered.met).toBe(true);
 });
 
-it("as shipped an addition to an Agent's line is counted and never acted on", async () => {
-  const observe = friendsSchema.parse({});
+it("while observed an addition to an Agent's line is counted and never acted on; as shipped it is said", async () => {
+  expect(friendsSchema.parse({}).groupTalk).toBe("on");
+  const observe = friendsSchema.parse({ groupTalk: "observe" });
   const r = await playRoom({ room: room("zh-decide"), later: false, at: 2 }, stubModels(room("zh-decide"), "endless"), observe);
   expect(ends(r)).toEqual([["opening", 1, "nobody"]]);
   expect(r.wouldSpeak).toBe(2);

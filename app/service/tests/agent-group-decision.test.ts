@@ -177,8 +177,14 @@ it("a person's line that asks each for an answer of their own makes every place 
   // One answer is wanted, nobody could say, the question is not asked, or an Agent wrote the line: who speaks is the same, and the places as before.
   for (const plain of [picks({ each: 0.49 }), picks({}), picks({}, { groupEachAt: 0 }), picks({ each: 1 }, { groupEachAt: null })]) expect(plain).toEqual([called, first, volunteer, second]);
   expect(picks({ each: 1 }, {}, false)).toEqual([called, first, second]);
-  // It finds nobody: asked of two of them, the others stay out of it, and a stop is a stop.
-  expect(picks({ each: 1, addressed_2: 0.79, adds_3: 0 })).toEqual([{ ...called, each: true }, { ...first, each: true }]);
+  // 「One each, please」 is said to everybody at 0.73 to 0.81: found at this question's number, and only where one from each is asked for.
+  expect(picks({ each: 1, addressed_2: 0.5, adds_3: 0 })).toEqual([{ ...called, each: true }, { ...first, each: true }, { ...second, each: true }]);
+  expect(picks({ each: 0.49, addressed_2: 0.79, adds_3: 0 })).toEqual([called, first]);
+  // At a number of zero too, an Agent nobody could say anything about is not among them.
+  const { addressed_2: _, ...unknown } = said;
+  expect(decideLine(options, votes({ ...unknown, each: 1, adds_3: 0 }), true, { ...rules, groupEachAt: 0 }).picks.map((m) => m.id)).not.toContain(options[2]!.id);
+  // Asked of two of them, the others stay out of it, and a stop is a stop.
+  expect(picks({ each: 1, addressed_2: 0.49, adds_3: 0 })).toEqual([{ ...called, each: true }, { ...first, each: true }]);
   expect(picks({ each: 1, hush: 0.5 })).toEqual([]);
 });
 

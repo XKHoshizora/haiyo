@@ -13,7 +13,7 @@ const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, {
-    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0 }, agentOthersRunsPerMinute: 100,
+    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "observe" }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
   }),
   models: gateway, judge, agentWorker: false, tools: true,
@@ -529,8 +529,8 @@ it.each([3, 9])("a question to everybody gives each candidate one answer and nev
   expect(requests.length).toBe(Math.min(6, size));
   expect(requests.every((r, i) => JSON.parse(r.state).x === members[i]!.name)).toBe(true);
   const keys = requests.flatMap((r) => r.questions.map((q) => q.key));
-  expect(keys.filter((k) => k === "hush" || k === "closing")).toEqual(["hush", "closing"]);
-  expect(keys).toHaveLength(Math.min(6, size) * 2 + 2);
+  expect(keys.filter((k) => !/^(addressed|adds)_/.test(k))).toEqual(["hush", "closing", "each"]);
+  expect(keys).toHaveLength(Math.min(6, size) * 2 + 3);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {

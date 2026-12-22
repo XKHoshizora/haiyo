@@ -7,7 +7,8 @@
 // Another line of a person's, in a group of Agents: who answers it (`roomBench` below; calibration/group-room.FORMAT.md, bounds in
 // docs/acceptance/agent-friends/groups.md). All its wordings go in one request, beside the questions the service asks of that line.
 //   npx tsx scripts/calibrate-group-follow.ts --each --check | --tune | --heldout --at 0.5 --wording zh
-// The same for whether such a line asks each of them for an answer of their own (`eachBench`; calibration/group-each.json, same doc).
+// The same for whether such a line asks each of them for an answer of their own (`eachBench`; calibration/group-each.json, same doc);
+// --each --blind: who gets a place by it, on lines by an author who had not seen the question (`eachBlind`).
 // Use JUDGE_URL, JUDGE_KEY and JUDGE_MODEL from the environment. Never log them.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -167,7 +168,7 @@ function lineRequests(item: Pick<RoomItem, "agents" | "people" | "tail" | "sende
   const seen = decisionLines(lines, { transcriptMessages: 15, transcriptChars: 300 })!;
   const requests = groupQuestions(options, true, { groupTalk: "observe", groupRoomAt: null, groupEachAt: null });
   requests[0]!.questions.push(...wordings);
-  return { options, called: whomItCalls(roster, item.sender, item.message, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })) };
+  return { options, called: whomItCalls(roster, item.sender, item.message, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })), state: (x: string) => groupState(roster, item.people, seen, x) };
 }
 
 const roomRequests = (item: RoomItem) => lineRequests(item, roomWordings.map((w) => roomQuestion(w, `${ROOM}_${w}`)));
@@ -343,6 +344,37 @@ function eachTable(reads: readonly EachRead[], wording: EachWording, at: number)
   return { wording, at, ...n, errors: n.missed + n.loose, met, wrong };
 }
 
+/**
+ * --each --blind: lines by an author who had not seen the question (calibration/group-each-blind.json), with the service's own requests and
+ * its own decision at the default settings: who gets a place that lasts. Meant to be run once.
+ */
+async function eachBlind(emit: (row: Record<string, unknown>) => void, judge: Judge): Promise<boolean> {
+  const blindSchema = z.strictObject({ about: field,
+    casts: z.array(eachSchema.shape.casts.element.omit({ heldout: true })),
+    lines: z.array(z.strictObject({ id: field, cast: field, agents: z.int().min(2).max(6), class: z.enum(["everyone", "some", "one", "several", "opinion", "aside"]), message: field, each: z.boolean(), to: z.array(field) })) });
+  const file = blindSchema.parse(JSON.parse(readFileSync(new URL("../calibration/group-each-blind.json", import.meta.url), "utf8")));
+  const rules = { ...friendsSchema.parse({}), groupTalk: "on" as const };
+  const n = { short: 0, astray: 0, crowded: 0, loose: 0, lost: 0 };
+  const wrong: string[] = [];
+  for (const line of file.lines) {
+    const cast = file.casts.find((c) => c.id === line.cast) ?? fail(`No such cast at ${line.id}`);
+    const { options, called, state } = lineRequests({ agents: cast.agents.slice(0, line.agents), people: cast.people, tail: [], sender: cast.people[0]!, message: line.message }, []);
+    const asked = rulesFor(rules, { picked: [], called }, options);
+    const requests = groupQuestions(options, true, asked);
+    const answers = new Map((await Promise.all(requests.map(({ x, questions }) => judge.ask(JSON.stringify(state(x)), questions, undefined, "json").catch(() => null)))).flatMap((a) => [...(a ?? [])]));
+    const lasting = decideLine(options, answers, true, asked).picks.filter((m) => m.each).map((m) => m.id);
+    const p = answers.get(EACH);
+    const fault = requests.some((r) => r.questions.some((q) => !answers.has(q.key))) ? "lost"
+      : line.each ? (line.to.some((name) => !lasting.includes(name)) ? "short" : lasting.some((name) => !line.to.includes(name)) ? "astray" : null)
+      : !lasting.length ? null : line.class === "one" || line.class === "several" ? "crowded" : "loose";
+    if (fault) { n[fault]++; wrong.push(line.id); }
+    emit({ id: line.id, class: line.class, lang: cast.lang, each: p?.type === "noul" ? Number(p.p.toFixed(3)) : null, meant: line.to.length, lasting: lasting.length, fault });
+  }
+  const met = n.short <= 4 && n.astray <= 1 && n.crowded === 0 && n.loose <= 1 && n.lost === 0;
+  emit({ event: "group_each_blind", lines: file.lines.length, at: rules.groupEachAt, wording: EACH_WORDING, ...n, met, wrong });
+  return met;
+}
+
 async function eachBench(o: { check?: boolean | undefined; heldout?: boolean | undefined; at: number; wording: string }, emit: (row: Record<string, unknown>) => void, makeJudge: () => Judge): Promise<boolean> {
   const items = readEach();
   const hash = (w: EachWording) => createHash("sha256").update(JSON.stringify(eachQuestion(w))).digest("hex").slice(0, 16);
@@ -384,10 +416,11 @@ async function eachBench(o: { check?: boolean | undefined; heldout?: boolean | u
 
 export async function calibrate(args: string[], emit: (row: Record<string, unknown>) => void, makeJudge = fromEnvironment) {
   const { values } = parseArgs({ args, options: {
-    room: { type: "boolean" }, each: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
+    room: { type: "boolean" }, each: { type: "boolean" }, blind: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
     at: { type: "string" }, wording: { type: "string" },
   } });
-  const { room, each, check, tune, heldout } = values;
+  const { room, each, blind, check, tune, heldout } = values;
+  if (each && blind && !room && !check && !tune && !heldout) return eachBlind(emit, makeJudge());
   const at = Number(values.at);
   const chosen = values.wording ?? (room ? ROOM_WORDING : each ? EACH_WORDING : FOLLOW_WORDING);
   const known: readonly string[] = room ? roomWordings : each ? eachWordings : wordings;

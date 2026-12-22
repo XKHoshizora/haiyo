@@ -115,6 +115,30 @@ it("--each is no pass with a call lost, and the held-out half is judged once at 
   expect(JSON.stringify(rows)).not.toContain("down");
 });
 
+it("--each --blind sends the service's own questions about every line and counts each way its decision can be wrong", async () => {
+  type Line = { message: string; each: boolean; to: string[] };
+  const { lines } = JSON.parse(readFileSync(new URL("../calibration/group-each-blind.json", import.meta.url), "utf8")) as { lines: Line[] };
+  const run = async (each: (line: Line) => number, meant: (line: Line, name: string) => number) => {
+    const judge = scriptedJudge().answer((state, questions) => {
+      const seen = JSON.parse(state) as { latest: { text: string }; x: string };
+      const line = lines.find((l) => l.message === seen.latest.text)!;
+      return Object.fromEntries(questions.map((q) => [q.key, q.key === "each" ? each(line) : q.key.startsWith("addressed_") ? meant(line, seen.x) : 0]));
+    });
+    const rows: Record<string, unknown>[] = [];
+    const ok = await calibrate(["--each", "--blind"], (r) => rows.push(r), () => judge);
+    expect(rows).toHaveLength(81);
+    for (const { message } of lines) expect(JSON.stringify(rows)).not.toContain(message);
+    expect(judge.calls[0]!.questions.map((q) => q.key)).toEqual(expect.arrayContaining(["hush", "closing", "room", "each"]));
+    return { ok, ...rows.at(-1) };
+  };
+  const right = (line: Line, name: string) => (line.to.includes(name) ? 0.7 : 0.4);
+  expect(await run((l) => (l.each ? 0.6 : 0.1), right)).toMatchObject({ ok: true, short: 0, astray: 0, crowded: 0, loose: 0, lost: 0, wrong: [] });
+  expect(await run(() => 0.59, right)).toMatchObject({ ok: false, short: 40, crowded: 0 });
+  // Eight lines ask the Agents for nothing (`aside`) and get a place only when they are taken for the ones spoken to.
+  expect(await run(() => 1, right)).toMatchObject({ ok: false, short: 0, astray: 0, crowded: 24, loose: 8 });
+  expect(await run(() => 1, () => 1)).toMatchObject({ ok: false, short: 0, astray: 14, crowded: 24, loose: 16 });
+});
+
 it("sweeps tuning twice and evaluates the disjoint held-out half only at the chosen threshold", async () => {
   const judge = scriptedJudge().answer(() => ({ follow: 0.7 }));
   const rows: Record<string, unknown>[] = [];

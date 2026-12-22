@@ -130,8 +130,8 @@ export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Q
  * Whether a person's line asks each of those it is said to for an answer of their own, also asked of the line once. Whether a waiting Agent
  * still has something to add cannot find that out: after two books from others a third is hardly new, and of six Agents asked for one each
  * three gave their places up (0.81 to 0.84), beside rooms where one answer had settled it at the same scores (2026-12-23,
- * docs/acceptance/agent-friends/groups.md). It chooses nobody: who is meant stays with `addressed`, so 「你们俩都说说」 reaches two. It only
- * keeps the places the line makes (groups.ts `placesToCheck`). Wordings to choose from by measuring (scripts/calibrate-group-follow.ts
+ * docs/acceptance/agent-friends/groups.md). Who is meant stays with `addressed`, at this question's number (`decideLine`),
+ * so 「你们俩都说说」 reaches two; and the places it makes last (groups.ts `placesToCheck`). Wordings to choose from by measuring (scripts/calibrate-group-follow.ts
  * --each): the service asks `EACH_WORDING`, and nothing while `groupEachAt` is null. `others` asks for the consequence, not the kind of line.
  */
 export const EACH = "each";
@@ -204,6 +204,12 @@ export function decideLine(
   if (person && toldToStop(answers, rules) !== false) return { picks: [] };
   const end = score("closing");
   const closing = end !== null && end >= rules.groupClosingAt;
+  // Asked for one from each, whoever the line is said to is found at that question's own, lower number. The higher one keeps Agents out of
+  // remarks put to nobody, which such a line is not: 「One each, please」 is said to everybody at 0.73 to 0.81, and in 24 such lines those
+  // it did not mean had 0.45 at the most (2026-12-23).
+  const own = score(EACH);
+  const each = person && rules.groupEachAt !== null && own !== null && own >= rules.groupEachAt;
+  const saidAt = each ? Math.min(rules.groupAddressedAt, rules.groupEachAt!) : rules.groupAddressedAt;
   const ranked: Array<Picked & { p: number }> = [];
   let extra = 0;
   for (const [i, m] of options.entries()) {
@@ -216,9 +222,9 @@ export function decideLine(
     // scripts/calibrate-group-quotes.ts: 16 unwanted answers on 6 such lines; none of 132 labelled person lines that were a
     // real address read as closing). A picked call above still counts.
     if (closing) continue;
-    const address = score(`addressed_${i}`) ?? 0;
+    const address = score(`addressed_${i}`);
     const adds = score(`adds_${i}`) ?? 0;
-    const addressed = address >= rules.groupAddressedAt;
+    const addressed = address !== null && address >= saidAt;
     const fresh = end !== null && !closing && adds >= rules.groupAddsAt;
     if (fresh && !addressed) extra++;
     const addition = fresh && (person || rules.groupTalk === "on") && m.proactive !== false;
@@ -236,8 +242,6 @@ export function decideLine(
   // A remark nobody put to anyone is taken up by one, as among friends: 「闹钟响了三次我都没醒」 drew three answers at once. Whoever has
   // something to add to that answer is asked about it when it is there.
   const first = person ? ranked.find((r) => r.why === "adds") : undefined;
-  const own = score(EACH);
-  const each = person && rules.groupEachAt !== null && own !== null && own >= rules.groupEachAt;
   const picks = ranked.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : {}) }));
   return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
