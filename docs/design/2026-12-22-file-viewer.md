@@ -18,14 +18,16 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
   - **PDF**: its pages as they look, one under another.
 - A Word, Excel, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载.
 - When it cannot be shown now (the reader is busy or slow, the file is gone, the browser is too old for a PDF): one plain line —
-  「现在打不开，稍后再试，或者下载后查看。」 — beside 下载.
+  「现在打不开，稍后再试，或者下载后查看。」 — beside 下载. When it never will be (damaged, too big, a password, no document at all):
+  「这个文件在这里打不开，下载后查看。」
 - Not shown, and said nowhere in the app: fonts, colours, merged cells, pictures and charts of Word, Excel and slides; a percentage
   appears as its number (0.15).
 
 ## Which files open
 
-A file with a preview (step 1 made one, or an Agent made the file) or a PDF (by its stored type). Nothing new decides it. Known and
-accepted: a readable file without a preview (a workbook whose first sheet is empty, a text file an Agent wrote) keeps downloading.
+A PDF (by its stored type), a file of a kind the reader reads (by its name: text and code, .docx, .xlsx, .pptx — `ui/fileKind.js`
+`isReadable`), or one with a preview, whatever its name. Until 2026-12-23 the preview alone decided, so every text file an Agent wrote and
+every file sent while the reader was busy only downloaded. A web page (.html) without a preview downloads: its words are its code.
 
 ## How
 
@@ -47,7 +49,7 @@ accepted: a readable file without a preview (a workbook whose first sheet is emp
    inert page are the layer's; the picture viewer's history key is not touched). Content is React text and table cells: nothing from a
    file is set as HTML. Closing it aborts its request.
 6. **The card**: `FileCard` given `onOpen` has a body that opens and a 下载 that downloads; without it, today's one link. `SentFile`
-   passes `onOpen` for a file with a preview or a PDF, and `MediaBody` hands it on to the card it falls back to (a single file sent
+   passes `onOpen` for a file that opens (above), and `MediaBody` hands it on to the card it falls back to (a single file sent
    alone goes through it).
 
 ## PDF

@@ -48,6 +48,12 @@ export function fileKind({ mime, name }) {
   return "other";
 }
 
+/** A web page's words are its code, which nobody opens it for: a browser shows the page once it is downloaded. */
+const PAGES = ["html", "htm"];
+const READABLE = new Set([...EXTENSIONS.code.split(" ").filter((ext) => !PAGES.includes(ext)), ..."csv tsv docx docm xlsx xlsm pptx pptm".split(" ")]);
+/** Whether the service's reader (`GET /api/attachment-text/:id`) can say what is in a file of this name: text of any kind and today's Office files. */
+export const isReadable = (name) => READABLE.has(extensionOf(name));
+
 /** An extension longer than this is not taken for one. */
 const EXTENSION_MAX = 16;
 /** How much of the name before the extension stays beside it (code points), and how much of a name without one. */

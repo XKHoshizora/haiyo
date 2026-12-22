@@ -16,6 +16,7 @@ vi.mock("../src/ui/pdfDocument.js", () => ({ openPdf: (...args) => pdf.openPdf(.
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+const NOT_HERE = "这个文件在这里打不开，下载后查看。";
 const idOf = (n) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
 const file = (n, name, mime, preview) => ({ id: idOf(n), name, size: 1200, inline: false, mime, ...(preview ? { preview } : {}) });
 const OFFICE = "application/octet-stream";
@@ -61,25 +62,30 @@ async function openOne(attachment = note(1), got = answer) {
 const text = (kind, words, end = true) => ({ status: 200, body: { kind, text: words, end } });
 
 describe("which cards open", () => {
-  it("a file with a preview — sent alone, in an album, an Agent's — and a PDF open; an archive downloads as it always did", async () => {
+  it("a file with a preview or of a kind that can be read — sent alone, in an album, an Agent's — and a PDF open; an archive downloads as it always did", async () => {
     await openChat([
       wire(A1, 1, ME_ID, "", { kind: "file", attachment: note(1) }),
       album(A1, 2, ME_ID, [contract(2), book(3), file(4, "资料.zip", "application/zip")]),
       wire(A1, 3, AG1, "写好了", { files: [note(5)] }),
       wire(A1, 4, ME_ID, "", { kind: "file", attachment: contract(6) }),
       wire(A1, 5, ME_ID, "", { kind: "file", attachment: file(7, "资料.zip", "application/zip") }),
+      // (Nothing was kept of their opening: an Agent's text file never has any, and the reader may be busy when a file is sent.)
+      wire(A1, 6, AG1, "", { files: [file(8, "周报.md", "text/markdown"), file(9, "页面.html", OFFICE)] }),
+      wire(A1, 7, ME_ID, "", { kind: "file", attachment: file(10, "名单.xlsx", OFFICE) }),
     ]);
-    expect([1, 2, 3, 4, 5].map((seq) => opens(seq).map((b) => b.getAttribute("aria-label")))).toEqual([
+    expect([1, 2, 3, 4, 5, 6, 7].map((seq) => opens(seq).map((b) => b.getAttribute("aria-label")))).toEqual([
       ["打开 草案.docx，1.2 KB"],
       ["打开 合同.pdf，1.2 KB", "打开 报价.xlsx，1.2 KB"],
       ["打开 草案.docx，1.2 KB"],
       ["打开 合同.pdf，1.2 KB"],
       [],
+      ["打开 周报.md，1.2 KB"],
+      ["打开 名单.xlsx，1.2 KB"],
     ]);
-    expect([2, 5].map((seq) => row(seq).querySelectorAll("a.file-card-link").length)).toEqual([1, 1]);
-    for (const [seq, n] of [[1, 1], [3, 5]]) {
+    expect([2, 5, 6].map((seq) => row(seq).querySelectorAll("a.file-card-link").length)).toEqual([1, 1, 1]);
+    for (const [seq, n, name] of [[1, 1, "草案.docx"], [3, 5, "草案.docx"], [6, 8, "周报.md"]]) {
       await press(opens(seq)[0]);
-      expect(screen.getByRole("dialog", { name: "草案.docx" })).toBe(view());
+      expect(screen.getByRole("dialog", { name })).toBe(view());
       expect(asked.at(-1)[0]).toBe(idOf(n));
       await press(within(view()).getByRole("button", { name: "返回" }));
       expect(view()).toBeNull();
@@ -169,9 +175,16 @@ describe("what it shows", () => {
 });
 
 describe("when it cannot be shown", () => {
-  it.each([[404, "not_found"], [413, "too_big"], [422, "encrypted"], [503, "busy"], [503, "timeout"]])("%i %s: the one plain line, beside 下载", async (status, error) => {
+  // (A file the reader can never read is not worth another try.)
+  it.each([
+    [404, "not_found", CANNOT_OPEN],
+    [503, "busy", CANNOT_OPEN],
+    [503, "timeout", CANNOT_OPEN],
+    [413, "too_big", NOT_HERE],
+    [422, "encrypted", NOT_HERE],
+  ])("%i %s: one plain line, beside 下载", async (status, error, words) => {
     await openOne(note(1), { status, body: { error } });
-    const line = within(view()).getByText(CANNOT_OPEN).parentElement;
+    const line = within(view()).getByText(words).parentElement;
     const save = line.querySelector("a");
     expect([save.textContent.trim(), save.getAttribute("href"), save.getAttribute("download")]).toEqual(["下载", `/api/attachments/${idOf(1)}`, "草案.docx"]);
     expect(view().textContent).not.toContain(error);

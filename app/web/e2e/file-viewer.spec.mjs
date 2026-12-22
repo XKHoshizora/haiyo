@@ -1,7 +1,7 @@
 // A file opened inside the app (design 2026-12-22), in a real browser against the real service and under the page's own policy: opened from
 // its card and closed by Back, a PDF drawn page by page by pdf.js in its worker, a scanned one through the JavaScript decoder (the policy forbids
-// WebAssembly), and what is said of a file that is no PDF inside. PDFs alone: the service reads the other formats only on Linux, so an upload
-// here may have no preview and no view; what the view shows of them is tests/file-viewer.test.jsx's.
+// WebAssembly), what is said of a file that is no PDF inside, and a text file. Not the Office formats: the service reads those only on Linux,
+// so here they may have no preview and no view; what the view shows of them is tests/file-viewer.test.jsx's.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { openChat, sendFile } from "./support/app.mjs";
@@ -82,6 +82,19 @@ test("a PDF is drawn page by page, and a scanned one through the JavaScript deco
   await expect.poll(() => dot(view, 1, 0.5, 0.5)).toBe(0);
   expect(await dot(view, 1, 0.02, 0.02)).toBe(255);
   expect(refused).toEqual([]);
+});
+
+test("a text file opens by its kind: its lines, markup as text, and a line with tabs as cells", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people);
+  const name = `周报${uniq(4)}.md`;
+  await send(name, "text/markdown", Buffer.from("# 周报\n<img src=x onerror=alert(1)>\n品名\t单价\n苹果\t3\n"));
+  const view = await open(page, chat, name);
+  await expect(view.locator(".file-view-text")).toHaveText("# 周报\n<img src=x onerror=alert(1)>");
+  await expect(view.locator("img")).toHaveCount(0);
+  await expect(view.getByRole("cell")).toHaveText(["品名", "单价", "苹果", "3"]);
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(chat.getByRole("button", { name: new RegExp(`^打开 ${name}`) })).toBeFocused();
 });
 
 test("a PDF that cannot be read says one plain line beside 下载", async ({ people }) => {

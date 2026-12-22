@@ -12,7 +12,8 @@ import { album } from "./albums.js";
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 const IMG_ID = "00000000-0000-4000-8000-00000000e001";
 const FILE_ID = "00000000-0000-4000-8000-00000000e002";
-const EVIL = "<img src=x onerror=alert(1)>.txt";
+// (An archive: a card that only downloads. One that opens in the app is tests/file-card.test.jsx's.)
+const EVIL = "<img src=x onerror=alert(1)>.zip";
 
 const baseSync = () =>
   syncOf(

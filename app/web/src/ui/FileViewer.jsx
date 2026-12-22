@@ -9,18 +9,24 @@ import { fileTextView } from "../data/fileText.js";
 import { optionalChunk } from "../staleChunk.js";
 import { ChevronLeft, Download } from "../icons.js";
 import { FileName } from "./FileCard.jsx";
+import { isReadable } from "./fileKind.js";
 import { useLayer } from "./layers.js";
 import { Pills } from "./Pills.jsx";
 import { IconBtn } from "./primitives.jsx";
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+/** It never will be: another try helps nobody. */
+const NOT_HERE = "这个文件在这里打不开，下载后查看。";
 const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
 
 const PDF = "application/pdf";
 
-/** Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: one whose beginning the service could read, or a PDF. */
-export const canOpenFile = (file) => Boolean(file.preview) || file.mime === PDF;
+/**
+ * Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: a PDF, a file of a kind the service can read, or one it did read,
+ * whatever its name. (A preview alone does not decide: an Agent's text file has none, nor has a file sent while the reader was busy.)
+ */
+export const canOpenFile = (file) => file.mime === PDF || Boolean(file.preview) || isReadable(file.name);
 
 /** A file dragged onto the view is not for the chat under it (React hands the view's events on to the message that opened it). */
 const stay = (e) => {
@@ -75,16 +81,17 @@ const Loading = () => (
 
 function TextFile({ file }) {
   const [shown, setShown] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(null);
   useEffect(() => {
     // Closing the view ends its request, and with it the read on the service.
     const leaving = new AbortController();
     attachmentText(file.id, { signal: leaving.signal })
       .then((got) => setShown({ ...fileTextView(got), end: got.end }))
-      .catch(() => leaving.signal.aborted || setFailed(true));
+      // (413 and 422: the reader read enough of it to know — too big, damaged, a password, no document at all.)
+      .catch((err) => leaving.signal.aborted || setFailed(err?.status === 413 || err?.status === 422 ? NOT_HERE : CANNOT_OPEN));
     return () => leaving.abort();
   }, [file.id]);
-  if (failed) return <Note file={file}>{CANNOT_OPEN}</Note>;
+  if (failed) return <Note file={file}>{failed}</Note>;
   if (!shown) return <Loading />;
   const goesOn = !shown.end && <Note file={file}>{GOES_ON}</Note>;
   if (shown.sheets) return <Workbook sheets={shown.sheets} goesOn={goesOn} />;
