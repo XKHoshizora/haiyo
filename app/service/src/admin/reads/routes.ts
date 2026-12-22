@@ -29,7 +29,7 @@ import type { OperatorAuth } from "../auth.ts";
 import { HAS_OPERATOR_PASSWORD } from "../owners.ts";
 import { can, type Permission } from "../permissions.ts";
 import { requireOperator, type OperatorSession } from "../sessions.ts";
-import { lookupPeople, personAudit, personLedger, personReplies, personSummary, personUsage, replyDiagnostics, type LookupBy } from "./people.ts";
+import { lookupPeople, peopleToday, personAudit, personLedger, personReplies, personSummary, personUsage, replyDiagnostics, type LookupBy } from "./people.ts";
 import { REPORT_QUEUES, reportPage } from "./reports.ts";
 
 /**
@@ -261,6 +261,8 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
             resetsAt: z.string(),
             // The accounting day's zone (`SITE_TIMEZONE`): whose midnight the reset is.
             timeZone: z.string(),
+            // The day so far: how many people came, and how many used up their free points (people.ts `peopleToday`).
+            people: z.object({ came: z.number().int(), usedUp: z.number().int() }),
             // What each picture sent with a prompt adds to a picture's price (`IMAGES.edit.inputPointsMicro`), while pictures can be drawn from
             // pictures; null otherwise. The deployment's alone.
             pictureInputPoints: point.nullable(),
@@ -301,9 +303,9 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     async (req, reply) => {
       const s = await allowed(req, "site.numbers");
       const numbers = await withSlot(slots, s.operatorId, () => publishSiteNumbers(db, config, app.log));
-      const history = await read(s, (t) => numberHistory(t));
-      void reply.header("cache-control", "no-store");
       const now = new Date();
+      const { history, people } = await read(s, async (t) => ({ history: await numberHistory(t), people: await peopleToday(t, config, now) }));
+      void reply.header("cache-control", "no-store");
       const today = siteDay(now, config.siteTimezone);
       const resetsAt = nextSiteMidnight(now, config.siteTimezone).toISOString();
       const used = { searchPrice: siteOffersWebSearch(config, app.deps.webEngine), picturePrice: app.deps.pictures != null };
@@ -312,6 +314,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         today,
         resetsAt,
         timeZone: config.siteTimezone,
+        people,
         pictureInputPoints: perInput === null ? null : formatPoints(perInput.pointsMicro),
         searchesPerReply: Math.min(searchRoom(config), config.tools.web.perReply),
         numbers: SITE_NUMBER_NAMES.map((name) => {

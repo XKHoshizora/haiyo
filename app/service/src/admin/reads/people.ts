@@ -44,6 +44,25 @@ export async function lookupPeople(t: Tx, by: LookupBy): Promise<FoundPerson[]> 
   return rows;
 }
 
+/**
+ * The day so far in two counts (每日额度), from the rows there are: `came`, the people who signed in, had their sign-in extended (which it is
+ * at most once a day, auth/auth.ts) or said something since the site day began — somebody who only read, within a day of the last
+ * extension, is missed; and `usedUp`, those whose day's use has reached the free amount (`free_usage`), whether or not they came: what
+ * others do with an Agent spends its owner's. Counts only, nobody named.
+ */
+export async function peopleToday(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "siteNumbers">>, now: Date): Promise<{ came: number; usedUp: number }> {
+  const day = siteDay(now, config.siteTimezone);
+  const { rows } = await t.query<{ came: number; used_up: number }>(
+    `select (select count(*)::int from principals p
+              where p.kind = 'human'
+                and (exists (select 1 from messages m where m.sender_id = p.id and m.created_at >= $1)
+                     or exists (select 1 from public."session" s where s."userId" = p.auth_user_id and (s."createdAt" >= $1 or s."updatedAt" >= $1)))) as came,
+            (select count(*)::int from free_usage where day = $2::date and $3::bigint > 0 and used_micro >= $3::bigint) as used_up`,
+    [siteDayStart(now, config.siteTimezone, 0), day, siteNumber(config, "freeDaily", day).toString()],
+  );
+  return { came: rows[0]!.came, usedUp: rows[0]!.used_up };
+}
+
 /** The person page's summary (§3 B's wireframe): who, since when, how they came in, their tier, Agents, balance and today's allowance. */
 export interface PersonSummary extends FoundPerson {
   /** The person's own request to delete the account, while it waits (their 14 days): when they asked, when it becomes final; else null. */

@@ -790,6 +790,8 @@ models list's 每次约 n 点), which reads the entries published on the running
 amount changes at the next reset (nobody's today moves); a price at once, and a reply keeps the prices it was admitted at
 (`agent_runs.search_price_micro`, `picture_price_micro`, migration 147), as it keeps its model's.
 - `GET /api/admin/site-numbers` (`site.numbers`): `today`, `resetsAt` (the next reset), `timeZone` (`SITE_TIMEZONE`),
+  `people` `{came, usedUp}` (the day so far, counted from the rows there are: who signed in, had their sign-in extended or said
+  something; whose day's use in `free_usage` has reached the free amount),
   `pictureInputPoints` (what each picture sent adds to a picture, the deployment's; null when none), `searchesPerReply` (how many
   searches one reply may make, whatever their price) and one row per number — `value` (today's,
   in points), `deployed`, `source` (`deployment` | `backOffice`), `entry` (null when none), `next` (a change waiting for the next

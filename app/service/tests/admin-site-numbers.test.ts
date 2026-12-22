@@ -9,7 +9,7 @@ import { settle } from "../src/metering/settle.ts";
 import { othersLimitOf, othersReplyCeilingMicro } from "../src/metering/others.ts";
 import { lockPots } from "../src/metering/wallet.ts";
 import { nextDay, publishSiteNumbers, searchRoom, siteNumber } from "../src/site-numbers.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ESTIMATE, METER_ENV, meteredAgent, runningRun, type MeteredAgent } from "./helpers/metering.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Answer, type Owner } from "./helpers/operators.ts";
@@ -110,6 +110,39 @@ describe("每日额度: the page", () => {
     // The search is off in this deployment (no engine): the page says the price is not used now.
     expect(p.rows.searchPrice!.on).toBe(false);
     expect(p.history).toEqual([]);
+  });
+});
+
+describe("每日额度: today's people", () => {
+  it("says how many came today and how many used up their free points, from the rows there are: who signed in or said something, whose day's use reached the amount", async () => {
+    const o = await enrolledOwner(app, db);
+    expect((await page(o)).people).toEqual({ came: 0, usedUp: 0 });
+    const signedIn = await signUp(people, "sn_came");
+    const spoke = await signUp(people, "sn_spoke");
+    const away = await signUp(people, "sn_away");
+    const { conversationId } = await befriend(people, spoke, away);
+    /** Two of them signed in days ago, and their sign-in was last extended then. */
+    const signedInLongAgo = () =>
+      db.query(`update "session" set "createdAt" = now() - interval '3 days', "updatedAt" = now() - interval '3 days'
+                 where "userId" in (select auth_user_id from principals where id = any($1::uuid[]))`, [[spoke.id, away.id]]);
+    await signedInLongAgo();
+    await db.query("update messages set created_at = now() - interval '3 days'");
+    expect((await page(o)).people).toEqual({ came: 1, usedUp: 0 });
+    expect((await api(people, spoke, "POST", `/api/conversations/${conversationId}/messages`, { text: "在吗", clientTxn: "sn-came" })).status).toBe(201);
+    // What was said counts by itself, whatever the request did to the sign-in. The one away did neither.
+    await signedInLongAgo();
+    expect((await page(o)).people).toEqual({ came: 2, usedUp: 0 });
+    const used = (who: Actor, day: string, micro: bigint) =>
+      db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, $3) on conflict (owner_id, day) do update set used_micro = excluded.used_micro", [who.id, day, micro.toString()]);
+    // The amount itself is used up; a little less is not; yesterday's is over. The one away counts: others' use of an Agent spends its owner's.
+    await used(signedIn, today(), 200n * M);
+    await used(spoke, today(), 200n * M - 1n);
+    await used(away, today(), 200n * M);
+    await used(spoke, yesterday(), 200n * M);
+    expect((await page(o)).people).toEqual({ came: 2, usedUp: 2 });
+    // Against today's amount, which a change waiting for the next reset does not move.
+    expect((await set(o, "freeDaily", null, 300n * M)).status).toBe(200);
+    expect((await page(o)).people).toEqual({ came: 2, usedUp: 2 });
   });
 });
 

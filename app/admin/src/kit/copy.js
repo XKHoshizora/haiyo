@@ -221,6 +221,8 @@ export const recipientLine = (vendor) => `大家用它聊天时，内容会发�
  * 每日额度 (docs/design/2026-12-16-free-allowance.md §4): the free points a day, others' daily part, memory's daily amount and two prices,
  * changed over the deployment's own values. Every name is said as what it is for a person, never as the variable behind it.
  */
+/** How the day is going (`people`: the service's two counts): what the numbers below are judged by. */
+export const peopleLine = ({ came, usedUp }) => `今天来过 ${came} 人，${usedUp === 0 ? "没有人用完免费点数" : `有 ${usedUp} 人用完了免费点数`}。`;
 export const SITE_NUMBERS_LINE = "改每天的数量，从下次恢复时起生效，今天谁的点数都不变，在那之前可以撤回；改价格，从下一条回复起生效，已经开始的回复仍按开始时的价格。";
 /** The numbers by the service's names (app/service/src/site-numbers.ts SITE_NUMBER_NAMES): what each is, and one line of what it does. */
 export const numberLabel = (name) => NUMBERS[name]?.label ?? name;
