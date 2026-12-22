@@ -509,6 +509,12 @@ describe("coverageLine", () => {
     expect(coverageLine({ n: 3, shown: 1, truncated: 0, reasons: { budget: 1, later_reason: 1 } })).toBe("只看了 1/3 个附件：1 个放不下（这次对话内容太多）");
     expect(coverageLine({ n: 2, shown: 1, truncated: 0, reasons: { later_reason: 1 } })).toBe("只看了 1/2 个附件");
   });
+
+  it("a file the Agent could have opened and did not is counted, and never said to be unreadable", () => {
+    expect(coverageLine({ n: 3, shown: 1, truncated: 0, reasons: { not_opened: 2 } })).toBe("只看了 1/3 个附件");
+    expect(coverageLine({ n: 1, shown: 0, truncated: 0, reasons: { not_opened: 1 } })).toBe("这个附件没看");
+    expect(coverageLine({ n: 3, shown: 1, truncated: 0, reasons: { not_opened: 1, not_text: 1 } })).toBe("只看了 1/3 个附件：1 个内容不是文字，看不了");
+  });
 });
 
 describe("the quiet line under a reply", () => {

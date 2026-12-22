@@ -806,7 +806,10 @@ function refusedLines(refused, nameOf) {
   });
 }
 
-/** Why a reply's model did not look at a file (`coverage[].reasons`, the service's), as the asker's line says it — in this order. */
+/**
+ * Why a reply's model did not look at a file (`coverage[].reasons`, the service's), as the asker's line says it — in this order. Not
+ * here: `not_opened`, a file the Agent could have read and did not. Nothing is wrong with the file, so it is counted and no reason is given.
+ */
 const COVERAGE_PHRASES = {
   budget: "放不下（这次对话内容太多）",
   call_bytes: "超出一次能看的总量（20 MB）",
