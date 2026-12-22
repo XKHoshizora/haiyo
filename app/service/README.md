@@ -5372,7 +5372,9 @@ The original seq, sender and time stay. Every reader gets `kind: "text"`, empty 
 `recalled: true`, with no files. A visible source that was recalled is quoted as `{seq, visible:false, recalled:true}`.
 The live `removed` event also includes `recalled:true`. A reply that answers the message and is not posted yet stops — in every kind of
 conversation, one nobody asked for too (`agents/runs.ts` `callsForRecall`) —, one that answers other people's messages with it goes on
-without it, and the message is no longer judged. Posted replies and saved memory notes stay.
+without it, and the message is no longer judged. A failure shown for it (`GET …/run`, `…/runs`) is closed as a dismissal closes it, with a
+`run` push that names it `stopped`, unless the reply had another call that stands: then 重试 answers that one alone; with none,
+it is 409 `nothing_to_retry`. Posted replies and saved memory notes stay.
 What was made from the message goes with it, as between two people (`tests/recall-made-from.test.ts`): a timer set from it stops and
 its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」), an errand it asked for that has not gone
 out ends `withdrawn` with its opening no longer shown (one already sent stays), and a 留言 it left for an external Agent leaves its
@@ -6420,7 +6422,7 @@ for the line and reserves any increase before asking.
 | `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
-| `groupRoomAt` | `null` | At or above this score a person's line asks the room for something any one Agent may take up. When nobody is called, addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
+| `groupRoomAt` | 0.5 (0–1, or `null`) | At or above this score a person's line asks the room for something any one Agent may take up. When nobody is called, addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
@@ -8320,8 +8322,8 @@ what looks like one is what someone wrote.
   GB18030/GBK, Big5, Shift_JIS or EUC-KR (its first 4 MB): its visible text only — no comments, tracked deletions (of text,
   rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas; a workbook's
   numbers as its sheet shows them (`attachments/reading/number-format.ts`: `19.99`, `12,000.00`, `15%`, `¥-` for an accounting zero, a
-  day as `2026-12-23`, at most 15 significant digits; a format it does not draw leaves the plain number; a negative number marked by
-  colour alone gets its minus) — extracted
+  day as `2026-12-23`, elapsed time as `30:00`, at most 15 significant digits; a format it does not draw leaves the plain number; a
+  negative number marked by colour alone gets its minus) — extracted
   afresh for every call by one short-lived child process
   (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
   The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.

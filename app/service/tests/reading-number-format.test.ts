@@ -131,6 +131,45 @@ describe("Excel's own formats, by their numbers (1 to 49)", () => {
   });
 });
 
+describe("elapsed time: a timesheet's total", () => {
+  it("the whole amount in the unit in brackets, the smaller ones after it, as the code writes them", () =>
+    same([
+      ["[h]:mm", "1.25", "30:00"],
+      ["[hh]:mm:ss", "1.25", "30:00:00"],
+      [46, "1.25", "30:00:00"],
+      ["[hh]:mm", "0.125", "03:00"],
+      ["[h]:mm", "0", "0:00"],
+      ["[m]:ss", "1.25", "1800:00"],
+      ["[mm]:ss", "4.5138888888888888E-2", "65:00"],
+      ["[s]", "0.5", "43200"],
+      ["[h]", "1.5", "36"],
+      ["[h]:mm;@", "1.25", "30:00"],
+      ['[h]"小时"mm"分"', "1.2604166666666667", "30小时15分"],
+    ]));
+
+  it("rounded to the second it shows, then the smaller units dropped, as Excel does", () =>
+    same([
+      // 8 hours, a sum that a double misses by a hair, a hair under 24 hours.
+      ["[h]:mm", "0.33333333333333331", "8:00"],
+      ["[h]:mm", "0.99999999999999989", "24:00"],
+      ["[h]:mm", "0.33332638888888888", "7:59"],
+      ["[h]:mm", "0.33332870370370371", "8:00"],
+      ["[h]:mm:ss", "1.0420196759259259", "25:00:31"],
+      ["[h]:mm:ss.0", "1.0420196759259259", "25:00:30.5"],
+      ["[m]:ss.00", "0.041666655092592590", "60:00.00"],
+    ]));
+
+  it("a deficit has its minus; a section that shows nothing still says nothing; a time of day stays one", () =>
+    same([
+      ["[h]:mm", "-1.25", "-30:00"],
+      ["[h]:mm;[Red]-[h]:mm", "-1.25", "-30:00"],
+      ["[h]:mm;[Red][h]:mm", "-1.25", "-30:00"],
+      ["[h]:mm;;", "-1.25", ""],
+      ["h:mm", "1.25", "06:00:00"],
+      ["[h]:mm", "1E+300", "1E+300"],
+    ]));
+});
+
 describe("a file's own formats", () => {
   it("decimals, thousands and percent as the code says, rounded as Excel rounds: half away from zero, on its 15 digits", () =>
     same([

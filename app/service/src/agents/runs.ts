@@ -946,14 +946,15 @@ const CALL_COLUMNS = "m.seq::text as seq, p.kind, r.lane";
 /**
  * THE rule of whether a call still stands for an Agent (T2 fix 2, R2), one SQL predicate true when it does NOT: the access decision
  * refuses its sender (`refusedInGroup`: a person, or an Agent as a subject) or the person behind it (`behind`, null when nobody is);
- * a limit refused it since (`call_refusals`, C-b); or its sender is an Agent and it came at or before the group's latest halt (what an
- * Agent asked before a halt is not answered after it, whatever else the assignment holds or whoever wrote since). Asked of every call
+ * a limit refused it since (`call_refusals`, C-b); its sender is an Agent and it came at or before the group's latest halt (what an
+ * Agent asked before a halt is not answered after it, whatever else the assignment holds or whoever wrote since); or the message is gone,
+ * recalled or removed by an operator: nothing is left of it to answer. Asked of every call
  * wherever a reply's calls are decided: a run's start and admission (`dropRefusedCalls`), its post (`standingCalls`) and the taking of
  * the calls that waited (`answerAssignment`). `m` a `messages` alias (the call), `p` its sender's `principals` alias, `agent` and
  * `behind` SQL for the Agent's id and the person behind the call.
  */
 const callRefusedSql = (m: string, p: string, agent: string, behind: string): string =>
-  `(${refusedInGroup(`${p}.id`, agent)}
+  `(${m}.removed_at is not null or ${refusedInGroup(`${p}.id`, agent)}
     or (${behind} is not null and ${refusedInGroup(behind, agent)})
     or exists (select 1 from call_refusals cr where cr.conversation_id = ${m}.conversation_id and cr.seq = ${m}.seq and cr.agent_id = ${agent})
     or (${p}.kind = 'agent' and ${m}.seq <= coalesce((select hc.agents_halted_seq from conversations hc where hc.id = ${m}.conversation_id), 0)))`;
@@ -3109,6 +3110,8 @@ interface FailedRun {
   error: string | null;
   /** Its origin (`origin_seq`: agents/origin.ts), stated as it was made: a reply nobody asked for, or a 重试 of one; else null. */
   origin_seq: string | null;
+  /** Its origin was recalled or removed since. */
+  origin_gone: boolean;
   /** The route its call was admitted on (`RunRow.route`). */
   route: string | null;
   /** A timer's reply (agents/timers): the fact it was made from; null for any other. */
@@ -3133,7 +3136,8 @@ interface FailedRun {
  * are a current member of with that Agent of theirs in it; a social conversation's run is retried by no one: the visitor asks again by
  * writing again); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there; 400
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
- * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left; 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
+ * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left (nor,
+ * of a reply nobody asked for, the message it was decided on); 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
  * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, while
  * the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
  * `nothing_to_retry`, which wins when nothing is left to answer;
@@ -3224,7 +3228,7 @@ export async function retryRun(
     if (posted.rowCount !== 0) throw new AppError(409, "nothing_to_retry");
   }
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
-  if (!zeroCall && calls.length === 0) throw new AppError(409, "nothing_to_retry");
+  if ((!zeroCall && calls.length === 0) || failed.origin_gone) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
   // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7): a permanent refusal is never tried
@@ -3444,6 +3448,7 @@ async function retryExternal(
 async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
   const { rows } = await t.query<FailedRun>(
     `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.error, r.origin_seq::text as origin_seq, r.route, r.timed,
+            exists (select 1 from messages o where o.conversation_id = r.conversation_id and o.seq = r.origin_seq and o.removed_at is not null) as origin_gone,
             exists (select 1 from agent_runs x
                      where x.agent_id = r.agent_id and x.conversation_id = r.conversation_id and x.purpose = 'reply' and x.id <> r.id
                        and (x.created_at, x.id) > (r.created_at, r.id)
@@ -3542,9 +3547,34 @@ export async function stoppedByRecall(t: Tx, runId: string): Promise<boolean> {
 }
 
 /**
+ * The failures shown for message `seq`, which was just recalled, closed as their owners close one (`dismissRun`): of each Agent there the
+ * latest reply (what `GET …/run` and `…/runs` show), when it failed and no call of it stands any more (`standingSeqs`). The row keeps what
+ * happened; every open page is told of a reply that ended without failing, which takes the red line and its 重试 away.
+ */
+async function closeFailures(t: Tx, conversationId: string, seq: number): Promise<Array<{ runId: string; result: StopResult }>> {
+  const { rows } = await t.query<{ id: string; owner_id: string }>(
+    `select r.id, r.owner_id from agent_runs r
+      where r.conversation_id = $1 and r.purpose = 'reply' and r.errand_id is null and r.status = 'failed' and r.dismissed_at is null
+        and $2::bigint = any(${callsForRecall})
+        and not exists (select 1 from agent_runs x where x.agent_id = r.agent_id and x.conversation_id = r.conversation_id
+                          and x.purpose = 'reply' and x.errand_id is null and (x.created_at, x.id) > (r.created_at, r.id))
+      order by r.id for update of r`,
+    [conversationId, seq],
+  );
+  const closed: Array<{ runId: string; result: StopResult }> = [];
+  for (const { id, owner_id } of rows) {
+    if ((await standingSeqs(t, id))?.length) continue;
+    await t.query("update agent_runs set dismissed_at = now() where id = $1", [id]);
+    closed.push({ runId: id, result: { stopped: { ownerId: owner_id, conversationId, run: { id, status: "stopped", retryable: false } }, running: false, next: nextOf(null) } });
+  }
+  return closed;
+}
+
+/**
  * The sender has recalled this message under the conversation lock, which also orders posts (including acknowledgements).
  * It can have called several Agents. Lock all their rows before any run row, then recheck the active runs in id order:
  * a worker may have claimed one in between. Only the call authorises this stop, never ownership of the Agent.
+ * A reply that failed at it is closed with them (`closeFailures`).
  */
 export async function recallCalls(t: Tx, conversationId: string, seq: number, config: RunLimits): Promise<Array<{ runId: string; result: StopResult }>> {
   const match = `r.conversation_id = $1 and r.purpose = 'reply' and r.errand_id is null and r.status in ('queued', 'running')
@@ -3563,8 +3593,8 @@ export async function recallCalls(t: Tx, conversationId: string, seq: number, co
   );
   // A call waiting behind another reply must not turn into a fresh assignment when that reply ends.
   await dropWaiting(t, "r.conversation_id = $1 and r.message_seq = $2", [conversationId, seq]);
+  const stops = await closeFailures(t, conversationId, seq);
   await lockAccounts(t, rows.filter(r => r.status === "queued").map(r => r.owner_id));
-  const stops = [];
   for (const run of rows) {
     if (run.calls && run.calls.length > 1) {
       const left = await dropRefusedCalls(t, run.id, false, seq);

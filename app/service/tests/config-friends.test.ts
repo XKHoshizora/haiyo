@@ -22,7 +22,7 @@ describe("FRIENDS", () => {
       groupAddressedAt: 0.8,
       groupAddsAt: 0.85,
       groupClosingAt: 0.5,
-      groupRoomAt: null,
+      groupRoomAt: 0.5,
       groupTalk: "observe",
       groupStart: "on",
       groupStartAt: 0.55,

@@ -972,8 +972,8 @@ export interface FriendsConfig {
   groupClosingAt: number;
   /**
    * At this or more a person's line asks the room for something any one of its Agents may take up (group-decision.ts `ROOM_WORDINGS`):
-   * when nobody is called, addressed or has enough to add, the Agent it suits best answers. Null, as shipped until its measurement has
-   * chosen a wording and a threshold (docs/acceptance/agent-friends/groups.md): the question is not asked, and such a line may stay unanswered.
+   * when nobody is called, addressed or has enough to add, the Agent it suits best answers. Null: the question is not asked, and such a
+   * line may stay unanswered.
    */
   groupRoomAt: number | null;
   groupTalk: "off" | "observe" | "on";
@@ -1041,7 +1041,9 @@ export const friendsSchema = z
     groupAddressedAt: z.number().positive().max(1).default(0.8),
     groupAddsAt: z.number().positive().max(1).default(0.85),
     groupClosingAt: z.number().positive().max(1).default(0.5),
-    groupRoomAt: threshold(),
+    // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md). Tuning half: every step from 0.1 to 0.8 meets the bounds. Held-out half,
+    // written blind, once, at 0.5: every bound met; without the question 13 of its 60 lines got no answer they should have had.
+    groupRoomAt: threshold(0.5),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
     // Measured 2026-12-23 (docs/acceptance/agent-friends/group-start.md). Tuning half: every step from 0.15 to 0.95 meets the bounds, and
     // 0.55 is the middle. Held-out half, once, at 0.55: nothing opened after a goodbye or a stop, nor in the 34 other places to leave

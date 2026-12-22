@@ -669,10 +669,10 @@ it("when the share changes during a search the speaker can finish but cannot sta
   const { a, b, id, x } = await group();
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
   await say(b, id);
-  // The search was already bought when the owner lowered the number. Thirteen spent now
-  // exceeds the new share of ten. Checking just the new whole number of twenty would miss it.
+  // The search was already bought when the owner lowered the number. Its seven points now
+  // exceed the new share of five. Checking just the new whole number of ten would miss it.
   const engine = vi.spyOn(app.deps.webEngine!, "searchWeb").mockImplementationOnce(async () => {
-    await db.query("update accounts set others_points_micro = 20000000 where principal_id = $1", [a.id]);
+    await db.query("update accounts set others_points_micro = 10000000 where principal_id = $1", [a.id]);
     return { results: [] };
   });
   try {

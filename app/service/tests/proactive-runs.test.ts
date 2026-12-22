@@ -251,6 +251,20 @@ describe("its message is recalled", () => {
     expect(await repliesOf(anna.id, w.g)).toBe(0);
   });
 
+  it("after it failed: its owner's red line goes, and 重试 has nothing to answer", async () => {
+    const w = await world();
+    const anna = await agentIn(w.owner, "anna", w.g);
+    const seed = await say(w.third, w.g, "谁知道哪家牙医好？");
+    const run = await unasked(anna, w.g, seed);
+    gateway.fail("provider_unavailable");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await runsRead(w.owner, w.g)).toHaveLength(1);
+    await recall(w.third, w.g, seed);
+    expect(await runsRead(w.owner, w.g)).toEqual([]);
+    expect(await api(app, w.owner, "POST", `/api/conversations/${w.g}/runs/retry`, { runId: run.run.id, agentId: anna.id })).toMatchObject({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await runsOf(anna.id, w.g)).toHaveLength(1);
+  });
+
   it("once it is posted it stays, as any reply does", async () => {
     const w = await world();
     const anna = await agentIn(w.owner, "anna", w.g);

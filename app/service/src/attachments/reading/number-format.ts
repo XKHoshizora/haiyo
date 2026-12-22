@@ -9,7 +9,8 @@ import { decimalText, div, DIGITS_MAX, excelDigits, fixed, mul, rat, roundHalfAw
  *  - Decimals, thousands separators, percent, scaling by thousands, scientific, currency signs and the words around the number, as the
  *    format's code says. What only lays out a cell — the spaces that align (`_x`), what fills it (`*x`), colours — is no text. A negative
  *    number that a sheet marks by its colour alone is given its minus.
- *  - A day in ISO form, a time as hours, minutes and seconds, whatever order and words the format has.
+ *  - A day in ISO form, a time as hours, minutes and seconds, whatever order and words the format has. Elapsed time (`[h]:mm`), which
+ *    goes on past a day, as its code writes it: 30:00.
  *  - A code this does not draw (a fraction, Chinese numerals, letters it does not know) leaves the number itself, in plain digits: never a
  *    guess at what it might mean. A section that shows nothing says nothing.
  *
@@ -18,13 +19,13 @@ import { decimalText, div, DIGITS_MAX, excelDigits, fixed, mul, rat, roundHalfAw
 
 /** Excel's own formats that show a day (with or without a time), and those that show only a time. */
 const BUILT_IN_DATES = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-const BUILT_IN_TIMES = new Set([18, 19, 20, 21, 45, 46, 47]);
+const BUILT_IN_TIMES = new Set([18, 19, 20, 21, 45, 47]);
 /**
- * Excel's own number formats, for a file that names one without its code. 5 to 8 and 41 to 44 are the currency and accounting ones, whose
+ * Excel's other formats, for a file that names one without its code: numbers, and elapsed time (46). 5 to 8 and 41 to 44 are the currency and accounting ones, whose
  * sign follows the language of the Excel that opens the file (Excel writes their codes into the files it saves): here without a sign.
  * Not here: 0 (General) and 12 and 13 (fractions), which show the number itself.
  */
-const BUILT_IN_NUMBERS: Readonly<Record<number, string>> = {
+const BUILT_IN_CODES: Readonly<Record<number, string>> = {
   1: "0",
   2: "0.00",
   3: "#,##0",
@@ -44,6 +45,7 @@ const BUILT_IN_NUMBERS: Readonly<Record<number, string>> = {
   42: '#,##0;-#,##0;"-"',
   43: '#,##0.00;-#,##0.00;"-"',
   44: '#,##0.00;-#,##0.00;"-"',
+  46: "[h]:mm:ss",
   48: "##0.0E+0",
 };
 /** The longest format code Excel takes. A longer one is no format of a real file, and its places would cost every cell. */
@@ -67,9 +69,13 @@ interface Pattern {
   /** Its texts, without spaces: what the section says beside the digits. */
   words: string;
 }
+/** A piece of an elapsed time's code: a text; hours, minutes or seconds in at least `width` digits, `total` for the ones in brackets; decimals. */
+type Span = string | { seconds: number; width: number; total: boolean } | { decimals: number };
 interface Section {
   date: boolean;
   timeOnly: boolean;
+  /** An elapsed time; null for any other section. */
+  elapsed: Span[] | null;
   /** Its comparison (`[<100]`), when it has one. */
   when: ((n: number) => boolean) | null;
   /** Null for a day, and for what is not drawn here. */
@@ -216,16 +222,34 @@ function pattern(section: string): Pattern | null {
   };
 }
 
+const UNIT_SECONDS: Readonly<Record<string, number>> = { h: 3600, m: 60, s: 1 };
+/** An elapsed time's pieces; null when no unit stands in brackets, or it holds anything this does not draw (a day, 上午/下午). */
+function elapsed(section: string): Span[] | null {
+  const spans: Span[] = [];
+  for (const [piece] of section.matchAll(/"[^"]*"?|[\\!_*][^]?|\[[^\]]*\]?|h+|m+|s+|\.0+|[^]/gi)) {
+    const unit = /^\[?(h+|m+|s+)\]?$/i.exec(piece)?.[1];
+    if (unit !== undefined) spans.push({ seconds: UNIT_SECONDS[unit[0]!.toLowerCase()]!, width: unit.length, total: piece.startsWith("[") });
+    // (Excel's own limit: thousandths of a second.)
+    else if (/^\.0{1,3}$/.test(piece)) spans.push({ decimals: piece.length - 1 });
+    else if (piece.startsWith('"')) spans.push(piece.replace(/"/g, ""));
+    else if (/^[\\!]/.test(piece)) spans.push(piece.slice(1));
+    else if (/^[_*[]/.test(piece)) continue;
+    else if (/^(?:[a-z]|\.0)/i.test(piece)) return null;
+    else spans.push(piece);
+  }
+  return spans.some((s) => typeof s !== "string" && "total" in s && s.total) ? spans : null;
+}
+
 /** The style of a cell whose format is number `id`: the file's own code for it (`custom`), else Excel's. */
 export function styleOf(id: number, custom: ReadonlyMap<number, string>): Style {
   const own = custom.get(id);
-  if (own === undefined && (BUILT_IN_DATES.has(id) || BUILT_IN_TIMES.has(id))) return [{ date: true, timeOnly: BUILT_IN_TIMES.has(id), when: null, pattern: null }];
-  const code = own ?? BUILT_IN_NUMBERS[id];
+  if (own === undefined && (BUILT_IN_DATES.has(id) || BUILT_IN_TIMES.has(id))) return [{ date: true, timeOnly: BUILT_IN_TIMES.has(id), elapsed: null, when: null, pattern: null }];
+  const code = own ?? BUILT_IN_CODES[id];
   if (code === undefined || code.length > CODE_MAX_CHARS) return GENERAL;
   return sections(code).map((section) => {
     const letters = dateLetters(section);
     const date = /[dmyhs]/i.test(letters);
-    return { date, timeOnly: date && !/[dy]/i.test(letters), when: condition(section), pattern: date ? null : pattern(section) };
+    return { date, timeOnly: date && !/[dy]/i.test(letters), elapsed: date ? elapsed(section) : null, when: condition(section), pattern: date ? null : pattern(section) };
   });
 }
 
@@ -315,10 +339,28 @@ function drawn(p: Pattern, value: string, size: Rat): { text: string; zero: bool
   return { text: text.trim(), zero: counted && !/[1-9]/.test(whole + fraction) };
 }
 
+/** The last day Excel can show, as its serial. */
+const SERIAL_MAX = 2_958_465;
+/** So many `days`, not negative, as an elapsed time: rounded to the second (or the decimals of one that it shows), the smaller units then dropped. */
+function elapsedShown(spans: readonly Span[], days: number): string {
+  const per = 10 ** Math.max(0, ...spans.map((s) => (typeof s !== "string" && "decimals" in s ? s.decimals : 0)));
+  const ticks = Math.round(Number((days * 86_400 * per).toPrecision(DIGITS_MAX)));
+  const seconds = Math.floor(ticks / per);
+  return spans
+    .map((s) => {
+      if (typeof s === "string") return s;
+      if ("decimals" in s) return `.${String(ticks % per).padStart(s.decimals, "0")}`;
+      const whole = Math.floor(seconds / s.seconds);
+      return String(s.total ? whole : whole % (s.seconds === 3600 ? 24 : 60)).padStart(s.width, "0");
+    })
+    .join("")
+    .trim();
+}
+
 const DAY_MS = 86_400_000;
 /** An Excel serial date in ISO form (a date; a date and time; or a time only), or null when it is none. */
 function isoDate(serial: number, date1904: boolean, timeOnly: boolean): string | null {
-  if (!(serial >= 0) || serial > 2_958_465) return null;
+  if (!(serial >= 0) || serial > SERIAL_MAX) return null;
   // The 1900 system counts a 29 February 1900 that never was: a serial before 1 March 1900 is one day later than it says.
   const days = !date1904 && serial < 61 ? serial + 1 : serial;
   const at = new Date((date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)) + Math.round((days * DAY_MS) / 1000) * 1000).toISOString();
@@ -333,6 +375,11 @@ export function numberShown(s: Style, value: string, date1904: boolean): string 
   if (!Number.isFinite(n)) return value;
   const section = sectionFor(s, n);
   if (section === undefined) return general(value, n);
+  if (section.elapsed !== null && Math.abs(n) <= SERIAL_MAX) {
+    const text = elapsedShown(section.elapsed, Math.abs(n));
+    // (Excel shows a deficit only in the 1904 system, and #### in the other: it is said in both.)
+    return n < 0 && /[1-9]/.test(text) && !/[-(]/.test(text) ? `-${text}` : text;
+  }
   if (section.date) return isoDate(n, date1904, section.timeOnly) ?? general(value, n);
   const p = section.pattern;
   if (p === null) return general(value, n);
