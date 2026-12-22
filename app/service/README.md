@@ -8258,7 +8258,10 @@ what looks like one is what someone wrote.
   Office container is answered `这里现在读不了 Word、Excel 和 PPT 文件，只能读文本文件。`), a file that is not UTF-8
   text is also read when it is a .docx, .xlsx or .pptx (decided by the zip's parts; stored at most 20 MiB) or text in
   GB18030/GBK, Big5, Shift_JIS or EUC-KR (its first 4 MB): its visible text only — no comments, tracked deletions (of text,
-  rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas — extracted
+  rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas; a workbook's
+  numbers as its sheet shows them (`attachments/reading/number-format.ts`: `19.99`, `12,000.00`, `15%`, `¥-` for an accounting zero, a
+  day as `2026-12-23`, at most 15 significant digits; a format it does not draw leaves the plain number; a negative number marked by
+  colour alone gets its minus) — extracted
   afresh for every call by one short-lived child process
   (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
   The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.
@@ -9861,7 +9864,8 @@ logs only `file_preview`, its outcome (`made`, `none`, `busy`, `off`, `slow` or 
 The attachment's own insert keeps `preview` with `made` null. The upload answer is unchanged. Once sent, the preview travels
 with the message to its readers in `attachment.preview` or `attachments[].preview` (also on the album's compatibility first
 file). Recall or removal takes it away with the file. A workbook shows the first visible sheet's first non-empty row as
-titles and up to five more rows, at most six columns and 40 characters per cell. Values are as read (0.15 for 15%).
+titles and up to five more rows, at most six columns and 40 characters per cell. Values are as the sheet shows them (`15%`, `12,000.00`;
+`read_file` above), so an Agent's own workbook opens with the numbers its card has.
 A document, slides or text shows a title and up to three more lines, each at most 60 characters. Uploads have no row,
 column or page counts. Existing uploads are left alone.
 

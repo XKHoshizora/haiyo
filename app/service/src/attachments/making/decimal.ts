@@ -5,7 +5,8 @@
  * digits or refused. Only a division can make a result that has no exact decimal; it is rounded to the column's decimals (half to even;
  * such a result is never exactly halfway, so Excel's ROUND, which the formula then carries, gives the same).
  *
- * Runs in the making worker (worker.ts): erasable TypeScript only, no import.
+ * How Excel shows a number (its 15 digits, its rounding) is here too, for the tables made here and for the workbooks people send
+ * (attachments/reading/number-format.ts). Runs in the making worker (worker.ts) and the reading child: erasable TypeScript only, no import.
  */
 
 /** A rational number `p / q`, `q` > 0, in lowest terms. */
@@ -107,3 +108,33 @@ export function significantDigits(r: Rat): number {
 
 /** `r` as a JSON number: exact, since it has at most 15 significant digits (every number a table stores does). */
 export const toNumber = (r: Rat): number => Number(decimalText(r));
+
+// --- as Excel holds and shows a number ------------------------------------------------------------------------------------------------
+
+/**
+ * What Excel makes of a number it computed (IEEE-754 binary64, as every spreadsheet does): what it shows is the double's 15 significant
+ * digits, and its ROUND rounds those half away from zero. Our cached values are exact; a cell whose formula Excel would recalculate to
+ * something it SHOWS differently is refused rather than cached (table.ts `calculate`).
+ */
+export function excelDigits(x: number): Rat {
+  if (!Number.isFinite(x)) throw new RangeError("not finite");
+  if (x === 0) return ZERO;
+  return shortestDecimal(Number(x.toPrecision(DIGITS_MAX)));
+}
+/** How many units of the last of `decimals` places `r` is, rounded half away from zero. */
+function unitsOf(r: Rat, decimals: number): bigint {
+  const scaled = r.p * ten(decimals);
+  const n = scaled / r.q;
+  return abs(scaled % r.q) * 2n >= r.q ? n + (r.p < 0n ? -1n : 1n) : n;
+}
+/** `r` rounded to `decimals` places half away from zero: how Excel's ROUND, and its number formats, round. */
+export const roundHalfAway = (r: Rat, decimals: number): Rat => rat(unitsOf(r, decimals), ten(decimals));
+
+/** `r` in `decimals` places, rounded half away from zero, with thousands separators when `grouped`. */
+export function fixed(r: Rat, decimals: number, grouped: boolean): string {
+  const units = unitsOf(r, decimals);
+  const digits = abs(units).toString().padStart(decimals + 1, "0");
+  const whole = digits.slice(0, digits.length - decimals);
+  // (What rounds to zero has no minus: Excel shows a negative zero as zero, and so do we.)
+  return `${units < 0n ? "-" : ""}${grouped ? whole.replace(/\B(?=(\d{3})+$)/g, ",") : whole}${decimals > 0 ? `.${digits.slice(digits.length - decimals)}` : ""}`;
+}

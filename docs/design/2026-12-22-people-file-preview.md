@@ -56,8 +56,8 @@ card alone, as today. No message, no spinner, no retry: a preview is a convenien
 - **An Agent's read comes first** (5): a running preview is disposable. `takeSlot` (the Agents' path), finding the slot held by a
   preview, aborts it and takes the slot as if it were free; the queue of 4 is the Agents' alone, as today.
 - **The table's width is the widest of the rows kept** (6), the title row padded with empty titles (a merged heading in A1 over a table
-  in A2:F6 no longer cuts every row to one cell). Values are shown as the reader gives them (0.15 for a cell Excel shows as 15%): said
-  here, not hidden.
+  in A2:F6 no longer cuts every row to one cell). Values are shown as the reader gives them: since 2026-12-23 as the sheet
+  shows them (15%, 12,000.00), before that as the file stores them (0.15, 12000).
 - **The same byte selection as `read_file`** (7): the whole file for Office (refused over 20 MiB, as `readOther`), the head for text; a
   UTF-8 text is cut to the characters `fileText` returned, without its 「…（已截断）」 mark. The shared part of `readOther` is extracted
   and called by both, not copied.

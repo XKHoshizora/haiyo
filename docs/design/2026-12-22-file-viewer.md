@@ -19,8 +19,8 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
 - A Word, Excel, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载.
 - When it cannot be shown now (the reader is busy or slow, the file is gone, the browser is too old for a PDF): one plain line —
   「现在打不开，稍后再试，或者下载后查看。」 — beside 下载.
-- Not shown, and said nowhere in the app: fonts, colours, merged cells, pictures and charts of Word, Excel and slides; a percentage
-  appears as its number (0.15).
+- Not shown, and said nowhere in the app: fonts, colours, merged cells, pictures and charts of Word, Excel and slides. (A percentage
+  appeared as its number, 0.15; since 2026-12-23 every number appears as its sheet shows it.)
 
 ## Which files open
 

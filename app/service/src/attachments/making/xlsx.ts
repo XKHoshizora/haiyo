@@ -1,7 +1,7 @@
 import { directoryEnd } from "../reading/zip.ts";
 import { deflateRawSync, crc32 } from "node:zlib";
 import { PLAIN_DECIMAL } from "./decimal.ts";
-import { cellText, columnLetters, formatsOf, isoOfSerial, languageOf, readLink, shownValue, titleShown, wordsOf, type Checked, type ColumnType, type Format as TableFormat, type TotalKind } from "./table.ts";
+import { cellText, columnLetters, excelShown, formatsOf, isoOfSerial, languageOf, readLink, shownValue, titleShown, wordsOf, type Checked, type ColumnType, type Format as TableFormat, type TotalKind } from "./table.ts";
 
 /**
  * The Excel writer (design 2026-12-16 §1, §5: our own, no package): a checked table (table.ts) laid out (`workbookOf`) and written as
@@ -44,8 +44,8 @@ export interface WCell {
 }
 export interface WSheet {
   name: string;
-  /** Each column's width (Excel's unit: a digit's width), and its format and font for cells written later (`<col style>`). */
-  columns: Array<{ width: number; format: Format; font: Font }>;
+  /** Each column's width (Excel's unit: a digit's width), its format and font for cells written later (`<col style>`), and what the format shows. */
+  columns: Array<{ width: number; format: Format; font: Font; shows: TableFormat }>;
   header: string[];
   rows: Array<Array<WCell | null>>;
   totals: Array<WCell | null> | null;
@@ -162,7 +162,7 @@ export function workbookOf(checked: Checked): Workbook {
     return {
       // (Excel's rules and unique: table.ts `sheetName` named it so when it was checked.)
       name: sheet.name,
-      columns: sheet.columns.map((col, c) => ({ width: widthOf(c), format: formats[c]!, font: fontOf(col.type) })),
+      columns: sheet.columns.map((col, c) => ({ width: widthOf(c), format: formats[c]!, font: fontOf(col.type), shows: shown[c]! })),
       header: sheet.columns.map((c) => titleShown(c, language)),
       rows,
       totals: totalRow,
@@ -423,17 +423,17 @@ export function zipOf(entries: ReadonlyArray<{ name: string; data: Buffer }>): B
 
 /**
  * What our own reader (attachments/reading/xlsx.ts) must read back from the workbook, line for line: each sheet's `## name`, then
- * every row that shows something, its number and its cells to the last that shows anything — a number as written, a date as its
- * ISO day, a text as written with its `_x` escaped and its tab, line break and backslash written `\t`, `\n`, `\\`.
+ * every row that shows something, its number and its cells to the last that shows anything — a number as its column shows it (the
+ * card's own text for it: table.ts `excelShown`), a date as its ISO day, a text as written with its `_x` escaped and its tab, line break
+ * and backslash written `\t`, `\n`, `\\`.
  */
 export function expectedText(book: Workbook): string {
   const oneLine = (s: string): string => s.replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\r\n|\r|\n/g, "\\n");
-  const shown = (c: WCell | null): string => {
+  const shown = (c: WCell | null, shows: TableFormat): string => {
     if (c === null) return "";
     if (c.s !== undefined) return oneLine(xmlSafe(escapeUnderscores(c.s)));
-    // A day as our reader reads it (attachments/reading/xlsx.ts `isoDate`): a whole serial as its date (a date is always whole here).
-    if (c.date) return isoOfSerial(Number(c.v!));
-    return numberText(c.v!);
+    // A day as our reader reads it (attachments/reading/number-format.ts `isoDate`): a whole serial as its date (a date is always whole here).
+    return c.date ? isoOfSerial(Number(c.v!)) : excelShown(shows, Number(c.v!));
   };
   let out = "";
   for (const sheet of book.sheets) {
@@ -441,7 +441,7 @@ export function expectedText(book: Workbook): string {
     const header = sheet.header.map((title): WCell => ({ s: title, format: "@", font: "bold" }));
     const all = [header, ...sheet.rows, ...(sheet.totals === null ? [] : [sheet.totals])];
     for (const [i, row] of all.entries()) {
-      const cells = row.map(shown);
+      const cells = row.map((cell, k) => shown(cell, sheet.columns[k]!.shows));
       let last = cells.length;
       while (last > 0 && cells[last - 1] === "") last--;
       if (last === 0) continue;

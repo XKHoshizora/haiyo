@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Emitter } from "../src/attachments/reading/scan.ts";
+import { previewFromText } from "../src/attachments/reading/preview.ts";
 import { readXlsx } from "../src/attachments/reading/xlsx.ts";
 import { readZip } from "../src/attachments/reading/zip.ts";
 import { makeFile, MAKING_WAITING_MAX } from "../src/attachments/making/run.ts";
-import { checkTable, readWritten, sheetName, type Checked } from "../src/attachments/making/table.ts";
+import { checkTable, previewOf, readWritten, sheetName, type Checked } from "../src/attachments/making/table.ts";
 import type { MakeQuestion, MakeReply } from "../src/attachments/making/worker.ts";
 import { displayWidth, escapeUnderscores, expectedText, workbookOf, writeXlsx, xlsxParts, type Workbook } from "../src/attachments/making/xlsx.ts";
 import { checkWorkbook, type XmlNode } from "./helpers/ooxml.ts";
@@ -99,18 +100,27 @@ describe("a workbook Excel opens without a repair", () => {
     expect(child(ws, "hyperlinks").children.map((h) => h.attrs.get("ref"))).toEqual(["G2", "G4"]);
   });
 
-  it("read back by our own reader exactly as the layout says: values as last saved, the day as its date (the 1900 system's quirk included)", async () => {
+  it("read back by our own reader exactly as the layout says: numbers as the sheet shows them, the day as its date (the 1900 system's quirk included)", async () => {
     const book = workbookOf(checked(ZH));
     const text = await readBack(writeXlsx(book));
     expect(text).toBe(expectedText(book));
     expect(text.split("\n").slice(0, 5)).toEqual([
       "## 报价",
       "1\t供应商\t单价（元）\t运费（元）\t含运费（元）\t税率\t报价日\t网址\t出处",
-      "2\tA公司\t12000\t1500\t13500\t0.13\t2026-12-01\thttps://a.example/报价?x=1&y=2\tA公司报价.xlsx 第4行",
-      "3\tB公司\t12300.5\t0\t12300.5\t0.065\t2026-12-03\t\tB公司.pdf 第2页",
-      "4\tC公司\t12500\t800\t13300\t0\t1900-03-01\thttp://c.example",
+      "2\tA公司\t12,000.00\t1,500\t13,500.00\t13.0%\t2026-12-01\thttps://a.example/报价?x=1&y=2\tA公司报价.xlsx 第4行",
+      "3\tB公司\t12,300.50\t0\t12,300.50\t6.5%\t2026-12-03\t\tB公司.pdf 第2页",
+      "4\tC公司\t12,500.00\t800\t13,300.00\t0.0%\t1900-03-01\thttp://c.example",
     ]);
-    expect(text.split("\n")[5]).toBe("5\t合计\t\t\t39100.5");
+    expect(text.split("\n")[5]).toBe("5\t合计\t\t\t39,100.50");
+  });
+
+  it("the card and the opened file say the same numbers: what the reader reads of the workbook is the card's own table", async () => {
+    const c = checked(ZH);
+    const card = previewOf(c.table);
+    const opened = previewFromText("xlsx", await readBack(writeXlsx(workbookOf(c))));
+    if (opened === null || !("columns" in opened)) throw new Error("no table");
+    expect(opened.columns).toEqual(card.columns);
+    expect(opened.rows.slice(0, card.rows.length)).toEqual(card.rows);
   });
 
   it("text that looks like a formula — =, +, -, @, the full-width ＝＋－＠, a tab or a line break first — is text in the file, never a formula", async () => {
