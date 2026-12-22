@@ -969,8 +969,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
 
   // Errands (托办, lane A; src/errands/service.ts): built here, once the hub and the pushes exist, unless a test gave its own. What its
   // `AfterCommit` hands on goes to the reply worker below (bound when called: both exist before any errand can queue a run): a queued run
-  // wakes the worker, and is pushed to its owner only when it is not in an own conversation; an ending's runs as `endGrants`' callers
-  // announce them. With `ERRANDS.enabled` false nothing of it is reachable but the sweep's switch condition.
+  // wakes whoever makes it (`wakeQueued`: the worker, the external Agents' hub), and is pushed to its owner only when it is not in an own
+  // conversation; an ending's runs as `endGrants`' callers announce them. With `ERRANDS.enabled` false nothing of it is reachable but the sweep's switch condition.
   if (overrides.errands === undefined) {
     deps.errands = createErrands({
       db: deps.db,
@@ -981,7 +981,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       realtime: app.realtime,
       push,
       social: deps.social,
-      announce: (queued) => (queued.errand.own ? agentWorker.wake() : agentPort.announce(queued)),
+      announce: (queued) => (queued.errand.own ? wakeQueued() : agentPort.announce(queued)),
       ended: (ended) => {
         announceEnded(agentPort, ended).catch((err: unknown) => app.log.error({ metric: "errand_ended_announce_failed", code: (err as { code?: string }).code }, "an errand's ended runs could not be announced"));
       },
@@ -1144,10 +1144,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       push: { waitingLeft: (notice) => push.waitingLeft(notice), receipt: (r) => app.realtime.pushRefused(r.conversationId, r.readerId, r.seq) },
       changed: (ownerId, agentId) => app.realtime.pushAgentChanged(ownerId, agentId),
     }) ?? null;
-  agentPort.onQueued(() => {
+  // One way for every queued run: the port's own, and an opening the errands queue in an owner's conversation (`announce`, above) — an
+  // external Agent's opening is written on its owner's computer, and waited there for the sweep while only the worker was woken.
+  const wakeQueued = (): void => {
     agentWorker.wake();
     externalHub?.wake();
-  });
+  };
+  agentPort.onQueued(wakeQueued);
   if (external) app.addHook("onClose", async () => external.stop());
   app.decorate("agentPort", agentPort);
   app.decorate("agentWorker", agentWorker);
