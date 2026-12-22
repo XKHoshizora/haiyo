@@ -8307,8 +8307,8 @@ what looks like one is what someone wrote.
   GB18030/GBK, Big5, Shift_JIS or EUC-KR (its first 4 MB): its visible text only — no comments, tracked deletions (of text,
   rows or cells), hidden text (on the run or by its styles), sheets, rows, columns or slides, notes or formulas; a workbook's
   numbers as its sheet shows them (`attachments/reading/number-format.ts`: `19.99`, `12,000.00`, `15%`, `¥-` for an accounting zero, a
-  day as `2026-12-23`, at most 15 significant digits; a format it does not draw leaves the plain number; a negative number marked by
-  colour alone gets its minus) — extracted
+  day as `2026-12-23`, elapsed time as `30:00`, at most 15 significant digits; a format it does not draw leaves the plain number; a
+  negative number marked by colour alone gets its minus) — extracted
   afresh for every call by one short-lived child process
   (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
   The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.
