@@ -5,6 +5,7 @@
 // service no longer sends (a note was taken back or changed) are simply not there: the quiet line alone is left, so the way back stays.
 import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
+import { weekWords } from "../data/viewmodel.js";
 import { entity, publishBlock } from "../state/selectors.js";
 import { Avatar, Btn } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
@@ -16,7 +17,7 @@ function cardOf(system) {
   if (!c || typeof c !== "object" || !Array.isArray(c.items)) return null;
   const items = c.items.filter((i) => i && typeof i.id === "string" && typeof i.text === "string" && i.text !== "");
   const vault = Number.isSafeInteger(c.vault) && c.vault > 0 ? c.vault : 0;
-  const text = typeof c.text === "string" && c.text.trim() !== "" ? c.text : null;
+  const text = weekWords(system);
   if (text === null && items.length === 0 && vault === 0) return null;
   return { text, items, vault, muted: c.muted === true };
 }

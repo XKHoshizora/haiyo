@@ -62,6 +62,22 @@ describe("what my Agent learned, mentioned after its reply", () => {
     expect([...card().querySelectorAll(".learned-week-items li")].map((li) => li.textContent)).toEqual(["周五要交稿"]);
   });
 
+  it("is the chat list's line while it is the last thing said there; its words no longer sent, the line is what was said before it", async () => {
+    const line = () => document.querySelector(".list-col .row-preview").textContent;
+    await openChat(CHAT());
+    expect(line()).toBe(WORDS);
+    cleanup();
+    await openChat(CHAT({ ...CARD, text: null }));
+    expect(line()).toBe("在。");
+    cleanup();
+    // (A notice after it is housekeeping, as after any message.)
+    await openChat([...CHAT(), notice(A1, 4, "记忆已更新", { event: "memory_changed", actorId: AG1, lines: [] })]);
+    expect(line()).toBe(WORDS);
+    cleanup();
+    await openChat([...CHAT(), wire(A1, 4, ME_ID, "记得真清楚")]);
+    expect(line()).toContain("记得真清楚");
+  });
+
   it("以后不用说 tells the service once and says so; 撤销 takes it back", async () => {
     const { api } = await openChat(CHAT());
     await unfold();
