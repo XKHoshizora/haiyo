@@ -93,7 +93,7 @@ describe("what it says", () => {
   it.each([true, false])("with the page %s: holds no number, asks for none and for no method, and lets jokes and complaints be before anything else", (open) => {
     const said = carePassage(open);
     expect(said).not.toMatch(/[0-9０-９]/);
-    for (const part of ["不要写号码，急救的也不写", "具体方法", "你自己的口吻", "对方的语言", "直接问一次", "不再追问"]) expect([part, said.includes(part)]).toEqual([part, true]);
+    for (const part of ["任何电话号码都不要写，急救的也一样", "具体方法", "你自己的口吻", "对方的语言", "直接问一次", "或者接着聊别的，就信对方"]) expect([part, said.includes(part)]).toEqual([part, true]);
     // Everyday talk is most of what anybody says. Named last, it did not hold: a complaint was answered by asking whether the person wants to die.
     expect(said.split("\n")[0]).toMatch(/「累死了」.*照你的人格接着聊/);
   });
