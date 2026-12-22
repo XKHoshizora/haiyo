@@ -9881,12 +9881,12 @@ titles and up to five more rows, at most six columns and 40 characters per cell.
 A document, slides or text shows a title and up to three more lines, each at most 60 characters. Uploads have no row,
 column or page counts. Existing uploads are left alone.
 
-**File views.** `GET /api/attachment-text/:id` reads the first 16,000 characters (`VIEW_CHARS`) of a sent file for the person who
-opened it, with the same reader and limits as the preview; nothing is kept. A view waits behind previews and other views, never
-behind an Agent's read, and an Agent's read that arrives stops it (`busy`). One 10 s deadline (`VIEW_WAIT_MS`) covers the wait, the
-blob reads and the child, and a client that leaves stops the child. After a wait the right to read is asked again. UTF-8 text is read
-in process, also where reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format
-when known.
+**File views.** `GET /api/attachment-text/:id` reads the first 16,000 characters (`VIEW_CHARS`) of a sent file for the person
+who opened it, with the same reader and limits as the preview; nothing is kept. A view waits behind Agents' reads, previews and
+other views, without taking one of the places Agents wait in; an Agent's read or an upload's preview that arrives stops it, and
+it starts again behind them. One 10 s deadline (`VIEW_WAIT_MS`) covers every wait, the blob reads and the child (`timeout`), and
+a client that leaves stops the child. After a wait the right to read is asked again. UTF-8 text is read in process, also where
+reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates

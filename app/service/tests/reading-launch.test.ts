@@ -218,6 +218,52 @@ describe("one child at a time", () => {
     (await after)!.release();
   });
 
+  it("a view waits behind an Agent's read, and five Agents are admitted exactly as when no view waits", async () => {
+    /** What six Agents' calls meet, one after another, beside `views` waiting views, and the order everybody gets the reader in. */
+    const played = async (views: number) => {
+      const order: string[] = [];
+      const running = (await takeSlot(never()))!;
+      const waitingViews = Array.from({ length: views }, (_, k) => takePreviewSlot(never(), () => {}, true).then((s) => (order.push(`view ${k + 1}`), s)));
+      const agents = Array.from({ length: WAITING_MAX }, (_, k) => takeSlot(never()).then((s) => (order.push(`agent ${k + 2}`), s!)));
+      const counted = callsWaiting();
+      const sixth = await takeSlot(never());
+      running.release();
+      for (const a of agents) (await a).release();
+      for (const v of waitingViews) {
+        const slot = await v;
+        expect(slot?.waited).toBe(true);
+        slot!.release();
+      }
+      return { first: running.waited, counted, sixth, order };
+    };
+    const alone = await played(0);
+    expect(alone).toEqual({ first: false, counted: WAITING_MAX, sixth: null, order: ["agent 2", "agent 3", "agent 4", "agent 5"] });
+    const beside = await played(3);
+    expect(beside).toEqual({ ...alone, order: [...alone.order, "view 1", "view 2", "view 3"] });
+  });
+
+  it("a view that waits behind an Agent leaves at its own deadline; an upload's preview still never waits behind one", async () => {
+    const agent = (await takeSlot(never()))!;
+    const late = new AbortController();
+    const view = takePreviewSlot(late.signal, () => {}, true);
+    expect(await takePreviewSlot(never(), () => {})).toBeNull();
+    late.abort("slow");
+    expect(await view).toBeNull();
+    // A view that waited behind an upload's preview goes on waiting when an Agent comes; the previews that waited are gone.
+    agent.release();
+    const preview = (await takePreviewSlot(never(), () => {}))!;
+    const [upload, waiting] = [takePreviewSlot(never(), () => {}), takePreviewSlot(never(), () => {}, true)];
+    const next = takeSlot(never());
+    expect(await upload).toBeNull();
+    preview.release();
+    (await next)!.release();
+    (await waiting)!.release();
+    // Free again: taken at once.
+    const again = (await takeSlot(never()))!;
+    expect(again.waited).toBe(false);
+    again.release();
+  });
+
   it("an Agent that gives up while the preview stops leaves its place to the next one", async () => {
     const preview = (await takePreviewSlot(new AbortController().signal, () => {}))!;
     const ac = new AbortController();

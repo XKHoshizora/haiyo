@@ -36,6 +36,7 @@ accepted: a readable file without a preview (a workbook whose first sheet is emp
 2. **The reader's turn**: a view takes the slot the way a preview does (`takePreviewSlot`: it waits behind previews and other views,
    never behind an Agent's read, and an Agent's read arriving stops it). An Agent's `read_file` keeps all of its capacity; a preview
    and a view are equals. A view that is stopped or finds an Agent reading answers `busy`, and the person sees the one line.
+   (Changed 2026-12-23: such a view waits behind the Agent instead, within its one deadline; what an Agent finds is unchanged.)
 3. **One deadline**: one `AbortController`, `VIEW_WAIT_MS` = 10 s, covers waiting for the slot, both reads of the bytes and the child;
    it also fires when the client goes away. Refusals are the route's ordinary JSON errors with `readPage`'s codes; the web shows the
    one line for every one of them.

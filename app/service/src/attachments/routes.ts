@@ -297,10 +297,10 @@ export const VIEW_CHARS = 16_000;
 const withoutText = (file: Downloadable) => file.inline || /\.svg$/i.test(file.name) || /^(image|audio|video)\//.test(file.mime) || file.mime === "application/pdf";
 
 /**
- * The file's first `chars` characters by a read that gives way: it waits behind other such reads, never behind an Agent's, and an
- * Agent's stops it (`busy`). One deadline of `waitMs` covers the wait for the slot, both reads of the blob and the child (`timeout`),
- * and a client that left ends it too: the child stops and the slot goes to the next file. The answer can go out as soon as the read is
- * given up; the slot is released by `readPage` itself only once its child is gone.
+ * The file's first `chars` characters by a read that gives way: it waits behind other such reads — a person's view behind an Agent's too,
+ * an upload's preview never —, and an Agent's stops it (`busy`). One deadline of `waitMs` covers the wait for the slot, both reads of
+ * the blob and the child (`timeout`), and a client that left ends it too: the child stops and the slot goes to the next file. The answer
+ * can go out as soon as the read is given up; the slot is released by `readPage` itself only once its child is gone.
  */
 async function readGivingWay(
   req: FastifyRequest,
@@ -378,7 +378,12 @@ async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadabl
   let outcome: "shown" | PageFailure = "failed";
   try {
     // (What a store or a parser says when it fails may hold a path or the file's own words: only the code leaves here.)
-    const page = await readGivingWay(req, blobs, file, { waitMs: VIEW_WAIT_MS, chars: VIEW_CHARS, launcher: readingLauncher(), recheck }).catch((): Page => ({ ok: false, code: "failed" }));
+    const until = Date.now() + VIEW_WAIT_MS;
+    const read = () => readGivingWay(req, blobs, file, { waitMs: until - Date.now(), chars: VIEW_CHARS, launcher: readingLauncher(), recheck }).catch((): Page => ({ ok: false, code: "failed" }));
+    let page = await read();
+    // Stopped for an Agent's read or an upload's preview: the person still waits, so it starts again behind them. Every try waits for its
+    // turn, and all of them together have the one deadline.
+    while (!page.ok && page.code === "busy") page = await read();
     if (!page.ok) {
       outcome = page.code;
       if (page.code === "not_seen") throw notFound();
