@@ -6395,7 +6395,7 @@ for the line and reserves any increase before asking.
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
 | `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. |
-| `groupAddressedAt` | 0.8 | At or above this score the Agent may answer a person even at a closing, or another Agent unless that Agent closed the exchange. |
+| `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
@@ -6403,7 +6403,7 @@ for the line and reserves any increase before asking.
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
 `would_speak` (extra speakers from additions alone), `closing` (boolean) and `dropped` (earlier places removed).
 A drop outside observation emits just the drop count in the same event. Wait for whole conversations to end on
-their own in measurement before enabling continuation. A person's line always allows additions. A call comes first,
+their own in measurement before enabling continuation (`scripts/simulate-agent-groups.ts`, `docs/acceptance/agent-friends/group-ends.md`). A person's line always allows additions. A call comes first,
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no

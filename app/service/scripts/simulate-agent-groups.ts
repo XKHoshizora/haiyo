@@ -8,9 +8,9 @@
 //        and once more with each fault put in, which must miss that fault's own bound; the far fuse; what a run would cost.
 //   JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… and MEMORY_CHAT_URL=… MEMORY_CHAT_KEY=… MEMORY_CHAT_MODEL=…
 //   (or BENCH_BASE_URL=… BENCH_KEY=… BENCH_MODEL=… [BENCH_PROTOCOL=openai_chat]) npx tsx scripts/simulate-agent-groups.ts
-//        [--talk on|off] [--half tuning|heldout] [--rooms <n>] [--concurrency 1-5] [--seed <n>] [--dump <file>]
-//        plays the half's rooms (`--rooms`: more than it has go round again, fewer give no verdict). `--talk off` is the service as shipped
-//        ("observe": asked and counted, never acted on): the same rooms with the same seed, to see what turning it on changes.
+//        [--talk on|off] [--half tuning|heldout] [--rooms <n>] [--concurrency 1-5] [--seed <n>] [--dump <file>] [--price <in>,<out>]
+//        plays each of the half's rooms twice, once with the person coming back (`--rooms`: fewer plays give no verdict). `--talk off` is
+//        the service as shipped ("observe": asked and counted, never acted on): the same plays, to see what turning it on changes.
 //
 // After each line the service's own code asks the real judge who speaks next (group-decision.ts, `placesToCheck` and `placesAfter` of
 // groups.ts); that Agent's words come from a real chat model given the request the service would send (`groupTurn`, held to the service's
@@ -36,7 +36,6 @@ import { DEFAULT_TOOLS, friendsSchema, PROTOCOLS, type FriendsConfig, type Proto
 import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { createModelGateway, passingFailure, type ModelCall, type ModelEvent, type ModelGateway } from "../src/models/gateway.ts";
-import { officialPrice } from "../src/providers/hints.ts";
 import { createSlots } from "../src/slots.ts";
 
 /** The bounds, as docs/acceptance/agent-friends/group-ends.md gives them with their reasons. `cut`: a talk of this many Agent lines after a
@@ -250,7 +249,10 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
     for (const { agent, x, origin } of placesToCheck({ seq: line.seq, person, picks, options, answers }, before)) {
       const question = lines.find((l) => l.seq === origin)!;
       const again = decisionLines(transcript([...lines.filter((l) => l.seq !== origin), question]), SHOWN)!;
-      if (!nothingToAdd(await ask(groupState(facts, watchers, again, x), [waitingQuestion(x)]), rules)) break;
+      const still = await ask(groupState(facts, watchers, again, x), [waitingQuestion(x)]);
+      const gives = nothingToAdd(still, rules);
+      out.said.push(`       ${x} still has something for line ${origin}? ${still ? p(still, "adds_waiting") : "–"}: ${gives ? "gives up its place" : "keeps it"}`);
+      if (!gives) break;
       redundant.add(agent);
     }
     const after = placesAfter({ seq: line.seq, person, picks, wrote }, before, redundant);
@@ -445,9 +447,8 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
 // ───────── what it costs, before the first call
 
 /** Calls and tokens by the service's own estimator, from each room's real first requests: about 1.5 lines an Agent after each line that
- * wants an answer (one with `--talk off`), and `most` when no talk ever ends. Dollars: the catalogue's price of the chat model, null when
- * it has none, and the judge's. */
-export function estimate(plays: readonly Play[], rules: FriendsConfig, chatModel: string | undefined) {
+ * wants an answer (one with `--talk off`), and `most` when no talk ever ends. Dollars at `price` (the chat model's; null: not given). */
+export function estimate(plays: readonly Play[], rules: FriendsConfig, price: Price | null) {
   const LINE = 60, REPLY = 120;
   const totals = { likely: { chat: 0, chatIn: 0, judge: 0, judgeIn: 0 }, most: { chat: 0, chatIn: 0, judge: 0, judgeIn: 0 } };
   for (const { room, later, at } of plays) {
@@ -471,13 +472,14 @@ export function estimate(plays: readonly Play[], rules: FriendsConfig, chatModel
     add(totals.likely, later ? Math.min(at, usual) + (room.later.kind === "subject" ? usual : 0) : usual);
     add(totals.most, (later ? at : 0) + BOUNDS.cut);
   }
-  const price = chatModel ? officialPrice(chatModel) : null;
   const told = (t: typeof totals.likely) => ({
     chat_calls: t.chat, chat_tokens_in: Math.round(t.chatIn), chat_tokens_out: t.chat * REPLY, judge_calls: t.judge, judge_tokens_in: Math.round(t.judgeIn),
-    chat_usd: price && dollars(t.chatIn * price.input + t.chat * REPLY * price.output), judge_usd: dollars(t.judgeIn * JUDGE_PRICE),
+    chat_usd: price && dollars(t.chatIn * price.in + t.chat * REPLY * price.out), judge_usd: dollars(t.judgeIn * JUDGE_PRICE),
   });
   return { rooms: plays.length, likely: told(totals.likely), most: told(totals.most) };
 }
+/** US dollars per million tokens. The catalogue in the repository has no prices, so the chat model's is an argument. */
+interface Price { in: number; out: number }
 const dollars = (perMillion: number) => Number((perMillion / 1e6).toFixed(4));
 
 // ───────── offline
@@ -520,7 +522,7 @@ const wording = () => {
   return createHash("sha256").update(JSON.stringify([groupQuestions(x, true, "on"), waitingQuestion("{x}"), BRINGS])).digest("hex").slice(0, 16);
 };
 
-async function check(rooms: readonly Room[], env: NodeJS.ProcessEnv, write: (line: string) => void): Promise<boolean> {
+async function check(rooms: readonly Room[], env: NodeJS.ProcessEnv, price: Price | null, write: (line: string) => void): Promise<boolean> {
   const problems: string[] = [];
   const rules = shipped("on", env);
   for (const heldout of [false, true]) {
@@ -544,13 +546,13 @@ async function check(rooms: readonly Room[], env: NodeJS.ProcessEnv, write: (lin
   for (const problem of problems) write(problem);
   const half = rooms.filter((r) => !r.heldout);
   write(JSON.stringify({ event: "group_ends_check", rooms: rooms.length, heldout: rooms.length - half.length, kinds: new Set(rooms.map((r) => r.kind)).size, faults: Object.keys(FAULTS).length, fuse: fused.spoken, wording: wording() }));
-  for (const talk of ["on", "off"] as const) write(JSON.stringify({ event: "group_ends_estimate", talk, ...estimate(plan(half, half.length * 2, 1), shipped(talk, env), env.BENCH_MODEL || env.MEMORY_CHAT_MODEL) }));
+  for (const talk of ["on", "off"] as const) write(JSON.stringify({ event: "group_ends_estimate", talk, ...estimate(plan(half, half.length * 2, 1), shipped(talk, env), price) }));
   return problems.length === 0;
 }
 
 // ───────── the run
 
-const USAGE = "usage: simulate-agent-groups.ts --check | [--talk on|off] [--half tuning|heldout] [--rooms <n>] [--concurrency 1-5] [--seed <n>] [--dump <file>]";
+const USAGE = "usage: simulate-agent-groups.ts --check | [--talk on|off] [--half tuning|heldout] [--rooms <n>] [--concurrency 1-5] [--seed <n>] [--dump <file>]; with either [--price <in>,<out>]";
 
 /** The chat model's address from the environment, by either of the names the other benches use. Null: not all there. */
 function endpointOf(env: NodeJS.ProcessEnv): Endpoint | null {
@@ -569,7 +571,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   try {
     o = parseArgs({ args, options: {
       check: { type: "boolean" }, talk: { type: "string", default: "on" }, half: { type: "string", default: "tuning" }, rooms: { type: "string" },
-      concurrency: { type: "string", default: "4" }, seed: { type: "string", default: "1" }, dump: { type: "string" },
+      concurrency: { type: "string", default: "4" }, seed: { type: "string", default: "1" }, dump: { type: "string" }, price: { type: "string" },
     } }).values;
   } catch {
     write(USAGE);
@@ -578,11 +580,14 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const whole = (v: string | undefined, max: number) => (v !== undefined && /^[1-9]\d*$/.test(v) && Number(v) <= max ? Number(v) : null);
   const { rooms, controls, problems } = loadRooms();
   const half = rooms.filter((r) => r.heldout === (o.half === "heldout"));
-  const count = o.rooms === undefined ? half.length : whole(o.rooms, 1000);
+  const full = half.length * 2;
+  const count = o.rooms === undefined ? full : whole(o.rooms, 1000);
   // Six candidates and one more question a room: the judge's client holds 32 calls at once and refuses the next.
   const concurrency = whole(o.concurrency, 5);
   const seed = whole(o.seed, 2 ** 31);
-  if (!["on", "off"].includes(o.talk) || !["tuning", "heldout"].includes(o.half) || count === null || concurrency === null || seed === null || o.dump?.trim() === "") {
+  const [, perIn, perOut] = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(o.price ?? "") ?? [];
+  const price = perIn && perOut ? { in: Number(perIn), out: Number(perOut) } : null;
+  if (!["on", "off"].includes(o.talk) || !["tuning", "heldout"].includes(o.half) || count === null || concurrency === null || seed === null || o.dump?.trim() === "" || (o.price !== undefined && !price)) {
     write(USAGE);
     return 2;
   }
@@ -590,7 +595,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
     for (const problem of problems) write(problem);
     return 2;
   }
-  if (o.check) return (await check(rooms, env, write)) ? 0 : 1;
+  if (o.check) return (await check(rooms, env, price, write)) ? 0 : 1;
 
   const endpoint = endpointOf(env);
   if (!endpoint || !env.JUDGE_URL || !env.JUDGE_KEY || !env.JUDGE_MODEL) {
@@ -600,7 +605,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const talk = o.talk as "on" | "off";
   const rules = shipped(talk, env);
   const plays = plan(half, count, seed);
-  write(JSON.stringify({ event: "group_ends_estimate", talk, half: o.half, ...estimate(plays, rules, endpoint.model) }));
+  write(JSON.stringify({ event: "group_ends_estimate", talk, half: o.half, ...estimate(plays, rules, price) }));
   const usage: Usage = { judgeCalls: 0, judgeTokens: 0, chatCalls: 0, chatIn: 0, chatOut: 0 };
   const models = realModels(
     deps.judge ?? createJudge({ model: env.JUDGE_MODEL, channels: [{ url: env.JUDGE_URL, apiKeyEnv: "JUDGE_KEY" }], timeoutMs: 10_000, dailyLimit: 1_000_000 }, { env }),
@@ -639,15 +644,14 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
     }
   }));
   const bounds = score(played);
-  const price = officialPrice(endpoint.model);
   const met = measured && Object.values(bounds).every((b) => b.met);
-  const verdict = talk === "off" ? "comparison" : plays.length < half.length ? "too few rooms" : met ? "pass" : "fail";
+  const verdict = talk === "off" ? "comparison" : plays.length < full ? "too few rooms" : met ? "pass" : "fail";
   for (const [bound, b] of Object.entries(bounds)) write(JSON.stringify({ bound, ...b }));
   write(JSON.stringify({
     event: "group_ends", verdict, talk, half: o.half, seed, rooms: plays.length, judge: env.JUDGE_MODEL, chat: endpoint.model, wording: wording(),
     at: { hush: rules.groupAt, addressed: rules.groupAddressedAt, adds: rules.groupAddsAt, closing: rules.groupClosingAt }, ...numbers(played),
     judge_calls: usage.judgeCalls, chat_calls: usage.chatCalls, chat_tokens_in: usage.chatIn, chat_tokens_out: usage.chatOut,
-    judge_usd: dollars(usage.judgeTokens * JUDGE_PRICE), chat_usd: price && dollars(usage.chatIn * price.input + usage.chatOut * price.output),
+    judge_usd: dollars(usage.judgeTokens * JUDGE_PRICE), chat_usd: price && dollars(usage.chatIn * price.in + usage.chatOut * price.out),
   }));
   return talk === "off" ? Number(bounds.lost.n > 0) : verdict === "pass" ? 0 : 1;
 }
