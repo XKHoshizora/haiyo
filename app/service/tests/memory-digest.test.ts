@@ -325,10 +325,14 @@ describe("once, and to whom", () => {
 });
 
 describe("what is left of it afterwards", () => {
-  it("is in nothing a model reads: not the next reply, not the review's input, not the summary's", async () => {
+  it("the Agent's next reply is told that it said so, and only that one; no review and no summary reads it", async () => {
     const { w } = await mentioned("dg_inert");
     const reviewsBefore = gateway.calls.length;
     await exchange(w, "不对，是周六", "记错了，是周六。");
+    const next = JSON.stringify(replyCalls().at(-1));
+    expect(next).toContain("mentioned");
+    expect(next).toContain(WORDS);
+    await exchange(w, "好", "好。");
     expect(JSON.stringify(replyCalls().at(-1))).not.toContain(WORDS);
 
     gateway.reply(JSON.stringify({ ops: [] }));
@@ -342,7 +346,7 @@ describe("what is left of it afterwards", () => {
     expect(JSON.stringify(placed)).not.toMatch(/最近记下的|我还记得/);
   });
 
-  it("a note of it taken back or changed: the words are no longer sent, and the clean-up clears them even with it off; the notes still there stay", async () => {
+  it("a note of it taken back or changed: the words are no longer sent, nor told the Agent, and the clean-up clears them even with it off; the notes still there stay", async () => {
     const { w, ids } = await mentioned("dg_after");
     expect((await cards(w))[0]!.system.card.text).toBe(WORDS);
     expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${ids[1]}`, { text: "周六要交稿" })).status).toBe(200);

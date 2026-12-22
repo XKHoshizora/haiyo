@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Queryable } from "../db.ts";
+import { staleSql } from "../memory/digest-read.ts";
 import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
 import { attachmentsSql } from "../messages/model.ts";
@@ -148,6 +149,15 @@ const timed = `
    where m.kind = 'text' and r.triggered_by = 'timed'
    group by tm.id, c.id, s.own, s.owner`;
 
+// What it mentioned to its owner of its own accord right after that reply (memory/digest.ts), in this very chat. It is stored as a notice,
+// which the chat's history does not carry: without this line, "no, that is my brother" would reach an Agent that does not know what it had
+// said. Its own words to the same person, so the one text among these facts; only while the notes they rest on still hold, and only for
+// the next reply: not on the owner's page nor in a search of the record (`queries`).
+const mentioned = `
+  select d.delivered_at as at, 'l.' || d.id as key, jsonb_build_object('kind', 'mentioned', 'text', d.text) as fact, s.own as place
+    from scope s join lesson_digests d on d.agent_id = s.agent
+   where d.text is not null and d.delivered_at > s.since and not ${staleSql("d")}`;
+
 // Every projection also names the conversation it happened in (`place`): the whole list is the owner's, one room's part is that room's
 // (`activityHere`). It is a column beside the fact, never a field of one.
 const queries = { errand: errands, talk: talks, group: groups, made, memory, timed };
@@ -185,7 +195,7 @@ export const recentSql = (agent: string, own: string) => `, (
                         and r.errand_id is null
                         and (m.body -> 'report') is distinct from 'true'::jsonb
                       order by m.seq desc limit 1), '-infinity') as since
-  ), events as (${[talks, groups, made, memory].join("\n union all\n")})
+  ), events as (${[talks, groups, made, memory, mentioned].join("\n union all\n")})
   select jsonb_build_object(
     'visitsSince', case when ac.last_visit_at > s.since then s.since end,
     'rows', (select jsonb_agg(fact || jsonb_build_object('at', ${time}) order by at desc, key desc)
