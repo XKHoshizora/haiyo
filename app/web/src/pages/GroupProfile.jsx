@@ -10,7 +10,7 @@ import { groupMembers } from "../state/nameOrder.js";
 import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { AgentGroupBar } from "./AgentFriends.jsx";
-import { Pills } from "./ChatList.jsx";
+import { Pills } from "../ui/Pills.jsx";
 import { AddMemberModal, LeaveModal, LeaveNotice, RemoveMemberModal } from "./GroupModals.jsx";
 import { MemberSheet } from "./PersonProfile.jsx";
 import { useAction } from "./useAction.js";

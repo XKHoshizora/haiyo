@@ -3,7 +3,7 @@
 // visibility line, one link for the whole card.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { FileCard, FileName } from "../src/ui/FileCard.jsx";
 
 afterEach(cleanup);
@@ -25,6 +25,24 @@ describe("the card", () => {
     expect(look.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelectorAll("a, button, input, [tabindex]")).toHaveLength(1);
     expect(card.querySelector("svg").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("of a file that opens in the app is two controls: its body opens, 下载 downloads and opens nothing", () => {
+    const onOpen = vi.fn();
+    const { container } = render(<FileCard name="季度报告.pdf" size={2048} url={URL_OF} onOpen={onOpen} />);
+    const card = container.firstElementChild;
+    expect(card.tagName).toBe("DIV");
+    expect(card.dataset.kind).toBe("pdf");
+    const [body, save, ...more] = container.querySelectorAll("a, button, input, [tabindex]");
+    expect(more).toEqual([]);
+    expect([body.tagName, body.getAttribute("aria-label"), body.getAttribute("aria-haspopup")]).toEqual(["BUTTON", "打开 季度报告.pdf，2 KB", "dialog"]);
+    expect(body.textContent).toContain("2 KB · 仅本会话可见");
+    expect([save.tagName, save.getAttribute("href"), save.getAttribute("download"), save.getAttribute("aria-label")]).toEqual(["A", URL_OF, "季度报告.pdf", "下载 季度报告.pdf，2 KB"]);
+    save.addEventListener("click", (e) => e.preventDefault()); // (jsdom would try to go there)
+    fireEvent.click(save);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(body);
+    expect(onOpen.mock.calls).toEqual([[body]]);
   });
 
   it("while it is being sent it is not a link: the progress, no download", () => {

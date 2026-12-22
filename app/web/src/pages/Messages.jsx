@@ -14,6 +14,7 @@ import { failureText } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
+import { FileViewer, canOpenFile } from "../ui/FileViewer.jsx";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
@@ -200,14 +201,20 @@ function AlbumCell({ msg, item, place, of }) {
   );
 }
 
-/** A single file keeps its media player or upload card. Every file card shows its preview in the same place. */
+/**
+ * A single file keeps its media player or upload card. Every file card shows its preview in the same place, and one that can be read here
+ * opens in the app (ui/FileViewer.jsx) once it is sent.
+ */
 function SentFile({ item, msg }) {
   const { name, size, mime, url, preview } = item;
+  const [opener, setOpener] = useState(null);
   if (isSvgName(name)) return <SvgFile name={name} size={size} mime={mime} url={url} upload={msg?.upload} />;
+  const onOpen = url && !msg?.upload && canOpenFile(item) ? setOpener : null;
   return (
     <>
-      {msg ? <MediaBody msg={msg} /> : <FileCard name={name} size={size} mime={mime} url={url} />}
+      {msg ? <MediaBody msg={msg} onOpen={onOpen} /> : <FileCard name={name} size={size} mime={mime} url={url} onOpen={onOpen} />}
       {preview && (preview.title !== undefined ? <DocumentPreview preview={preview} /> : <TablePreview preview={preview} name={name} />)}
+      {opener && <FileViewer file={item} opener={opener} onClose={() => setOpener(null)} />}
     </>
   );
 }

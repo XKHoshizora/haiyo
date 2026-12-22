@@ -774,7 +774,7 @@ describe("an album's pictures (several files in one message, design 2026-12-01 �
     await openChat("小安");
     // The two-file album: its picture a cell, its PDF a card (never a step of the viewer).
     expect(document.querySelectorAll("li[data-msg='m1'] .album-cell")).toHaveLength(1);
-    expect([...document.querySelectorAll("li[data-msg='m1'] .album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(["文件2.pdf"]);
+    expect([...document.querySelectorAll("li[data-msg='m1'] .album-files .file-card a[download]")].map((c) => c.getAttribute("download"))).toEqual(["文件2.pdf"]);
     expect(document.querySelectorAll("li[data-msg='m3'] .album-cell")).toHaveLength(7);
     expect(document.querySelectorAll("li[data-msg='m3'] .album-files .file-card")).toHaveLength(3);
     fireEvent.click(cell(1));

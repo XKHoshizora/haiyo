@@ -44,7 +44,8 @@ function onMediaError(node, retried, setFailed) {
   node.load();
 }
 
-export function MediaBody({ msg }) {
+/** `onOpen`: the card's, when the file opens inside the app. */
+export function MediaBody({ msg, onOpen = null }) {
   const { upload, attachment } = msg;
   const [failed, setFailed] = useState(false);
   const [box, setBox] = useState(null);
@@ -64,7 +65,7 @@ export function MediaBody({ msg }) {
   }, [near, kind, failed]);
   // The box changed from the placeholder to the media's own shape: a list at its newest message stays there (the same path as a picture).
   useGrowOnSize(box?.width, box?.height);
-  if (!kind || failed) return <FileCard name={msg.text} size={attachment.size} mime={attachment.mime} url={attachment.url} upload={upload} />;
+  if (!kind || failed) return <FileCard name={msg.text} size={attachment.size} mime={attachment.mime} url={attachment.url} upload={upload} onOpen={onOpen} />;
   const measure = (node) => setBox(thumbSize({ width: node.videoWidth, height: node.videoHeight }, { maxWidth: thumbMaxWidth(window.innerWidth) }));
   return (
     <figure

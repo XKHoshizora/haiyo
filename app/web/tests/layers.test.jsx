@@ -426,9 +426,9 @@ describe("the other modal surfaces are the same primitive", () => {
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
   const sources = walk(SRC).filter((f) => /\.jsx?$/.test(f));
 
-  it("aria-modal is drawn by two files only, and both take the layer (no hand-made trap, Esc or inert anywhere else)", () => {
+  it("aria-modal is drawn by three files only, and each takes the layer (no hand-made trap, Esc or inert anywhere else)", () => {
     const modal = sources.filter((f) => /aria-modal/.test(readFileSync(f, "utf8"))).map((f) => path.relative(SRC, f));
-    expect(modal.sort()).toEqual([path.join("ui", "ImageViewer.jsx"), path.join("ui", "primitives.jsx")].sort());
+    expect(modal.sort()).toEqual([path.join("ui", "FileViewer.jsx"), path.join("ui", "ImageViewer.jsx"), path.join("ui", "primitives.jsx")].sort());
     for (const file of modal) expect(readFileSync(path.join(SRC, file), "utf8"), file).toMatch(/useLayer\(/);
     const inert = sources.filter((f) => /setAttribute\("inert"|\.inert\s*=/.test(readFileSync(f, "utf8"))).map((f) => path.relative(SRC, f));
     expect(inert).toEqual([path.join("ui", "layers.js")]);

@@ -164,10 +164,10 @@ describe("a table an Agent's reply made", () => {
     expect([...table.querySelectorAll("tbody td")].map((td) => td.className)).toEqual(["", "cell-num", "cell-num", "cell-num", "", "cell-num", "cell-num", "cell-num"]);
     expect([...table.querySelectorAll("th")].map((th) => th.className)).toEqual(["", "cell-num", "cell-num", "cell-num"]);
     expect(li.querySelector(".table-preview figcaption").textContent).toBe("共 3 行 · 4 列");
-    // It scrolls by itself, named for a screen reader; the card above it is still the one link that downloads the file.
+    // It scrolls by itself, named for a screen reader; the card above it has the one link that downloads the file.
     expect(li.querySelector(".table-preview-scroll").getAttribute("aria-label")).toBe("三家报价对比.xlsx 的前几行");
-    expect(li.querySelectorAll("a.file-card-link")).toHaveLength(1);
-    expect(li.querySelector("a.file-card-link").compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(li.querySelectorAll(".file-card a[download]")).toHaveLength(1);
+    expect(li.querySelector(".file-card").compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("a preview that is not one the service sends is not drawn; a file without one is the card alone", async () => {
@@ -202,7 +202,7 @@ describe("a Word file or a PDF an Agent's reply made", () => {
     expect(pdf.querySelector("figcaption").textContent).toBe("共 2 页");
     expect(row(3).querySelector(".doc-preview figcaption")).toBeNull();
     expect(row(3).querySelector(".table-preview")).toBeNull();
-    expect(row(2).querySelectorAll("a.file-card-link")).toHaveLength(1);
+    expect(row(2).querySelectorAll(".file-card a[download]")).toHaveLength(1);
   });
 
   it("while it is made, the status says 正在写文档… or 正在排 PDF…", async () => {

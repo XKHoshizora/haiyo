@@ -466,6 +466,11 @@ export function uploadAttachment(conversationId, file, options) {
   return upload(attachmentUploadUrl(conversationId), form, options);
 }
 export const attachmentUrl = (attachmentId) => `/api/attachments/${seg(attachmentId)}`;
+/**
+ * The beginning of a sent file as text, to open it here → {kind: "xlsx" | "docx" | "pptx" | "text", text, end} (`end` false: the file goes on);
+ * 404, 413, 422 or 503 with the reader's code when it cannot be shown. `signal` ends the request, and the read, when the view is closed.
+ */
+export const attachmentText = (attachmentId, { signal } = {}) => request("GET", `/api/attachment-text/${seg(attachmentId)}`, undefined, signal ? { signal } : undefined);
 /** An Agent's picture as the vendor made it (round 6: `attachment.original`): downloaded as an attachment (Content-Disposition). */
 export const pictureOriginalUrl = (attachmentId) => `/api/pictures/${seg(attachmentId)}/original`;
 /**

@@ -1,9 +1,41 @@
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The files pdf.js asks for by address when a PDF needs them (src/ui/pdfDocument.js): the character maps, the standard fonts, and the
+ * JavaScript decoders it runs where WebAssembly is not allowed (the page's Content-Security-Policy), with their licences. Never part of a
+ * bundle: beside the page, in a folder named by the version so that a new one is another address, and served in development the same way.
+ */
+function pdfFiles() {
+  const from = path.join(root, "node_modules/pdfjs-dist");
+  const { version } = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8"));
+  const wanted = { cmaps: /./, standard_fonts: /./, wasm: /_nowasm_fallback\.js$|^LICENSE_(PDFJS_)?(JBIG2|OPENJPEG)$/ };
+  const files = new Map(
+    Object.entries(wanted).flatMap(([dir, names]) =>
+      readdirSync(path.join(from, dir)).filter((name) => names.test(name)).map((name) => [`assets/pdfjs-${version}/${dir}/${name}`, path.join(from, dir, name)]),
+    ),
+  );
+  return {
+    name: "pdf-files",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const file = files.get((req.url ?? "").split("?")[0].slice(1));
+        if (!file) return next();
+        // (A module must come as JavaScript; the others are read as bytes.)
+        res.setHeader("Content-Type", file.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        res.end(readFileSync(file));
+      });
+    },
+    generateBundle() {
+      for (const [fileName, file] of files) this.emitFile({ type: "asset", fileName, source: readFileSync(file) });
+    },
+  };
+}
 
 // In development the browser talks to Vite (same origin as APP_ORIGIN); `/api`, including
 // the WebSocket, is forwarded unchanged to the service. `changeOrigin: false` keeps the
@@ -55,5 +87,5 @@ export default defineConfig({
     include: ["tests/**/*.test.{js,jsx}"],
     setupFiles: ["tests/setup.js"],
   },
-  plugins: [react()],
+  plugins: [react(), pdfFiles()],
 });

@@ -10,6 +10,7 @@ import "./styles/staging.css";
 import "./styles/album.css";
 import "./styles/timers.css";
 import "./styles/display-cards.css";
+import "./styles/file-viewer.css";
 import { installStaleChunkReload } from "./staleChunk.js";
 import { startShell } from "./shell/bridge.js";
 import { startKbdFlags } from "./ui/kbdFlags.js";

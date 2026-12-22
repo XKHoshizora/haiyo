@@ -188,9 +188,9 @@ describe("a malformed album", () => {
     const bubble = li.querySelector(".bubble");
     expect(bubble.querySelector(".mention").textContent).toMatch(/^@阿波/);
     expect(bubble.textContent.endsWith(" 看")).toBe(true);
-    if (kind === "file") expect(li.querySelector(".file-card").getAttribute("download")).toBe(names[0]);
+    if (kind === "file") expect(saveLink(li.querySelector(".file-card")).getAttribute("download")).toBe(names[0]);
     if (kind === "image") expect(li.querySelector(".attachment-image img").getAttribute("alt")).toBe(names[0]);
-    if (kind === "album") expect([...li.querySelectorAll(".album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(names);
+    if (kind === "album") expect([...li.querySelectorAll(".album-files .file-card")].map((c) => saveLink(c).getAttribute("download"))).toEqual(names);
     if (kind === "text") expect(li.querySelector(".file-card, .attachment-image, .album")).toBeNull();
   });
 
@@ -222,6 +222,8 @@ async function openGroup(list, lastSeq) {
   return app;
 }
 const item = (seq) => document.querySelector(`li[data-msg="m${seq}"]`);
+/** A card's one link that downloads: the card itself, or the 下载 of one whose body opens the file (a PDF's). */
+const saveLink = (card) => (card.matches("a") ? card : card.querySelector("a[download]"));
 const hold = async (el) => {
   fireEvent.pointerDown(el, { pointerId: 1, pointerType: "touch", clientX: 5, clientY: 5, isPrimary: true });
   await act(async () => vi.advanceTimersByTimeAsync(HOLD_MS));
@@ -247,8 +249,8 @@ describe("AlbumBody", () => {
     expect(li.querySelectorAll(".album-grid button")).toHaveLength(2);
     expect(within(li.querySelector(".album-grid")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["图片 1/2：图1.png", "图片 2/2：图4.png"]);
     const cards = [...li.querySelectorAll(".album-files .file-card")];
-    expect(cards.map((c) => c.getAttribute("download"))).toEqual(["价目.pdf", "表.xlsx"]);
-    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`/api/attachments/${aid(2)}`, `/api/attachments/${aid(3)}`]);
+    expect(cards.map((c) => saveLink(c).getAttribute("download"))).toEqual(["价目.pdf", "表.xlsx"]);
+    expect(cards.map((c) => saveLink(c).getAttribute("href"))).toEqual([`/api/attachments/${aid(2)}`, `/api/attachments/${aid(3)}`]);
     // The grid comes first, the cards under it.
     expect(li.querySelector(".album-grid").compareDocumentPosition(li.querySelector(".album-files")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(li.querySelector(".bubble")).toBeNull();
@@ -262,7 +264,7 @@ describe("AlbumBody", () => {
     await openGroup([album(G1, 1, ANN, [file(1, "片段.mp4", { mime: "video/mp4" }), file(2, "录音.mp3", { mime: "audio/mpeg" }), pdf(3)])]);
     const li = item(1);
     expect(li.querySelector("video, audio, .attachment-media")).toBeNull();
-    expect([...li.querySelectorAll(".album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(["片段.mp4", "录音.mp3", "文3.pdf"]);
+    expect([...li.querySelectorAll(".album-files .file-card")].map((c) => saveLink(c).getAttribute("download"))).toEqual(["片段.mp4", "录音.mp3", "文3.pdf"]);
   });
 
   it("a one-file video still plays (the player stays for one file)", async () => {
@@ -279,7 +281,7 @@ describe("AlbumBody", () => {
       return {
         cells: [...li.querySelectorAll(".album-cell")].map((b) => b.getAttribute("aria-label")),
         grid: li.querySelector(".album-grid")?.getAttribute("data-cells") ?? null,
-        cards: [...li.querySelectorAll(".album-files .file-card")].map((c) => c.getAttribute("download")),
+        cards: [...li.querySelectorAll(".album-files .file-card")].map((c) => saveLink(c).getAttribute("download")),
         caption: li.querySelector(".bubble").textContent,
       };
     };
@@ -313,7 +315,7 @@ describe("AlbumBody", () => {
   it("a one-file message is drawn as before: no album", async () => {
     await openGroup([wire(G1, 1, ANN, "说明", { kind: "file", attachment: pdf(1, "单个.pdf") })]);
     expect(item(1).querySelector(".album-grid, .album-files")).toBeNull();
-    expect(item(1).querySelector(".file-card").getAttribute("download")).toBe("单个.pdf");
+    expect(saveLink(item(1).querySelector(".file-card")).getAttribute("download")).toBe("单个.pdf");
   });
 });
 

@@ -289,7 +289,7 @@ describe("the stylesheet", () => {
   });
 
   it("has no colour outside the tokens (the viewer's own, always dark, apart)", () => {
-    const files = ["src/styles.css", "src/styles/album.css", "src/styles/display-cards.css", "src/styles/look.css", "src/styles/others.css", "src/styles/social.css", "src/styles/staging.css"];
+    const files = ["src/styles.css", "src/styles/album.css", "src/styles/display-cards.css", "src/styles/file-viewer.css", "src/styles/look.css", "src/styles/others.css", "src/styles/social.css", "src/styles/staging.css"];
     for (const file of files) {
       const text = source(file).replace(/\/\*[\s\S]*?\*\//g, "");
       const outside = text

@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { formatSize } from "../data/viewmodel.js";
 import { Download, File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Presentation } from "../icons.js";
 import { elideHead, fileKind, splitFileName } from "./fileKind.js";
+import { useTapToOpen } from "./tapOpen.js";
 
 /** The icon of each kind of file (ui/fileKind.js), each in its own colour from the app's variables (styles.css `.file-icon-*`). */
 const ICONS = {
@@ -68,10 +69,12 @@ export function FileName({ name }) {
  * be fetched (`url`) — the whole card is the one link that downloads it (one tab stop; the download button is its look,
  * not a second stop). While it is being sent (`upload`) the card shows the progress and is not a link. `mime`: its
  * type, when it is known (the wire carries it for a message sent since it was kept; the extension decides first for the icon).
+ * `onOpen(node)`: the file opens inside the app (ui/FileViewer.jsx), so the card is two controls — its body opens, 下载 downloads.
  */
-export function FileCard({ name, size, mime = null, url = null, upload = null }) {
+export function FileCard({ name, size, mime = null, url = null, upload = null, onOpen = null }) {
   const kind = fileKind({ mime, name });
   const Icon = ICONS[kind];
+  if (url && onOpen) return <OpenCard name={name} size={size} url={url} kind={kind} onOpen={onOpen} />;
   const content = (
     <>
       <Icon size={28} aria-hidden="true" className={`file-icon file-icon-${kind}`} />
@@ -95,5 +98,28 @@ export function FileCard({ name, size, mime = null, url = null, upload = null })
     <a className="card file-card file-card-link" data-kind={kind} href={url} download={name} aria-label={`下载 ${name}，${formatSize(size)}`}>
       {content}
     </a>
+  );
+}
+
+/** (Its press is judged as a picture's is: a pinch, a scroll or the release of a long-press opens nothing.) */
+function OpenCard({ name, size, url, kind, onOpen }) {
+  const Icon = ICONS[kind];
+  const tap = useTapToOpen(onOpen);
+  const said = `${name}，${formatSize(size)}`;
+  return (
+    <div className="card file-card file-card-open" data-kind={kind}>
+      <button type="button" className="file-card-body" aria-haspopup="dialog" aria-label={`打开 ${said}`} {...tap}>
+        <Icon size={28} aria-hidden="true" className={`file-icon file-icon-${kind}`} />
+        <span className="file-card-text" data-name={name}>
+          <FileName name={name} />
+          <span className="muted file-card-meta">
+            <span>{formatSize(size)} ·</span> <span>仅本会话可见</span>
+          </span>
+        </span>
+      </button>
+      <a className="btn btn-ghost btn-sm" href={url} download={name} aria-label={`下载 ${said}`}>
+        <Download size={14} aria-hidden="true" /> 下载
+      </a>
+    </div>
   );
 }

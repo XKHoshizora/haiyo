@@ -5,6 +5,7 @@ import { quiet, convTitle, entity, lastPreview, listedConvs, listUnread, TYPE_LA
 import { isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
+import { Pills } from "../ui/Pills.jsx";
 import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
@@ -38,26 +39,6 @@ export function SearchBox({ value, onChange, placeholder }) {
       <Search size={18} aria-hidden="true" />
       <input type="search" maxLength={100} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
     </label>
-  );
-}
-
-export function Pills({ options, value, onChange, label }) {
-  return (
-    <div className="pills" role="tablist" aria-label={label}>
-      {options.map(([id, text]) => (
-        <button key={id} type="button" role="tab" tabIndex={value === id ? 0 : -1} aria-selected={value === id} className={value === id ? "active" : ""} onClick={() => onChange(id)} onKeyDown={e=>{
-          if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
-          e.preventDefault();
-          const i=options.findIndex(([key])=>key===id);
-          const next=e.key==="Home"?0:e.key==="End"?options.length-1:(i+(e.key==="ArrowRight"?1:-1)+options.length)%options.length;
-          onChange(options[next][0]);
-          const button=e.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next];
-          button.focus();button.scrollIntoView({block:"nearest",inline:"nearest"});
-        }}>
-          {text}
-        </button>
-      ))}
-    </div>
   );
 }
 

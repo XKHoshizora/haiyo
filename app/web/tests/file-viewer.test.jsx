@@ -1,0 +1,256 @@
+// @vitest-environment jsdom
+// Opening a file inside the app (design 2026-12-22): which cards open, what the view shows, how it closes, and what it says when it cannot
+// (src/ui/FileViewer.jsx). The chat is the real one; the service's answer is the test's, and pdf.js is a stand-in (tests/pdf-document.test.js
+// draws with the real one, e2e/file-viewer.spec.mjs in a browser).
+import "./markdown-ready.js";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { album } from "./albums.js";
+import { A1, AG1, ME_ID, wire } from "./fixtures.js";
+import { flush, installBrowser } from "./harness.jsx";
+import { openReplyChat as openChat, row } from "./message-chat.js";
+
+const pdf = vi.hoisted(() => ({ openPdf: null }));
+vi.mock("../src/ui/pdfDocument.js", () => ({ openPdf: (...args) => pdf.openPdf(...args) }));
+
+const GOES_ON = "后面还有内容，下载后查看完整文件。";
+const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
+const idOf = (n) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
+const file = (n, name, mime, preview) => ({ id: idOf(n), name, size: 1200, inline: false, mime, ...(preview ? { preview } : {}) });
+const OFFICE = "application/octet-stream";
+const book = (n) => file(n, "报价.xlsx", OFFICE, { columns: ["名称"], rows: [["苹果"]] });
+const note = (n) => file(n, "草案.docx", OFFICE, { title: "草案", lines: ["第一段"] });
+const contract = (n) => file(n, "合同.pdf", "application/pdf");
+const SAMPLES = JSON.parse(readFileSync("../shared/fixtures/reader-texts.json", "utf8"));
+
+/** What the service answers a view (`{status, body}`, or null: nothing yet), and the views asked for: `[id, signal]`. */
+let answer;
+let asked;
+beforeEach(() => {
+  installBrowser();
+  answer = { status: 200, body: { kind: "docx", text: "草案\n第一段\n", end: true } };
+  asked = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init = {}) => {
+    const id = /^\/api\/attachment-text\/(.+)$/.exec(String(url))?.[1];
+    if (!id) return { ok: false, status: 404, headers: new Headers(), text: async () => '{"error":"not_found"}' };
+    asked.push([id, init.signal]);
+    if (!answer) return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+    return { ok: answer.status === 200, status: answer.status, headers: new Headers(), text: async () => JSON.stringify(answer.body) };
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const view = () => document.querySelector(".file-view");
+const opens = (seq) => [...row(seq).querySelectorAll('button[aria-haspopup="dialog"]')];
+const press = async (node) => {
+  node.focus();
+  fireEvent.click(node);
+  await flush();
+};
+/** The chat with one file of mine in it, opened. */
+async function openOne(attachment = note(1), got = answer) {
+  answer = got;
+  await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment })]);
+  await press(opens(1)[0]);
+}
+const text = (kind, words, end = true) => ({ status: 200, body: { kind, text: words, end } });
+
+describe("which cards open", () => {
+  it("a file with a preview — sent alone, in an album, an Agent's — and a PDF open; an archive downloads as it always did", async () => {
+    await openChat([
+      wire(A1, 1, ME_ID, "", { kind: "file", attachment: note(1) }),
+      album(A1, 2, ME_ID, [contract(2), book(3), file(4, "资料.zip", "application/zip")]),
+      wire(A1, 3, AG1, "写好了", { files: [note(5)] }),
+      wire(A1, 4, ME_ID, "", { kind: "file", attachment: contract(6) }),
+      wire(A1, 5, ME_ID, "", { kind: "file", attachment: file(7, "资料.zip", "application/zip") }),
+    ]);
+    expect([1, 2, 3, 4, 5].map((seq) => opens(seq).map((b) => b.getAttribute("aria-label")))).toEqual([
+      ["打开 草案.docx，1.2 KB"],
+      ["打开 合同.pdf，1.2 KB", "打开 报价.xlsx，1.2 KB"],
+      ["打开 草案.docx，1.2 KB"],
+      ["打开 合同.pdf，1.2 KB"],
+      [],
+    ]);
+    expect([2, 5].map((seq) => row(seq).querySelectorAll("a.file-card-link").length)).toEqual([1, 1]);
+    for (const [seq, n] of [[1, 1], [3, 5]]) {
+      await press(opens(seq)[0]);
+      expect(screen.getByRole("dialog", { name: "草案.docx" })).toBe(view());
+      expect(asked.at(-1)[0]).toBe(idOf(n));
+      await press(within(view()).getByRole("button", { name: "返回" }));
+      expect(view()).toBeNull();
+    }
+  });
+});
+
+describe("closing", () => {
+  const ways = {
+    "←": () => fireEvent.click(within(view()).getByRole("button", { name: "返回" })),
+    Esc: () => fireEvent.keyDown(document.activeElement, { key: "Escape" }),
+    Back: () => window.history.back(),
+  };
+  it.each(Object.keys(ways))("%s closes the view alone: the chat is still there, and the focus is on the card's body again", async (way) => {
+    await openOne();
+    const address = window.location.pathname;
+    expect(document.activeElement).toBe(within(view()).getByRole("button", { name: "返回" }));
+    expect(document.querySelector("ol.messages").closest("[inert]")).not.toBeNull();
+    await act(async () => {
+      ways[way]();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(view()).toBeNull();
+    expect(window.location.pathname).toBe(address);
+    expect(document.querySelector("ol.messages").closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(opens(1)[0]);
+  });
+
+  it("ends the request that is still running, and says nothing of it", async () => {
+    await openOne(note(1), null);
+    expect(view().textContent).toContain("加载中…");
+    expect(asked[0][1].aborted).toBe(false);
+    await press(within(view()).getByRole("button", { name: "返回" }));
+    expect(asked[0][1].aborted).toBe(true);
+    expect(view()).toBeNull();
+  });
+});
+
+describe("what it shows", () => {
+  const cells = (table) => [...table.rows].map((r) => [...r.cells].map((c) => c.textContent));
+
+  it("a workbook: a tab for each sheet, its rows with the file's own numbers; a short row is filled to the edge", async () => {
+    const { kind, text: words, end } = SAMPLES[0];
+    await openOne(book(1), text(kind, words, end));
+    const tabs = within(view()).getAllByRole("tab");
+    expect(tabs.map((t) => [t.textContent, t.getAttribute("aria-selected")])).toEqual([["价格", "true"], ["说\\明", "false"], ["空表", "false"]]);
+    const table = view().querySelector("table");
+    expect(cells(table)).toEqual([["1", "名称", "单价", "备注"], ["2", "苹果", "0.15", ""], ["5", "A\tB", "C\nD", "E\\nF"]]);
+    expect([...table.querySelectorAll('th[scope="row"]')].map((th) => th.textContent)).toEqual(["1", "2", "5"]);
+    await press(tabs[1]);
+    expect(within(view()).getByRole("tabpanel", { name: "说\\明" }).textContent).toBe("3只有第二格");
+    expect(view().textContent).not.toContain(GOES_ON);
+  });
+
+  it("a Word file: its lines, and its table's rows as cells", async () => {
+    const { kind, text: words, end } = SAMPLES[2];
+    await openOne(note(1), text(kind, words, end));
+    expect([...view().querySelectorAll(".file-view-text")].map((p) => p.textContent)).toEqual(["方案\n\n第一段", "## 第 1 页"]);
+    expect(cells(view().querySelector("table"))).toEqual([["事项", "负责人"], ["方案", "小王"]]);
+  });
+
+  it("slides: 第 1 页, 第 2 页 … each with its text", async () => {
+    const { kind, text: words, end } = SAMPLES[3];
+    await openOne(note(1), text(kind, words, end));
+    expect([...view().querySelectorAll("section")].map((s) => s.textContent)).toEqual(["第 1 页封面", "第 2 页", "第 3 页目录\n## 第 9 页AB"]);
+  });
+
+  it("markup in a file is its text, in a line and in a cell", async () => {
+    const markup = "<img src=x onerror=alert(1)>";
+    await openOne(note(1), text("text", `${markup}\n${markup}\t<b>1</b>\n`));
+    expect(view().querySelector("img, b")).toBeNull();
+    expect(view().querySelector(".file-view-text").textContent).toBe(markup);
+    expect(cells(view().querySelector("table"))).toEqual([[markup, "<b>1</b>"]]);
+  });
+
+  it("a file that goes on says so at its end, beside 下载 — in a workbook, under the sheet the part ended in", async () => {
+    await openOne(note(1), text("text", "第一行\n半", false));
+    const line = within(view()).getByText(GOES_ON).parentElement;
+    expect(line.querySelector("a").getAttribute("download")).toBe("草案.docx");
+    expect(view().textContent).not.toContain("半");
+    cleanup();
+    await openOne(book(2), text("xlsx", "## 甲\n1\ta\n## 乙\n1\tb\n2\tc", false));
+    expect(view().textContent).not.toContain(GOES_ON);
+    await press(within(view()).getAllByRole("tab")[1]);
+    expect(view().textContent).toContain(GOES_ON);
+  });
+});
+
+describe("when it cannot be shown", () => {
+  it.each([[404, "not_found"], [413, "too_big"], [422, "encrypted"], [503, "busy"], [503, "timeout"]])("%i %s: the one plain line, beside 下载", async (status, error) => {
+    await openOne(note(1), { status, body: { error } });
+    const line = within(view()).getByText(CANNOT_OPEN).parentElement;
+    const save = line.querySelector("a");
+    expect([save.textContent.trim(), save.getAttribute("href"), save.getAttribute("download")]).toEqual(["下载", `/api/attachments/${idOf(1)}`, "草案.docx"]);
+    expect(view().textContent).not.toContain(error);
+  });
+});
+
+describe("a PDF", () => {
+  let watchers;
+  beforeEach(() => {
+    watchers = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(run, options) {
+        Object.assign(this, { run, options });
+      }
+      observe(node) {
+        this.node = node;
+        watchers.push(this);
+      }
+      disconnect() {}
+    });
+    // (What pdf.js needs of a browser: this Node has the one and not the other.)
+    if (!Math.sumPrecise) {
+      Math.sumPrecise = () => 0;
+      Math.sumPrecise.madeHere = true;
+    }
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (Math.sumPrecise?.madeHere) delete Math.sumPrecise;
+  });
+  const near = (n, isIntersecting) => act(async () => watchers[n - 1].run([{ isIntersecting }]));
+
+  it("is drawn from its download address, only the pages near the screen; a page left behind gives its drawing back, and closing ends it all", async () => {
+    const stops = [vi.fn(), vi.fn(), vi.fn()];
+    const draw = vi.fn((number, _box, onRatio) => {
+      if (number === 2) onRatio(0.5);
+      return { done: Promise.resolve(), stop: stops[number - 1] };
+    });
+    const close = vi.fn();
+    pdf.openPdf = vi.fn(() => ({ ready: Promise.resolve({ pages: 3, ratio: 1.5, draw }), close }));
+    await openOne(contract(1));
+    await vi.waitFor(() => expect(within(view()).getAllByRole("img", { name: /^第 \d 页$/ })).toHaveLength(3));
+    expect(pdf.openPdf).toHaveBeenCalledWith(`/api/attachments/${idOf(1)}`);
+    expect(asked).toEqual([]);
+    expect(draw).not.toHaveBeenCalled();
+    await near(1, true);
+    await near(2, true);
+    expect(draw.mock.calls.map(([n]) => n)).toEqual([1, 2]);
+    expect(watchers.map((w) => w.node.style.aspectRatio.replace(/\s/g, ""))).toEqual(["1/1.5", "1/0.5", "1/1.5"]);
+    await near(1, false);
+    expect(stops.map((s) => s.mock.calls.length)).toEqual([1, 0, 0]);
+    await press(within(view()).getByRole("button", { name: "返回" }));
+    expect(stops.map((s) => s.mock.calls.length)).toEqual([1, 1, 0]);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("that does not load, or has a page that cannot be drawn, says the one line beside 下载", async () => {
+    pdf.openPdf = () => ({ ready: Promise.reject(new Error("broken")), close: () => {} });
+    await openOne(contract(1));
+    await vi.waitFor(() => expect(view().textContent).toContain(CANNOT_OPEN));
+    cleanup();
+    watchers.length = 0;
+    pdf.openPdf = () => ({ ready: Promise.resolve({ pages: 1, ratio: 1, draw: () => ({ done: Promise.reject(new Error("broken")), stop: () => {} }) }), close: () => {} });
+    await openOne(contract(2));
+    await vi.waitFor(() => expect(watchers).toHaveLength(1));
+    await near(1, true);
+    expect(within(view()).getByText(CANNOT_OPEN).parentElement.querySelector("a").getAttribute("download")).toBe("合同.pdf");
+  });
+
+  it("in a browser too old for pdf.js: the one line, and pdf.js is not even loaded", async () => {
+    const { sumPrecise } = Math;
+    delete Math.sumPrecise;
+    pdf.openPdf = vi.fn();
+    try {
+      await openOne(contract(1));
+      expect(view().textContent).toContain(CANNOT_OPEN);
+      expect(pdf.openPdf).not.toHaveBeenCalled();
+    } finally {
+      Math.sumPrecise = sumPrecise;
+    }
+  });
+});
