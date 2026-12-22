@@ -1271,8 +1271,8 @@ export interface MemoryConfig {
     freshDays: number;
     /**
      * An Agent mentions in passing, after a reply to its owner and once a week at most, something it learned on an earlier day
-     * (memory/digest.ts): "off" — never; "testers" (default) — only for the owners listed in `digestTesters` (none by default: nothing is
-     * asked, written or shown); "on" — for every owner.
+     * (memory/digest.ts): "on" (default since 2026-12-23, once one had been read on the acceptance site) — for every owner; "testers" —
+     * only for the owners listed in `digestTesters`; "off" — never.
      */
     digest: "off" | "testers" | "on";
     /** The owners (principal ids) `digest: "testers"` is open for. */
@@ -1385,7 +1385,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     used: z.enum(["off", "observe", "on"]).default("on"),
     // At most a year: a note is not "just learned" for longer than that.
     freshDays: positive(14, 366),
-    digest: z.enum(["off", "testers", "on"]).default("testers"),
+    digest: z.enum(["off", "testers", "on"]).default("on"),
     // At most 100, as `ERRANDS.onlyOwners`: a list for a trial, not a way to run the site.
     digestTesters: z.array(z.uuid()).max(100).default([]),
     // "off" until the review bench has run with it (above): observing already changes the review's request.

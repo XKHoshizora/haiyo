@@ -98,7 +98,7 @@ export interface Reviewer {
   changed(agentId: string): void;
   /**
    * After commit: Agent `agentId`'s `memory` was switched off or on (pipeline.ts `memorySwitched`). What was waiting for it is dropped —
-   * its quiet timers, its flags' wake-ups, its retry, its queued reviews (one under way applies nothing once memory is off, nor once it
+   * its quiet timers, its flags' wake-ups, its retry, its weekly mention, its queued reviews (one under way applies nothing once memory is off, nor once it
    * is on again: pipeline.ts `runReview`), and its waiting catch-ups. `lookBack` (turned on with `catchUp`): one review of its own
    * conversation `conversationId` is queued, as after a quiet time, and a catch-up for every group the switch stored one for.
    */
@@ -435,7 +435,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
         for (const timer of pair) timer.clear();
         flagTimers.delete(key);
       }
-      waiting = waiting.filter((j) => j.agentId !== agentId || (j.kind !== "review" && j.kind !== "flags" && j.kind !== "catchup"));
+      waiting = waiting.filter((j) => j.agentId !== agentId || (j.kind !== "review" && j.kind !== "flags" && j.kind !== "catchup" && j.kind !== "digest"));
       if (lookBack) {
         void enqueueIfNew({ kind: "review", agentId, conversationId });
         void track(async () => void (await queueCatchUps(agentId)));

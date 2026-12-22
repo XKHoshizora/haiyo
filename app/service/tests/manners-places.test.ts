@@ -136,6 +136,9 @@ describe("what a reply pays for it", () => {
   it("not one statement: it comes with the read of the Agent's own notes, in its place", async () => {
     const owner = await signUp(app, "mnp_cost");
     const agent = (await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短地回答。" })) as { id: string; conversationId: string };
+    // (What an Agent may mention once a week reads the notes too, after the reply: not what this counts.)
+    const digest = app.deps.config.memory.learn.digest;
+    app.deps.config.memory.learn.digest = "off";
     const original = pg.Client.prototype.query;
     const sent: string[][] = [];
     for (const manner of ["observe", "on"] as const) {
@@ -154,6 +157,7 @@ describe("what a reply pays for it", () => {
       }
       sent.push(texts);
     }
+    app.deps.config.memory.learn.digest = digest;
     const [observed, on] = sent as [string[], string[]];
     const reads = (texts: string[], of: string) => texts.filter((t) => t.startsWith("select") && t.includes(of));
     expect([reads(observed, "agent_manner").length, reads(observed, "from agent_notes").length]).toEqual([0, 1]);

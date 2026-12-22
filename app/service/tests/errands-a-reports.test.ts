@@ -85,7 +85,8 @@ describe("the readers outside the run path read no report", () => {
       reviewer.noted(s.x, s.own);
       await reviewer.idle();
       // As many reports as `maxReplies` are no replies: the pair waits for its quiet (one timer), nothing reviewed at once.
-      expect(jobs).toEqual([]);
+      // (Whether something it learned may be mentioned is asked after anything it says: memory/digest.ts decides, and mentions nothing after a report.)
+      expect(jobs.filter((job) => job.kind !== "digest")).toEqual([]);
       expect(clock.timers()).toBe(1);
       // A restart: the only Agent messages after the owner's line are reports → nothing to arm.
       expect(await createReviewer({ db, config: app.deps.config, log, setTimer: clock.setTimer, run: async () => {} }).resume()).toBe(0);
