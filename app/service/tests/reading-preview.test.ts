@@ -39,12 +39,20 @@ describe("the opening of a workbook", () => {
 });
 
 describe("the opening of a document", () => {
-  it.each(["docx", "pptx", "text"] as const)("%s shows its first four non-empty lines without slide headings or page counts", (kind) => {
+  it.each(["docx", "pptx", "text"] as const)("%s shows its first four non-empty lines, cut to length, without page counts", (kind) => {
     const long = "🌏".repeat(61);
-    const text = "\r\n## 第 1 页\r\n " + long + "\n \n第一行\n## 第 12 页\n" + long + "\r最后一行\n更多";
+    const text = "\r\n " + long + "\n \n第一行\n" + long + "\r最后一行\n更多";
     const cut = "🌏".repeat(59) + "…";
     expect(previewFromText(kind, text)).toStrictEqual({ title: cut, lines: ["第一行", cut, "最后一行"] });
-    expect(previewFromText(kind, "## 第 1 页\n \n\t")).toBeNull();
+    expect(previewFromText(kind, " \n\t")).toBeNull();
     expect(previewFromText(kind, "## 标题")).toStrictEqual({ title: "## 标题", lines: [] });
+  });
+
+  it("only slides lose the reader's own 「## 第 N 页」 headings: in a Word or a text file that line is the person's", () => {
+    const text = "## 第 1 页\n封面\n## 第 2 页\n目录";
+    expect(previewFromText("pptx", text)).toStrictEqual({ title: "封面", lines: ["目录"] });
+    expect(previewFromText("pptx", "## 第 1 页\n \n")).toBeNull();
+    for (const kind of ["docx", "text"] as const) expect(previewFromText(kind, text)).toStrictEqual({ title: "## 第 1 页", lines: ["封面", "## 第 2 页", "目录"] });
+  });
   });
 });

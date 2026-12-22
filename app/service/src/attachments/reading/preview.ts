@@ -37,6 +37,7 @@ export function previewFromText(kind: ReadKind, text: string, end = true): Previ
   // A page that stopped before the file did may have stopped inside its last line: 12 is not what a cell holding 12345 says.
   if (!end) lines.pop();
   if (kind === "xlsx") return workbook(lines);
-  const [title, ...rest] = lines.map((s) => s.trim()).filter((s) => s !== "" && !/^## 第 \d+ 页$/.test(s));
+  // 「## 第 N 页」 is the reader's own heading of a slide; in a Word or a text file such a line is the person's own words.
+  const [title, ...rest] = lines.map((s) => s.trim()).filter((s) => s !== "" && !(kind === "pptx" && /^## 第 \d+ 页$/.test(s)));
   return title ? { title: shorten(title), lines: rest.slice(0, PREVIEW_LINES).map(shorten) } : null;
 }
