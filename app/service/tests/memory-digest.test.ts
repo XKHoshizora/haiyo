@@ -290,6 +290,26 @@ describe("once, and to whom", () => {
     expect(digestCalls()).toHaveLength(2);
   });
 
+  it("the week runs from the day it was said, not from the day it was made; what was learned in between was not in it, and can be mentioned next", async () => {
+    const w = await owned("dg_from");
+    await learnt(w, "喜欢爬山", { days: 3 });
+    // Made eight days ago, said yesterday (as a row of the form before this one may be, or one made just before midnight).
+    await db.query(
+      `insert into lesson_digests (agent_id, owner_id, week, items_total, created_at, delivered_at)
+       values ($1, $2, (now() at time zone 'UTC')::date - 8, 0, now() - interval '8 days', now() - interval '1 day')`,
+      [w.agent.id, w.owner.id],
+    );
+    await exchange(w, "在吗", "在。");
+    await age(w, 5);
+    await exchange(w, "今天呢", "也在。");
+    expect(digestCalls()).toHaveLength(0);
+    await age(w, 1);
+    await exchange(w, "又来了", "在。", mentions(WORDS));
+    expect(digestCalls()).toHaveLength(1);
+    expect(JSON.parse(textOf(digestCalls()[0]!)).learned.map((l: { text: string }) => l.text)).toEqual(["喜欢爬山"]);
+    expect(await cards(w)).toHaveLength(1);
+  });
+
   it("two processes, or a restart in the middle of the call: the day's one try is taken in the database, so it is asked and said once", async () => {
     const w = await owned("dg_two");
     await learnt(w, "不吃香菜");

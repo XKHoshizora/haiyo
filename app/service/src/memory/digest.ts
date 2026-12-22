@@ -116,38 +116,49 @@ async function lastReply(q: Queryable, agent: Pick<AgentRow, "id" | "conversatio
   return rows[0] ? Number(rows[0].seq) : null;
 }
 
-/** The days a mention is decided by, in the owner's zone: today, and the day of the last one (null: there was none). */
+/** The last mention: the day its words were made (the row's `week`), and when it was said — a later day for one made just before midnight, or of the form before this one. */
+interface Said {
+  made: string;
+  at: Date;
+}
+
+async function lastSaid(q: Queryable, agentId: string): Promise<Said | null> {
+  const { rows } = await q.query<Said>("select week::text as made, delivered_at as at from lesson_digests where agent_id = $1 and delivered_at is not null order by delivered_at desc limit 1", [agentId]);
+  return rows[0] ?? null;
+}
+
+/** What a mention is decided by: today in the owner's zone, and the last mention (null: there was none). */
 interface Days {
   zone: string;
   now: Date;
   today: string;
-  said: string | null;
+  last: Said | null;
 }
 
 /** The days, when the Agent may try today; else null (told 以后不用说, another program's, already tried today, or said within the week). */
 async function daysFor(q: Queryable, agent: AgentRow, now: Date): Promise<Days | null> {
   const zone = await personZone(q, agent.ownerId);
   const today = siteDay(now, zone);
-  const { rows } = await q.query<{ said: string | null; tried: string | null }>(
-    `select (select max(d.week)::text from lesson_digests d where d.agent_id = $1 and d.delivered_at is not null) as said,
-            (select max(d.week)::text from lesson_digests d where d.agent_id = $1) as tried
+  const { rows } = await q.query<{ tried: string | null }>(
+    `select (select max(d.week)::text from lesson_digests d where d.agent_id = $1) as tried
        from agents a where a.principal_id = $1 and a.learned_digest and a.producer is distinct from 'external'`,
     [agent.id],
   );
   const row = rows[0];
-  if (!row || (row.tried !== null && row.tried >= today) || (row.said !== null && addDays(row.said, DAYS_APART) > today)) return null;
-  return { zone, now, today, said: row.said };
+  if (!row || (row.tried !== null && row.tried >= today)) return null;
+  const last = await lastSaid(q, agent.id);
+  return last !== null && addDays(siteDay(last.at, zone), DAYS_APART) > today ? null : { zone, now, today, last };
 }
 
 /**
- * What the Agent may mention: of what its page lists as learned (`recentLearned`), what a review wrote or corrected since the day of the
- * last mention and before today — nobody brings up what they were told ten minutes ago —, never what the owner typed in (they know) nor a
+ * What the Agent may mention: of what its page lists as learned (`recentLearned`), what a review wrote or corrected since the day the
+ * last mention was made and before today — nobody brings up what they were told ten minutes ago —, never what the owner typed in (they know) nor a
  * note in the vault. The newest `AT_ONCE`, in the order they were learned.
  */
 async function untold(q: Queryable, agent: AgentRow, days: Days): Promise<LearnedItem[]> {
   const { items } = await recentLearned(q, agent, days.now);
   const day = (i: LearnedItem): string => siteDay(i.at, days.zone);
-  return items.filter((i) => i.how !== "manual" && !i.vault && day(i) < days.today && (days.said === null || day(i) >= days.said)).slice(0, AT_ONCE).reverse();
+  return items.filter((i) => i.how !== "manual" && !i.vault && day(i) < days.today && (days.last === null || day(i) >= days.last.made)).slice(0, AT_ONCE).reverse();
 }
 
 const sameItems = (a: readonly LearnedItem[], b: readonly LearnedItem[]): boolean =>
@@ -218,11 +229,12 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
       : await inLockedAgent(db, agent.id, async (t, locked) => {
           // Under the lock no message can come in between: still the last thing said, still what the call read, still wanted.
           if ((await lastReply(t, locked)) !== reply || !sameItems(items, await untold(t, locked, days))) return null;
+          // Nor did another process say something since: one that began the day before.
+          if ((await lastSaid(t, locked.id))?.at.getTime() !== days.last?.at.getTime()) return null;
           const said = await t.query(
             `update lesson_digests d set text = $2, items_total = $3, delivered_at = now() from agents a
-              where d.id = $1 and d.delivered_at is null and a.principal_id = d.agent_id and a.learned_digest
-                and not exists (select 1 from lesson_digests o where o.agent_id = d.agent_id and o.delivered_at is not null and o.week > d.week - $4::int)`,
-            [id, text, items.length, DAYS_APART],
+              where d.id = $1 and d.delivered_at is null and a.principal_id = d.agent_id and a.learned_digest`,
+            [id, text, items.length],
           );
           if ((said.rowCount ?? 0) === 0) return null;
           await t.query(
