@@ -1251,12 +1251,12 @@ export interface MemoryConfig {
      */
     freshDays: number;
     /**
-     * The week's note of what an Agent learned, mentioned after its reply the next time its owner talks to it: "off" — never written;
-     * "testers" (default) — only for the owners listed in `digestTesters` (none by default: nothing is written or shown); "on" — for
-     * every owner.
+     * An Agent mentions in passing, after a reply to its owner and once a week at most, something it learned on an earlier day
+     * (memory/digest.ts): "off" — never; "testers" (default) — only for the owners listed in `digestTesters` (none by default: nothing is
+     * asked, written or shown); "on" — for every owner.
      */
     digest: "off" | "testers" | "on";
-    /** The owners (principal ids) `digest: "testers"` writes the week's note for. */
+    /** The owners (principal ids) `digest: "testers"` is open for. */
     digestTesters: string[];
     /**
      * 怎么跟你说话 (slice 1, memory/manners.ts). "off" (default) — every request is byte for byte what it was before slice 1, and nothing

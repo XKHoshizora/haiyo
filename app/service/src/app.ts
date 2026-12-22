@@ -1068,9 +1068,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
                   return runCatchUp(pipeline, job, ctx);
                 case "summary":
                   return runSummary(pipeline, job, ctx);
-                case "digest_sweep":
                 case "digest":
-                case "digest_deliver":
                   return runDigestJob(pipeline, job, ctx);
                 default:
                   return runDreamJob(pipeline, job, ctx);

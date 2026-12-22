@@ -309,7 +309,7 @@ const isReport = (m: StoredMessage): boolean => m.kind === "text" && m.body.repo
 /** A memory-change notice (`memory_changed`, written by the reviewer): for its owner alone. */
 const isMemoryNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "memory_changed";
 
-/** A week's note of what an Agent learned (`learned_week`, memory/digest.ts): for its owner alone, its words and notes read now. */
+/** An Agent's few words about what it learned (`learned_week`, memory/digest.ts): for its owner alone, its words and notes read now. */
 const isDigestNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "learned_week";
 
 /** A persona-aid card (`persona_fact`, memory/persona-aid.ts): a sentence of the persona that looks like a fact; for its Agent's owner alone. */
@@ -778,7 +778,7 @@ export async function toWireForReaders(
 
   const { changes, owners } = await memoryChangesOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
   const personaCards = await personaCardsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
-  // The weeks' notes among them (none: nothing is read), each as it stands now.
+  // The mentions of what was learned among them (none: nothing is read), each as it stands now.
   const digestCards = await digestCardsOf(q, [...new Set(msgs.filter((m) => shownToAnyone.has(m.id) && isDigestNotice(m)).map((m) => m.body.digestId).filter((id): id is string => typeof id === "string" && UUID.test(id)))]);
   // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
   // loaded then: it reaches back into modules that import this one).

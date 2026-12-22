@@ -414,10 +414,11 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     }
     case "learned_week":
-      // The week's note of what my Agent learned (pages/LearnedWeek.jsx draws it): for its owner alone (`card`), in that Agent's own
-      // conversation; anywhere else, or without the card, it shows nothing. It previews by its title, in the Agent's name.
+      // What my Agent learned, mentioned in passing (pages/LearnedWeek.jsx draws it): for its owner alone (`card`), in that Agent's own
+      // conversation; anywhere else, or without the card, it shows nothing. It is something the Agent said, and previews as that; once its
+      // words are no longer sent (a note behind them went or changed), as a line in the Agent's name.
       if (!where.agentId || !system.card) return null;
-      text = `${n(where.agentId)}这周记下的`;
+      text = typeof system.card.text === "string" && system.card.text.trim() !== "" ? system.card.text : `${n(where.agentId)}最近记下的`;
       break;
     case "persona_fact":
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the

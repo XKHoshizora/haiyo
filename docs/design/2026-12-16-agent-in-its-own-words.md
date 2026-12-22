@@ -25,7 +25,7 @@ The price: among friends the Agent is still only its persona. What the owner wan
 
 ## When, and by what
 
-On the sweep that already looks for the weekly card (`memory/digest.ts`), as a memory call of its own: the card's call is given notes about the owner, and this writer must not see them. Due when there is a persona, memory is on (the existing switch), the Agent is neither paused nor external, the owner wrote to it this week, it spoke on two or more days since the last writing, and that was six or more days ago. A new Agent has its first sentences after about two days of talk.
+On the sweep dreams come with (`memory/reviewer.ts`), as a memory call of its own: the card's call is given notes about the owner, and this writer must not see them. Due when there is a persona, memory is on (the existing switch), the Agent is neither paused nor external, the owner wrote to it this week, it spoke on two or more days since the last writing, and that was six or more days ago. A new Agent has its first sentences after about two days of talk.
 
 **Given:** the persona (cut to 1 500 weight, as for the card); the present text; the Agent's own posted lines of the last 14 days that its owner can read, in their chat, friend chats and groups (3 000 weight); its activity record; its own notes outside the vault (how the owner asked it to behave).
 **Never given:** anyone else's words (so nobody can talk something into it), notes about the owner, the vault, hearsay, summaries, visitors' chats, errand threads.

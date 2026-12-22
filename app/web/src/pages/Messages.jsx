@@ -511,7 +511,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
-  // What my Agent learned this week (T0.4): only in my own conversation with it, and only with the `card` the service sends its owner.
+  // What my Agent learned, mentioned in passing: only in my own conversation with it, and only with the `card` the service sends its owner.
   if (msg.kind === "system" && msg.system?.event === "learned_week") return conv.type === "agent" && msg.system.card ? <LearnedWeek key={`week:${conv.id}:${msg.id}`} msg={msg} conv={conv} /> : null;
   // An errand's cards are keyed by their conversation and errand (the list keys a message by its seq alone): a card's local state — a press
   // answered, a note's outcome — never shows on another errand's card at the same seq of another conversation (fix round 1, finding 5).

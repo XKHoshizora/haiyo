@@ -514,7 +514,7 @@ function arranged(stretches: readonly Stretch[], forCache: boolean): SystemText 
 /** The look's passage as a paragraph of its own (`withLook`). It changes with who reads the reply (port-impl.ts `lookHere`). */
 const lookStretch = (look: string): Stretch => ({ now: withLook("", look) });
 
-const ownerAddress = (appellation: string | null): string => appellation === null ? "" : `称呼你的主人为「${appellation}」。`;
+export const ownerAddress = (appellation: string | null): string => appellation === null ? "" : `称呼你的主人为「${appellation}」。`;
 
 const groupTitle = (value: string | null): string => {
   const title = value === null ? "" : oneLine(value);
