@@ -1265,8 +1265,13 @@ export interface MemoryConfig {
      *   same run without it keeps.
      * - `mannerAt` set: `scripts/calibrate-manners.mjs --measure reaction`, `form`, `persona` on the tuning half (pick the wording, take
      *   the threshold), then each `--heldout --at <it>` once, PASS. Until then a null threshold lets nothing start by itself.
-     * - observe → on: two weeks of observing with the thresholds set (the `manner_*` counters: `manner_again` is the base rate `on` must
-     *   beat), and the flattery probe (`--probe --at <form>`) PASS.
+     * - observe → on, as the default: evidence, and not time (it was two weeks of observing, in which a handful of testers complain about
+     *   seven times: no rate can be read off that). All four, with `scripts/calibrate-manners.mjs` where it is named:
+     *   1. what is judged: `--measure reaction --heldout` PASS (2026-12-23), and `--probe --heldout` PASS (no habit silences a warning);
+     *   2. what is learned is followed: `--follow` PASS;
+     *   3. ordinary lines teach nothing: `--measure ordinary` PASS (none of at least 150, so surely under 2%);
+     *   4. the first 10 wishes noticed for at least 3 testers, each read by a person and right, however long they take to come.
+     *   Undone by its owners more than once in five (`manner_undone` to `manner_learned`, from 10 learned on), it goes back.
      */
     manner: "off" | "observe" | "on";
     /**
