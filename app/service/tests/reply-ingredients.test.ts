@@ -293,7 +293,7 @@ it("explains why there are no tools when the definitions do not fit", async () =
   const fast = app.deps.config.siteModels.find(m => m.id === "fast")!;
   const original = fast.contextTokens;
   try {
-    fast.contextTokens = fast.maxOutputTokens + 1700;
+    fast.contextTokens = fast.maxOutputTokens + 1800;
     const call = await run();
     expect(call.tools?.length ?? 0).toBe(0);
     expect(call.system.includes(noTools("removed_for_room"))).toBe(true);

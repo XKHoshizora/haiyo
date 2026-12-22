@@ -54,6 +54,8 @@ const ENV = {
     model("short", { protocol: "gemini", model: pick("hears", (e) => e.audioIn === true).id, contextTokens: 8000, maxOutputTokens: 500 }),
     model("blind", { vision: false, pdf: false, reasoning: [] }),
     model("tiny", { contextTokens: 2000, maxOutputTokens: 200 }),
+    // As small as still holds a group's fixed sentences with a full roster, and a short line beside them.
+    model("snug", { contextTokens: 2200, maxOutputTokens: 200 }),
     model("mid", { contextTokens: 8000, maxOutputTokens: 500 }),
   ]),
 };
@@ -955,7 +957,7 @@ describe("the context budget", () => {
   it("in a group the budget is what the system text leaves, its roster included: a full roster still leaves the newest message whole; once a longer persona leaves too little for it, the run fails context_too_small with no call", async () => {
     const [owner, mia, ned] = [await signUp(app, "rosterown"), await signUp(app, "rostermia"), await signUp(app, "rosterned")];
     const g = await group(app, owner, "大群", [mia, ned]);
-    const agent = await mustCreateAgent(app, owner, { handle: "roster_bot", model: { source: "site", id: "tiny" }, persona: PERSONA });
+    const agent = await mustCreateAgent(app, owner, { handle: "roster_bot", model: { source: "site", id: "snug" }, persona: PERSONA });
     expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
     for (let i = 1; i <= 40; i++) await seatPerson(app, g, `成员${String(i).padStart(2, "0")}`, 1000 + i);
     await say(mia, g, "@roster_bot 你好");
@@ -965,7 +967,7 @@ describe("the context budget", () => {
     expect(call.system).toContain("\n……群里还有别的人，这里没有一一列出。\n");
     const [newest] = textsOf(call);
     expect(textsOf(call)).toEqual([`〔${markOf(call)} rostermia｜群成员〕@roster_bot 你好`]);
-    const left = 2000 - 200 - estimateTokens(call.system);
+    const left = 2200 - 200 - estimateTokens(call.system);
     expect(estimateTokens(newest!)).toBeLessThan(left);
 
     // A persona longer by all but 10 of the tokens left: the system text, roster and all, leaves too little.
