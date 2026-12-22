@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
-import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
+import { REASONING_LEVELS, type Protocol, type ReasoningLevel, type SiteModel } from "../src/config.ts";
 import { createSlots } from "../src/slots.ts";
 import { loadSiteModels } from "../src/site-models.ts";
 import { createModelGateway, REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
-import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
+import { callLevel, currentSitePlan, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
 import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import * as hints from "../src/providers/hints.ts";
 import { KeyUnreadableError } from "../src/providers/crypto.ts";
@@ -136,6 +136,38 @@ describe("resolveModel", () => {
       expect(await resolveModel(db, config(), agent)).toBeNull();
     } finally {
       process.env.UPSTREAM_TEST_KEY = saved;
+    }
+  });
+
+  it("a site model's prompt never goes past the length its one price holds for, as the catalogue says it now: whatever window was saved, and always with room to answer", async () => {
+    const agent = { ownerId: "", model: { source: "site" as const, id: "thinker" } };
+    const original = catalogue();
+    const stepped = (costUpTo?: number) =>
+      replaceCatalogue([...original.models, { id: "think-1", name: "think-1", lab: "test", vision: true, pdf: true, reasoning: true, chat: true, ...(costUpTo === undefined ? {} : { costUpTo }) }], original.providers);
+    /** The window, and the longest prompt a call at `level` can be planned with. */
+    const room = async (level: ReasoningLevel = "none", over: Partial<SiteModel> = {}) => {
+      const siteModels = config().siteModels.map((m) => (m.id === "thinker" ? { ...m, ...over } : m));
+      const resolved = (await resolveModel(db, { ...config(), siteModels }, { ...agent, reasoning: level }))!;
+      return [resolved.contextTokens, resolved.contextTokens - resolved.call.maxOutputTokens];
+    };
+    try {
+      expect(await room()).toEqual([200_000, 200_000 - 8192]);
+      const planned = (await resolveModel(db, config(), agent))!;
+      stepped(100_000);
+      expect(await room()).toEqual([100_000 + 8192, 100_000]);
+      // Thinking counts as output: it takes its room from the prompt, and never lengthens it past the step.
+      expect((await room("medium"))[1]).toBe(100_000 - 6000);
+      // A reply planned before the step was known is planned again.
+      expect(currentSitePlan(config(), planned)).toBe(false);
+      expect(currentSitePlan(config(), (await resolveModel(db, config(), agent))!)).toBe(true);
+      // A window that ends before the step stays as it is. A step shorter than the reply's own limit still leaves a prompt of its length.
+      expect(await room("none", { contextTokens: 64_000 })).toEqual([64_000, 64_000 - 8192]);
+      stepped(8_000);
+      expect(await room()).toEqual([8_000 + 8192, 8_000]);
+      stepped();
+      expect(await room()).toEqual([200_000, 200_000 - 8192]);
+    } finally {
+      replaceCatalogue(original.models, original.providers);
     }
   });
 

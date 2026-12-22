@@ -159,8 +159,8 @@ DeepSeek model reached through a proxy host needs the key in a variable of its o
 one), `model`, `inputMicroPerToken`, `outputMicroPerToken` (whole micro-points), optionally `cachedInputMicroPerToken` (input the
 vendor read from its prompt cache, never charged above the input price; absent: at the input price, as all input was before),
 `maxOutputTokens`, `contextTokens` (larger than
-`maxOutputTokens`, else start-up fails naming the model; no more than the prompt length its price holds for — Claude Haiku 5.5 asks
-five times as much for a whole request past 100 000 tokens, and the model has one price here),
+`maxOutputTokens`, else start-up fails naming the model; a longer one is ended where the vendor's price steps up for a longer prompt,
+as a connection's is, Back office),
 `vision`, `pdf`, `reasoning` (levels from `low`..`max`), and optionally `thinkingSwitch` (`true` for an `openai_chat`
 upstream that thinks unless told not to, such as DeepSeek: it is then sent `thinking: {"type": ...}`, see Calling a
 model; default false) and `tools` (whether its replies may be offered tools, Agents and runs, Tools in a reply; default
@@ -735,8 +735,10 @@ A model offered to no new people, or only to someone else, is left out of that p
 that read one variable get a copy each and never share a key afterwards, and nothing reads the deployment's entry for it again.
 Every site model's call carries its key's origins as `keyOrigins`. A connection's model's id is `<vendor>/<model>` (`other` for
 其他地址; 60 characters at most, else the model name's hash; `~2`… when taken), never an address, and never changes once given.
-Its window is the model's own, at most 200 000 tokens, and ends where the vendor's price steps up for a longer prompt (the
-catalogue's `costUpTo`): a site model has one price a token, so a reply never costs the vendor's higher one.
+Its window is the model's own, at most 200 000 tokens. The window of every site model, a connection's or the deployment's, ends where
+the vendor's price steps up for a longer prompt (the catalogue's `costUpTo`, plus the reply's own limit, as the step counts the prompt
+alone; Claude Haiku 5.5 asks five times as much for a whole request past 100 000 tokens): the model has one price a token, so a reply
+never costs the vendor's higher one. This is read at each call, from the catalogue as it is then, whatever window was saved.
 - `GET /api/admin/site` (`site.models`): the committed state read and the running list rebuilt first. `models`: every model the
   site uses, in its order — `{id, label, tier, from: deployment | changed | connection, connection, vendor, audience: all | me |
   no_new, vision, tools, thinks, contextTokens, replyMicro (an ordinary reply: 8000 tokens in, 100 out), agents, usable,
