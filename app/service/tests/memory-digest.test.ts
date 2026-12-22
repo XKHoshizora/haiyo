@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readPlaced } from "../src/agents/summary/store.ts";
+import { applyOps, confirmChange, proposeUnlocks, undoChange, vaultKey } from "../src/memory/apply.ts";
 import { runDigestJob } from "../src/memory/digest.ts";
 import { settled } from "../src/memory/stats.ts";
 import { sweepMemoryChanges } from "../src/memory/sweep.ts";
@@ -389,6 +390,43 @@ describe("what is left of it afterwards", () => {
     expect(await cards(w)).toEqual([]);
   });
 
+  it("an unlock or a correction that is undone after it was mentioned: the note is as it was before, its old time included, and the words made from what was undone are gone", async () => {
+    const rooms = { owner: 2000, self: 3000, hearsay: 2000 };
+    const who = (w: Owned) => ({ ownerId: w.owner.id as string, agentId: w.agent.id as string });
+    const wordsGone = async (w: Owned) => {
+      expect((await cards(w))[0]!.system.card.text).toBeNull();
+      await exchange(w, "嗯", "好。");
+      expect(JSON.stringify(replyCalls().at(-1))).not.toContain(WORDS);
+      await sweepMemoryChanges(db);
+      expect((await rowsOf(w))[0]).toMatchObject({ text: null, said: true });
+    };
+
+    const opened = await owned("dg_unlock");
+    const secret = await learnt(opened, "年底想换工作", { vault: true });
+    const unlock = (await db.tx((t) => proposeUnlocks(t, who(opened), opened.conv, [{ kind: "owner", id: secret }])))!;
+    expect(await db.tx((t) => confirmChange(t, opened.owner.id, unlock, rooms))).toHaveLength(1);
+    await exchange(opened, "在吗", "在。", mentions(WORDS));
+    expect((await cards(opened))[0]!.system.card.text).toBe(WORDS);
+    expect(await db.tx((t) => undoChange(t, opened.owner.id, unlock, rooms))).toBe("undone");
+    expect((await cards(opened))[0]!.system.card).toMatchObject({ items: [], vault: 1 });
+    await wordsGone(opened);
+
+    const put = await owned("dg_uncorrect");
+    const due = await learnt(put, "周五要交稿", { days: 5 });
+    const corrected = (await db.tx((t) =>
+      applyOps(t, { ...who(put), sharedNotes: true, kinds: new Set(["owner", "self"] as const) }, [{ op: "replace", ref: "n1", text: "周六要交稿" }], new Map([["n1", { kind: "owner" as const, id: due }]]), {
+        conversationId: put.conv, originConversationId: put.conv, status: "applied", vaults: new Map([[vaultKey("owner", "周六要交稿"), { vault: false, unsure: false }]]), duplicates: new Set(), rooms,
+      }),
+    ))!.changeId!;
+    await db.query("update memory_changes set created_at = created_at - interval '1 day' where id = $1", [corrected]);
+    await exchange(put, "在吗", "在。", mentions(WORDS));
+    expect(JSON.parse(textOf(digestCalls().at(-1)!)).learned.map((l: { text: string }) => l.text)).toEqual(["周六要交稿"]);
+    expect((await cards(put))[0]!.system.card.text).toBe(WORDS);
+    expect(await db.tx((t) => undoChange(t, put.owner.id, corrected, rooms))).toBe("undone");
+    expect((await cards(put))[0]!.system.card.items).toEqual([{ kind: "owner", id: due, text: "周五要交稿" }]);
+    await wordsGone(put);
+  });
+
   it("memory switched off: the rows are deleted in the switch, and the notice is sent to nobody", async () => {
     const { w } = await mentioned("dg_switch");
     expect(await cards(w)).toHaveLength(1);
@@ -409,7 +447,7 @@ describe("what is left of it afterwards", () => {
     expect((await cards(w))[0]!.system.card.muted).toBe(false);
   });
 
-  it("rows of the form before this one: one written and never said is never said and goes with the clean-up; one that was said reads as it did, and starts the week", async () => {
+  it("rows of the form before this one: one written and never said is never said and goes with the clean-up; one that was said shows its notes without the words, which nothing proves still hold, and starts the week", async () => {
     const w = await owned("dg_old");
     const id = await learnt(w, "不吃香菜", { days: 3 });
     const old = async (daysAgo: number, said: boolean) => {
@@ -435,7 +473,7 @@ describe("what is left of it afterwards", () => {
       [w.conv, w.agent.id, JSON.stringify({ event: "learned_week", actorId: w.agent.id, digestId: said, text: "这周记下的" })],
     );
     await db.query("update conversations set seq = seq + 1 where id = $1", [w.conv]);
-    expect((await cards(w))[0]!.system.card.text).toBe("这周我记住了你不吃香菜。");
+    expect((await cards(w))[0]!.system.card).toMatchObject({ text: null, items: [{ kind: "owner", id, text: "不吃香菜" }] });
     await exchange(w, "还在吗", "在。");
     expect(digestCalls()).toHaveLength(1);
   });

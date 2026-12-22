@@ -1,6 +1,7 @@
 import type { Queryable } from "../db.ts";
-import { listAgentNotes, listOwnerNotes, type Note, type NoteKind } from "./store.ts";
+import type { NoteKind } from "./store.ts";
 import { CHANGE_KEEP_DAYS } from "./sweep.ts";
+import { listRoomVersioned } from "./write.ts";
 
 /**
  * 最近学到的 (docs/design/2026-12-08-knows-you-better.md, T0.1): what an Agent really learned lately, for its owner alone. No model and
@@ -19,6 +20,8 @@ export interface LearnedItem {
   noteId: string;
   /** The note as it reads NOW (never an older wording). */
   text: string;
+  /** The version `text` is, from the same read (write.ts `exactTs`): what a mention of it is held to (memory/digest.ts). */
+  version: string;
   vault: boolean;
   /** A review wrote it new, a review corrected it, or the owner typed it. */
   how: "add" | "replace" | "manual";
@@ -45,7 +48,7 @@ type Learner = { id: string; ownerId: string; memory: boolean; sharedNotes: bool
 export async function recentLearned(q: Queryable, agent: Learner, now: Date): Promise<Learned> {
   if (!agent.memory) return { items: [], week: 0 };
   // In sequence: `q` may be one transaction client.
-  const notes: Note[] = [...(agent.sharedNotes ? await listOwnerNotes(q, agent.ownerId) : []), ...(await listAgentNotes(q, agent.id))];
+  const notes = [...(agent.sharedNotes ? await listRoomVersioned(q, { kind: "owner", ownerId: agent.ownerId }) : []), ...(await listRoomVersioned(q, { kind: "self", agentId: agent.id }))];
   const { rows } = await q.query<{ change_id: string; at: Date; how: "add" | "replace"; kind: string; note_id: string }>(
     `select c.id as change_id, coalesce(c.resolved_at, c.created_at) as at, o ->> 'op' as how, o ->> 'kind' as kind, o ->> 'noteId' as note_id
        from memory_changes c, jsonb_array_elements(c.ops) o
@@ -61,10 +64,11 @@ export async function recentLearned(q: Queryable, agent: Learner, now: Date): Pr
   const since = now.getTime() - CHANGE_KEEP_DAYS * 86_400_000;
   const items: LearnedItem[] = [];
   let week = 0;
-  for (const n of notes) {
+  for (const { note: n, version } of notes) {
     const change = latest.get(key(n.kind, n.id));
-    if (change) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: change.how, at: change.at, changeId: change.change_id });
-    else if (n.origin === "owner" && n.createdAt.getTime() > since) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: "manual", at: n.createdAt, changeId: null });
+    const item = { kind: n.kind, noteId: n.id, text: n.text, version, vault: n.vault };
+    if (change) items.push({ ...item, how: change.how, at: change.at, changeId: change.change_id });
+    else if (n.origin === "owner" && n.createdAt.getTime() > since) items.push({ ...item, how: "manual", at: n.createdAt, changeId: null });
     else continue;
     if (n.createdAt.getTime() > now.getTime() - WEEK_MS) week++;
   }

@@ -37,7 +37,7 @@ import { listAgentNotes } from "./store.ts";
  * that it said so (agents/activity.ts `recentSql`).
  *
  * Whatever goes wrong, nothing is said and the day's try stays used, so nothing can ask in a loop, and a restart or a second process
- * finds the row. The words are sent and told only while every note they rest on is there and unchanged (digest-read.ts); the periodic
+ * finds the row. The words are sent and told only while every note they rest on is the version the call read (digest-read.ts); the periodic
  * clean-up of memory's changes clears words that no longer hold and removes the tries that said nothing (sweep.ts). Never logs the words
  * or a note.
  */
@@ -151,7 +151,7 @@ async function untold(q: Queryable, agent: AgentRow, days: Days): Promise<Learne
 }
 
 const sameItems = (a: readonly LearnedItem[], b: readonly LearnedItem[]): boolean =>
-  a.length === b.length && a.every((i, n) => i.kind === b[n]!.kind && i.noteId === b[n]!.noteId && i.text === b[n]!.text);
+  a.length === b.length && a.every((i, n) => i.kind === b[n]!.kind && i.noteId === b[n]!.noteId && i.version === b[n]!.version);
 
 /** The last lines of the talk up to `reply`, oldest first, of the topic it is in. */
 async function talkOf(q: Queryable, agent: AgentRow, reply: number): Promise<Mentionable["talk"]> {
@@ -226,9 +226,10 @@ export async function runDigestJob(deps: PipelineDeps, job: DigestJob, ctx: Pick
           );
           if ((said.rowCount ?? 0) === 0) return null;
           await t.query(
-            `insert into lesson_digest_items (digest_id, owner_note_id, agent_note_id)
-               select $1, case when x.kind = 'owner' then x.id end, case when x.kind = 'self' then x.id end from unnest($2::text[], $3::uuid[]) as x (kind, id)`,
-            [id, items.map((i) => i.kind), items.map((i) => i.noteId)],
+            `insert into lesson_digest_items (digest_id, owner_note_id, agent_note_id, version)
+               select $1, case when x.kind = 'owner' then x.id end, case when x.kind = 'self' then x.id end, x.version
+                 from unnest($2::text[], $3::uuid[], $4::text[]) as x (kind, id, version)`,
+            [id, items.map((i) => i.kind), items.map((i) => i.noteId), items.map((i) => i.version)],
           );
           return appendSystem(t, locked.conversationId, { event: "learned_week", actorId: locked.id, digestId: id });
         });
