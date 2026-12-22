@@ -1252,10 +1252,14 @@ export interface MemoryConfig {
    */
   learn: {
     /**
-     * 用上了: "off" (default) — the review is asked nothing about it and nothing is written; "observe" — a review of the owner's own
-     * conversation may say which reply used which newly learned note, what the program can prove is written (`note_uses`) and counted,
-     * and nobody is shown anything; "on" — the owner is shown the mark under that reply (`usedNotes`). "on" only after the bench
-     * (`scripts/calibrate-memory.mjs --mode used`, whose header says the bar), and `--mode review --used` for the notes it must not cost.
+     * 用上了: "on" (default) — a review of the owner's own conversation may say which reply used which newly learned note, what the program
+     * can prove is written (`note_uses`) and counted, and the owner is shown the mark under that reply (`usedNotes`); "observe" — the same,
+     * and nobody is shown anything; "off" — the review is asked nothing about it and nothing is written.
+     *
+     * On since 2026-12-23, by the bench (`scripts/calibrate-memory.mjs --mode used`; its bar: no wrong mark, 27 of 30 conversations exactly
+     * right). claude-haiku-5-5: the tuning half 30 of 30, the held-out half, run once, 30 of 30, no wrong mark and none missed; and the notes
+     * lose nothing (`--mode review --used`: 56 of 60 windows with the question and without it). It is a verdict on that model: deepseek-v4-pro
+     * failed the tuning half (22 of 30, one wrong mark), so a site whose memory calls (`model`) go to a weaker one keeps it "off".
      */
     used: "off" | "observe" | "on";
     /**
@@ -1363,7 +1367,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   // Ten minutes: a pair is summarised at most six times an hour, however much is posted. 0: no wait; at most a day.
   summaryMinIntervalMs: z.number().int().min(0).max(86_400_000).default(600_000),
   learn: defaulted({
-    used: z.enum(["off", "observe", "on"]).default("off"),
+    used: z.enum(["off", "observe", "on"]).default("on"),
     // At most a year: a note is not "just learned" for longer than that.
     freshDays: positive(14, 366),
     digest: z.enum(["off", "testers", "on"]).default("testers"),

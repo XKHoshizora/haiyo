@@ -19,8 +19,8 @@ import { FAST, flagHelpers, JUDGE, MIN, PERSONA } from "./helpers/memory-flags.t
 import { protocolStub, scriptedGateway, type ProtocolStub } from "./helpers/models.ts";
 
 // The bench of 用上了 (scripts/calibrate-memory.mjs --mode used, and --mode review --used), offline: its samples, that it asks what the
-// service asks and sends what the service sends, and what it makes of answers written here. The live run is the controller's; what opens
-// MEMORY.learn.used is its verdict.
+// service asks and sends what the service sends, and what it makes of answers written here. The live run is the controller's; what opened
+// MEMORY.learn.used was its verdict (docs/acceptance/memory/used-marks-2026-12-23.md).
 
 interface Sample {
   id: string;
@@ -97,10 +97,10 @@ describe("the samples", () => {
 
   it("each is asked as the service asks it: a new note lists the replies that were given it, an old one lists none", () => {
     const user = (id: string) => JSON.parse(userOf(tasks.find((t) => t.key === id)!));
-    // um-zh-13's first note was written after the reply the conversation opens with; its second was there all along.
-    expect(user("um-zh-13").conversation.map((l: { id?: string }) => l.id)).toEqual(["a1", undefined]);
-    expect(user("um-zh-13").after.map((l: { id?: string }) => l.id)).toEqual(["a2"]);
-    expect(user("um-zh-13").notes.map((n: { new?: string[] }) => n.new)).toEqual([["a2"], ["a1", "a2"]]);
+    // um-zh-13 opens with a reply: the line it answers is not here, so it is not asked about, not even for the note that was there all along.
+    expect(user("um-zh-13").conversation.map((l: { id?: string }) => l.id)).toEqual([undefined, undefined]);
+    expect(user("um-zh-13").after.map((l: { id?: string }) => l.id)).toEqual(["a1"]);
+    expect(user("um-zh-13").notes.map((n: { new?: string[] }) => n.new)).toEqual([["a1"], ["a1"]]);
     expect(user("um-zh-14").notes.map((n: { new?: string[] }) => n.new)).toEqual([undefined, ["a1", "a2"]]);
   });
 });

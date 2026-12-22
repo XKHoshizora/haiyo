@@ -13,7 +13,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * 用上了 (越用越懂你 T0.3; src/memory/used.ts, review.ts, ops.ts, pipeline.ts): a review of the owner's OWN conversation may say which
  * reply used which newly learned note; it is offered only the replies that were given the note, and a mark is written only when the
  * program proves that reply's run carried the note at that version; one mark a note; never in a group; under "observe" nobody is sent
- * anything (the default is "off").
+ * anything (the default is "on").
  */
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -23,7 +23,7 @@ const learn = () => app.deps.config.memory.learn;
 
 let first = 0;
 beforeEach(async () => {
-  learn().used = "observe"; // the default is "off" until the review bench has run (review B1, 2026-12-09)
+  learn().used = "observe";
   clock.reset();
   first = gateway.calls.length;
   judge.calls.splice(0);
@@ -71,6 +71,19 @@ async function review(answer: string): Promise<{ system: string; user: any }> {
   await memory().idle();
   const call = reviewCalls()[before]!;
   return { system: call.system, user: JSON.parse(textOf(call)) };
+}
+/**
+ * The quiet time passes and the model names the newest reply saying `reply` as the one that used n1, when the request lets it be named (it
+ * carries an id), with `said`; the request's user message.
+ */
+async function reviewNaming(reply: string, said = ""): Promise<any> {
+  const hold = gateway.hang();
+  clock.advance(10 * MIN);
+  const user = JSON.parse(textOf(await hold.reached));
+  const id = [...user.conversation, ...(user.after ?? [])].findLast((l: { id?: string; text: string }) => l.text === reply)?.id;
+  hold.release(ops(...(id === undefined ? [] : [used("n1", id, said)])));
+  await memory().idle();
+  return user;
 }
 const uses = async () =>
   (await db.query<{ owner_note_id: string | null; agent_note_id: string | null; agent_id: string; seq: string }>(
@@ -255,6 +268,55 @@ describe("a claim is written only when the program can prove it", () => {
     expect((await uses()).map((u) => u.owner_note_id)).toEqual([soup]);
     expect(await stats()).toEqual({ used_marked: 1 });
     expect(coriander).not.toBe(soup);
+  });
+
+  it("a reply is looked at once, with the lines it answers: the next review, which no longer has them, is not offered it — not even by a truthful answer that nothing in sight says the fact", async () => {
+    const w = await owned("usd_once");
+    await ownerNote(w, "不吃香菜");
+    const reply = "来碗馄饨，不放香菜。";
+    await exchange(w, "我不吃香菜，晚上吃什么", reply);
+    // The window ends at the owner's line; the reply after it is judged with that line in view, and rightly gets nothing.
+    expect(await reviewNaming(reply, "我不吃香菜")).toMatchObject({ after: [{ id: "a1", text: reply }] });
+    expect(await uses()).toEqual([]);
+
+    await exchange(w, "谢谢", "不客气。");
+    const sent = await reviewNaming(reply);
+    expect(sent.conversation).toEqual([{ who: "agent", text: reply }, { who: "owner", text: "谢谢" }]);
+    expect(sent.after).toEqual([{ id: "a1", text: "不客气。" }]);
+    expect(sent.notes).toEqual([{ ref: "n1", room: "owner", text: "不吃香菜", new: ["a1"] }]);
+    expect(await uses()).toEqual([]);
+    expect(await stats()).toEqual({});
+  });
+
+  it("nor is a reply offered that answers two of the owner's lines when the window begins between them, one whose line was taken back, or a message that answers none", async () => {
+    const w = await owned("usd_split");
+    await ownerNote(w, "不吃香菜");
+    await exchange(w, "在吗", "在的。");
+    // The review falls between two lines of the owner's that one reply will answer.
+    await say(w.owner, w.conv, "我不吃香菜");
+    expect((await review(ops())).user.conversation.at(-1)).toEqual({ who: "owner", text: "我不吃香菜" });
+    const reply = "来碗馄饨，不放香菜。";
+    await exchange(w, "晚上吃什么", reply);
+    const run = "(select r.id from agent_runs r join messages m on m.client_txn = r.id::text where m.conversation_id = $1 order by m.seq desc limit 1)";
+    expect((await db.query(`select cardinality(call_seqs) as calls from agent_runs where id = ${run}`, [w.conv])).rows).toEqual([{ calls: 2 }]);
+    const split = await reviewNaming(reply);
+    expect(split.conversation).toEqual([{ who: "owner", text: "晚上吃什么" }]);
+    expect(split).not.toHaveProperty("after");
+
+    // The line is in the window and says the fact, but its owner took it back: the review is not shown it.
+    const said = await say(w.owner, w.conv, "我不吃香菜啊");
+    await exchange(w, "那明天呢", reply);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${said}/recall`, {})).status).toBe(200);
+    const recalled = await reviewNaming(reply);
+    expect(recalled.conversation.map((l: { text: string }) => l.text)).toEqual([reply, "那明天呢"]);
+    expect(recalled).not.toHaveProperty("after");
+
+    // Something the Agent says of its own accord answers no line (lane `proactive`): there is no window that holds what it answers.
+    await exchange(w, "后天呢", reply);
+    await db.query(`update agent_runs set call_seqs = '{}' where id = ${run}`, [w.conv]);
+    expect(await reviewNaming(reply)).not.toHaveProperty("after");
+    expect(await uses()).toEqual([]);
+    expect(await stats()).toEqual({});
   });
 
   it("the Agent's own note too; and a mark goes with its note", async () => {
