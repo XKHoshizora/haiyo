@@ -16,11 +16,13 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
   - **Word file, text file**: its lines; a line that holds tabs is drawn as a row of cells (a Word table's row, or a tabbed line: alike).
   - **Slides**: 第 1 页, 第 2 页 … each with its text.
   - **PDF**: its pages as they look, one under another.
-- A Word, Excel, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载.
+- A Word, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载. A workbook
+  says it between its tabs and its rows, since what is missing may be whole sheets: 「只显示了前一部分，后面的行和工作表下载后查看。」
+- A file that holds pictures or charts says so before its first line (2026-12-23): 「图片和图表在这里不显示，下载后查看。」
 - When it cannot be shown now (the reader is busy or slow, the file is gone, the browser is too old for a PDF): one plain line —
   「现在打不开，稍后再试，或者下载后查看。」 — beside 下载. When it never will be (damaged, too big, no document at all):
   「这个文件在这里打不开，下载后查看。」; with a password: 「这个文件设了密码，下载后打开。」
-- Not shown, and said nowhere in the app: fonts, colours, merged cells, pictures and charts of Word, Excel and slides; a percentage
+- Not shown, and said nowhere in the app: fonts, colours and merged cells of Word, Excel and slides; a percentage
   appears as its number (0.15).
 
 ## Which files open
@@ -31,7 +33,7 @@ every file sent while the reader was busy only downloaded. A web page (.html) wi
 
 ## How
 
-1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text", text, end }` — a path no download
+1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text", text, end, pictures? }` — a path no download
    address can collide with. Who may call it is who may download the file (`findDownloadable`, the same statement, checked again if the
    call waited). It calls step 1's `readPage` once: `from` 0, `chars` `VIEW_CHARS` = 16,000 (code points; under the child's output cap
    for any script). No `from` parameter: there is no second part.

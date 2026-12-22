@@ -15,6 +15,8 @@ const pdf = vi.hoisted(() => ({ openPdf: null }));
 vi.mock("../src/ui/pdfDocument.js", () => ({ openPdf: (...args) => pdf.openPdf(...args) }));
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
+const BOOK_GOES_ON = "只显示了前一部分，后面的行和工作表下载后查看。";
+const NO_PICTURES = "图片和图表在这里不显示，下载后查看。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
 const NOT_HERE = "这个文件在这里打不开，下载后查看。";
 const LOCKED = "这个文件设了密码，下载后打开。";
@@ -185,16 +187,44 @@ describe("what it shows", () => {
     expect(cells(view().querySelector("table"))).toEqual([[markup, "<b>1</b>"]]);
   });
 
-  it("a file that goes on says so at its end, beside 下载 — in a workbook, under the sheet the part ended in", async () => {
+  it("a file that goes on says so at its end, beside 下载", async () => {
     await openOne(note(1), text("docx", "第一行\n品名\t半", false));
     const line = within(view()).getByText(GOES_ON).parentElement;
     expect(line.querySelector("a").getAttribute("download")).toBe("草案.docx");
     expect(view().textContent).not.toContain("半");
-    cleanup();
+  });
+
+  // (Its other sheets have no tab: nobody scrolls six hundred rows to learn that there are some.)
+  it("a workbook that goes on says so once, between its tabs and its rows, on every sheet", async () => {
     await openOne(book(2), text("xlsx", "## 甲\n1\ta\n## 乙\n1\tb\n2\tc", false));
-    expect(view().textContent).not.toContain(GOES_ON);
-    await press(within(view()).getAllByRole("tab")[1]);
-    expect(view().textContent).toContain(GOES_ON);
+    for (const tab of within(view()).getAllByRole("tab")) {
+      await press(tab);
+      const line = within(view()).getByText(BOOK_GOES_ON);
+      expect(tab.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(line.compareDocumentPosition(view().querySelector("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // (Not in the part that scrolls: it is there at the first look, whatever the row.)
+      expect(line.closest(".file-view-body")).toBeNull();
+      expect(view().textContent).not.toContain(GOES_ON);
+    }
+    cleanup();
+    await openOne(book(3), text("xlsx", "## 甲\n1\ta\n"));
+    expect(view().textContent).not.toContain(BOOK_GOES_ON);
+  });
+
+  it("a file that holds pictures says they are not shown, before its first line; one that holds none says nothing of them", async () => {
+    const pictured = (kind, words, end = true) => ({ status: 200, body: { kind, text: words, end, pictures: true } });
+    const first = () => within(view()).getByText(NO_PICTURES, { exact: false });
+    for (const [n, kind, words, content] of [[1, "docx", "说明书\n", ".file-view-text"], [2, "pptx", "## 第 1 页\n封面\n", "section"], [3, "xlsx", "## 甲\n1\ta\n", "table"]]) {
+      await openOne(note(n), pictured(kind, words));
+      expect(first().textContent).toBe(NO_PICTURES);
+      expect(first().compareDocumentPosition(view().querySelector(content)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      cleanup();
+    }
+    await openOne(book(4), pictured("xlsx", "## 甲\n1\ta\n2\tb", false));
+    expect(first().textContent).toBe(`${BOOK_GOES_ON}${NO_PICTURES}`);
+    cleanup();
+    await openOne(note(5), text("docx", "说明书\n"));
+    expect(view().textContent).not.toContain(NO_PICTURES);
   });
 });
 

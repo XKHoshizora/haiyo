@@ -15,6 +15,8 @@ import { Pills } from "./Pills.jsx";
 import { IconBtn } from "./primitives.jsx";
 
 const GOES_ON = "后面还有内容，下载后查看完整文件。";
+const BOOK_GOES_ON = "只显示了前一部分，后面的行和工作表下载后查看。";
+const NO_PICTURES = "图片和图表在这里不显示，下载后查看。";
 const CANNOT_OPEN = "现在打不开，稍后再试，或者下载后查看。";
 const NOT_HERE = "这个文件在这里打不开，下载后查看。";
 const LOCKED = "这个文件设了密码，下载后打开。";
@@ -82,6 +84,14 @@ function Note({ file, children }) {
   );
 }
 
+/** What the view leaves out of a file, said before its first line: quietly, under the bar and its 下载. Nothing when nothing is. */
+const Hint = ({ says }) =>
+  says.some(Boolean) && (
+    <p className="file-view-hint" role="status">
+      {says.filter(Boolean).join("")}
+    </p>
+  );
+
 const Loading = () => (
   <p className="file-view-note" role="status">
     加载中…
@@ -95,16 +105,17 @@ function TextFile({ file }) {
     // Closing the view ends its request, and with it the read on the service.
     const leaving = new AbortController();
     attachmentText(file.id, { signal: leaving.signal })
-      .then((got) => setShown({ ...fileTextView(got), end: got.end }))
+      .then((got) => setShown({ ...fileTextView(got), goesOn: !got.end, pictures: got.pictures === true }))
       .catch((err) => leaving.signal.aborted || setFailed(whyNot(err)));
     return () => leaving.abort();
   }, [file.id]);
   if (failed) return <Note file={file}>{failed}</Note>;
   if (!shown) return <Loading />;
-  const goesOn = !shown.end && <Note file={file}>{GOES_ON}</Note>;
-  if (shown.sheets) return <Workbook sheets={shown.sheets} goesOn={goesOn} />;
+  const pictures = shown.pictures && NO_PICTURES;
+  if (shown.sheets) return <Workbook sheets={shown.sheets} hint={<Hint says={[shown.goesOn && BOOK_GOES_ON, pictures]} />} />;
   return (
     <div className="file-view-body" tabIndex={0} role="region" aria-label="文件内容">
+      <Hint says={[pictures]} />
       <div className="file-view-paper">
         {shown.slides
           ? shown.slides.map(({ title, blocks }) => (
@@ -115,12 +126,13 @@ function TextFile({ file }) {
             ))
           : <Blocks blocks={shown.blocks} />}
       </div>
-      {goesOn}
+      {shown.goesOn && <Note file={file}>{GOES_ON}</Note>}
     </div>
   );
 }
 
-function Workbook({ sheets, goesOn }) {
+/** `hint` stands between the tabs and the rows: a sheet the part shown did not reach has no tab, and is missed there. */
+function Workbook({ sheets, hint }) {
   const [at, setAt] = useState(0);
   const sheet = sheets[at];
   // (The place of a sheet names it: two of one file may have the same name here.)
@@ -128,11 +140,10 @@ function Workbook({ sheets, goesOn }) {
   return (
     <>
       <Pills options={tabs} value={at} onChange={setAt} label="工作表" />
+      {hint}
       {/* (Another sheet starts at its own top: a new scroller.) */}
       <div key={at} className="file-view-body" tabIndex={0} role="tabpanel" aria-label={sheet?.name}>
         {sheet && <Table rows={sheet.rows.map((row) => row.cells)} numbers={sheet.rows.map((row) => row.n)} />}
-        {/* The part shown ends in the last sheet it reached; the sheets before it are whole. */}
-        {at >= sheets.length - 1 && goesOn}
       </div>
     </>
   );

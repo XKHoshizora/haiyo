@@ -5581,8 +5581,8 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 #### `GET /api/attachment-text/:id`
 
 *Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text", "text": "…",
-"end": true|false}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
-`end` is false when the file goes on after them. `:id` is the attachment's id, and who may read it is decided exactly as for
+"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
+`end` is false when the file goes on after them; `pictures` is there when a workbook, Word file or deck holds pictures, charts or diagrams, which `text` never shows. `:id` is the attachment's id, and who may read it is decided exactly as for
 `GET /api/attachments/:id`: everything else is the same 404 `not_found`, also when the right went while the call waited for the reader.
 
 A file that cannot be shown is answered with the reader's own code: 422 `not_document` (also every PDF, picture, sound and video),

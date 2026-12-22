@@ -8,6 +8,9 @@
 .file-view-back { flex: none; width: 44px; height: 44px; }
 .file-view .btn { flex: none; }
 .file-view .pills { padding: 8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left)); }
+.file-view-hint { flex: none; margin: 0; padding: 8px calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left)); color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+.file-view .pills + .file-view-hint { padding-top: 0; }
+.file-view-body > .file-view-hint { max-width: 760px; margin: 0 auto; padding: 12px 16px 0; }
 .file-view-body {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y pinch-zoom;
   padding: 0 env(safe-area-inset-right) calc(24px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
