@@ -10,7 +10,11 @@ export interface Candidate {
   unavailable: boolean;
   proactive: boolean;
 }
+/** How many Agents one line may give a turn, beyond those it called: as among friends, not everybody answers. */
 export const GROUP_OPTIONS = 6;
+/** How many are asked about a line, one small request each. More than may answer it, for a line that wants one from each reaches them all.
+ * (The benches of single lines keep to `GROUP_OPTIONS`: their samples are labelled for six.) */
+export const GROUP_ASKED = 12;
 
 // A JavaScript word boundary does not recognise a Han letter. Segment the message once, including the gaps between words in
 // Chinese and Japanese. Both ends must be boundaries: a short name in a longer word is no reason to displace the sixth Agent.
@@ -242,7 +246,8 @@ export function decideLine(
   // A remark nobody put to anyone is taken up by one, as among friends: 「闹钟响了三次我都没醒」 drew three answers at once. Whoever has
   // something to add to that answer is asked about it when it is there.
   const first = person ? ranked.find((r) => r.why === "adds") : undefined;
-  const picks = ranked.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : {}) }));
+  const reached = ranked.filter((r, i) => each || r.why === "called" || i < GROUP_OPTIONS);
+  const picks = reached.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : {}) }));
   return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
     : { picks };

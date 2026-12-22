@@ -285,6 +285,27 @@ it("six Agents asked for one each all answer the person, although each has somet
   }
 });
 
+it("eight Agents asked for one each all answer in turn, although whoever has spoken has something to add to every answer after", async () => {
+  const { id, owner, ids } = await makeGroup(8);
+  const friends = app.deps.config.friends;
+  const { groupTalk } = friends;
+  friends.groupTalk = "on";
+  try {
+    judge.answer(() => ({ hush: 0, closing: 0, each: 1, "addressed_*": 1, "adds_*": 0 }));
+    await say(owner, id, "每人推荐一本书，各说一本就好。");
+    let adds = 1;
+    judge.answer(() => ({ closing: 0, "addressed_*": 0, adds_waiting: 1, "adds_*": adds }));
+    for (const [i, speaker] of ids.entries()) {
+      expect(await waiting(id)).toEqual(ids.slice(i));
+      if (i === ids.length - 1) adds = 0;
+      await answer(id, speaker, `我推荐第${i + 1}本。`);
+    }
+    expect(await app.friends.tick()).toBe(0);
+  } finally {
+    friends.groupTalk = groupTalk;
+  }
+});
+
 // The bench of whole conversations, 2026-12-23: whether anything is left to add cannot tell 「每人说一个」 from a question one answer settles.
 it.each([
   ["each of them is asked for one of their own", 0.5, 4],
@@ -520,17 +541,17 @@ it("a person writing during the second Agent's check gives that Agent a new plac
   }
 });
 
-it.each([3, 9])("a question to everybody gives each candidate one answer and never asks a seventh (%i members)", async (size) => {
+it.each([3, 9])("a question to everybody gives each candidate one answer, six of them at the most (%i members)", async (size) => {
   const { id, owner, ids, members } = await makeGroup(size);
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, "addressed_*": 1 }));
   const before = judge.calls.length;
   await say(owner, id, "大家怎么看？");
   const requests = judge.calls.slice(before);
-  expect(requests.length).toBe(Math.min(6, size));
+  expect(requests.length).toBe(size);
   expect(requests.every((r, i) => JSON.parse(r.state).x === members[i]!.name)).toBe(true);
   const keys = requests.flatMap((r) => r.questions.map((q) => q.key));
   expect(keys.filter((k) => !/^(addressed|adds)_/.test(k))).toEqual(["hush", "closing", "each"]);
-  expect(keys).toHaveLength(Math.min(6, size) * 2 + 3);
+  expect(keys).toHaveLength(size * 2 + 3);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {
@@ -565,14 +586,14 @@ it("an answer asking the third member puts that member next and a later question
   expect(await waiting(id)).toEqual([ids[0], ids[2], ids[1]]);
 });
 
-it("a picked mention distinguishes two identically named Agents and brings the ninth into the six", async () => {
+it("a picked mention distinguishes two identically named Agents and calls the ninth first", async () => {
   const { id, owner, members } = await makeGroup(9, true);
   const first = members[0]!, picked = members[8]!;
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
   await db.query("update agents set proactive = false where principal_id = $1", [picked.id]);
   const address = `@${picked.name}`;
   await say(owner, id, `${address} 你怎么看？`, [{ id: picked.id, start: 0, length: address.length }]);
-  const call = judge.calls.at(-5)!;
+  const call = judge.calls.at(-8)!;
   expect(call.questions.some((q) => q.instructions.includes(picked.handle))).toBe(false);
   expect(call.questions.some((q) => q.instructions.includes(first.handle))).toBe(true);
   expect(call.state.includes(picked.handle)).toBe(true);

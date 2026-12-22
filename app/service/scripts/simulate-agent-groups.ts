@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/agents/context.ts";
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, EACH, GROUP_OPTIONS, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
@@ -235,7 +235,7 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
     out.decisions++;
     const person = !line.agent;
     const ranked = candidates(roster, line.who, line.text, mentions, person);
-    const options = ranked.slice(0, GROUP_OPTIONS);
+    const options = ranked.slice(0, GROUP_ASKED);
     const labels = new Map(ranked.map((m) => [m.id, m.label]));
     const facts = roster.map((m) => ({ name: labels.get(m.id) ?? m.name, owner: labelSafe(m.owner), persona: m.card }));
     const seen = decisionLines(transcript(lines), SHOWN)!;
@@ -483,7 +483,7 @@ export function estimate(plays: readonly Play[], rules: FriendsConfig, price: Pr
       into.chat += lines;
       into.chatIn += lines * turnTokens + (LINE * lines * (lines + 1)) / 2;
       // Each Agent line: the others' questions, one about a place still waiting, and whether it brought anything.
-      const calls = (later ? 2 : 1) * n + lines * (Math.min(GROUP_OPTIONS, n - 1) + 2);
+      const calls = (later ? 2 : 1) * n + lines * (Math.min(GROUP_ASKED, n - 1) + 2);
       into.judge += calls;
       into.judgeIn += calls * (askTokens + LINE * Math.min(SHOWN.transcriptMessages, lines / 2));
     };

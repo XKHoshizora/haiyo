@@ -6484,6 +6484,9 @@ All four scores are greater than zero and at most one. Observation emits `group_
 A drop outside observation emits just the drop count in the same event. Wait for whole conversations to end on
 their own in measurement before enabling continuation (`scripts/simulate-agent-groups.ts`, `docs/acceptance/agent-friends/group-ends.md`). A person's line always allows additions. A call comes first,
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
+Up to twelve Agents are asked about a line (`GROUP_ASKED`). Those it calls all get a place, others only within the first six
+(`GROUP_OPTIONS`), and everybody it is said to where it asks for one from each. While somebody still owes the person such an answer of
+their own, an addition to an Agent's line makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
 call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that

@@ -215,6 +215,25 @@ it("a place each was asked for is not asked about again whatever other Agents sa
   expect(after).toMatchObject({ waiting: ["b", "c"], causes: { b: each } });
 });
 
+it("while somebody still owes the person one of their own, an addition gets no place; asked by name one does, and afterwards it does again", () => {
+  const each: GroupCause = { seq: 5, writer: "person", why: "addressed", asked: [5], each: true };
+  const line = (why: "adds" | "addressed") => ({ seq: 9, person: false, picks: [{ id: "a", why }], wrote: each });
+  const owing = { waiting: ["c"], causes: { c: each } };
+  expect(placesAfter(line("adds"), owing, new Set())).toEqual({ waiting: ["c"], causes: {}, dropped: 0 });
+  expect(placesAfter(line("addressed"), owing, new Set()).waiting).toEqual(["a", "c"]);
+  expect(placesAfter(line("adds"), { waiting: ["c"], causes: { c: { ...each, each: undefined } } }, new Set()).waiting).toEqual(["a", "c"]);
+  expect(placesAfter(line("adds"), { waiting: [], causes: {} }, new Set()).waiting).toEqual(["a"]);
+});
+
+it("a line reaches six of a big group, but every one that was called, and everybody where it asks for one from each", () => {
+  const options = Array.from({ length: 9 }, (_, i) => ({ id: `m${i}`, label: `M${i}`, mentioned: false, proactive: true }));
+  const said = (each: number, called = 0) => decideLine(options.map((o, i) => ({ ...o, mentioned: i < called })),
+    votes({ hush: 0, closing: 0, room: 0, each, ...Object.fromEntries(options.flatMap((_, i) => [[`addressed_${i}`, 0.9 + i / 100], [`adds_${i}`, 0]])) }), true, { ...settings, groupEachAt: 0.6 }).picks;
+  expect(said(0).map((m) => m.id)).toEqual(["m8", "m7", "m6", "m5", "m4", "m3"]);
+  expect(said(1)).toHaveLength(9);
+  expect(said(0, 8).filter((m) => m.why === "called")).toHaveLength(8);
+});
+
 // Whoever owes a person an answer owes it whatever other Agents say meanwhile. Each case is one line of an Agent's (seq 9) that picks B,
 // who waits behind C, and what becomes of B's place. C answers line 5 of a person's.
 it("another Agent's line never takes over a place owed to a person, and an addition takes over nothing but an older addition", () => {

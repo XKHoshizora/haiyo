@@ -37,7 +37,7 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
+import { candidates, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -292,7 +292,9 @@ export function placesAfter(
   const owed = line.person ? [] : before.waiting;
   const kept = owed.filter((agent) => !redundant.has(agent));
   const standing = { waiting: kept, causes: before.causes };
-  const fresh = line.picks.filter((m) => !holds(m, standing));
+  // They are taking turns for the person: whoever has spoken and has more to say waits until everybody has had theirs.
+  const turns = kept.some((agent) => before.causes?.[agent]?.each);
+  const fresh = line.picks.filter((m) => !holds(m, standing) && !(turns && m.why === "adds"));
   // The speaker answering second can still be answering the person, even though the last line is now another Agent's. No line of an
   // Agent's takes that from the person: asked by another Agent, whoever owes a person goes next and still answers the person. Any other
   // place answers the line that made it. Either way keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from
@@ -341,7 +343,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
         returning g.judge_at::text as lease, coalesce(p.owner_id, p.id) as owner, m.removed_at is not null as removed, g.waiting, g.causes, ${LINE_COLUMNS}`,
-      [id, seq, timeout, config.friends.pollMs, GROUP_OPTIONS],
+      [id, seq, timeout, config.friends.pollMs, GROUP_ASKED],
     );
     if (!found.rows[0]) return null;
     const message = { seq, ...found.rows[0] };
@@ -366,7 +368,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       }
       if (!spent.get(member.ownerId)) options.push(member);
       else if (member.named) await tellFriendSpent(deps, { conversationId: id, agentId: member.id, ownerId: member.ownerId });
-      if (options.length === GROUP_OPTIONS) break;
+      if (options.length === GROUP_ASKED) break;
     }
   }
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
