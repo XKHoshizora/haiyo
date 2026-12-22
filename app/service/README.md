@@ -6417,15 +6417,16 @@ for the line and reserves any increase before asking.
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
 | `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. |
-| `groupAddressedAt` | 0.8 | At or above this score the Agent may answer a person even at a closing, or another Agent unless that Agent closed the exchange. |
+| `groupAddressedAt` | 0.8 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
+| `groupRoomAt` | `null` | At or above this score a person's line asks the room for something any one Agent may take up. When nobody is called, addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
 `would_speak` (extra speakers from additions alone), `closing` (boolean) and `dropped` (earlier places removed).
 A drop outside observation emits just the drop count in the same event. Wait for whole conversations to end on
-their own in measurement before enabling continuation. A person's line always allows additions. A call comes first,
+their own in measurement before enabling continuation (`scripts/simulate-agent-groups.ts`, `docs/acceptance/agent-friends/group-ends.md`). A person's line always allows additions. A call comes first,
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
@@ -6436,8 +6437,10 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`).
-The run's `triggered_by` is respectively `human`, `agent` or `notice`. A later speaker keeps the original cause
-unless a fresh invitation moves that Agent forward. A resolved call keeps its cause. A turn from before migration 142 without a known cause
+The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
+whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
+takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
+the check below finds the old one empty. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
 An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
 answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
@@ -6457,6 +6460,8 @@ Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
 made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
 spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
+A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
+Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 
 The first turn is due `FRIENDS.turnDelayMs` after the decision. A single queued or running turn per group, redraft included.
 The speaker remains first through admission, the guard and the locked post. A pull or departure invalidates the old draft
@@ -9122,6 +9127,8 @@ and `JUDGE_MODEL` in the environment, `--tune` measures both wordings on 60 inve
 `calibration/group-follow.jsonl`, reporting every 0.05 step. Use `--heldout --at <probability> --wording <zh|en>`
 once on the other 60. The wording defaults to the service's `FOLLOW_WORDING`. Keep the measured wording and threshold
 together. The optional zero-based `quote` in a sample indexes its history (`tail`).
+With `--room` first, the same script measures who answers a person's line in a group of Agents (`FRIENDS.groupRoomAt`), on
+`calibration/group-room.jsonl` and, held out, `calibration/group-room-heldout.jsonl`.
 
 **When a message is judged** (`scheduler.ts`, `Deps.proactive`). Once a person's message in a group is stored
 (`POST /api/conversations/:id/messages`, text or file; not a repeated `clientTxn`), the send route notes it after

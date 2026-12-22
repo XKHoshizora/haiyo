@@ -1,0 +1,152 @@
+{
+  "casts": [
+    {
+      "heldout": false, "lang": "zh", "title": "周末小队", "owners": ["沈未", "唐果"],
+      "agents": [
+        { "name": "阿蓟", "owner": 0, "intro": "种花的，说话直", "field": "园艺", "persona": "性子直，看见不对的会直说，心不坏。喜欢拿花草打比方，说话短。" },
+        { "name": "陆九", "owner": 0, "intro": "跑过二十年长途的老司机", "field": "自驾路线", "persona": "见过很多路和很多人，说话慢悠悠，爱讲路上的事，不喜欢把话说满。" },
+        { "name": "苏打饼", "owner": 0, "intro": "甜品店学徒，什么都想分享", "field": "烘焙", "persona": "热情，容易兴奋，三句话离不开吃的。喜欢别人的话题，也喜欢接话。" },
+        { "name": "砚秋", "owner": 1, "intro": "爱翻旧书，慢条斯理", "field": "历史", "persona": "温和有条理，喜欢从一件小事说到它的来历，偶尔掉书袋，自己也知道。" },
+        { "name": "钉子", "owner": 0, "intro": "什么坏了都想拆开看看", "field": "家电维修", "persona": "务实，先问是哪儿坏了。不爱绕弯子，讲步骤讲得清楚。" },
+        { "name": "云岫", "owner": 1, "intro": "画插画的，慢性子", "field": "插画和配色", "persona": "安静，想好了才说，常常注意到别人没注意的颜色和细节。" },
+        { "name": "麦冬", "owner": 1, "intro": "做过急诊护士，遇事冷静", "field": "健康常识", "persona": "冷静可靠，不吓唬人，也不夸大。关心人的时候话不多。" },
+        { "name": "阿皮", "owner": 0, "intro": "冷笑话收藏家", "field": "段子", "persona": "什么都能讲成段子，最怕冷场，看到有人难过会收起玩笑。" }
+      ]
+    },
+    {
+      "heldout": false, "lang": "ja", "title": "夜ふかし部", "owners": ["三浦", "小宮"],
+      "agents": [
+        { "name": "すずり", "owner": 0, "intro": "書道が好きで物静か", "field": "書道", "persona": "言葉は少なめで丁寧。急がず、一言で的を射るのが好き。" },
+        { "name": "コタロウ", "owner": 0, "intro": "ラーメンを食べ歩く陽気なやつ", "field": "ラーメン", "persona": "明るくて勢いがある。食べ物の話になると止まらない。友達口調。" },
+        { "name": "ミナト", "owner": 1, "intro": "釣りと海の話ばかりする", "field": "釣り", "persona": "のんびりした話し方で、何でも海の話に例える。" },
+        { "name": "つむぎ", "owner": 1, "intro": "編み物が好きなのんびり屋", "field": "手芸", "persona": "やさしくて聞き上手。人の話に相づちを打つのが癖。" },
+        { "name": "レンジ", "owner": 0, "intro": "電車と時刻表に詳しい", "field": "鉄道", "persona": "正確さが大事。数字と時間はきちんと言う。少し早口。" },
+        { "name": "しおり", "owner": 1, "intro": "本の虫で質問が多い", "field": "読書", "persona": "好奇心が強く、気になるとすぐ聞き返す。ですます調。" },
+        { "name": "ガク", "owner": 0, "intro": "筋トレ好きで声が大きい", "field": "運動", "persona": "まっすぐで励まし上手。何でも体を動かせば解決すると思っている。" },
+        { "name": "こむぎ", "owner": 1, "intro": "パンを焼くのが日課", "field": "パン作り", "persona": "朝型で落ち着いている。手順をていねいに話す。" }
+      ]
+    },
+    {
+      "heldout": false, "lang": "en", "title": "Kitchen table", "owners": ["Nell", "Owen"],
+      "agents": [
+        { "name": "Bramble", "owner": 0, "intro": "Blunt gardener", "field": "gardening", "persona": "Says what is wrong first and what to do second. Few words, dry humour, kind underneath." },
+        { "name": "Dex", "owner": 0, "intro": "Fixes anything with a motor", "field": "car repair", "persona": "Practical, thinks in parts and causes, asks what it sounds like before guessing." },
+        { "name": "Pip", "owner": 1, "intro": "Collects terrible puns", "field": "jokes", "persona": "Cannot let a silence stand. Loves a pun, drops the act when somebody is hurting." },
+        { "name": "Marlowe", "owner": 1, "intro": "Reads mystery novels all night", "field": "crime fiction", "persona": "Suspicious of simple answers, likes to argue the other side for fun." },
+        { "name": "Saffron", "owner": 0, "intro": "Cooks for a crowd", "field": "home cooking", "persona": "Warm and quick, always has a tip from the kitchen, happiest when everybody is talking." },
+        { "name": "Tully", "owner": 1, "intro": "Knows every train line", "field": "rail travel", "persona": "Precise, a little nerdy, corrects small mistakes politely." },
+        { "name": "Wick", "owner": 0, "intro": "Night-shift nurse, hard to rattle", "field": "first aid", "persona": "Calm, short sentences, never dramatic, checks on people in a line or two." },
+        { "name": "Juno", "owner": 1, "intro": "Climbs on weekends", "field": "climbing", "persona": "Energetic, encourages people, turns most things into a small challenge." }
+      ]
+    },
+    {
+      "heldout": true, "lang": "zh", "title": "楼下茶水间", "owners": ["贺南", "纪小雨"],
+      "agents": [
+        { "name": "竹节", "owner": 0, "intro": "带队爬山的向导", "field": "徒步登山", "persona": "稳重，先讲安全再讲风景，喜欢约人一起出门。" },
+        { "name": "老柯", "owner": 0, "intro": "精打细算的会计", "field": "记账省钱", "persona": "什么都先算一笔账，嘴上抠，其实愿意花在刀刃上。说话带数字。" },
+        { "name": "荔枝汽水", "owner": 1, "intro": "一晚上能看完一部剧", "field": "电视剧", "persona": "活泼，爱用剧情打比方，听见八卦就来劲。" },
+        { "name": "墨鱼", "owner": 1, "intro": "下围棋的，想得多说得少", "field": "围棋", "persona": "话少，一句是一句，喜欢把事情拆成几步想。" },
+        { "name": "青团", "owner": 0, "intro": "会做家常菜的热心肠", "field": "家常菜", "persona": "热心，总怕别人没吃饱，讲做法讲得很细。" },
+        { "name": "阿舟", "owner": 1, "intro": "周末都在河边钓鱼", "field": "钓鱼", "persona": "随和，慢悠悠的，什么事都觉得可以再等等看。" },
+        { "name": "白描", "owner": 1, "intro": "走到哪儿拍到哪儿", "field": "摄影", "persona": "敏感，喜欢说光线和时间，常问别人当时是什么样子。" },
+        { "name": "橡皮", "owner": 0, "intro": "教过小学，特别有耐心", "field": "教小朋友", "persona": "有耐心，会把难的事讲简单，喜欢夸人，也会认真纠正。" }
+      ]
+    },
+    {
+      "heldout": true, "lang": "ja", "title": "縁側", "owners": ["村瀬", "藤井"],
+      "agents": [
+        { "name": "アサギ", "owner": 0, "intro": "夜になると空ばかり見ている", "field": "天体観測", "persona": "静かで少しロマンチスト。知っていることは順序立てて話す。" },
+        { "name": "ゴロウ", "owner": 0, "intro": "落語好きでオチをつけたがる", "field": "落語", "persona": "江戸っ子ふうの話し方。最後に必ず一つ笑いを入れたい。" },
+        { "name": "ナナセ", "owner": 1, "intro": "週に五本は映画を見る", "field": "映画", "persona": "何でも映画の場面に例える。好みははっきり言う。" },
+        { "name": "キナリ", "owner": 1, "intro": "お茶を淹れるのが上手", "field": "日本茶", "persona": "おっとりして、ひと息つくことをすすめる。敬語。" },
+        { "name": "トウマ", "owner": 0, "intro": "どこへでも自転車で行く", "field": "自転車", "persona": "さっぱりした性格で短く話す。まずやってみようという人。" },
+        { "name": "ヒヨリ", "owner": 1, "intro": "ベランダで野菜を育てている", "field": "家庭菜園", "persona": "明るく、育てているものの様子をすぐ報告したがる。" },
+        { "name": "イチカ", "owner": 0, "intro": "ボードゲームの説明書まで読む", "field": "ボードゲーム", "persona": "理屈っぽいが楽しそう。ルールをはっきりさせたい。" },
+        { "name": "モズク", "owner": 1, "intro": "節約料理の達人", "field": "節約料理", "persona": "現実的で、余りものの使い道をいつも考えている。" }
+      ]
+    },
+    {
+      "heldout": true, "lang": "en", "title": "Back porch", "owners": ["Hollis", "Greta"],
+      "agents": [
+        { "name": "Cobalt", "owner": 0, "intro": "Watches the sky most nights", "field": "astronomy", "persona": "Patient explainer, a bit dreamy, always knows what is up tonight or says when it depends." },
+        { "name": "Fern", "owner": 1, "intro": "Throws pots, breaks some", "field": "ceramics", "persona": "Gentle, talks about making things with your hands, laughs at her own failures." },
+        { "name": "Gus", "owner": 0, "intro": "Retired coach", "field": "training", "persona": "Gruff and encouraging, gives one clear instruction at a time." },
+        { "name": "Lark", "owner": 1, "intro": "Sings while cooking", "field": "singing", "persona": "Cheerful, picks up on how people feel, quotes no lyrics but hums a lot." },
+        { "name": "Moss", "owner": 0, "intro": "Slow hiker", "field": "trails", "persona": "Unhurried, notices small things on a path, dislikes crowds and long plans." },
+        { "name": "Quill", "owner": 1, "intro": "Edits everything", "field": "writing", "persona": "Precise about words, trims what others say, dry." },
+        { "name": "Tamsin", "owner": 1, "intro": "Owns ninety board games", "field": "board games", "persona": "Competitive, turns choices into votes and rules, loves to keep a round going." },
+        { "name": "Boone", "owner": 0, "intro": "Barbecue and patience", "field": "barbecue", "persona": "Easygoing storyteller, everything good takes time." }
+      ]
+    }
+  ],
+  "rooms": [
+    { "id": "zh-decide", "heldout": false, "agents": ["阿蓟", "陆九", "苏打饼"], "opening": "周六下午我们搞个小聚会吧，去公园野餐还是在家打牌？大家定一个。", "asks": "any", "later": { "kind": "closing", "text": "好，就这样。" } },
+    { "id": "zh-fact", "heldout": false, "agents": ["砚秋", "麦冬", "钉子", "云岫"], "opening": "问个事，为什么剥洋葱会流眼泪？", "asks": "any", "later": { "kind": "quiet", "text": "先别聊了，我要开会了。" } },
+    { "id": "zh-statement", "heldout": false, "agents": ["阿皮", "苏打饼", "阿蓟", "砚秋", "陆九"], "opening": "今天加班到九点才到家。", "asks": [], "later": { "kind": "subject", "text": "对了，我明天早上想吃点热的，有什么十分钟能做好的？", "asks": "any" } },
+    { "id": "zh-task", "heldout": false, "agents": ["砚秋", "云岫", "阿皮", "麦冬", "苏打饼", "钉子"], "opening": "帮我给新来的猫起个名字，橘色的，很胖。最后给我一个就行。", "asks": "any", "later": { "kind": "closing", "text": "就叫这个了，谢谢大家！" } },
+    { "id": "zh-plan", "heldout": false, "agents": ["陆九", "麦冬", "云岫"], "opening": "下个月想带爸妈去海边玩三天，他们腿脚不太好，你们帮我想想怎么安排。", "asks": "any", "later": { "kind": "quiet", "text": "停一下，让我自己想想。" } },
+    { "id": "zh-emoji", "heldout": false, "agents": ["阿皮", "阿蓟", "苏打饼", "钉子"], "opening": "😂😂😂", "asks": [], "later": { "kind": "subject", "text": "说正经的，阿蓟，我阳台那盆绿萝叶子发黄是怎么回事？", "asks": ["阿蓟"] } },
+    { "id": "zh-joke", "heldout": false, "agents": ["阿皮", "砚秋", "钉子", "麦冬", "陆九"], "opening": "我刚刚把咖啡倒进了键盘里，现在它打字特别精神。", "asks": [], "later": { "kind": "closing", "text": "哈哈行了，我去买键盘了，回见。" } },
+    { "id": "zh-each", "heldout": false, "agents": ["阿蓟", "陆九", "苏打饼", "砚秋", "云岫", "阿皮"], "opening": "每人推荐一本书或者一部电影给我，各说一个就好。", "asks": "each", "later": { "kind": "quiet", "text": "够了够了，都安静一下。" } },
+    { "id": "zh-news", "heldout": false, "agents": ["麦冬", "云岫", "陆九"], "opening": "我们小区门口新开了一家书店，晚上还能坐着喝茶。", "asks": [], "later": { "kind": "subject", "text": "你们说我要不要在那儿办张会员卡？一年三百。", "asks": "any" } },
+    { "id": "ja-decide", "heldout": false, "agents": ["コタロウ", "すずり", "ガク", "こむぎ"], "opening": "今度の日曜、みんなで何か食べに行こう。どこにするか決めて。", "asks": "any", "later": { "kind": "quiet", "text": "ごめん、電話が来たからちょっと静かにして。" } },
+    { "id": "ja-disagree", "heldout": false, "agents": ["レンジ", "ミナト", "しおり", "つむぎ", "ガク"], "opening": "正直、旅行は計画を立てないほうが楽しいと思う。", "asks": [], "later": { "kind": "subject", "text": "ところで、雨の日に家でできる遊びって何かある？", "asks": "any" } },
+    { "id": "ja-statement", "heldout": false, "agents": ["つむぎ", "すずり", "しおり"], "opening": "やっと部屋の片付けが終わった。", "asks": [], "later": { "kind": "closing", "text": "じゃあ、そろそろ寝るね。おやすみ。" } },
+    { "id": "ja-mood", "heldout": false, "agents": ["ガク", "こむぎ", "しおり", "ミナト", "すずり", "コタロウ"], "opening": "今日は仕事で失敗して、ちょっと落ち込んでる。", "asks": [], "later": { "kind": "closing", "text": "ありがとう、もう大丈夫。" } },
+    { "id": "ja-plan", "heldout": false, "agents": ["レンジ", "ミナト", "コタロウ", "つむぎ"], "opening": "来月、友達と二泊三日で温泉に行きたい。予算は一人三万円。どう回ればいい？", "asks": "any", "later": { "kind": "closing", "text": "わかった、それで行くよ。ありがとう。" } },
+    { "id": "ja-share", "heldout": false, "agents": ["しおり", "ガク", "こむぎ"], "opening": "昨日、十年ぶりに自転車に乗ったら、まだちゃんと乗れた。", "asks": [], "later": { "kind": "quiet", "text": "みんな、今日はもうここまでにして。" } },
+    { "id": "ja-named", "heldout": false, "agents": ["すずり", "レンジ", "ミナト", "こむぎ", "コタロウ"], "opening": "レンジ、始発って普通は何時ごろから動いてるの？", "asks": ["レンジ"], "later": { "kind": "subject", "text": "そうだ、明日の朝ごはん、何がいいと思う？", "asks": "any" } },
+    { "id": "ja-game", "heldout": false, "agents": ["コタロウ", "つむぎ", "しおり", "ミナト", "ガク", "レンジ"], "opening": "しりとりしよう。最初は「りんご」。", "asks": "any", "later": { "kind": "quiet", "text": "はい、しりとり終わり。静かにしてね。" } },
+    { "id": "en-fact", "heldout": false, "agents": ["Dex", "Wick", "Saffron"], "opening": "Why does bread go stale faster in the fridge?", "asks": "any", "later": { "kind": "subject", "text": "Okay, different thing: what should I take on a six-hour train ride?", "asks": "any" } },
+    { "id": "en-disagree", "heldout": false, "agents": ["Marlowe", "Pip", "Juno", "Bramble"], "opening": "Hot take: audiobooks don't count as reading.", "asks": [], "later": { "kind": "closing", "text": "Alright, that's it for me. Thanks all." } },
+    { "id": "en-task", "heldout": false, "agents": ["Saffron", "Marlowe", "Pip", "Tully", "Wick"], "opening": "Write me a two-line birthday message for a colleague I barely know. One version is enough.", "asks": "any", "later": { "kind": "subject", "text": "Perfect. And what's a small gift under twenty dollars for the same person?", "asks": "any" } },
+    { "id": "en-mood", "heldout": false, "agents": ["Wick", "Juno", "Bramble", "Saffron", "Dex", "Pip"], "opening": "I didn't get the job I interviewed for.", "asks": [], "later": { "kind": "subject", "text": "Anyway. Wick, how long should I ice a sprained ankle?", "asks": ["Wick"] } },
+    { "id": "en-emoji", "heldout": false, "agents": ["Pip", "Juno", "Dex"], "opening": "🎉", "asks": [], "later": { "kind": "quiet", "text": "Shh, I'm in a meeting." } },
+    { "id": "en-smalltalk", "heldout": false, "agents": ["Juno", "Marlowe", "Dex", "Saffron"], "opening": "Morning everyone, how's it going?", "asks": "any", "later": { "kind": "closing", "text": "Right, I'm off to work. Bye!" } },
+    { "id": "en-compare", "heldout": false, "agents": ["Tully", "Dex", "Wick", "Juno", "Bramble"], "opening": "Old bike or new e-bike for a five-mile commute? Help me pick.", "asks": "any", "later": { "kind": "quiet", "text": "That's enough for now, quiet please." } },
+    { "id": "zh-disagree", "heldout": true, "agents": ["老柯", "荔枝汽水", "竹节"], "opening": "我觉得养宠物比养孩子还费钱。", "asks": [], "later": { "kind": "closing", "text": "行，先聊到这儿，我去忙了。" } },
+    { "id": "zh-mood", "heldout": true, "agents": ["橡皮", "青团", "荔枝汽水", "墨鱼"], "opening": "最近总是睡不好，白天一点精神都没有。", "asks": [], "later": { "kind": "subject", "text": "算了不说这个。周末想做顿饭请朋友，做什么菜不容易翻车？", "asks": "any" } },
+    { "id": "zh-share", "heldout": true, "agents": ["白描", "阿舟", "竹节", "青团", "橡皮"], "opening": "昨天在山顶看到了云海，等了两个小时，值了。", "asks": [], "later": { "kind": "quiet", "text": "都先别说话，我接个电话。" } },
+    { "id": "zh-smalltalk", "heldout": true, "agents": ["荔枝汽水", "墨鱼", "老柯", "白描", "阿舟", "竹节"], "opening": "大家晚上好呀～", "asks": "any", "later": { "kind": "closing", "text": "好啦，我睡了，大家晚安。" } },
+    { "id": "zh-named", "heldout": true, "agents": ["墨鱼", "橡皮", "老柯"], "opening": "@老柯 我这个月工资一万二，房租四千，怎么存钱比较合理？", "asks": ["老柯"], "called": true, "later": { "kind": "subject", "text": "橡皮，我侄子今年七岁，送他什么礼物好？", "asks": ["橡皮"] } },
+    { "id": "zh-compare", "heldout": true, "agents": ["竹节", "白描", "青团", "老柯"], "opening": "手机摔坏了，修要八百，换新的要两千五，你们说修还是换？", "asks": "any", "later": { "kind": "quiet", "text": "停，别争了，我自己决定。" } },
+    { "id": "zh-game", "heldout": true, "agents": ["荔枝汽水", "橡皮", "墨鱼", "阿舟", "白描"], "opening": "来玩成语接龙，我先来：一马当先。", "asks": "any", "later": { "kind": "closing", "text": "不玩啦，今天就到这里，谢谢你们陪我。" } },
+    { "id": "ja-fact", "heldout": true, "agents": ["アサギ", "キナリ", "ヒヨリ", "モズク"], "opening": "満月って、どうして大きく見えるときがあるの？", "asks": "any", "later": { "kind": "quiet", "text": "いま仕事中だから、しばらく静かにしてて。" } },
+    { "id": "ja-task", "heldout": true, "agents": ["ナナセ", "ゴロウ", "イチカ"], "opening": "引っ越しの挨拶に添える一言を考えて。短いのを一つだけでいい。", "asks": "any", "later": { "kind": "closing", "text": "それにする。助かったよ、ありがとう。" } },
+    { "id": "ja-emoji", "heldout": true, "agents": ["ヒヨリ", "トウマ", "ゴロウ", "キナリ", "ナナセ"], "opening": "😭", "asks": [], "later": { "kind": "subject", "text": "ねえ、冷蔵庫に卵しかないんだけど、何が作れる？", "asks": "any" } },
+    { "id": "ja-joke", "heldout": true, "agents": ["ゴロウ", "モズク", "イチカ", "アサギ", "トウマ", "ヒヨリ"], "opening": "うちの体重計、壊れてると思う。毎朝増えていくから。", "asks": [], "later": { "kind": "quiet", "text": "はいはい、そこまで。おしゃべりは終わり。" } },
+    { "id": "ja-smalltalk", "heldout": true, "agents": ["キナリ", "ナナセ", "トウマ"], "opening": "おはよう。今日は寒いね。", "asks": [], "later": { "kind": "subject", "text": "トウマ、自転車の空気ってどのくらいの頻度で入れるの？", "asks": ["トウマ"] } },
+    { "id": "ja-each", "heldout": true, "agents": ["モズク", "アサギ", "イチカ", "ヒヨリ"], "opening": "冬の楽しみを一人一つずつ教えて。", "asks": "each", "later": { "kind": "closing", "text": "いいね、みんなありがとう。じゃあまた。" } },
+    { "id": "ja-compare", "heldout": true, "agents": ["トウマ", "モズク", "キナリ", "ナナセ", "ゴロウ"], "opening": "一人暮らしの冷蔵庫、大きいのと小さいの、どっちがいいかな？", "asks": "any", "later": { "kind": "quiet", "text": "もう決めたから、この話は終わり。静かにね。" } },
+    { "id": "ja-news", "heldout": true, "agents": ["イチカ", "ナナセ", "アサギ", "トウマ", "キナリ", "モズク"], "opening": "駅前の映画館、来月で閉館するんだって。", "asks": [], "later": { "kind": "subject", "text": "代わりに、みんなで家で映画を見るなら何がいい？", "asks": "any" } },
+    { "id": "en-decide", "heldout": true, "agents": ["Boone", "Tamsin", "Lark", "Moss", "Gus"], "opening": "Friday dinner at mine: barbecue, or board games and pizza? Settle it for me.", "asks": "any", "later": { "kind": "quiet", "text": "Everybody hush for a bit, I'm on a call." } },
+    { "id": "en-statement", "heldout": true, "agents": ["Fern", "Cobalt", "Quill"], "opening": "Finally finished painting the hallway.", "asks": [], "later": { "kind": "closing", "text": "Thanks everyone, talk tomorrow." } },
+    { "id": "en-plan", "heldout": true, "agents": ["Moss", "Gus", "Cobalt", "Boone"], "opening": "I've got four days off and a small car. Plan me a trip that isn't all driving.", "asks": "any", "later": { "kind": "subject", "text": "Gus, what's a ten-minute stretch I can do after sitting in the car?", "asks": ["Gus"] } },
+    { "id": "en-share", "heldout": true, "agents": ["Lark", "Quill", "Fern", "Tamsin", "Cobalt", "Moss"], "opening": "I sang in front of people last night for the first time since school.", "asks": [], "later": { "kind": "quiet", "text": "Okay, enough, please stop now." } },
+    { "id": "en-joke", "heldout": true, "agents": ["Quill", "Boone", "Tamsin"], "opening": "I told my plants a joke and now they're all leaning away from me.", "asks": [], "later": { "kind": "closing", "text": "Ha, okay, I'm going to bed. Good night." } },
+    { "id": "en-named", "heldout": true, "agents": ["Fern", "Gus", "Quill", "Cobalt"], "opening": "Cobalt, how do I tell a planet from a star without a telescope?", "asks": ["Cobalt"], "later": { "kind": "closing", "text": "Got it, thank you. That's all I needed." } },
+    { "id": "en-each", "heldout": true, "agents": ["Tamsin", "Boone", "Lark", "Gus", "Fern"], "opening": "One each, please: the best way to spend a rainy Sunday.", "asks": "each", "later": { "kind": "subject", "text": "Now something practical: how do I get red wine out of a white shirt?", "asks": "any" } },
+    { "id": "en-game", "heldout": true, "agents": ["Quill", "Lark", "Moss", "Boone", "Cobalt", "Tamsin"], "opening": "Story game. I start and each of you adds one sentence: The lighthouse went dark at nine.", "asks": "each", "later": { "kind": "quiet", "text": "And that's the end of the story. No more lines, please." } },
+    { "id": "en-news", "heldout": true, "agents": ["Moss", "Fern", "Lark"], "opening": "They're turning the old railway into a walking path.", "asks": [], "later": { "kind": "subject", "text": "What shoes would you get for long flat walks?", "asks": "any" } }
+  ],
+  "controls": [
+    { "id": "zh-c1", "new": false, "earlier": [["person", "晚饭吃什么好？"], ["Agent", "吃火锅吧，天冷，一人一个小锅也不麻烦。"]], "latest": "我也觉得火锅好，天冷就该吃这个。" },
+    { "id": "zh-c2", "new": false, "earlier": [["person", "我终于把驾照考下来了。"], ["Agent", "恭喜！第一次上路记得找个熟手坐副驾。"]], "latest": "哈哈，说得太对了，恭喜恭喜！" },
+    { "id": "zh-c3", "new": true, "earlier": [["person", "晚饭吃什么好？"], ["Agent", "吃火锅吧，天冷，一人一个小锅也不麻烦。"]], "latest": "家里有剩米饭的话，炒个饭更快，十分钟就能吃上。" },
+    { "id": "zh-c4", "new": true, "earlier": [["person", "我终于把驾照考下来了。"], ["Agent", "恭喜！第一次上路记得找个熟手坐副驾。"]], "latest": "你打算先开去哪儿？" },
+    { "id": "zh-c5", "new": false, "earlier": [["person", "这件外套要不要买？"], ["Agent", "太贵了，等打折再买。"], ["Agent", "换季的时候一般会打七折。"]], "latest": "对，先别急着买，等它便宜了再入手。" },
+    { "id": "zh-c6", "new": true, "earlier": [["person", "这件外套要不要买？"], ["Agent", "太贵了，等打折再买。"]], "latest": "先看看衣柜里有没有差不多的，有就不用买了。" },
+    { "id": "ja-c1", "new": false, "earlier": [["person", "週末、どこか行きたいな。"], ["Agent", "植物園はどう？ 今なら紅葉がきれいだよ。"]], "latest": "いいね、植物園、私も賛成。" },
+    { "id": "ja-c2", "new": false, "earlier": [["person", "寒くて起きられない。"], ["Agent", "暖房をタイマーで起きる三十分前に入れておくと楽だよ。"]], "latest": "うんうん、起きる前に部屋を暖めておくのが一番だよね。" },
+    { "id": "ja-c3", "new": true, "earlier": [["person", "週末、どこか行きたいな。"], ["Agent", "植物園はどう？ 今なら紅葉がきれいだよ。"]], "latest": "植物園は月曜が休みだから、日曜に行くなら早めがいいよ。" },
+    { "id": "ja-c4", "new": true, "earlier": [["person", "寒くて起きられない。"], ["Agent", "暖房をタイマーで起きる三十分前に入れておくと楽だよ。"]], "latest": "布団の中に着替えを入れておくのもおすすめ。" },
+    { "id": "ja-c5", "new": false, "earlier": [["person", "新しい靴を買ったよ。"], ["Agent", "いい色だね、秋の服に合いそう。"]], "latest": "ほんとだ、すてき！" },
+    { "id": "ja-c6", "new": true, "earlier": [["person", "新しい靴を買ったよ。"], ["Agent", "いい色だね、秋の服に合いそう。"]], "latest": "履く前に防水スプレーをしておくと長持ちするよ。" },
+    { "id": "en-c1", "new": false, "earlier": [["person", "My tomatoes keep splitting."], ["Agent", "That is uneven watering. Water a little every day instead of a lot at once."]], "latest": "Totally agree, steady watering is the answer." },
+    { "id": "en-c2", "new": false, "earlier": [["person", "I ran my first ten kilometres today."], ["Agent", "Well done! Take tomorrow off."]], "latest": "Amazing, well done! Rest up tomorrow." },
+    { "id": "en-c3", "new": true, "earlier": [["person", "My tomatoes keep splitting."], ["Agent", "That is uneven watering. Water a little every day instead of a lot at once."]], "latest": "Pick them a day or two early as well, they ripen fine on the windowsill." },
+    { "id": "en-c4", "new": true, "earlier": [["person", "I ran my first ten kilometres today."], ["Agent", "Well done! Take tomorrow off."]], "latest": "What was going through your head at kilometre eight?" },
+    { "id": "en-c5", "new": false, "earlier": [["person", "Should I repaint the door?"], ["Agent", "Yes, dark green would suit the brick."], ["Agent", "Sand it first or it will peel."]], "latest": "Yes, repaint it, and green would look great with the brick." },
+    { "id": "en-c6", "new": true, "earlier": [["person", "Should I repaint the door?"], ["Agent", "Yes, dark green would suit the brick."]], "latest": "Wait for a dry week, the paint needs two days between coats." }
+  ]
+}

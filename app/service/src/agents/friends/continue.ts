@@ -203,13 +203,14 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 /** The first `chars` characters of `text` once it is on one line. */
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
-/** The newest `limit` messages of friend chat `conversationId` up to `upTo`, oldest first, their text whole (a file: its caption or its names). */
+/** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
+ * first, their text whole (a file: its caption or its names). */
 async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
   const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
     `select m.seq::text as seq, m.body -> 'replyToSeq' as reply_to, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
             (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
-      where m.conversation_id = $1 and m.kind in ('text', 'file') and ($2::bigint is null or m.seq <= $2::bigint)
+      where m.conversation_id = $1 and m.kind in ('text', 'file') and m.removed_at is null and ($2::bigint is null or m.seq <= $2::bigint)
       order by m.seq desc limit $3`,
     [conversationId, upTo, limit],
   );
@@ -233,18 +234,24 @@ export async function chatTranscript(q: Queryable, conversationId: string, upTo:
   return (await chatLines(q, conversationId, upTo, P.transcriptMessages, deciding)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
 }
 
+/** What a decision about the last of `lines` is shown of them: that one apart (`shortenLatest`), and before it the newest
+ * `PROACTIVE.transcriptMessages`, `PROACTIVE.transcriptChars` characters each. Pure: a bench has its lines in memory. */
+export function decisionLines(lines: readonly TranscriptLine[], P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): { earlier: TranscriptLine[]; latest: TranscriptLine } | null {
+  const last = lines.at(-1);
+  if (last === undefined) return null;
+  return {
+    earlier: lines.slice(Math.max(0, lines.length - 1 - P.transcriptMessages), -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
+    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text) },
+  };
+}
+
 /**
- * CONTINUE's view of friend chat `conversationId` at its message `seq`: the newest `PROACTIVE.transcriptMessages` messages before it
- * (`PROACTIVE.transcriptChars` characters each) and that message itself (`shortenLatest`). Null when `seq` is not a message there.
+ * CONTINUE's view of friend chat `conversationId` at its message `seq` (`decisionLines`): that message and the newest before it. Null
+ * when `seq` is not a message there.
  */
 export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
   const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1, true);
-  const last = lines.at(-1);
-  if (last === undefined || last.seq !== seq) return null;
-  return {
-    earlier: lines.slice(0, -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
-    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text) },
-  };
+  return lines.at(-1)?.seq === seq ? decisionLines(lines, P) : null;
 }
 
 export interface ContinueDeps {
