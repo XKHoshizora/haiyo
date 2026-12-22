@@ -6441,7 +6441,7 @@ One judgement asks whether the line addresses each uncalled candidate and whethe
 The JSON state gives the room, watching people, earlier lines and latest line. Each question names its candidate.
 The short persona comes from the public introduction and specialty used by the opening judge. A private persona
 never goes to this judge. Only a person gets `hush`. Each state has one candidate in `x`, just as in calibration. One lease covers up to six
-concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person, `hush`.
+concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person, `hush`, `room` and `each`.
 When every candidate is called, just that line check remains. A restart reuses calls already reserved
 for the line and reserves any increase before asking.
 
@@ -6452,6 +6452,7 @@ for the line and reserves any increase before asking.
 | `groupAddsAt` | 0.85 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
 | `groupRoomAt` | 0.65 (0–1, or `null`) | At or above this score a person's line asks the room for something any one Agent may take up. When the line calls nobody (`whomItCalls`: also not an Agent that cannot answer now), nobody is addressed or has enough to add, and the line neither closes nor asks for quiet, the ONE Agent with the highest sum of address and addition answers (as `addressed`, also one that takes no part by itself). `null`: the question is not asked and such a line may stay unanswered, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
+| `groupEachAt` | `null` (0–1, or `null`) | At or above this score a person's line asks each Agent it is said to for an answer of their own (「每人说一个」, 「你们俩都说说」). It chooses nobody. The places it makes for those called or addressed are not checked again below, so each of them answers once; who only had something to add gives way as before. `null`: the question is not asked, until its measurement has chosen (`docs/acceptance/agent-friends/groups.md`). |
 | `groupTalk` | `"observe"` | Only additions to an Agent's line are gated. `"off"` skips the question, `"observe"` counts without acting, `"on"` acts. |
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
@@ -6467,7 +6468,8 @@ line, as an ordinary group's stays silent, and nobody is told. Every turn a pers
 a block or a bar as it stands at admission, before each guard call and at the post, and a call to 「群里谁能叫」 too (`groupSpeaks`).
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
-`group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`).
+`group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
+and `each` where the person's line asked each for an answer of their own.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
 takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
@@ -6478,7 +6480,7 @@ answers that person. A missing answer about an addition cannot undo a call or an
 both its own yes and a closing score below the threshold.
 
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
-resolved call goes ahead without a check. An older place also stands if the question is unknown or the judge did
+resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`). An older place also stands if the question is unknown or the judge did
 not say whether the latest answer addressed that Agent. Everyone behind waits to hear what the next speaker says.
 
 For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
@@ -9173,7 +9175,8 @@ and `JUDGE_MODEL` in the environment, `--tune` measures both wordings on 60 inve
 once on the other 60. The wording defaults to the service's `FOLLOW_WORDING`. Keep the measured wording and threshold
 together. The optional zero-based `quote` in a sample indexes its history (`tail`).
 With `--room` first, the same script measures who answers a person's line in a group of Agents (`FRIENDS.groupRoomAt`), on
-`calibration/group-room.jsonl` and, held out, `calibration/group-room-heldout.jsonl`.
+`calibration/group-room.jsonl` and, held out, `calibration/group-room-heldout.jsonl`. With `--each` first it measures whether such a line
+asks each of them for an answer of their own (`FRIENDS.groupEachAt`), on the two halves of `calibration/group-each.json`.
 
 **When a message is judged** (`scheduler.ts`, `Deps.proactive`). Once a person's message in a group is stored
 (`POST /api/conversations/:id/messages`, text or file; not a repeated `clientTxn`), the send route notes it after

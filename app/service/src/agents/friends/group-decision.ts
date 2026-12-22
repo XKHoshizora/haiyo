@@ -68,10 +68,12 @@ export function candidates<T extends Candidate>(
 
 /** `proactive` false: it takes no part by itself, so it volunteers nothing (absent: it does). */
 type Option = { id: string; label: string; mentioned: boolean; proactive?: boolean };
-type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk" | "groupRoomAt">;
+type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk" | "groupRoomAt" | "groupEachAt">;
 export interface Picked {
   id: string;
   why: "called" | "addressed" | "adds";
+  /** The line is said to it and asks each for an answer of their own (`EACH`). */
+  each?: true;
 }
 
 /** The measured JSON (group-talk, 2026-12-15). Keep it an object all the way to the judge. A name here is the same label
@@ -124,6 +126,27 @@ export const rulesFor = <R extends Pick<FriendsConfig, "groupRoomAt">>(rules: R,
 export const ROOM_WORDING: RoomWording = "zh";
 export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Question => ({ key, type: "noul", ...ROOM_WORDINGS[wording] });
 
+/**
+ * Whether a person's line asks each of those it is said to for an answer of their own, also asked of the line once. Whether a waiting Agent
+ * still has something to add cannot find that out: after two books from others a third is hardly new, and of six Agents asked for one each
+ * three gave their places up (0.81 to 0.84), beside rooms where one answer had settled it at the same scores (2026-12-23,
+ * docs/acceptance/agent-friends/groups.md). It chooses nobody: who is meant stays with `addressed`, so 「你们俩都说说」 reaches two. It only
+ * keeps the places the line makes (groups.ts `placesToCheck`). Wordings to choose from by measuring (scripts/calibrate-group-follow.ts
+ * --each): the service asks `EACH_WORDING`, and nothing while `groupEachAt` is null. `others` asks for the consequence, not the kind of line.
+ */
+export const EACH = "each";
+export const EACH_WORDINGS = {
+  zh: { instructions: "`latest` 这句话，是不是要听到的 Agent 每一位都给出自己的一份回答？",
+    criteria: { true: "要的是一人一份：轮流说、各自报一个、各投一票，有一位不出声就缺了一份", false: "有一位答了就够：问知识、求推荐、请人帮忙、随口问问大家怎么看，或者要大家一起拿出一个结果" } },
+  en: { instructions: "Does `latest` ask every Agent it is said to for an answer of that Agent's own?",
+    criteria: { true: "one from each of them: taking turns, each naming something, each casting a vote, so that one is missing when one of them stays silent", false: "one answer will do, whoever gives it: something to know, a recommendation, a hand, what people think of it, or one result from all of them together" } },
+  others: { instructions: "如果只有一位 Agent 回应了 `latest`，说这句话的人会不会接着问「其他几位呢」？",
+    criteria: { true: "会：他要每一位都答，还没出声的他在等", false: "不会：有一位答了他就满意了，别的几位不说也没关系" } },
+} as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
+export type EachWording = keyof typeof EACH_WORDINGS;
+export const EACH_WORDING: EachWording = "zh";
+export const eachQuestion = (wording: EachWording = EACH_WORDING, key = EACH): Question => ({ key, type: "noul", ...EACH_WORDINGS[wording] });
+
 /** Once another Agent has answered, the address is already known. The only question left is the
  * measured addition, this time about the original line with that answer in the room. A missing
  * answer cannot take away a place. This check admits nobody, even with continuation switched on. */
@@ -137,7 +160,7 @@ export function nothingToAdd(answers: ReadonlyMap<string, Answer> | null, rules:
 /** All 240 measured states have exactly one x, a member of room. Keep that invariant even with several
  * candidates. The first request carries the questions about the line. When every candidate was called
  * only the line needs judging, so the first name supplies x but no question about that Agent is asked. */
-export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt">) {
+export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt" | "groupEachAt">) {
   const requests: Array<{ x: string; questions: Question[] }> = [];
   for (const [i, m] of options.entries()) {
     if (m.mentioned) continue;
@@ -153,6 +176,8 @@ export function groupQuestions(options: readonly Option[], person: boolean, rule
     first.questions.push({ key: "closing", ...measured(first).closing_a });
     // Whoever is called answers: then nobody has to be found.
     if (person && rules.groupRoomAt !== null && !options.some((m) => m.mentioned)) first.questions.push(roomQuestion());
+    // A call keeps its place anyway, so with everybody called there is nothing to learn.
+    if (person && rules.groupEachAt !== null && options.some((m) => !m.mentioned)) first.questions.push(eachQuestion());
   }
   return requests;
 }
@@ -211,7 +236,9 @@ export function decideLine(
   // A remark nobody put to anyone is taken up by one, as among friends: 「闹钟响了三次我都没醒」 drew three answers at once. Whoever has
   // something to add to that answer is asked about it when it is there.
   const first = person ? ranked.find((r) => r.why === "adds") : undefined;
-  const picks = ranked.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }) => ({ id, why }));
+  const own = score(EACH);
+  const each = person && rules.groupEachAt !== null && own !== null && own >= rules.groupEachAt;
+  const picks = ranked.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : {}) }));
   return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
     : { picks };

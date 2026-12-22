@@ -23,6 +23,7 @@ describe("FRIENDS", () => {
       groupAddsAt: 0.85,
       groupClosingAt: 0.5,
       groupRoomAt: 0.65,
+      groupEachAt: null,
       groupTalk: "observe",
       groupStart: "on",
       groupStartAt: 0.55,
@@ -49,7 +50,7 @@ describe("FRIENDS", () => {
   });
 
   test("a number out of range, an unknown key and bad JSON are refused naming the variable; START's share is within the friends'", () => {
-    for (const bad of ['{"groupTalk":"yes"}', '{"groupClosingAt":0}', '{"groupAddressedAt":1.01}', '{"groupAddsAt":-1}', '{"groupAt":0}', '{"groupAt":1.1}', '{"share":0}', '{"share":1.2}', '{"fuse":1}', '{"continues":1}', '{"continues":"yes"}', '{"pollMs":10}', '{"surprise":1}', "[]", "nope"]) {
+    for (const bad of ['{"groupTalk":"yes"}', '{"groupClosingAt":0}', '{"groupEachAt":1.01}', '{"groupAddressedAt":1.01}', '{"groupAddsAt":-1}', '{"groupAt":0}', '{"groupAt":1.1}', '{"share":0}', '{"share":1.2}', '{"fuse":1}', '{"continues":1}', '{"continues":"yes"}', '{"pollMs":10}', '{"surprise":1}', "[]", "nope"]) {
       expect(() => loadConfig({ ...base, FRIENDS: bad }), bad).toThrow(/FRIENDS/);
     }
     // CONTINUE's old threshold is gone: an environment that still sets it is told what to do instead.

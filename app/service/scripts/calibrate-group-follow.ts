@@ -6,6 +6,8 @@
 //   npx tsx scripts/calibrate-group-follow.ts --room --check | --tune | --heldout --at 0.5 --wording zh
 // Another line of a person's, in a group of Agents: who answers it (`roomBench` below; calibration/group-room.FORMAT.md, bounds in
 // docs/acceptance/agent-friends/groups.md). All its wordings go in one request, beside the questions the service asks of that line.
+//   npx tsx scripts/calibrate-group-follow.ts --each --check | --tune | --heldout --at 0.5 --wording zh
+// The same for whether such a line asks each of them for an answer of their own (`eachBench`; calibration/group-each.json, same doc).
 // Use JUDGE_URL, JUDGE_KEY and JUDGE_MODEL from the environment. Never log them.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -13,12 +15,12 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { decisionLines } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, whomItCalls, type RoomWording } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, whomItCalls, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
 import { publicCard } from "../src/agents/friends/groups.ts";
 import { groupLine, groupRecord } from "../src/agents/proactive/candidates.ts";
 import { FOLLOW, FOLLOW_WORDING, followQuestion, followScore } from "../src/agents/proactive/follow.ts";
 import { friendsSchema, type FriendsConfig } from "../src/config.ts";
-import { createJudge, type Answer, type Judge } from "../src/judge/client.ts";
+import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
 
 const yes = ["correction", "refine", "answer", "question", "again", "complaint"];
 const classes = [...yes, "thanks", "laugh", "turn", "third", "topic", "earlier"];
@@ -109,6 +111,16 @@ const roomSchema = z.strictObject({
 type RoomItem = z.infer<typeof roomSchema>;
 const roomWordings = Object.keys(ROOM_WORDINGS) as RoomWording[];
 
+/** Whether a name or a sentence has been in the other half already. Give it every sample's. */
+function inBothHalves() {
+  const halves = new Map<string, boolean>();
+  return (said: readonly string[], heldout: boolean): boolean => said.map((s) => s.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "")).filter((key) => {
+    const twice = key !== "" && halves.get(key) === !heldout;
+    halves.set(key, heldout);
+    return twice;
+  }).length > 0;
+}
+
 /**
  * Both halves; the held-out one is written by somebody else and may not be there yet. A problem names the sample, never its words. The first
  * held-out set was used on 2026-12-23 at 0.5; what was learned after that moved the threshold, so it is read with the tuning half since.
@@ -127,7 +139,7 @@ function readRooms() {
     return spent ? items.map((i) => ({ ...i, heldout: false })) : items;
   };
   const items = [...read("group-room", false), ...read("group-room-heldout", true, true), ...read("group-room-heldout-2", true)];
-  const halves = new Map<string, boolean>();
+  const twice = inBothHalves();
   const ids = new Set<string>();
   for (const item of items) {
     const agents = item.agents.map((a) => a.name);
@@ -138,17 +150,13 @@ function readRooms() {
       || item.tail.some(([who]) => !known.has(who)) || (label === "names" ? !Array.isArray(item.label) || item.label.some((n) => !agents.includes(n)) : item.label !== label)
       || (item.class === "person" && !(other && (item.heldout || item.message.includes(other)))) || (item.class === "thanks" && !item.tail.length)) fail(`Invalid room, writer or label at ${item.id}`);
     ids.add(item.id);
-    for (const s of [...known, ...item.tail.map(([, text]) => text), item.message]) {
-      const key = s.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "");
-      if (key && halves.get(key) === !item.heldout) fail(`A name or a sentence of both halves at ${item.id}`);
-      halves.set(key, item.heldout);
-    }
+    if (twice([...known, ...item.tail.map(([, text]) => text), item.message], item.heldout)) fail(`A name or a sentence of both halves at ${item.id}`);
   }
   return items;
 }
 
-/** The requests of the line exactly as groups.ts `decideGroup` makes them, with every wording of the question in the first. */
-function roomRequests(item: RoomItem) {
+/** The requests of the line exactly as groups.ts `decideGroup` makes them, with every wording of the question measured (`wordings`) in the first. */
+function lineRequests(item: Pick<RoomItem, "agents" | "people" | "tail" | "sender" | "message">, wordings: readonly Question[]) {
   const roster = item.agents.map((a, i) => {
     const last = item.tail.findLastIndex(([who]) => who === a.name);
     return { id: a.name, name: a.name, handle: `a${i}`, owner: a.owner, persona: publicCard(a.intro, a.field), unavailable: false, proactive: true, last: last < 0 ? i : item.agents.length + last };
@@ -157,10 +165,12 @@ function roomRequests(item: RoomItem) {
   const agents = new Set(roster.map((m) => m.name));
   const lines = [...item.tail, [item.sender, item.message] as const].map(([name, text]) => ({ name, agent: agents.has(name), text }));
   const seen = decisionLines(lines, { transcriptMessages: 15, transcriptChars: 300 })!;
-  const requests = groupQuestions(options, true, { groupTalk: "observe", groupRoomAt: null });
-  requests[0]!.questions.push(...roomWordings.map((w) => roomQuestion(w, `${ROOM}_${w}`)));
+  const requests = groupQuestions(options, true, { groupTalk: "observe", groupRoomAt: null, groupEachAt: null });
+  requests[0]!.questions.push(...wordings);
   return { options, called: whomItCalls(roster, item.sender, item.message, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })) };
 }
+
+const roomRequests = (item: RoomItem) => lineRequests(item, roomWordings.map((w) => roomQuestion(w, `${ROOM}_${w}`)));
 
 type RoomRead = { item: RoomItem; answers: ReadonlyMap<string, Answer>; whole: boolean };
 /**
@@ -196,13 +206,13 @@ function roomTable(reads: readonly RoomRead[], wording: RoomWording, at: number 
   return { wording, at, ...n, met: n.unanswered + n.crowded + n.astray + n.intruding + n.lost === 0, wrong: [...wrong] };
 }
 
-/** The rule of the doc: among the steps that meet every bound those that answer the fewest remarks, and of them the middle one. */
-function choose(rows: ReadonlyArray<ReturnType<typeof roomTable>>) {
+/** The rule of the doc: among the steps that meet every bound those with the lowest `count` (`remarks_answered`, `errors`), and of them the middle one. */
+function choose<K extends string>(rows: ReadonlyArray<{ at: number | null; met: boolean } & Record<K, number>>, count: K) {
   const met = rows.filter((r) => r.met);
-  const fewest = Math.min(...met.map((r) => r.remarks_answered));
-  const best = met.filter((r) => r.remarks_answered === fewest);
+  const fewest = Math.min(...met.map((r) => r[count]));
+  const best = met.filter((r) => r[count] === fewest);
   const middle = best[Math.floor((best.length - 1) / 2)];
-  return middle ? { at: middle.at!, remarks_answered: fewest, steps: best.length } : null;
+  return middle ? { at: middle.at!, [count]: fewest, steps: best.length } : null;
 }
 
 /** Answers as the live room gave them on 2026-12-23, by label: everybody half addressed by a question to the room. */
@@ -228,7 +238,7 @@ async function roomBench(o: { check?: boolean | undefined; heldout?: boolean | u
     const open = 2 * items.filter((i) => i.label === "one").length;
     if (!at().met || at().remarks_answered) fail("The bench does not read its own labels");
     if (at(undefined, null).unanswered !== open || at("deaf").unanswered !== open || !at("eager").intruding || !at("adds").astray) fail("A bound does not notice its fault");
-    if (choose(steps.map((s) => at(undefined, s)))?.at !== 0.5) fail("The choice is not the middle");
+    if (choose(steps.map((s) => at(undefined, s)), "remarks_answered")?.at !== 0.5) fail("The choice is not the middle");
     emit({ event: "group_room_check", items: items.length, heldout: items.filter((i) => i.heldout).length, wordings: Object.fromEntries(roomWordings.map((w) => [w, hash(w)])), service: ROOM_WORDING });
     return true;
   }
@@ -257,26 +267,136 @@ async function roomBench(o: { check?: boolean | undefined; heldout?: boolean | u
   for (const wording of roomWordings) {
     const rows = steps.map((s) => roomTable(reads, wording, s, rules));
     for (const row of rows) emit({ event: "group_room_tune", ...row });
-    const chosen = choose(rows);
+    const chosen = choose(rows, "remarks_answered");
     found ||= chosen !== null;
     emit({ event: "group_room_chosen", wording, hash: hash(wording), chosen });
   }
   return found;
 }
 
+// ───────── --each: whether a person's line asks each of the Agents it is said to for an answer of their own
+
+/** How many lines of a class are in each half, and what a yes to one that wants no such thing costs: `crowded`, everybody it reaches gives
+ * a full answer where one was wanted; `loose`, everybody was asked anyway or nobody is, so at most a line too many. */
+const eachClasses = {
+  round: [9, "each"], all: [6, "each"], vote: [3, "each"], pair: [6, "each"],
+  one: [10, "crowded"], together: [5, "crowded"], several: [4, "crowded"], named: [3, "crowded"],
+  opinion: [7, "loose"], about: [4, "loose"], remark: [3, "loose"],
+} as const;
+const kinds = Object.keys(eachClasses) as Array<keyof typeof eachClasses>;
+/** A cast is one language of one half. Its first person writes, and a line is said among its first `agents` Agents. */
+const eachSchema = z.strictObject({
+  about: field,
+  casts: z.array(z.strictObject({
+    id: field, lang: z.enum(["zh", "ja", "en"]), heldout: z.boolean(), people: z.array(field).length(2),
+    agents: z.array(z.strictObject({ name: field, owner: field, intro: field, field })).length(6),
+  })).length(6),
+  lines: z.array(z.strictObject({
+    id: z.string().regex(/^ge\d{3}$/), cast: field, class: z.enum(kinds), agents: z.int().min(2).max(6), tail: z.array(z.tuple([field, field])).max(6).default([]), message: field,
+  })),
+});
+const eachWordings = Object.keys(EACH_WORDINGS) as EachWording[];
+
+/** Both halves of the one file. A problem names the sample, never its words. */
+function readEach() {
+  let file: z.infer<typeof eachSchema>;
+  try { file = eachSchema.parse(JSON.parse(readFileSync(new URL("../calibration/group-each.json", import.meta.url), "utf8"))); } catch { return fail("group-each.json"); }
+  if (new Set(file.casts.map((c) => `${c.lang} ${c.heldout}`)).size !== 6) fail("One cast for each language of a half");
+  const twice = inBothHalves();
+  const ids = new Set<string>();
+  const items = file.lines.map((line) => {
+    const cast = file.casts.find((c) => c.id === line.cast) ?? fail(`No such cast at ${line.id}`);
+    const agents = cast.agents.slice(0, line.agents);
+    const here = new Set([...agents.map((a) => a.name), ...cast.people]);
+    if (ids.has(line.id) || here.size !== agents.length + 2 || agents.some((a) => !cast.people.includes(a.owner)) || line.tail.some(([who]) => !here.has(who))
+      || cast.agents.some((a) => !here.has(a.name) && line.message.includes(a.name))) fail(`Invalid id, cast or speaker at ${line.id}`);
+    ids.add(line.id);
+    if (twice([...here, ...line.tail.map(([, text]) => text), line.message], cast.heldout)) fail(`A name or a sentence of both halves at ${line.id}`);
+    return { ...line, agents, people: cast.people, sender: cast.people[0]!, lang: cast.lang, heldout: cast.heldout };
+  });
+  for (const heldout of [false, true]) {
+    const half = items.filter((i) => i.heldout === heldout);
+    for (const kind of kinds) if (half.filter((i) => i.class === kind).length !== eachClasses[kind][0]) fail(`${eachClasses[kind][0]} of ${kind} in each half`);
+    for (const [lang, count] of [["zh", 30], ["ja", 15], ["en", 15]] as const) if (half.filter((i) => i.lang === lang).length !== count) fail(`${count} in ${lang} in each half`);
+  }
+  return items;
+}
+type EachItem = ReturnType<typeof readEach>[number];
+/** The one request of the service in which the question goes. */
+const eachRequest = (item: EachItem) => lineRequests(item, eachWordings.map((w) => eachQuestion(w, `${EACH}_${w}`))).requests[0]!;
+
+type EachRead = { item: EachItem; answers: ReadonlyMap<string, Answer> };
+/** The bounds of the doc at one wording and one threshold: one line in ten may be missed, and one in ten of the harmless kind taken for it. */
+function eachTable(reads: readonly EachRead[], wording: EachWording, at: number) {
+  const n = { missed: 0, crowded: 0, loose: 0, lost: 0 };
+  const wrong: string[] = [];
+  for (const { item, answers } of reads) {
+    const answer = answers.get(`${EACH}_${wording}`);
+    const kind = eachClasses[item.class][1];
+    const error = answer?.type !== "noul" ? "lost" : answer.p >= at ? (kind === "each" ? null : kind) : kind === "each" ? "missed" : null;
+    if (!error) continue;
+    n[error]++;
+    wrong.push(item.id);
+  }
+  const tenth = (kind: "each" | "loose") => Math.floor(reads.filter((r) => eachClasses[r.item.class][1] === kind).length / 10);
+  const met = reads.length > 0 && n.missed <= tenth("each") && n.crowded === 0 && n.loose <= tenth("loose") && n.lost === 0;
+  return { wording, at, ...n, errors: n.missed + n.loose, met, wrong };
+}
+
+async function eachBench(o: { check?: boolean | undefined; heldout?: boolean | undefined; at: number; wording: string }, emit: (row: Record<string, unknown>) => void, makeJudge: () => Judge): Promise<boolean> {
+  const items = readEach();
+  const hash = (w: EachWording) => createHash("sha256").update(JSON.stringify(eachQuestion(w))).digest("hex").slice(0, 16);
+  if (o.check) {
+    const answered = (yes: (item: EachItem) => boolean) => items.map((item): EachRead =>
+      ({ item, answers: new Map(eachRequest(item).questions.map((q) => [q.key, { type: "noul" as const, p: q.key.startsWith(EACH) && yes(item) ? 0.9 : 0.1 }])) }));
+    const wanted = answered((i) => eachClasses[i.class][1] === "each");
+    const [good, deaf, eager] = [wanted, answered(() => false), answered(() => true)].map((reads) => eachTable(reads, EACH_WORDING, 0.5));
+    if (!good!.met || good!.errors) fail("The bench does not read its own labels");
+    if (deaf!.missed !== 48 || deaf!.met || eager!.crowded !== 44 || eager!.loose !== 28 || eager!.met || eachTable([], EACH_WORDING, 0.5).met) fail("A bound does not notice its fault");
+    if (choose(steps.map((s) => eachTable(wanted, EACH_WORDING, s)), "errors")?.at !== 0.5) fail("The choice is not the middle");
+    emit({ event: "group_each_check", lines: items.length, heldout: items.filter((i) => i.heldout).length, each: items.filter((i) => eachClasses[i.class][1] === "each").length, wordings: Object.fromEntries(eachWordings.map((w) => [w, hash(w)])), service: EACH_WORDING });
+    return true;
+  }
+  const judge = makeJudge();
+  const reads: EachRead[] = [];
+  for (const item of items.filter((i) => i.heldout === !!o.heldout)) {
+    const { state, questions } = eachRequest(item);
+    const answers = await judge.ask(JSON.stringify(state), questions, undefined, "json").catch(() => null) ?? new Map<string, Answer>();
+    reads.push({ item, answers });
+    const p = (key: string) => { const a = answers.get(key); return a?.type === "noul" ? Number(a.p.toFixed(3)) : null; };
+    emit({ id: item.id, class: item.class, lang: item.lang, ...Object.fromEntries(eachWordings.map((w) => [w, p(`${EACH}_${w}`)])), closing: p("closing"), hush: p("hush") });
+  }
+  if (o.heldout) {
+    const row = eachTable(reads, o.wording as EachWording, o.at);
+    emit({ event: "group_each_heldout", hash: hash(row.wording), ...row });
+    return row.met;
+  }
+  let found = false;
+  for (const wording of eachWordings) {
+    const rows = steps.map((s) => eachTable(reads, wording, s));
+    for (const row of rows) emit({ event: "group_each_tune", ...row });
+    const chosen = choose(rows, "errors");
+    found ||= chosen !== null;
+    emit({ event: "group_each_chosen", wording, hash: hash(wording), chosen });
+  }
+  return found;
+}
+
 export async function calibrate(args: string[], emit: (row: Record<string, unknown>) => void, makeJudge = fromEnvironment) {
   const { values } = parseArgs({ args, options: {
-    room: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
+    room: { type: "boolean" }, each: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
     at: { type: "string" }, wording: { type: "string" },
   } });
-  const { room, check, tune, heldout } = values;
+  const { room, each, check, tune, heldout } = values;
   const at = Number(values.at);
-  const chosen = values.wording ?? (room ? ROOM_WORDING : FOLLOW_WORDING);
-  if ([check, tune, heldout].filter(Boolean).length !== 1 || (heldout
-    ? !values.at?.trim() || !(at >= 0 && at <= 1) || !(room ? Object.hasOwn(ROOM_WORDINGS, chosen) : chosen === "zh" || chosen === "en")
+  const chosen = values.wording ?? (room ? ROOM_WORDING : each ? EACH_WORDING : FOLLOW_WORDING);
+  const known: readonly string[] = room ? roomWordings : each ? eachWordings : wordings;
+  if ((room && each) || [check, tune, heldout].filter(Boolean).length !== 1 || (heldout
+    ? !values.at?.trim() || !(at >= 0 && at <= 1) || !known.includes(chosen)
     : values.at !== undefined || values.wording !== undefined)) {
-    fail(`Use --check | --tune | --heldout --at <probability> [--wording zh|en], or the same after --room [--wording ${roomWordings.join("|")}]`);
+    fail(`Use --check | --tune | --heldout --at <probability> [--wording zh|en], or the same after --room [--wording ${roomWordings.join("|")}] or --each [--wording ${eachWordings.join("|")}]`);
   }
+  if (each) return eachBench({ check, heldout, at, wording: chosen }, emit, makeJudge);
   if (room) return roomBench({ check, heldout, at, wording: chosen }, emit, makeJudge);
   const { items, counts } = read();
   if (check) {

@@ -977,6 +977,11 @@ export interface FriendsConfig {
    * line may stay unanswered.
    */
   groupRoomAt: number | null;
+  /**
+   * At this or more a person's line asks each Agent it is said to for an answer of their own (group-decision.ts `EACH_WORDINGS`): nobody it
+   * is said to gives a place up for what another has said. Null: the question is not asked, and a place falls away as after any other line.
+   */
+  groupEachAt: number | null;
   groupTalk: "off" | "observe" | "on";
   /**
    * An Agent bringing something up in a group that has gone quiet (agents/friends/group-start.ts), with START's waits and lease below.
@@ -1045,6 +1050,8 @@ export const friendsSchema = z
     // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md): the middle between a line to another person and one any Agent may take up.
     // On although the second held-out set broke its bound of none: 1 of 90 lines interrupted, against 14 left unanswered without the question.
     groupRoomAt: threshold(0.65),
+    // Not measured yet: docs/acceptance/agent-friends/groups.md has the samples, the bounds and the commands.
+    groupEachAt: threshold(),
     groupTalk: z.enum(["off", "observe", "on"]).default("observe"),
     // Measured 2026-12-23 (docs/acceptance/agent-friends/group-start.md). Tuning half: every step from 0.15 to 0.95 meets the bounds, and
     // 0.55 is the middle. Held-out half, once, at 0.55: nothing opened after a goodbye or a stop, nor in the 34 other places to leave

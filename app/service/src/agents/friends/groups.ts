@@ -59,6 +59,8 @@ export interface GroupCause {
    * An opener (`start`) answers nobody and is still said on top of the last line: the people that line stands for are here too.
    */
   asked?: number[];
+  /** The person's line asked each for an answer of their own (group-decision.ts `EACH`): nothing another Agent says takes this place away. */
+  each?: true;
 }
 
 /** The people's lines a place answers (`GroupCause.asked`; for an older cause, its own line when a person wrote it). */
@@ -270,7 +272,7 @@ export function placesToCheck(
   if (line.person || line.picks.some((m) => !holds(m, before))) return checks;
   for (const agent of before.waiting) {
     const cause = before.causes?.[agent];
-    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.writer === "notice") break;
+    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.each || cause.writer === "notice") break;
     const i = line.options.findIndex((m) => m.id === agent);
     if (i < 0 || line.answers?.get(`addressed_${i}`)?.type !== "noul") break;
     checks.push({ agent, x: line.options[i]!.label, origin: cause.seq });
@@ -298,10 +300,10 @@ export function placesAfter(
   // cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what the newcomer can see, however long the chain;
   // and a place still owed keeps the people it owed.
   const chain = standsFor(line.seq, line.person, line.wrote);
-  const causes = Object.fromEntries(fresh.map(({ id, why }) => {
+  const causes = Object.fromEntries(fresh.map(({ id, why, each }) => {
     const older = owed.includes(id) ? before.causes?.[id] : undefined;
     const asked = [...new Set([...chain, ...askedOf(older)])].sort((p, q) => p - q);
-    return [id, older?.writer === "person" && kept.includes(id) ? { ...older, asked } : { seq: line.seq, writer: line.person ? "person" : "agent", why, asked } satisfies GroupCause];
+    return [id, older?.writer === "person" && kept.includes(id) ? { ...older, asked } : { seq: line.seq, writer: line.person ? "person" : "agent", why, asked, ...(each ? { each } : {}) } satisfies GroupCause];
   }));
   const waiting = [...new Set([...fresh.map((m) => m.id), ...kept])];
   return { waiting, causes, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
