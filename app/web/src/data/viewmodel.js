@@ -83,6 +83,17 @@ const timeOf = (iso) => {
 const ERRAND_WAITING = new Set(["drafting", "holding"]);
 
 /**
+ * What my Agent says in passing of what it learned (the `learned_week` notice): in the `card` only I am sent; null for any other notice,
+ * and once a note behind it went or changed.
+ */
+export const weekWords = (system) => {
+  const words = system?.event === "learned_week" ? system.card?.text : null;
+  return typeof words === "string" && words.trim() !== "" ? words : null;
+};
+/** Whether somebody said `m`: a message, and what an Agent mentions of what it learned, which is a notice only on the wire. */
+const isSaid = (m) => m.kind !== "system" || weekWords(m.system) !== null;
+
+/**
  * Which message the conversation list shows, dates and sorts by. An acknowledgement is already there in the chat, even while
  * the Agent goes on working: it is only the unread count that waits for the answer (model.js). A hidden notice says nothing.
  * Of the notices, keep a question still waiting for my answer, an errand I may still withdraw, and what an errand
@@ -91,12 +102,12 @@ const ERRAND_WAITING = new Set(["drafting", "holding"]);
  */
 export function rowMessage(messages) {
   const newest = messages.findLast((m) => !m.hidden);
-  if (newest?.kind !== "system") return newest ?? null;
+  if (!newest || isSaid(newest)) return newest ?? null;
   const system = newest.system;
   if (system?.event === "persona_fact" && system.card?.answer == null && system.card?.expired !== true) return newest;
   if (system?.event === "errand" && ERRAND_WAITING.has(system.card?.state)) return newest;
   if (ERRAND_UNREAD.has(system?.event) && typeof newest.text === "string" && newest.text) return newest;
-  return messages.findLast((m) => !m.hidden && m.kind !== "system") ?? newest;
+  return messages.findLast((m) => !m.hidden && isSaid(m)) ?? newest;
 }
 
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
@@ -418,7 +429,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // conversation; anywhere else, or without the card, it shows nothing. It is something the Agent said, and previews as that; once its
       // words are no longer sent (a note behind them went or changed), as a line in the Agent's name.
       if (!where.agentId || !system.card) return null;
-      text = typeof system.card.text === "string" && system.card.text.trim() !== "" ? system.card.text : `${n(where.agentId)}最近记下的`;
+      text = weekWords(system) ?? `${n(where.agentId)}最近记下的`;
       break;
     case "persona_fact":
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the

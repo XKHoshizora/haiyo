@@ -5,10 +5,13 @@
 // service no longer sends (a note was taken back or changed) are simply not there: the quiet line alone is left, so the way back stays.
 import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
+import { weekWords } from "../data/viewmodel.js";
 import { entity, publishBlock } from "../state/selectors.js";
 import { Avatar, Btn } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
+import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
+import { copyAction } from "./messageActions.js";
 
 /** The card as this page reads it, or null when what was sent is not one (nothing is drawn then). */
 function cardOf(system) {
@@ -16,7 +19,7 @@ function cardOf(system) {
   if (!c || typeof c !== "object" || !Array.isArray(c.items)) return null;
   const items = c.items.filter((i) => i && typeof i.id === "string" && typeof i.text === "string" && i.text !== "");
   const vault = Number.isSafeInteger(c.vault) && c.vault > 0 ? c.vault : 0;
-  const text = typeof c.text === "string" && c.text.trim() !== "" ? c.text : null;
+  const text = weekWords(system);
   if (text === null && items.length === 0 && vault === 0) return null;
   return { text, items, vault, muted: c.muted === true };
 }
@@ -28,13 +31,15 @@ export const learnedWeekDraws = (system) => cardOf(system) !== null;
 export const restsOn = (name, count) => `${name}记着的 ${count} 条`;
 
 export function LearnedWeek({ msg, conv }) {
-  const { state, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
   const { mounted, busy, refusal, decide } = useDecision();
   const [open, setOpen] = useState(false);
   // What this screen last set (null: as the service sent it).
   const [set, setSet] = useState(null);
   const listId = useId();
   const card = cardOf(msg.system);
+  // (A message's own menu: on a touch screen a bubble's text cannot be selected.)
+  const menu = useBubbleMenu(() => [copyAction(dispatch, card.text)], () => msg.atTitle || null);
   if (card === null) return null;
   // One that cannot be named is 「Agent」.
   const name = entity(state, msg.system.actorId)?.name || "Agent";
@@ -92,12 +97,13 @@ export function LearnedWeek({ msg, conv }) {
     <li className="msg theirs from-agent" data-msg={msg.id}>
       <span className="sr-only">{msg.atTitle ? `${name}，${msg.atTitle}` : name}</span>
       <Avatar id={msg.system.actorId} size={40} />
-      <div className="msg-main" title={msg.atTitle || undefined}>
+      <div className="msg-main" title={msg.atTitle || undefined} {...menu.bind}>
         <div className="bubble">
           <p className="learned-week-words">{card.text}</p>
         </div>
         {notes}
       </div>
+      {menu.element}
     </li>
   );
 }

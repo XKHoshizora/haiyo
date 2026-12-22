@@ -39,6 +39,16 @@ export const twoPagePdf = () =>
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ]);
 
+/** Two pages, the first of them damaged: its dictionary breaks off. The second is a wide one, black in its left half. */
+export const firstPageBrokenPdf = () =>
+  pdfOf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    "<< /Type /Page /MediaBox [",
+    page(5, "", "0 0 400 200"),
+    ["", Buffer.from("0 0 0 rg 0 0 200 200 re f")],
+  ]);
+
 /** One page that asks for a password (the keys here fit none, so the empty one fails as it does for a payslip or a bank statement). */
 export const lockedPdf = () =>
   pdfOf(

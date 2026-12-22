@@ -5,11 +5,12 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { openChat, sendFile } from "./support/app.mjs";
-import { brokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
+import { brokenPdf, firstPageBrokenPdf, lockedPdf, scannedPdf, twoPagePdf } from "../tests/pdf-files.js";
 
 const PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const NOT_HERE = "这个文件在这里打不开，下载后查看。";
 const LOCKED = "这个文件设了密码，下载后打开。";
+const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
 
 async function chatOf(people, contextOptions) {
   const ann = await people.member("Ann", contextOptions ? { contextOptions } : {});
@@ -108,4 +109,15 @@ test("a PDF that is broken or has a password says which in one plain line beside
     await page.keyboard.press("Escape");
     await expect(view).toHaveCount(0);
   }
+});
+
+test("a PDF whose first page is damaged says so in that page's place, and shows the other", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people);
+  const name = `缺一页${uniq(4)}.pdf`;
+  await send(name, "application/pdf", firstPageBrokenPdf());
+  const view = await open(page, chat, name);
+  await expect(view.getByRole("group", { name: "第 1 页" })).toContainText(NOT_THIS_PAGE);
+  await view.getByRole("img", { name: "第 2 页" }).scrollIntoViewIfNeeded();
+  await expect.poll(() => dot(view, 2, 0.25, 0.5)).toBe(0);
+  expect(await dot(view, 2, 0.75, 0.5)).toBe(255);
 });

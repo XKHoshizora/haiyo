@@ -71,6 +71,29 @@ async function drawn() {
   return { box, turn, drawing };
 }
 
+describe("a page that does not open", () => {
+  const broken = async () => Promise.reject(new Error("broken"));
+  const wide = { ...page, getViewport: ({ scale }) => ({ width: 400 * scale, height: 200 * scale }) };
+  const opens = (...pages) => {
+    pdfjs.getDocument = () => ({ promise: Promise.resolve({ numPages: pages.length, getPage: (n) => pages[n - 1]() }), destroy: async () => {} });
+    return openPdf("/a.pdf").ready;
+  };
+
+  it("the first one: the others are shown, a page not drawn yet in the shape of the first that opens", async () => {
+    const doc = await opens(broken, async () => wide, async () => page);
+    expect([doc.pages, doc.ratio]).toEqual([3, 0.5]);
+    await expect(doc.draw(1, boxOf(100).box, () => {}).done).rejects.toThrow("broken");
+    const { box } = boxOf(100);
+    doc.draw(2, box, () => {});
+    await settle();
+    expect(shown(box)).toHaveLength(1);
+  });
+
+  it("not one of them does: neither does the file, for the reason of the first", async () => {
+    await expect(opens(broken, async () => Promise.reject(new Error("another")))).rejects.toThrow("broken");
+  });
+});
+
 describe("a page and its width", () => {
   it("is drawn as sharp as the screen, and once while its width stays", async () => {
     const { box, turn, drawing } = await drawn();

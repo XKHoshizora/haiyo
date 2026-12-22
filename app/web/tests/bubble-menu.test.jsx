@@ -11,6 +11,8 @@ import { flush, installBrowser, openApp } from "./harness.jsx";
 import { readFileSync } from "node:fs";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 import { album, albumFileId, storedPdf, storedPng } from "./albums.js";
+import * as bridge from "../src/shell/bridge.js";
+import { installShell } from "./shell-fake.js";
 
 afterEach(() => {
   cleanup();
@@ -418,6 +420,41 @@ describe("a message's menu in a conversation", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "回复" }));
     await flush();
     expect(screen.getByText("回复 小安：@阿波 你们好", { exact: false })).toBeTruthy();
+  });
+
+  // (In the shell nothing on this page is pressed for it, so no press elsewhere closes the menu. A message is keyed by its number, which
+  // every chat counts from 1: the rows of the chat that was open must not become the other chat's.)
+  it("a tapped notification of another chat, where a message has the same number: the menu closes, and 撤回 there recalls that chat's message", async () => {
+    installBrowser();
+    const shell = installShell();
+    await bridge.startShell();
+    try {
+      const mine = (conv, text) => wire(conv, 2, ME_ID, text, { createdAt: new Date().toISOString() });
+      const recallMessage = vi.fn(() => new Promise(() => {}));
+      await openApp({
+        sync: () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 2 }), group(G1, { lastSeq: 2, readSeq: 2 })], [wire(D1, 1, ANN, "在吗"), mine(D1, "只给小安的话"), wire(G1, 1, ANN, "大家好"), mine(G1, "给大家的话")]),
+        api: { recallMessage },
+      });
+      fireEvent.click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+      await flush();
+      const row = liOf("只给小安的话");
+      await hold(row.querySelector(".bubble"));
+      expect(screen.getByRole("menuitem", { name: "撤回" })).toBeTruthy();
+
+      act(() => shell.emit("open", { path: `/chat/${G1}` }));
+      await flush();
+      expect(liOf("给大家的话").dataset.msg).toBe(row.dataset.msg);
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(row.isConnected).toBe(false);
+
+      await hold(liOf("给大家的话").querySelector(".bubble"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "撤回" }));
+      await flush();
+      expect(recallMessage.mock.calls.map((call) => call.slice(0, 2))).toEqual([[G1, 2]]);
+    } finally {
+      bridge.stopShell();
+      shell.remove();
+    }
   });
 
   it("n5: the 回复 button names its shortcut and does not claim to open a menu", async () => {

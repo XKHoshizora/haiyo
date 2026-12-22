@@ -222,7 +222,8 @@ function useRoomForGroupName(head, title, picture) {
   }, [head, title, picture]);
 }
 
-export function ChatView({ conv }) {
+/** `covered`: the details panel lies over the whole chat (one column: AppShell.jsx). */
+export function ChatView({ conv, covered = false }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();
   const up = useUp();
@@ -734,12 +735,12 @@ export function ChatView({ conv }) {
   }, []);
 
   // Mark read up to the newest message once the chat has been in view for a moment: the tab is visible, the
-  // window focused, nothing open over it, the chat laid out on screen (not behind the phone layout's list pane), the list at the newest
-  // message, no search filtering it. A failed attempt is not repeated until something changes (a new message,
+  // window focused, nothing open over it (nor the details panel: `covered`), the chat laid out on screen (not behind the phone layout's
+  // list pane), the list at the newest message, no search filtering it. A failed attempt is not repeated until something changes (a new message,
   // the person looks again, the chat pane is shown again).
   const pane = state.nav.pane;
   useEffect(() => {
-    if ((conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || q || detached) return undefined;
+    if (covered || (conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || q || detached) return undefined;
     const key = `${conv.id}:${newestSeq}`;
     if (readFailed.current === key) return undefined;
     const timer = setTimeout(() => {
@@ -750,7 +751,7 @@ export function ChatView({ conv }) {
       });
     }, READ_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [conv.id, conv.unread, conv.hasNew, newestSeq, q, detached, attention, pane, actions]);
+  }, [conv.id, conv.unread, conv.hasNew, newestSeq, q, detached, covered, attention, pane, actions]);
 
   // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
