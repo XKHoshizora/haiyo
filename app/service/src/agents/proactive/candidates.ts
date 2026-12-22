@@ -96,14 +96,15 @@ export const groupRecord = (lines: string[]): string => `群聊记录：\n${line
  * message is its latest that is not a notice, a person sent it, Agents were not halted at or after it (a halt keeps them
  * out until a person writes again, rule 13), its stored mentions mean no Agent (`namesAnAgent`) and it asked no Agent it
  * could not name (`messages.asks_agent`, decided at send by the same reading: a full handle of an Agent elsewhere, a bare
- * name two Agents here share): whoever asks an Agent asked that one, and none other answers in its place. Null otherwise.
+ * name two Agents here share): whoever asks an Agent asked that one, and none other answers in its place; and it still has its
+ * words (a message recalled or removed says nothing to answer, though its place is still the latest). Null otherwise.
  */
 export async function judgeable(q: Queryable, conversationId: string, seq: number): Promise<{ senderId: string } | null> {
-  const { rows } = await q.query<{ type: string; closed: boolean; halted: string | null; seq: string | null; sender_id: string | null; kind: string | null; mentions: Mention[] | null; asks: boolean | null }>(
+  const { rows } = await q.query<{ type: string; closed: boolean; halted: string | null; seq: string | null; sender_id: string | null; kind: string | null; mentions: Mention[] | null; asks: boolean | null; removed: boolean | null }>(
     `select c.type, c.closed_at is not null as closed, c.agents_halted_seq::text as halted, m.seq::text as seq, m.sender_id, p.kind, m.mentions,
-            m.asks_agent as asks
+            m.asks_agent as asks, m.removed_at is not null as removed
        from conversations c
-       left join lateral (select x.seq, x.sender_id, x.mentions, x.asks_agent from messages x
+       left join lateral (select x.seq, x.sender_id, x.mentions, x.asks_agent, x.removed_at from messages x
                            where x.conversation_id = c.id and x.kind <> 'system' order by x.seq desc limit 1) m on true
        left join principals p on p.id = m.sender_id
       where c.id = $1`,
@@ -111,7 +112,7 @@ export async function judgeable(q: Queryable, conversationId: string, seq: numbe
   );
   const r = rows[0];
   if (!r || r.type !== "group" || r.closed || r.seq === null || Number(r.seq) !== seq || r.kind !== "human" || r.sender_id === null) return null;
-  if (r.halted !== null && Number(r.halted) >= seq) return null;
+  if (r.removed || (r.halted !== null && Number(r.halted) >= seq)) return null;
   if (r.asks === true || (await namesAnAgent(q, r.mentions))) return null;
   return { senderId: r.sender_id };
 }
@@ -219,7 +220,8 @@ export interface JudgeRequest {
 
 /**
  * The request for the message at `seq` (the group's latest that is not a notice): the transcript — the last
- * `transcriptMessages` messages that are not notices, after the latest join among `options` — only when there are none, among `listeners`
+ * `transcriptMessages` messages that are not notices and still have their words (none recalled or removed), after the latest
+ * join among `options` — only when there are none, among `listeners`
  * (so no option is shown what came before it joined; a listener never narrows what the options are shown, and never
  * receives what came before it joined either: its questions are asked about, and its flags written for, messages after
  * its own join alone) — oldest first, each `{name}：{text}`, opened with
@@ -253,7 +255,7 @@ export async function requestFor(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind,
             m.body ->> 'text' as text, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
-      where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
+      where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and m.removed_at is null and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
       order by m.seq desc
       limit $4`,
     [conversationId, after, through, limit, window !== undefined],

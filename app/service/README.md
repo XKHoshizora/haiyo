@@ -5360,7 +5360,9 @@ system notices and other senders' messages) return 404 `not_found`.
 
 The original seq, sender and time stay. Every reader gets `kind: "text"`, empty text, `removed: true` and
 `recalled: true`, with no files. A visible source that was recalled is quoted as `{seq, visible:false, recalled:true}`.
-The live `removed` event also includes `recalled:true`. A recall leaves ongoing replies and saved memory notes alone.
+The live `removed` event also includes `recalled:true`. A reply that answers the message and is not posted yet stops — in every kind of
+conversation, one nobody asked for too (`agents/runs.ts` `callsForRecall`) —, one that answers other people's messages with it goes on
+without it, and the message is no longer judged. Posted replies and saved memory notes stay.
 
 #### `POST /api/conversations/:id/messages/:seq/card`
 

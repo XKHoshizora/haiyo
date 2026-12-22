@@ -214,6 +214,56 @@ describe("its seed is its origin, never a call (T2 fix 1, F10)", () => {
   });
 });
 
+describe("its message is recalled", () => {
+  const recall = async (who: Actor, conv: string, seq: number) => expect((await api(app, who, "POST", `/api/conversations/${conv}/messages/${seq}/recall`, {})).status).toBe(200);
+  const repliesOf = async (agentId: string, conv: string) => (await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [conv, agentId])).rowCount;
+
+  it("before it begins: it is stopped, without a call; another message's recall leaves it", async () => {
+    const w = await world();
+    const anna = await agentIn(w.owner, "anna", w.g);
+    const earlier = await say(w.third, w.g, "在吗");
+    const seed = await say(w.third, w.g, "谁知道哪家牙医好？");
+    await unasked(anna, w.g, seed);
+    const calls = gateway.calls.length;
+    await recall(w.third, w.g, earlier);
+    expect(await runsOf(anna.id, w.g)).toEqual([{ status: "queued", error: null, lane: "proactive" }]);
+    await recall(w.third, w.g, seed);
+    expect(await runsOf(anna.id, w.g)).toEqual([{ status: "stopped", error: null, lane: "proactive" }]);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    expect(gateway.calls.length).toBe(calls);
+  });
+
+  it("while it is being written: it is never posted", async () => {
+    const w = await world();
+    const anna = await agentIn(w.owner, "anna", w.g);
+    const seed = await say(w.third, w.g, "谁知道哪家牙医好？");
+    await unasked(anna, w.g, seed);
+    const hold = gateway.hangAfter("中山路那家");
+    const working = app.agentWorker.runOnce();
+    await hold.reached;
+    try {
+      await recall(w.third, w.g, seed);
+    } finally {
+      hold.release("不错。");
+      await working;
+    }
+    expect(await runsOf(anna.id, w.g)).toEqual([{ status: "stopped", error: null, lane: "proactive" }]);
+    expect(await repliesOf(anna.id, w.g)).toBe(0);
+  });
+
+  it("once it is posted it stays, as any reply does", async () => {
+    const w = await world();
+    const anna = await agentIn(w.owner, "anna", w.g);
+    const seed = await say(w.third, w.g, "谁知道哪家牙医好？");
+    await unasked(anna, w.g, seed);
+    gateway.reply("中山路那家不错。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await recall(w.third, w.g, seed);
+    expect(await runsOf(anna.id, w.g)).toEqual([{ status: "done", error: null, lane: "proactive" }]);
+    expect(await repliesOf(anna.id, w.g)).toBe(1);
+  });
+});
+
 describe("read again as it is admitted", () => {
 
   /** The worker takes the next queued run; no model is called. */
