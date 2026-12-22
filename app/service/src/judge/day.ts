@@ -161,16 +161,17 @@ export async function releaseMemoryJudgement(db: Db, ownerId: string, day: strin
  * reached its own share of the day (`OPTIONAL_SHARE`: `share`) or the day is used up (`site`). Nobody notices a refusal: the reply is
  * as it was. Null when reserved; else why not, counted (`judge_optional_refused`), so the day's figures say whether its share ever binds.
  * One statement takes the unit, under the day's row; whoever asked gives up soon (`signal`), so the wait for that row is bounded too,
- * and nothing is counted after it left.
+ * and nothing is counted after it left. `day`: the site day of the asking, which the caller keeps — a unit whose request never went out
+ * goes back to the day it was taken from (`releaseJudgement`), though midnight has passed since.
  */
 export async function reserveOptional(
-  deps: { db: Db; judge: Judge | null; config: Pick<Config, "judge" | "siteTimezone">; log: Pick<FastifyBaseLogger, "info"> },
+  deps: { db: Db; judge: Judge | null; config: Pick<Config, "judge">; log: Pick<FastifyBaseLogger, "info"> },
+  day: string,
   signal: AbortSignal,
 ): Promise<"no_judge" | "share" | "site" | "unread" | null> {
   const { db, config, log } = deps;
   if (deps.judge === null || config.judge === null) return "no_judge";
   const own = roomOf(config, "optional", config.judge.dailyLimit);
-  const day = siteDay(new Date(), config.siteTimezone);
   const refusal = await db
     .tx(async (t) => {
       signal.throwIfAborted();

@@ -429,9 +429,10 @@ describe("the facts have one reader", () => {
     expect(named(/["']toolCalls["']|body\??\.\s*toolCalls|body\??\[\s*["'`]toolCalls/)).toEqual(["agents/context.ts", "agents/conversation.ts", "errands/loaders.ts", "messages/model.ts"]);
     expect(CONTEXT_ONLY_KEYS).toContain("toolCalls");
     // The rolling summary and the memory review read a message's text (and attachment, event) by name, never its whole body:
-    // no `m.body` that is not followed by a key, and not the columns the wire's reader takes (`MESSAGE_COLUMNS`).
+    // no `m.body` that is not followed by a key (`->`), or by the keys it must not have (`?|`), and not the columns the wire's reader takes
+    // (`MESSAGE_COLUMNS`).
     const under = (dir: string) => files(path.join(SRC, dir)).map((f) => [path.relative(SRC, f).split(path.sep).join("/"), readFileSync(f, "utf8")] as const);
-    const whole = [...under("agents/summary"), ...under("memory")].filter(([, text]) => /\bm\.body\b(?!\s*->)|MESSAGE_COLUMNS/.test(text)).map(([f]) => f);
+    const whole = [...under("agents/summary"), ...under("memory")].filter(([, text]) => /\bm\.body\b(?!\s*(?:->|\?\|))|MESSAGE_COLUMNS/.test(text)).map(([f]) => f);
     expect(whole).toEqual([]);
 
     logLines.length = 0;

@@ -315,13 +315,13 @@ describe("what APNs answers", () => {
 
   test("a broken connection every time: two retries, then failed network", async () => {
     production.answer("reset", "reset", "reset", "reset");
-    expect(await client().send(note())).toEqual({ outcome: "failed", why: "network" });
+    expect(await client().send(note())).toEqual({ outcome: "failed", why: "network", unanswered: true });
     expect(production.requests).toHaveLength(3);
   });
 
   test("no answer within the time: retried, then failed timeout", async () => {
     production.answer("hang", "hang", "hang");
-    expect(await client({ requestTimeoutMs: 50 }).send(note())).toEqual({ outcome: "failed", why: "timeout" });
+    expect(await client({ requestTimeoutMs: 50 }).send(note())).toEqual({ outcome: "failed", why: "timeout", unanswered: true });
     expect(production.requests).toHaveLength(3);
   });
 
@@ -549,7 +549,7 @@ describe("bounds", () => {
     expect(Date.now() - t0).toBeLessThan(3_000);
     for (let i = 0; i < 100 && production.openConnections() > 0; i++) await new Promise((r) => setTimeout(r, 10));
     expect(production.openConnections()).toBe(0);
-    expect(await hung).toEqual({ outcome: "failed", why: "closed" });
+    expect(await hung).toEqual({ outcome: "failed", why: "closed", unanswered: true });
   });
 
   test("closed: a push waiting for its retry ends at once, and a new one is refused", async () => {

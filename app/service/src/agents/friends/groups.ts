@@ -324,7 +324,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   if (!snapshot) return null;
   const { message, roster, shut } = snapshot;
   // Left out of the line altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on it.
-  const ranked = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id), message.human).filter((m) => !shut.has(m.id));
+  const named = candidates(roster, message.sender, message.text, (message.mentions ?? []).map((m) => m.id), message.human);
+  const ranked = named.filter((m) => !shut.has(m.id));
   const spent = new Map<string, boolean>();
   const options: typeof ranked = [];
   const now = new Date();
@@ -347,7 +348,11 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
-  const requests = groupQuestions(options, message.human, config.friends);
+  // A line that calls somebody is not put to the room, also when the one it calls cannot answer (today's share is used up, or it is closed to
+  // the asker): nobody answers in its place, and the question is not asked.
+  const toOne = (message.mentions ?? []).length > 0 || named.some((m) => m.named && !options.includes(m));
+  const rules = toOne ? { ...config.friends, groupRoomAt: null } : config.friends;
+  const requests = groupQuestions(options, message.human, rules);
   const labels = new Map(ranked.map((m) => [m.id, m.label]));
   const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
   const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
@@ -356,7 +361,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     : null;
   const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
   // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
-  const { picks, observed } = decideLine(options, answers, message.human, config.friends);
+  const { picks, observed } = decideLine(options, answers, message.human, rules);
   // A person asked for quiet. Nobody brings anything up here until a person writes again, however long that takes.
   const quiet = message.human && toldToStop(answers, config.friends) === true;
 

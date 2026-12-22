@@ -265,6 +265,41 @@ describe("its message is recalled", () => {
     expect(await runsOf(anna.id, w.g)).toHaveLength(1);
   });
 
+  it("after its owner's own 重试 of it failed too: neither attempt is made again", async () => {
+    const w = await world();
+    const anna = await agentIn(w.owner, "anna", w.g);
+    const seed = await say(w.third, w.g, "谁知道哪家牙医好？");
+    const retry = (runId: string) => api(app, w.owner, "POST", `/api/conversations/${w.g}/runs/retry`, { runId, agentId: anna.id });
+    const first = await unasked(anna, w.g, seed);
+    gateway.fail("provider_unavailable");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const second = await retry(first.run.id);
+    expect(second.status).toBe(201);
+    gateway.fail("provider_unavailable");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await recall(w.third, w.g, seed);
+    expect(await runsRead(w.owner, w.g)).toEqual([]);
+    for (const id of [first.run.id, second.json.run.id]) expect(await retry(id)).toMatchObject({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await runsOf(anna.id, w.g)).toHaveLength(2);
+  });
+
+  it("after its model refused it and its owner gave the Agent another: 重试 would be offered again, but not for a message that is gone", async () => {
+    const w = await world();
+    const anna = await agentIn(w.owner, "anna", w.g);
+    const seed = await say(w.third, w.g, "谁知道哪家牙医好？");
+    const run = await unasked(anna, w.g, seed);
+    const retry = () => api(app, w.owner, "POST", `/api/conversations/${w.g}/runs/retry`, { runId: run.run.id, agentId: anna.id });
+    gateway.fail("model_refused");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await retry()).toMatchObject({ status: 409, json: { error: "model_refused" } });
+    expect((await api(app, w.owner, "PATCH", `/api/agents/${anna.id}`, { model: THINKER })).status).toBe(200);
+    expect(await runsRead(w.owner, w.g)).toMatchObject([{ agentId: anna.id, run: { id: run.run.id, retryable: true } }]);
+    await recall(w.third, w.g, seed);
+    expect(await runsRead(w.owner, w.g)).toEqual([]);
+    expect(await retry()).toMatchObject({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await runsOf(anna.id, w.g)).toHaveLength(1);
+  });
+
   it("once it is posted it stays, as any reply does", async () => {
     const w = await world();
     const anna = await agentIn(w.owner, "anna", w.g);

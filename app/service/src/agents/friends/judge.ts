@@ -57,11 +57,12 @@ export async function reserveGroupJudgement(deps: FriendJudgeDeps, ownerId: stri
 
 /**
  * A quiet group's question (group-start.ts): nobody's line asks it, so it is the optional question. It takes nothing of an owner's
- * allowance or of the friend chats' share: one unit of the site's optional share (judge/day.ts `reserveOptional`). Null when reserved.
+ * allowance or of the friend chats' share: one unit of the site's optional share on site day `day` (judge/day.ts `reserveOptional`).
+ * Null when reserved.
  */
-export function reserveGroupStart(deps: FriendJudgeDeps): Promise<FriendJudgeRefusal | null> {
+export function reserveGroupStart(deps: FriendJudgeDeps, day: string): Promise<FriendJudgeRefusal | null> {
   // Nobody waits for it to leave: the day's row is waited for a second at most.
-  return reserveOptional(deps, new AbortController().signal);
+  return reserveOptional(deps, day, new AbortController().signal);
 }
 
 /** The group's row if any, then the site day's advisory lock, then the two counters, in the same order for every caller. */
@@ -122,21 +123,23 @@ async function reserve(
 /**
  * One friend-chat call, already reserved (`reserveFriendCalls`): `questions` about `state`, bounded as every judgement is (each channel
  * its `timeoutMs`). The answers by key (a key left out is no answer), or null when there is no judgement model or the call failed —
- * no new speaker is authorised. An Agent group may already have unanswered requests from before that line. `optional`: the question
- * nobody's line needs, which leaves the judgement's last places in flight to those that do (judge/client.ts `ask`); when its request
- * never went out its unit goes back to the optional share, as every kind's does (judge/day.ts).
+ * no new speaker is authorised. An Agent group may already have unanswered requests from before that line. `optionalOn`: the question
+ * is one nobody's line needs, and its unit was taken on this site day (`reserveOptional`). It leaves the judgement's last places in
+ * flight to those that are needed (judge/client.ts `ask`); when its request never went out its unit goes back to the optional share of
+ * that same day, as every kind's does (judge/day.ts).
  */
-export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[], stop?: AbortSignal, optional = false): Promise<Map<string, Answer> | null> {
+export async function askFriendJudge(deps: FriendJudgeDeps, state: string | object, questions: readonly Question[], stop?: AbortSignal, optionalOn?: string): Promise<Map<string, Answer> | null> {
   const judgeConfig = deps.config.judge;
   if (deps.judge === null || judgeConfig === null) return null;
   try {
     const deadline = AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length));
     const signal = stop ? AbortSignal.any([stop, deadline]) : deadline;
+    const optional = optionalOn !== undefined;
     return await (typeof state === "string"
       ? deps.judge.ask(state, questions, signal, undefined, optional)
       : deps.judge.ask(JSON.stringify(state), questions, signal, "json", optional));
   } catch (err) {
-    if (optional && !wentOut(err)) await releaseJudgement(deps.db, siteDay(new Date(), deps.config.siteTimezone), "optional").catch(() => {});
+    if (optionalOn !== undefined && !wentOut(err)) await releaseJudgement(deps.db, optionalOn, "optional").catch(() => {});
     return null;
   }
 }

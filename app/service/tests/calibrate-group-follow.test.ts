@@ -17,7 +17,8 @@ it("validates both wordings and both halves offline and refuses an incomplete me
 // ───────── --room
 
 type RoomLine = { message: string; label: string | string[]; class: string };
-const roomLines = new Map(readFileSync(new URL("../calibration/group-room.jsonl", import.meta.url), "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l) as RoomLine).map((l) => [l.message, l]));
+const roomLines = new Map(["group-room", "group-room-heldout"].flatMap((name) =>
+  readFileSync(new URL(`../calibration/${name}.jsonl`, import.meta.url), "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l) as RoomLine)).map((l) => [l.message, l]));
 /** The live room of 2026-12-23: whoever is not plainly meant comes out half addressed. `en` says yes to everything, `noReply` to nothing. */
 const liveRoom = () => scriptedJudge().answer((state, questions) => {
   const { latest, x } = JSON.parse(state) as { latest: { text: string }; x: string };
@@ -31,15 +32,15 @@ it("--room asks every wording in the one request that asks about the line, and c
   const rows: Record<string, any>[] = [];
   expect(await calibrate(["--room", "--tune"], (r) => rows.push(r), () => judge)).toBe(true);
   const first = judge.calls.filter((c) => c.questions.some((q) => q.key === "closing"));
-  expect(first).toHaveLength(60);
+  expect(first).toHaveLength(120);
   expect(first.every((c) => c.questions.filter((q) => q.key.startsWith("room")).map((q) => q.key).join() === "room_zh,room_en,room_noReply")).toBe(true);
-  expect(judge.calls.filter((c) => c.questions.some((q) => q.key.startsWith("room")))).toHaveLength(60);
-  // Twenty lines are open to anybody. Each is read in a room of Agents that take part by themselves and in one of new ones.
-  expect(rows.find((r) => r.event === "group_room_before")).toMatchObject({ at: null, unanswered: 40, met: false });
+  expect(judge.calls.filter((c) => c.questions.some((q) => q.key.startsWith("room")))).toHaveLength(120);
+  // Forty lines are open to anybody. Each is read in a room of Agents that take part by themselves and in one of new ones.
+  expect(rows.find((r) => r.event === "group_room_before")).toMatchObject({ at: null, unanswered: 80, met: false });
   const at = (wording: string, step: number) => rows.find((r) => r.event === "group_room_tune" && r.wording === wording && r.at === step)!;
   expect(at("zh", 0.5)).toMatchObject({ unanswered: 0, crowded: 0, astray: 0, intruding: 0, lost: 0, remarks_answered: 0, short: 0, met: true, wrong: [] });
-  expect(at("zh", 0.3)).toMatchObject({ intruding: 10, met: false });
-  expect(at("zh", 0.85)).toMatchObject({ unanswered: 40, met: false });
+  expect(at("zh", 0.3)).toMatchObject({ intruding: 20, met: false });
+  expect(at("zh", 0.85)).toMatchObject({ unanswered: 80, met: false });
   const chosen = Object.fromEntries(rows.filter((r) => r.event === "group_room_chosen").map((r) => [r.wording, r.chosen]));
   expect(chosen).toEqual({ zh: { at: 0.55, remarks_answered: 0, steps: 10 }, en: null, noReply: null });
   // Ids and numbers alone.

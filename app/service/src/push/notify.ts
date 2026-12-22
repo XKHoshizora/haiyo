@@ -805,10 +805,12 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   };
   /**
    * The phones each message's banner went to, by `messageKey`, the oldest message first; those past `BANNER_KEPT_MS` go as the next banner
-   * is noted. Noted once APNs may have it, whatever it then answers. Ids and tokens alone, never what the banner said.
+   * is noted. Noted as its push goes to the sender, with what is known once that push is over: whether the phone may have it (`shown`: APNs
+   * took it, or never answered) — so a recall in between finds the phone, and one APNs refused the banner of is told nothing. Ids and tokens
+   * alone, never what the banner said.
    */
-  const banners = new Map<string, { until: number; collapseId: string; phones: Map<string, Phone> }>();
-  function noteBanner(t: MessageTarget): void {
+  const banners = new Map<string, { until: number; collapseId: string; phones: Map<string, { phone: Phone; shown: Promise<boolean> }> }>();
+  function noteBanner(t: MessageTarget, shown: Promise<boolean>): void {
     if (t.messageId === undefined) return;
     const at = now();
     for (const [key, banner] of banners) {
@@ -816,8 +818,11 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       banners.delete(key);
     }
     const key = messageKey(t);
-    const banner = banners.get(key) ?? { until: at + BANNER_KEPT_MS, collapseId: bannerId(t.messageId), phones: new Map<string, Phone>() };
-    banner.phones.set(t.id, { id: t.id, principalId: t.principalId, sessionId: t.sessionId, token: t.token, env: t.env, seenAt: t.seenAt });
+    const banner = banners.get(key) ?? { until: at + BANNER_KEPT_MS, collapseId: bannerId(t.messageId), phones: new Map<string, { phone: Phone; shown: Promise<boolean> }>() };
+    const phone = { id: t.id, principalId: t.principalId, sessionId: t.sessionId, token: t.token, env: t.env, seenAt: t.seenAt };
+    // (Announced again, the message can be pushed twice: the phone has its banner when either push reached it.)
+    const before = banner.phones.get(t.id)?.shown;
+    banner.phones.set(t.id, { phone, shown: before ? Promise.all([before, shown]).then((either) => either.includes(true)) : shown });
     banners.set(key, banner);
   }
   let stats: PushStats = { sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {} };
@@ -986,12 +991,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     const badge = prepareBadge();
     // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
     // Each attempt keeps its own seq and membership. Only the number is shared between banners.
-    const payload = async (): Promise<string | null> => {
-      const said = await payloadOf(kind, { ...t }, badge);
-      if (said !== null && "pushSeq" in t) noteBanner(t as Phone as MessageTarget);
-      return said;
-    };
-    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload });
+    const sending = client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, { ...t }, badge) });
+    if ("pushSeq" in t) noteBanner(t as Phone as MessageTarget, sending.then((r) => r.outcome === "sent" || r.unanswered === true, () => true));
+    const result = await sending;
     if (result.outcome === "sent") stats.sent++;
     else if (result.outcome === "withdrawn") stats.stale++;
     else if (result.outcome === "gone") {
@@ -1257,15 +1259,21 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   }
 
   /**
-   * The line in a recalled message's banner's place (`messageRecalled`), to every phone it went to. Unlike an alert this push waits for the
-   * number, since it is also what corrects it: one person's reading after another's (`countOf`), and without one the line goes alone.
+   * The line in a recalled message's banner's place (`messageRecalled`), to every phone that may have it (`shown`), each once its own
+   * banner's push is over. Unlike an alert this push waits for the number, since it is also what corrects it: one person's reading after
+   * another's (`countOf`), and without one the line goes alone.
    */
-  async function replaceBanner(client: ApnsClient, conversationId: string, banner: { collapseId: string; phones: ReadonlyMap<string, Phone> }): Promise<void> {
-    const phones = [...banner.phones.values()];
+  async function replaceBanner(
+    client: ApnsClient,
+    conversationId: string,
+    banner: { collapseId: string; phones: ReadonlyMap<string, { phone: Phone; shown: Promise<boolean> }> },
+  ): Promise<void> {
+    const went = [...banner.phones.values()];
     const sends: Promise<void>[] = [];
-    for (const person of new Set(phones.map((t) => t.principalId))) {
+    for (const person of new Set(went.map(({ phone }) => phone.principalId))) {
       const badge = await countOf(person)?.catch(() => undefined);
-      sends.push(sendQuietly(client, phones.filter((t) => t.principalId === person), { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId }));
+      const line = { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId };
+      for (const { phone, shown } of went) if (phone.principalId === person) sends.push(shown.then((yes) => (yes ? sendQuietly(client, [phone], line) : undefined)));
     }
     await Promise.all(sends);
   }

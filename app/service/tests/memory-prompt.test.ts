@@ -485,16 +485,12 @@ describe("a run", () => {
     const owner = await signUp(app, "mponboard");
     const agent = await mustCreateAgent(app, owner, { model: FAST });
     await insertSelf(agent.id, "SELF-NOTE", false);
+    await insertOwner(owner.id, "OWNER-NOTE", false);
     await say(owner, agent.conversationId, "你好");
-    // Not even read: with the notes table of the owner gone the run still goes through.
-    await db.query("alter table owner_notes rename to owner_notes_gone");
-    try {
-      await answer("好。");
-    } finally {
-      await db.query("alter table owner_notes_gone rename to owner_notes");
-    }
+    await answer("好。");
     expect(lastCall().system).toContain("你还没有人格设定");
     expect(lastCall().system).not.toContain("SELF-NOTE");
+    expect(lastCall().system).not.toContain("OWNER-NOTE");
     expect(lastCall().system).toContain(`${MEMORY_ON}\n\n你还没有人格设定`);
     expect(lastCall().system).not.toContain(HEADING);
   });
