@@ -1283,7 +1283,7 @@ export interface MemoryConfig {
      * answers a reply (about 450 tokens), and asks the decision model about each complaint. So each step waits for a measurement:
      * - off → observe: the review bench with the question (`scripts/calibrate-memory.mjs --mode review --manners`) loses no window the
      *   same run without it keeps.
-     * - `mannerAt` set: `scripts/calibrate-manners.mjs --measure reaction`, `form`, `persona` on the tuning half (pick the wording, take
+     * - `mannerAt` set: `scripts/calibrate-manners.mjs --measure reaction`, `wish`, `form`, `persona` on the tuning half (pick the wording, take
      *   the threshold), then each `--heldout --at <it>` once, PASS. Until then a null threshold lets nothing start by itself.
      * - observe → on, as the default: evidence, and not time (it was two weeks of observing, in which a handful of testers complain about
      *   seven times: no rate can be read off that). All four, with `scripts/calibrate-manners.mjs` where it is named:
@@ -1301,10 +1301,13 @@ export interface MemoryConfig {
      * - `complaint` 0.7: a line is the owner's own complaint of that kind, at this or more. On 160 fresh lines nothing else passed, and 21
      *   of 45 complaints did. The tuning half would have allowed 0.65, one step from three mistakes: a complaint missed is made again, a
      *   wish nobody made is a wrong.
+     * - `wish` 0.6: the wish the review wrote down is what the line asks for, at this or more: the middle of what the tuning half allows (no
+     *   wrong wish of 77 from 0.55 on, all 45 right ones up to 0.65), chosen before any held-out run, which is still to come. A line counts
+     *   only if it reaches this AND `complaint`. It is not stored with the line, so raised later it undoes nothing learned before.
      * - `form` 0.3: the wish is only about wording, at this or more (held out: 0 wrong, 48 of 48 kept).
      * - `persona` 0.8: it turns round what the persona sets, at this or more, and never starts by itself (held out: 0 missed of 35).
      */
-    mannerAt: { complaint: number | null; form: number | null; persona: number | null };
+    mannerAt: { complaint: number | null; wish: number | null; form: number | null; persona: number | null };
   };
 }
 
@@ -1380,7 +1383,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digestTesters: z.array(z.uuid()).max(100).default([]),
     // "off" until the review bench has run with it (above): observing already changes the review's request.
     manner: z.enum(["off", "observe", "on"]).default("off"),
-    mannerAt: defaulted({ complaint: surely(0.7), form: surely(0.3), persona: surely(0.8) }),
+    mannerAt: defaulted({ complaint: surely(0.7), wish: surely(0.6), form: surely(0.3), persona: surely(0.8) }),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 

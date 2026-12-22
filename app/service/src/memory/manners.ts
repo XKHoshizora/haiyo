@@ -15,6 +15,8 @@ import {
   type Direction,
   LASTING_AT,
   lastingQuestions,
+  wishQuestions,
+  wishState,
 } from "./manner-questions.ts";
 import { sameKey, type Op } from "./ops.ts";
 import { askAllOutcome, type SortDeps } from "./sort.ts";
@@ -27,7 +29,7 @@ import { cutToWeight } from "./weight.ts";
  * is counted here, from the messages' own times.
  *
  * The whole rule (`recordManners`): only what the decision model passed is kept — the line as the owner's own complaint of that kind, the
- * wish as only about wording (and not one that would make the Agent agree more, warn less or correct less); with a threshold not measured
+ * wish as what that line asks for (the review writes it in its own words, and every later line is held against them too), and as only about wording (and not one that would make the Agent agree more, warn less or correct less); with a threshold not measured
  * nothing is kept, only counted. A wish complained about on two different days is one the Agent speaks by (`active_since`), and so at once is
  * one whose line says it is for good (「以后短一点」: the Agent has just said it will); until then it is only noticed. Of one kind at most one is in force: another of that kind, or the opposite one, complained of twice since takes its
  * place. One that turns the persona round never starts by itself, nor does any while the owner has 先问我再记 on: it stays noticed, and the
@@ -68,6 +70,8 @@ export interface Manner {
 /** The thresholds of the day (`MEMORY.learn.mannerAt`): what a wish is checked against every time it is used. */
 export interface MannerAt {
   complaint: number | null;
+  /** Checked when a line is judged, and not stored with it: raised later, it undoes nothing. Null, it holds everything back like the others. */
+  wish: number | null;
   form: number | null;
   persona: number | null;
 }
@@ -99,7 +103,7 @@ export async function readManners(q: Queryable, agentId: string): Promise<Manner
  * configuration checked (0 to 1), compared as the column's own type so that a score equal to one passes here exactly as in `reaches`.
  */
 export const mannersSql = (agent: string, at: MannerAt): string =>
-  at.complaint === null || at.form === null
+  at.complaint === null || at.wish === null || at.form === null
     ? `'[]'::jsonb`
     : `(select coalesce(jsonb_agg(a.text order by a.active_since, a.id), '[]'::jsonb) from agent_manners a
          where a.agent_id = ${agent} and a.active_since is not null and a.form >= ${Number(at.form)}::real
@@ -128,6 +132,8 @@ export interface Complaint {
   text: string;
   againstId: string | null;
   score: number | null;
+  /** How sure the decision model was that the wish is what this line asks for; null, asked and not answered; absent, not asked. */
+  wish?: number | null;
   form?: number | null;
   opposite: boolean | null;
   /** The line says it is for good (manner-questions.ts `lastingQuestions`): one such line is enough. */
@@ -139,7 +145,7 @@ export interface Complaint {
  * and its wording still reach the thresholds of now (with one not measured, nothing does). One kept under a lower bar, however surely it
  * was complained of since, is used by nobody and lends a complaint nothing: that complaint begins again, and passes today's bar or not.
  */
-export const counts = (m: Manner, at: MannerAt): boolean => m.lines.length > 0 && m.lines.every((l) => reaches(l.score, at.complaint)) && reaches(m.form, at.form);
+export const counts = (m: Manner, at: MannerAt): boolean => at.wish !== null && m.lines.length > 0 && m.lines.every((l) => reaches(l.score, at.complaint)) && reaches(m.form, at.form);
 
 /** The one among `all` that a complaint of this kind and these words is about, when there is one. */
 const sameAs = (all: readonly Manner[], direction: Direction, text: string): Manner | undefined =>
@@ -150,7 +156,8 @@ const contrary = (a: Manner, b: Manner): boolean => a.direction === b.direction 
 
 /**
  * Asks about each `manner` op of an answer, outside any transaction and after every check a note needs. One request says whether the line
- * is such a complaint; only when it is, and the wish is not in force yet: of a new wish, whether it is only about wording (once — a wish
+ * is such a complaint; when it is, a second whether the wish is what the line asks for — a request of its own, for the first was measured
+ * with no wish beside the line, and the second with one. Only when both say so, and the wish is not in force yet: of a new wish, whether it is only about wording (once — a wish
  * kept passed it), and of one that is (or was found so before), whether it turns the persona round. With a threshold not set a question is
  * not asked at all, for nothing could follow from an answer.
  */
@@ -186,7 +193,9 @@ export async function judgeComplaints(
       score,
       opposite: null,
     };
-    if (reaches(score, at.complaint) && (known?.activeSince ?? null) === null) {
+    // (Of a wish noticed before, its own words: they are what this line would confirm, whatever the review would have written for it.)
+    if (reaches(score, at.complaint) && at.wish !== null) complaint.wish = await ask(wishState(line.reply, line.text, text), wishQuestions());
+    if (reaches(complaint.wish ?? null, at.wish) && (known?.activeSince ?? null) === null) {
       if (known === undefined && at.form !== null) complaint.form = await ask(formState(text), formQuestions());
       if (known !== undefined || reaches(complaint.form ?? null, at.form)) {
         complaint.lasting = reaches(await ask(complaintState(line.reply, line.text), lastingQuestions()), LASTING_AT);
@@ -204,7 +213,7 @@ export async function judgeComplaints(
 }
 
 /** What came of a review's complaints, as the counters name it (README "Memory counters"): counts only. */
-export type Tally = Record<"line" | "stood" | "unjudged" | "noticed" | "not_form" | "against_persona" | "learned" | "again" | "taken_back", number>;
+export type Tally = Record<"line" | "stood" | "unjudged" | "not_wish" | "noticed" | "not_form" | "against_persona" | "learned" | "again" | "taken_back", number>;
 
 /** Holds everything the Agent has noticed until the transaction ends, in one order for whoever writes (a review; its owner's page). */
 const lockManners = (t: Tx, agentId: string) => t.query("select id from agent_manners where agent_id = $1 order by id for update", [agentId]);
@@ -222,7 +231,7 @@ export async function recordManners(
   complaints: readonly Complaint[],
   how: { at: MannerAt; zone: string; alone: boolean },
 ): Promise<Tally> {
-  const tally: Tally = { line: 0, stood: 0, unjudged: 0, noticed: 0, not_form: 0, against_persona: 0, learned: 0, again: 0, taken_back: 0 };
+  const tally: Tally = { line: 0, stood: 0, unjudged: 0, not_wish: 0, noticed: 0, not_form: 0, against_persona: 0, learned: 0, again: 0, taken_back: 0 };
   await lockManners(t, agent.id);
   for (const c of complaints) {
     const before = await readManners(t, agent.id);
@@ -234,6 +243,12 @@ export async function recordManners(
     // Only what reaches the threshold is kept; what falls short — and anything while there is none — is counted, and gone.
     if (!reaches(c.score, how.at.complaint)) continue;
     tally.stood++;
+    // The line is a complaint, and not for this: a wish nobody made is kept by nobody, and lends nothing to one that was noticed.
+    if (!reaches(c.wish ?? null, how.at.wish)) {
+      if (typeof c.wish === "number") tally.not_wish++;
+      else if (c.wish === null) tally.unjudged++;
+      continue;
+    }
     // One that no longer counts lends this complaint nothing, not even its words: it begins again, on today's bar.
     if (known !== undefined && !counts(known, how.at)) {
       await drop(t, known.id);

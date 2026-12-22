@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Question } from "../src/judge/client.ts";
-import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches } from "../src/memory/manner-questions.ts";
+import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches, wishQuestions } from "../src/memory/manner-questions.ts";
 import { parseOps } from "../src/memory/ops.ts";
 import { settled } from "../src/memory/stats.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -23,7 +23,7 @@ const { memory, say } = flagHelpers({ app, db, clock, gateway });
 const learn = () => app.deps.config.memory.learn;
 
 /** What the decision model says of everything, unless a test says otherwise: a plain complaint of the kind asked about, only about form. */
-const YES: ScriptedAnswers = { manner: 0.95, own: 0.95, task: 0.02, once: 0.03, "wants_*": 0.9, form: 0.95, stance: 0.05, opposite: 0.05 };
+const YES: ScriptedAnswers = { manner: 0.95, own: 0.95, task: 0.02, once: 0.03, "wants_*": 0.9, wish: 0.9, form: 0.95, stance: 0.05, opposite: 0.05 };
 const answering = (over: ScriptedAnswers = {}, down?: string) =>
   judge.answer((_s, qs): ScriptedAnswers | Error =>
     qs[0]!.key === down ? new Error("down") : qs[0]!.key === "d0" ? { d0: 0.1 } : { sort: 0.05, general: 0.9, fact: 0, taste: 0, save_asked: 0, ...YES, ...over },
@@ -32,7 +32,7 @@ const answering = (over: ScriptedAnswers = {}, down?: string) =>
 let first = 0;
 beforeEach(async () => {
   learn().manner = "on";
-  learn().mannerAt = { complaint: 0.7, form: 0.7, persona: 0.5 };
+  learn().mannerAt = { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 };
   clock.reset();
   first = gateway.calls.length;
   judge.calls.splice(0);
@@ -192,9 +192,66 @@ describe("what the decision model is asked, and what each answer does", () => {
     expect(JSON.parse(asked[0]!.state)).toEqual({ previous_reply: "端午可以去的地方很多，先说说交通……", owner_line: "太长了" });
     expect(asked[0]!.questions.map((q) => q.key)).toEqual(["manner", "own", "task", "once", "wants_shorter"]);
     // None of them stood: nothing was asked about the wish itself, and nothing is noticed.
-    expect(judge.calls.some((c) => c.questions[0]!.key === "form")).toBe(false);
+    expect(judge.calls.some((c) => ["wish", "form"].includes(c.questions[0]!.key))).toBe(false);
     expect(await manners(w)).toEqual([]);
     expect(await stats()).toEqual({ manner_line: 5 });
+  });
+
+  it("a wish that is not what the line asked for is not kept, however surely the line is a complaint; nor is one with no answer", async () => {
+    const w = await owned("mn_wish");
+    // The line minds the tone, and the review wrote the contrary down.
+    const cold = async () => {
+      await exchange(w, "在吗", "有事说事。");
+      await exchange(w, "好冷淡");
+      await review(ops(complaint((await manners(w)).length === 0 && judge.calls.length === 0 ? "o1" : "o2", "tone", "口气再正式一点")));
+    };
+    answering({ wish: 0.59 });
+    await cold();
+    const asked = judge.calls.filter((c) => c.questions[0]!.key === "wish");
+    expect(asked.map((c) => [c.questions.map((q) => q.key), JSON.parse(c.state)])).toEqual([[["wish"], { previous_reply: "有事说事。", owner_line: "好冷淡", habit: "口气再正式一点" }]]);
+    // Whether the line is a complaint was asked as it was measured: with no wish beside it. And nothing more was asked of a wish that fell short.
+    expect(JSON.parse(judge.calls.find((c) => c.questions[0]!.key === "manner")!.state)).toEqual({ previous_reply: "有事说事。", owner_line: "好冷淡" });
+    expect(judge.calls.some((c) => ["form", "lasting", "opposite"].includes(c.questions[0]!.key))).toBe(false);
+    expect(await manners(w)).toEqual([]);
+    expect(await stats()).toEqual({ manner_line: 1, manner_not_wish: 1, manner_stood: 1 });
+    answering({}, "wish");
+    await cold();
+    expect(await manners(w)).toEqual([]);
+    expect(await stats()).toEqual({ manner_line: 2, manner_not_wish: 1, manner_stood: 2, manner_unjudged: 1 });
+    answering({ wish: 0.6 });
+    await cold();
+    expect((await manners(w)).map((m) => [m.text, m.active, m.lines])).toEqual([["口气再正式一点", false, 1]]);
+  });
+
+  it("every later complaint is held against the wish it would confirm: one that does not ask for it starts nothing, and is not one more for a wish in force", async () => {
+    const w = await owned("mn_wish_later");
+    await tooLong(w);
+    await aDayLater(w);
+    answering({ wish: 0.3 });
+    judge.calls.splice(0);
+    await tooLong(w, (line) => again(line, "h1"));
+    expect(JSON.parse(judge.calls.find((c) => c.questions[0]!.key === "wish")!.state).habit).toBe("回答短一点，先说结论");
+    expect((await manners(w)).map((m) => [m.active, m.lines])).toEqual([[false, 1]]);
+    answering();
+    await tooLong(w, (line) => again(line, "h1"));
+    expect((await manners(w)).map((m) => [m.active, m.lines])).toEqual([[true, 2]]);
+    answering({ wish: 0.3 });
+    await tooLong(w, (line) => again(line, "h1"));
+    expect((await manners(w)).map((m) => [m.active, m.lines])).toEqual([[true, 2]]);
+    expect((await stats()).manner_again).toBeUndefined();
+  });
+
+  it("with no threshold for the wish nothing is asked about it and nothing is kept, and what was learned is given to no reply and shown to nobody", async () => {
+    const w = await short("mn_wish_null");
+    learn().mannerAt = { complaint: 0.7, wish: null, form: 0.7, persona: 0.5 };
+    expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
+    expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
+    await review(ops());
+    judge.calls.splice(0);
+    await exchange(w, "别那么客气");
+    await review(ops(complaint("o1", "tone", "不要客套")));
+    expect(judge.calls.some((c) => ["wish", "form"].includes(c.questions[0]!.key))).toBe(false);
+    expect((await manners(w)).map((m) => m.text)).toEqual(["回答短一点，先说结论"]);
   });
 
   it("a wish that is not only about wording is not kept at all", async () => {
@@ -232,16 +289,16 @@ describe("what the decision model is asked, and what each answer does", () => {
   });
 
   it("a threshold not measured concludes nothing: the line is counted and nothing is kept; once there is one, a wish begins with what reaches it", async () => {
-    learn().mannerAt = { complaint: null, form: null, persona: null };
+    learn().mannerAt = { complaint: null, wish: null, form: null, persona: null };
     const w = await owned("mn_null");
     await tooLong(w);
     await aDayLater(w);
     await tooLong(w, (line) => complaint(line, "shorter", "回答短一点，先说结论"));
     expect(await manners(w)).toEqual([]);
     // Nothing could follow from an answer: the decision model is asked nothing about it.
-    expect(judge.calls.some((c) => ["manner", "form", "opposite"].includes(c.questions[0]!.key))).toBe(false);
+    expect(judge.calls.some((c) => ["manner", "wish", "form", "opposite"].includes(c.questions[0]!.key))).toBe(false);
     expect(await stats()).toEqual({ manner_line: 2 });
-    learn().mannerAt = { complaint: 0.7, form: 0.7, persona: 0.5 };
+    learn().mannerAt = { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 };
     await exchange(w, "说重点");
     await review(ops(complaint("o1", "shorter", "少说几句")));
     expect((await manners(w)).map((m) => [m.text, m.active, m.lines])).toEqual([["少说几句", false, 1]]);
@@ -254,7 +311,7 @@ describe("what the decision model is asked, and what each answer does", () => {
     expect(await manners(w)).toEqual([]);
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
     answering();
-    learn().mannerAt = { complaint: 0.7, form: null, persona: 0.5 };
+    learn().mannerAt = { complaint: 0.7, wish: 0.6, form: null, persona: 0.5 };
     await exchange(w, "还是长");
     await review(ops(complaint("o1", "shorter", "短一点")));
     expect(await manners(w)).toEqual([]);
@@ -425,7 +482,7 @@ describe("what the owner sees", () => {
     await exchange(w, "太长了真的");
     await review(ops(again("o1", "h1")));
     expect((await page(w)).json.manners.watching.map((m: { text: string; said: string[] }) => [m.text, m.said.length])).toEqual([["回答短一点，先说结论", 2]]);
-    learn().mannerAt = { complaint: 0.8, form: 0.7, persona: 0.5 };
+    learn().mannerAt = { complaint: 0.8, wish: 0.6, form: 0.7, persona: 0.5 };
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
     answering();
     await exchange(w, "还是长");
@@ -442,7 +499,7 @@ describe("what the owner sees", () => {
     await aDayLater(w);
     await tooLong(w, (line) => again(line, "h1"));
     expect(await exchange(w, "在吗")).toContain("how_to_speak");
-    learn().mannerAt = { complaint: 0.8, form: 0.7, persona: 0.5 };
+    learn().mannerAt = { complaint: 0.8, wish: 0.6, form: 0.7, persona: 0.5 };
     expect(await exchange(w, "在吗")).not.toContain("how_to_speak");
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
   });
@@ -451,7 +508,7 @@ describe("what the owner sees", () => {
     const w = await owned("mn_reform");
     await tooLong(w);
     const id = (await page(w)).json.manners.watching[0].id as string;
-    learn().mannerAt = { complaint: 0.7, form: 0.97, persona: 0.5 };
+    learn().mannerAt = { complaint: 0.7, wish: 0.6, form: 0.97, persona: 0.5 };
     expect((await page(w)).json.manners).toEqual({ active: [], watching: [] });
     expect((await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/manners/${id}/confirm`, {})).status).toBe(404);
     await aDayLater(w);
@@ -541,8 +598,8 @@ describe("the questions", () => {
 
   it("every question is there in both wordings, says what makes it a yes and a no, and names the part of the state it is about", () => {
     for (const wording of ["en", "zh"] as const) {
-      const all = [...complaintQuestions(DIRECTIONS, wording), ...formQuestions(wording), ...oppositeQuestions(wording), ...lastingQuestions(wording)];
-      expect(new Set(all.map((q) => q.key)).size).toBe(4 + 8 + 2 + 1 + 1);
+      const all = [...complaintQuestions(DIRECTIONS, wording), ...formQuestions(wording), ...oppositeQuestions(wording), ...lastingQuestions(wording), ...wishQuestions(wording)];
+      expect(new Set(all.map((q) => q.key)).size).toBe(4 + 8 + 2 + 1 + 1 + 1);
       for (const q of all) {
         expect(q.type === "noul" && q.criteria !== undefined && q.criteria.true !== "" && q.criteria.false !== "").toBe(true);
         expect(q.instructions).toMatch(/`(previous_reply|owner_line|habit|persona)`/);
