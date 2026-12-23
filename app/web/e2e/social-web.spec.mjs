@@ -116,7 +116,7 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   await side.getByRole("button", { name: "拉黑" }).click();
   const blockAsk = bo.page.getByRole("dialog");
   await expect(blockAsk.getByRole("heading", { name: `拉黑${name}` })).toBeVisible();
-  await expect(blockAsk).toContainText(`你和${name}的对话会结束，${name}不再回你的话。聊天记录还在。`);
+  await expect(blockAsk).toContainText(`你和${name}的对话会结束，你也找不到${name}。聊天记录还在，你随时可以解除。`);
   await tall(blockAsk.locator(".modal-foot").getByRole("button"));
   await shot(bo.page, "09-block-agent-dialog");
   await blockAsk.getByRole("button", { name: "取消" }).click();
