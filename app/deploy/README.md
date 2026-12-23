@@ -177,7 +177,7 @@ docker exec <container> node dist/cli.js memory:stats --days 7  # the memory fea
 
 ## Environment
 
-Required: `DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`. An invalid value stops the service at
+Required: `DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`. An invalid value stops the service at
 start-up with a message naming the variable. Values in the right column are for the acceptance environment. The table holds what a
 deployment most often sets; every variable there is, with its default and its range, is in `app/service/README.md`, Configuration.
 
@@ -188,7 +188,9 @@ deployment most often sets; every variable there is, with its default and its ra
 | `APP_ORIGIN` | The public origin users type (`https://…`): scheme, host and port alone. A closing slash is dropped; a path stops the start. Used for the Origin check, cookies (`Secure` when https), mail links, HSTS (https only). | the public https URL |
 | `AUTH_SECRET` | Signs sessions and tokens; at least 32 characters; keep it stable (changing it signs everyone out). | a long random string |
 | `PROVIDER_KEY_SECRET` | Encrypts the API keys people save for their own model providers; at least 32 characters. **Back it up with the database**: a database restored without it (or with another value) cannot open those keys — each provider then fails until its owner saves the key again. Keep it stable. | a long random string, other than `AUTH_SECRET` |
-| `SITE_MODELS` | The models the site offers (JSON array; see `app/service/README.md`, Configuration). Each names in `apiKeyEnv` another variable that holds its upstream key — set that variable too; it may not be `DATABASE_URL`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_ACCESS_KEY_ID` or `S3_SECRET_ACCESS_KEY` (start-up fails naming the model). Two models may share one. Default: none. | the acceptance models, each with its key variable |
+| `TEXT_KEYS` | A **secret**: what people write is locked with it (What people write is locked, below). `1:` and what `openssl rand -base64 32` prints. **Keep it in the password manager too, and never beside a backup**: without it every message is lost for good, and a backup next to it is one anybody can read. | a key of its own, never the live site's |
+| `TEXT_SEAL` | `read`: locked words are opened, new ones are written open. Unset: new words are locked. Without effect until the second part of the change. | unset |
+| `SITE_MODELS` | The models the site offers (JSON array; see `app/service/README.md`, Configuration). Each names in `apiKeyEnv` another variable that holds its upstream key — set that variable too; it may not be `DATABASE_URL`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_ACCESS_KEY_ID` or `S3_SECRET_ACCESS_KEY` (start-up fails naming the model). Two models may share one. Default: none. | the acceptance models, each with its key variable |
 | `SITE_MODELS_WARN_USD_PER_DAY` | US dollars a site day (`20`, `2.5`): the service logs a WARN line (`site_models_spend`, `share` 80, then 100) when all the site itself spent that day — its models (replies, memory, summaries, persona drafts, at their prices, 1 point being $0.001), web searches, pictures and judgements — reaches 80 % and 100 % of it. A warning only: nobody is refused because of it. The same spending is on 站点模型 in the back office whether or not this is set. Unset: no warning, so set it on a site open to the public. | what a normal day may cost |
 | `JUDGE` | The judgement model that lets an Agent whose owner turned 主动参与群聊 on reply in a group without being @-mentioned (JSON; see `app/service/README.md`, Proactive replies). Shape: `{"model":"<model name and version>","channels":[{"url":"https://judge.example.com/v1/judge","apiKeyEnv":"JUDGE_KEY"},{"url":"https://judge-relay.example.com/v1/judge","apiKeyEnv":"JUDGE_RELAY_KEY","model":"<the relay's name for it, if another>"}],"timeoutMs":4000,"dailyLimit":1000000}`. Name a version, not an alias that moves (`jev-1.14.0`, not `jev-latest`): the thresholds were measured with one — one or two channels, tried in order, each `url` the endpoint itself (kept exactly as given); each `apiKeyEnv` names another variable that holds that channel's key — set it too (not one of the service's own secret variables; start-up fails naming it). `timeoutMs` 500–30000 (default 4000), `dailyLimit` judgements a site day, 1–10000000 (default 1000000; the judge channel's quota must allow it). Unset: no Agent replies unasked, the setting is refused and the web client does not show it. The judgements cost the site, never a user. | the judgement model, two channels (official and relay), each with its key variable |
 | `PROACTIVE` | Tunings of those replies, JSON, every field optional (`debounceMs`, `transcriptMessages`, `transcriptChars`, `base`, `surchargeStep`, `surchargeMax`, `surchargeHalfLifeS`, `surchargeHalfMessages`, `quietSmall`, `quietBig`, `cap`, `fuse`, `perGroupHour`, `perSenderHour` — judgements an hour at most about one group and about one sender's messages, so no account can use up `dailyLimit`, default 600 and 300 —, `judgeShare` — the share of `dailyLimit` every group's judgements may use, listening included, default 0.2; defaults and ranges in `app/service/README.md`, Proactive replies). Unset: the calibrated defaults. | unset (defaults) |
@@ -273,18 +275,33 @@ deployment most often sets; every variable there is, with its default and its ra
 ## Backup and restore
 
 Two things hold all state: the Postgres database and the attachment store (the bucket, or `BLOB_DIR`); a third
-must travel with them: `PROVIDER_KEY_SECRET`, which the providers' saved keys in the database are encrypted under.
+must travel with them: `PROVIDER_KEY_SECRET`, which the providers' saved keys in the database are encrypted under. A fourth must be kept, and
+kept **apart** from them: `TEXT_KEYS`, which opens what people wrote.
 
 - Database: `pg_dump -Fc -d <db> -f af.dump`, restore into an empty database with
   `pg_restore --no-owner --no-acl -d <newdb> af.dump` (the dump carries the three extensions; `--no-acl` leaves out the
   small account's rights, which the new server may not know yet: the next deploy's `migrate` makes the account and gives them).
 - Attachments: copy every object to the new bucket under the same key (or copy `BLOB_DIR`).
 - Start the service against the restored pair with the **same `AUTH_SECRET`** and **the same `PROVIDER_KEY_SECRET`**
-  (without it the providers' saved keys cannot be opened) and the new `APP_ORIGIN`.
+  (without it the providers' saved keys cannot be opened), **the same `TEXT_KEYS`** (without it the service does not start) and the new
+  `APP_ORIGIN`.
 
 Take the database dump first and the objects second: an object without a row is swept later, a row without an
 object is a broken attachment. Rehearsed on the acceptance environment on 2026-11-16
 (`docs/acceptance/batch1/README.md`); nothing is scheduled yet.
+
+## What people write is locked
+
+Words and files are to lie locked in the database and the file store, and only the running service opens them
+(`docs/design/2026-12-23-sealed-at-rest.md`). The key is `TEXT_KEYS`; the service refuses to start without it, and with one that does not
+open what the database holds.
+
+- **A new site:** `openssl rand -base64 32`, then `TEXT_KEYS=1:<what it printed>`. Put it in the password manager before the first start. Nothing else.
+- **An existing one:** set `TEXT_KEYS` the same way **before** deploying the release that first asks for it (migration 175); without it that release
+  does not start, and the one before it goes on serving. The release changes nothing that is stored. What is there is locked later, by the release
+  that also locks new words: its own steps are written here when it comes.
+- **A second key** (the first may have been seen): add it behind a comma with the next number, `1:<old>,2:<new>`. The last one locks from then on; the old
+  one must stay in the list as long as anything is locked with it.
 
 ## Changing the sending domain
 

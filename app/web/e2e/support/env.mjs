@@ -88,6 +88,8 @@ const SERVICE_KEYS = [
   "SWEEP_INTERVAL_MINUTES",
   "HTTP_BODY_TIMEOUT_MS",
   "PROVIDER_KEY_SECRET",
+  "TEXT_KEYS",
+  "TEXT_SEAL",
   "SITE_MODELS",
   "JUDGE",
   "PROACTIVE",
@@ -133,6 +135,8 @@ const SERVICE_KEYS = [
  * one of at least 32 characters). The suite's provider keys are fake too; nothing real is ever sealed with it.
  */
 export const E2E_PROVIDER_KEY_SECRET = "e2e-provider-key-secret-not-a-real-one-0000";
+/** The same for what people write: 32 bytes anybody can work out. */
+export const E2E_TEXT_KEYS = `1:${Buffer.alloc(32, "e2e-text-key-not-a-real-one").toString("base64")}`;
 
 /** The process environment without any service configuration or suite variable, plus `extra`. */
 export function serviceEnv(extra) {
@@ -143,4 +147,4 @@ export function serviceEnv(extra) {
 }
 
 /** Environment for the service's CLI (migrate, invite:create, inbox:list, credits:grant) against the suite's database. */
-export const cliEnv = () => serviceEnv({ DATABASE_URL: e2eDatabaseUrl() });
+export const cliEnv = () => serviceEnv({ DATABASE_URL: e2eDatabaseUrl(), TEXT_KEYS: E2E_TEXT_KEYS });

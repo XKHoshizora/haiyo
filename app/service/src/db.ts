@@ -1,4 +1,5 @@
-import pg from "pg";
+import type pg from "pg";
+import { wordsPool } from "./words/door.ts";
 
 export type Queryable = Pick<pg.Pool, "query">;
 
@@ -61,7 +62,7 @@ export function createDb(
     acquireTimeoutMs = DEFAULT_ACQUIRE_TIMEOUT_MS,
   }: { statementTimeoutMs?: number; acquireTimeoutMs?: number } = {},
 ): Db {
-  const pool = new pg.Pool({
+  const pool = wordsPool({
     connectionString: databaseUrl,
     max: 10,
     statement_timeout: statementTimeoutMs,

@@ -18,12 +18,15 @@ import { CHANGE_KEEP_DAYS, sweepMemoryChanges } from "./memory/sweep.ts";
 import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
 import { askHidden } from "./prompt.ts";
+import { parseTextKeys, useTextKeys } from "./words/lock.ts";
 import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, migrateForDeploy, undoMigration } from "./migrate.ts";
 
 // An error a command does not catch is written as the service's log writes one (log-errors.ts): never a database error's row.
 exitOnUncaught();
 
 loadDotenv({ quiet: true });
+// Commands print and write what people wrote; one that does neither (`migrate`) runs without the keys.
+if (process.env.TEXT_KEYS) useTextKeys(parseTextKeys(process.env.TEXT_KEYS));
 applyConnectTuning(); // the sweep reaches an S3 endpoint and every command a database: the same allowance as the service
 
 const USAGE =

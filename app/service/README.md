@@ -144,6 +144,11 @@ value is never port 0),
 `PROVIDER_KEY_SECRET` (**required**, >= 32 chars: encrypts users' provider API keys at rest; the service refuses to start without it, and changing it makes stored keys unreadable:
 every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
 the provider refused, and the log says why, until its owner saves the key again with `PATCH`; keep the secret with the database backups),
+`TEXT_KEYS` (**required**, a secret: what people write is locked with it, Words are locked where they lie; `1:<32 random bytes in base64>`, as
+`openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. The
+service does not start without it, nor when the database was locked with a key that is not listed or is another one under the same number),
+`TEXT_SEAL` (`read`: locked words are opened and new ones are written open; unset: new words are locked. **Without effect yet**: nothing writes
+locked words before the second part of the change),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
 `openai_chat`|`openai_responses`|`anthropic`|`gemini`, `baseUrl` (a provider's `baseUrl` rule, Model providers: `https`, no
 credentials, a plain host name or address, and no query or fragment, else start-up fails naming the model; used as a
@@ -153,7 +158,7 @@ no secret — a name of at most 64 characters; the key itself is read at each ca
 kept there for that use, else from the variable (Back office, Outside services), so an unset variable no longer stops the
 start: one line says a key is nowhere, and the model is not there to call until one is set; start-up fails naming the model if
 the name is one of the service's own `DATABASE_URL`, `MIGRATION_DATABASE_URL`,
-`AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
+`AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
 DeepSeek model reached through a proxy host needs the key in a variable of its own; the same for a judge channel); two models may share
@@ -674,7 +679,7 @@ change is live for the next one with no restart (a reply keeps the key it starte
 search and pictures are offered only while their key is there, asked each time. A stored value that cannot be opened reads
 as no key (the variable is not used in its place) until it is set again or cleared. A slot the running configuration does
 not have is refused by the lookup and by the commands (400 `secret_slot_refused`); a variable that is one of the service's
-own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, the file store's, mail's and push's) is never
+own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, the file store's, mail's and push's) is never
 read as a key, and start-up refuses every `apiKeyEnv` that names one (the picture engines' included) — but the mail's own,
 `RESEND_API_KEY`, for the slot `mail` alone: its variable is fixed by the code, not named by the configuration, and its value
 goes only to the mail service. The mail's key is read at each delivery (`MAIL_MODE=resend` no longer asks for it at start;
@@ -9224,7 +9229,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   `model`: the name this channel knows the model by, where it differs (a relay that takes only the alias); absent: the site's.
   `apiKeyEnv`: the name of another variable that holds the channel's key, so the JSON carries no secret; start-up fails
   naming it when it is one of the service's own (`DATABASE_URL`, `AUTH_SECRET`,
-  `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
+  `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
   call — the one kept in the back office's 外部服务 for that channel, else the variable (Back office, Outside services); with
   neither, the channel gives no answer (`key_unset`) and one line at start says so.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
