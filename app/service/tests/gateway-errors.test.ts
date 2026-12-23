@@ -149,6 +149,10 @@ describe("upstream refusals and failures become ModelError codes", () => {
     ["OpenAI", "openai_chat", 429, { error: { message: "You exceeded your current quota", type: "insufficient_quota", code: "insufficient_quota" } }],
     ["OpenAI, the newer code", "openai_responses", 429, { error: { message: "No credit", type: "insufficient_quota", code: "credit_balance_exhausted" } }],
     ["Kimi", "openai_chat", 429, { error: { message: "Account balance is insufficient", type: "exceeded_current_quota_error" } }],
+    // A One API / New API relay answers with a refused key's status, in Chinese whatever the caller speaks: only its code tells.
+    ["a relay, the account", "openai_chat", 403, { error: { message: "用户额度不足", type: "new_api_error", code: "insufficient_user_quota" } }],
+    ["a relay, the key's own allowance", "anthropic", 403, { type: "error", error: { message: "预扣费额度失败", type: "new_api_error", code: "pre_consume_token_quota_failed" } }],
+    ["a relay handing on a vendor's own code", "openai_responses", 401, { error: { message: "quota", type: "insufficient_quota" } }],
   ] as const)("%s: an account without money is provider_unpaid, and nothing of the answer is kept", async (_vendor, protocol, status, body) => {
     stub.answer(respond(status, JSON.stringify({ ...body, echo: KEY })));
     const { events, error } = await run(gateway.stream(call(protocol)));
@@ -161,6 +165,13 @@ describe("upstream refusals and failures become ModelError codes", () => {
     for (const type of ["rate_limit_error", "rate_limit_reached_error", "engine_overloaded_error"]) {
       stub.answer(respond(429, JSON.stringify({ error: { message: "slow down: insufficient_quota is another thing", type } })));
       expectModelError((await run(gateway.stream(call("openai_chat")))).error, "provider_unavailable", 429);
+    }
+  });
+
+  it("a 401 or 403 that only mentions the money of another try is still a refused key", async () => {
+    for (const status of [401, 403]) {
+      stub.answer(respond(status, JSON.stringify({ error: { code: "invalid_api_key", message: "insufficient_user_quota", details: { previous: { code: "insufficient_user_quota" } } } })));
+      expectModelError((await run(gateway.stream(call("openai_chat")))).error, "provider_rejected", status);
     }
   });
 
@@ -558,8 +569,8 @@ it("a site's stand-in answers during Retry-After, with dates and seconds measure
     now++;
     expect(current()).toBe("a");
   }
-  // Out of money, by a 402 or by a 429's code: ten minutes at once, not the minute of a busy vendor.
-  for (const [status, body] of [[402, "{}"], [429, '{"error":{"code":"insufficient_quota"}}']] as const) {
+  // Out of money, by a 402 or by the code of a 429 or a 403: ten minutes at once, not the minute of a busy vendor.
+  for (const [status, body] of [[402, "{}"], [429, '{"error":{"code":"insufficient_quota"}}'], [403, '{"error":{"code":"insufficient_user_quota"}}']] as const) {
     stub.answer(respond(status, body));
     await run(ask("a"));
     expect(siteRest.resting(a)?.reason).toBe("provider_unpaid");

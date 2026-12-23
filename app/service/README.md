@@ -1532,8 +1532,8 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 413 | `too_large` | Body over its limit; for uploads also `{"error":"too_large","reason":"quota"}` |
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |
-| 502 | `provider_rejected` | The provider refused the key (it answered 401 or 403), or the provider's saved key cannot be opened (Model providers; save it again) |
-| 502 | `provider_unpaid` | The account at the provider is out of money: it answered 402, or a 429 whose code says so (`providers/probe.ts` `failureOf`) |
+| 502 | `provider_rejected` | The provider refused the key (it answered 401 or 403, and its code does not say the account is empty), or the provider's saved key cannot be opened (Model providers; save it again) |
+| 502 | `provider_unpaid` | The account at the provider is out of money: it answered 402, or a 429, 401 or 403 whose code says so (`providers/probe.ts` `failureOf`) |
 | 502 | `provider_unavailable` | The provider could not be reached or gave no usable answer: another status, a redirect, a timeout, a body over the limit, not JSON |
 | 502 | `thinking_exhausted` | A run's error (as an HTTP answer only from `POST /api/agents/draft-persona`): the model stopped at its output limit having only thought — no answer, though it reasoned. Retryable; charged what the upstream reported, as a failed answer is |
 | 503 | `busy` | A database statement ran past its timeout (the pool's or a search's), no database connection was free in time (`DB_ACQUIRE_TIMEOUT_MS`), or the site-wide search cap is reached. Nothing was changed; try again later |
@@ -4062,7 +4062,7 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 | `anthropic` | `POST /messages` `{"model", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}` | 200, JSON with `type: "message"` |
 | `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
 
-401 or 403 is `key_refused`; an account without money (`failureOf`) is `unpaid`, also where the model list was refused for that and left no
+An account without money (`failureOf`) is `unpaid`, any other 401 or 403 `key_refused`; `unpaid` also where the model list was refused for that and left no
 model to ask; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
 other HTTP answer is `not_detected` with `upstreamStatus`. A failed probe without a response is `failed`; nothing else of an answer is
 kept. Only `present` passes detection for the candidate; the others are shown so that the owner can tick by hand. Cost: up to
@@ -4139,8 +4139,8 @@ A failure, either way: `{"ok": false, "error": "provider_rejected" | "provider_u
 "model_refused", "protocol"?, "upstreamStatus"?: "<HTTP status>", "detail"?}`, with `protocol` the interface it went
 through. A saved key that cannot be opened is `provider_rejected`, with `protocol` only when the body named one; nothing
 is sent. An interface address the saved key was not entered for is `address_not_allowed`, and nothing is sent.
-`model_refused` (with a model only): the provider refused the model on that interface (Calling a model, Failures). 401 or
-403 is `provider_rejected`; an account without money (402, or a 429 whose code says so) `provider_unpaid`; anything else that is not a good answer is `provider_unavailable` (for the model list:
+`model_refused` (with a model only): the provider refused the model on that interface (Calling a model, Failures). An account
+without money (402, or a 429, 401 or 403 whose code says so) is `provider_unpaid`; any other 401 or 403 `provider_rejected`; anything else that is not a good answer is `provider_unavailable` (for the model list:
 anything but a 200 with a JSON body). `upstreamStatus` is the
 provider's HTTP status as a string (`"404"`), present when it answered with one (not for a refused address, an
 unreachable host, a timeout or a redirect): without `model`, a 404 or 405 means the provider has no model list there —
@@ -4550,9 +4550,9 @@ slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker'
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
 
-**Failures** are a `ModelError` with one of six codes and a fixed sentence: 401 or 403 is `provider_rejected`; an account
-without money (402, or a 429 whose code says so) is `provider_unpaid`, which rests a site model ten minutes and passes its reply to the
-backup as a refused key does; a
+**Failures** are a `ModelError` with one of six codes and a fixed sentence: an account without money (402, or a 429, 401 or 403 whose code says so: a relay answers an
+empty account with a refused key's status) is `provider_unpaid`, which rests a site model ten minutes and passes its reply to the
+backup as a refused key does; any other 401 or 403 is `provider_rejected`; a
 refusal of the model on the interface it was called through is `model_refused` (below); any other error status, a
 network failure, silence, a redirect, an oversized answer, and a stream that is malformed or ends without the protocol's
 completion are `provider_unavailable`; the guard's refusal, or a request on an origin the key was not entered for, is

@@ -1134,7 +1134,7 @@ function usageOf(usage: LanguageModelUsage, protocol: Protocol, hits?: number): 
 
 /**
  * Any failure as a `ModelError`, looking through causes: the guard's refusal is `address_not_allowed`; an upstream
- * error status is `provider_rejected` for 401/403, `provider_unpaid` for an account without money and `provider_unavailable` otherwise
+ * error status is `provider_unpaid` for an account without money, else `provider_rejected` for 401/403 and `provider_unavailable` otherwise
  * (providers/probe.ts `failureOf`); everything else (network,
  * timeout, size, a redirect, a stream that is malformed or cut short) is `provider_unavailable`.
  */
