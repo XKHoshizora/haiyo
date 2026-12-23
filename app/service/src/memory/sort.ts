@@ -3,7 +3,7 @@ import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
-import { judgementsOn, memoryJudgementsOn, releaseMemoryJudgement, reserveMemoryJudgement, wentOut } from "../judge/day.ts";
+import { judgementsOn, memoryJudgementsOn, partOf, releaseMemoryJudgement, reserveMemoryJudgement, wentOut } from "../judge/day.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
 import type { Sorted } from "./store.ts";
@@ -158,9 +158,9 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
     // the total: whoever else asks is not memory. Nor anything once the site's day is used up. Its unit is taken before it asks, so two
     // checks racing for the last one ask once (judge/day.ts `reserveMemoryJudgement`).
     const refused = observe
-      ? (await ownerJudgementsUsed(db, deps.ownerId, day)) >= ceiling * config.memory.judgePerOwnerDay
+      ? (await ownerJudgementsUsed(db, deps.ownerId, day)) >= partOf(ceiling, config.memory.judgePerOwnerDay)
         ? "owner_limit"
-        : (await memoryJudgementsOn(db, day)) >= Math.floor(ceiling * config.memory.judgeShare * limit + 1e-9) || (await judgementsOn(db, day)) >= limit
+        : (await memoryJudgementsOn(db, day)) >= partOf(ceiling * config.memory.judgeShare, limit) || (await judgementsOn(db, day)) >= limit
           ? "site_share"
           : null
       : await reserveMemoryJudgement(db, config, deps.ownerId, day, ceiling);

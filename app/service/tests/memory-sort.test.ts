@@ -677,8 +677,8 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 150)", [ownerId, today()]);
     expect(await ask(deps(), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
     expect((await ask(deps())).answers).not.toBeNull();
-    // Half of an odd allowance is a fraction: 2 of 5 is under 2.5, 3 is not.
-    await db.query("update memory_judge_usage set calls = 2 where owner_id = $1", [ownerId]);
+    // Half of an odd allowance is rounded down: of 5 it is 2.
+    await db.query("update memory_judge_usage set calls = 1 where owner_id = $1", [ownerId]);
     expect((await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).answers).not.toBeNull();
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
     // The site: memory's share (0.2 since pictures have one of their own) of 20 is 4, half of it 2.

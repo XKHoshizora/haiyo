@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { siteDay } from "../src/accounts/store.ts";
+import { lockAccount, siteDay } from "../src/accounts/store.ts";
+import type { Tx } from "../src/db.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { proposeUnlocks } from "../src/memory/apply.ts";
 import { newDreamState, runDreamJob } from "../src/memory/dream.ts";
 import { settled } from "../src/memory/stats.ts";
-import { notesFor } from "../src/memory/store.ts";
+import { notesFor, setNewNotes } from "../src/memory/store.ts";
+import { lockRoom } from "../src/memory/write.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -54,6 +56,13 @@ async function sweep(): Promise<void> {
   clock.advance(app.deps.config.memory.dreamSweepMs);
   await memory().idle();
 }
+/** One sweep by itself, on a clock and a stop of the test's own. */
+const sweepWith = (over: { now?: () => number; closing?: AbortSignal }) =>
+  runDreamJob(
+    { db, config: app.deps.config, models: gateway, judge, log: app.log, inFlight: new Set<string>(), conversations: app.deps.conversations, now: over.now ?? (() => clock.now()) },
+    { kind: "sweep", agentId: "sweep", conversationId: "sweep" },
+    { closing: over.closing ?? new AbortController().signal, attempted: () => {}, dream: newDreamState(), enqueue: () => {} },
+  );
 /** The texts the judgement was asked to sort since `from` calls, in order. */
 const sorted = (from = 0): string[] => judge.calls.slice(from).filter((c) => c.questions[0]!.key === "sort").map((c) => c.state.replace(/^笔记：/, ""));
 
@@ -217,11 +226,26 @@ describe("once it answers again", () => {
       return { sort: 0.9 };
     });
     const before = judge.calls.length;
-    const deps = { db, config: app.deps.config, models: gateway, judge, log: app.log, inFlight: new Set<string>(), conversations: app.deps.conversations, now: () => clock.now() };
-    await runDreamJob(deps, { kind: "sweep", agentId: "sweep", conversationId: "sweep" }, { closing: stop.signal, attempted: () => {}, dream: newDreamState(), enqueue: () => {} });
+    await sweepWith({ closing: stop.signal });
     expect(judge.calls).toHaveLength(before + 1);
     // (What was answered is kept: it is paid for.)
     expect([(await row(one.id)).vault, (await row(two.id)).vault]).toEqual([false, true]);
+  });
+
+  it("a pass that has taken as long as there is between two sweeps ends, and the next one goes on where it stopped", async () => {
+    const w = await world();
+    const notes = [await write(w, "喜欢喝美式"), await write(w, "喜欢爬山"), await write(w, "喜欢散步")];
+    let taken = 0;
+    judge.answer(() => {
+      taken += app.deps.config.memory.dreamSweepMs / 2;
+      return { sort: 0.9 };
+    });
+    const before = judge.calls.length;
+    await sweepWith({ now: () => clock.now() + taken });
+    expect(sorted(before)).toEqual(["喜欢喝美式", "喜欢爬山"]);
+    await sweep();
+    expect(sorted(before)).toEqual(["喜欢喝美式", "喜欢爬山", "喜欢散步"]);
+    for (const n of notes) expect(await row(n.id)).toMatchObject({ vault: false, waiting: false });
   });
 });
 
@@ -281,27 +305,38 @@ describe("what never leaves the vault by itself", () => {
   });
 });
 
-describe("a card made while the pass is under way", () => {
-  it("the owner is asked to take the note out just as its judgement comes: theirs is the answer that counts", async () => {
+describe("what the owner is asked or decides while the pass is under way", () => {
+  it.each<[string, (t: Tx, w: World, id: string) => Promise<unknown>]>([
+    ["a card asks them to take the note out", (t, w, id) => proposeUnlocks(t, { ownerId: w.owner.id, agentId: w.agent.id as string }, w.conv, [{ kind: "owner", id }])],
+    [
+      // As PATCH /api/me takes the locks.
+      "they choose the vault for all their new notes",
+      async (t, w) => {
+        await lockAccount(t, w.owner.id);
+        await lockRoom(t, { kind: "owner", ownerId: w.owner.id });
+        await setNewNotes(t, w.owner.id, "vault");
+      },
+    ],
+  ])("%s just as its judgement comes: it is theirs to say, and the note stays", async (_what, decide) => {
     const w = await world();
     const note = await write(w, "不吃香菜");
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     let made!: () => void;
-    const proposed = new Promise<void>((r) => (made = r));
-    const proposing = db.tx(async (t) => {
-      await proposeUnlocks(t, { ownerId: w.owner.id, agentId: w.agent.id as string }, w.conv, [{ kind: "owner", id: note.id }]);
+    const written = new Promise<void>((r) => (made = r));
+    const deciding = db.tx(async (t) => {
+      await decide(t, w, note.id);
       made();
       await held;
     });
-    await proposed;
+    await written;
     judge.answer(answers(0.99));
     const before = judge.calls.length;
-    // The pass does not see the card yet; it asks, and waits for the room to write what came.
+    // The pass does not see it yet; it asks, and waits for the room to write what came.
     const passing = sweep();
     await expect.poll(() => judge.calls.length, { timeout: 10_000 }).toBe(before + 1);
     release();
-    await proposing;
+    await deciding;
     await passing;
     expect(await row(note.id)).toMatchObject({ vault: true, waiting: true });
   });

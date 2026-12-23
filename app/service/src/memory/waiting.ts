@@ -18,8 +18,8 @@ import { lockRoom, settleWaiting, waitingNote, type Room } from "./write.ts";
  * It runs at the end of the sweep that looks for dreams (dream.ts), every `MEMORY.dreamSweepMs`: one request a note, one after another,
  * the oldest first whoever's it is, within half of the owner's judgements of the day and half of memory's of the site's (`lateVerdict`), so
  * that what is written today is still judged at once. One owner's half used up leaves the others' notes their turn. Anything else that
- * leaves a note without a verdict ends the pass until the next sweep: while the model is away that is one request a sweep. Nothing is given
- * up on: a note waits until it is judged.
+ * leaves a note without a verdict ends the pass until the next sweep: while the model is away that is one request a sweep. So does the time
+ * between two sweeps, once a pass has taken it. Nothing is given up on: a note waits until it is judged.
  */
 
 interface Waiting {
@@ -30,14 +30,15 @@ interface Waiting {
   owner_id: string;
 }
 
-/** SQL: an open card asks the owner (`owner`) to take the note (`note`, its id as text) out of the vault. */
-const ON_CARD = (owner: string, note: string): string =>
-  `exists (select 1 from memory_changes c
-            where c.owner_id = ${owner} and c.status = 'pending' and c.ops @> jsonb_build_array(jsonb_build_object('op', 'unlock', 'noteId', ${note})))`;
+/** SQL: the owner (`owner`) has the say about the note (`note`, its id as text), not a judgement: all their new notes go into the vault, or an open card asks them to take this one out. */
+const OWNERS_SAY = (owner: string, note: string): string =>
+  `(exists (select 1 from accounts acc where acc.principal_id = ${owner} and acc.new_notes = 'vault')
+    or exists (select 1 from memory_changes c
+                where c.owner_id = ${owner} and c.status = 'pending' and c.ops @> jsonb_build_array(jsonb_build_object('op', 'unlock', 'noteId', ${note}))))`;
 
 /**
- * Every waiting note that may be judged now, the oldest first: of an owner whose new notes are not all to go into the vault, with an Agent
- * that remembers and reads that room (as for a dream, `liveAgents`), and that no open card asks the owner to take out.
+ * Every waiting note that may be judged now, the oldest first: of an owner with an Agent that remembers and reads that room (as for a
+ * dream, `liveAgents`), and that is not theirs to say (`OWNERS_SAY`).
  */
 async function waitingNotes(q: Queryable): Promise<Waiting[]> {
   const { rows } = await q.query<Waiting>(
@@ -46,12 +47,10 @@ async function waitingNotes(q: Queryable): Promise<Waiting[]> {
              union all
              select 'self', n.id, n.agent_id, p.owner_id, n.created_at
                from (select id, agent_id, created_at from agent_notes where ${WAITING}) n join principals p on p.id = n.agent_id) w
-       left join accounts acc on acc.principal_id = w.owner_id
-      where coalesce(acc.new_notes, 'auto') <> 'vault'
-        and exists (select 1 from agents a join principals p on p.id = a.principal_id
+      where exists (select 1 from agents a join principals p on p.id = a.principal_id
                      where p.owner_id = w.owner_id and a.memory and not a.paused and a.deleted_at is null
                        and case when w.kind = 'owner' then a.shared_notes else a.principal_id = w.room end)
-        and not ${ON_CARD("w.owner_id", "w.id::text")}
+        and not ${OWNERS_SAY("w.owner_id", "w.id::text")}
       order by w.created_at, w.id`,
   );
   return rows;
@@ -62,9 +61,10 @@ async function waitingNotes(q: Queryable): Promise<Waiting[]> {
  * last, so that a note no answer ever comes for holds up nobody else's, and the one request a sweep that finds the model still away is not
  * always the same owner's.
  */
-export async function sortWaiting(deps: Pick<PipelineDeps, "db" | "judge" | "config" | "log">, closing: AbortSignal, unanswered: Set<string>): Promise<void> {
+export async function sortWaiting(deps: Pick<PipelineDeps, "db" | "judge" | "config" | "log" | "now">, closing: AbortSignal, unanswered: Set<string>): Promise<void> {
   const { db, judge, config, log } = deps;
   if (!judgeConfigured(deps)) return;
+  const until = deps.now() + config.memory.dreamSweepMs;
   const waiting = await waitingNotes(db);
   const failed = waiting.filter((w) => unanswered.has(w.id));
   // What waits no more is forgotten.
@@ -76,7 +76,7 @@ export async function sortWaiting(deps: Pick<PipelineDeps, "db" | "judge" | "con
   let kept = 0;
   try {
     for (const w of [...waiting.filter((x) => !unanswered.has(x.id)), ...failed]) {
-      if (closing.aborted) return;
+      if (closing.aborted || deps.now() >= until) return;
       if (spent.has(w.owner_id)) continue;
       const room: Room = w.kind === "owner" ? { kind: "owner", ownerId: w.room } : { kind: "self", agentId: w.room };
       // As it is now: it may have been deleted, locked or written again while the ones before it were asked about.
@@ -94,9 +94,10 @@ export async function sortWaiting(deps: Pick<PipelineDeps, "db" | "judge" | "con
       const { verdict } = got;
       const settled = await db.tx(async (t) => {
         await lockRoom(t, room);
-        // The owner may have been asked about it since the notes were listed (a card is made under this lock too): then their answer decides.
-        const { rows } = await t.query<{ asked: boolean }>(`select ${ON_CARD("$1::uuid", "$2::text")} as asked`, [w.owner_id, w.id]);
-        return !rows[0]!.asked && settleWaiting(t, room, w.id, note.version, verdict);
+        // Asked again under the lock: since the notes were listed the owner may have been asked about it, or have chosen the vault for all
+        // their new ones. Then it is theirs to say.
+        const { rows } = await t.query<{ theirs: boolean }>(`select ${OWNERS_SAY("$1::uuid", "$2::text")} as theirs`, [w.owner_id, w.id]);
+        return !rows[0]!.theirs && settleWaiting(t, room, w.id, note.version, verdict);
       });
       unanswered.delete(w.id);
       if (!settled) continue;
