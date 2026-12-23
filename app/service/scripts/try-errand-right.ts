@@ -21,7 +21,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { recentLines, untold } from "../src/agents/activity.ts";
+import { recentNote } from "../src/agents/activity.ts";
 import { askResultOf } from "../src/agents/replay.ts";
 import { FOLLOW_UP, stateOf, unkept } from "../src/agents/promise.ts";
 import { besideNote, putBeside } from "../src/agents/runtime/beside.ts";
@@ -116,9 +116,8 @@ export function notedRequest(n: Noted, arm: Arm): Request {
     putBeside(parts, { after: lines.length ? [OLD_RECENT, ...lines].join("\n") : "" });
     putBeside(parts, { after: manners && `${OLD_MANNERS}${manners.split("\n").slice(1, -1).join("\n")}` });
   } else {
-    // (In a scene with a report the request shows it: what `recentActivity` leaves out then.)
-    const facts = (n.facts ?? []).filter((f) => !n.reports || untold(f));
-    const before = besideNote(recentLines(facts, 900));
+    // (In a scene with a report the request gives it, and its errand is the scene's one: what `recentNote` leaves out then.)
+    const before = besideNote(recentNote({ facts: n.facts ?? [], budget: 900 }, n.reports ? (n.facts ?? []).flatMap((f) => (typeof f.errandId === "string" ? [f.errandId] : [])) : []));
     putBeside(parts, arm === "now" ? { before, after: manners } : { before: [before, manners].filter((s) => s !== "").join("\n") });
   }
   return {

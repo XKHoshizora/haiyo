@@ -208,25 +208,41 @@ export interface RecentActivity {
   rows: Array<{ at: string }> | null;
 }
 
+/** What the Agent did since it last answered its owner, newest first, and what the note of it may weigh (`recentNote`). */
+export interface RecentFacts {
+  facts: Record<string, unknown>[];
+  budget: number;
+}
+
 /**
- * Whether a fact is news beside a request that shows what the errands came to. One whose report its owner has is there already, with the
- * report's words, where the Agent asked for it or passed it on: told again beside a 「好」 it was the one thing left to answer, and was
- * answered (seen on acceptance on 2026-12-23). One that waits for its owner's word is told: nothing else says so.
+ * Whether a fact is news beside a request that gives the reports of the errands `reported`. One whose report its owner has is there
+ * already, with the report's words, where the Agent asked for it or passed it on: told again beside a 「好」 it was the one thing left to
+ * answer, and was answered (seen on acceptance on 2026-12-23). One that waits for its owner's word is told: nothing else says so.
  */
-export const untold = (fact: Record<string, unknown>): boolean => fact.kind !== "errand" || fact.reported !== true || fact.state === "waiting";
+export const untold = (fact: Record<string, unknown>, reported: ReadonlySet<unknown>): boolean =>
+  fact.kind !== "errand" || fact.reported !== true || fact.state === "waiting" || !reported.has(fact.errandId);
 
 /** Only a marked home with errands enabled needs the visit projection. A queued consultation has no notice
- * yet. The marker must therefore cover the outbox insert too, not just the later arrival of a message.
- * `shown`: the request shows what the Agent's errands came to (`untold`). */
-export async function recentActivity(q: Queryable, agent: AgentRow, recent: RecentActivity, enabled: boolean, budget: number, shown: boolean): Promise<string> {
+ * yet. The marker must therefore cover the outbox insert too, not just the later arrival of a message. */
+export async function recentActivity(q: Queryable, agent: AgentRow, recent: RecentActivity, enabled: boolean): Promise<Record<string, unknown>[]> {
   const rows = recent.rows ?? [];
   if (enabled && recent.visitsSince) {
     const visits = await readActivity(q, agent, { kind: "errand", from: recent.visitsSince, limit: 5 });
-    rows.push(...(shown ? visits.items.filter(untold) : visits.items));
+    rows.push(...visits.items);
     rows.sort((a, b) => b.at.localeCompare(a.at));
   }
-  return recentLines(rows.slice(0, 5), budget);
+  return rows;
 }
+
+/**
+ * The note of those facts for a request that is made: the newest five it does not hold already (`untold`). Asked once the request is
+ * whole, never when it is planned: a report is given with the call that asked for it, which goes when the tools find no room, or for as
+ * long as its errand still listens.
+ */
+export const recentNote = (recent: RecentFacts, reported: readonly string[]): string => {
+  const given = new Set(reported);
+  return recentLines(recent.facts.filter((f) => untold(f, given)).slice(0, 5), recent.budget);
+};
 
 /**
  * What stands before these facts, within the form that says whose words they are not (runtime/beside.ts: they stand in the owner's own

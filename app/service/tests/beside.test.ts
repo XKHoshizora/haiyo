@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recentLines, untold } from "../src/agents/activity.ts";
+import { recentLines, recentNote } from "../src/agents/activity.ts";
 import { besideNote, NOTE, NOTE_END, putBeside } from "../src/agents/runtime/beside.ts";
 import { afterClaim, deliveryStart, withoutDeliveryLabels } from "../src/agents/runtime/deliveries.ts";
 import { mannersNote } from "../src/agents/runtime/prompt.ts";
@@ -43,9 +43,13 @@ describe("a note of the service's beside somebody's words", () => {
   });
 
   it("tells of an errand only what the request does not already hold: one reported on is told there, one that waits for its owner is not", () => {
-    const errand = (state: string, reported: boolean) => ({ kind: "errand", state, reported });
-    expect([errand("over", true), errand("open", true), errand("waiting", true), errand("over", false), errand("open", false)].map(untold)).toEqual([false, false, true, true, true]);
-    expect([{ kind: "talk" }, { kind: "mentioned" }].map(untold)).toEqual([true, true]);
+    const errand = (errandId: string, state: string, reported: boolean) => ({ kind: "errand", errandId, state, reported });
+    const facts = [errand("a", "over", true), errand("b", "open", true), errand("c", "waiting", true), errand("d", "over", false), { kind: "talk" }, { kind: "mentioned" }];
+    const told = (reported: string[]) => recentNote({ facts, budget: 900 }, reported).split("\n").slice(1).map((line) => (JSON.parse(line) as { errandId?: string; kind: string }).errandId ?? (JSON.parse(line) as { kind: string }).kind);
+    expect(told(["a", "b", "c", "d"])).toEqual(["c", "d", "talk", "mentioned"]);
+    // The newest five of what is left: a fact the request holds takes no other's place.
+    expect(told(["b"])).toEqual(["a", "c", "d", "talk", "mentioned"]);
+    expect(told([])).toEqual(["a", "b", "c", "d", "talk"]);
   });
 });
 

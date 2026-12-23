@@ -153,25 +153,28 @@ describe("B11: ask_agent in the replay", () => {
 
   // Seen on acceptance on 2026-12-23: 「好」 after a report came with a note that told of the same errand again and asked not to be repeated,
   // and the note was what the answer spoke of. What the request holds already is not told a second time.
+  /** The owner's 「好」 right after a report, answered under `config`: the request it was. */
+  const answered = async (name: string, config: Config): Promise<ModelCall> => {
+    const { owner, own } = await owned(name);
+    planned = [{ kind: "new", b: await signUp(app, `${name}2`) }];
+    await say(owner, own, "去跟小林说周六的事");
+    const asking = rig();
+    asking.gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
+    expect(await asking.worker.runOnce()).toBe(true);
+    const e = made.at(-1)!;
+    await settleWith(e, ["对方说周六可以。"]);
+    await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and body -> 'report' = 'true'::jsonb", [own])).rowCount).toBe(1);
+    await say(owner, own, "好");
+    const { worker, gateway } = rig(config);
+    gateway.reply("嗯。");
+    expect(await worker.runOnce()).toBe(true);
+    return gateway.calls.at(-1)!;
+  };
+  /** What stands before the owner's word, in the message it is given in: the note, and the word. */
+  const noted = (call: ModelCall): string[] => call.messages.at(-1)!.parts.flatMap((p) => (p.type === "text" ? [p.text] : []));
+
   it("one word after a report is given the report where the ask left it, and no note beside the word", async () => {
-    /** The owner's 「好」 right after a report, answered under `config`: the request it was. */
-    const answered = async (name: string, config: Config): Promise<ModelCall> => {
-      const { owner, own } = await owned(name);
-      planned = [{ kind: "new", b: await signUp(app, `${name}2`) }];
-      await say(owner, own, "去跟小林说周六的事");
-      const asking = rig();
-      asking.gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
-      expect(await asking.worker.runOnce()).toBe(true);
-      const e = made.at(-1)!;
-      await settleWith(e, ["对方说周六可以。"]);
-      await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
-      expect((await db.query("select 1 from messages where conversation_id = $1 and body -> 'report' = 'true'::jsonb", [own])).rowCount).toBe(1);
-      await say(owner, own, "好");
-      const { worker, gateway } = rig(config);
-      gateway.reply("嗯。");
-      expect(await worker.runOnce()).toBe(true);
-      return gateway.calls.at(-1)!;
-    };
     const config = configWith();
     const thanked = await answered("rpn", config);
     expect(askResults(thanked)).toMatchObject([{ status: "done", reports: [{ kind: "final", text: "对方说周六可以。" }] }]);
@@ -181,8 +184,35 @@ describe("B11: ask_agent in the replay", () => {
     // A reply without tools is shown no ask and no report: there the note is the one thing that says what the word is about.
     const bare = await answered("rpm", { ...config, tools: { ...config.tools, enabled: false } });
     expect(askResults(bare)).toEqual([]);
-    const parts = bare.messages.at(-1)!.parts.flatMap((p) => (p.type === "text" ? [p.text] : []));
+    const parts = noted(bare);
     expect([parts.length, parts[0]!.startsWith(NOTE), parts[0]!.endsWith(NOTE_END), parts[0]!.includes('"reported":true'), parts[1]]).toEqual([2, true, true, true, "好"]);
+  });
+
+  // Whether the note leaves an errand out follows what the request came to hold, not what it was going to hold.
+  it("tools that found no room take the report with them: the note tells of the errand then", async () => {
+    const config = configWith();
+    const narrow = await answered("rpw", { ...config, siteModels: config.siteModels.map((m) => ({ ...m, contextTokens: 5000 })) });
+    expect(askResults(narrow)).toEqual([]);
+    expect(JSON.stringify(narrow.messages)).toContain("好的，我去问问。");
+    const parts = noted(narrow);
+    expect([parts.length, parts[0]!.includes('"kind":"errand"'), parts[1]]).toEqual([2, true, "好"]);
+  });
+
+  it("a report of a visit past the time it is given for is told of by the note, and one still given is not told twice", async () => {
+    for (const listening of [true, false]) {
+      const a = await owned(`rpva${listening ? 1 : 2}`);
+      const b = await owned(`rpvb${listening ? 1 : 2}`);
+      const e = await seedErrand(app, { a: a.owner, b: b.owner, x: a.agent.id, y: b.agent.id, state: "open" });
+      await db.tx((t) => addReport(t, { errandId: e.errand.id, side: "target", kind: "final", text: "对方来问过周六的事。" }));
+      await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
+      await db.query("update errands set state = 'done', ended_at = now(), listening_until = now() + make_interval(hours => $2) where id = $1", [e.errand.id, listening ? 1 : -1]);
+      await say(b.owner, b.own, "好");
+      const { worker, gateway } = rig();
+      gateway.reply("嗯。");
+      expect(await worker.runOnce()).toBe(true);
+      const call = gateway.calls.at(-1)!;
+      expect([listening, call.system.includes("对方来问过周六的事。"), noted(call).some((p) => p.includes('"kind":"errand"'))]).toEqual([listening, listening, !listening]);
+    }
   });
 
   // Fix round 3, ruling 4: the replay finds the instruction by what it was — the own conversation and the highest seq of the calls the reply
@@ -212,6 +242,29 @@ describe("B11: ask_agent in the replay", () => {
     expect(askResults(gateway.calls.at(-1)!)).toEqual([
       { about: TOOL_MATERIAL, to: await handle(e.y), status: "done", date: today(), reports: [{ kind: "final", text: "对方说周六可以。" }] },
     ]);
+  });
+
+  it("a reply tried again after its ask had gone out with the owner's next line is replayed with that errand", async () => {
+    const { worker, gateway } = rig();
+    const { owner, own } = await owned("rpj");
+    await say(owner, own, "去跟小林说周六的事");
+    gateway.fail("provider_unavailable", { status: 503 });
+    expect(await worker.runOnce()).toBe(true);
+    const first = (await db.query<{ id: string; seq: string }>("select id, covers_seq::text as seq from agent_runs where conversation_id = $1", [own])).rows[0]!;
+    // The next line went out with it: one instruction, of both.
+    planned = [{ kind: "new", b: await signUp(app, "Rpj2") }];
+    await say(owner, own, "就去问吧");
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
+    expect(await worker.runOnce()).toBe(true);
+    await db.query("update errand_instructions set call_seqs = array[$2::bigint, max_seq] where own_conversation_id = $1", [own, first.seq]);
+    expect((await api(app, owner, "POST", `/api/conversations/${own}/runs/retry`, { runId: first.id })).status).toBe(201);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("已经去问了。");
+    expect(await worker.runOnce()).toBe(true);
+    await settleWith(made[0]!, ["对方说周六可以。"]);
+    await say(owner, own, "后来怎么样了？");
+    gateway.reply("对方说周六可以。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(askResults(gateway.calls.at(-1)!).map((r) => r.status)).toEqual(["done", "done"]);
   });
 
   it("only the thread's latest call in the 2 newest replies that hold one shows reports; older calls {to, status, date}", async () => {

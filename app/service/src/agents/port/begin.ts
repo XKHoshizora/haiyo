@@ -50,6 +50,7 @@ import {
   type Told,
 } from "../runs.ts";
 import { originOnly } from "../origin.ts";
+import { recentNote } from "../activity.ts";
 import type { AgentRow } from "../store.ts";
 import { queueClamp } from "../../errands/basis.ts";
 import { takeFinals } from "../../errands/engine.ts";
@@ -466,7 +467,7 @@ export const beginMethods = {
     // on every protocol and through every tool round, but no reusable system text, history stamp or stored message
     // acquires it.
     const last = context.messages.at(-1);
-    let recent = first.recent ?? "";
+    let recent = first.recent === undefined ? "" : recentNote(first.recent, [...context.reported, ...(first.reported ?? [])]);
     if (recent && last?.role === "user") {
       // Give the conversation its full plan first, even on the attempt without tools. Only the built parts
       // tell us what really fitted (including the album's labels and contents). Spend the remainder at the

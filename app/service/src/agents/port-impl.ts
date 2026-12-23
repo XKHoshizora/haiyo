@@ -609,10 +609,9 @@ export class DbAgentPort implements AgentPort {
       );
       if (readRecent) {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
-        // A reply that may ask is shown what its errands came to: its own by its calls (replay.ts), those that came to it below (`received`).
-        flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget, ask && capable);
+        flagsOf().recent = { facts: await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled), budget };
       }
-      const recent = activity ? flagsOf().recent ?? "" : "";
+      const recent = activity ? flagsOf().recent : undefined;
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
       // An onboarding run (its own conversation, no persona yet) is shown none (`systemPrompt`), so none is read.
@@ -666,10 +665,11 @@ export class DbAgentPort implements AgentPort {
       let removed: RemovedTools | undefined;
       const reports = (side: "target" | "initiator") =>
         receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side);
-      const received = ask ? await reports("target") : "";
+      const visits = ask ? await reports("target") : null;
+      const received = visits?.text ?? "";
       if (received) flagsOf().receivedMaterial = true;
       // An in-site Agent reads what its own errands came to where its ask is replayed; an external one's plan replays no call.
-      const carried = ask && !inSite ? await reports("initiator") : "";
+      const carried = ask && !inSite ? (await reports("initiator")).text : "";
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -1000,7 +1000,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, reported: visits?.errands, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
