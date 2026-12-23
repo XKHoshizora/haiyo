@@ -236,7 +236,10 @@ export const declineWhisper = (whisperId) => request("POST", `/api/whispers/${se
 // ───────── the memory palace: 关于我 (mine, shared by my Agents) and an Agent's own notes and hearsay
 // Note: {id, text, vault, unsure, origin: "review"|"owner"|"hearsay", source: {kind: "agent"|"group"|"manual", title}, createdAt, updatedAt};
 // a room's counts are code points: {notes, used, limit}. Refusals: 422 note_refused, 409 room_full.
+// 关于我 has too, once I allowed a friend to be told something: permits: [{id, words, person: {id, displayName, remark?, handle}, createdAt}],
+// and on a note, toldTo: [person ids].
 export const listMemoryNotes = () => request("GET", "/api/memory/notes");
+export const deleteMemoryPermit = (permitId) => request("DELETE", `/api/memory/permits/${seg(permitId)}`);
 /** body: {text, vault?} → Note */
 export const addMemoryNote = (body) => request("POST", "/api/memory/notes", body);
 /** patch: {text?, vault?} → Note */

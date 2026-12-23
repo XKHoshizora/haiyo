@@ -973,12 +973,17 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-body form { display: flex; }
 .memory-text { margin: 0; overflow-wrap: anywhere; }
 .memory-source { margin: 2px 0 0; font-size: 12.5px; }
-.memory-source .tag { margin-left: 8px; }
+/* A tag may name people (可以告诉 小林、…): a long one takes a second line. */
+.memory-source .tag { margin-left: 8px; height: auto; min-height: 21px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .memory-actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; max-width: 100%; }
 .memory-vault { margin-top: 18px; padding: 10px 12px 12px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--purple-tint); }
 .memory-vault h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
 .memory-vault .memory-row { background: rgba(var(--glass-rgb), 0.7); }
 .memory-vault .memory-rows:empty { display: none; }
+.memory-permits { margin-top: 18px; }
+.memory-permits h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
+/* What I said over two messages stands on two lines. */
+.memory-permits .memory-text { white-space: pre-line; }
 .thinking { font-size: 13px; color: var(--ink-2); }
 .thinking > summary { width: fit-content; cursor: pointer; }
 /* Folded until the reader opens it, its header is the only way in: a 44px target on a touch screen or a narrow one, that

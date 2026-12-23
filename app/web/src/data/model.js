@@ -1849,16 +1849,19 @@ const isNote = (n) =>
   n && typeof n.id === "string" && typeof n.text === "string" && typeof n.createdAt === "string" && n.source && typeof n.source === "object";
 const isHeard = (h) => h && typeof h.id === "string" && typeof h.text === "string" && typeof h.speakerName === "string";
 const count = (n) => (Number.isFinite(n) && n >= 0 ? n : 0);
+const isPermit = (p) => p && typeof p.id === "string" && typeof p.words === "string" && typeof p.createdAt === "string" && typeof p.person?.id === "string" && typeof p.person.displayName === "string";
 
 /**
  * A room as `GET /api/memory/notes` or `GET /api/agents/:id/memory` answers it, with only what the pages read: the notes
  * (vault flag and `unsure` as booleans), the characters used and the room's limit (code points), and for an Agent what it
- * heard with its own count, and whether the Agent's model carries the whole palace (`fits`, true unless the service says false). A malformed answer is no room (null).
+ * heard with its own count, and whether the Agent's model carries the whole palace (`fits`, true unless the service says false). In 关于我,
+ * whom I allowed to be told something (`permits`, none in most rooms), and on a note who may be told that one (`toldTo`, their ids). A
+ * malformed answer is no room (null).
  */
 export function memoryRoomOf(answer) {
   if (!answer || !Array.isArray(answer.notes) || !Number.isFinite(answer.limit)) return null;
   const notes = answer.notes.filter(isNote).map((n) => ({ ...n, vault: n.vault === true, unsure: n.unsure === true }));
-  const room = { notes, used: count(answer.used), limit: answer.limit, maxNotes: Number.isFinite(answer.maxNotes) && answer.maxNotes > 0 ? answer.maxNotes : undefined, fits: answer.fits !== false, hearsay: null, hearsayUsed: 0, hearsayLimit: 0 };
+  const room = { notes, used: count(answer.used), limit: answer.limit, maxNotes: Number.isFinite(answer.maxNotes) && answer.maxNotes > 0 ? answer.maxNotes : undefined, fits: answer.fits !== false, permits: Array.isArray(answer.permits) ? answer.permits.filter(isPermit) : [], hearsay: null, hearsayUsed: 0, hearsayLimit: 0 };
   if (Array.isArray(answer.hearsay)) {
     room.hearsay = answer.hearsay.filter(isHeard).map((h) => ({ ...h, group: h.group && typeof h.group === "object" ? h.group : null }));
     room.hearsayUsed = count(answer.hearsayUsed);
