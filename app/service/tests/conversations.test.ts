@@ -371,7 +371,9 @@ describe("canSend and change events", () => {
     await api(app, a, "DELETE", `/api/friends/${b.id}`);
     expect(await canSend(db, dm, b.id, app.deps.config)).toEqual({ ok: false, reason: "not_friends" });
     await api(app, b, "PUT", `/api/blocks/${a.id}`);
-    expect(await canSend(db, dm, a.id, app.deps.config)).toEqual({ ok: false, reason: "blocked" });
+    // (A block is told to the one who set it; the other reads what was true without it.)
+    expect(await canSend(db, dm, b.id, app.deps.config)).toEqual({ ok: false, reason: "blocked" });
+    expect(await canSend(db, dm, a.id, app.deps.config)).toEqual({ ok: false, reason: "not_friends" });
     expect(await canSend(db, g, a.id, app.deps.config)).toEqual({ ok: true }); // a block does not touch the group
   });
 
