@@ -720,7 +720,6 @@ it.each(["messages", "tokens"])("the speaker still sees the questions it owes wh
   const history = JSON.stringify(call.messages);
   for (const question of questions) {
     expect(history.split(question).length - 1).toBe(1);
-    expect(history.includes(`｜叫你〕${question}`)).toBe(true);
     expect(call.system.includes(question)).toBe(false);
   }
   expect(history.indexOf(questions[1]!)).toBeGreaterThan(history.indexOf(questions[0]!));

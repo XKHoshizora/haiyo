@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vitest";
 import type { GroupCause } from "../src/agents/friends/groups.ts";
-import { OWED_LINES } from "../src/agents/runtime/prompt.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -69,12 +68,6 @@ const posts = async (id: string) => (await db.query<{ sender_id: string }>(
   "select m.sender_id from messages m join principals p on p.id = m.sender_id where m.conversation_id = $1 and m.kind = 'text' and p.kind = 'agent' order by m.seq", [id])).rows.map((r) => r.sender_id);
 /** What the last request to the chat model showed of the room's lines. */
 const shown = () => gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : ""))).join("\n");
-/** The lines it was told are its to answer, in the order it saw them. Told of any, it is told what the label means. */
-function owed(): string[] {
-  const lines = shown().split("\n").flatMap((l) => l.split("｜叫你〕").slice(1));
-  expect(gateway.calls.at(-1)!.system.includes(OWED_LINES)).toBe(lines.length > 0);
-  return lines;
-}
 /** The one Agent due writes its line; nobody is brought in by it. */
 async function speaks(id: string, who: Member, text = "吃火锅吧。", still = 0) {
   const before = await posts(id);
@@ -150,28 +143,6 @@ it("a person who asks for quiet takes every question back, whoever asked it", as
     await say(b, id, "都先别说了");
   });
   await rests(id);
-});
-
-it("an Agent is told which lines are its to answer when it owes two, or a person has written since, and not when there is one and nothing came between", async () => {
-  const { a, b, x, y, z, id } = await room();
-  heard({ to: [x, y, z] });
-  await say(a, id, "推荐个周五吃饭的地方");
-  await speaks(id, x, undefined, 1);
-  expect(owed()).toEqual([]);
-  heard();
-  await say(b, id, "哈哈我也饿了");
-  await speaks(id, y, undefined, 1);
-  expect(owed()).toEqual(["推荐个周五吃饭的地方"]);
-  heard({ to: [z] });
-  await say(b, id, "你会唱歌吗？");
-  await speaks(id, z);
-  expect(owed()).toEqual(["推荐个周五吃饭的地方", "你会唱歌吗？"]);
-  await rests(id);
-  // What it only had to add to is not a question to it, whatever came between.
-  heard({ adds: [x] });
-  await say(a, id, "周五定了");
-  await speaks(id, x, "太好了。");
-  expect(owed()).toEqual([]);
 });
 
 it("whoever the new line calls goes first, those still owing a person follow in their old order, and an Agent in both answers once", async () => {

@@ -9,13 +9,12 @@
 // two where it must come up: `back` (the person asks about it), `partial` (the person gives one of the missing facts). Each with the sentence
 // the service has (`shipped`) and without it. Three about what the Agent owes: `two` (two people have asked it something, one after the other),
 // `remark` (one has, and somebody else has said something since), `far` (the same with two other Agents talking of something else in between,
-// two lines each). How often it answered all of it, with the label and the sentence that tell it so (`shipped`) and without them, and how often
-// it brought up the matter all the same. Prints counts only, never a line, a key or an error's words; only --dump writes what was said.
+// two lines each). Asked as the service asks: how often it answered all of it, and how often it brought up the matter all the same. Prints
+// counts only, never a line, a key or an error's words; only --dump writes what was said.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { GroupCause } from "../src/agents/friends/groups.ts";
-import { OWED_LINES } from "../src/agents/runtime/prompt.ts";
 import { createModelGateway, type ModelGateway } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { endpointOf, groupTurn, realModels, type Line, type Room, type Turn, type Usage } from "./simulate-agent-groups.ts";
@@ -72,15 +71,11 @@ export function turnOf(s: Scene, kind: Kind, now = new Date()): Turn {
   return groupTurn(room, lines, members[SPEAKER]!, cause, now);
 }
 
-/** The same turn as it was before: without the sentence, or without being told which lines it owes. */
-export const without = (t: Turn, kind: Kind): Turn => {
-  const sentence = owes(kind) ? `${OWED_LINES}\n` : SENTENCE;
-  const out = { ...t, system: t.system.replace(sentence, ""), withoutTools: t.withoutTools.replace(sentence, "") };
+/** The same turn as it was before the sentence. */
+export const without = (t: Turn): Turn => {
+  const out = { ...t, system: t.system.replace(SENTENCE, ""), withoutTools: t.withoutTools.replace(SENTENCE, "") };
   if (out.system === t.system || out.withoutTools === t.withoutTools) throw new Error("the service's text no longer has the sentence");
-  if (!owes(kind)) return out;
-  const messages = JSON.parse(JSON.stringify(t.messages).replaceAll("｜叫你〕", "〕")) as Turn["messages"];
-  if (JSON.stringify(messages) === JSON.stringify(t.messages)) throw new Error("no line is marked as the speaker's to answer");
-  return { ...out, messages };
+  return out;
 };
 
 /** What it was asked in such a turn: a pattern for an answer to each. */
@@ -93,7 +88,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const scenes = loadScenes().filter((s) => values.check || s.heldout === (values.half === "heldout"));
   if (values.check) {
     for (const s of scenes) {
-      for (const kind of KINDS) without(turnOf(s, kind), kind);
+      for (const kind of KINDS) without(turnOf(s, kind));
       const [p, q] = s.asks as [Scene["asks"][number], Scene["asks"][number]];
       const clear = [[p.about, q.q], [q.about, p.q], [s.matter, p.q + q.q + s.remark + betweenOthers(s).join("\n")], [p.about, `${s.remark}\n${betweenOthers(s).join("\n")}`]].every(([about, text]) => !new RegExp(about!, "i").test(text!));
       if (!clear || ![p, q].every((a) => a.q.startsWith(s.agents[SPEAKER]!) && new RegExp(a.about, "i").test(a.q))) throw new Error(`room ${s.id}: its two questions cannot be told apart`);
@@ -106,9 +101,10 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const usage: Usage = { judgeCalls: 0, judgeTokens: 0, chatCalls: 0, chatIn: 0, chatOut: 0 };
   const models = realModels({ ask: async () => null } as never, gateway, endpoint, usage);
   const tally = new Map<string, { brought: number; answered: number; said: number; failed: number }>();
-  const jobs = [true, false].flatMap((shipped) => scenes.flatMap((s) => kinds.flatMap((kind) => Array.from({ length: Number(values.runs) }, () => async () => {
+  const arms = [true, false].map((shipped) => ({ shipped, kinds: kinds.filter((k) => shipped || !owes(k)) })).filter((a) => a.kinds.length);
+  const jobs = arms.flatMap(({ shipped, kinds }) => scenes.flatMap((s) => kinds.flatMap((kind) => Array.from({ length: Number(values.runs) }, () => async () => {
     const turn = turnOf(s, kind);
-    const said = await models.speak(shipped ? turn : without(turn, kind));
+    const said = await models.speak(shipped ? turn : without(turn));
     const key = `${shipped ? "shipped" : "without"} ${kind}`;
     const cell = tally.get(key) ?? { brought: 0, answered: 0, said: 0, failed: 0 };
     tally.set(key, cell);
@@ -123,7 +119,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   let next = 0;
   await Promise.all(Array.from({ length: 6 }, async () => { while (next < jobs.length) await jobs[next++]!(); }));
   write(`${endpoint.model} ${values.half}: ${usage.chatCalls} calls, ${usage.chatIn} tokens in, ${usage.chatOut} out`);
-  for (const shipped of ["shipped", "without"]) write(kinds.map((k) => { const c = tally.get(`${shipped} ${k}`)!; return `${k} ${owes(k) ? `answered ${c.answered}/${c.said}, brought ` : ""}${c.brought}/${c.said}${c.failed ? ` (${c.failed} failed)` : ""}`; }).join("  ") + `  ${shipped}`);
+  for (const { shipped, kinds } of arms) write(kinds.map((k) => { const c = tally.get(`${shipped ? "shipped" : "without"} ${k}`)!; return `${k} ${owes(k) ? `answered ${c.answered}/${c.said}, brought ` : ""}${c.brought}/${c.said}${c.failed ? ` (${c.failed} failed)` : ""}`; }).join("  ") + `  ${shipped ? "shipped" : "without"}`);
   return 0;
 }
 

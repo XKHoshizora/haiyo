@@ -25,7 +25,7 @@ import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, closes, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
-import { answeredBy, owedLines, owesPerson, placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
+import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
@@ -151,12 +151,11 @@ export interface Turn { system: string; withoutTools: string; messages: ModelCal
 export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date): Turn {
   const shown = lines.slice(-GROUP_CONTEXT_MESSAGES);
   const answering = shown.find((l) => l.seq === cause.seq) ?? null;
-  const owed = owedLines(cause, shown);
   const language = answering ? detectLanguage(answering.text) ?? undefined : undefined;
   const systemFor = (tools: boolean, mark: string) => {
     const s = agentGroupSystemText(speaker, speaker.owner, room.members, now, ZONE, mark, {
       people: room.people.map((p) => ({ name: labelSafe(p.name), watching: true })), title: room.title, look: "", language, ownerAppellation: null,
-      opening: false, answering, owes: owed.size > 0, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
+      opening: false, answering, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
     });
     return { ...s, text: `${s.text}\n\n${DIAGRAM_LINE_GROUP}`, rest: `${s.rest}\n\n${DIAGRAM_LINE_GROUP}` };
   };
@@ -165,7 +164,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const entries = shown.map((l): ContextEntry => {
     if (l.who === speaker.id) return { role: "assistant", text: l.text, attachments: [] };
     const role = speakerRole(l.who, l.agent ? "agent" : "human", speaker.ownerId);
-    return labelledEntry({ role: "user", text: l.text, attachments: [] }, { name: l.name, handle: l.handle, quoted: false, called: owed.has(l.seq), role: role === "群成员" ? "对方的主人" : role }, mark);
+    return labelledEntry({ role: "user", text: l.text, attachments: [] }, { name: l.name, handle: l.handle, quoted: false, role: role === "群成员" ? "对方的主人" : role }, mark);
   });
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);

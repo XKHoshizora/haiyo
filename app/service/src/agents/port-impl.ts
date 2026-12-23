@@ -113,7 +113,7 @@ import { basisHash } from "../errands/basis.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
-import { askedOf, groupPeople, groupRoster, owedLines, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts } from "./friends/turns.ts";
@@ -1083,7 +1083,6 @@ export class DbAgentPort implements AgentPort {
     // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
     const answer = cause && !opening && !unprompted ? lines.find((l) => l.seq === cause.seq) : null;
     if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
-    const owed = owedLines(cause, lines);
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
     const language = answer ? detectLanguage(answer.text) ?? undefined : undefined;
@@ -1105,7 +1104,7 @@ export class DbAgentPort implements AgentPort {
       ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
           title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
-          people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, owes: owed.size > 0, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+          people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
@@ -1117,7 +1116,7 @@ export class DbAgentPort implements AgentPort {
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {
-        name: l.name, handle: l.handle, quoted: l.quote !== null, called: owed.has(l.seq),
+        name: l.name, handle: l.handle, quoted: l.quote !== null,
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
     });
