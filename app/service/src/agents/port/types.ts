@@ -1,4 +1,5 @@
 // The port’s dependencies, the flags of a live run and the records passed between planning, admission and settlement.
+import type { Learned } from "../../metering/tokens.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { BlobStore } from "../../attachments/blob.ts";
 import type { Config, Protocol } from "../../config.ts";
@@ -468,7 +469,7 @@ export interface PlanSource<M extends Plannable> {
   /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
   windows?: Pick<ReplyWindows, "start">;
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>, viaChat?: boolean): Promise<M | null>;
-  ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
+  ratio(t: Tx, m: M): Promise<{ key: string; learned: Learned }>;
   tools(m: M): boolean;
   /** In-site only: the route it is called on (`routeOf`). An external Agent's own program calls its model, and what a vendor refused there is not known here. */
   route?(m: M): string;
@@ -488,7 +489,7 @@ export interface FirstPlan {
   loaded: LoadedContext;
   covers: number;
   key: string;
-  ratio: number;
+  learned: Learned;
   offer: Offer | null;
   /** The final offer alone cannot say whether the plan had to give up tools to make room for the newest message. */
   removed?: RemovedTools;
@@ -538,7 +539,7 @@ export interface StepPending {
   basis: PlanBasis;
   resolved: ResolvedRun;
   key: string;
-  ratio: number;
+  learned: Learned;
   covers: number;
   offer: Offer | null;
   errandId: string;

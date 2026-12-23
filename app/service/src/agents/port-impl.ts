@@ -299,7 +299,7 @@ export class DbAgentPort implements AgentPort {
       resolve: (t, agent, level, hasAudio, viaChat) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows, hasAudio, viaChat),
       ratio: async (t, m) => {
         const key = ratioKey(m);
-        return { key, ratio: await readRatio(t, key) };
+        return { key, learned: await readRatio(t, key) };
       },
       tools: (m) => m.tools,
       route: (m) => routeOf(m.call),
@@ -585,8 +585,8 @@ export class DbAgentPort implements AgentPort {
       const bare = group && !unasked && (await namePartCalls(t, run.conversationId, agent.namePart, agent.id)) ? agent.namePart : null;
       // The model's learned ratio, read once for the run: the context is planned at it when it is above 1 (`planRatio`),
       // and step 3 corrects by it the input estimate settlement falls back on (never the hold).
-      const { key, ratio } = await source.ratio(t, resolved);
-      const planned = planRatio(ratio);
+      const { key, learned } = await source.ratio(t, resolved);
+      const planned = planRatio(learned, resolved);
 
 
       // What its assignment covers: its last call. Nothing after it is shown, nor reached by its tools — a call meanwhile waits for
@@ -1013,7 +1013,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, learned, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -1074,8 +1074,8 @@ export class DbAgentPort implements AgentPort {
     }
     if (!resolved) return { end: MODEL_GONE };
     const key = ratioKey(resolved);
-    const ratio = await readRatio(t, key);
-    const planned = planRatio(ratio);
+    const learned = await readRatio(t, key);
+    const planned = planRatio(learned, resolved);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     // A notice opens with the room alone. Even a redraft is still answering that notice. Validate it again,
     // but leave the statement the pick saw out of the speaker's history. Older openings already have origin_seq.
@@ -1202,7 +1202,7 @@ export class DbAgentPort implements AgentPort {
       };
     };
     const plain = {
-      ...groupLook, basis: basisOf(state, agent, level), resolved, key, ratio, covers,
+      ...groupLook, basis: basisOf(state, agent, level), resolved, key, learned, covers,
       told: false, forOthers: true, social: notes && { shown: notes.flatMap((m) => ("ref" in m ? [(m as { ref: ShownNote }).ref] : [])) }, mayAsk: false, friend: turn,
       ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
     };
@@ -1368,7 +1368,7 @@ export class DbAgentPort implements AgentPort {
   private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, db } = this.deps;
     const { resolved } = p;
-    const planned = planRatio(p.ratio);
+    const planned = planRatio(p.learned, resolved);
     const now = new Date();
     return onSnapshot(db, async (s) => {
       const guard = await guardState(s, p.errandId, p.revision);
@@ -1412,7 +1412,7 @@ export class DbAgentPort implements AgentPort {
         refs: null,
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
-      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      const plain = { basis: p.basis, resolved, key: p.key, learned: p.learned, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};

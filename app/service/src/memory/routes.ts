@@ -347,7 +347,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     }
     if (resolved === null) return true;
     const found = await loadNotes(db, agent, { place: "own", manners: config.memory.learn.manner === "on" ? config.memory.learn.mannerAt : null });
-    const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))));
+    const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))), resolved);
     // (Task TZ: measured as its own conversation's reply is made — in its owner's zone.)
     return fitNotes(found, "own", await personZone(db, agent.ownerId), ownerName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).fits;
   }

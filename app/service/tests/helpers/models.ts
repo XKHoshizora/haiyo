@@ -286,7 +286,7 @@ export function scriptedGateway(): ScriptedGateway {
       }
       signal.throwIfAborted();
       const finish = finished(step.options.usage ?? null, step.options.truncated ?? false, text, made);
-      if (step.options.sealed !== undefined) finish.assistant = { turn: finish.assistant, sealed: step.options.sealed };
+      if (step.options.sealed !== undefined) finish.assistant = { turn: finish.assistant, reasoning: { type: "reasoning", text: "", providerOptions: { openai: { reasoningEncryptedContent: step.options.sealed } } } };
       // Its own copies: the caller may change what it was handed, and what it passes back is checked against these.
       rounds.push({ assistant: throughJson(finish.assistant), calls: structuredClone(made) });
       awaiting = true;

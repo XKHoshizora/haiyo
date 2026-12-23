@@ -111,7 +111,7 @@ export const isHello = (state: Pick<RunState, "greets">, agent: { persona: strin
  */
 export const profileSource = (profile: ExternalProfile): PlanSource<ExternalProfile> => ({
   resolve: async (_t, agent) => (canReply(agent) ? profile : null),
-  ratio: async () => ({ key: "", ratio: 1 }),
+  ratio: async () => ({ key: "", learned: { ratio: 1, added: 0 } }),
   tools: () => false,
 });
 /**

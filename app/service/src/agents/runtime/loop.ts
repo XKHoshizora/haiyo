@@ -19,27 +19,32 @@ export const UNUSABLE = "这个请求无法执行。";
 /** What a hold counts, for one tool result, besides the result itself (port-impl.ts `roomGrowth`: its id, its name, its JSON). */
 export const RESULT_FRAMING_BYTES = 200;
 /**
- * A result up to this weight is given whole however little room is left (never past `resultMaxWeight`): most tools answer with a few
- * facts — set, stopped, not found, and why —, and an Agent that is not told what its own call came to tells the person the opposite.
- * The plan keeps a tenth of the window free, which is many of these.
+ * The part of a result the model is given when the rounds have taken their room: most tools answer with a few facts — set, stopped, not
+ * found, and why —, and an Agent that is not told what its own call came to tells the person the opposite. It is taken from what the plan
+ * keeps free (tokens.ts `CONTEXT_HEADROOM`), at most half of that in one reply.
  */
-export const WHOLE_RESULT = 400;
+export const LEAST_RESULT = 400;
+export const LEAST_RESULTS_SHARE = 0.5;
 /** What ends a result cut to its weight. */
 export const CUT_MARK = "…（结果太长，后面的省略了）";
+
+/** How the results above are to be read, whatever ended the tools: true of a call that ran, was refused, failed or was never made. */
+const BY_RESULTS = "上面每个工具的结果就是实际情况：办成的就是办成了，被拒绝、失败或没有执行的就是没办成。现在照这些结果回答。";
 
 /**
  * What ended tool use, for the model alone. A call that could not be read was never made, but reaching
  * a limit says nothing about which calls went through. In particular the hold can fall short of another
  * round while the owner still has points. No part of the request or its results belongs in these lines.
- * Each says first that what ran, ran: told only that nothing more could be looked up, models answered that they could not do what
- * they had just done (a reminder set and called impossible, GPT-6 Luna, 2026-12-24).
+ * Each ends with how to read the results: told only that nothing more could be looked up, models answered that they could not do what
+ * they had just done (a reminder set and called impossible, GPT-6 Luna, 2026-12-24). None says that a tool ran: one may end the tools
+ * of a reply whose every call was refused.
  */
 export const FINAL_LINES = {
-  spend: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。本次回复的点数不够再用工具，现在照这些结果回答。",
-  rounds: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。本次回复用工具的轮数已达上限，现在照这些结果回答。",
-  repeat: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。你重复了同一请求，没有再运行，现在照这些结果回答。",
-  malformed: "上面的工具各自的结果就是实际情况：办成的已经办成。有工具调用无法识别，没有执行，现在照这些结果回答。",
-  room: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。这次回复不能再用工具了，现在照这些结果回答。",
+  spend: `本次回复的点数不够再用工具了。${BY_RESULTS}`,
+  rounds: `本次回复用工具的轮数已达上限。${BY_RESULTS}`,
+  repeat: `你重复了同一请求，不用再试了。${BY_RESULTS}`,
+  malformed: `有工具调用无法识别，没有执行。${BY_RESULTS}`,
+  room: `这次回复不能再用工具了。${BY_RESULTS}`,
   // Nothing was reached here: its tools ran, and the round that should have told what came of it said nothing (worker.ts).
   silent: "工具已经运行完，请用自己的话把结果告诉对方。",
 } as const satisfies Record<NonNullable<RunDiagnostics["forced_final"]> | "silent", string>;
@@ -77,19 +82,26 @@ export function canonicalJson(value: unknown): string {
  * provider's id (ids repeat, and may be empty). `admit`: the first time a call is seen it runs ("run"), unless its
  * tool has been run as often as `perTool` allows it (looked up as the tool's own entry; a tool with none has only the
  * round cap) — then "over"; a call run before is a "repeat", and one seen a third time ends the tool phase (`mustEnd`).
- * `roundDone` counts a round that called tools; `exhausted` once `maxRounds` have.
+ * `roundDone` counts a round that called tools; `exhausted` once `maxRounds` have. `acted`: a call changed something, so what was looked
+ * up before it may read otherwise now, and is no repeat (a list, one of its entries stopped, the list again); a call that itself changed
+ * something stays known, and is never run twice.
  */
 export class LoopGuard {
   private readonly seen = new Map<string, number>();
   private readonly ran = new Set<string>();
   private readonly used = new Map<string, number>();
+  private readonly changing = new Set<string>();
   private rounds = 0;
   private repeatedThrice = false;
 
   constructor(private readonly limits: { maxRounds: number; perTool: Readonly<Record<string, number>>; same?: (call: ToolCall) => unknown }) {}
 
+  private keyOf(call: ToolCall): string {
+    return `${call.name}\u0000${canonicalJson(this.limits.same ? this.limits.same(call) : call.input)}`;
+  }
+
   admit(call: ToolCall): "run" | "repeat" | "over" {
-    const key = `${call.name}\u0000${canonicalJson(this.limits.same ? this.limits.same(call) : call.input)}`;
+    const key = this.keyOf(call);
     const times = (this.seen.get(key) ?? 0) + 1;
     this.seen.set(key, times);
     if (times >= 3) this.repeatedThrice = true;
@@ -100,6 +112,15 @@ export class LoopGuard {
     this.used.set(call.name, used + 1);
     this.ran.add(key);
     return "run";
+  }
+
+  acted(call: ToolCall): void {
+    this.changing.add(this.keyOf(call));
+    for (const key of [...this.ran]) {
+      if (this.changing.has(key)) continue;
+      this.ran.delete(key);
+      this.seen.delete(key);
+    }
   }
 
   roundDone(): void {
@@ -181,14 +202,11 @@ export function fitsSchema(input: unknown, schema: Readonly<Record<string, unkno
 /**
  * A tool's output as it goes back to the model, at most `maxWeight` (metering/tokens.ts `weight`): a string longer than
  * that is cut (`cutToWeight`) and ends with `CUT_MARK`; any other value is kept as it is when its JSON text fits, else that
- * text is cut so and sent as a string. With room for nothing but the mark, the mark alone. `left`: what the reply's room still
- * holds, when that is less; a result up to `WHOLE_RESULT` is whole all the same.
+ * text is cut so and sent as a string. With room for nothing but the mark, the mark alone.
  */
-export function cutResult(output: unknown, maxWeight: number, left = maxWeight): unknown {
+export function cutResult(output: unknown, maxWeight: number): unknown {
   const text = typeof output === "string" ? output : (JSON.stringify(output) ?? "null");
-  const own = weight(text);
-  if (own <= Math.min(maxWeight, Math.max(left, WHOLE_RESULT))) return output === undefined ? null : output;
-  maxWeight = Math.min(maxWeight, left);
+  if (weight(text) <= maxWeight) return output === undefined ? null : output;
   return cutToWeight(text, Math.max(0, maxWeight - weight(CUT_MARK))) + CUT_MARK;
 }
 

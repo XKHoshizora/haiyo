@@ -657,6 +657,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "",
     "two of one name: the group scene's title read and the social scene's pair read also return everybody whose name the reply may read (agents/names.ts `everybodyHereSql`), so that two of one name are told apart — a column more, no statement more, no lock more",
   ],
+  [
+    "select ratio, samples, line_samples, est_mean, rep_mean, est_var, est_cov from token_ratios where key = $1",
+    "select ratio, samples from token_ratios where key = $1",
+    "a model's ratio is read with how its count grows (metering/tokens.ts `readRatio`, migration 176): the same one row, no statement more",
+  ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,
