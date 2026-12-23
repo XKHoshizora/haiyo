@@ -996,7 +996,7 @@ function settleUnsent(state, conversationId) {
   for (const p of Object.values(state.pending)) {
     if (p.conversationId !== conversationId || p.status === "sending" || !twinOf(state, p)) continue;
     if (p.attachments || p.attachment) pending = without(pending, p.clientTxn);
-    else if (p.lost && p.status === "failed") pending = { ...pending, [p.clientTxn]: { ...p, status: "checking" } };
+    else if (p.lost && p.status === "failed") pending = { ...pending, [p.clientTxn]: { ...p, status: "checking", lost: "unknown" } };
   }
   return pending === state.pending ? state : { ...state, pending };
 }
@@ -1487,30 +1487,45 @@ export function markSendingAlbum(state, { clientTxn, conversationId, text = "", 
 }
 
 /**
- * Unsent albums kept across a reload (data/unsentAlbums.js) are held again, failed — one being sent when the page went may have been
- * stored: the lookup that follows says (§4.3). Only into a conversation held now, never over an entry held already. Their files are not
- * here (no File survives a reload): each gets a key of its own, so it never meets a chip of this page.
+ * What was unsent before a reload (data/unsent.js) is held again: the words in the composers, and my messages not stored — each asked
+ * about before anything is said of it (`checking`; §4.3), as one may have arrived. Only into a conversation held now and of the stay it was
+ * written in, never over what is held already. No File survives a reload: an album's files get keys of their own, so none meets a chip of
+ * this page, and one file that would have to go up again is said to be gone.
  */
-export function restoreUnsentAlbums(state, albums) {
+export function restoreUnsent(state, { pending: messages, drafts }) {
+  const here = (id, joinedSeq) => id in state.conversations && !(state.conversations[id].joinedSeq > joinedSeq);
   let pending = state.pending;
-  for (const a of albums) {
-    if (!state.conversations[a.conversationId] || a.clientTxn in pending) continue;
-    const entry = {
-      clientTxn: a.clientTxn,
-      conversationId: a.conversationId,
-      text: a.text,
-      replyToSeq: a.replyToSeq ?? null,
-      mentions: a.mentions,
-      attachment: null,
-      attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })),
-      at: a.at,
-      afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
-      status: "sending",
-      error: null,
+  for (const a of messages) {
+    if (!here(a.conversationId, a.joinedSeq) || a.clientTxn in pending) continue;
+    const fileGone = a.file && (!a.attachment || a.error?.code === "stale");
+    pending = {
+      ...pending,
+      [a.clientTxn]: {
+        clientTxn: a.clientTxn,
+        conversationId: a.conversationId,
+        text: a.text,
+        replyToSeq: a.replyToSeq ?? null,
+        mentions: a.mentions,
+        attachment: a.attachment ?? null,
+        ...(a.attachments ? { attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })) } : {}),
+        ...(a.file ? { file: a.file } : {}),
+        ...(typeof a.errandReplyOf === "string" ? { errandReplyOf: a.errandReplyOf } : {}),
+        ...(a.lost === "unknown" || a.lost === "absent" ? { lost: a.lost } : {}),
+        at: a.at,
+        afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
+        status: "checking",
+        error: fileGone ? { code: "expired", reason: null } : a.error ?? { code: "network_error", reason: null },
+      },
     };
-    pending = { ...pending, [a.clientTxn]: failedEntry(entry, (a.status === "failed" && a.error) || { code: "network_error" }, "unknown") };
   }
-  return pending === state.pending ? state : { ...state, pending };
+  let next = pending === state.pending ? state : { ...state, pending };
+  for (const [id, d] of Object.entries(drafts)) {
+    if (!here(id, d.joinedSeq) || id in next.drafts) continue;
+    next = setDraft(next, id, d.text, d.mentions);
+    if (d.quote !== undefined) next = setStagedQuote(next, id, d.quote);
+    if (d.question !== undefined) next = setReplyTo(next, id, d.question);
+  }
+  return next;
 }
 
 /** The album's expired files uploaded again: `replaced` maps an old id to the new upload `{id, name, size, inline}`. */
@@ -1553,24 +1568,29 @@ function refillWith(state, p, items) {
 }
 
 /**
- * What a failed staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, or a
- * 400 (its upload was swept: the service says only `invalid_request`) —, else 重试 (fix round 1, F5-F6).
+ * What a failed staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, or its
+ * upload is gone (`uploadGone`) —, else 重试 (fix round 1, F5-F6).
  */
 export function stagedFileOffers(error) {
-  return retryHopeless(error) || error?.code === "bad_mentions" || error?.code === "invalid_request" ? ["revise", "discard"] : ["retry", "discard"];
+  return retryHopeless(error) || error?.code === "bad_mentions" || uploadGone(error) ? ["revise", "discard"] : ["retry", "discard"];
 }
+
+/** The upload of a failed file message cannot be sent any more: swept (the service says only `invalid_request`), or never finished before a reload. */
+const uploadGone = (error) => error?.code === "invalid_request" || error?.code === "expired";
 
 /**
  * A refused staged file goes back to its (empty) composer as the chip `key` (`mime`, `thumb`): uploaded with its id after a stale
- * mention; failed after a 400, its 重试 uploading the kept file again. Its quote, caption and mentions as an album's (`refillAlbum`).
+ * mention; failed after a 400, its 重试 uploading the kept file again. Its quote, caption and mentions as an album's (`refillAlbum`) —
+ * alone, with the line that says so, when its upload is gone and the file is not `kept` here either (a reload lets every File go).
  */
-export function refillFile(state, clientTxn, { key, mime = null, thumb = null }) {
+export function refillFile(state, clientTxn, { key, mime = null, thumb = null, kept = true }) {
   const p = state.pending[clientTxn];
   if (!p?.file || p.status !== "failed") return state;
+  if (!kept && (!p.attachment || uploadGone(p.error))) return setStagedNotice(refillWith(state, p, []), p.conversationId, lostFilesText(1));
   const { name, size } = p.attachment ?? p.file;
   if (!p.attachment) return refillWith(state, p, [{ key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: p.error }]);
   const item =
-    p.error?.code === "invalid_request"
+    uploadGone(p.error)
       ? { key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
       : { key, name, size, mime, thumb, status: "done", progress: 1, id: p.attachment.id, inline: Boolean(p.attachment.inline), error: null };
   return refillWith(state, p, [item]);
@@ -1705,14 +1725,16 @@ export function setDraft(state, conversationId, text, mentions = []) {
 }
 
 /**
- * Forgets everything the service said (on stop / sign-out) but keeps this account's drafts and unsent
- * messages; one still in flight becomes failed (a retry reuses its clientTxn, so it cannot double) — and whether it is
- * stored is not known, unless its file was still going up: nothing had been posted then.
+ * An unsent entry as it stands when nobody waits for its answer any more (a sign-out, the page goes): failed (a retry reuses its
+ * clientTxn, so it cannot double) — and whether it is stored is not known, unless its file was still going up: nothing had been posted then.
  */
+export const interrupted = (p) => (p.status === "failed" ? p : failedEntry(p, p.error ?? { code: "network_error" }, p.upload || p.status === "checking" ? p.lost : "unknown"));
+
+/** Forgets everything the service said (on stop / sign-out) but keeps this account's drafts and unsent messages (`interrupted`). */
 export function resetKeepingDrafts(state) {
   const pending = {};
   for (const [k, p] of Object.entries(state.pending)) {
-    const kept = p.status === "failed" ? p : failedEntry(p, p.error ?? { code: "network_error" }, p.upload ? p.lost : "unknown");
+    const kept = interrupted(p);
     // An album's previews were object URLs, revoked at sign-out (actions.js `reset`): none is kept (fix round 1, F1).
     pending[k] = kept.attachments ? { ...kept, attachments: kept.attachments.map((a) => (a.thumb ? { ...a, thumb: null } : a)) } : kept;
   }

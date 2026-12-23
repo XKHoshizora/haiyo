@@ -32,6 +32,7 @@ function fakeLayer() {
   return {
     start: vi.fn(),
     stop: vi.fn(),
+    forgetUnsent: vi.fn(),
     retire: vi.fn(() => {
       retired = true;
     }),
@@ -819,6 +820,7 @@ describe("session lifecycle", () => {
     await screen.findByRole("button", { name: "登录" });
     expect(api.signOut).toHaveBeenCalledTimes(1);
     expect(layers[0].stop).toHaveBeenCalledTimes(1);
+    expect(layers[0].forgetUnsent).toHaveBeenCalledTimes(1); // (nothing I had not sent stays in the browser: unsent.test.js)
     expect(place()).toBe("/signin");
     expect(screen.queryByText(EXPIRED_NOTICE)).toBeNull();
   });

@@ -166,7 +166,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const memberKey = conv.members.join(",");
   const refill = state.refills?.[conv.id] ?? null;
 
-  // Drafts live in the data layer per conversation: written after a pause, and at once when the chat changes or closes — and at
+  // Drafts live in the data layer per conversation: written after a pause, and at once when the chat changes or closes, or the page
+  // goes or is hidden (it may be loaded again: data/unsent.js) — and at
   // once when the box goes from empty to holding words or back, so the data layer always knows whether the composer is occupied
   // (an album refused meanwhile is given back only to an empty one: data/model.js `composerEmpty`; fix round 1, F1).
   const publishedEmpty = useRef(draft.text === "");
@@ -187,6 +188,14 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if ((held.text === "") !== publishedEmpty.current) saveDraft();
   };
   useEffect(() => saveDraft, [conv.id, saveDraft]);
+  useEffect(() => {
+    window.addEventListener("pagehide", saveDraft);
+    document.addEventListener("visibilitychange", saveDraft); // (Coming back finds nothing left to save.)
+    return () => {
+      window.removeEventListener("pagehide", saveDraft);
+      document.removeEventListener("visibilitychange", saveDraft);
+    };
+  }, [saveDraft]);
 
   useEffect(() => {
     const next = draftOf(state.drafts?.[conv.id]);

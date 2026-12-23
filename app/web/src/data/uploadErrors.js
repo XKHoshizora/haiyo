@@ -19,6 +19,9 @@ export function failureText(error) {
       return "网络连接失败，请检查网络后重试";
     case "stale":
       return "会话状态已变化，请重新发送";
+    // Its file is not at the service, nor here any more (the page was loaded again before it had gone up).
+    case "expired":
+      return "附件已失效，请重新选择文件";
     default:
       return "文件未能发送，请稍后重试";
   }

@@ -46,7 +46,7 @@ if (typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototy
   };
 }
 
-// My unsent albums are kept across a reload in the tab's sessionStorage (src/data/unsentAlbums.js). A jsdom file's tests share one
+// My drafts and unsent messages are kept across a reload in the tab's sessionStorage (src/data/unsent.js). A jsdom file's tests share one
 // storage: what one test left unsent must not come back in the next one's data layer as if the page had been reloaded.
 afterEach(() => {
   const storage = globalThis.sessionStorage;

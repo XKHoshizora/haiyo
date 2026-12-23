@@ -71,7 +71,7 @@ import {
   markReadDone,
   markReading,
   markSending,
-  markSent,
+
   markUploading,
   noteGreeting,
   mayWhisper,
@@ -267,8 +267,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
             arrived(p.clientTxn, res.message);
             found += 1;
           } else if (now.status !== "sending") {
-            // (重试 pressed meanwhile is a send of its own: what becomes of it is said there.)
-            setModel(markFailed(getModel(), p.clientTxn, now.error ?? res.error ?? dropped("network_error"), { lost: res.error ? "unknown" : "absent", askedAt: res.askedAt }));
+            // (重试 pressed meanwhile is a send of its own: what becomes of it is said there.) Not known now either: as it was.
+            setModel(markFailed(getModel(), p.clientTxn, now.error ?? dropped("network_error"), { lost: now.lost && !res.error ? "absent" : now.lost, askedAt: res.askedAt }));
           }
         }),
     );
@@ -847,7 +847,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
   async function reviseAsking(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (p?.status !== "failed" || (p.file && !p.attachment && !retryHopeless(p.error))) return { ok: false, error: dropped("not_found") };
+    if (p?.status !== "failed" || (p.file && !p.attachment && !stagedFileOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
     const token = tokenFor(p.conversationId);
     const found = await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
@@ -870,7 +870,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const mime = typeof file?.type === "string" && file.type !== "" ? file.type : null;
     const thumb = file && mime?.startsWith("image/") ? objectUrl(file) : null;
     if (file) stagedFiles.set(key, { file, thumb });
-    setModel(refillFile(getModel(), clientTxn, { key, mime, thumb }));
+    setModel(refillFile(getModel(), clientTxn, { key, mime, thumb, kept: Boolean(file) }));
     return { ok: true };
   }
 

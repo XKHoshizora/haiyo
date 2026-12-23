@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDataLayer } from "../src/data/store.jsx";
 import { toView } from "../src/data/viewmodel.js";
-import { ANN, ATT, D1, G1, ME_ID, apiError, deferred, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, settle, syncOf, wire } from "./fixtures.js";
+import { ANN, ATT, D1, G1, ME, ME_ID, apiError, deferred, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, settle, syncOf, wire } from "./fixtures.js";
 import { album } from "./albums.js";
 
 const NOW = 1_700_000_000_000;
@@ -183,6 +183,217 @@ describe.each(KINDS)("$kind whose answer is lost", ({ route, send, stored }) => 
     await env.reconnect();
     expect(env.api.sentByTxn).not.toHaveBeenCalled();
     expect(env.last()).toMatchObject({ id: "tx:tx-1", status: "failed" });
+  });
+});
+
+// ───────── a reload of the page: a second data layer over the same storage
+
+/** A browser's sessionStorage, as far as the data layer uses it. */
+const memoryStorage = () => {
+  const items = new Map();
+  return { getItem: (k) => (items.has(k) ? items.get(k) : null), setItem: (k, v) => items.set(k, String(v)), removeItem: (k) => items.delete(k), items };
+};
+const KEY = `haiyo.unsentAlbums.${ME_ID}`;
+
+describe.each(KINDS)("$kind unsent when the page is loaded again", ({ route, send, stored }) => {
+  it("still being sent then, and stored: it is the message", async () => {
+    const storage = memoryStorage();
+    void send(await loaded({ storage }));
+    await settle();
+    await settle();
+    const again = await loaded({ storage, api: { sentByTxn: vi.fn(async () => ({ message: stored() })) } });
+    expect(again.api.sentByTxn).toHaveBeenCalledWith(D1, "tx-1");
+    expect(again.rows()).toEqual([...before, ["m4", "sent"]]);
+    expect(storage.items.size).toBe(0);
+  });
+
+  it("not stored: it is asked about before it is shown as failed, and 重试 sends the same key and the same content", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, api: { [route]: vi.fn(async () => Promise.reject(lost())) } });
+    await send(first);
+    const asked = deferred();
+    const again = await loaded({ storage, api: { sentByTxn: vi.fn(() => asked.promise) } });
+    expect(again.last()).toMatchObject({ id: "tx:tx-1", status: "sending" });
+    asked.reject(notFound());
+    await settle();
+    expect(again.last()).toMatchObject({ id: "tx:tx-1", status: "failed" });
+    void again.actions.retrySend("tx-1");
+    const [id, body] = first.api[route].mock.calls[0];
+    const { fresh: _first, ...same } = body;
+    expect(again.api[route]).toHaveBeenCalledWith(id, same);
+    expect(again.up.calls).toHaveLength(0);
+  });
+
+  it("whether it is stored cannot be asked yet: it says so, and is asked about once the connection is back", async () => {
+    const storage = memoryStorage();
+    const nobodyAnswers = { [route]: vi.fn(async () => Promise.reject(lost())), sentByTxn: vi.fn(async () => Promise.reject(lost())) };
+    await send(await loaded({ storage, api: nobodyAnswers }));
+    const again = await loaded({ storage, api: { sentByTxn: vi.fn(async () => Promise.reject(lost())) } });
+    expect(again.last()).toMatchObject({ id: "tx:tx-1", status: "failed", unsure: true });
+    again.api.sentByTxn.mockImplementation(async () => ({ message: stored() }));
+    await again.reconnect();
+    expect(again.rows()).toEqual([...before, ["m4", "sent"]]);
+  });
+
+  it("refused outright before the reload: it is still there, with what refused it", async () => {
+    const storage = memoryStorage();
+    await send(await loaded({ storage, api: { [route]: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) } }));
+    const again = await loaded({ storage, api: { sentByTxn: vi.fn(async () => Promise.reject(lost())) } });
+    expect(again.last()).toMatchObject({ id: "tx:tx-1", status: "failed", error: { code: "rate_limited" } });
+    expect(again.last().unsure ?? false).toBe(false);
+  });
+
+  it("删除 is for good", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, api: { [route]: vi.fn(async () => Promise.reject(lost())) } });
+    await send(first);
+    first.actions.discardFailed("tx-1");
+    expect((await loaded({ storage })).rows()).toEqual(before);
+  });
+});
+
+describe("what one file left unsent offers after a reload", () => {
+  const one = KINDS[1];
+
+  it("its upload is gone at the service: 编辑 gives back its words and says the file must be picked again", async () => {
+    const storage = memoryStorage();
+    await one.send(await loaded({ storage, api: { sendMessage: vi.fn(async () => Promise.reject(lost())) } }));
+    const again = await loaded({ storage, api: { sendMessage: vi.fn(async () => Promise.reject(apiError(400, "invalid_request"))) } });
+    await again.actions.retrySend("tx-1");
+    expect(again.last()).toMatchObject({ status: "failed", offers: ["revise", "discard"] });
+    await expect(again.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(again.view().refills[D1]).toMatchObject({ text: "看" });
+    expect(again.view().staged[D1]).toMatchObject({ items: [], notice: { text: "1 个附件已失效，请重新选择文件" } });
+    expect(again.rows()).toEqual(before);
+  });
+
+  it("its file was still going up again: nothing pretends it can go on, 编辑 gives back its words", async () => {
+    const storage = memoryStorage();
+    const kept = { clientTxn: "tx-9", conversationId: D1, text: "看", replyToSeq: null, mentions: [], file: { name: "a.pdf", size: 100 }, at: NOW, afterSeq: 3, error: { code: "network_error", reason: null } };
+    storage.setItem(KEY, JSON.stringify({ pending: [kept], drafts: {} }));
+    const again = await loaded({ storage });
+    expect(again.last()).toMatchObject({ id: "tx:tx-9", status: "failed", offers: ["revise", "discard"] });
+    await expect(again.actions.reviseFailed("tx-9")).resolves.toMatchObject({ ok: true });
+    expect(again.view().refills[D1]).toMatchObject({ text: "看" });
+    expect(again.view().staged[D1]).toMatchObject({ items: [], notice: { text: "1 个附件已失效，请重新选择文件" } });
+  });
+});
+
+describe("the words in the composer when the page is loaded again", () => {
+  const mentions = [{ id: ANN, start: 0, length: 3 }];
+
+  it("come back in their conversation, with the picked mentions and what they reply to", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage });
+    first.actions.setDraft(G1, "@小安 在写", mentions);
+    first.actions.setDraft(D1, "只是几个字");
+    first.actions.setQuote(D1, 2);
+    const again = await loaded({ storage });
+    expect(again.view().drafts).toEqual({ [G1]: { text: "@小安 在写", mentions }, [D1]: "只是几个字" });
+    expect(again.view().staged[D1]).toMatchObject({ quoteSeq: 2 });
+  });
+
+  it("sent or deleted, they do not", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, api: { sendMessage: vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "在写") })) } });
+    first.actions.setDraft(D1, "在写");
+    await first.actions.sendStaged(D1, "在写");
+    first.actions.setDraft(D1, "");
+    expect(storage.items.size).toBe(0);
+  });
+
+  it("the answer to a question card stays an answer to that card", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage });
+    first.actions.setReplyTo(D1, "errand-1");
+    first.actions.setDraft(D1, "可以");
+    expect((await loaded({ storage })).view().replyTo).toEqual({ [D1]: "errand-1" });
+  });
+
+  it("a conversation that is gone meanwhile, or that I left and joined again, takes them along", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, api: { sendMessage: vi.fn(async () => Promise.reject(lost())) } });
+    first.actions.setDraft(D1, "一对一里的字");
+    first.actions.setDraft(G1, "群里的字");
+    await first.actions.sendText(G1, "群里没发出去的");
+    const rejoined = () => syncOf([group(G1, { lastSeq: 60, joinedSeq: 55 })], range(G1, 56, 60));
+    const again = await loaded({ storage, sync: rejoined });
+    expect(again.view().drafts).toEqual({});
+    expect(again.model().pending).toEqual({});
+    expect(storage.items.size).toBe(0);
+  });
+});
+
+describe("whose they are", () => {
+  const OTHER = "00000000-0000-4000-8000-0000000000af";
+  const write = async (env) => {
+    env.actions.setDraft(D1, "在写");
+    await env.actions.sendText(D1, "没发出去的");
+  };
+  const lostSend = { sendMessage: vi.fn(async () => Promise.reject(lost())) };
+
+  it("another account in the same tab sees nothing of them, and does not remove them", async () => {
+    const storage = memoryStorage();
+    await write(await loaded({ storage, api: lostSend }));
+    const theirs = () => ({ ...loadedSync(), me: { ...ME, id: OTHER } });
+    const other = await loaded({ storage, sync: theirs });
+    expect(other.view().drafts).toEqual({});
+    expect(other.model().pending).toEqual({});
+    other.actions.setDraft(D1, "别人写的");
+    const again = await loaded({ storage });
+    expect(again.view().drafts).toEqual({ [D1]: "在写" });
+    expect(again.last()).toMatchObject({ id: "tx:tx-1" });
+  });
+
+  it("the session ends: nothing of them is left in the browser, not even what the composer writes as it closes; signed in again in this tab, they are still in the box", async () => {
+    const storage = memoryStorage();
+    const env = await loaded({ storage, api: lostSend });
+    await write(env);
+    expect(storage.items.size).toBe(1);
+    env.layer.forgetUnsent();
+    env.actions.setDraft(D1, "在写的最后几个字");
+    expect(storage.items.size).toBe(0);
+    env.layer.stop();
+    env.layer.start();
+    await settle();
+    expect(env.view().drafts).toEqual({ [D1]: "在写的最后几个字" });
+    expect(storage.items.size).toBe(1);
+  });
+});
+
+describe("a storage that cannot be counted on", () => {
+  it("one that refuses everything: typing and sending go on as ever", async () => {
+    const no = () => {
+      throw new Error("refused");
+    };
+    const env = await loaded({ storage: { getItem: no, setItem: no, removeItem: no }, api: { sendMessage: vi.fn(async () => Promise.reject(lost())) } });
+    env.actions.setDraft(D1, "在写");
+    await expect(env.actions.sendText(D1, "你好")).resolves.toMatchObject({ ok: false });
+    expect(env.view().drafts).toEqual({ [D1]: "在写" });
+    expect(env.last()).toMatchObject({ id: "tx:tx-1", status: "failed" });
+  });
+
+  it("one that is full keeps no older words in place of the newest", async () => {
+    const storage = memoryStorage();
+    const env = await loaded({ storage });
+    env.actions.setDraft(D1, "旧的");
+    storage.setItem = () => {
+      throw new Error("full");
+    };
+    env.actions.setDraft(D1, "新的");
+    expect(storage.items.size).toBe(0);
+  });
+
+  it("what an older version of the page kept (albums alone, in a list) still loads; anything else is passed over", async () => {
+    const storage = memoryStorage();
+    const files = [ATT(1, { name: "a.pdf", size: 100 }), ATT(2, { name: "b.pdf", size: 100 })].map(({ id, name, size, inline }) => ({ id, name, size, inline, mime: null }));
+    const old = { clientTxn: "tx-7", conversationId: D1, text: "看", replyToSeq: null, mentions: [], attachments: files, at: NOW, afterSeq: 3, status: "sending", error: null };
+    storage.setItem(KEY, JSON.stringify([old, { clientTxn: "x" }, null]));
+    const again = await loaded({ storage });
+    expect(again.api.sentByTxn).toHaveBeenCalledWith(D1, "tx-7");
+    expect(again.rows()).toEqual([...before, ["tx:tx-7", "failed"]]);
+    storage.setItem(KEY, JSON.stringify({ pending: "?", drafts: { [D1]: 3, [G1]: { text: "好", mentions: "?" } } }));
+    expect((await loaded({ storage })).view().drafts).toEqual({ [G1]: "好" });
   });
 });
 
