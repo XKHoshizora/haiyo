@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { lockAccount } from "../src/accounts/store.ts";
-import { lockRoom } from "../src/memory/write.ts";
-import { applyOps, confirmChange, discardChange, proposeUnlocks, undoChange, vaultKey } from "../src/memory/apply.ts";
+import { listRoomExact, lockRoom, settleWaiting, waitingNote } from "../src/memory/write.ts";
+import { applyDream, applyOps, confirmChange, discardChange, proposeUnlocks, undoChange, vaultKey, type DreamOp } from "../src/memory/apply.ts";
 import type { Op } from "../src/memory/ops.ts";
-import { listAgentNotes, listOwnerNotes, notesFor, type NoteKind, type Rooms } from "../src/memory/store.ts";
+import { listAgentNotes, listOwnerNotes, notesFor, type NoteKind, type Rooms, type Sorted } from "../src/memory/store.ts";
 import { api, group, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -54,7 +54,7 @@ type Over = {
   sharedNotes?: boolean;
   kinds?: ReadonlySet<NoteKind>;
   status?: "applied" | "pending";
-  vaults?: Map<string, { vault: boolean; unsure: boolean }>;
+  vaults?: Map<string, Sorted>;
   duplicates?: ReadonlySet<string>;
   rooms?: Rooms;
 };
@@ -1045,5 +1045,159 @@ describe("after the final wave", () => {
     expect(await db.tx((t) => confirmChange(t, w.ownerId, only!.changeId!, ROOMS, none))).toBe("stale");
     expect((await changeRow(only!.changeId!)).status).toBe("discarded");
     expect((await ownerNotes(w)).map((n) => n.text)).toEqual(["喜欢烤鸭"]);
+  });
+});
+
+describe("a note that waits for its judgement (memory/waiting.ts)", () => {
+  const WAITS: Sorted = { vault: true, unsure: false, waiting: true };
+  const PRIVATE: Sorted = { vault: true, unsure: false };
+  /** A note nobody could judge when it was written. */
+  const waitingSeed = async (w: World, kind: NoteKind, text: string): Promise<string> => {
+    const id = await seed(w, kind, text);
+    await db.query(`update ${kind === "owner" ? "owner_notes" : "agent_notes"} set sort_waiting_at = updated_at where id = $1`, [id]);
+    return id;
+  };
+  /** The late judgement of an owner's note, as waiting.ts writes it. */
+  const judged = async (w: World, id: string, verdict: Sorted): Promise<void> => {
+    const room = { kind: "owner" as const, ownerId: w.ownerId };
+    const version = (await waitingNote(db, room, id))!.version;
+    expect(
+      await db.tx(async (t) => {
+        await lockRoom(t, room);
+        return settleWaiting(t, room, id, version, verdict);
+      }),
+    ).toBe(true);
+  };
+  const dream = async (w: World, ops: DreamOp[], ids: Record<string, string>, vaults = new Map<string, Sorted>()) => {
+    const read = new Map((await listRoomExact(db, { kind: "owner", ownerId: w.ownerId })).map((e) => [e.note.id, e.updatedAt]));
+    const refs = new Map(Object.entries(ids).map(([r, id]) => [r, ref("owner", id)]));
+    return db.tx((t) =>
+      applyDream(t, { ownerId: w.ownerId, agentId: w.agentId, sharedNotes: true, kinds: BOTH }, ops, refs, {
+        conversationId: w.conv,
+        status: "applied",
+        vaults,
+        checked: new Set(ops.map((_, i) => i)),
+        read,
+        resorted: new Map(),
+        rooms: ROOMS,
+      }),
+    );
+  };
+  const seen = async (w: World) => (await ownerNotes(w)).map((n) => [n.text, n.vault, n.waiting]);
+
+  it("a replace nobody could judge waits, and so does one of a note that waits; a text that is in the vault by a rule waits for nothing", async () => {
+    const w = await world();
+    const a = await seed(w, "owner", "喜欢喝茶", { vault: false });
+    const b = await waitingSeed(w, "owner", "住在城东");
+    const c = await waitingSeed(w, "owner", "养了一只猫");
+    await run(
+      w,
+      [{ op: "replace", ref: "a", text: "喜欢喝绿茶" }, { op: "replace", ref: "b", text: "住在城西" }, { op: "replace", ref: "c", text: "养了两只猫" }],
+      new Map([["a", ref("owner", a)], ["b", ref("owner", b)], ["c", ref("owner", c)]]),
+      { vaults: new Map([[vaultKey("owner", "喜欢喝绿茶"), WAITS], [vaultKey("owner", "养了两只猫"), PRIVATE]]) },
+    );
+    expect(await seen(w)).toEqual([["喜欢喝绿茶", true, true], ["住在城西", true, true], ["养了两只猫", true, false]]);
+  });
+
+  it("a change is undone after what it wrote was judged: the note is as it was before the change, in the vault and waiting", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "喜欢喝茶");
+    const gone = await waitingSeed(w, "owner", "养了一只猫");
+    const r = await run(w, [{ op: "replace", ref: "a", text: "喜欢喝绿茶" }, { op: "remove", ref: "g" }], new Map([["a", ref("owner", a)], ["g", ref("owner", gone)]]));
+    await judged(w, a, OPEN);
+    expect(await seen(w)).toEqual([["喜欢喝绿茶", false, false]]);
+    expect(await undo(w, r!.changeId!)).toBe("undone");
+    expect(await seen(w)).toEqual([["喜欢喝茶", true, true], ["养了一只猫", true, true]]);
+  });
+
+  it("a held replace confirmed after its note left the vault brings a text nobody judged: it goes in, and waits", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "喜欢喝茶");
+    const r = await run(w, [{ op: "replace", ref: "a", text: "在看心理医生" }], new Map([["a", ref("owner", a)]]), { status: "pending" });
+    await judged(w, a, OPEN);
+    expect(Array.isArray(await confirm(w, r!.changeId!))).toBe(true);
+    expect(await seen(w)).toEqual([["在看心理医生", true, true]]);
+    // Undone, the note is where its own judgement had put it.
+    expect(await undo(w, r!.changeId!)).toBe("undone");
+    expect(await seen(w)).toEqual([["喜欢喝茶", false, false]]);
+  });
+
+  it("a held replace confirmed after its note was found private stays with it for good", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "在看心理医生");
+    const r = await run(w, [{ op: "replace", ref: "a", text: "每周看心理医生" }], new Map([["a", ref("owner", a)]]), { status: "pending" });
+    await judged(w, a, PRIVATE);
+    expect(Array.isArray(await confirm(w, r!.changeId!))).toBe(true);
+    expect(await seen(w)).toEqual([["每周看心理医生", true, false]]);
+  });
+
+  it("notes joined wait only when nothing in them was found private; one rewritten or split waits on", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "喜欢喝茶");
+    const b = await seed(w, "owner", "爱喝绿茶", { vault: false });
+    await dream(w, [{ op: "merge", into: "n1", from: ["n2"], text: "喜欢喝茶，爱喝绿茶" }], { n1: a, n2: b }, new Map([[vaultKey("owner", "喜欢喝茶，爱喝绿茶"), OPEN]]));
+    expect(await seen(w)).toEqual([["喜欢喝茶，爱喝绿茶", true, true]]);
+    const secret = await seed(w, "owner", "在戒酒");
+    await dream(w, [{ op: "merge", into: "n1", from: ["n2"], text: "喜欢喝茶，在戒酒" }], { n1: a, n2: secret });
+    expect(await seen(w)).toEqual([["喜欢喝茶，在戒酒", true, false]]);
+
+    const w2 = await world();
+    const c = await waitingSeed(w2, "owner", "住在城东，养了一只猫");
+    const d = await waitingSeed(w2, "owner", "喜欢 喝茶");
+    const made = await dream(w2, [{ op: "split", ref: "n1", texts: ["住在城东", "养了一只猫"] }, { op: "rewrite", ref: "n2", text: "喜欢喝茶" }], { n1: c, n2: d });
+    expect((await seen(w2)).sort()).toEqual([["住在城东", true, true], ["养了一只猫", true, true], ["喜欢喝茶", true, true]].sort());
+    expect(await undo(w2, made!.changeId!)).toBe("undone");
+    expect((await seen(w2)).sort()).toEqual([["住在城东，养了一只猫", true, true], ["喜欢 喝茶", true, true]].sort());
+  });
+
+  it("one an answer locks waits no more, though it was in the vault already and nothing is recorded; whatever else the answer does with it", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "在看心理医生");
+    expect(await run(w, [{ op: "lock", ref: "a" }], new Map([["a", ref("owner", a)]]))).toBeNull();
+    expect(await seen(w)).toEqual([["在看心理医生", true, false]]);
+
+    const w2 = await world();
+    const b = await waitingSeed(w2, "owner", "在看心理医生");
+    const r = await run(w2, [{ op: "replace", ref: "b", text: "每周看心理医生" }, { op: "lock", ref: "b" }], new Map([["b", ref("owner", b)]]));
+    expect(await seen(w2)).toEqual([["每周看心理医生", true, false]]);
+    expect(await undo(w2, r!.changeId!)).toBe("undone");
+    expect(await seen(w2)).toEqual([["在看心理医生", true, false]]);
+
+    const w3 = await world();
+    const c = await waitingSeed(w3, "owner", "在看心理医生");
+    expect(await dream(w3, [{ op: "lock", ref: "n1" }], { n1: c })).toBeNull();
+    expect(await seen(w3)).toEqual([["在看心理医生", true, false]]);
+  });
+
+  it("the owner's edit of a note in the vault leaves it there, though it was judged fit to share while the edit was on its way", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "喜欢喝茶");
+    const room = { kind: "owner" as const, ownerId: w.ownerId };
+    const { version } = (await waitingNote(db, room, a))!;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const judging = db.tx(async (t) => {
+      await lockRoom(t, room);
+      expect(await settleWaiting(t, room, a, version, OPEN)).toBe(true);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    // The edit has read the note, in the vault, and waits for the room.
+    const edited = patchNote(w, a, { text: "在看心理医生" });
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await judging;
+    await edited;
+    expect(await seen(w)).toEqual([["在看心理医生", true, false]]);
+  });
+
+  it("an owner who takes back their yes to opening it has it in the vault for good", async () => {
+    const w = await world();
+    const a = await waitingSeed(w, "owner", "喜欢喝茶");
+    const id = await propose(w, [ref("owner", a)]);
+    expect(Array.isArray(await confirm(w, id!))).toBe(true);
+    expect(await seen(w)).toEqual([["喜欢喝茶", false, false]]);
+    expect(await undo(w, id!)).toBe("undone");
+    expect(await seen(w)).toEqual([["喜欢喝茶", true, false]]);
   });
 });

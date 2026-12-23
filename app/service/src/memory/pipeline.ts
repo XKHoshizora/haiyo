@@ -20,7 +20,7 @@ import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } fro
 import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
-import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind } from "./store.ts";
+import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
 import { markUsed, type UseClaim } from "./used.ts";
 import { bumpNotes, stampsOf } from "./write.ts";
 
@@ -689,9 +689,10 @@ function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map
 /**
  * When `ops` remove a note in the vault, each `replace`'s new text and each `add`'s text among them, of either room, is put in the vault
  * (`vaults`, by `vaultKey`, `unsure` false), whatever its sorting said. A text that carries a vault note's content while the answer does
- * not remove that note cannot be told: the sorting alone decides it.
+ * not remove that note cannot be told: the sorting alone decides it. It is a rule and no judgement that failed to come, so such a text
+ * waits for none: it stays in the vault.
  */
-function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, { vault: boolean; unsure: boolean }>): void {
+function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, Sorted>): void {
   if (!ops.some((op) => op.op === "remove" && refs.get(op.ref)?.vault === true)) return;
   for (const op of ops) {
     const kind = op.op === "replace" ? refs.get(op.ref)?.kind : op.op === "add" ? op.kind : undefined;
@@ -738,8 +739,8 @@ async function sortOps(
   refs: Map<string, RefNote>,
   pending: ReadonlyArray<{ kind: NoteKind; text: string }>,
   closing: AbortSignal,
-): Promise<{ vaults: Map<string, { vault: boolean; unsure: boolean }>; duplicates: Set<string>; repeats: Array<{ kind: NoteKind; id: string }> }> {
-  const vaults = new Map<string, { vault: boolean; unsure: boolean }>();
+): Promise<{ vaults: Map<string, Sorted>; duplicates: Set<string>; repeats: Array<{ kind: NoteKind; id: string }> }> {
+  const vaults = new Map<string, Sorted>();
   const duplicates = new Set<string>();
   const repeats: Array<{ kind: NoteKind; id: string }> = [];
   if (ops.every((o) => o.op !== "add" && o.op !== "replace")) return { vaults, duplicates, repeats };
