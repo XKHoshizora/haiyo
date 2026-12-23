@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Twelve invented requests to a real chat model, to see when an Agent draws a chart and from what (docs/design/2026-12-23-charts.md):
+// Fourteen invented requests to a real chat model, to see when an Agent draws a chart and from what (docs/design/2026-12-23-charts.md):
 // nine that should become one (single dated expenses, a share, two number columns, a weight curve, 「换成折线」 about the chart of the turn
-// before), and three that must not (a price list, a rating, a flowchart). Each is asked as the service asks it and its calls are answered
+// before), and five that must not (a price list, a rating, a flowchart, a table asked for as a file, twice). Each is asked as the service asks it and its calls are answered
 // by the service's own code (scripts/calibrate-office.mjs), so what is drawn is what a person would be shown.
 //
 //   BENCH_BASE_URL=… BENCH_KEY=… BENCH_MODEL=… node scripts/try-charts.mjs [--only month-zh,rating-en]
@@ -35,6 +35,8 @@ export const REQUESTS = [
   { id: "weight-en", lang: "en", sources: [chat("My log", "Nov 2: 81.6 kg\nNov 9: 81.1 kg\nNov 16: 80.7 kg\nNov 23: 80.9 kg\nNov 30: 80.0 kg\nDec 7: 79.6 kg")], ask: "Can you plot my weight over time?", then: [], expects: ["line"] },
   { id: "two-en", lang: "en", sources: [], ask: "Orders and returns per shop last month: North 420 and 31, Harbour 365 and 12, Station 510 and 58, Hill 198 and 9. Make a chart of both.", then: [], expects: ["bar"] },
   { id: "prices-zh", lang: "zh", sources: [], ask: "帮我把这几款耳机的价格整理一下：甲款 299，乙款 459，丙款 899 但是现在减 100，丁款 1299", then: [], expects: [null] },
+  { id: "table-zh", lang: "zh", sources: SPENDING_ZH, ask: "把这几个月的开销做成 Excel 表格发我", then: [], expects: [null] },
+  { id: "table-en", lang: "en", sources: [], ask: "Put this into an Excel file for me: Monday 3 h, Tuesday 5 h, Wednesday 4.5 h, Thursday 2 h, Friday 6 h, at 18 euros an hour", then: [], expects: [null] },
   { id: "rating-en", lang: "en", sources: [], ask: "A riverside park, a botanical garden or a beach for a picnic with two small kids: how would you rate the three?", then: [], expects: [null] },
   { id: "flow-ja", lang: "ja", sources: [], ask: "ネットショップの返品の流れをフローチャートにして。申請、確認、返送、検品、返金の順で、検品で問題があれば連絡します", then: [], expects: [null] },
 ];

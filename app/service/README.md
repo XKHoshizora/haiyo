@@ -8862,7 +8862,7 @@ be drawn never fails its table, whatever is written there (`ToolSpec.asWritten`)
 write instead. `from` and `chart` without `sheets` draws an earlier table's stored rows as a new file. A `from` that names a file of the
 same reply (`SendScope.mine`) puts the new one in its place, under its number (`RunRefs.refile`), so that a second try leaves one card;
 only a drawing asked of a table that has one already is a second card. Only a reply offered `chart` is
-told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model twelve invented
+told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model fourteen invented
 requests, three of which must not become a chart (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
- * scripts/try-charts.mjs, the twelve requests a real chat model is tried with (design 2026-12-23), against a fake one on this machine:
+ * scripts/try-charts.mjs, the fourteen requests a real chat model is tried with (design 2026-12-23), against a fake one on this machine:
  * that its calls are answered by the service's own code, that a turn is judged by what was drawn, and what is printed. A real model is
  * never called here.
  */
@@ -56,11 +56,11 @@ const GUESTS = {
 };
 
 // (Each starts the script, which loads the service's own code: seconds on a busy machine.)
-describe("the twelve requests", { timeout: 90_000 }, () => {
+describe("the fourteen requests", { timeout: 90_000 }, () => {
   it("without a network it says what they are; without an endpoint it asks for one", async () => {
     const dry = await run(["--dry-run"]);
     expect(dry.code, dry.err).toBe(0);
-    expect(dry.out).toContain("12 requests, 13 turns: month-zh, share-zh, two-zh, weight-zh, again-zh, month-ja, share-ja, weight-en, two-en, prices-zh, rating-en, flow-ja");
+    expect(dry.out).toContain("14 requests, 15 turns: month-zh, share-zh, two-zh, weight-zh, again-zh, month-ja, share-ja, weight-en, two-en, prices-zh, table-zh, table-en, rating-en, flow-ja");
     expect(dry.out).toContain("chart offered: yes");
     const none = await run([]);
     expect([none.code, none.err.trim()]).toEqual([2, "Set BENCH_BASE_URL, BENCH_KEY, BENCH_MODEL in the environment (they are never printed)."]);
