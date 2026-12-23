@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hash, randomBytes } from "node:crypto";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
 export const pg = require("pg");
@@ -157,8 +157,20 @@ export function piecesOf(text) {
   return [...out];
 }
 
-/** 32 bits of a keyed hash, as Postgres' int4: a GIN index over int4[] has a built-in operator class. */
-export const blind = (key, piece) => createHmac("sha256", key).update(piece, "utf8").digest().readInt32LE(0);
+/**
+ * 32 bits of HMAC-SHA-256, as Postgres' int4: a GIN index over int4[] has a built-in operator class. (Written out over the one-shot
+ * `hash`: an `createHmac` object for each piece took 15 µs, five times as long. in-place.mjs checks the two agree.)
+ */
+export function blind(key, piece) {
+  let pads = padsOf.get(key);
+  if (!pads) {
+    const k = Buffer.concat([key, Buffer.alloc(64 - key.length)]);
+    padsOf.set(key, (pads = { inner: k.map((b) => b ^ 0x36), outer: k.map((b) => b ^ 0x5c) }));
+  }
+  const inner = hash("sha256", Buffer.concat([pads.inner, Buffer.from(piece, "utf8")]), "buffer");
+  return hash("sha256", Buffer.concat([pads.outer, inner]), "buffer").readInt32LE(0);
+}
+const padsOf = new WeakMap();
 
 // --- words -----------------------------------------------------------------------------------------------------------------
 

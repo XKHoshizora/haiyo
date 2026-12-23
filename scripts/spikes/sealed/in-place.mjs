@@ -1,9 +1,11 @@
 // Way A in place: which of the shapes the service's SQL has go on working, untouched, when the sealed text stands where the text stood and
 // the one door to the database opens what it hands on. Each shape is taken from the service (the place is named); the answer over sealed
 // rows is compared with the answer over plain ones. From app/service: node ../../scripts/spikes/sealed/in-place.mjs
-import { randomBytes, randomUUID } from "node:crypto";
-import { connect, doorRefuses, dropDatabase, makeDatabase, openAll, sealInPlace } from "./lib.mjs";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { blind, connect, doorRefuses, dropDatabase, makeDatabase, openAll, sealInPlace } from "./lib.mjs";
 
+const h = randomBytes(32);
+if (["今天", "hotel", "", "x".repeat(200)].some((t) => blind(h, t) !== createHmac("sha256", h).update(t, "utf8").digest().readInt32LE(0))) throw new Error("blind() is not HMAC-SHA-256");
 const NAME = "mai_sealed_inplace";
 await makeDatabase(NAME);
 const c = await connect(NAME);

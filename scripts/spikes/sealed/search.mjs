@@ -88,11 +88,12 @@ const ways = {
     return (await c.query(`select ${LIST}, m.body from messages_plain m where m.conversation_id = any($1::uuid[]) and (m.body ->> 'text') ilike $2 order by m.created_at desc, m.conversation_id desc, m.seq desc limit ${LIMIT}`, [p.conversations, `%${term}%`])).rows;
   },
   async scan(p, term) {
+    // (Pages by place, not a cursor: told the page's size, Postgres walks the newest-first index for somebody whose messages are a good
+    // part of the table, and sorts the few of somebody else's. A cursor walked the whole table for the person with 1,000.)
     const hits = [];
-    await c.query("begin read only");
-    await c.query(`declare rows_of no scroll cursor for select ${LIST}, m.sealed from messages_a m where m.conversation_id = any('{${p.conversations.join(",")}}'::uuid[]) order by m.created_at desc, m.conversation_id desc, m.seq desc`);
+    let after = null;
     for (;;) {
-      const { rows } = await c.query("fetch 2000 from rows_of");
+      const { rows } = await c.query(`select ${LIST}, m.sealed from messages_a m where m.conversation_id = any($1::uuid[])${after ? " and (m.created_at, m.conversation_id, m.seq) < ($2::timestamptz, $3::uuid, $4::bigint)" : ""} order by m.created_at desc, m.conversation_id desc, m.seq desc limit 2000`, [p.conversations, ...(after ? [after.created_at, after.conversation_id, after.seq] : [])]);
       const from = performance.now();
       for (const r of rows) {
         opened++;
@@ -100,8 +101,8 @@ const ways = {
       }
       openMs += performance.now() - from;
       if (rows.length < 2000 || hits.length === LIMIT) break;
+      after = rows.at(-1);
     }
-    await c.query("commit");
     return hits;
   },
   async db(p, term) {
@@ -113,7 +114,11 @@ const ways = {
   async "blind-c"(p, term) {
     // A piece has another mark in every conversation: the message must hold one of them, for each piece.
     const each = piecesOf(term).map((x) => p.conversations.map((id) => blind(hashKeys.get(id), x)));
-    return byIndex(p, term, each.map((_, k) => `m.marks_c && $${k + 3}::int4[]`).join(" and "), each);
+    // (Postgres cannot guess how few rows such a list finds and would read the table: for this statement it is told to use the index.)
+    await c.query("set enable_seqscan = off");
+    await c.query("set enable_indexscan = off");
+    try { return await byIndex(p, term, each.map((_, k) => `m.marks_c && $${k + 3}::int4[]`).join(" and "), each); }
+    finally { await c.query("reset enable_seqscan"); await c.query("reset enable_indexscan"); }
   },
 };
 async function byIndex(p, term, match, given) {
