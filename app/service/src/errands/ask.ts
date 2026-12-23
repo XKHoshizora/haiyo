@@ -19,7 +19,7 @@ import { handleOf } from "../principals/store.ts";
 import { remarksGiven } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
-import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
+import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { friendRows } from "./person.ts";
@@ -978,20 +978,29 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   /**
    * One `intent` per judged key of `r` (A7.2–A7.4: none with a veto, nobody or over the cap), every call reserved first (R-k); `who` its
    * typed text and (J3b, reading c) `others` the typed text of the other keys judged here. `unavailable`: no threshold or no reservation.
+   * With `silent`, each request also asks whether `text` says what that one is to be asked, and the keys it clearly does not say it for are
+   * added there.
    */
-  const judgeKeys = async (r: Reading, c: Clarify | undefined, text: string, into: Map<string, Verdict>, scored: Map<string, number>): Promise<"ok" | "unavailable"> => {
+  const judgeKeys = async (r: Reading, c: Clarify | undefined, text: string, into: Map<string, Verdict>, scored: Map<string, number>, silent?: Set<string>): Promise<"ok" | "unavailable"> => {
     const keys = r.veto ? [] : judged(r, c);
     if (r.veto || keys.length === 0 || keys.length > JUDGED_MAX) return "ok";
     // No threshold, no call: nothing is reserved for calls that would not be made.
     if (config.errands.intentAt === null) return "unavailable";
     if (!(await reserveIntent(deps, run.ownerId, keys.length))) return "unavailable";
     for (const k of keys) {
-      const v = await intentScored(deps, run.ownerId, text, k.who, { reserved: true, others: othersOf(keys, k) });
+      const v = await intentScored(deps, run.ownerId, text, k.who, { reserved: true, others: othersOf(keys, k), matter: silent !== undefined });
+      if (saysNothing(v.says)) silent?.add(keyId(k));
       into.set(keyId(k), v.verdict === "yes" ? "pass" : v.verdict === "no" ? "fail" : "unavailable");
       if (v.score !== null) scored.set(keyId(k), v.score);
       if (v.verdict === "unavailable") break;
     }
     return "ok";
+  };
+
+  /** Whether a text read as `r` only gives the word: it asks for somebody (`v`), and says of nobody it asks for what to ask them (`silent`). */
+  const onlyTheWord = (r: Reading, v: ReadonlyMap<string, Verdict>, silent: ReadonlySet<string>): boolean => {
+    const asked = judged(r).filter((k) => v.get(keyId(k)) === "pass");
+    return asked.length > 0 && asked.every((k) => silent.has(keyId(k)));
   };
 
   // Every losing writer answers the same instruction as a retry, after releasing the write locks. An interim
@@ -1114,8 +1123,11 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   const askedOf = (ids: readonly string[]): AskedAgent[] => ids.flatMap((id) => (reading.keysById.has(id) ? [{ id, keys: reading.keysById.get(id)! }] : []));
   const mappedBesides = (ids: readonly string[]): AskedAgent[] => askedOf([...new Set(judgedKeys().flatMap((k) => k.ids))].filter((id) => !ids.includes(id)));
 
+  /** An ask nothing took, right before this turn (joined below, or not): only then is it also asked whether this turn says its matter itself. */
+  const before = turns === 1 && alone === null ? await unsentBefore(deps, run, seqs[0]!) : null;
+  const silent = new Set<string>();
   // A7.2–A7.4 before any judge: a veto, nobody, the cap. (R2 A: a reply read alone was judged already.)
-  if (alone === null && (await judgeKeys(reading, clarify, said, verdicts, scores)) === "unavailable") return { state: "unavailable", reason: "judge" };
+  if (alone === null && (await judgeKeys(reading, clarify, said, verdicts, scores, before === null ? undefined : silent)) === "unavailable") return { state: "unavailable", reason: "judge" };
   /**
    * R-k: the decision made again in the transaction that starts the errand — the rows read again there (with the same mapping), the
    * same typed text, the same verdicts and the same ask-back.
@@ -1265,27 +1277,33 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   // An ask of A's that nothing took is still what they are asking. Their Agent said it would go and did not call this tool, or asked them
   // something first, and A's next line was 「是的，就去问……，直接发」: an errand made of that line alone names no matter, and its opening
   // went looking for one in the older talk (seen on acceptance, 2026-12-23: it asked an earlier question again). So such an ask joins this
-  // one's instruction, as an ask-back's turns do. Only words that were THEMSELVES an ask to the very one asked now (read alone, judged as
-  // any ask is): an instruction is handed to the other side, and what A merely said about somebody is not for them. The turns right before
-  // this one, at most `EARLIER_TURNS_MAX`; the first that is no such ask ends it.
-  if (turns === 1 && (d.outcome === "none" || whomOf(d).length > 0)) {
+  // one's instruction, as an ask-back's turns do. Only when this line clearly does not say what to ask: one that does is a new matter, and
+  // the ask before it may have been dealt with in words (their Agent knew the answer itself), so it would be asked of the other side for
+  // nothing. Only words that were THEMSELVES an ask to the very one asked now (read alone, judged as any ask is): an instruction is handed
+  // to the other side, and what A merely said about somebody is not for them. The turns right before this one, at most
+  // `EARLIER_TURNS_MAX`, back to the one that says the matter; the first that is no such ask ends it.
+  // (A turn naming nobody that answers a report is that report's answer: the `none` case below.)
+  if (before !== null && (d.outcome === "none" ? (await binding()) === null : whomOf(d).length > 0 && onlyTheWord(reading, verdicts, silent))) {
     const unsent: EarlierTurn[] = [];
     let to = whomOf(d);
-    while (unsent.length < EARLIER_TURNS_MAX) {
-      const turn = await unsentBefore(deps, run, (unsent[0]?.seqs ?? seqs)[0]!);
-      // (A turn naming nobody that answers a report is that report's answer: the `none` case below.)
-      if (turn === null || (to.length === 0 && (await binding()) !== null)) break;
+    let turn: EarlierTurn | null = before;
+    while (turn !== null) {
       const text = turn.typed.join(SEPARATOR);
       const r = read(turn.typed, await circle(deps.db, text));
-      if (r.veto || !judged(r).some((k) => to.length === 0 || k.ids.some((id) => to.includes(id)))) break;
+      const named = r.veto ? undefined : judged(r).find((k) => to.length === 0 || k.ids.some((id) => to.includes(id)));
+      if (named === undefined) break;
+      // This line names nobody, so nothing was asked about it yet: whether it says what to ask, first.
+      if (to.length === 0 && !saysNothing(await saysWhat(deps, run.ownerId, said, named.who))) break;
       const v = new Map<string, Verdict>();
-      const asked: Decision = (await judgeKeys(r, undefined, text, v, new Map())) === "unavailable" ? { outcome: "unavailable" } : decide(r, v);
+      const word = new Set<string>();
+      const asked: Decision = (await judgeKeys(r, undefined, text, v, new Map(), word)) === "unavailable" ? { outcome: "unavailable" } : decide(r, v);
       // Not known whether it was an ask: nothing is started without the matter, and nothing is stored (a 重试 decides again).
       if (asked.outcome === "unavailable") return { state: "unavailable", reason: "judge" };
       const same = whomOf(asked).filter((id) => to.length === 0 || to.includes(id));
       if (same.length === 0) break;
       to = same;
       unsent.unshift(turn);
+      turn = unsent.length < EARLIER_TURNS_MAX && onlyTheWord(r, v, word) ? await unsentBefore(deps, run, turn.seqs[0]!) : null;
     }
     if (unsent.length > 0 && d.outcome === "none") {
       // This turn names nobody (「好，发吧」): the ask before it says whom, and the two are read and judged as one text — so a word that

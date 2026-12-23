@@ -16,7 +16,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * An ask of the owner's that nothing took is still what they are asking (seen on the acceptance site, 2026-12-23): they asked their Agent
  * to go and ask another one, it only said that it would, and the next line was 「是的，就去问……，直接发」. The errand was made of that line
  * alone, which names no matter, and what went out was an older question. Here: the errand is made of both, and of nothing the owner did
- * not say as an ask to that very Agent. The real judgement path, scripted by the words it is shown. Synthetic data.
+ * not say as an ask to that very Agent; and a line that says by itself what to ask is an errand of its own, whatever stood before it. The
+ * real judgement path, scripted by the words it is shown. Synthetic data.
  */
 const JUDGE = {
   model: "jev-1",
@@ -27,6 +28,11 @@ const JUDGE = {
 const judge = scriptedJudge();
 const intentIs = (p: number): Record<string, number> =>
   Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? p : o === "mention" ? 1 - p : 0]));
+/** Lines that only give the word: what to ask was said somewhere else. */
+const BARE = ["是的，就去问阿默，直接发出去。", "好，发吧", "算了，不用了", "你快去问阿默呀", "去问阿默，现在就去", "嗯，好"];
+const saidIn = (state: string) => (JSON.parse(state) as { said: string }).said;
+/** How the judge reads a line: an ask (at `p`), and whether it says what to ask. */
+const reads = (said: string, p = 0.9) => ({ intent: intentIs(p), says_what: BARE.includes(said) ? 0.05 : 0.95 });
 const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
 const config = (): Config => ({
@@ -91,15 +97,18 @@ const latest = async () =>
 const count = async (table: string) => (await db.query<{ n: number }>(`select count(*)::int as n from ${table}`)).rows[0]!.n;
 /** An errand that is over: the next one to the same Agent is a new one. */
 const over = () => db.query("update errands set state = 'ended', ended_at = now(), end_reason = 'withdrawn' where state <> 'ended'");
-const words = () => judge.calls.map((c) => (JSON.parse(c.state) as { said: string }).said);
+const words = () => judge.calls.map((c) => saidIn(c.state));
+/** What each call asked, by the questions' keys. */
+const questions = () => judge.calls.map((c) => c.questions.map((q) => q.key));
 
 const HIKE = "帮我问问阿默，周六下午去爬山行不行";
 const SIGN_UP = "帮我问问阿默：土曜のイベントの申し込み方法を教えて";
-const GO = "是的，就去问阿默，直接发出去。";
+const GO = BARE[0]!;
+const BALL = "帮我问问阿默，明天来不来打球";
 
 beforeEach(async () => {
   judge.calls.splice(0);
-  judge.answer(() => ({ intent: intentIs(0.9) }));
+  judge.answer((state) => reads(saidIn(state)));
   a = await signUp(app, "alice");
   x = await agentOf("xa", "小助");
   y = await agentOf("yy", "阿默");
@@ -135,7 +144,7 @@ describe("an ask that nothing took, and the owner's next word", () => {
 
   test("a next line that takes it back starts nothing", async () => {
     await onlySaid(SIGN_UP);
-    judge.answer((state) => ({ intent: intentIs((JSON.parse(state) as { said: string }).said.includes("算了") ? 0.1 : 0.9) }));
+    judge.answer((state) => reads(saidIn(state), saidIn(state).includes("算了") ? 0.1 : 0.9));
     expect((await asked("算了，不用了")).got.state).toBe("not_named");
     expect(await count("errands")).toBe(0);
   });
@@ -145,6 +154,65 @@ describe("an ask that nothing took, and the owner's next word", () => {
     const again = await onlySaid("你快去问阿默呀");
     const go = await asked("去问阿默，现在就去");
     expect((await latest()).seqs).toEqual([first.seq, again.seq, go.seq]);
+  });
+
+  test("back only as far as the matter: an ask before the one the go-ahead is for is not sent with it", async () => {
+    await onlySaid(SIGN_UP, "这个我知道：官网首页就能报名。");
+    const ball = await onlySaid(BALL);
+    const go = await asked(GO);
+    expect((await latest()).seqs).toEqual([ball.seq, go.seq]);
+    expect(words()).toEqual([GO, BALL]);
+  });
+});
+
+describe("a line that says what to ask is an errand of its own", () => {
+  /** `text` after an ask nothing took: an errand of that line alone, and how many judgements it took. */
+  async function own(text: string): Promise<void> {
+    judge.calls.splice(0);
+    const next = await asked(text);
+    expect(next.got.state).toBe("started");
+    const e = await latest();
+    expect(e.seqs).toEqual([next.seq]);
+    // One request, as for any errand: the other question goes with the one asked anyway.
+    expect(questions()).toEqual([["intent", "says_what"]]);
+    const opening = await loadOpening(db, { errandId: e.id, revision: 0, attempt: 1, ownConversationId: x.own, ownerId: a.id, agentId: x.id, maxWeight: 4000 });
+    expect(opening.instruction).toBe(text);
+    // What came before is there to be understood by, as the talk always is.
+    expect(opening.history.map((t) => t.text)).toContain(SIGN_UP);
+  }
+
+  test("the question before it, which their Agent answered by itself, is not asked of the other side", async () => {
+    await onlySaid(SIGN_UP, "这个不用问，我知道：官网首页就能报名。");
+    await own(BALL);
+  });
+
+  test("and so is one that leans on the matter before it", async () => {
+    await onlySaid(SIGN_UP);
+    await own("再问一下阿默，他几点方便");
+  });
+
+  test("not clear, or not answered: the line stands alone, as if nothing had been before it", async () => {
+    await onlySaid(SIGN_UP);
+    judge.answer((state) => ({ ...reads(saidIn(state)), says_what: 0.5 }));
+    await own(GO);
+    await over();
+    await onlySaid(SIGN_UP);
+    judge.answer(() => ({ intent: intentIs(0.9) }));
+    await own(GO);
+  });
+
+  test("one that names nobody has no recipient, as ever: the ask before it is not sent in its place", async () => {
+    await onlySaid(SIGN_UP);
+    expect((await asked("再问一下他几点方便")).got.state).toBe("not_named");
+    expect(await count("errands")).toBe(0);
+    expect(questions()).toEqual([["says_what"]]);
+  });
+
+  test("with nothing before it, an errand is judged by the one question it always was", async () => {
+    expect((await asked(HIKE)).got.state).toBe("started");
+    await over();
+    expect((await asked(GO)).got.state).toBe("started");
+    expect(questions()).toEqual([["intent"], ["intent"]]);
   });
 });
 
@@ -165,7 +233,7 @@ describe("what is never joined to an errand", () => {
   test("words that only speak of that Agent: they were never meant for it", async () => {
     const PRIVATE = "阿默最近老是答非所问，我有点烦它";
     await onlySaid(PRIVATE);
-    judge.answer((state) => ({ intent: intentIs((JSON.parse(state) as { said: string }).said === PRIVATE ? 0.1 : 0.9) }));
+    judge.answer((state) => reads(saidIn(state), saidIn(state) === PRIVATE ? 0.1 : 0.9));
     await alone();
     // … nor with a line that names nobody: that line has no recipient, as before.
     await over();
@@ -213,12 +281,12 @@ describe("what is never joined to an errand", () => {
 
 test("the judge silent on the earlier ask: nothing is started or stored, so that asking again decides it whole", async () => {
   const before = await onlySaid(SIGN_UP);
-  judge.answer((state) => ((JSON.parse(state) as { said: string }).said === SIGN_UP ? new JudgeError("timeout") : { intent: intentIs(0.9) }));
+  judge.answer((state) => (saidIn(state) === SIGN_UP ? new JudgeError("timeout") : reads(saidIn(state))));
   const go = await asked(GO);
   expect(go.got.state).toBe("unavailable");
   expect(await count("errands")).toBe(0);
   expect(await count("errand_instructions")).toBe(0);
-  judge.answer(() => ({ intent: intentIs(0.9) }));
+  judge.answer((state) => reads(saidIn(state)));
   await db.query("update agent_runs set status = 'failed', finished_at = now() where id = $1", [go.runId]);
   const again = await run([go.seq]);
   expect((await createAskTool({ db, judge, config: config(), log })({ runId: again, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("started");

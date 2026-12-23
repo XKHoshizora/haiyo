@@ -68,6 +68,28 @@ export const INTENT_QUESTION = {
  */
 const intentState = (said: string, who: string, others: readonly string[]): string => JSON.stringify({ said, who, others });
 
+// ---------- says_what: one noul over INTENT's state, in INTENT's own request.
+
+/**
+ * Whether A's words say by themselves what `who` is to be asked or told. 「去问她周六几点开门」 does; 「好，就去问她，直接发」 only gives the word
+ * for something said before. An ask that nothing took joins a line of the second kind and no other (ask.ts, `unsentBefore`), so it is
+ * asked only where such an ask stands right before the turn. Measured with scripts/try-errand-right.ts --judge.
+ */
+export const SAYS_WHAT = {
+  key: "says_what",
+  type: "noul",
+  instructions:
+    "A person is talking to their own assistant, which is to contact `who`. Do the words in `said` themselves state what `who` is to be asked or told?",
+  criteria: {
+    true: "`said` holds something for `who`: a question, a request, a proposal or a piece of news, however short, also one that only makes full sense after what was said earlier (ask her which day, then)",
+    false: "`said` agrees, gives the word or hurries the assistant along (yes, go and ask them, just send it), or points at the matter without saying it (ask them about that)",
+  },
+} as const satisfies Question;
+/** At or below this the words say nothing of what to ask. Between it and a clear yes, and with no answer, they are taken to say it. */
+const SAYS_NOTHING_AT = 0.3;
+/** Whether a `SAYS_WHAT` score (null: no answer) is a clear no. */
+export const saysNothing = (says: number | null): boolean => says !== null && says <= SAYS_NOTHING_AT;
+
 // ---------- continues (J2, M2): one choice question over the state { report, said }; score = P(answer).
 
 /** Whether the owner's turn `said`, bound to a report (extension.ts `continuationOf`), answers it: has words for the other side. */
@@ -365,27 +387,38 @@ function verdictOf(asked: Asked, q: typeof INTENT_QUESTION | typeof CONTINUES_QU
  * is `{said, who, others}` — `who` the typed text of that key's first untainted occurrence (else its first), `others` (J3b) the typed text
  * of the other keys the same decision judges (`[]` when not given) — and one question (INTENT). `yes` when P(ask_contact) is at `intentAt`
  * or more, `no` below; `unavailable` — never a pass — when `intentAt` is null (no call is made), when the call is refused or fails, and when
- * the answer is not whole (`choiceScore`). `reserved`: counted already (`reserveIntent`).
+ * the answer is not whole (`choiceScore`). `reserved`: counted already (`reserveIntent`). With `matter` the same request also asks whether
+ * the words say what `who` is to be asked (SAYS_WHAT): `says`, null when that was not asked or not answered.
  */
 export async function intentScored(
   deps: ErrandJudgeDeps,
   ownerId: string,
   said: string,
   who: string,
-  o: { reserved?: boolean; others?: readonly string[] } = {},
-): Promise<{ verdict: "yes" | "no" | "unavailable"; score: number | null }> {
+  o: { reserved?: boolean; others?: readonly string[]; matter?: boolean } = {},
+): Promise<{ verdict: "yes" | "no" | "unavailable"; score: number | null; says: number | null }> {
   const at = deps.config.errands.intentAt;
-  if (at === null || who === "") return { verdict: "unavailable", score: null };
+  if (at === null || who === "") return { verdict: "unavailable", score: null, says: null };
   const q = INTENT_QUESTION;
   const asked = await askErrandJudgeWhy(
     deps,
     ownerId,
     intentState(said, who, o.others ?? []),
-    [{ key: q.key, type: "choice", instructions: INTENT, options: q.options }],
+    [{ key: q.key, type: "choice", instructions: INTENT, options: q.options }, ...(o.matter ? [SAYS_WHAT] : [])],
     "intent",
     o.reserved === true,
   );
-  return verdictOf(asked, q, at);
+  return { ...verdictOf(asked, q, at), says: saysIn(asked) };
+}
+
+const saysIn = (asked: Asked): number | null => ("answers" in asked ? (noulScore(asked.answers.get(SAYS_WHAT.key)) ?? null) : null);
+
+/**
+ * SAYS_WHAT of a line that names nobody, by itself: there is no INTENT to ask of such a line. `who` is whom the ask before it named. One
+ * call, counted here with intent's (unless `reserved` already); null when it was refused, failed or was not answered.
+ */
+export async function saysWhat(deps: ErrandJudgeDeps, ownerId: string, said: string, who: string, o: { reserved?: boolean } = {}): Promise<number | null> {
+  return saysIn(await askErrandJudgeWhy(deps, ownerId, intentState(said, who, []), [SAYS_WHAT], "intent", o.reserved === true));
 }
 
 // ---------- continues
