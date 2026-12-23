@@ -10,7 +10,7 @@ import { displayName } from "../schemas.ts";
 import { findAccountByEmail, lockAccountEmail, removeUnverifiedAccount, type ExistingAccount } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
 import { runInTransaction } from "./auth.ts";
-import { earlierTryHolding, inviteUsable, rememberInvite } from "./invites.ts";
+import { countReplacedTry, earlierTryHolding, inviteUsable, rememberInvite } from "./invites.ts";
 import { registrationAttemptMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail, type MailPolicy } from "./mailer.ts";
 
@@ -110,6 +110,8 @@ export function registerRegistrationRoutes(
             // Asked again now that nothing can change it: its link may have been opened, or another try taken its place, meanwhile.
             if ((await earlierTryHolding(client, inviteCode!, handle)) === earlier) {
               const old = await findAccountByEmail(client, earlier);
+              // The same address again mails nobody new (its mails have a cap of their own); another one is one more the code has mailed.
+              if (old?.principalId && earlier.toLowerCase() !== email.toLowerCase()) await countReplacedTry(client, old.principalId);
               if (old) affected.push(...(await removeUnverifiedAccount(client, old)));
             }
             if (!(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");

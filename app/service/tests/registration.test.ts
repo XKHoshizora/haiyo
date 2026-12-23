@@ -172,6 +172,25 @@ describe("registering an e-mail that already has an account", () => {
     expect((await signIn(app, "right@example.test", PASSWORD)).statusCode).toBe(200);
   });
 
+  test("one code for one account and one name mail seven addresses at most: the 8th is refused until a day has passed, and one address again and again is one", async () => {
+    const code = await invite();
+    const mails = (email: string) => count("select count(*) n from mail_outbox where recipient = $1 and kind = 'verify_email'", [email]);
+    const tryAt = (n: number) => register({ inviteCode: code, email: `spread${n}@example.test`, handle: "one_name" });
+    for (let n = 1; n <= 7; n++) expect([n, await tryAt(n)]).toEqual([n, CREATED]);
+    // The same address again mails nobody else, so it is no further try (its own mails have their hourly cap).
+    for (let again = 0; again < 3; again++) expect(await tryAt(7)).toEqual(CREATED);
+    const seventh = await accountOf("spread7@example.test");
+    expect(await tryAt(8)).toEqual({ status: 400, json: { error: "invalid_invite" } });
+    expect(await mails("spread8@example.test")).toBe(0);
+    expect(await accountOf("spread8@example.test")).toEqual([]);
+    // The refusal takes nothing from the try that stands: its link still makes the account.
+    expect(await accountOf("spread7@example.test")).toEqual(seventh);
+    // The replaced tries count as long as a waiting one does: a day, from when each was made.
+    await db.query(`update verification set "expiresAt" = "expiresAt" - interval '24 hours' where identifier = $1`, [`invite-replaced:${hashInviteCode(code)}`]);
+    expect(await tryAt(8)).toEqual(CREATED);
+    expect((await app.inject({ method: "GET", url: await mailLink(app, "spread8@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1");
+  });
+
   test("trying again takes and tells nobody else's name: another code, a code for several people, and an account that is verified all answer 409, and the holder stays", async () => {
     const TAKEN = { status: 409, json: { error: "handle_taken" } };
     const held = await pending("holder@example.test", "held_name");

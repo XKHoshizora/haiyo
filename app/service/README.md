@@ -4739,7 +4739,9 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   and the invite afterwards are the same for every address, an abandoned or replaced sign-up costs the code nothing,
   and a code made with `--uses n` admits n
   verified accounts. At most 2 x (uses left) + 5 sign-ups per code may wait for their link at once (a sign-up waits
-  for 24 h from the last verification mail queued); over that the answer is the usual `invalid_invite`. The periodic sweep removes
+  for 24 h from the last verification mail queued; one replaced by the code's next try at another address, below, still counts for
+  the rest of its 24 h, so a code for one account sends verification mails to at most 7 addresses a day); over that the answer is the usual
+  `invalid_invite`. The periodic sweep removes
   unverified accounts whose link has expired, with their invite note (100 a run; never a verified account, one without
   an invite note, or one that holds anything a signed-in person makes). What an invite holder can still learn, accepted: after a 201 for an address, whether the chosen
   handle now exists (a handle lookup, a second registration with that handle — 409 —, or signing in with the chosen
