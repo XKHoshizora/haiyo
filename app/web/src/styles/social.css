@@ -74,7 +74,6 @@
   .shown-notes-toggle::before { content: ""; position: absolute; left: 0; right: -12px; top: 50%; height: 44px; transform: translateY(-50%); }
   .shown-notes-block { position: relative; z-index: 2; }
   .shown-note .btn { min-height: 44px; }
-  .rows-note { padding: 0 12px 8px; }
   .social-option { min-height: 44px; }
   .social-ui .btn, .agent-found .btn, .social-row .btn, .agent-others .btn, .social-note-field textarea { min-height: 44px; }
   .social-row { flex-wrap: wrap; }

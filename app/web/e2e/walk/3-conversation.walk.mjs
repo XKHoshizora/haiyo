@@ -1,6 +1,7 @@
 // The first conversation with an Agent: a long answer with a table, code and a chart; a table file and a PDF the Agent made; buttons to
 // choose from; photos and a PDF of mine; a reminder; what is remembered and 「以后别用表情」; another model; and what goes wrong: a model
 // that refuses, no network, a picture that is too large.
+import { writeFileSync } from "node:fs";
 import { SMALL, agentPage, test, expect, isPhone, look, onAnOpenSite, screenOf } from "./walk.mjs";
 import { grantPoints } from "../support/accounts.mjs";
 import { agentMessagesWith, chatPane, composer, messageList, openChat, runStatusLine, sendText, stageFiles, streamingBubble, waitStagedDone } from "../support/app.mjs";
@@ -155,7 +156,10 @@ test("a first conversation: a file the Agent made, buttons to choose from, pictu
   await stageFiles(page, "阿厨", { name: "全景.png", mimeType: "image/png", buffer: png(9000, 6000) }, "选择图片或视频");
   await look(page, "318-picture-too-large", { settle: 2500 });
   await chat.locator(".staging-chip").first().getByRole("button").first().click().catch(() => {});
-  await stageFiles(page, "阿厨", { name: "录像.zip", mimeType: "application/zip", buffer: randomFile(130 * 1024 * 1024) });
+  // (Handed over by its path: Playwright takes no buffer of this size.)
+  const big = test.info().outputPath("录像.zip");
+  writeFileSync(big, randomFile(130 * 1024 * 1024));
+  await stageFiles(page, "阿厨", big);
   await look(page, "319-file-too-large", { settle: 2500 });
 });
 

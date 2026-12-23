@@ -468,7 +468,7 @@ describe("the one Agent card (D9): every way of finding an Agent ends in it", ()
     await flush();
     await click(within(inDialog().getByRole("list", { name: "同群的 Agent" })).getByRole("button", { name: /厨师/ }));
     expect(top().getByRole("button", { name: "添加厨师" }).disabled).toBe(true);
-    expect(top().getByText("已经申请过了，在等阿波同意。")).toBeTruthy();
+    expect(top().getByText("申请已发送，在等阿波同意。")).toBeTruthy();
   });
 
   it("review #6 (friends-default): my Agent's access to it (an errand's grant) or my Agent's waiting request is not mine — the card offers my own add", async () => {
@@ -485,7 +485,7 @@ describe("the one Agent card (D9): every way of finding an Agent ends in it", ()
       await click(within(inDialog().getByRole("list", { name: "同群的 Agent" })).getByRole("button", { name: /厨师/ }));
       expect([state, top().getByRole("button", { name: "添加厨师" }).disabled]).toEqual([state, false]);
       expect(top().queryByText("你已经添加过厨师了。")).toBeNull();
-      expect(top().queryByText("已经申请过了，在等阿波同意。")).toBeNull();
+      expect(top().queryByText("申请已发送，在等阿波同意。")).toBeNull();
     }
   });
 });

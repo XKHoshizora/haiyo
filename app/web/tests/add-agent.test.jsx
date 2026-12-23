@@ -131,7 +131,7 @@ describe("the add dialog", () => {
     await click(button("添加小帮手"));
     expect(toastText()).toBe("申请已发送");
     expect(inDialog().getAllByText("已发给阿波，等对方同意。7 天没有回应会自动取消。")).toHaveLength(1);
-    expect(inDialog().queryByText("已经申请过了，在等阿波同意。")).toBeNull();
+    expect(inDialog().queryByText("申请已发送，在等阿波同意。")).toBeNull();
     expect(dialog().textContent).not.toContain("天内有效");
     expect(button("添加小帮手").disabled).toBe(true);
   });

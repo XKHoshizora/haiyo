@@ -60,7 +60,7 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   await tall(dlg.getByRole("button", { name: `添加${name}` }));
   await shot(bo.page, "01-add-agent-dialog");
   await dlg.getByRole("button", { name: `添加${name}` }).click();
-  await expect(dlg.getByText(`已经申请过了，在等${ann.displayName}同意。`)).toBeVisible();
+  await expect(dlg.getByText(`申请已发送，在等${ann.displayName}同意。`)).toBeVisible();
   await shot(bo.page, "02-add-agent-requested");
   await dlg.getByRole("button", { name: "完成" }).click();
   // Bo's own waiting request in his contacts.

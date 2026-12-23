@@ -526,6 +526,11 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 @media (pointer: coarse), (max-width: 480px) {
   .btn-sm, .memory-chip, .ams-trigger { position: relative; }
   .btn-sm::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: -6px 0; }
+  .btn:not(.btn-sm), .menu button { min-height: 40px; }
+  .memory-actions .icon-btn { min-width: 40px; min-height: 40px; }
+  /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
+  :not(.check-field) > .check { position: relative; }
+  :not(.check-field) > .check::after { content: ""; position: absolute; inset: -8px 0; }
 }
 .btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
 @media (hover: hover) { .btn-primary:hover:not(:disabled) { background: var(--accent-hover); } }
@@ -1473,6 +1478,7 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .check { display: inline-flex; align-items: center; gap: 10px; font-size: 16px; }
 .check input, .checks input { width: 18px; height: 18px; accent-color: var(--purple); flex: none; }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.member-rows + .stack-actions { margin-top: 14px; }
 .stack-actions.row-actions { flex-direction: row; flex-wrap: wrap; margin-top: 14px; }
 /* 接入外部 Agent (ConnectAgent.jsx): the one command — wrapped, never a sideways scroll, selected whole by one tap — and the six digits
    the owner compares with the ones on the computer. */

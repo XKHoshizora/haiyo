@@ -70,6 +70,12 @@ export async function look(page, name, { settle = 350, themes = ["light", "dark"
   await page.emulateMedia({ colorScheme: "light" });
 }
 
+/** The app opened afresh at its list, what it lists read (a slow machine takes seconds, and 正在读取… is not the screen to look at). */
+export async function home(page) {
+  await page.goto("/");
+  await expect(page.locator(".list-col .rows .row, .list-col .start-here").first()).toBeVisible({ timeout: 30_000 });
+}
+
 /** The page of my Agent `name` from wherever I am (a phone's open conversation has no tab bar). */
 export async function agentPage(page, name) {
   await page.goto("/");

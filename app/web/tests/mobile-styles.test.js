@@ -384,6 +384,18 @@ describe("N: the chat header gives the title the room (the three controls stay 4
       expect(touch(selector).position, selector).toBe("relative");
     }
     expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
+    // A box with its words (24px) and a switch the same; not the terms' box, whose own links would lie under the reach.
+    expect(24 - 2 * parseFloat(touch(":not(.check-field) > .check::after").inset)).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".btn:not(.btn-sm)")["min-height"])).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".menu button")["min-height"])).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".memory-actions .icon-btn")["min-height"])).toBeGreaterThanOrEqual(40);
+  });
+
+  it("通讯录: a note between the rows begins where they do; 添加成员 does not touch the member above it", () => {
+    for (const cond of [undefined, "(pointer: coarse), (max-width: 480px)"]) {
+      for (const rule of rulesFor(rules, ".rows-note", cond)) if (rule.padding) expect(rule.padding).toMatch(/^\d+px 20px/);
+    }
+    expect(px(merged(rulesFor(rules, ".member-rows + .stack-actions"))["margin-top"])).toBeGreaterThanOrEqual(12);
   });
 
   it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {
