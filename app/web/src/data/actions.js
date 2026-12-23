@@ -6,6 +6,7 @@
 // `{ok: true, value}` or `{ok: false, error: {code, reason, status, resetsAt?, agents?}, text}`, `text` being the Chinese
 // sentence for the refusal (errorTexts.js). A provider's API key goes into its request body and nowhere else.
 import * as routes from "../api/routes.js";
+import { defaultTimers } from "../timers.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
@@ -13,6 +14,7 @@ import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
+import { createUnsure } from "./unsure.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
 import {
@@ -65,6 +67,7 @@ import {
   dismissRunOf,
   dropWhisper,
   forgetShownNote,
+  isUnsure,
   markFailed,
   markFound,
   markReadDone,
@@ -157,9 +160,11 @@ const dropped = (code) => ({ code, reason: null, status: 0 });
  * @param {(needs: {sync?: boolean, social?: boolean, conversation?: string}) => void} deps.request
  * @param {() => void} deps.signedOut called on a 401
  * @param {object} [deps.order] the order of answers about records, shared with the sync engine (data/order.js)
- * @returns {{actions: object, reset: () => void}} `reset()` forgets requests in flight (call it on stop).
+ * @param {object} [deps.timers]
+ * @returns {{actions: object, unsure: object, reset: () => void}} `unsure`: the owner of the sends nobody knows the fate of
+ *   (data/unsure.js); `reset()` forgets requests in flight (call it on stop).
  */
-export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder() }) {
+export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder(), timers = defaultTimers }) {
   const realId = (id) => (id === ME ? getModel().me?.id ?? id : id);
   const peerConversation = (principalId) =>
     Object.values(getModel().conversations).find((c) => c.type === "direct" && c.peerId === principalId)?.id ?? null;
@@ -200,17 +205,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * The sender's lookup: what a send with this clientTxn stored → {message}; {message: null, askedAt} when nothing is (the conversation
-   * stood at that seq when it was asked); {error} when that is not known.
+   * stood at that seq when it was asked); {error} when that is not known. Only the service's own two answers say either: anything else
+   * (a page of something between us and it, a 404 that is not its own) is no answer.
    */
   async function lookup(conversationId, clientTxn, token) {
+    if (unsure.isRefused()) return { error: { ...dropped("rate_limited"), status: 429 } };
     const askedAt = getModel().conversations[conversationId]?.position ?? 0;
     try {
       const res = await api.sentByTxn(conversationId, clientTxn);
-      return { message: res?.message?.conversationId === conversationId ? res.message : null, askedAt };
+      const ours = res?.message?.conversationId === conversationId && Number.isSafeInteger(res.message.seq);
+      return ours ? { message: res.message, askedAt } : { error: errorOf(null) };
     } catch (err) {
       const error = errorOf(err);
-      if (error.status === 404) return { message: null, askedAt };
-      if (error.status === 401 && token.epoch === epoch()) signedOut();
+      if (error.status === 404 && error.code === "not_found") return { message: null, askedAt };
+      if (token.epoch === epoch()) {
+        if (error.status === 401) signedOut();
+        if (error.status === 429) unsure.tooFast();
+      }
       return { error };
     }
   }
@@ -225,8 +236,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /**
    * An attempt to send did not get its message (`error`). A refusal is a refusal; but an answer that never came — of this attempt, or of
    * an earlier one still not known about — says nothing, so the lookup is asked first, the entry reading as still being sent meanwhile.
-   * Stored: it becomes that message. Not stored, or not known either: the entry fails and keeps which of the two it is (`lost`).
-   * `ask`: asked in any case (an album about to go back to its composer). A failure whose lookup found nothing says so: `absent`.
+   * Stored: it becomes that message. Not stored, or not known either: the entry fails and keeps which of the two it is (`lost`); one not
+   * known is `unsure`'s from then on. `ask`: asked in any case (an album about to go back to its composer). A failure whose lookup found
+   * nothing says so: `absent`.
    */
   async function notSent(clientTxn, conversationId, token, error, ask = false) {
     if (staleness(token) || error.status === 401) return failed(clientTxn, conversationId, token, error);
@@ -246,43 +258,28 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return found && !found.error ? { ...result, absent: true } : result;
   }
 
-  /** The entries a lookup is asked about now (never two at once for one). */
-  const asking = new Set();
-
-  /** Asks about each of `entries`: one stored becomes that message, any other fails with what is known of it. → how many were found. */
-  async function askAbout(entries) {
-    let found = 0;
-    await Promise.all(
-      entries
-        .filter((p) => !asking.has(p.clientTxn))
-        .map(async (p) => {
-          asking.add(p.clientTxn);
-          const token = tokenFor(p.conversationId);
-          const res = await lookup(p.conversationId, p.clientTxn, token);
-          if (token.epoch !== epoch()) return; // (stopped since: `reset` forgot what was being asked)
-          asking.delete(p.clientTxn);
-          const now = getModel().pending[p.clientTxn];
-          if (!now || staleness(token)) return;
-          if (res.message) {
-            arrived(p.clientTxn, res.message);
-            found += 1;
-          } else if (now.status !== "sending") {
-            // (重试 pressed meanwhile is a send of its own: what becomes of it is said there.) Not known now either: as it was.
-            setModel(markFailed(getModel(), p.clientTxn, now.error ?? dropped("network_error"), { lost: now.lost && !res.error ? "absent" : now.lost, askedAt: res.askedAt }));
-          }
-        }),
-    );
-    return found;
+  /**
+   * Asks about one entry nobody knows the fate of: stored, it becomes that message; not stored, it is failed for certain. No answer: it is
+   * as it was, and so are all that waited for theirs to be shown (`checking`) — they say now that it is not known. → whether there was one.
+   */
+  async function askAbout({ clientTxn, conversationId }) {
+    const token = tokenFor(conversationId);
+    const res = await lookup(conversationId, clientTxn, token);
+    if (token.epoch !== epoch()) return false;
+    if (res.error) {
+      const waiting = Object.values(getModel().pending).filter((p) => p.status === "checking");
+      setModel(waiting.reduce((model, p) => markFailed(model, p.clientTxn, p.error), getModel()));
+      return false;
+    }
+    // (重试 pressed meanwhile is a send of its own: what becomes of it is said there. An answer about an earlier stay says nothing.)
+    const now = getModel().pending[clientTxn];
+    if (!now || staleness(token)) return true;
+    if (res.message) arrived(clientTxn, res.message);
+    else if (now.status !== "sending") setModel(markFailed(getModel(), clientTxn, now.error, { lost: "absent", askedAt: res.askedAt }));
+    return true;
   }
 
-  /** The entries that wait for the lookup to be shown for what they are (`checking`, data/model.js): data/store.jsx calls it at once. */
-  const checkUnsent = () => askAbout(Object.values(getModel().pending).filter((p) => p.status === "checking"));
-
-  /**
-   * Every failed entry of which an answer was lost is asked about again: called whenever the connection is there again (the page loads, I
-   * signed in again, the network came back). One the lookup found nothing of is among them: its attempt may have landed since.
-   */
-  const recheckFailed = () => askAbout(Object.values(getModel().pending).filter((p) => p.status === "checking" || (p.status === "failed" && p.lost)));
+  const unsure = createUnsure({ lines: () => Object.values(getModel().pending).filter(isUnsure), ask: askAbout, timers });
 
   /** A send or an upload was refused or failed: the unsent entry fails (unless it is of an earlier stay). `known`: as `markFailed`. */
   function failed(clientTxn, conversationId, token, error, known) {
@@ -1981,8 +1978,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     clearNotice: (conversationId) => setModel(setStagedNotice(getModel(), conversationId, null)),
     sendStaged,
     discardFailed,
-    recheckFailed,
-    checkUnsent,
     /** The composer of `conversationId` took what was put back for it. */
     takeRefill: (conversationId) => setModel(takeRefill(getModel(), conversationId)),
     // my profile
@@ -2204,13 +2199,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   };
   return {
     actions,
+    unsure,
     reset() {
       // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)
       declineNow();
       olderInFlight.clear();
       newerInFlight.clear();
       jumps.clear();
-      asking.clear();
+      unsure.stop();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {
         job.counted = false;

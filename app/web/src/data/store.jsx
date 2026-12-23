@@ -75,6 +75,8 @@ export function createDataLayer({
   random = Math.random,
   uuid = () => globalThis.crypto.randomUUID(),
   storage = defaultStorage(),
+  /** The page: it says when the browser is online again (none outside a browser). */
+  page = globalThis.window,
 } = {}) {
   const tx = transport ?? httpTransport({ timers });
   let model = initial();
@@ -110,12 +112,8 @@ export function createDataLayer({
       restored = true;
       model = restoreUnsent(model, unsent.load(model.owner));
     }
-    // (An entry that waits for the sender's lookup is asked about now, whichever page is open.)
-    if (model.pending !== before.pending && Object.values(model.pending).some((p) => p.status === "checking")) {
-      queueMicrotask(() => {
-        if (!dead) actions.checkUnsent();
-      });
-    }
+    // (A send nobody knows the fate of is asked about whichever page is open.)
+    if (engine && model.pending !== before.pending) unsure.changed();
     // (Written for a reload whenever any of it changes: words and ids only.)
     if (keeping && model.synced && ["owner", "pending", "drafts", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
     emit();
@@ -127,11 +125,16 @@ export function createDataLayer({
     else if (next === "live" || next === "idle") failed = false;
     emit();
     // The service answers again: what became of the sends whose answers were lost is asked now (design 2026-12-01 §4.3).
-    if (next === "live" && !dead) actions.recheckFailed();
+    if (next === "live") backAgain();
+  };
+  /** The way to the service is there again: the socket is live, or the browser says it is online (the socket may never have closed). */
+  const backAgain = () => {
+    if (engine && !dead) unsure.wake();
   };
 
   function notifySignedOut() {
     engine = null;
+    unsure.stop();
     if (notified || dead) return;
     notified = true;
     setConnection("signedOut");
@@ -158,12 +161,14 @@ export function createDataLayer({
     const running = engine;
     engine = null;
     running?.stop();
+    page?.removeEventListener?.("online", backAgain);
   }
 
   /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
   const order = createOrder();
-  const { actions, reset: forgetRequests } = createActions({
+  const { actions, unsure, reset: forgetRequests } = createActions({
     order,
+    timers,
     getModel,
     setModel,
     api,
@@ -216,6 +221,7 @@ export function createDataLayer({
         }
       };
       engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
+      page?.addEventListener?.("online", backAgain);
     },
     retire,
     /**
@@ -238,6 +244,7 @@ export function createDataLayer({
       const running = engine;
       engine = null;
       running?.stop();
+      page?.removeEventListener?.("online", backAgain);
       model = resetKeepingDrafts(model);
       connection = "idle";
       emit();

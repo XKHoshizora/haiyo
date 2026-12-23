@@ -207,7 +207,8 @@ const bumpStays = (stays, ids) => {
 /**
  * A new stay in a conversation that is kept (re-added while away). Answers to requests of the earlier stay
  * are dropped (see `stayOf`), so nothing may wait for them: read requests stop counting and the marker
- * falls back to the confirmed one; unsent messages still sending (or being asked about) become failed, keeping their clientTxn.
+ * falls back to the confirmed one; unsent messages still sending (or being asked about) become failed, keeping their clientTxn — whether
+ * one was stored is not known, unless its file was still going up: its answer, dropped now, may say it is in the new stay.
  * (Where the conversation itself is dropped — gone, sync, 404 — its counters and unsent messages go with it.)
  */
 function startNewStay(state, conversationId) {
@@ -224,7 +225,7 @@ function startNewStay(state, conversationId) {
   const sending = Object.values(next.pending).filter((p) => p.conversationId === conversationId && p.status !== "failed");
   if (sending.length === 0) return next;
   const pending = { ...next.pending };
-  for (const p of sending) pending[p.clientTxn] = failedEntry(p, { code: "stale" });
+  for (const p of sending) pending[p.clientTxn] = failedEntry(p, { code: "stale" }, p.upload ? p.lost : "unknown");
   return { ...next, pending };
 }
 
@@ -237,8 +238,8 @@ function startNewStay(state, conversationId) {
  * T7); a text's or a file's entry keeps its shape as before.
  *
  * `lost`: the answer of an attempt never came, so failing says nothing of whether the message is stored. "unknown" until the sender's
- * lookup can say; "absent" once it found nothing (the attempt may still land after that, so it is asked about again). It stays through
- * every later attempt, whatever that one is told; an entry whose every attempt was answered has no such key.
+ * lookup can say; "absent" once it found nothing (the attempt may still land after that: `settleUnsent`). It stays through every later
+ * attempt, whatever that one is told; an entry whose every attempt was answered has no such key.
  */
 const failedEntry = (p, error, lost = p.lost) => ({
   ...p,
@@ -252,6 +253,9 @@ const failedEntry = (p, error, lost = p.lost) => ({
     ...(Array.isArray(error?.ids) ? { ids: error.ids.map(({ id, state }) => ({ id, state })) } : {}),
   },
 });
+
+/** Whether nobody knows what became of the unsent entry `p`, and no attempt or lookup of its own is under way: data/unsure.js asks. */
+export const isUnsure = (p) => p.status === "checking" || (p.status === "failed" && p.lost === "unknown");
 
 const without = (obj, key) => {
   if (!(key in obj)) return obj;
@@ -989,7 +993,8 @@ export function heldFilesTwin(state, clientTxn) {
 /**
  * An unsent message of mine that no attempt is sending now, while a message held can be it (a push, a sync or a catch-up brought it after
  * its answer and the lookup were both lost). Files are that message: the entry goes, never a failed card beside it (finishing T7). A text
- * whose answer was lost is asked about again, by its key (`checking`: data/store.jsx has the lookup run); one refused outright stays.
+ * whose answer was lost is asked about again, by its key (`checking`: no message says which send it came of, only the lookup does); one
+ * refused outright stays.
  */
 function settleUnsent(state, conversationId) {
   let pending = state.pending;
@@ -1487,10 +1492,11 @@ export function markSendingAlbum(state, { clientTxn, conversationId, text = "", 
 }
 
 /**
- * What was unsent before a reload (data/unsent.js) is held again: the words in the composers, and my messages not stored — each asked
- * about before anything is said of it (`checking`; §4.3), as one may have arrived. Only into a conversation held now and of the stay it was
- * written in, never over what is held already. No File survives a reload: an album's files get keys of their own, so none meets a chip of
- * this page, and one file that would have to go up again is said to be gone.
+ * What was unsent before a reload (data/unsent.js) is held again: the words in the composers, and my messages not stored — one nobody
+ * knows the fate of is asked about before anything is said of it (`checking`; §4.3), any other is as it was, unless its message is here now
+ * (`settleUnsent`). Only into a conversation held now and of the stay it was written in, never over what is held already. No File survives a
+ * reload: an album's files get keys of their own, so none meets a chip of this page, and one file that would have to go up again is said to
+ * be gone.
  */
 export function restoreUnsent(state, { pending: messages, drafts }) {
   const here = (id, joinedSeq) => id in state.conversations && !(state.conversations[id].joinedSeq > joinedSeq);
@@ -1513,12 +1519,13 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
         ...(a.lost === "unknown" || a.lost === "absent" ? { lost: a.lost } : {}),
         at: a.at,
         afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
-        status: "checking",
+        status: a.lost === "unknown" ? "checking" : "failed",
         error: fileGone ? { code: "expired", reason: null } : a.error ?? { code: "network_error", reason: null },
       },
     };
   }
   let next = pending === state.pending ? state : { ...state, pending };
+  for (const id of new Set(messages.map((a) => a.conversationId))) next = settleUnsent(next, id);
   for (const [id, d] of Object.entries(drafts)) {
     if (!here(id, d.joinedSeq) || id in next.drafts) continue;
     next = setDraft(next, id, d.text, d.mentions);
@@ -1728,7 +1735,7 @@ export function setDraft(state, conversationId, text, mentions = []) {
  * An unsent entry as it stands when nobody waits for its answer any more (a sign-out, the page goes): failed (a retry reuses its
  * clientTxn, so it cannot double) — and whether it is stored is not known, unless its file was still going up: nothing had been posted then.
  */
-export const interrupted = (p) => (p.status === "failed" ? p : failedEntry(p, p.error ?? { code: "network_error" }, p.upload || p.status === "checking" ? p.lost : "unknown"));
+export const interrupted = (p) => (p.status === "failed" ? p : failedEntry(p, p.error ?? { code: "network_error" }, p.upload ? p.lost : "unknown"));
 
 /** Forgets everything the service said (on stop / sign-out) but keeps this account's drafts and unsent messages (`interrupted`). */
 export function resetKeepingDrafts(state) {

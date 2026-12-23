@@ -35,7 +35,8 @@ async function loaded({ api: routes = {}, storage = null, sync = loadedSync } = 
   transport.getSite = () => Promise.resolve({ attachmentsPerMessage: 10 });
   let n = 0;
   const timers = fakeTimers();
-  const layer = createDataLayer({ transport, api, timers, now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}`, storage });
+  const page = new EventTarget();
+  const layer = createDataLayer({ transport, api, timers, now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}`, storage, page });
   layers.push(layer);
   layer.start();
   await settle();
@@ -54,7 +55,12 @@ async function loaded({ api: routes = {}, storage = null, sync = loadedSync } = 
     await settle();
     expect(layer.getSnapshot().connection).toBe("live");
   };
-  return { layer, api, up, transport, timers, model, view, messages, rows, last: (id = D1) => messages(id).at(-1), push, reconnect, actions: layer.actions };
+  /** The browser says it is online again; the socket may never have noticed that it was not. */
+  const online = async () => {
+    page.dispatchEvent(new Event("online"));
+    await settle();
+  };
+  return { layer, api, up, transport, timers, model, view, messages, rows, last: (id = D1) => messages(id).at(-1), push, reconnect, online, actions: layer.actions };
 }
 
 /** The three kinds of message: `send(env)` stages what it needs and sends it once; `stored` is the message the service keeps. */
@@ -191,7 +197,16 @@ describe.each(KINDS)("$kind whose answer is lost", ({ route, send, stored }) => 
 /** A browser's sessionStorage, as far as the data layer uses it. */
 const memoryStorage = () => {
   const items = new Map();
-  return { getItem: (k) => (items.has(k) ? items.get(k) : null), setItem: (k, v) => items.set(k, String(v)), removeItem: (k) => items.delete(k), items };
+  return {
+    getItem: (k) => (items.has(k) ? items.get(k) : null),
+    setItem: (k, v) => items.set(k, String(v)),
+    removeItem: (k) => items.delete(k),
+    key: (i) => [...items.keys()][i] ?? null,
+    get length() {
+      return items.size;
+    },
+    items,
+  };
 };
 const KEY = `haiyo.unsentAlbums.${ME_ID}`;
 
@@ -207,9 +222,9 @@ describe.each(KINDS)("$kind unsent when the page is loaded again", ({ route, sen
     expect(storage.items.size).toBe(0);
   });
 
-  it("not stored: it is asked about before it is shown as failed, and 重试 sends the same key and the same content", async () => {
+  it("not known then, and not stored: it is asked about before it is shown as failed, and 重试 sends the same key and the same content", async () => {
     const storage = memoryStorage();
-    const first = await loaded({ storage, api: { [route]: vi.fn(async () => Promise.reject(lost())) } });
+    const first = await loaded({ storage, api: { [route]: vi.fn(async () => Promise.reject(lost())), sentByTxn: vi.fn(async () => Promise.reject(lost())) } });
     await send(first);
     const asked = deferred();
     const again = await loaded({ storage, api: { sentByTxn: vi.fn(() => asked.promise) } });
@@ -249,6 +264,213 @@ describe.each(KINDS)("$kind unsent when the page is loaded again", ({ route, sen
     await send(first);
     first.actions.discardFailed("tx-1");
     expect((await loaded({ storage })).rows()).toEqual(before);
+  });
+});
+
+// ───────── the one owner of the lines nobody knows the fate of (data/unsure.js)
+
+describe("a line nobody knows the fate of, while the socket stays live throughout", () => {
+  const badGateway = () => apiError(502, "unknown");
+  const tooFast = () => apiError(429, "rate_limited");
+  /** A text whose answer was lost and whose lookup got `answer` instead of one; the socket never closed. */
+  const unsureLine = async (answer = lost, more = {}) => {
+    const env = await loaded({ api: { sendMessage: vi.fn(async () => Promise.reject(lost())), sentByTxn: vi.fn(async () => answer()) }, ...more });
+    await env.actions.sendStaged(D1, "你好");
+    return env;
+  };
+  const failing = (error) => () => Promise.reject(error());
+  const pass = async (env, ms) => {
+    env.timers.advance(ms);
+    await settle();
+  };
+  /** `n` texts kept by the page before, of which nobody knows. */
+  const waiting = (n) => {
+    const storage = memoryStorage();
+    const pending = Array.from({ length: n }, (_, i) => ({ clientTxn: `old-${i + 1}`, conversationId: D1, text: `第 ${i + 1} 条`, replyToSeq: null, mentions: [], lost: "unknown", at: NOW, afterSeq: 3, error: { code: "network_error", reason: null } }));
+    storage.setItem(KEY, JSON.stringify({ pending, drafts: {} }));
+    return storage;
+  };
+
+  it.each([
+    ["no answer", failing(lost), 5_000],
+    ["a 502", failing(badGateway), 5_000],
+    ["a 429", failing(tooFast), 60_000],
+    ["an answer that is no message", async () => ({ message: { ok: true } }), 5_000],
+    ["an empty answer", async () => null, 5_000],
+    ["a 404 that is not the service's own", failing(() => apiError(404, "unknown")), 5_000],
+  ])("the lookup got %s: it is not sure, never unsent, and is asked again by itself", async (_how, answer, after) => {
+    const env = await unsureLine(answer);
+    expect(env.last()).toMatchObject({ id: "tx:tx-1", status: "failed", unsure: true });
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
+    await pass(env, after - 1);
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
+    env.api.sentByTxn.mockImplementation(async () => ({ message: wire(D1, 4, ME_ID, "你好") }));
+    await pass(env, 1);
+    expect(env.rows()).toEqual([...before, ["m4", "sent"]]);
+    expect(env.transport.sockets).toHaveLength(1);
+    expect(env.layer.getSnapshot().connection).toBe("live");
+  });
+
+  it("asked after 5 s, then after twice as long each time up to a minute, for as long as it is not known; then never again", async () => {
+    const env = await unsureLine(failing(lost));
+    for (const s of [5, 10, 20, 40, 60, 60, 60]) {
+      env.api.sentByTxn.mockClear();
+      await pass(env, s * 1_000 - 1);
+      expect(env.api.sentByTxn, `before ${s} s`).not.toHaveBeenCalled();
+      await pass(env, 1);
+      expect(env.api.sentByTxn, `after ${s} s`).toHaveBeenCalledTimes(1);
+    }
+    env.api.sentByTxn.mockClear();
+    env.api.sentByTxn.mockImplementation(async () => Promise.reject(notFound()));
+    await pass(env, 60_000);
+    expect(env.last()).toMatchObject({ status: "failed" });
+    expect(env.last().unsure ?? false).toBe(false);
+    for (let m = 0; m < 5; m += 1) await pass(env, 60_000);
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
+  });
+
+  it("the browser says the network is back: asked at once, and the waits start short again", async () => {
+    const env = await unsureLine(failing(lost));
+    for (const s of [5, 10, 20]) await pass(env, s * 1_000);
+    env.api.sentByTxn.mockClear();
+    await env.online();
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
+    await pass(env, 5_000);
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(2);
+  });
+
+  it("the network is back while a lookup still hangs from before: never two at once, and the next follows it without a wait", async () => {
+    const env = await unsureLine(failing(lost));
+    const hanging = deferred();
+    env.api.sentByTxn.mockClear();
+    env.api.sentByTxn.mockImplementationOnce(() => hanging.promise).mockImplementation(async () => ({ message: wire(D1, 4, ME_ID, "你好") }));
+    await pass(env, 5_000);
+    await env.online();
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
+    hanging.reject(lost());
+    await settle();
+    expect(env.rows()).toEqual([...before, ["m4", "sent"]]);
+  });
+
+  it("refused for asking too fast: neither the network nor the socket coming back shortens that wait", async () => {
+    const env = await unsureLine(failing(tooFast));
+    await env.online();
+    env.transport.socket.drop(1006);
+    await pass(env, 30_000);
+    expect(env.layer.getSnapshot().connection).toBe("live");
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
+    await pass(env, 30_000);
+    expect(env.api.sentByTxn).toHaveBeenCalledTimes(2);
+  });
+
+  it("another send lost meanwhile does not wait for the long pause of an older one", async () => {
+    const env = await unsureLine(failing(lost));
+    for (const s of [5, 10, 20, 40]) await pass(env, s * 1_000);
+    await env.actions.sendStaged(D1, "再一条");
+    env.api.sentByTxn.mockClear();
+    await pass(env, 5_000);
+    expect(env.api.sentByTxn).toHaveBeenCalled();
+  });
+
+  it("fifty of them: one at a time, each once; those not stored are not asked about at the next connections", async () => {
+    let now = 0;
+    let most = 0;
+    const sentByTxn = vi.fn(async () => {
+      now += 1;
+      most = Math.max(most, now);
+      await Promise.resolve();
+      now -= 1;
+      return Promise.reject(notFound());
+    });
+    const env = await loaded({ storage: waiting(50), api: { sentByTxn } });
+    await settle();
+    expect(most).toBe(1);
+    expect(sentByTxn).toHaveBeenCalledTimes(50);
+    expect(env.messages().slice(3).every((m) => m.status === "failed" && !m.unsure)).toBe(true);
+    await env.reconnect();
+    await env.online();
+    await env.reconnect();
+    expect(sentByTxn).toHaveBeenCalledTimes(50);
+  });
+
+  it("fifty of them and no answer: one request says so for all, and each gets its turn at the next ones", async () => {
+    const sentByTxn = vi.fn(failing(lost));
+    const env = await loaded({ storage: waiting(50), api: { sentByTxn } });
+    const asked = sentByTxn.mock.calls.length;
+    expect(asked).toBeLessThanOrEqual(2); // (the page's start, and the socket that became live)
+    expect(env.messages().slice(3).every((m) => m.status === "failed" && m.unsure)).toBe(true);
+    for (let i = 0; i < 4; i += 1) await pass(env, 60_000);
+    const keys = sentByTxn.mock.calls.map(([, key]) => key);
+    expect(keys).toHaveLength(asked + 4);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("signed out, nobody is asked any more; signed in again, it goes on", async () => {
+    const env = await unsureLine(failing(lost));
+    env.layer.stop();
+    env.api.sentByTxn.mockClear();
+    await pass(env, 300_000);
+    await env.online();
+    expect(env.api.sentByTxn).not.toHaveBeenCalled();
+    env.api.sentByTxn.mockImplementation(async () => ({ message: wire(D1, 4, ME_ID, "你好") }));
+    env.layer.start();
+    await settle();
+    expect(env.rows()).toEqual([...before, ["m4", "sent"]]);
+  });
+});
+
+describe("my message comes late, after the lookup had said there is none", () => {
+  const late = () => wire(D1, 4, ME_ID, "你好");
+  const saidAbsent = (storage = null) => loaded({ storage, api: { sendMessage: vi.fn(async () => Promise.reject(lost())) } });
+
+  it.each([
+    ["no answer", lost],
+    ["a 429", () => apiError(429, "rate_limited")],
+  ])("by a push, while the lookup gets %s: one row, the message; and it is that message once the lookup says so", async (_how, error) => {
+    const env = await saidAbsent();
+    await env.actions.sendStaged(D1, "你好");
+    expect(env.last()).toMatchObject({ id: "tx:tx-1", status: "failed" });
+    env.api.sentByTxn.mockImplementation(async () => Promise.reject(error()));
+    await env.push(late());
+    expect(env.rows()).toEqual([...before, ["m4", "sent"]]);
+    env.api.sentByTxn.mockImplementation(async () => ({ message: late() }));
+    env.timers.advance(60_000);
+    await settle();
+    expect(env.rows()).toEqual([...before, ["m4", "sent"]]);
+    expect(env.model().pending).toEqual({});
+  });
+
+  it("with the sync of the page loaded again, while the lookup is refused: one row, never 发送失败 beside it", async () => {
+    const storage = memoryStorage();
+    await (await saidAbsent(storage)).actions.sendStaged(D1, "你好");
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 4 })], [...range(D1, 1, 3), late()]);
+    const again = await loaded({ storage, sync, api: { sentByTxn: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) } });
+    expect(again.rows()).toEqual([...before, ["m4", "sent"]]);
+    again.api.sentByTxn.mockImplementation(async () => ({ message: late() }));
+    again.timers.advance(60_000);
+    await settle();
+    expect(again.model().pending).toEqual({});
+  });
+
+  it("the page loaded again without it: still 发送失败, and nobody is asked again", async () => {
+    const storage = memoryStorage();
+    await (await saidAbsent(storage)).actions.sendStaged(D1, "你好");
+    const again = await loaded({ storage });
+    expect(again.last()).toMatchObject({ id: "tx:tx-1", status: "failed" });
+    expect(again.last().unsure ?? false).toBe(false);
+    expect(again.api.sentByTxn).not.toHaveBeenCalled();
+  });
+
+  it("I left the group and was added again while it was being sent: stored in the new stay, it is not also shown as failed", async () => {
+    const env = await loaded();
+    void env.actions.sendText(G1, "你好");
+    await settle();
+    const rejoined = () => syncOf([direct(D1, ANN, { lastSeq: 3 }), group(G1, { lastSeq: 61, joinedSeq: 55 })], [...range(D1, 1, 3), ...range(G1, 56, 60), wire(G1, 61, ME_ID, "你好")]);
+    env.api.sentByTxn.mockImplementation(async () => ({ message: wire(G1, 61, ME_ID, "你好") }));
+    env.transport.handlers.sync = rejoined;
+    await env.reconnect();
+    expect(env.rows(G1).at(-1)).toEqual(["m61", "sent"]);
+    expect(env.model().pending).toEqual({});
   });
 });
 

@@ -722,19 +722,6 @@ describe("an album whose answer is lost, or refused", () => {
     expect(env.actions.discardFailed("tx-1")).toEqual({ ok: true });
     expect(env.messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
   });
-
-  it("on load (signed in again) a failed album is looked up: one stored meanwhile becomes that message", async () => {
-    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(lost())) });
-    const files = await stagedDone(env, D1, ["a", "b"]);
-    await env.actions.sendStaged(D1, "看");
-    env.layer.stop();
-    env.layer.start();
-    await settle();
-    expect(env.last(D1)).toMatchObject({ id: "tx:tx-1", status: "failed" });
-    env.api.sentByTxn.mockImplementation(async () => ({ message: album(D1, 4, ME_ID, files, "看") }));
-    await env.actions.recheckFailed();
-    expect(env.last(D1)).toMatchObject({ id: "m4", status: "sent" });
-  });
 });
 
 // ───────── fix round 1 (the task review's BLOCK findings)
@@ -905,8 +892,8 @@ describe("finishing", () => {
     expect(env.view().refills[D1]).toMatchObject({ text: "看" });
   });
 
-  it("B signed in again: each failed album is looked up by itself once the conversations have loaded; one stored becomes that message", async () => {
-    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(lost())) });
+  it("B signed in again: an album nobody knows the fate of is looked up by itself once the conversations have loaded; one stored becomes that message", async () => {
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(lost())), sentByTxn: vi.fn(async () => Promise.reject(lost())) });
     const files = await stagedDone(env, D1, ["a", "b"]);
     await env.actions.sendStaged(D1, "看");
     expect(env.last(D1)).toMatchObject({ id: "tx:tx-1", status: "failed" });
@@ -968,7 +955,7 @@ describe("finishing", () => {
 
   it("B reloaded: one the lookup does not find stays a failed album with 重试, which sends the same key and the same ids", async () => {
     const storage = memoryStorage();
-    const first = await loaded({ storage, sendAlbum: vi.fn(async () => Promise.reject(lost())) });
+    const first = await loaded({ storage, sendAlbum: vi.fn(async () => Promise.reject(lost())), sentByTxn: vi.fn(async () => Promise.reject(lost())) });
     const files = await stagedDone(first, D1, ["a", "b"]);
     await first.actions.sendStaged(D1, "看");
     const sendAlbum = vi.fn(() => new Promise(() => {}));
