@@ -5,8 +5,8 @@ import type { NoteKind } from "./store.ts";
 
 /**
  * What a review may change, as the model's answer says it: a small list of operations on numbered notes. Nothing of
- * the answer is trusted: `parseOps` is pure and total (it never throws), keeps only operations of exactly the known
- * shapes naming a ref it was given, runs every text through `modelNote`, and drops what it does not understand.
+ * the answer is trusted: `readAnswer` is pure and total (it never throws), keeps only operations of exactly the known
+ * shapes naming a ref it was given, runs every text through `modelNote`, and says what became of each entry it does not keep.
  */
 
 export type Op =
@@ -48,31 +48,18 @@ export interface MannerIds {
 }
 const NO_MANNERS: MannerIds = { lines: new Set(), refs: new Set() };
 
-/** The most operations of one answer that are looked at (a `seen` is no operation on a note: it is capped apart); the rest are dropped. */
-export const MAX_OPS = 8;
+/** An op that changes a note in place: what depends on the other such ops of its answer, and what a pending change may ask about. */
+export const inPlace = (op: Op): op is Extract<Op, { op: "replace" | "remove" | "lock" }> => op.op === "replace" || op.op === "remove" || op.op === "lock";
+
+/**
+ * The most operations of one answer that are looked at (a `seen` is no operation on a note: it is capped apart). As many as the review's
+ * output can hold (`MEMORY.reviewMaxOutputTokens`, 2000 tokens; the shortest operation is about ten): what an owner asked for in one
+ * breath is never too much, and an answer that goes on past its limit is cut, which is a review that failed.
+ */
+export const MAX_OPS = 200;
 
 /** The most `seen` entries of one answer that are looked at. */
 export const MAX_SEEN = 20;
-
-/**
- * The entries of an answer's list that are looked at: the first `MAX_OPS` that are not a `seen`, and the first `MAX_SEEN` that are, in order.
- * `manners`: whether the review was offered `manner` (memory/manners.ts); when it was not, one is an unknown entry, as before it existed.
- */
-export function lookedAt(list: ReadonlyArray<unknown>, manners = false): unknown[] {
-  let ops = 0;
-  let seen = 0;
-  const kept: unknown[] = [];
-  for (const raw of list) {
-    // (A `used`, and a `manner` offered, are no operation on a note either: they are capped with the `seen` ones.)
-    const op = typeof raw === "object" && raw !== null ? (raw as { op?: unknown }).op : undefined;
-    const isSeen = op === "seen" || op === "used" || (manners && op === "manner");
-    if (isSeen ? seen >= MAX_SEEN : ops >= MAX_OPS) continue;
-    if (isSeen) seen++;
-    else ops++;
-    kept.push(raw);
-  }
-  return kept;
-}
 
 const FENCE = /```(?:json)?[ \t]*\r?\n?([\s\S]*?)```/i;
 
@@ -99,11 +86,10 @@ export const hasExactly = (o: Record<string, unknown>, keys: string[]): boolean 
   return own.length === keys.length && keys.every((k) => Object.hasOwn(o, k));
 };
 
-/** Both kinds of memory review use the same envelope, with their own rules for the operations inside. */
-export function operationList(answer: string): unknown[] {
+/** Both kinds of memory review use the same envelope, with their own rules for the operations inside. Null: this is none, or was cut off. */
+export function operationList(answer: string): unknown[] | null {
   const parsed = parseAnswer(answer);
-  if (!isRecord(parsed)) return [];
-  return Array.isArray(parsed.ops) ? parsed.ops : [];
+  return isRecord(parsed) && Array.isArray(parsed.ops) ? parsed.ops : null;
 }
 
 /** The notes a review was shown, by ref: what an op may name; with a note's text, the addresses it holds may stay in what replaces it. */
@@ -112,7 +98,7 @@ export interface ShownRefs {
   get?(ref: string): { text: string } | undefined;
 }
 
-type Wanted = Extract<Op, { op: "add" | "replace" }>;
+export type Wanted = Extract<Op, { op: "add" | "replace" }>;
 
 /** What an `add` or a `replace` of the known shape wants written, its text as the model gave it; null for any other entry. */
 function wanted(o: Record<string, unknown>, refs: ShownRefs): Wanted | null {
@@ -166,105 +152,107 @@ function one(raw: unknown, refs: ShownRefs, said: readonly string[], given: Give
   }
 }
 
-/** What of an answer `parseOps` drops although it says what it wanted. */
-export interface RefusedOps {
-  /** The notes a dropped `replace`, `remove` or `lock` names: nothing else the answer wants of the same note is done without it. */
-  refs: Set<string>;
-  /** The `add`s and `replace`s whose text `modelNote` refuses, that text as the model gave it: what an owner who asked for it is told of. */
-  texts: Wanted[];
+/** What became of one entry of a review's answer. */
+export type Entry =
+  /** To be carried out. */
+  | { as: "op"; op: Op }
+  /** An `add` of what a note says already, or an earlier entry of this answer: its text as it would have been written. */
+  | { as: "repeat"; kind: NoteKind; text: string }
+  /** An `add` or a `replace` whose text may not be written down (`modelNote`), that text as the model gave it. */
+  | { as: "refused"; wanted: Wanted }
+  /** The model's word that it was asked to keep a password, a key or a card's number: whatever else the entry holds is not read. */
+  | { as: "secret" }
   /**
-   * A `replace` was dropped that nobody can be told of, for its shape or past the cap. It may have been the half of a combine that keeps
-   * what a `remove` of the same answer throws away: none of the answer's ops in place is done without it.
+   * It wanted something, and nobody can say or do it: an unknown operation, a key too many or too few, a note the review was not shown, or
+   * past the cap. `ref`: the note it is about, when it was to change one; `text`: what it was to write, when it says so.
    */
-  half: boolean;
+  | { as: "lost"; op: "replace" | "remove" | "lock" | "other"; ref: string | null; text: string | null }
+  /** Nothing is lost with it: a second `seen` of a note, a claim that cannot be true, a merge that is none. */
+  | { as: "nothing" };
+
+/** Entries that are no operation on a note: capped apart, and nothing the owner asked for is lost with one. */
+const isClaim = (op: unknown, manners: boolean): boolean => op === "seen" || op === "used" || (manners && op === "manner");
+
+/** What an entry that is not carried out comes to. */
+function dropped(raw: unknown, refs: ShownRefs, looked: boolean): Entry {
+  if (!isRecord(raw)) return { as: "lost", op: "other", ref: null, text: null };
+  const w = looked ? wanted(raw, refs) : null;
+  const text = typeof raw.text === "string" && cleanText(raw.text) !== "" ? raw.text : null;
+  if (w !== null && text !== null) return { as: "refused", wanted: w };
+  if (raw.op === "merge" || raw.op === "manner" || (w !== null && w.op === "add")) return { as: "nothing" };
+  // (A note replaced by nothing was to go.)
+  const op = w !== null ? "remove" : raw.op === "replace" || raw.op === "remove" || raw.op === "lock" ? raw.op : "other";
+  return { as: "lost", op, ref: op !== "other" && typeof raw.ref === "string" && refs.has(raw.ref) ? raw.ref : null, text };
 }
 
 /**
- * The ops of the answer that are dropped for their text (`modelNote` refuses it), for their shape (a key too many or too few) or because
- * they fall past the cap (`lookedAt`). Each is dropped by itself: whatever else the answer holds stands, but for what it wants of the same
- * note (and `half`). `said` as for `parseOps`. Pure and total.
+ * A review's answer, read once: what became of every entry of its one JSON object `{"ops":[…]}`, bare or in a fenced block (text around a
+ * fenced block is ignored), in order; null when it is anything else, or cut off. Of the first `MAX_OPS` entries (and the first `MAX_SEEN`
+ * `seen` ones, counted apart), one with an unknown key, an unknown `ref` (one not in `refs`), the wrong shape, or a text `modelNote`
+ * refuses is not carried out. Nor is an `add` whose text equals one of `existing`, or the text of an earlier `add` or `replace` of this
+ * answer, once case, whitespace and punctuation are ignored, nor a `seen` of a note already `seen`. A `merge` names two or more distinct
+ * notes it was shown and nothing else (no text); one naming fewer, an unknown ref, or a note another entry of the answer names too (a
+ * replace, remove, lock, unlock, seen or another merge of it — also one that is not carried out itself: what the note becomes would depend
+ * on which goes first) is none, and the rest of the answer stands. Whether its notes are of one room, and whether a merge may be applied at
+ * all, is the caller's (pipeline.ts `allowed`). `said`: the owner's own lines the answer was made from; an address or a site that stands
+ * there word for word may be written down.
  */
-export function refusedOps(answer: string, refs: ShownRefs, said: readonly string[], manners = false): RefusedOps {
-  const refused: RefusedOps = { refs: new Set(), texts: [], half: false };
-  try {
-    const list = operationList(answer);
-    const looked = new Set(lookedAt(list, manners));
-    for (const raw of list) {
-      if (!isRecord(raw)) continue;
-      if (looked.has(raw) && one(raw, refs, said) !== null) continue;
-      const w = looked.has(raw) ? wanted(raw, refs) : null;
-      if (w !== null && cleanText(w.text) !== "") refused.texts.push(w);
-      if ((raw.op === "replace" || raw.op === "remove" || raw.op === "lock") && typeof raw.ref === "string" && refs.has(raw.ref)) {
-        refused.refs.add(raw.ref);
-        if (raw.op === "replace" && w === null) refused.half = true;
-      }
-    }
-  } catch {
-    // An answer nobody can read says nothing of what it wanted.
-  }
-  return refused;
-}
-
-/**
- * The operations of a review's answer: one JSON object `{"ops":[…]}`, bare or in a fenced block (text around a fenced
- * block is ignored); anything else answers `[]`. Of the first `MAX_OPS` entries (and the first `MAX_SEEN` `seen` ones, counted apart), an entry with an unknown key, an unknown
- * `ref` (one not in `refs`), the wrong shape, or a text `modelNote` refuses is dropped. An `add` whose text equals one of
- * `existing`, or the text of an earlier `add` or `replace` of this answer, once case, whitespace and punctuation are
- * ignored, is dropped as well. A `seen` of a note already `seen` in this answer is dropped. A `merge` names two or more distinct notes it
- * was shown and nothing else (no text); one naming fewer, an unknown ref, or a note another entry of the answer names too (a replace,
- * remove, lock, unlock, seen or another merge of it — also one dropped for its shape or text, or past the cap: what the note becomes
- * would depend on which goes first) is dropped, and the rest of the answer stands. Whether its notes are of one room, and whether a merge may be applied at all, is the caller's (pipeline.ts `allowed`).
- * `said`: the owner's own lines the answer was made from; an address or a site that stands there word for word may be written down.
- */
-export function parseOps(
+export function readAnswer(
   answer: string,
   refs: ShownRefs,
   existing: ReadonlyArray<string> = [],
   given: Given = NOTHING_GIVEN,
   manners: MannerIds = NO_MANNERS,
   said: readonly string[] = [],
-): Op[] {
-  try {
-    const list = operationList(answer);
-    const seen = new Set(existing.map(sameKey));
-    const mentioned = new Set<string>();
-    const usedRefs = new Set<string>();
-    const complaints = new Set<string>();
-    const ops: Op[] = [];
-    for (const raw of lookedAt(list, manners.lines.size > 0)) {
-      const op = one(raw, refs, said, given, manners);
-      if (op === null) continue;
-      // A note is used once: the first claim of an answer that can be true stands. It has to say what the owner had said of the fact
-      // themselves before that reply; when there is anything, the reply answers them and not the note, and so does any later one.
-      if (op.op === "used") {
-        if (usedRefs.has(op.ref)) continue;
-        usedRefs.add(op.ref);
-        const { said: before } = raw as { said: string | null };
-        if (before !== null && before.trim() !== "") continue;
-      }
-      // One line can complain of two things; the same thing said twice of it is said once.
-      if (op.op === "manner") {
-        const complaint = JSON.stringify(op);
-        if (complaints.has(complaint)) continue;
-        complaints.add(complaint);
-      }
-      // Once per note per review.
-      if (op.op === "seen") {
-        if (mentioned.has(op.ref)) continue;
-        mentioned.add(op.ref);
-      }
-      if (op.op === "add" || op.op === "replace") {
-        const key = sameKey(op.text);
-        if (op.op === "add" && (key === "" || seen.has(key))) continue;
-        seen.add(key);
-      }
-      ops.push(op);
+): Entry[] | null {
+  const list = operationList(answer);
+  if (list === null) return null;
+  const offered = manners.lines.size > 0;
+  const seen = new Set(existing.map(sameKey));
+  const mentioned = new Set<string>();
+  const usedRefs = new Set<string>();
+  const complaints = new Set<string>();
+  const named = namedIn(list, refs);
+  let claims = 0;
+  let others = 0;
+  return list.map((raw): Entry => {
+    const nothing: Entry = { as: "nothing" };
+    const claim = isClaim(isRecord(raw) ? raw.op : undefined, offered);
+    const looked = claim ? claims++ < MAX_SEEN : others++ < MAX_OPS;
+    if (isRecord(raw) && raw.op === "secret") return { as: "secret" };
+    const op = looked ? one(raw, refs, said, given, manners) : null;
+    if (op === null) return claim ? nothing : dropped(raw, refs, looked);
+    // A note is used once: the first claim of an answer that can be true stands. It has to say what the owner had said of the fact
+    // themselves before that reply; when there is anything, the reply answers them and not the note, and so does any later one.
+    if (op.op === "used") {
+      if (usedRefs.has(op.ref)) return nothing;
+      usedRefs.add(op.ref);
+      const { said: before } = raw as { said: string | null };
+      if (before !== null && before.trim() !== "") return nothing;
     }
-    return withoutSharedMerges(ops, namedIn(list, refs));
-  } catch {
-    return [];
-  }
+    // One line can complain of two things; the same thing said twice of it is said once.
+    if (op.op === "manner") {
+      const complaint = JSON.stringify(op);
+      if (complaints.has(complaint)) return nothing;
+      complaints.add(complaint);
+    }
+    // Once per note per review.
+    if (op.op === "seen") {
+      if (mentioned.has(op.ref)) return nothing;
+      mentioned.add(op.ref);
+    }
+    if (op.op === "add" || op.op === "replace") {
+      const key = sameKey(op.text);
+      if (op.op === "add" && (key === "" || seen.has(key))) return { as: "repeat", kind: op.kind, text: op.text };
+      seen.add(key);
+    }
+    if (op.op === "merge" && !op.refs.every((ref) => named.get(ref) === 1)) return nothing;
+    return { as: "op", op };
+  });
 }
+
+/** The operations of an answer that are to be carried out (`readAnswer`), and nothing of the others. */
+export const parseOps = (...of: Parameters<typeof readAnswer>): Op[] => (readAnswer(...of) ?? []).flatMap((e) => (e.as === "op" ? [e.op] : []));
 
 /**
  * How many entries of the answer's whole list name each note it was shown (by `ref`, or among `refs`; once per entry) — kept, dropped
@@ -283,9 +271,4 @@ function namedIn(list: readonly unknown[], refs: ShownRefs): Map<string, number>
     for (const r of mine) named.set(r, (named.get(r) ?? 0) + 1);
   }
   return named;
-}
-
-/** `ops` without every `merge` that names a note some other entry of the answer names too (`named`, `namedIn`). */
-function withoutSharedMerges(ops: Op[], named: ReadonlyMap<string, number>): Op[] {
-  return ops.filter((op) => op.op !== "merge" || op.refs.every((ref) => named.get(ref) === 1));
 }

@@ -356,7 +356,9 @@ async function ownRemarks(deps: PipelineDeps, agent: Agent, conversationId: stri
   if (flags.length === 0) return;
   // The owner's reviewing Agent in this group is chosen when the flags are written: it may have changed since.
   if (!(await kindsFor(db, agent, conversationId, true)).has("owner")) return dropAll(flags);
-  const outcome = await runReview(deps, { kind: "review", agentId: agent.id, conversationId }, ctx);
+  // Every flag of these has been tried once: nobody tries them after this.
+  const untried = await db.query("select 1 from memory_flags where agent_id = $1 and conversation_id = $2 and kind = 'own' and seq = any($3::bigint[]) and tries = 0 limit 1", [agent.id, conversationId, flags]);
+  const outcome = await runReview(deps, { kind: "review", agentId: agent.id, conversationId, last: untried.rows.length === 0 }, ctx);
   if (ctx.closing.aborted) return;
   // The memory allowance refused the call: no try is lost; woken again when the next site day has begun (and the group has had its quiet).
   if (outcome === "refused") return untilTheAllowance(deps, ctx);

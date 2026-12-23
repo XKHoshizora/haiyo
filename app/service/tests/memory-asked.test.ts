@@ -69,12 +69,34 @@ async function chat(w: World, text: string, answer: string, agent = w.agent, con
 describe("said, when it was not kept", () => {
   it("a password the owner asked to be kept is not, and the notice says so without repeating it; nothing changed that could be undone", async () => {
     const w = await world("na");
-    await askFor(w, "记住我的银行卡密码是 193847", ops(add("主人的银行卡密码是 193847"), add("主人的取款密码：193847")));
-    expect(await texts(w.owner)).toEqual([]);
-    const notices = await told(w);
+    // The review says that it was asked, and nothing of what it is.
+    await askFor(w, "记住我的银行卡密码是 193847，还有我养了只猫", ops({ op: "secret" }, add("养了一只猫")));
+    expect(await texts(w.owner)).toEqual(["养了一只猫"]);
+    expect(await told(w)).toMatchObject([{ lines: ["记住了：养了一只猫"], notKept: [{ kind: "owner", why: "secret", text: null }] }]);
+
+    // And when it writes one down all the same, however it does.
+    const v = await world("nz");
+    await askFor(v, "记住我的银行卡密码是 193847", ops(add("主人的银行卡密码改成 193847"), add("取款密码 1 9 3 8 4 7"), { op: "secret", text: "193847" }));
+    expect(await texts(v.owner)).toEqual([]);
+    const notices = await told(v);
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ status: "applied", pending: false, full: false, lines: [], count: 0, notKept: [{ kind: "owner", why: "secret", text: null }] });
-    expect(JSON.stringify(notices)).not.toContain("193847");
+    expect(JSON.stringify(notices)).not.toMatch(/193847|1 9 3/);
+  });
+
+  it("nor does a notice repeat one that stands in a note the owner typed: not when it was not forgotten, nor when it is", async () => {
+    const w = await world("ny");
+    await seeded(w.owner, "门锁密码 4821");
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.1, ...gate(false) }));
+    await askFor(w, "门锁那条，忘掉吧", ops({ op: "remove", ref: "n1" }));
+    expect(await told(w)).toMatchObject([{ lines: ["要忘掉：（带密码、密钥或卡号的内容，这里不写出来）"], pending: true }]);
+    await askFor(w, "门锁那条忘掉吧", ops({ op: "remove", ref: "n1" }));
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.95, ...gate(false) }));
+    await askFor(w, "我是说真的，忘掉", ops({ op: "remove", ref: "n1" }));
+    expect(await texts(w.owner)).toEqual([]);
+    const notices = await told(w);
+    expect(notices.slice(1)).toMatchObject([{ lines: [], notKept: [{ why: "unsure", text: null }] }, { lines: ["忘掉了：（带密码、密钥或卡号的内容，这里不写出来）"] }]);
+    expect(JSON.stringify(notices)).not.toContain("4821");
   });
 
   it("is said in the notice of what was kept beside it, naming what was refused as it was to be written", async () => {
@@ -96,11 +118,13 @@ describe("said, when it was not kept", () => {
     expect(await told(w)).toMatchObject([{ lines: [], notKept: [{ why: "secret", text: null }] }]);
   });
 
-  it("a correction that cannot be written is said, and the note stays as it was; one asked for that its room cannot take is named too", async () => {
+  it("a correction that cannot be written is said only when the owner asked for it, and the note stays as it was; one asked for that its room cannot take is named too", async () => {
     const w = await world("nd");
     await seeded(w.owner, "开门的密码写在本子里");
     judge.answer(() => ({ sort: 0.95, "d*": 0, ...gate(false) }));
     await chat(w, "开门的密码换了，现在是 5521", ops({ op: "replace", ref: "n1", text: "开门的密码是 5521" }));
+    expect(await told(w)).toEqual([]);
+    await askFor(w, "记一下，开门的密码换成 5522 了", ops({ op: "replace", ref: "n1", text: "开门的密码是 5522" }));
     expect(await texts(w.owner)).toEqual(["开门的密码写在本子里"]);
     expect(await told(w)).toMatchObject([{ lines: [], notKept: [{ why: "secret", text: null }] }]);
 
@@ -111,6 +135,50 @@ describe("said, when it was not kept", () => {
     await seeded(v.owner, "c".repeat(2670));
     await askFor(v, "记住我每个周日早上都去河边跑步", ops(add("每个周日早上都去河边跑步")));
     expect(await told(v)).toMatchObject([{ lines: [], full: true, notKept: [{ kind: "owner", why: "full", text: "每个周日早上都去河边跑步" }] }]);
+  });
+
+  it("everything asked for in one breath is done, however much it is", async () => {
+    const w = await world("nf");
+    const days = ["一", "二", "三", "四", "五", "六", "日"].map((d) => `周${d}`);
+    const old = [...days.map((d) => `${d}在公司吃`), "午饭十二点", "晚饭七点"];
+    for (const text of old) await seeded(w.owner, text);
+    await askFor(w, "记住，这些全改了", ops(...old.map((text, i) => ({ op: "replace", ref: `n${i + 1}`, text: `${text}，改了` }))));
+    expect(await texts(w.owner)).toEqual(old.map((text) => `${text}，改了`));
+  });
+
+  it("in a full room what frees it goes all the same, and what found no room is named", async () => {
+    const w = await world("ng");
+    // 1100 + 850 + 4 + 4 of the room's 2000.
+    await seeded(w.owner, "b".repeat(3300));
+    await seeded(w.owner, "c".repeat(2550));
+    await seeded(w.owner, "喜欢喝茶");
+    await seeded(w.owner, "住在北京");
+    const long = `住在${"很".repeat(80)}远的地方`;
+    await askFor(w, "喝茶那条忘掉，还有记住我搬家了", ops({ op: "replace", ref: "n4", text: long }, { op: "remove", ref: "n3" }));
+    expect((await texts(w.owner)).slice(2)).toEqual(["住在北京"]);
+    expect(await told(w)).toMatchObject([{ lines: ["忘掉了：喜欢喝茶"], full: true, notKept: [{ kind: "owner", why: "full", text: long }] }]);
+  });
+
+  it("what the answer says so that nobody can carry it out is said, with what falls with it; when nothing was asked for, it is not", async () => {
+    const w = await world("nh");
+    await seeded(w.owner, "喜欢喝茶");
+    await seeded(w.owner, "住在北京");
+    const broken = ops({ op: "replace", ref: "n1", text: "喜欢喝咖啡", why: "改口" }, { op: "remove", ref: "n2" }, { op: "remove", ref: "n9" }, add("养了一只猫"));
+    await chat(w, "今天天气不错", broken);
+    expect(await told(w)).toMatchObject([{ lines: ["记住了：养了一只猫"] }]);
+    expect((await told(w))[0].notKept).toBeUndefined();
+    await askFor(w, "记住我改喝咖啡了，住址忘掉", broken);
+    expect(await texts(w.owner)).toEqual(["喜欢喝茶", "住在北京", "养了一只猫"]);
+    expect((await told(w)).slice(1)).toMatchObject([
+      {
+        lines: [],
+        notKept: [
+          { kind: "owner", why: "failed", text: "喜欢喝咖啡" },
+          { kind: "owner", why: "failed", text: null },
+          { kind: "owner", why: "untouched", text: "住在北京" },
+        ],
+      },
+    ]);
   });
 });
 
@@ -168,18 +236,42 @@ describe("a card that waits about the note", () => {
     ]);
   });
 
-  it("with 先问我再记 what is asked now is one new card, and the old one about that note is closed; the same words again make none", async () => {
+  it("with 先问我再记 what is asked for now is done now, and the card about it closed; what nobody asked for waits, and the same again makes no second card", async () => {
     const w = await world("cd", "读书会", { memoryAsk: true });
     await seeded(w.owner, "住在北京");
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.95, ...gate(false) }));
     await chat(w, "我搬到上海了", ops({ op: "replace", ref: "n1", text: "住在上海" }));
     await chat(w, "上海天气不错", ops({ op: "replace", ref: "n1", text: "住在上海。" }));
     expect(await told(w)).toMatchObject([{ status: "pending", lines: ["要改成：住在上海"] }]);
-    await askFor(w, "住哪里那条忘掉", ops({ op: "remove", ref: "n1" }));
+    await askFor(w, "住哪里那条忘掉", ops({ op: "remove", ref: "n1" }, add("在上海上班")));
+    expect(await texts(w.owner)).toEqual([]);
     expect(await told(w)).toMatchObject([
       { status: "discarded" },
-      { status: "pending", lines: ["要忘掉：住在北京"] },
+      { status: "applied", lines: ["忘掉了：住在北京"] },
+      { status: "pending", lines: ["要记住：在上海上班"] },
     ]);
+
+    // They say what a card asks: that is their yes.
+    judge.answer(() => ({ sort: 0.95, "d*": 0, ...gate(true) }));
+    await askFor(w, "对，记住我在上海上班", ops(add("在上海上班")));
+    expect(await texts(w.owner)).toEqual(["在上海上班"]);
+    expect((await told(w)).slice(2)).toMatchObject([{ status: "discarded" }, { status: "applied", lines: ["记住了：在上海上班"] }]);
+  });
+
+  it("a card about two notes goes on asking about the one the owner said nothing of", async () => {
+    const w = await world("cf");
+    await seeded(w.owner, "喜欢喝茶");
+    await seeded(w.owner, "住在北京");
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.1, ...gate(false) }));
+    await chat(w, "今天天气不错", ops({ op: "remove", ref: "n1" }, { op: "replace", ref: "n2", text: "住在上海" }));
+    const [card] = await told(w);
+    expect(card).toMatchObject({ pending: true, lines: ["要忘掉：喜欢喝茶", "要改成：住在上海"] });
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.95, ...gate(false) }));
+    await askFor(w, "喝茶那条忘掉", ops({ op: "remove", ref: "n1" }));
     expect(await texts(w.owner)).toEqual(["住在北京"]);
+    expect((await told(w))[0]).toMatchObject({ changeId: card.changeId, status: "pending", pending: true, lines: ["要改成：住在上海"] });
+    expect((await decide(w, w.agent, card.changeId, "confirm")).status).toBe(200);
+    expect(await texts(w.owner)).toEqual(["住在上海"]);
   });
 
   it("a dream's card keeps what it asks of other notes; a lock closes a card only when the owner said it is not for others", async () => {
@@ -261,9 +353,67 @@ describe("a review that failed", () => {
     await askAndFail(v, "记住我养了只猫");
     gateway.fail("provider_unavailable").fail("provider_unavailable");
     await advance(quietMs + 1000);
+    expect(await told(v)).toEqual([]);
     await advance(26 * 60 * MIN);
+    // Nobody tries it again: the owner is told, and what they said is read again with their next words.
+    expect(await told(v)).toMatchObject([{ status: "applied", lines: [], notKept: [{ why: "failed", text: null }] }]);
     await advance(26 * 60 * MIN);
     expect(reviewCalls()).toHaveLength(6);
+    await chat(v, "它叫团子", ops(add("养了一只猫，叫团子")));
+    expect(await texts(v.owner)).toEqual(["养了一只猫，叫团子"]);
+  });
+
+  it("an answer that is empty, cut off or unreadable is one when the owner asked for something, and none when they did not", async () => {
+    const w = await world("fe");
+    const { quietMs } = app.deps.config.memory;
+    await chat(w, "今天去爬山了", "没有要记的");
+    await advance(26 * 60 * MIN);
+    expect(reviewCalls()).toHaveLength(1);
+    expect(await told(w)).toEqual([]);
+
+    await askFor(w, "记住我养了只猫", '{"ops":[{"op":"add","kind":"owner","te');
+    gateway.reply("");
+    await advance(quietMs + 1000);
+    expect(await told(w)).toEqual([]);
+    gateway.reply(ops(add("养了一只猫")));
+    await advance(untilTomorrow() + 1000);
+    expect(await texts(w.owner)).toEqual(["养了一只猫"]);
+    expect(await told(w)).toMatchObject([{ lines: ["记住了：养了一只猫"] }]);
+
+    const v = await world("ff");
+    await askFor(v, "记住我养了只狗", "好的，记住了。");
+    gateway.reply("好的。").reply("好的。");
+    await advance(quietMs + 1000);
+    await advance(untilTomorrow() + 1000);
+    expect(await told(v)).toMatchObject([{ lines: [], notKept: [{ why: "failed", text: null }] }]);
+    await advance(26 * 60 * MIN);
+    expect(reviewCalls()).toHaveLength(7);
+  });
+
+  it("so is one whose note changed while the review read it: it is read again, and at the last try the note is named", async () => {
+    const w = await world("fg");
+    const { quietMs } = app.deps.config.memory;
+    const note = await seeded(w.owner, "住在北京");
+    const patch = async (text: string) => expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${note.id}`, { text })).status).toBe(200);
+    /** The next review's note is changed under it before it answers. */
+    const underIt = async (start: () => Promise<unknown>, text: string, answer: string) => {
+      const hold = gateway.hang();
+      await start();
+      await hold.reached;
+      await patch(text);
+      hold.release(answer);
+      await memory().idle();
+    };
+    await say(w.owner, own(w.agent), "住址那条忘掉，记住我养了只猫");
+    gateway.reply("好的。");
+    await underIt(() => app.agentWorker.runOnce(), "住在天津", ops({ op: "remove", ref: "n1" }, add("养了一只猫")));
+    // Nothing by halves: the whole of it is read again.
+    expect(await texts(w.owner)).toEqual(["住在天津"]);
+    expect(await told(w)).toEqual([]);
+    await underIt(async () => clock.advance(quietMs + 1000), "住在上海", ops({ op: "remove", ref: "n1" }, add("养了一只猫")));
+    await underIt(async () => clock.advance(untilTomorrow() + 1000), "住在广州", ops({ op: "remove", ref: "n1" }, add("养了一只猫")));
+    expect(await texts(w.owner)).toEqual(["住在广州", "养了一只猫"]);
+    expect(await told(w)).toMatchObject([{ lines: ["记住了：养了一只猫"], notKept: [{ kind: "owner", why: "untouched", text: "住在广州" }] }]);
   });
 
   it("met the memory allowance and held a request: done on the next site day by itself", async () => {
@@ -329,19 +479,20 @@ describe("asked for in a group", () => {
     expect((await texts(w.owner)).sort()).toEqual(["住在北京", "喜欢喝茶"].sort());
   });
 
-  it("closes a card that waits about the note, and with 先问我再记 the request is a card in their own chat", async () => {
+  it("closes a card that waits about the note, and with 先问我再记 it is done now there too, while what they did not ask for is a card in their own chat", async () => {
     const w = await world("gb");
     await seeded(w.owner, "喜欢喝茶");
     judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.1, ...gate(false) }));
     await chat(w, "今天天气不错", ops({ op: "remove", ref: "n1" }));
     judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.95, ...gate(false) }));
     await patchAgent(w, w.agent, { memoryAsk: true });
-    await askFor(w, "喝茶那条忘掉", ops({ op: "remove", ref: "n1" }), w.agent, w.g);
-    const notices = await told(w);
-    expect(notices).toMatchObject([{ status: "discarded" }, { status: "pending", lines: ["要忘掉：喜欢喝茶"] }]);
-    expect(await chips(w.owner, w.g)).toEqual([]);
-    expect((await decide(w, w.agent, notices[1].changeId, "confirm")).status).toBe(200);
+    await askFor(w, "喝茶那条忘掉", ops({ op: "remove", ref: "n1" }, add("爱吃面")), w.agent, w.g);
     expect(await texts(w.owner)).toEqual([]);
+    const notices = await told(w);
+    expect(notices).toMatchObject([{ status: "discarded" }, { status: "applied", lines: ["忘掉了：喜欢喝茶"] }, { status: "pending", lines: ["要记住：爱吃面"] }]);
+    expect(await chips(w.owner, w.g)).toEqual([]);
+    expect((await decide(w, w.agent, notices[1].changeId, "undo")).status).toBe(200);
+    expect(await texts(w.owner)).toEqual(["喜欢喝茶"]);
   });
 
   it("nobody else's line changes a note, nor what the owner did not ask for: no card is made of it, and only the owner's lines are evidence", async () => {
