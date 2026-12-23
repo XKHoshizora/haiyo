@@ -2517,7 +2517,7 @@ crosses it is refused 409 `stale_whisper`). Only ever on its owner's wire. `rese
 upstream its call went to (a site model's id; or the provider, the interface and that interface's address), the protocol
 and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` or `content_refused` is
 `retryable` again once the Agent's model would now be called another way — another model, another interface, or another
-address for that interface — or once that same model answers there with the current key. Changing the key alone
+address for that interface — or, after `model_refused` alone, once that same model answers there with the current key. Changing the key alone
 proves nothing. A run from before the provider-interfaces migration has no route and stays not retryable (Deployment).
 
 **In a group.** What an Agent's replies there show is decided per reader from its **latest run in the group during its

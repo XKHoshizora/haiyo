@@ -18,7 +18,7 @@ import type { GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
-import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
+import { modelRouteOf, modelRoutes, modelUsable, plainRoute } from "../models/resolve.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { momentPosted } from "./timers/store.ts";
@@ -89,9 +89,11 @@ const REFUSED_THERE: ReadonlySet<string> = new Set(["model_refused", "content_re
 /**
  * Whether run `r`, failed by one of `REFUSED_THERE`, would be tried again on the route it was refused on: the Agent's route now (`route`,
  * models/resolve.ts `modelRoutes`) is the one the run was admitted on (`r.route`), or that one is not known (a run from before it
- * was recorded). A switch of model, of interface or of the interface's address is another route.
+ * was recorded). A switch of model, of interface or of the interface's address is another route. That the model has answered there since
+ * is one too for `model_refused`, and says nothing of a message refused for its content: that vendor would refuse it again.
  */
-const refusedRoute = (r: Pick<RunRow, "route">, route: string): boolean => r.route == null || r.route === route;
+const refusedRoute = (r: Pick<RunRow, "error" | "route">, route: string): boolean =>
+  r.route == null || r.route === (r.error === "content_refused" ? plainRoute(route) : route);
 
 /**
  * The one rule of `retryable` (README "Run"): the run failed, trying it again as it is may work (not after an error of
