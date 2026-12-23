@@ -7,6 +7,7 @@ import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
+import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { dayText, profileErrorText } from "../data/errorTexts.js";
 import { displayName as displayNameProblem, handle as handleProblem } from "../auth/validation.js";
 import { entity, nameOf } from "../state/selectors.js";
@@ -418,7 +419,7 @@ function BlockedPage() {
         <div>
 
           <h2>拉黑</h2>
-          <p className="muted">拉黑后，你们之间不能发送新消息，也不能互相申请好友；只有你可以解除自己的拉黑。</p>
+          <p className="muted">{BLOCK_MEANS}</p>
         </div>
       </header>
       <div className="page-body">

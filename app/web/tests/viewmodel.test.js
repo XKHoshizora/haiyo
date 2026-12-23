@@ -376,7 +376,7 @@ describe("social: relations, blocks and the hold", () => {
     );
     expect(v.convs[D1].hold).toBeNull();
     expect(v.convs[D2].hold).toMatchObject({ kind: "block", reason: "blocked", pending: ["你已拉黑阿波"] });
-    expect(v.convs[D2].hold.text).toBe("你已拉黑阿波。双方不能再发送新消息，已有历史不受影响。");
+    expect(v.convs[D2].hold.text).toBe("你已拉黑阿波，你们不能再私聊，也不能互相加好友。");
     expect(v.convs["00000000-0000-4000-8000-0000000000c5"].hold).toMatchObject({ kind: "relation", reason: "not_friends" });
     expect(v.convs["00000000-0000-4000-8000-0000000000c5"].hold.text).toContain("对方已不是你的好友");
     // a block between members never stops a group in batch 1

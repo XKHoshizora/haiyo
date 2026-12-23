@@ -152,12 +152,12 @@ export function DetailsPanel({ conv }) {
           {group && <Btn onClick={() => dispatch({ type: "nav", patch: { view: "profile", profileTab: "members", detailsOpen: false } })}>打开群资料</Btn>}
           {conv.type === "human" && <Btn onClick={() => go({ section: "contacts", contactId: other })}>查看联系人卡片</Btn>}
           {conv.type === "human" && (
-            <Btn variant={blocked ? "ghost" : "danger"} onClick={() => setBlockOpen(true)}>{blocked ? "解除我的拉黑" : "拉黑此用户"}</Btn>
+            <Btn variant={blocked ? "ghost" : "danger"} onClick={() => setBlockOpen(true)}>{blocked ? "解除拉黑" : "拉黑"}</Btn>
           )}
           {/* 举报 (migration 150): the person of this direct chat, or this group — the store's report dialog (ReportModal.jsx). */}
-          {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报此用户</Btn>}
+          {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报</Btn>}
           {group && conv.myRole !== "observer" && (
-            <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报这个群</Btn>
+            <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报</Btn>
           )}
           {agentChat && <Btn onClick={() => go({ section: "agents", agentId: other, agentView: "detail", agentTab: "profile" })}>管理这个 Agent</Btn>}
           {agentChat && !deleted && <Btn onClick={() => setTopicOpen(true)}>开始新话题</Btn>}

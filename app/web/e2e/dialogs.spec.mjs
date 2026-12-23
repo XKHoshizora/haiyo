@@ -101,7 +101,7 @@ test("the chats', contacts' and groups' dialogs at 402 px: inert page, focus in 
   await home(page);
   const chat = await openChat(page, bo.displayName);
   await chat.getByRole("button", { name: "会话资料" }).click();
-  const block = page.getByRole("button", { name: "拉黑此用户" });
+  const block = page.getByRole("button", { name: "拉黑", exact: true });
   await contract(page, { open: () => block.click(), dialog: page.getByRole("dialog", { name: `拉黑${bo.displayName}` }), opener: block, shot: "dialog-block-402" });
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 

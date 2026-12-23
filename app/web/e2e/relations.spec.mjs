@@ -39,7 +39,7 @@ test("blocking disables the other side's composer with the reason; unblocking en
   await sendText(bo.page, ann.displayName, `拉黑之前 ${tag}`);
 
   await annChat.getByRole("button", { name: "会话资料" }).click();
-  await ann.page.getByRole("button", { name: "拉黑此用户" }).click();
+  await ann.page.getByRole("button", { name: "拉黑", exact: true }).click();
   await ann.page.getByRole("dialog", { name: `拉黑${bo.displayName}` }).getByRole("button", { name: "确认拉黑" }).click();
 
   await expectHeld(annChat, `你已拉黑${bo.displayName}`);
@@ -50,8 +50,8 @@ test("blocking disables the other side's composer with the reason; unblocking en
   await expect(boChat).not.toContainText("拉黑了");
   await expectOnce(boChat, `拉黑之前 ${tag}`);
 
-  await ann.page.getByRole("button", { name: "解除我的拉黑" }).click();
-  await ann.page.getByRole("dialog", { name: `解除对${bo.displayName}的拉黑` }).getByRole("button", { name: "解除我的拉黑" }).click();
+  await ann.page.getByRole("button", { name: "解除拉黑", exact: true }).click();
+  await ann.page.getByRole("dialog", { name: `解除拉黑${bo.displayName}` }).getByRole("button", { name: "解除拉黑" }).click();
   await expect(composer(boChat)).toBeEnabled();
   await sendText(bo.page, ann.displayName, `解除之后 ${tag}`);
   await expectStored(chatPane(ann.page, bo.displayName), `解除之后 ${tag}`);

@@ -468,7 +468,7 @@ describe("friends: message and unfriend", () => {
     const quiet = document.querySelector(".main-col .contact-quiet");
     expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友", "举报"]);
     await click(lift);
-    expect(dialog().textContent).toContain("只解除你自己的拉黑");
+    expect(dialog().textContent).toContain("解除后，你可以再给小安发消息");
   });
 
   it("the block button keeps the person's name for a screen reader (its face says only 拉黑)", async () => {
@@ -571,8 +571,9 @@ describe("blocks", () => {
     await goContacts();
     await openRow("小安");
     await click(button("拉黑小安"));
-    expect(dialog().textContent).toContain("你们之间的私聊不能再发送新消息");
-    expect(dialog().textContent).toContain("你们各自的 Agent 也不会再回应对方：在群里 @ 不到，也不会主动接对方的话。");
+    // The one sentence of every page, and under it what is true of these two.
+    expect(dialog().textContent).toContain("拉黑后，你们不能再私聊，也不能互相加好友。对方不会收到通知，你随时可以解除。");
+    expect(dialog().textContent).toContain("聊天记录和好友关系都还在。你们各自的 Agent 也不会再回应对方。");
     await click(dialogButton("取消"));
     expect(blockPrincipal).not.toHaveBeenCalled();
     await click(button("拉黑小安"));
@@ -584,8 +585,8 @@ describe("blocks", () => {
     expect(screen.getByText("小安", { selector: ".row-name" }).closest("button").textContent).toContain("已拉黑");
 
     await click(button("解除拉黑"));
-    expect(dialog().textContent).toContain("只解除你自己的拉黑");
-    await click(dialogButton("解除我的拉黑"));
+    expect(dialog().textContent).toContain("解除后，你可以再给小安发消息");
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
     expect(mainText()).not.toContain("你已拉黑小安");
     expect(screen.getByRole("button", { name: "拉黑小安" })).toBeTruthy();
@@ -620,13 +621,13 @@ describe("blocks", () => {
     fireEvent.click(button("会话资料"));
     await flush();
     const side = () => document.querySelector(".side-col");
-    await click(within(side()).getByRole("button", { name: "拉黑此用户" }));
+    await click(within(side()).getByRole("button", { name: "拉黑" }));
     await click(dialogButton("确认拉黑"));
     expect(blockPrincipal).toHaveBeenCalledWith(ANN);
-    await click(within(side()).getByRole("button", { name: "解除我的拉黑" }));
-    await click(dialogButton("解除我的拉黑"));
+    await click(within(side()).getByRole("button", { name: "解除拉黑" }));
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
-    expect(within(side()).getByRole("button", { name: "拉黑此用户" })).toBeTruthy();
+    expect(within(side()).getByRole("button", { name: "拉黑" })).toBeTruthy();
   });
 
   it("a person I blocked who is not a friend is listed under Settings › 拉黑 and unblocked with the same dialog", async () => {
@@ -640,7 +641,7 @@ describe("blocks", () => {
     await click(screen.getByText("拉黑", { selector: ".list-col .row-name" }));
     expect(mainText()).toContain("朵拉");
     await click(button("解除拉黑"));
-    await click(dialogButton("解除我的拉黑"));
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(DORA);
     expect(mainText()).not.toContain("朵拉");
     expect(mainText()).toContain("你没有拉黑任何人或 Agent。");

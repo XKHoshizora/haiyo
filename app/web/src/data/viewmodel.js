@@ -14,6 +14,7 @@ import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
 import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
+import { blockedLine } from "./blockCopy.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
 
 const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
@@ -1326,8 +1327,8 @@ function holdOf(conv, social, people) {
   if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
   // (My own block: one by the other person is told by the message they turn away alone.)
   if (reason === "blocked") {
-    const line = `你已拉黑${people[conv.peerId]?.name ?? "对方"}`;
-    return { kind: "block", reason, text: `${line}。${CANNOT_SEND_ANY_MORE}。`, pending: [line], canRestore: false };
+    const name = people[conv.peerId]?.name ?? "对方";
+    return { kind: "block", reason, text: blockedLine(name), pending: [`你已拉黑${name}`], canRestore: false };
   }
   return {
     kind: "relation",

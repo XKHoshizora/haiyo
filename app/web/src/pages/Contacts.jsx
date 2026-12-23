@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
+import { blockedLine } from "../data/blockCopy.js";
 import { friendErrorText } from "../data/errorTexts.js";
 import { isPast } from "../data/deadline.js";
 import { expiryText } from "../data/viewmodel.js";
@@ -202,7 +203,7 @@ export function ContactCard() {
   const request = requestWith(state, id);
   const lapsed = rel !== null && rel !== "friend" && isPast(request?.expiresAt, now);
   const blocked = iBlocked(state, id);
-  const blockedNote = blocked ? <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p> : null;
+  const blockedNote = blocked ? <p className="muted">{blockedLine(who.name)}</p> : null;
   const handle = who.handle.replace(/^@/, "");
   const applyReason = blocked ? "你已拉黑对方，需先解除拉黑" : "";
 

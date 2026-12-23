@@ -148,8 +148,7 @@ describe("the Agent's card in a social chat", () => {
     await openVisitorDetails();
     await click(within(document.querySelector(".side")).getByRole("button", { name: "拉黑" }));
     expect(inDialog().getByRole("heading", { name: "拉黑小帮手" })).toBeTruthy();
-    expect(inDialog().getByText("你和小帮手的对话会结束，小帮手不再回你的话。聊天记录还在。")).toBeTruthy();
-    expect(inDialog().getByText("拉黑期间，你找不到小帮手，也不能添加。")).toBeTruthy();
+    expect(inDialog().getByText("拉黑后，你和小帮手的对话会结束，你也找不到小帮手。聊天记录还在，你随时可以解除。")).toBeTruthy();
     await click(inDialog().getByRole("button", { name: "确认拉黑" }));
     expect(api.blockPrincipal).toHaveBeenCalledWith(AGB);
     expect(dialog()).toBeNull();
@@ -167,7 +166,7 @@ describe("the Agent's card in a social chat", () => {
     const side = within(document.querySelector(".side"));
     expect(side.queryByRole("button", { name: "拉黑" })).toBeNull();
     await click(side.getByRole("button", { name: "解除拉黑" }));
-    expect(inDialog().getByRole("heading", { name: "解除对小帮手的拉黑" })).toBeTruthy();
+    expect(inDialog().getByRole("heading", { name: "解除拉黑小帮手" })).toBeTruthy();
   });
 
   it("switch off: none of the three is offered", async () => {

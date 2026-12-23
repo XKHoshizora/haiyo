@@ -688,7 +688,7 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().getByText("你已拉黑对方，需先解除拉黑。")).toBeTruthy();
     expect(top().queryByRole("button", { name: "拉黑阿波" })).toBeNull();
     await click(top().getByRole("button", { name: "解除拉黑阿波" }));
-    await click(top().getByRole("button", { name: "解除我的拉黑" }));
+    await click(top().getByRole("button", { name: "解除拉黑" }));
     expect(api.unblockPrincipal).toHaveBeenCalledWith(BO);
   });
 

@@ -545,12 +545,12 @@ describe("blocked people", () => {
     await click(settingsRow("拉黑"));
     const row = inMain().getByText("朵拉", { selector: "strong" }).closest("li");
     await click(within(row).getByRole("button", { name: "解除拉黑" }));
-    expect(dialog().textContent).toContain("解除对朵拉的拉黑");
+    expect(dialog().textContent).toContain("解除拉黑朵拉");
     await click(dialogButton("取消"));
     expect(unblockPrincipal).not.toHaveBeenCalled();
     await click(within(row).getByRole("button", { name: "解除拉黑" }));
     app.env.social = { ...emptySocial(), blocked: [PEOPLE[ANN]] };
-    await click(dialogButton("解除我的拉黑"));
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(DORA);
     expect(dialog()).toBeNull();
     expect([...inMain().getAllByRole("listitem")].map((li) => li.querySelector("strong").textContent)).toEqual(["小安"]);
@@ -610,7 +610,7 @@ describe("carried fixes", () => {
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     fireEvent.click(button("会话资料"));
     await flush();
-    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "解除我的拉黑" }));
+    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "解除拉黑" }));
     expect(dialog().textContent).toContain("如果已经不是好友，需要重新添加。");
     expect(dialog().textContent).not.toContain("仍需对方解除");
   });

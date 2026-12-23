@@ -1,9 +1,10 @@
 import React from "react";
 import { useStore } from "../data/store.jsx";
 import { isAgent, nameOf } from "../state/selectors.js";
-import { directConvWith, iBlocked } from "../state/social.js";
+import { directConvWith, iBlocked, relationOf } from "../state/social.js";
+import { BLOCK_MEANS, agentBlockMeans } from "../data/blockCopy.js";
 import { friendErrorText } from "../data/errorTexts.js";
-import { Modal, Btn, Notice } from "../ui/primitives.jsx";
+import { Modal, Btn } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 
 /**
@@ -40,7 +41,8 @@ export function BlockAndReport({ id, name, onBlock, report = true, lift = true, 
 
 /**
  * Confirm blocking `target` (a person), or lifting my block when I have one. `name`: what they are called when the page does not hold them (a
- * search's result). What it says of the private chat is said only to two who have one.
+ * search's result). What a block means is said in one sentence, the same on every page (data/blockCopy.js), and under it only what is true of
+ * the two: a chat, a friendship, a request that waits.
  */
 export function BlockModal({ target, name: given = null, onClose }) {
   const { state, actions } = useStore();
@@ -48,7 +50,12 @@ export function BlockModal({ target, name: given = null, onClose }) {
   const blocked = iBlocked(state, target);
   const name = given ?? nameOf(state, target);
   const agent = isAgent(state, target);
-  const chat = Boolean(directConvWith(state, target));
+  const relation = relationOf(state, target);
+  const between = [
+    relation === "friend" ? "聊天记录和好友关系都还在。" : directConvWith(state, target) ? "聊天记录还在。" : "",
+    relation === "incoming" || relation === "outgoing" ? "待处理的好友申请会取消。" : "",
+    "你们各自的 Agent 也不会再回应对方。",
+  ].join("");
   const confirm = async () => {
     const action = blocked ? "unblock" : "block";
     const res = await run(action, () => (blocked ? actions.unblockPrincipal(target) : actions.blockPrincipal(target)), (e) => friendErrorText(action, e));
@@ -56,45 +63,25 @@ export function BlockModal({ target, name: given = null, onClose }) {
   };
   return (
     <Modal
-      title={blocked ? `解除对${name}的拉黑` : `拉黑${name}`}
+      title={blocked ? `解除拉黑${name}` : `拉黑${name}`}
       onClose={onClose}
       footer={
         <>
           <Btn data-autofocus onClick={onClose}>取消</Btn>
           <Btn variant={blocked ? "primary" : "danger"} disabled={busy !== null} onClick={confirm}>
-            {busy !== null ? "处理中…" : blocked ? "解除我的拉黑" : "确认拉黑"}
+            {busy !== null ? "处理中…" : blocked ? "解除拉黑" : "确认拉黑"}
           </Btn>
         </>
       }
     >
       {blocked ? (
-        <>
-          <p>只解除你自己的拉黑。</p>
-          <Notice tone="info">解除后，你可以再给对方发消息；如果已经不是好友，需要重新添加。</Notice>
-        </>
+        <p>{agent ? `解除后，你又能找到${name}了。` : `解除后，你可以再给${name}发消息；如果已经不是好友，需要重新添加。`}</p>
       ) : agent ? (
-        <>
-          <p>
-            你要拉黑 <strong>{name}</strong>：
-          </p>
-          <ul className="plain-list">
-            <li>{`你和${name}的对话会结束，${name}不再回你的话。聊天记录还在。`}</li>
-            <li>{`拉黑期间，你找不到${name}，也不能添加。`}</li>
-            <li>你可以随时解除自己的拉黑。</li>
-          </ul>
-        </>
+        <p>{agentBlockMeans(name)}</p>
       ) : (
         <>
-          <p>
-            你要拉黑 <strong>{name}</strong>：
-          </p>
-          <ul className="plain-list">
-            {chat && <li>你们之间的私聊不能再发送新消息，已有历史不受影响。</li>}
-            <li>你们之间待处理的好友申请会被取消，也不能再互相申请。</li>
-            {chat && <li>好友关系不会自动解除。</li>}
-            <li>你们各自的 Agent 也不会再回应对方：在群里 @ 不到，也不会主动接对方的话。</li>
-            <li>对方不会收到通知；你可以随时解除自己的拉黑。</li>
-          </ul>
+          <p>{BLOCK_MEANS}</p>
+          <p className="muted">{between}</p>
         </>
       )}
     </Modal>
