@@ -1,6 +1,8 @@
 import type { FastifyRequest } from "fastify";
-import { describe, expect, it } from "vitest";
-import { ianaZone, noteTimeZone, personZone, personZones, TIME_ZONE_HEADER, UNKNOWN_ZONE } from "../src/accounts/zone.ts";
+import { describe, expect, it, vi } from "vitest";
+import { dateWords, ianaZone, noteTimeZone, personZone, personZones, TIME_ZONE_HEADER, UNKNOWN_ZONE } from "../src/accounts/zone.ts";
+import { siteDay } from "../src/accounts/store.ts";
+import { siteDateTime, siteWeekday } from "../src/agents/tools/clock.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -27,6 +29,32 @@ describe("an IANA zone name", () => {
     for (const bad of ["", "Mars/Olympus", "Asia/Tokyo\n", " Asia/Tokyo", "Asia/Tokyo; drop", "x".repeat(65), "+09:00", 42, null, undefined, ["Asia/Tokyo"]]) {
       expect([bad, ianaZone(bad)]).toEqual([bad, null]);
     }
+  });
+});
+
+describe("the dates of a whole conversation", () => {
+  const messages = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 11, 20, 15, i * 7)));
+  const written = (zone: string) => messages.flatMap((at) => [siteDateTime(at, zone), siteWeekday(at, zone), siteDay(at, zone), dateWords(at, zone)]);
+
+  it("are written with a few formatters, not one made anew for each: making one holds everybody up longer than using it", () => {
+    const made = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      written("Asia/Tokyo");
+      const first = made.mock.calls.length;
+      expect(first).toBeLessThan(10);
+      written("Asia/Tokyo");
+      expect(made.mock.calls.length).toBe(first);
+    } finally {
+      made.mockRestore();
+    }
+  });
+
+  it("are each person's own, whoever's were written before", () => {
+    expect(dateWords(messages[0]!, "Asia/Tokyo")).toBe("12月21日 00:00");
+    expect(dateWords(messages[0]!, "America/Los_Angeles")).toBe("12月20日 07:00");
+    expect(dateWords(messages[0]!, "Asia/Tokyo")).toBe("12月21日 00:00");
+    expect(siteDay(messages[0]!, "Asia/Tokyo")).toBe("2026-12-21");
+    expect(siteDay(messages[0]!, "America/Los_Angeles")).toBe("2026-12-20");
   });
 });
 

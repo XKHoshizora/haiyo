@@ -327,20 +327,39 @@ export async function groupRuns(
 ): Promise<GroupRunEntry[]> {
   const place = await runSitePlace(q, conversationId);
   if (place === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
+  return (await groupRunsIn(q, readerId, new Map([[conversationId.toLowerCase(), place]]), config, o)).get(conversationId.toLowerCase())!;
+}
+
+/**
+ * `groupRuns` of several conversations at once, each with its `Place` (ids in lower case): the caller has just read, in the same
+ * snapshot, that the reader is a current member of every one. The latest runs of all of them are read together: every client asks for
+ * all of its chats each time it connects (`GET /api/runs/latest`), and after a deploy they all do so at once. Only whether a failed run
+ * of an external Agent of the reader's may be retried is asked run by run.
+ */
+export async function groupRunsIn(
+  q: Queryable,
+  readerId: string,
+  places: ReadonlyMap<string, Place>,
+  config: Pick<Config, "siteModels" | "whispers"> & WithExternal,
+  o: { pictures?: boolean } = {},
+): Promise<Map<string, GroupRunEntry[]>> {
+  const entries = new Map<string, GroupRunEntry[]>([...places.keys()].map((id) => [id, []]));
+  if (places.size === 0) return entries;
   const seam = config.external;
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
-    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
+    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
        join ${latestInStay("m")} r on true
-      where m.conversation_id = $1 and m.left_seq is null
+      where m.conversation_id = any($1::uuid[]) and m.left_seq is null
       order by m.principal_id`,
-    [conversationId],
+    [[...places.keys()]],
   );
   const standings = new Map(rows.map((row) => [row.agent_id, seam ? parseStanding(row.external) : null]));
   const mine = rows.filter((row) => row.owner_id === readerId);
-  const usable = new Map(mine.map((row, i) => [row.agent_id, i]));
+  // (By row: the same Agent may be in several of them, each with a run of its own there.)
+  const usable = new Map(mine.map((row, i) => [row, i]));
   const now = [...(await modelRoutes(q, config, readerId, mine.map(agentModelOf)))];
   await withRefusedRoutes(q, mine);
   for (const [i, row] of mine.entries()) {
@@ -353,23 +372,23 @@ export async function groupRuns(
     // the latest failed run of its stay THE evaluator would retry (`externalRetry`, what `retryRun` asks), while any of its sequences is
     // left to retry (each decided alone: a later run that asked it closes that one, `taken`; a call that waited, by S4's claim).
     if (again || row.status === "queued" || row.status === "running" || !canReply({ model: null, external: s })) continue;
-    const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, conversationId, row.id, s);
+    const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, row.conversation_id, row.id, s);
     if (eligible !== null) {
       Object.assign(row, eligible);
       now[i] = externalRoute(true);
     }
   }
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
-  await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
+  await withTellable(q, mine, config.whispers.elsewhereTtlHours);
   const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
-  const entries: GroupRunEntry[] = [];
   for (const row of rows) {
     const owns = row.owner_id === readerId;
     const external = standings.get(row.agent_id) != null;
     const state = groupRunState({ ...row, external }, owns ? "owner" : "member");
     if (state === null) continue;
     const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
-    entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!], { social: place === "social", external }) } : {}), ...draws });
+    const social = places.get(row.conversation_id) === "social";
+    entries.get(row.conversation_id)!.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row)!], { social, external }) } : {}), ...draws });
   }
   return entries;
 }
@@ -496,15 +515,24 @@ export async function ownedAgentOf(q: Queryable, ownerId: string, conversationId
 }
 
 /**
- * The conversation's newest run (there is at most one active, and it is the newest) that serves no errand: an errand's opening in an
- * Agent's own conversation is never shown to its owner (`GET …/run`, errands B4a).
+ * Those of `conversationIds` that are an Agent conversation of `ownerId`'s, by id: the Agent, and the conversation's newest run (there is
+ * at most one active, and it is the newest; null before the first) that serves no errand — an errand's opening in an Agent's own
+ * conversation is never shown to its owner (`GET …/run`, errands B4a). One statement, however many are asked for.
  */
-export async function latestRun(q: Queryable, conversationId: string): Promise<RunRow | null> {
-  const { rows } = await q.query<RunRow>(
-    `select ${RUN_COLUMNS} from agent_runs r where r.conversation_id = $1 and r.errand_id is null order by r.created_at desc, r.id desc limit 1`,
-    [conversationId],
+export async function latestOwnRuns(q: Queryable, ownerId: string, conversationIds: readonly string[]): Promise<Map<string, { agentId: string; run: RunRow | null }>> {
+  if (conversationIds.length === 0) return new Map();
+  const { rows } = await q.query<RunRow & { conversation_id: string; agent_id: string }>(
+    `select ac.conversation_id, ac.agent_id, r.*
+       from agent_conversations ac
+       left join lateral (
+         select ${RUN_COLUMNS} from agent_runs r
+          where r.conversation_id = ac.conversation_id and r.errand_id is null
+          order by r.created_at desc, r.id desc limit 1
+       ) r on true
+      where ac.conversation_id = any($1::uuid[]) and ac.owner_id = $2`,
+    [conversationIds, ownerId],
   );
-  return rows[0] ?? null;
+  return new Map(rows.map(({ conversation_id, agent_id, ...run }) => [conversation_id, { agentId: agent_id, run: run.id === null ? null : run }]));
 }
 
 /**

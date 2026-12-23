@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { HELP_PAGE_NAME, HELP_PAGE_OPEN } from "../../../../shared/help-page.mjs";
-import { UNKNOWN_ZONE } from "../../accounts/zone.ts";
+import { UNKNOWN_ZONE, zoneFormat } from "../../accounts/zone.ts";
 import { PRODUCT_NAME } from "../../brand.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
@@ -63,7 +63,7 @@ const replyLanguageLine = (language: ReplyLanguage | undefined): string => (lang
 
 /** Today in `timeZone`, as a Chinese date with its weekday: 2026年11月17日星期二. */
 export function siteDate(now: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("zh-CN", { timeZone, year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(now);
+  return zoneFormat("zh-CN", { timeZone, year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(now);
 }
 
 /**
@@ -74,7 +74,7 @@ export function siteDate(now: Date, timeZone: string): string {
  * is the friend's (review B6); a friend who is in UTC reads the same, which is as true.
  */
 export function recipientNow(now: Date, timeZone: string): string {
-  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const time = zoneFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const whose = timeZone === UNKNOWN_ZONE ? "UTC 时间" : "对方那里的时间";
   return `今天是${siteDate(now, timeZone)}，现在是${time}（${whose}）。`;
 }
@@ -1325,7 +1325,7 @@ export const NO_GROUP_TITLE = "某个群";
 
 /** A note's or a hearsay's date, as the passage shows it: `YYYY-MM-DD` in the site's time zone (as `siteDate` shows today). */
 const dateOf = (d: Date, timeZone: string): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 /** Who said a heard thing when the name is nothing once cleaned, is `主人`, or is the owner's own name. */
 export const NO_SPEAKER_NAME = "某人";

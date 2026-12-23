@@ -276,6 +276,8 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
       // send it over TLS only (with the __Secure- name prefix).
       useSecureCookies: isHttps,
       defaultCookieAttributes: { sameSite: "lax", httpOnly: true, secure: isHttps },
+      // A session and its login are read in one statement, not two: every signed-in request of everybody begins with this read.
+      database: { joins: true },
     },
     session: { expiresIn: SESSION_LIFETIME_SECONDS },
     emailAndPassword: {

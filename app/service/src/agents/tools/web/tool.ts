@@ -15,6 +15,7 @@ import { SEARCH_WEB, WEB_BUSY, WEB_NO_RESULTS, WEB_NOT_SEARCHED, WEB_QUERY_LENGT
 
 export * from "./words.ts";
 import { cleanSnippet, cleanTitle, guardQuery } from "./text.ts";
+import { zoneFormat } from "../../../accounts/zone.ts";
 
 /**
  * The web search tool, `search_web {query}` (lane websearch; the product owner's rules, lane websearch2; README "Agents and
@@ -89,7 +90,7 @@ const WIDEST = "〔w999999〕";
 
 /** `iso` (a page's age, one that parses: `checked`) as a date in `timeZone`, `YYYY-MM-DD`. */
 const dateOf = (iso: string, timeZone: string): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+  zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 
 /**
  * An engine's results as the tool keeps them, whatever adapter gave them: each an https address without credentials
