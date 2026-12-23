@@ -76,10 +76,10 @@ it("the run to tune on asks about every sample once, counts what is wrong at eac
   expect(lines).toEqual([
     "said: 48 yes, 48 no, 0 without an answer",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 1  wrongly no 0`),
-    `  the service's 0.5: wrongly yes: ${no}; wrongly no: none`,
+    `  the service's 0.6: wrongly yes: ${no}; wrongly no: none`,
     "covered: 60 yes, 60 no, 0 without an answer",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 0  wrongly no 2`),
-    `  the service's 0.7: wrongly yes: none; wrongly no: ${yes.join(" ")}`,
+    `  the service's 0.75: wrongly yes: none; wrongly no: ${yes.join(" ")}`,
   ]);
   // Neither what is printed nor the file holds a sentence.
   const told = lines.join("\n") + readFileSync(out, "utf8");
@@ -88,14 +88,14 @@ it("the run to tune on asks about every sample once, counts what is wrong at eac
 
 it("of the samples held back only counts are printed: one wrongly yes fails, a missed yes does not", async () => {
   const good = await run([file(), "--held"], knowing([firstOf("held", "said", "yes")]));
-  expect([good.code, good.lines]).toEqual([0, ["said: 48 yes, 48 no, 0 without an answer", "  at 0.50  wrongly yes 0  wrongly no 1", "covered: 60 yes, 60 no, 0 without an answer", "  at 0.70  wrongly yes 0  wrongly no 0", "PASS"]]);
+  expect([good.code, good.lines]).toEqual([0, ["said: 48 yes, 48 no, 0 without an answer", "  at 0.60  wrongly yes 0  wrongly no 1", "covered: 60 yes, 60 no, 0 without an answer", "  at 0.75  wrongly yes 0  wrongly no 0", "PASS"]]);
   const bad = await run([file(), "--held"], knowing([firstOf("held", "covered", "no")]));
-  expect([bad.code, bad.lines.slice(-2)]).toEqual([1, ["  at 0.70  wrongly yes 1  wrongly no 0", "FAIL"]]);
+  expect([bad.code, bad.lines.slice(-2)]).toEqual([1, ["  at 0.75  wrongly yes 1  wrongly no 0", "FAIL"]]);
 });
 
 it("a note with one of its questions unanswered is not told, and fails what was held back", async () => {
   const { code, lines } = await run([file(), "--held"], knowing([], { id: firstOf("held", "covered", "yes"), key: "about" }));
-  expect([code, lines.slice(2)]).toEqual([1, ["covered: 60 yes, 60 no, 1 without an answer", "  at 0.70  wrongly yes 0  wrongly no 1", "FAIL"]]);
+  expect([code, lines.slice(2)]).toEqual([1, ["covered: 60 yes, 60 no, 1 without an answer", "  at 0.75  wrongly yes 0  wrongly no 1", "FAIL"]]);
 });
 
 it("an error is told by its name alone", async () => {

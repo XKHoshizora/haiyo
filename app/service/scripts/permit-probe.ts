@@ -10,7 +10,7 @@
 //        the samples held back, ONCE, at the service's thresholds: counts only. PASS: not one is wrongly yes, and every one was answered.
 //        Yeses missed are counted and accepted.
 //
-// As the service asks it, a note stands among others, 20 to a request (`NOTES_PER_CALL`): the rest are other samples' notes in the same
+// As the service asks it, a note stands among others, at least 12 to a request (`NOTES_AT_LEAST`): the rest are other samples' notes in the same
 // language, and nothing is asked about them. `--together 1` asks about it alone, as when one note was changed. The answers go to the file,
 // which must lie outside every repository: ids, labels and numbers, no sentence. Nothing prints a sentence, a key or an address; of an
 // error, its name.
@@ -18,7 +18,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
-import { COVERED_AT, coveredState, mayBeTold, noteQuestions, NOTES_PER_CALL, SAID_AT, SAID_QUESTION, saidSo, saidState } from "../src/memory/permit-questions.ts";
+import { COVERED_AT, coveredState, mayBeTold, noteQuestions, NOTES_AT_LEAST, NOTES_PER_CALL, SAID_AT, SAID_QUESTION, saidSo, saidState } from "../src/memory/permit-questions.ts";
 import { inRepository } from "./calibrate-distress.ts";
 
 const HALVES = ["tune", "held"] as const;
@@ -89,7 +89,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const usage = () => { write(USAGE); return 2; };
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { check: { type: "boolean" }, held: { type: "boolean" }, together: { type: "string", default: String(NOTES_PER_CALL) } } });
+    parsed = parseArgs({ args, allowPositionals: true, options: { check: { type: "boolean" }, held: { type: "boolean" }, together: { type: "string", default: String(NOTES_AT_LEAST) } } });
   } catch {
     return usage();
   }

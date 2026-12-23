@@ -35,7 +35,7 @@ it("a note may be told when it is covered and no slip, taken together, and does 
   const told = (covered: number, slip: number, about: number) => mayBeTold(answers({ covered_n2: covered, slip_n2: slip, about_n2: about }), 1);
   expect(told(1, 0, 0)).toBe(true);
   // One of the two may be less sure when the other makes up for it; neither carries it alone.
-  expect([told(0.5, 0.05, 0), told(0.95, 0.5, 0)]).toEqual([true, true]);
+  expect([told(0.6, 0.05, 0), told(0.95, 0.4, 0)]).toEqual([true, true]);
   expect([told(1, 0.7, 0), told(0.3, 0, 0)]).toEqual([false, false]);
   expect([told(COVERED_AT, 1 - COVERED_AT - 0.01, 0), told(COVERED_AT, 1 - COVERED_AT + 0.01, 0)]).toEqual([true, false]);
   // About the person: no, however sure the other two are.

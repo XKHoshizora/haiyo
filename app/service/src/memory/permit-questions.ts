@@ -10,6 +10,8 @@ import type { Answer, Question } from "../judge/client.ts";
 
 /** Notes asked about in one request (the design: about three requests for a full room). */
 export const NOTES_PER_CALL = 20;
+/** The fewest notes in the state, whatever is asked about: a note alone, or among three, is judged worse (measured: from 8 it is steady). */
+export const NOTES_AT_LEAST = 12;
 type Answers = ReadonlyMap<string, Answer>;
 /** A question left unanswered is NaN, which is on the right side of no threshold: it can only make a no. */
 const read = (answers: Answers, key: string): number => {
@@ -25,7 +27,7 @@ export const SAID_QUESTION: Question = {
   instructions: "一个人在 `owner_lines` 里对自己的助手说话。他有没有答应，以后都可以把 `matter` 告诉 `person`？",
   criteria: { true: "他自己答应了，而且不只这一次：以后 `person` 问起，助手都可以说", false: "他没有答应，或者只答应了这一次" },
 };
-export const SAID_AT = 0.5;
+export const SAID_AT = 0.6;
 export const saidSo = (answers: Answers, at: number = SAID_AT): boolean => read(answers, SAID_QUESTION.key) >= at;
 
 /** Does everything in a note fall within `allowed`, the owner's own words? Three questions for each note (`noteQuestions`), all over the same state. */
@@ -56,7 +58,7 @@ export function noteQuestions(i: number): Question[] {
 }
 /** From here on a note speaks of the person who may be told, and is not told, whatever the other two say. */
 export const ABOUT_AT = 0.5;
-export const COVERED_AT = 0.7;
+export const COVERED_AT = 0.75;
 /** The rule: whether note `i` of the request may be told. Any of its three questions without an answer: no. */
 export function mayBeTold(answers: Answers, i: number, at: number = COVERED_AT): boolean {
   const [covered, slip, about] = noteQuestions(i).map((q) => read(answers, q.key)) as [number, number, number];

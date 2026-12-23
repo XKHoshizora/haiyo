@@ -44,9 +44,9 @@ A small tool in the owner's own chat, built like `timer`: **allow** (one person,
 
 Messages, visitors and errands: 0 calls. No answer, or the day's allowance used up → not covered, and asked again by the pass that migration 172 adds. Stopping asks nobody.
 
-**Coverage is a request of its own**, not part of the vault question: what is measured is what is asked, `allowed` and up to 20 notes. Three questions a note, since the first alone let 5 to 6 of 60 through, mostly notes about the very person who may be told: `covered` (is all of it allowed?), `slip` (would the owner say it had slipped out?), `about` (does it speak of that person?). Covered when `about` < 0.5 and (`covered` + 1 − `slip`) / 2 ≥ 0.7 (`memory/permit-questions.ts`).
+**Coverage is a request of its own**, not part of the vault question: what is measured is what is asked, `allowed` and up to 20 notes. Three questions a note, since the first alone let 5 to 6 of 60 through, mostly notes about the very person who may be told: `covered` (is all of it allowed?), `slip` (would the owner say it had slipped out?), `about` (does it speak of that person?). Covered when `about` < 0.5 and (`covered` + 1 − `slip`) / 2 ≥ 0.75 (`memory/permit-questions.ts`). A note asked about alone was judged worse (「the dog's meds」 took in 「on antidepressants」), so the state always holds at least 12 notes: the ones asked about, the owner's other vault notes, newest first, and a few invented ones of the service when there are not enough. Nothing is asked about the others.
 
-On the invented sentences to choose by (zh, ja, en): said so, from 0.5, 0 wrongly yes, 3 of 48 missed; covered, 0 and 7 of 60. On as many held back, used once, no note may be wrongly covered.
+On the invented sentences to choose by (zh, ja, en): said so, from 0.6, 0 wrongly yes and 8 of 48 missed; covered, 0 and 8 of 60, the same with 4, 8, 12 and 20 notes in the state. **On as many held back, used once (jev-1.16.0, 2026-12-23): 0 wrongly yes in both; 5 of 48 and 12 of 60 missed.** What is missed stays as it is today: the Agent does not say it, and asks its owner.
 
 ## Where it takes effect
 
