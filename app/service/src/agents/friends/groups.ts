@@ -86,7 +86,7 @@ const chainOf = (cause: GroupCause | null | undefined): GroupCause[] => (cause ?
  * among them (`unkept`). */
 export const answeredBy = (wrote: Iterable<GroupCause | null>): Set<number> => new Set([...wrote].flatMap(seqsOf));
 
-const seqsOf = (cause: GroupCause | null | undefined): number[] => chainOf(cause).map((c) => c.seq);
+export const seqsOf = (cause: GroupCause | null | undefined): number[] => chainOf(cause).map((c) => c.seq);
 
 /** What is left of a place without the lines `gone`; nothing is left without any. */
 function without(cause: GroupCause | null | undefined, gone: ReadonlySet<number>): GroupCause | undefined {
@@ -320,6 +320,15 @@ export function placesToCheck(
  * it, and what it only had to add, belonged to the exchange that line has broken into. */
 export const owesPerson = (cause: GroupCause | undefined): boolean =>
   cause?.writer === "person" && (cause.why === "called" || cause.why === "addressed") && !cause.spoke;
+
+/** The lines a turn is told are its to answer (「叫你」 on their labels, as in an ordinary group), among those it is shown: the ones people put
+ * to it, when there are two or a person has written since. Otherwise the one it answers stands out by itself. Without this an Agent answers
+ * the newest line it sees, or takes the older question for a matter to leave alone (`agentGroupSystemText`). */
+export function owedLines(cause: GroupCause | null | undefined, shown: ReadonlyArray<{ seq: number; agent: boolean }>): ReadonlySet<number> {
+  if (!cause || !owesPerson(cause)) return new Set();
+  const owed = new Set(seqsOf(cause)), seen = shown.filter((l) => owed.has(l.seq)).map((l) => l.seq);
+  return new Set(seen.length > 1 || shown.some((l) => !l.agent && l.seq > cause.seq) ? seen : []);
+}
 
 /** The list once a line is decided: its fresh places first, then those still owed (after a person's line, what a person is owed:
  * `owesPerson`; nothing once it asked for quiet, `quiet`), without the `redundant` ones. `causes`: those this line makes or changes.

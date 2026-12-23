@@ -6547,6 +6547,10 @@ newer one alone (the run's `group_cause`), and the older one goes back behind th
 does what it announced (`follow_up_of`) is not asked the same question again. A missing answer about an addition cannot undo a call or an
 address. An addition needs both its own yes and a closing score below the threshold.
 
+The turn says which lines are its to answer: 「叫你」 on their labels, as in an ordinary group, with one sentence that says what it means
+(`owedLines`), when there are two or a person has written since the one. Those lines keep their places in what it is shown, however much was
+said after them.
+
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
 resolved call goes ahead without a check, and so does a place a person made for this Agent by name (`named`), one each was asked for
 (`groupEachAt`) or one that answers two lines of people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.

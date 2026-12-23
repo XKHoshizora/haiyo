@@ -110,7 +110,7 @@ import { basisHash } from "../errands/basis.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
-import { askedOf, groupPeople, groupRoster, quietHours, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { askedOf, groupPeople, groupRoster, owedLines, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts } from "./friends/turns.ts";
@@ -1070,13 +1070,14 @@ export class DbAgentPort implements AgentPort {
     // right under the last one, a question perhaps: the same holds for it.
     const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
-    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after);
+    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after);
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
     // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
     const answer = cause && !opening && !unprompted ? lines.find((l) => l.seq === cause.seq) : null;
     if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
+    const owed = owedLines(cause, lines);
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
     const language = answer ? detectLanguage(answer.text) ?? undefined : undefined;
@@ -1098,7 +1099,7 @@ export class DbAgentPort implements AgentPort {
       ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
           title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
-          people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+          people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, owes: owed.size > 0, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
@@ -1110,7 +1111,7 @@ export class DbAgentPort implements AgentPort {
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {
-        name: l.name, handle: l.handle, quoted: l.quote !== null,
+        name: l.name, handle: l.handle, quoted: l.quote !== null, called: owed.has(l.seq),
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
     });
@@ -1139,16 +1140,19 @@ export class DbAgentPort implements AgentPort {
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
-    // answer's cause BEFORE the newest replies spend the budget. A pin alone could be left with no
-    // words at all. Keep the newest suffix that fits after it, once and in order. If even the cause
-    // alone is too long it gets the usual treatment of the newest message, including the minimum.
-    const at = answer ? places.indexOf(answer.seq) : -1;
+    // lines it answers BEFORE the newest replies spend the budget. A pin alone could be left with no
+    // words at all. Keep the newest suffix that fits after them, once and in order. If even those
+    // alone are too long they get the usual treatment of the newest messages, including the minimum.
+    const answered = new Set(answer ? seqsOf(cause) : []);
+    const pins = places.flatMap((seq, i) => (answered.has(seq) ? [i] : []));
     const history = (budget: number) => {
-      if (at < 0 || at === entries.length - 1) return { entries, places };
-      let room = budget - minimalTokens(entries[at]!, planned);
-      for (let i = entries.length - 1; i > at; i--) {
+      let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
+      for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {
+        if (pins.includes(i)) continue;
         room -= minimalTokens(entries[i]!, planned);
-        if (room < 0) return { entries: [entries[at]!, ...entries.slice(i + 1)], places: [places[at]!, ...places.slice(i + 1)] };
+        if (room >= 0) continue;
+        const kept = (_: unknown, k: number) => k > i || pins.includes(k);
+        return { entries: entries.filter(kept), places: places.filter(kept) };
       }
       return { entries, places };
     };

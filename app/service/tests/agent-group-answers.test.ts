@@ -695,13 +695,13 @@ it("a turn sees the newest eighty lines without a memory, a summary or a whisper
 });
 
 // A speaker can still owe the first question after the others have filled the window. Exercise
-// the two limits separately. The question keeps one place, in order, and is never repeated as
+// the two limits separately. Each question it owes keeps one place, in order, and is never repeated as
 // a new message at the end. The late lines are from a different Agent of the same owner.
-it.each(["messages", "tokens"])("the speaker still sees the question it owes when later replies fill the room for %s", async (limit) => {
+it.each(["messages", "tokens"])("the speaker still sees the questions it owes when later replies fill the room for %s", async (limit) => {
   const { owner, id, ids } = await makeGroup(3);
-  const question = "GROUP_ORIGINAL_QUESTION";
+  const questions = ["GROUP_ORIGINAL_QUESTION", "GROUP_NEXT_QUESTION"];
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, "addressed_*": 0, "adds_*": 0 }));
-  await say(owner, id, question);
+  for (const question of questions) await say(owner, id, question);
   const count = limit === "messages" ? GROUP_CONTEXT_MESSAGES : 6;
   await earlier(id, ids[1]!, count);
   if (limit === "tokens") {
@@ -718,9 +718,13 @@ it.each(["messages", "tokens"])("the speaker still sees the question it owes whe
   await answer(id, ids[0]!);
   const call = gateway.calls.at(-1)!;
   const history = JSON.stringify(call.messages);
-  expect(history.split(question).length - 1).toBe(1);
-  expect(history.indexOf("GROUP_LATER_")).toBeGreaterThan(history.indexOf(question));
-  expect(call.system.includes(question)).toBe(false);
+  for (const question of questions) {
+    expect(history.split(question).length - 1).toBe(1);
+    expect(history.includes(`｜叫你〕${question}`)).toBe(true);
+    expect(call.system.includes(question)).toBe(false);
+  }
+  expect(history.indexOf(questions[1]!)).toBeGreaterThan(history.indexOf(questions[0]!));
+  expect(history.indexOf("GROUP_LATER_")).toBeGreaterThan(history.indexOf(questions[1]!));
   expect(call.tools?.some((t) => t.name === "current_time")).toBe(true);
   if (limit === "messages") {
     const lines = (await db.query<{ text: string }>(
@@ -728,7 +732,7 @@ it.each(["messages", "tokens"])("the speaker still sees the question it owes whe
       [id, ids[1]],
     )).rows;
     expect(history.includes(lines[0]!.text)).toBe(false);
-    expect(lines.filter((l) => history.includes(l.text)).length).toBe(GROUP_CONTEXT_MESSAGES - 1);
+    expect(lines.filter((l) => history.includes(l.text)).length).toBe(GROUP_CONTEXT_MESSAGES - questions.length);
   }
 });
 
