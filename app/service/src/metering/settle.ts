@@ -134,7 +134,8 @@ interface Taken {
  *   usage was reported teaches its model's ratio once (`learnRatio`, which never throws and never holds this up). Nothing
  *   else does: no draft, no memory call, no settlement on an estimate.
  * - `forgiveAll`: the call's result was lost on the service's side (its reply could not be stored): nothing is charged
- *   and the whole cost, still recorded in `cost_micro`, is `forgiven_micro`.
+ *   and the whole cost, still recorded in `cost_micro`, is `forgiven_micro`. `forgive`: this part of the tokens alone (the round whose
+ *   drawing a stop cut off).
  * Locks the run row, then (a call that holds on the pots or the memory allowance) the account. Throws, changing nothing,
  * for a run that does not exist or was settled already (`usage_records_run_id_key` holds that in the database too).
  * Returns what it charged (`Settled`: the reminders, reminders.ts, go by it).
@@ -147,7 +148,7 @@ export async function settle(
   fallback: { inputChars: number; outputChars: number; cachedInputTokens?: number; cacheWriteTokens?: number; forgiven?: Counts },
   outcome: Outcome,
   now: Date,
-  { forgiveAll = false, log }: { forgiveAll?: boolean; log: SettleLog },
+  { forgiveAll = false, forgive, log }: { forgiveAll?: boolean; forgive?: Counts; log: SettleLog },
 ): Promise<Settled> {
   assertCount("settle: fallback.inputChars", fallback.inputChars);
   assertCount("settle: fallback.outputChars", fallback.outputChars);
@@ -177,7 +178,7 @@ export async function settle(
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
       modelCost = costMicro(site, input, output, cachedCount(cache));
-      owed = lessForgiven(site, modelCost, cache.forgiven);
+      owed = lessForgiven(site, lessForgiven(site, modelCost, cache.forgiven), forgive);
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");

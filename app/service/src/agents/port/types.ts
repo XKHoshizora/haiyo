@@ -5,7 +5,7 @@ import type { Config, Protocol } from "../../config.ts";
 import type { ConversationEvents } from "../../conversations/events.ts";
 import type { Db, Tx } from "../../db.ts";
 import type { Place } from "../../social/place.ts";
-import type { Price } from "../../metering/prices.ts";
+import type { Counts, Price } from "../../metering/prices.ts";
 import type { ShownNote } from "../../memory/passage.ts";
 import type { Choice } from "../../messages/choices.ts";
 import type { ReadEvents } from "../../messages/read.ts";
@@ -342,6 +342,10 @@ export interface RunFlags {
    * included, until it settles. Absent: none ever ran.
    */
   drawing?: number;
+  /** What the round that asked for the drawing under way used (`SpentSoFar.round`). */
+  drawingRound?: Counts;
+  /** The same, once the owner's stop came while that drawing was still under way: what the stop forgives (`recordIn`). */
+  stoppedDrawing?: Counts;
   /**
    * An Agent can hand over a file (design 2026-12-10; tools/send-file.ts): the files the reply's `send_file` calls stored — unlinked
    * attachments, in the order it wrote them — which its post carries and links (`posting` → `postAsAgent`). `spare`: those stored that

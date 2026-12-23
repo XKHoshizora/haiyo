@@ -239,10 +239,18 @@ class Meter {
   }
 
   estimated(): Estimated {
-    const { inputTokens, outputTokens, ...cache } = sumOf(
-      this.rounds.map(({ usage, estimate }) => (usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens) ? usage : estimate)),
-    );
+    const { inputTokens, outputTokens, ...cache } = sumOf(this.each());
     return { inputChars: inputTokens, outputChars: outputTokens, ...cache, ...this.forgiven() };
+  }
+
+  /** What the reply has cost so far, as a tool call is told it (`SpentSoFar`): the call is its latest round's. */
+  soFar(): SpentSoFar {
+    return { usage: this.usage(), estimated: this.estimated(), round: this.each().at(-1) };
+  }
+
+  /** Each round as it is counted: its report, else its estimate. */
+  private each(): Usage[] {
+    return this.rounds.map(({ usage, estimate }) => (usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens) ? usage : estimate));
   }
 
   private forgiven(): Pick<Usage, "forgiven"> {
@@ -1309,7 +1317,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             }
             invoked.add(toolCall.name);
             if (diagnostics?.promise.followed_up) diagnostics.promise.acted = true;
-            const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", { usage: meter.usage(), estimated: meter.estimated() });
+            const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image", meter.soFar());
             if (ran.abandoned) {
               // Observe settlement now. Waiting for the final join below could leave a failed
               // drawing spinning for all the time the next model call takes to answer.

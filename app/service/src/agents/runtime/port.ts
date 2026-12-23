@@ -423,6 +423,8 @@ export interface Usage {
 export interface SpentSoFar {
   usage: Usage | null;
   estimated: Estimated;
+  /** What the round that makes this tool call used, of the above: a stop that cuts its drawing off forgives it. */
+  round?: Counts;
 }
 
 export interface AgentPort {

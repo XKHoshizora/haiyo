@@ -177,6 +177,8 @@ export const toolsMethods = {
         progress: (value) => this.activity(run, "image", value),
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
+      // (A second call while one is under way is refused at once: the drawing a stop would cut off is still the first's.)
+      if (!flags.drawing && spent?.round) flags.drawingRound = spent.round;
       flags.drawing = (flags.drawing ?? 0) + 1;
       // A wordless answer may still carry the owner's note. The final decision belongs to settlePicture.
       return box

@@ -9922,6 +9922,10 @@ allowance — and recorded as such (`forgiven_micro`):
 - a call that broke before anything of an answer had come (no text, thinking or tool call), whatever its vendor had said it read by
   then (`Usage.forgiven`, `tests/broken-call-cost.test.ts`): the vendor bills the site for it, so it is in the true cost beside the
   rounds that answered; a reply that is that one call alone is recorded at 0, and the site's spending counts its input;
+- the round that asked for a picture, when its owner's stop came while that picture was still being drawn and nothing of the reply had
+  reached them (no words, no picture, no file; the picture itself is never charged then: Pictures). Its other rounds and the searches
+  that answered are charged, and a stop after the drawing had ended, or was refused, forgives nothing
+  (`tests/stopped-drawing-cost.test.ts`);
 - all of it when the reply could not be stored for the service's own reasons (run error `busy`: the record keeps the
   true cost), and for a run recovered at start-up (settled on no tokens at all: whatever the upstream reported died with
   the process).

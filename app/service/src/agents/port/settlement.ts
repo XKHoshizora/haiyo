@@ -479,10 +479,10 @@ export const settlementMethods = {
       // them (no message, nothing streamed to them live: `streamed`, not `progressed`, which a tool round sets too): charges nothing. What it
       // wrote went into a file nobody got. (Anything streamed was seen live, and is settled as any reply: S2.)
       const fileUndelivered = runFlags?.sendingFile === true && runFlags.streamed !== true && reply === undefined && (final.status === "failed" || final.status === "cancelled" || final.status === "stopped");
-      // A stop before any drawing, words or file reached the owner also releases the
-      // cost of the model round that requested the picture. Capture pays only for a posted picture.
-      const stoppedDrawing = final.status === "stopped" && runFlags?.drawing !== undefined && !runFlags.streamed && reply === undefined;
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered || stoppedDrawing, log: this.deps.log });
+      // A stop that cut a drawing off, before any words, picture or file of the reply reached the owner, also forgives the model round
+      // that asked for the picture (the picture itself is released above). The other rounds and the searches that answered are charged.
+      const stoppedDrawing = final.status === "stopped" && runFlags?.streamed !== true && reply === undefined ? runFlags?.stoppedDrawing : undefined;
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered, ...(stoppedDrawing ? { forgive: stoppedDrawing } : {}), log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.

@@ -347,6 +347,7 @@ export class DbAgentPort implements AgentPort {
     const flags = this.flags.get(runId);
     if (flags) {
       flags.stop = true;
+      if (flags.drawing && flags.drawingRound) flags.stoppedDrawing = flags.drawingRound;
       flags.tidying?.abort();
       flags.ending?.held?.checking?.abort();
     }
