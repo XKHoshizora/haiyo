@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { LINE_YES, lineKey, moveKey, TIMER_QUESTION, TIMER_YES } from "../src/agents/timers/words.ts";
-import { linesOf, load, main, movesOf, stateOf, type Sample } from "../scripts/calibrate-timers.ts";
+import { CLAIM, CLAIM_KNOWN, LINE_YES, lineKey, moveKey, TIMER_QUESTION, TIMER_YES } from "../src/agents/timers/words.ts";
+import { claimOf, linesOf, load, main, movesOf, stateOf, type Claim, type Sample } from "../scripts/calibrate-timers.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 
 // The bench of the question put before a timer is saved (scripts/calibrate-timers.ts), whose real answers are taken by hand: what can go
@@ -84,4 +84,28 @@ it("reads the labels the right way round, counts an answer that did not come as 
   expect(check.code).toBe(0);
   expect(check.judge.calls).toEqual([]);
   expect(check.rows[0]).toMatchObject({ exchanges: 96, held_out: 48, asked_for: 48, single_lines: 20 });
+});
+
+it("asks about hours nobody named, and about replies that say a reminder stands, each half apart", async () => {
+  const hours = load("timer-hours.jsonl");
+  const claims = load("timer-claims.jsonl") as unknown as Claim[];
+  expect(new Set([...hours, ...claims].map((s) => s.id)).size).toBe(hours.length + claims.length);
+  // (Two samples may read the same but for the reminders that stand: the question naming them tells them apart.)
+  const key = (state: object, questions: readonly object[]) => JSON.stringify([state, questions]);
+  const byHour = new Map(hours.map((s) => [JSON.stringify(stateOf(s)), s]));
+  const byClaim = new Map(claims.map((c) => [key(claimOf(c).state, claimOf(c).questions), c]));
+  for (const half of ["tuning", "heldout"]) {
+    const judge = scriptedJudge().answer((state) => ({ [TIMER_QUESTION.key]: byHour.get(state)!.asked ? 0.9 : 0.1 }));
+    const out: string[] = [];
+    // (The owner's earlier lines go unanswered here: only the question itself is measured by this set.)
+    await main(["--hours", "--half", half], {}, (l) => out.push(l), judge);
+    expect(JSON.parse(out[1]!)).toMatchObject({ asked_for: 15, not_asked_for: 15, unanswered: [], refused_though_asked_for: [], saved_though_not: [] });
+    const other = scriptedJudge().answer((state, questions) => {
+      const c = byClaim.get(key(JSON.parse(state), questions))!;
+      return { [CLAIM]: c.claims ? 0.9 : 0.1, ...(c.standing ? { [CLAIM_KNOWN]: c.owed ? 0.1 : 0.9 } : {}) };
+    });
+    const said: string[] = [];
+    expect(await main(["--claims", "--half", half], {}, (l) => said.push(l), other)).toBe(0);
+    expect(JSON.parse(said[0]!)).toMatchObject({ samples: 40, owed: 15, unanswered: [], missed: [], wrongly: [] });
+  }
 });

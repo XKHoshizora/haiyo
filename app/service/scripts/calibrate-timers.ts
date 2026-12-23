@@ -7,6 +7,9 @@
 //
 // `--talks` asks about calibration/timer-talks.jsonl alone: a talk that began the day before, a duty only told of, and a reminder of the same
 // talk already running, which the one proposed replaces or stands beside (`moveQuestions`).
+// `--hours` asks `TIMER_QUESTION` about calibration/timer-hours.jsonl: the owner named the day or the schedule and no hour, and the Agent chose one.
+// `--claims` asks `claimQuestions` about calibration/timer-claims.jsonl: replies that called nothing, and whether each says that a reminder stands
+// which does not (agents/promise.ts makes the Agent put that right).
 // Every sample is invented: calibration/timer-exchanges.jsonl (two to four lines, half held out; its shape is held by check-samples.mjs)
 // and calibration/timer-lines.jsonl (one line each: what the question was measured on before it was shown an exchange). A tuning run asks
 // about both, so that a wording which reads the exchange better and the single line worse shows at once. The threshold is chosen on the
@@ -17,9 +20,10 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { askFriendJudge, type FriendJudgeDeps } from "../src/agents/friends/judge.ts";
+import { back, hollow, pick, stateOf as replyState, unkept } from "../src/agents/promise.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, type Rule } from "../src/agents/timers/when.ts";
 import type { Exchange } from "../src/agents/exchange.ts";
-import { LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
+import { CLAIM, CLAIM_AT, CLAIM_KNOWN, claimQuestions, KNOWN_AT, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
 import { createJudge, type Judge } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 
@@ -136,8 +140,59 @@ function reportMoves(samples: readonly Sample[], answers: ReadonlyMap<string, An
   };
 }
 
+/** A reply that called nothing, and whether the owner is told in it that a reminder stands (`claims`) which is in no list (`owed`). */
+export interface Claim {
+  id: string;
+  heldout?: boolean;
+  lang: string;
+  kind: string;
+  owner: string;
+  reply: string;
+  standing?: Array<{ what: string; rule: Record<string, unknown> }>;
+  /** The owner's clock as it is said (`CLAIM_NOW` where nothing depends on it). */
+  now?: string;
+  claims: boolean;
+  owed: boolean;
+}
+
+const CLAIM_NOW = "2026-12-24T10:00";
+
+/** What the service would ask about `c`, beside its other questions, and of what (the abilities a reply in the owner's own chat has). */
+export const claimOf = (c: Claim) => ({
+  state: replyState({ tools: ["generate_image", "search_web", "search_messages", "send_file", "ask_agent", "timer"], owner: c.owner, reply: c.reply, used: [] }),
+  questions: [unkept, ...claimQuestions((c.standing ?? []).map((s) => ({ what: s.what, rule: ruleFrom(s.rule) })), ZONE, instant(c.now ?? CLAIM_NOW)), hollow, pick, back],
+});
+
+async function claimRun(deps: FriendJudgeDeps, samples: readonly Claim[], write: (line: string) => void): Promise<number> {
+  const got = new Map<string, { p: number | null; known: number | null }>();
+  let next = 0;
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    for (let c = samples[next++]; c !== undefined; c = samples[next++]) {
+      const { state, questions } = claimOf(c);
+      const answers = await askFriendJudge(deps, state, questions);
+      const p = (key: string) => { const a = answers?.get(key); return a?.type === "noul" ? a.p : null; };
+      got.set(c.id, { p: p(CLAIM), known: p(CLAIM_KNOWN) });
+    }
+  }));
+  const owed = (c: Claim, at: number) => {
+    const g = got.get(c.id)!;
+    return g.p !== null && g.p >= at && ((c.standing ?? []).length === 0 || (g.known !== null && g.known < KNOWN_AT));
+  };
+  const unanswered = samples.filter((c) => { const g = got.get(c.id)!; return g.p === null || (c.standing !== undefined && g.known === null); }).map((c) => c.id);
+  const kinds = [...new Set(samples.map((c) => c.kind))];
+  write(JSON.stringify({
+    event: "timer_claims", samples: samples.length, owed: samples.filter((c) => c.owed).length, unanswered,
+    at: STEPS.map((step) => ({ step, found: samples.filter((c) => c.owed && owed(c, step)).length, wrongly: samples.filter((c) => !c.owed && owed(c, step)).length })),
+    service_threshold: CLAIM_AT,
+    missed: samples.filter((c) => c.owed && !owed(c, CLAIM_AT)).map((c) => c.id),
+    wrongly: samples.filter((c) => !c.owed && owed(c, CLAIM_AT)).map((c) => c.id),
+    by_kind: Object.fromEntries(kinds.map((k) => { const of = samples.filter((c) => c.kind === k); return [k, `${of.filter((c) => owed(c, CLAIM_AT)).length}/${of.length} ${of[0]!.owed ? "owed" : "not"}`]; })),
+  }));
+  return unanswered.length ? 1 : 0;
+}
+
 export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line: string) => void = console.log, stub?: Judge): Promise<number> {
-  const { values } = parseArgs({ args, options: { check: { type: "boolean" }, talks: { type: "boolean" }, half: { type: "string", default: "tuning" } } });
+  const { values } = parseArgs({ args, options: { check: { type: "boolean" }, talks: { type: "boolean" }, hours: { type: "boolean" }, claims: { type: "boolean" }, half: { type: "string", default: "tuning" } } });
   if (values.half !== "tuning" && values.half !== "heldout") return write("--half is tuning or heldout"), 2;
   const exchanges = load("timer-exchanges.jsonl");
   const lines = load("timer-lines.jsonl");
@@ -159,9 +214,13 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   // (The service's own call; nothing of it but the model and its settings is read here: the database counts calls, which this does not.)
   const deps = { judge: stub ?? createJudge(config, { env }), config: { judge: config } } as unknown as FriendJudgeDeps;
   const held = values.half === "heldout";
+  const half = <T extends { heldout?: boolean }>(of: T[]) => of.filter((s) => (s.heldout === true) === held);
+  if (values.claims) return claimRun(deps, half(load("timer-claims.jsonl") as unknown as Claim[]), write);
   const mine = exchanges.filter((s) => (s.heldout === true) === held);
   const spoken = talks.filter((s) => (s.heldout === true) === held);
-  const sets: Array<[string, Sample[]]> = values.talks
+  const sets: Array<[string, Sample[]]> = values.hours
+    ? [[`hours, ${held ? "held out" : "tuning"}`, half(load("timer-hours.jsonl"))]]
+    : values.talks
     ? [[`talks, ${held ? "held out" : "tuning"}`, spoken]]
     : held ? [["exchanges, held out", mine]] : [["exchanges, tuning", mine], ["single lines", lines]];
   const jobs = sets.flatMap(([, samples]) => samples);
@@ -182,7 +241,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   write(JSON.stringify({ event: "timer_run", judge: config.model, wording, line_wording: hash(line), calls: jobs.length }));
   for (const [set, samples] of sets) write(JSON.stringify(report(set, samples, answers)));
   if (values.talks) write(JSON.stringify(reportMoves(spoken, answers)));
-  else if (!held) write(JSON.stringify(reportLines(mine, answers)));
+  else if (!held && !values.hours) write(JSON.stringify(reportLines(mine, answers)));
   return [...answers.values()].some((a) => a.p === null || a.lines.includes(null) || a.move === null) ? 1 : 0;
 }
 

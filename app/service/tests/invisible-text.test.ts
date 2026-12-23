@@ -92,6 +92,32 @@ describe("nothing visible also means: no characters that show nothing (not only 
   });
 });
 
+describe("noncharacters, which programs use among themselves", () => {
+  it("are taken out of a message, a caption, a file's name, a title, a name and a persona, never refused; one alone is nothing", async () => {
+    const [a, b, c] = await three();
+    const { conversationId: dm } = await befriend(app, a, b);
+    await befriend(app, a, c);
+    const g = await group(app, a, "team", [b, c]);
+    const typed = "看\uFDD0这\uFDD2个\uFFFF";
+    expect((await send(a, dm, { text: typed })).json.message.text).toBe("看这个");
+    // Quoting the sentence shown for words that did not open, its sign with it, is a message like any other.
+    expect((await send(a, dm, { text: "它说（这段内容打不开了）\uFDD2" })).json.message.text).toBe("它说（这段内容打不开了）");
+    const upload = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${dm}/attachments`,
+      headers: { cookie: a.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "名\uFDD0单.txt", type: "text/plain", data: "a\uFDD0b（这段内容打不开了）\uFDD2" }]),
+    });
+    expect([upload.statusCode, upload.json().name]).toEqual([201, "名单.txt"]);
+    expect((await send(a, dm, { attachmentId: upload.json().id, text: typed })).json.message.text).toBe("看这个");
+    expect((await api(app, a, "PATCH", `/api/conversations/${g}`, { title: typed })).json.title).toBe("看这个");
+    expect((await api(app, a, "PATCH", "/api/me", { displayName: typed })).status).toBe(200);
+    expect((await api(app, a, "GET", "/api/me")).json.displayName).toBe("看这个");
+    expect(await send(a, dm, { text: "\uFDD0\uFDD2" })).toEqual(INVALID);
+    expect(await api(app, a, "PATCH", `/api/conversations/${g}`, { title: "\uFDD0" })).toEqual(INVALID);
+  });
+});
+
 describe("message text and captions", () => {
   async function pair(): Promise<{ a: Actor; b: Actor; dm: string }> {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];

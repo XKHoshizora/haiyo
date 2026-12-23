@@ -42,6 +42,28 @@ describe("a member row whose face and name are one button", () => {
   });
 });
 
+describe("a line one types in, on a touch screen", () => {
+  const tall = rules.filter((r) => r.conditions.length === 1 && r.conditions[0] === TOUCH && r.decl["min-height"] === "44px");
+  it("is a finger's 44px high: one rule for every input that takes text, every choice, and the model's button among the fields", () => {
+    const one = tall.find((r) => r.selectors.includes("select"));
+    expect(one).toBeTruthy();
+    const input = one.selectors.find((s) => s.startsWith("input"));
+    // (What is not typed in keeps its own size.)
+    for (const kind of ["checkbox", "radio", "range", "file", "button", "submit"]) expect(input).toContain(`:not([type="${kind}"])`);
+    expect(input).not.toMatch(/search|time|date|password/);
+    expect(one.selectors).toEqual(expect.arrayContaining([".select-trigger", ".field > .model-select .ams-trigger"]));
+    // It comes after every rule that sets one of them lower, and none of those is `!important`.
+    for (const s of [".field > .model-select .ams-trigger", ".select-trigger"]) for (const r of rulesFor(rules, s, null)) expect(r.order, s).toBeLessThan(one.order);
+  });
+
+  it("a search box's frame is as high as its line, with its border", () => {
+    for (const s of [".search", ".chat-search"]) {
+      expect(at(s, TOUCH).height, s).toBe("46px");
+      expect(rulesFor(rules, s, TOUCH)[0].order).toBeGreaterThan(rulesFor(rules, s, null)[0].order);
+    }
+  });
+});
+
 describe("a dialog whose title is a person's name", () => {
   it("lets a name of forty wide letters wrap, so that the × keeps its place on a narrow phone", () => {
     expect(at(".modal-head h2", null)).toMatchObject({ "min-width": "0", "overflow-wrap": "anywhere" });

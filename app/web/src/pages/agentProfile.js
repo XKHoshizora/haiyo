@@ -2,7 +2,7 @@
 // profile (ConnectAgent.jsx) and a persona proposal's card (AgentChatBits.jsx) all ask here — never a copy of the numbers of their own
 // (W1). Counted in characters as people count them (code points).
 
-/** 人格文档, at most. */
+/** 人设, at most. */
 export const PERSONA_MAX = 20000;
 /** 简介, at most. */
 export const INTRO_MAX = 40;
@@ -20,6 +20,6 @@ export function profileProblems({ intro = "", field = "", persona = "" } = {}) {
   return {
     intro: chars(intro) > INTRO_MAX ? `简介不超过 ${INTRO_MAX} 个字` : "",
     field: chars(field) > FIELD_MAX ? `擅长领域不超过 ${FIELD_MAX} 个字` : "",
-    persona: chars(persona) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
+    persona: chars(persona) > PERSONA_MAX ? `人设不超过 ${PERSONA_MAX} 个字` : "",
   };
 }

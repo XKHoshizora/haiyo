@@ -65,7 +65,7 @@ async function openTab({ contacts = contactsOf(), convs = [], api = {}, friends 
   };
   const app = await openApp({
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...convs], [wire(sid(1), 1, ANN, "你好")], principals), social: { enabled: true } }),
-    social: { friends, incoming: [], outgoing: [], blocked: [], blockedBy: [] },
+    social: { friends, incoming: [], outgoing: [], blocked: [] },
     api: { getModels: vi.fn(async () => MODELS), listProviders: vi.fn(async () => ({ providers: [] })), getUsage: vi.fn(async () => usageOf()), listAgents: vi.fn(() => new Promise(() => {})), ...lane },
     handlers: { agents: () => ({ agents }), models: () => MODELS, agentContacts },
   });

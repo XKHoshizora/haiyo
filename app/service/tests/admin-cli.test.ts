@@ -76,6 +76,8 @@ describe("invite:create and invite:revoke through the dispatcher", () => {
     expect(code).toMatch(/^[A-Za-z0-9_-]{20}$/);
     const prefix = hashInviteCode(code).slice(0, 8);
     expect(r.stderr).toContain(prefix);
+    // The link that fills the code in, beside it: on stderr, so that whatever reads stdout gets the code alone, as before.
+    expect(r.stderr).toContain(`${app.deps.config.appOrigin}/register#${code}`);
     expect((await db.query("select max_uses from invites where code_hash = $1", [hashInviteCode(code)])).rows).toEqual([{ max_uses: 5 }]);
     const rows = (await db.query("select actor, role, command, outcome, target_ids, reason_category, case_ref, fields from admin_audit where actor <> 'maintenance'")).rows;
     expect(rows).toEqual([{ actor: owner.operatorId, role: "owner", command: "invite.create", outcome: "ok", target_ids: [`invite:${prefix}`], reason_category: "trial", case_ref: "R-77", fields: { uses: 5, ttlHours: 24 } }]);

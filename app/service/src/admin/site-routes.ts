@@ -20,6 +20,7 @@ import { siteWindow } from "../models/resolve.ts";
 import { connectionTrial, connectTrial, isRefusal, priceOf, pricesKnown, siteModelTrial, trialOf, trialView, tryModel, type TrialDeps } from "../site-trials.ts";
 import { OTHER_VENDOR, siteVendors } from "../site-vendors.ts";
 import { offerNotice } from "./site-offers.ts";
+import { foundOpen } from "../words/job.ts";
 import { agentsOn, pointsOf, routeToken, tiersFor } from "./commands/site.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { can, type Permission } from "./permissions.ts";
@@ -101,6 +102,8 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       linked: (await t.query("select 1 from operators where id = $1 and link_confirmed_at is not null", [s.operatorId])).rowCount === 1,
       // What the site spent a day (metering/site-spend.ts): today and the 6 site days before it that spent anything.
       spend: await siteSpend(t, config, now, 7),
+      // Words written without their lock (words/job.ts): a column's name and a count.
+      openWords: await foundOpen(t),
     }));
     const keys = app.deps.siteKeys;
     const body = bodyOf(live);
@@ -199,6 +202,7 @@ export function registerSiteRoutes(app: FastifyInstance, op: OperatorAuth, surfa
         days,
         warnUsdPerDay: config.siteModelsWarnUsdPerDay,
       },
+      openWords: read.openWords.map((w) => ({ ...w, lastAt: w.lastAt.toISOString() })),
       linked: read.linked,
       models,
       jobs: { memory: job(config.siteJobs?.memory, memoryModel(config)), look: job(config.siteJobs?.look, lookWriterModel(config)) },

@@ -178,7 +178,7 @@ describe("what an Agent's Markdown renders to", () => {
 
   it("a table, inside a horizontally scrolling wrapper", async () => {
     const bubble = await show("| 名称 | 数量 |\n|:--|--:|\n| 苹果 | 3 |\n| 梨 | 5 |");
-    const table = bubble.querySelector(".md-table > table");
+    const table = bubble.querySelector(".wide-table.md-table > table");
     expect(table).not.toBeNull();
     expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(["名称", "数量"]);
     expect(table.querySelectorAll("tbody tr")).toHaveLength(2);

@@ -117,6 +117,7 @@ describe("sends racing a loss of the right to send", () => {
       restore: async (a: Actor, b: Actor) => void (await befriend(app, a, b)),
       notice: "friendship_ended",
       refused: { status: 403, json: { error: "cannot_send", reason: "not_friends" } },
+      refusedChanger: { status: 403, json: { error: "cannot_send", reason: "not_friends" } },
     },
     {
       name: "a block",
@@ -124,7 +125,9 @@ describe("sends racing a loss of the right to send", () => {
       change: (a: Actor, b: Actor) => block(b, a),
       restore: async (a: Actor, b: Actor) => void (await unblock(b, a)),
       notice: "blocked",
-      refused: { status: 403, json: { error: "cannot_send", reason: "blocked" } },
+      // (A block is told to the one who set it only.)
+      refused: { status: 403, json: { error: "cannot_send", reason: "refused" } },
+      refusedChanger: { status: 403, json: { error: "cannot_send", reason: "blocked" } },
     },
   ];
   for (const s of scenarios) {
@@ -139,7 +142,7 @@ describe("sends racing a loss of the right to send", () => {
         expect(late).toEqual(s.refused);
 
         const accepted = sends.filter((r) => r.status === 201);
-        expect(sends.filter((r) => r.status !== 201).every((r) => JSON.stringify(r) === JSON.stringify(s.refused))).toBe(true);
+        expect(sends.every((r, i) => r.status === 201 || JSON.stringify(r) === JSON.stringify(i % 2 ? s.refused : s.refusedChanger))).toBe(true);
         const stored = await one("select count(*) n from messages where conversation_id = $1 and kind = 'text' and seq > $2", [dm, before]);
         expect(stored).toBe(accepted.length);
         const notice = await one(
@@ -311,7 +314,7 @@ describe("friend request races", () => {
   });
 
   it("a friend request racing a block: no pending request survives, and a later request is refused", { timeout: 60_000 }, async () => {
-    // Invariant: the request is either refused (403 blocked: the block came first) or created and then
+    // Invariant: the request is either refused (403: the block came first; `blocked` to the one who set it, `refused` to the other) or created and then
     // cancelled by the block — rejected if the blocker received it, withdrawn if the blocker sent it.
     // Never a pending request between a blocked pair; a request issued after the block returned is 403.
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
@@ -325,10 +328,10 @@ describe("friend request races", () => {
         const status = (await rows<{ status: string }>("select status from friend_requests where id = $1", [sent.json.id]))[0]!.status;
         expect(status).toBe(blocker === b ? "rejected" : "withdrawn");
       } else {
-        expect(sent).toEqual({ status: 403, json: { error: "blocked" } });
+        expect(sent).toEqual({ status: 403, json: { error: blocker === a ? "blocked" : "refused" } });
       }
-      expect(await request(a, b)).toEqual({ status: 403, json: { error: "blocked" } });
-      expect(await request(b, a)).toEqual({ status: 403, json: { error: "blocked" } });
+      expect(await request(a, b)).toEqual({ status: 403, json: { error: blocker === a ? "blocked" : "refused" } });
+      expect(await request(b, a)).toEqual({ status: 403, json: { error: blocker === b ? "blocked" : "refused" } });
       expect((await unblock(blocker, other)).status).toBe(200);
     }
   });

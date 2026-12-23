@@ -376,11 +376,11 @@ describe("A7: names stored with the errand; a reciprocal ask before the post", (
     });
     await deliver({ db, log }, errandId);
     const aTexts = (await systemMessages(x.own)).map((m) => m.body.text);
-    expect(aTexts).toContain("lin 现在回复不了，这次已结束。");
+    expect(aTexts).toContain("lin现在回复不了，这次已结束。");
     expect(aTexts.join("\n")).not.toContain("lin2");
     const bMsgs = await systemMessages(y.own);
     const received = bMsgs.find((m) => m.body.event === "errand_received")!;
-    expect(received.body.text).toBe("Alice 的 amo 替 Alice 来找 lin 谈一件事");
+    expect(received.body.text).toBe("Alice的amo替Alice来找lin谈一件事");
     const wire = (await toWireForReaders(db, [b.id], bMsgs, config())).get(b.id)!;
     expect(wire.find((m) => m.system?.event === "errand_received")!.system!.card).toMatchObject({ askedBy: { owner: "Alice", agent: "amo" } });
   });

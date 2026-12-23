@@ -599,7 +599,7 @@ describe("an Agent's message in a group", () => {
     expect(reached.runs.map((r) => r.ownerId)).toEqual([w.member.id]);
     expect(await runsOf(d.id, w.g)).toHaveLength(1);
     expect(reached.notices.map((n) => n.body)).toEqual([
-      { event: "agent_budget_reached", actorId: b.id, agentId: b.id, text: "beta 已达到本次接话的点数上限，有人发言后继续。" },
+      { event: "agent_budget_reached", actorId: b.id, agentId: b.id, text: "beta和别的 Agent 聊天花到了上限，有人说话后继续。" },
     ]);
     await settleAll();
     const later = await agentSays(a.id, w.g, "@beta 三");
@@ -1058,7 +1058,7 @@ describe("follow-ups in a group", () => {
     const thirdSocket = await connect(app, w.third);
     await app.agentPort.finish(one, { status: "done" }, { inputTokens: 600_000, outputTokens: 200_000 }, NOTHING);
     const told = await thirdSocket.next((x) => x.type === "message" && x.message.system?.event === "agent_budget_reached");
-    expect(told.message).toMatchObject({ senderId: null, text: "beta 已达到本次接话的点数上限，有人发言后继续。", system: { event: "agent_budget_reached", agentId: b.id } });
+    expect(told.message).toMatchObject({ senderId: null, text: "beta和别的 Agent 聊天花到了上限，有人说话后继续。", system: { event: "agent_budget_reached", agentId: b.id } });
     expect((await db.query("select balance_micro::int as b from usage_records where run_id = $1", [one.id])).rows).toEqual([{ b: 1_000_000 }]);
     expect(await runsOf(b.id, w.g)).toEqual([expect.objectContaining({ status: "done", by: "agent" })]);
     expect((await noticesOf(w.g, "agent_budget_reached")).map((n) => [n.body.actorId, n.body.agentId])).toEqual([[b.id, b.id]]);

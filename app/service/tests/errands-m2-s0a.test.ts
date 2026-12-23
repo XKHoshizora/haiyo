@@ -78,11 +78,11 @@ describe("the 14 new line codes (§4)", () => {
     expect(Object.keys(ERRAND_LINES)).toHaveLength(34);
     const rows = (await db.query<{ x: string; y: string }>("select px.display_name as x, py.display_name as y from principals px, principals py where px.id = $1 and py.id = $2", [s.x, s.y])).rows[0]!;
     const want: Record<string, string> = {
-      provisional: `先谈到这里，还有没定的，${rows.x} 在总结里写了。`,
-      provisional_b: `先谈到这里，还有没定的，${rows.y} 在总结里写了。`,
-      ended_b: "Alice 结束了这次对话。",
-      share_self: `你今天能用 ${rows.y} 的额度用完了，这次先停在这里。`,
-      no_summary: `对话已结束，今天的额度不够 ${rows.x} 写总结了。`,
+      provisional: `先谈到这里，还有没定的，${rows.x}在总结里写了。`,
+      provisional_b: `先谈到这里，还有没定的，${rows.y}在总结里写了。`,
+      ended_b: "Alice结束了这次对话。",
+      share_self: `你今天能用${rows.y}的额度用完了，这次先停在这里。`,
+      no_summary: `对话已结束，今天的额度不够${rows.x}写总结了。`,
       done_b: "已谈完",
       unsettled: "先谈到这里，还有没定的。",
       unsettled_b: "先谈到这里，还有没定的。",

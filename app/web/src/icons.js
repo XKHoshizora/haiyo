@@ -15,6 +15,7 @@ export {
   Copy,
   Download,
   Eye,
+  EyeOff,
   File,
   FileArchive,
   FileAudio,

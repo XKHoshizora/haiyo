@@ -7,6 +7,7 @@ import { CLOUD_PRODUCTS, type CloudProduct } from "./agents/external/cloud/produ
 import { normaliseBaseUrl } from "./providers/guard.ts";
 import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 import type { SiteNumbers } from "./site-numbers.ts";
+import { parseTextKeys, type TextKeys } from "./words/lock.ts";
 
 /** Which X-Forwarded-For hops Fastify trusts: none, or those that come from these addresses / ranges. */
 export type TrustProxy = false | string[];
@@ -62,7 +63,7 @@ export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medi
  * the database's when `DATABASE_URL` carries no password (the driver reads it); `MIGRATION_DATABASE_URL` is read by `migrate` alone
  * (db-role.ts) and is no part of the configuration.
  */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "MIGRATION_DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "MIGRATION_DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "TEXT_KEYS", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
 
 /**
  * A model the site itself offers: one of the deployment's `SITE_MODELS`, or one the back office added from a vendor connected on its
@@ -1351,7 +1352,7 @@ const surely = (measured: number) => z.number().gt(0).max(1).nullable().default(
 
 const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   model: z.string().min(1).max(200).nullable().default(null),
-  // At most 3000: the database guards a note at 9000 characters (migration 039), 3 characters to a weight of the shortest kind; and a model's entry at 200 (hearsay: 600 characters).
+  // At most 3000 for a room, and 200 for a model's entry. (The database holds no length of a text any more: what lies there is locked, migration 177.)
   roomOwner: positive(2000, 3000),
   roomSelf: positive(3000, 3000),
   roomHearsay: positive(2000, 3000),
@@ -1396,7 +1397,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   freeDailyPoints: z.number().int().min(0).max(1_000_000).default(20),
   // 0 (no timer) or at least a minute: anything between would sweep back to back.
   changesSweepMs: z.number().int().min(0).max(86_400_000).refine((ms) => ms === 0 || ms >= 60_000).default(3_600_000),
-  // The cap at most 2000 weight: the database guards a summary's items at 256 KiB (migration 059).
+  // The cap at most 2000 weight. (Its items' column holds no length any more: what lies there is locked, migration 177.)
   summaryMaxWeight: positive(1000, 2000),
   // Unset: half of summaryMaxWeight (below).
   summaryMinFoldWeight: z.number().int().min(1).max(100_000).optional(),
@@ -1520,6 +1521,21 @@ const envSchema = z.object({
   ADMIN_AUTH_SECRET: optionalString,
   /** Encrypts providers' API keys at rest. Required: the service does not start without it. */
   PROVIDER_KEY_SECRET: z.string().min(32, "PROVIDER_KEY_SECRET must be at least 32 characters"),
+  /**
+   * What people write is locked under the last of these keys and opened with any of them (src/words/lock.ts). The app does not start
+   * without one (src/words/known.ts); a command that touches nobody's words may.
+   */
+  TEXT_KEYS: optionalString.transform((v, ctx) => {
+    if (v === undefined) return null;
+    try {
+      return parseTextKeys(v);
+    } catch (err) {
+      ctx.addIssue({ code: "custom", message: (err as Error).message });
+      return z.NEVER;
+    }
+  }),
+  /** `read`: locked words are opened and new ones are written open. Unset: new words are locked. */
+  TEXT_SEAL: optionalString.pipe(z.literal("read").optional()),
   /** JSON array of the models the site offers (see SiteModel); default none. */
   SITE_MODELS: jsonVariable(z.array(siteModelSchema), []),
   /**
@@ -1892,6 +1908,10 @@ export interface Config {
   admin: AdminConfig | null;
   /** Encrypts providers' API keys at rest (src/providers/crypto.ts only). */
   providerKeySecret: string;
+  /** The keys of what people write (`TEXT_KEYS`), or null when none is set: the app then does not start (src/words/known.ts). */
+  textKeys: TextKeys | null;
+  /** Whether new words are to be locked (`TEXT_SEAL` unset) or only opened (`read`); asked through words/known.ts `locksNow` alone. */
+  sealWords: boolean;
   /**
    * The models the site offers: the deployment's `SITE_MODELS` as loaded, then — once the app has published them (src/site-config.ts
    * `publishSite`) — with what the back office says of them and the models it added. Their keys: `SiteModel`.
@@ -2255,6 +2275,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     authSecret: e.AUTH_SECRET,
     admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,
+    textKeys: e.TEXT_KEYS,
+    sealWords: e.TEXT_SEAL === undefined,
     siteModels: e.SITE_MODELS,
     siteModelsWarnUsdPerDay: e.SITE_MODELS_WARN_USD_PER_DAY,
     freeDailyMicro: e.FREE_DAILY_POINTS,

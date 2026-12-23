@@ -36,7 +36,7 @@ import type { AgentRow } from "../store.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import type { ThreadTurns } from "../../errands/engine.ts";
 import type { GuardItem } from "../../errands/guard.ts";
-import type { Judge } from "../../judge/client.ts";
+import type { Judge, Question } from "../../judge/client.ts";
 import type { FriendTurn } from "../friends/groups.ts";
 import type { FriendsWorker } from "../friends/worker.ts";
 import type { ErrandStep, QueuedTurn } from "../../errands/types.ts";
@@ -195,6 +195,8 @@ export interface RunFlags {
     tools: string[];
     owner: string;
     affordable: () => Promise<boolean>;
+    /** What is asked of a reply that set no timer: does it say that one stands (timers/words.ts `claimQuestions`)? */
+    claims: () => Promise<Question[]>;
     used?: readonly string[];
     card: boolean;
     /** A held answer has already had its one check, even when that timed out. */

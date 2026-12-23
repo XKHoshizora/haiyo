@@ -226,6 +226,55 @@ describe("sign-in", () => {
     await waitFor(() => expect(layers[0].start).toHaveBeenCalledTimes(1));
   });
 
+  it("a sign-in that takes back a request to delete the account hands the app that news, once", async () => {
+    at("/signin");
+    const api = outApi({ signIn: vi.fn(async () => ({ redirect: false, deletionWithdrawn: true })) });
+    const said = [];
+    const App = () => {
+      const session = useSession();
+      return <button type="button" onClick={() => said.push(session.takeNews())}>news</button>;
+    };
+    mount(api, () => <App />);
+    await screen.findByRole("button", { name: "登录" });
+    api.getMe = vi.fn(async () => ANN);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "0123456789");
+    submit("登录");
+    fireEvent.click(await screen.findByText("news"));
+    fireEvent.click(screen.getByText("news"));
+    expect(said).toEqual(["注销已取消，账号照常使用。", null]);
+  });
+
+  it("that news is the account's that signed in: somebody else signed in in another tab, while the terms still stood here, is not given it", async () => {
+    at("/signin");
+    const said = [];
+    const App = () => {
+      const session = useSession();
+      return <button type="button" onClick={() => said.push(session.takeNews())}>news</button>;
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "account_changed" }), { status: 409, headers: { "content-type": "application/json" } })));
+    try {
+      const api = outApi({
+        signIn: vi.fn(async () => ({ redirect: false, deletionWithdrawn: true })),
+        acceptTerms: (body) => request("POST", "/api/me/terms", body),
+      });
+      mount(api, () => <App />);
+      await screen.findByRole("button", { name: "登录" });
+      api.getMe = vi.fn().mockResolvedValueOnce({ ...ANN, termsAccepted: false, termsRequired: true }).mockResolvedValueOnce(BO);
+      typeInto("邮箱", "ann@x.com");
+      typeInto("密码", "0123456789");
+      submit("登录");
+      expect(await screen.findByRole("heading", { name: "请确认条款" })).toBeTruthy();
+      tickAcceptance();
+      submit("同意并继续");
+      fireEvent.click(await screen.findByText("news"));
+      expect(api.getMe).toHaveBeenCalledTimes(2);
+      expect(said).toEqual([null]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("a link to a page of the app, opened signed out, is that page after signing in (not the list)", async () => {
     const api = signInApi();
     at("/chat/00000000-0000-4000-8000-0000000000c1");
@@ -313,6 +362,62 @@ describe("register", () => {
     await screen.findByText("邀请码无效、已过期或已用完，请向邀请你的人确认。");
     expect(said()).toEqual(["已有账号"]);
     expect(screen.getByRole("link", { name: "已有账号？去登录" }).getAttribute("href")).toBe("/signin");
+  });
+
+  describe("opened from an invitation's link (/register#<code>)", () => {
+    const CODE = "Abcdefghij_-23456789";
+    async function openLink(api = outApi(), path = `/register#${CODE}`) {
+      at(path);
+      mount(api);
+      await screen.findByRole("checkbox", { name: ADULT_LABEL });
+      return api;
+    }
+    const fillRest = () => {
+      for (const [label, value] of Object.entries({ 邮箱: "ann@x.com", 密码: "0123456789", 昵称: "小安", 账号名: "ann_1" })) typeInto(label, value);
+      tickAcceptance();
+    };
+
+    it("asks for no code: it is sent with the rest, stays after the # until then (in no request, no log), and is gone from there once taken", async () => {
+      const api = await openLink();
+      expect(screen.queryByLabelText("邀请码")).toBeNull();
+      expect(screen.getByText("你收到了邀请，填好下面几项就能注册。")).toBeTruthy();
+      fillRest();
+      expect(location.hash).toBe(`#${CODE}`);
+      const entries = history.length;
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+      expect(api.register.mock.calls[0][0]).toMatchObject({ inviteCode: CODE, email: "ann@x.com" });
+      // Until the registration is taken a reload has to find the code again. From then on it is of no use to this person, but still good for
+      // whoever reads it off the address bar or the browser's history: it leaves both, in the same entry.
+      expect(place()).toBe("/register");
+      await waitFor(() => expect(location.hash).toBe(""));
+      expect(history.length).toBe(entries);
+    });
+
+    it("a code that is refused is shown with what is wrong, everything typed kept; another invitation's link opened there is taken", async () => {
+      const register = vi.fn().mockRejectedValueOnce(new ApiError(400, "invalid_invite")).mockResolvedValue({ ok: true });
+      await openLink(outApi({ register }));
+      fillRest();
+      submit("注册");
+      await screen.findByText("邀请码无效、已过期或已用完，请向邀请你的人确认。");
+      expect(screen.getByLabelText("邀请码").value).toBe(CODE);
+      expect(location.hash).toBe(`#${CODE}`);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("邀请码")));
+      act(() => {
+        at("/register#Zyxwvutsrq9876543210");
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => expect(screen.queryByLabelText("邀请码")).toBeNull());
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+      expect(register.mock.calls[1][0]).toMatchObject({ inviteCode: "Zyxwvutsrq9876543210", email: "ann@x.com", handle: "ann_1" });
+    });
+
+    it.each(["/register", "/register#", "/register#%E4%BD%A0"])("%s holds no code: the field is there", async (path) => {
+      await openLink(outApi(), path);
+      expect(screen.getByLabelText("邀请码").value).toBe("");
+      expect(screen.getByText("需要邀请码才能注册。")).toBeTruthy();
+    });
   });
 
   it("links the terms, the privacy policy and the contact page", async () => {
@@ -617,22 +722,34 @@ describe("verification landing", () => {
     expect(screen.queryByRole("heading", { name: "邮箱已验证" })).toBeNull();
   });
 
-  it("a successful verification offers sign-in", async () => {
-    at("/verify?verified=1");
-    document.title = "";
-    mount(outApi());
+  it("a link opened in another browser than the one that registered is the sign-in, the address in its box and out of the address bar", async () => {
+    at("/verify?verified=1#ann%2Bnew%40x.com");
+    const seen = [];
+    const api = outApi({ getMe: vi.fn(async () => (seen.push(location.href), Promise.reject(SIGNED_OUT()))) });
+    mount(api);
     await screen.findByText("邮箱已验证，现在可以登录了。");
-    await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
+    expect(screen.getByRole("heading", { name: "登录 Haiyo" })).toBeTruthy();
+    expect(screen.getByLabelText("邮箱").value).toBe("ann+new@x.com");
+    expect(seen[0]).not.toContain("x.com");
+    expect(location.href).not.toContain("x.com");
     expect(place()).toBe("/verify?verified=1");
-    // The one thing to do next is a button as wide as every other card's.
-    expect([...screen.getByRole("link", { name: "去登录" }).classList]).toEqual(["btn", "btn-primary", "auth-submit"]);
-    fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    await screen.findByRole("button", { name: "登录" });
-    expect(place()).toBe("/signin");
+    api.getMe = vi.fn(async () => ANN);
+    typeInto("密码", "0123456789");
+    submit("登录");
+    await screen.findByTestId("app");
+    expect(api.signIn.mock.calls[0][0]).toMatchObject({ email: "ann+new@x.com" });
+    expect(place()).toBe("/");
   });
 
-  it("/verify without an error, for a signed-in visitor, goes to the app", async () => {
-    at("/verify");
+  it.each(["/verify?verified=1", "/verify?verified=1#%E4"])("%s: no address said, or none that can be read: the box is empty, the words are there", async (path) => {
+    at(path);
+    mount(outApi());
+    await screen.findByText("邮箱已验证，现在可以登录了。");
+    expect(screen.getByLabelText("邮箱").value).toBe("");
+  });
+
+  it.each(["/verify", "/verify?verified=1"])("%s for a signed-in visitor — the browser that registered is let in by its link — goes to the app", async (path) => {
+    at(path);
     mount(fakeApi());
     await screen.findByTestId("app");
     expect(place()).toBe("/");
@@ -693,6 +810,34 @@ describe("what every account form's fields declare to the keyboard and to AutoFi
       for (const el of inputs) expect(el.getAttribute("autocomplete")).not.toBe("username");
     });
   }
+});
+
+describe("a password can be looked at while it is typed", () => {
+  it.each([
+    ["/signin", "登录", "密码", "current-password"],
+    ["/register", "注册", "密码", "new-password"],
+    ["/reset-password?token=t0", "重置密码", "新密码", "new-password"],
+  ])("%s: an eye button shows it and hides it again, what was typed kept; sent, it is hidden", async (path, button, label, autocomplete) => {
+    at(path);
+    mount(outApi());
+    await screen.findByRole("button", { name: button });
+    typeInto(label, "0123 456789");
+    const box = screen.getByLabelText(label);
+    expect(box.type).toBe("password");
+    const eye = screen.getByRole("button", { name: "显示密码" });
+    // Not the form's own button: pressing it sends nothing.
+    expect(eye.type).toBe("button");
+    fireEvent.click(eye);
+    expect([box.type, box.value, box.getAttribute("autocomplete")]).toEqual(["text", "0123 456789", autocomplete]);
+    // Shown, it is no text for the keyboard to correct.
+    expect([box.getAttribute("autocapitalize"), box.getAttribute("autocorrect"), box.getAttribute("spellcheck")]).toEqual(["none", "off", "false"]);
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
+    expect(box.type).toBe("password");
+    // A browser offers to keep what is sent from a password box, not from a text box.
+    fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
+    fireEvent.submit(box.form);
+    await waitFor(() => expect(box.type).toBe("password"));
+  });
 });
 
 describe("forgot and reset password", () => {
@@ -1324,16 +1469,20 @@ describe("a share link opened signed out (find-agent D3): its page after the sig
     expect(place()).toBe(LINK);
   });
 
-  it("after registering: the verification mail's page, 去登录, then the link's page", async () => {
+  it("after registering: the verification mail's page, the sign-in on it, then the link's page", async () => {
     await visitedSignedOut();
     at("/verify?verified=1");
-    document.title = "";
     mount(signInApi());
     await screen.findByText("邮箱已验证，现在可以登录了。");
-    await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
-    fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    await screen.findByRole("button", { name: "登录" });
     await signIn();
+    expect(place()).toBe(LINK);
+  });
+
+  it("after registering, the mail opened in the same browser: its link signs in, and the link's page is there at once", async () => {
+    await visitedSignedOut();
+    at("/verify?verified=1");
+    mount(fakeApi());
+    await screen.findByTestId("app");
     expect(place()).toBe(LINK);
   });
 

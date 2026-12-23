@@ -215,8 +215,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
     const read: Array<{ says: boolean; p: number | null }> = [];
     let right = 0;
     let moved = 0;
-    for (const e of errands) {
-      if (e.kind === "same") continue;
+    // (An errand asked for again names its matter by what was already sent: nothing here reads that.)
+    const askedFor = errands.filter((e) => e.kind !== "same");
+    for (const e of askedFor) {
       const i = e.lines.findLastIndex(([by], n) => by === "owner" && n < e.lines.length - 1);
       const [earlier, last] = [e.lines[i]![1], e.lines.at(-1)![1]];
       const before = await intentScored(asks, "", earlier, e.to, { reserved: true, matter: true });
@@ -239,11 +240,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
       if (ok) right++;
       say(`${ok ? "ok  " : "NOT "} ${l.id} (${l.says ? "says what to ask" : "only gives the word"}): says what to ask ${show(says)}${score === undefined ? ", names nobody" : `, an ask ${show(score)}`}`);
     }
-    say(`read as they are meant ${right}/${errands.length + lines.length}; a promise not kept counts from 0.70 and is followed by: ${FOLLOW_UP.length} characters of ours, never shown`);
+    say(`read as they are meant ${right}/${askedFor.length + lines.length}; a promise not kept counts from 0.70 and is followed by: ${FOLLOW_UP.length} characters of ours, never shown`);
     if (lines.length) say(`beside the other question, "is it an ask" moved by at most ${moved.toFixed(2)}`);
     const taken = (at: number, says: boolean) => `${read.filter((r) => r.says === says && r.p !== null && r.p <= at).length}/${read.filter((r) => r.says === says).length}`;
     say(["taken to say nothing of the matter, at or below"].concat([0.1, 0.2, 0.3, 0.4, 0.5].map((at) => `${at.toFixed(2)}: ${taken(at, false)} that only give the word, ${taken(at, true)} that say what to ask`)).join("; "));
-    return right === errands.length + lines.length ? 0 : 1;
+    return right === askedFor.length + lines.length ? 0 : 1;
   }
 
   const at = endpointOf(env);

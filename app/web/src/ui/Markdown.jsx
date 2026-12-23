@@ -15,6 +15,7 @@ import { diagramKind } from "./diagramSource.js";
 import { linkTextShown, safeHref, withoutBidiControls } from "./markdownRules.js";
 import { mentionParts, withoutMarks } from "./mentionMarks.js";
 import { MentionTag } from "./MentionText.jsx";
+import { WideTable } from "./WideTable.jsx";
 import { shownHost } from "./markdownTree.js";
 import "katex/dist/katex.min.css";
 
@@ -72,9 +73,9 @@ function Link({ href, text, held = null }) {
 /** A table scrolls sideways inside the bubble. */
 function Table({ children }) {
   return (
-    <div className="md-table">
+    <WideTable className="md-table">
       <table>{children}</table>
-    </div>
+    </WideTable>
   );
 }
 

@@ -93,7 +93,7 @@ describe("the judge budget of one errand (ruling i)", () => {
     expect(line.rows).toEqual([{ code: "unavailable_self" }]);
     const x = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [errand.initiatorId])).rows[0]!.n;
     expect(await renderNotice(db, errand.ownConversationId, { event: "errand_line", actorId: errand.initiatorId, errandId: errand.id, code: "unavailable_self", n: 1 })).toBe(
-      `${x} 现在没法继续，这次已结束。`,
+      `${x}现在没法继续，这次已结束。`,
     );
   });
 });

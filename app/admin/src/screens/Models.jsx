@@ -134,6 +134,16 @@ export function ModelsScreen() {
         return <Alert key={m.id} type="warning" showIcon style={{ marginBottom: 12 }} title={`${m.label}${reason}（${at} 起），${result}`}
           action={key && <Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />;
       })}
+      {page.openWords?.length > 0 ? (
+        // (For whoever writes the code: the owner passes the line on. What was found is locked already.)
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title="有内容存进数据库时没有加锁，已经补上了。请把下面这行发给写代码的人："
+          description={page.openWords.map((w) => `${w.place} ${w.rows} 条，最近一次 ${formatTime(w.lastAt)}`).join("；")}
+        />
+      ) : null}
       {broken.length > 0 ? (
         <Alert type="error" showIcon style={{ marginBottom: 12 }} title={`${broken.map((m) => m.label).join("、")} 现在用不了：还没有密钥。`} action={<Button size="small" onClick={() => navigate("/vendors")}>去供应商</Button>} />
       ) : resting.length ? null : (

@@ -100,7 +100,7 @@ describe("each kind takes its unit before it asks", () => {
         vi.setSystemTime(midnight + 50);
         return true;
       };
-      await unkeptPromise({ db, judge, config, log: app.log }, { tools: ["current_time"], owner: "o", reply: "r", used: [], card: false }, new AbortController().signal, stopped, () => {});
+      await unkeptPromise({ db, judge, config, log: app.log }, { tools: ["current_time"], owner: "o", reply: "r", used: [], card: false }, new AbortController().signal, stopped, () => {}, async () => []);
       expect(judge.calls).toHaveLength(stops ? 0 : 1);
       expect(today()).toBe(next);
     } finally {

@@ -633,7 +633,6 @@ export function applyRemark(state, principalId, remark) {
     const changed = {
       friends: list(social.friends),
       blocked: list(social.blocked),
-      blockedBy: list(social.blockedBy),
       incoming: requests(social.incoming),
       outgoing: requests(social.outgoing),
     };
@@ -1122,7 +1121,7 @@ export function applyAgentContacts(state, contacts) {
 }
 
 export function applySocial(state, social) {
-  const named = social ? [...(social.friends ?? []), ...(social.blocked ?? []), ...(social.blockedBy ?? [])] : [];
+  const named = social ? [...(social.friends ?? []), ...(social.blocked ?? [])] : [];
   for (const r of [...(social?.incoming ?? []), ...(social?.outgoing ?? [])]) named.push(r?.principal);
   return { ...state, social, avatarVersions: raiseVersionsOf(state.avatarVersions, named) };
 }

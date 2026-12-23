@@ -31,7 +31,8 @@ const FRIENDS = {
   sendRequest: {
     not_found: "没有找到这个账号。",
     invalid_request: "不能添加自己为好友。",
-    blocked: "你们之间存在拉黑，无法发送好友申请。",
+    blocked: "你拉黑了对方，请先解除拉黑。",
+    refused: "申请已发出，但被对方拒收了。",
     already_friends: "你们已经是好友了。",
     request_pending: "你们之间已有一条待处理的申请。",
   },
@@ -39,7 +40,8 @@ const FRIENDS = {
     not_found: REQUEST_ENDED.not_found,
     request_not_pending: REQUEST_ENDED.request_not_pending,
     request_expired: "这条申请已过期，请让对方重新发送。",
-    blocked: "你们之间存在拉黑，无法同意这条申请。",
+    blocked: "你拉黑了对方，请先解除拉黑。",
+    refused: "没能加为好友，被对方拒收了。",
   },
   reject: REQUEST_ENDED,
   withdraw: REQUEST_ENDED,
@@ -81,7 +83,9 @@ const GROUPS = {
   add: {
     not_found: NOT_IN_GROUP,
     already_member: "对方已经在群里了。",
-    forbidden: "没能添加：对方已不是你的好友、与你存在拉黑，或本群已满 500 人。",
+    // (It may be that the person has blocked me, which I am not told: no list of reasons, for I can see that the others are not so.)
+    forbidden: "现在不能把对方加进这个群。",
+    group_full: "群里已满 500 人，不能再添加。",
   },
   // The avatar of a group (upload and removal): the creator only.
   avatar: {
@@ -506,7 +510,7 @@ const AGENT = {
   },
   confirm: {
     ...PROPOSAL_ERRORS,
-    invalid_request: "人格文档需要 1–20000 个字，简介不超过 40 个字，擅长领域不超过 20 个字。",
+    invalid_request: "人设需要 1–20000 个字，简介不超过 40 个字，擅长领域不超过 20 个字。",
   },
   discard: PROPOSAL_ERRORS,
   // A memory change (the chip's 撤销, the cards' 记住 / 取出 / 不用): stale is worded as a proposal's.
@@ -684,7 +688,7 @@ const runFailed = (retry) => ({
   provider_unpaid: `你在模型供应商那里的余额不足，这次没有回复。充值后${retry ? "可以重试" : "再发一次"}，或换一个模型。`,
   provider_unavailable: `暂时连不上模型服务，这次没有回复。${retry ? "可以重试。" : ""}`,
   address_not_allowed: "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。",
-  context_too_small: "人格文档太长或模型的上下文太小，放不下你的消息。请缩短人格文档或换一个模型。",
+  context_too_small: "人设加上你的消息太长，这个模型放不下。请缩短人设，或换一个模型。",
   thinking_exhausted: `模型把这次的输出额度都用在了思考上，没有写出回答。可以${retry ? "重试，或" : ""}把思考程度调低。`,
   // The reply's own time ran out while its model was still working (most often thinking): it was reached, so never 连不上.
   took_too_long: `这次想得太久，没有等到回复。可以${retry ? "重试，或" : ""}把思考程度调低一些。`,
@@ -707,6 +711,8 @@ const RUN_ENDED_IN_GROUP = {
   halted: "已被群成员叫停。",
   agent_removed: "已不在这个群里，这条回复没有发出。",
 };
+/** The failures that are the Agent's model's own — it refuses, cannot be reached or is not there: its owner may give the Agent another one (换一个模型). */
+export const ANOTHER_MODEL_HELPS = new Set(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "answer_refused", "model_gone"]);
 /** A site model's key and address are the site's: the owner can only wait or choose another model. */
 const siteModelFailed = (retry) => `站点提供的这个模型暂时用不了，请${retry ? "稍后重试，或" : ""}换一个模型。`;
 const SITE_MODEL_CODES = ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed"];

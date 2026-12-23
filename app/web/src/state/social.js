@@ -31,8 +31,6 @@ export function relationOf(state, id) {
 export const requestWith = (state, id) => state.relations[`${ME}|${id}`] ?? state.relations[`${id}|${ME}`] ?? null;
 
 export const iBlocked = (state, id) => state.blocks.some((b) => b.by === ME && b.target === id);
-export const blockedMe = (state, id) => state.blocks.some((b) => b.by === id && b.target === ME);
-export const blockBetween = (state, id) => iBlocked(state, id) || blockedMe(state, id);
 
 /** The direct conversation with a friend (it exists once you are friends), or undefined. */
 export const directConvWith = (state, id) => Object.values(state.convs).find((c) => c.type === "human" && c.peerId === id);
@@ -43,9 +41,12 @@ export const directConvWith = (state, id) => Object.values(state.convs).find((c)
  */
 export const dealtWith = (state, id) => relationOf(state, id) !== null || Object.values(state.convs).some((c) => c.members.includes(id));
 
-/** My friends who can be put in a group: known by name, no block in either direction, not in `exclude`. */
+/** Whether a group of `count` speakers holds all it may (service: conversations/groups.ts `MAX_GROUP_MEMBERS`). */
+export const groupFull = (count) => count >= 500;
+
+/** My friends who can be put in a group: known by name, not blocked by me, not in `exclude`. */
 export const eligibleFriends = (state, exclude = []) =>
-  friendIds(state).filter((id) => state.people[id] && !blockBetween(state, id) && !exclude.includes(id));
+  friendIds(state).filter((id) => state.people[id] && !iBlocked(state, id) && !exclude.includes(id));
 
 /** Local filter by name — the one I am shown (my 备注名 for them) or their own — or account name (@handle). */
 export const matchesPerson = (person, query) => {
@@ -117,6 +118,12 @@ export function disclosureOf(state, conv) {
   if (!isSocialConv(conv) || isObserved(conv)) return "";
   const names = socialOwners(state, conv).map((id) => nameOf(state, id));
   return names.length === 0 ? "" : disclosureText(names);
+}
+
+/** What the page says in a chat with a friend's Agent before anything is written: whose Agent it is, and that one can simply write. */
+export function visitHint(state, conv) {
+  const owners = socialOwners(state, conv).map((id) => nameOf(state, id));
+  return `${nameOf(state, socialEnds(state, conv).agentId)}是${owners.join("、")}的 Agent。想聊什么，直接发消息就行。`;
 }
 
 /** The ends of a social conversation as the page names them: my Agent (when I watch) and the other end; else the Agent I talk to. */

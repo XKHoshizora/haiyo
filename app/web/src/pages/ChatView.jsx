@@ -5,7 +5,7 @@ import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { AgentGroupBar, FriendChatBar } from "./AgentFriends.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
-import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText } from "../state/social.js";
+import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { composerQuestion } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
@@ -47,7 +47,8 @@ import { externalRunLine, isReplying, placeWhispers, searchHitView } from "../da
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
-import { usePhone } from "../ui/pointer.js";
+import { NetLine } from "../ui/NetLine.jsx";
+import { useOneColumn, usePhone } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
 import { PICTURE_FAILED_LINE } from "../ui/pictureTiming.js";
 
@@ -227,6 +228,7 @@ function useRoomForGroupName(head, title, picture) {
 export function ChatView({ conv, covered = false }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();
+  const oneColumn = useOneColumn();
   const up = useUp();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -826,6 +828,8 @@ export function ChatView({ conv, covered = false }) {
           <IconBtn label="会话资料" className="boxed" aria-pressed={state.nav.detailsOpen} onClick={() => (state.nav.detailsOpen ? up() : dispatch({ type: "nav", patch: { detailsOpen: true } }))}><Menu size={22} /></IconBtn>
         </div>
       </header>
+      {/* (Where the list stands beside the chat, the line is under the list's header.) */}
+      {oneColumn && <NetLine />}
 
       <DeskFact desk={remote} name={agent?.name} />
       {(isSocialConv(conv) || watchingGroup) && (
@@ -917,6 +921,13 @@ export function ChatView({ conv, covered = false }) {
                 never a line as the Agent. */}
             {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
               <EmptyAgentHint conv={conv} title={convTitle(state, conv)} />
+            )}
+            {/* The same for a friend's Agent, until somebody writes (it begins with a notice of its own): whose it is, and that nothing
+                needs to be done first. */}
+            {isSocialConv(conv) && !isObserved(conv) && !block && !detached && !hasOlder && messages.every((m) => m.kind === "system") && groupRows.length === 0 && (
+              <li className="msg-system">
+                <span>{visitHint(state, conv)}</span>
+              </li>
             )}
             {groupRows.length > 0 && timeLine("t:tail", tailLine)}
             {groupRows.map((row) =>

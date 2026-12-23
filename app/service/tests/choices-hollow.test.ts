@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
+import { CLAIM } from "../src/agents/timers/words.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -26,6 +27,8 @@ const usage = { inputTokens: 21, outputTokens: 9 };
 const cached = { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 800, cacheWriteTokens: 150 };
 const input = { question: "Which day?", options: ["Sat", "Sun"] };
 const card = { name: "offer_choices", input };
+/** What a reply was asked about, but whether it says that a reminder stands (reply-promise.test.ts): that goes with `unkept_b` wherever `timer` is offered. */
+const keysOf = (c: { questions: ReadonlyArray<{ key: string }> }) => c.questions.map(q => q.key).filter(k => k !== CLAIM);
 const checks = () => judge.calls.filter(c => c.questions.some(q => ["unkept_b", "hollow", "pick"].includes(q.key)));
 const cardMetrics = (calls: readonly unknown[][]) => calls.filter(([event]) =>
   ["chat_choices_hollow", "chat_choices_pick"].includes((event as { metric: string })?.metric));
@@ -97,7 +100,7 @@ it("holds the original words until the card is accepted and settles both rounds 
   expect(emit.mock.calls.some(([, delta]) => "reset" in delta)).toBe(false);
   expect(emit.mock.calls.map(([, delta]) => delta.text).join("").includes(other)).toBe(false);
   expect(await posts()).toEqual([{ original: true, card: true, terminal: true }]);
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([["unkept_b", "hollow", "pick", "back"]]);
+  expect(checks().map(keysOf)).toEqual([["unkept_b", "hollow", "pick", "back"]]);
   const state = JSON.parse(checks()[0]!.state);
   expect(state.agent_reply === words && state.person_said === text && !checks()[0]!.state.includes(other)).toBe(true);
   expect((await db.query("select sum(optional_calls)::int as n from judge_usage")).rows).toEqual([{ n: 1 }]);
@@ -116,7 +119,7 @@ it.each([true, false])("posts the first reply once after repairing a choice name
   if (accepted) gateway.callTools([card], { text: other });
   else gateway.reply(other);
   await work();
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([["pick"]]);
+  expect(checks().map(keysOf)).toEqual([["pick"]]);
   const state = JSON.parse(checks()[0]!.state);
   expect(state.agent_reply === reply && state.person_said === text).toBe(true);
   expect(gateway.calls).toHaveLength(2);
@@ -133,7 +136,7 @@ it("uses a single reservation and repair when both card questions pass and logs 
   judge.answer(() => ({ hollow: 0.7, back: 0, pick: 0.9 }));
   gateway.reply(words).callTools([card]);
   await work();
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([["unkept_b", "hollow", "pick", "back"]]);
+  expect(checks().map(keysOf)).toEqual([["unkept_b", "hollow", "pick", "back"]]);
   expect((await db.query("select sum(optional_calls)::int as n from judge_usage")).rows).toEqual([{ n: 1 }]);
   expect(gateway.calls).toHaveLength(2);
   expect(await posts()).toEqual([{ original: true, card: true, terminal: true }]);
@@ -158,7 +161,7 @@ it.each([
   judge.answer(() => ({ hollow: 0, back: 0, ...(p === null ? {} : { pick: p }) }));
   gateway.reply(words);
   await work();
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([keys]);
+  expect(checks().map(keysOf)).toEqual([keys]);
   const metrics = info.mock.calls.map(([event]) => event as Record<string, unknown>).filter(e => e?.metric === "chat_choices_pick");
   expect(metrics).toEqual(keys.some(key => key === "pick") ? [{
     metric: "chat_choices_pick", p: p ?? -1, threshold: 0.8, yes: Number(p === 1), enabled: Number(mode === "on"),
@@ -180,7 +183,7 @@ it("omits both card questions in a group even when the tool was offered", async 
   gateway.reply(words);
   await work();
   expect(gateway.calls[0]!.tools?.some(t => t.name === card.name)).toBe(true);
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([["unkept_b"]]);
+  expect(checks().map(keysOf)).toEqual([["unkept_b"]]);
   expect(gateway.calls).toHaveLength(1);
 });
 
@@ -317,7 +320,7 @@ it.each(["observe", "off", "low", "earlier", "unsaid", "failed", "spent", "accep
   }
   await work();
   expect(gateway.calls.length).toBe(why === "acted" ? 2 : 1);
-  expect(checks().flatMap(c => c.questions.map(q => q.key))).toEqual(
+  expect(checks().flatMap(keysOf)).toEqual(
     ["spent", "acted", "accepted", "truncated"].includes(why) ? [] : why === "off" ? ["unkept_b", "pick"] : ["unkept_b", "hollow", "pick", "back"]);
   expect(await posts()).toMatchObject([{ original: true, card: why === "accepted" }]);
 });
@@ -327,7 +330,7 @@ it("still checks the card alone with the action question disabled", async () => 
   app.deps.config.reply.unkeptPromise = "off";
   gateway.reply(words).callTools([card]);
   await work();
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([["hollow", "pick", "back"]]);
+  expect(checks().map(keysOf)).toEqual([["hollow", "pick", "back"]]);
   expect(await posts()).toEqual([{ original: true, card: true, terminal: true }]);
 });
 
@@ -336,7 +339,7 @@ it("uses the shared judgement to queue an ordinary action after settlement", asy
   judge.answer(() => ({ unkept_b: 1, hollow: 0, back: 0 }));
   gateway.reply(words);
   await work();
-  expect(checks().map(c => c.questions.map(q => q.key))).toEqual([["unkept_b", "hollow", "pick", "back"]]);
+  expect(checks().map(keysOf)).toEqual([["unkept_b", "hollow", "pick", "back"]]);
   expect((await db.query("select 1 from agent_runs where follow_up_of=$1 and status='queued'", [run])).rowCount).toBe(1);
 });
 

@@ -1,9 +1,16 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline, Transform } from "node:stream";
 import { afterAll, beforeEach } from "vitest";
 import { fsBlobStore, type BlobStore } from "../../src/attachments/blob.ts";
+
+/** The finished files in a disk store's directory `dir`, without the folder of those being written. */
+export const storedIn = (dir: string): string[] => readdirSync(dir).filter((f) => f !== ".writing");
+/** The files being written there, or that a crash left half written, by their names from `dir`. */
+const beingWritten = (dir: string): string[] => (existsSync(path.join(dir, ".writing")) ? readdirSync(path.join(dir, ".writing")).map((f) => `.writing/${f}`) : []);
+/** Empties `dir`. */
+export const emptyStore = (dir: string): void => readdirSync(dir).forEach((f) => rmSync(path.join(dir, f), { recursive: true, force: true }));
 
 export interface PutRecord {
   key: string;
@@ -40,7 +47,7 @@ export function useProbeBlobs(prefix = "af-blobs-") {
     beforeGet: undefined as ((key: string) => Promise<void> | void) | undefined,
   };
   beforeEach(() => {
-    for (const f of readdirSync(dir)) rmSync(path.join(dir, f), { force: true });
+    emptyStore(dir);
     probe.puts = [];
     probe.gets = [];
     probe.ranges = [];
@@ -99,8 +106,8 @@ export function useProbeBlobs(prefix = "af-blobs-") {
     dir,
     blobs,
     probe,
-    /** File names in the store's directory (blobs and partial `.part` files). */
-    files: () => readdirSync(dir),
+    /** File names in the store's directory: finished ones, then `.writing/…` for those being written. */
+    files: () => [...storedIn(dir), ...beingWritten(dir)],
     /** Resolves when the server next starts writing a blob. */
     putStarted: () => new Promise<void>((resolve) => (probe.onPut = () => resolve())),
   };

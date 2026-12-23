@@ -7,7 +7,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type Wi
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
-import { canDirectSendMany, type DirectRefusal } from "../social/relations.ts";
+import { canDirectSendMany, toldRefusal } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
 import { attentionAfterSql, mutedSql, removedSql } from "../conversations/attention.ts";
 import { readingSql, unreadTotal, type Reading } from "./unread.ts";
@@ -286,9 +286,9 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
     conversations.rows.flatMap((c) => (c.peer_id ? [c.peer_id] : [])),
   );
   /** A direct chat without a verdict (cannot happen) shows as refused, never as allowed. */
-  const directVerdict = (peerId: string | null): DirectRefusal | null => {
+  const directVerdict = (peerId: string | null): ReturnType<typeof toldRefusal> => {
     const verdict = peerId ? verdicts.get(peerId) : undefined;
-    return verdict === undefined ? "not_friends" : verdict;
+    return verdict === undefined ? "not_friends" : toldRefusal(verdict);
   };
   // A social conversation: who is in it, and the write rule's answer for all of them in one statement (`socialCanSendMany`).
   const socialIds = conversations.rows.filter((c) => c.type === "agent_social").map((c) => c.id);

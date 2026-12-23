@@ -139,20 +139,28 @@ describe("friend requests", () => {
 });
 
 describe("blocks", () => {
-  it("a block stops requests both ways with 403 blocked until unblocked", async () => {
+  it("a block stops requests both ways until it is lifted: my own is 403 blocked, theirs 403 refused", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
-    expect(await send(b, a)).toMatchObject({ status: 403, json: { error: "blocked" } });
     expect(await send(a, b)).toMatchObject({ status: 403, json: { error: "blocked" } });
-    expect(await canDirectSend(db, a.id, b.id)).toBe("blocked");
-    expect(await canDirectSend(db, b.id, a.id)).toBe("blocked");
-
-    expect((await social(a)).json).toMatchObject({ blocked: [{ id: b.id }], blockedBy: [] });
-    expect((await social(b)).json).toMatchObject({ blocked: [], blockedBy: [{ id: a.id, handle: a.handle }] });
+    expect(await send(b, a)).toMatchObject({ status: 403, json: { error: "refused" } });
+    // Both blocked: each is told of their own.
+    expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
+    expect(await send(b, a)).toMatchObject({ status: 403, json: { error: "blocked" } });
+    expect((await api(app, b, "DELETE", `/api/blocks/${a.id}`)).status).toBe(200);
 
     expect((await api(app, a, "DELETE", `/api/blocks/${b.id}`)).status).toBe(200);
-    expect((await social(b)).json.blockedBy).toEqual([]);
     expect((await send(b, a)).status).toBe(201);
+  });
+
+  it("whom I blocked is mine to see; the one who was blocked is told nothing of it", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    await befriend(app, a, b);
+    const before = (await social(b)).json;
+    expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
+    expect((await social(a)).json).toMatchObject({ blocked: [{ id: b.id }] });
+    expect((await social(b)).json).toEqual(before);
+    expect(before.blockedBy).toEqual([]);
   });
 
   it("blocking is idempotent and rejects self and unknown principals", async () => {
@@ -221,7 +229,7 @@ describe("blocks", () => {
     const { conversationId } = await befriend(app, a, b);
     await api(app, b, "PUT", `/api/blocks/${a.id}`);
     expect((await social(a)).json.friends.map((f: any) => f.id)).toEqual([b.id]);
-    expect(await canDirectSend(db, a.id, b.id)).toBe("blocked");
+    expect([await canDirectSend(db, b.id, a.id), await canDirectSend(db, a.id, b.id)]).toEqual(["blocked", "refused"]);
     await api(app, b, "DELETE", `/api/blocks/${a.id}`);
     expect(await canDirectSend(db, a.id, b.id)).toBeNull();
     expect(await count("select count(*) n from conversations where id = $1", [conversationId])).toBe(1);
@@ -246,7 +254,7 @@ describe("id canonicalisation", () => {
     await befriend(app, a, b);
     expect((await api(app, a, "PUT", `/api/blocks/${upper(b.id)}`)).status).toBe(200);
     expect(await canDirectSend(db, a.id, b.id)).toBe("blocked");
-    expect((await social(b)).json.blockedBy.map((x: any) => x.id)).toEqual([a.id]);
+    expect(await canDirectSend(db, b.id, a.id)).toBe("refused");
     expect((await api(app, a, "DELETE", `/api/blocks/${mixed(b.id)}`)).status).toBe(200);
     expect(await count("select count(*) n from blocks")).toBe(0);
     expect((await api(app, b, "DELETE", `/api/friends/${upper(a.id)}`)).status).toBe(200);
@@ -296,11 +304,11 @@ describe("id canonicalisation", () => {
 });
 
 describe("accept re-checks blocks", () => {
-  it("a block row present while a request is pending makes accept 403 blocked, with no friendship", async () => {
+  it("a block row present while a request is pending refuses the acceptance, with no friendship", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const id = (await send(a, b)).json.id;
     await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [a.id, b.id]);
-    expect(await decide(b, id, "accept")).toMatchObject({ status: 403, json: { error: "blocked" } });
+    expect(await decide(b, id, "accept")).toMatchObject({ status: 403, json: { error: "refused" } });
     expect(await count("select count(*) n from friendships")).toBe(0);
     expect(await count("select count(*) n from conversations")).toBe(0);
   });
@@ -322,13 +330,13 @@ describe("privacy", () => {
     await decide(b, id, "accept");
     await api(app, a, "PUT", `/api/blocks/${c.id}`);
 
-    // C sees only that A blocks C; nothing about A and B's friendship.
+    // C sees nothing about A and B's friendship, nor that A blocks C.
     expect((await social(c)).json).toEqual({
       friends: [],
       incoming: [],
       outgoing: [],
       blocked: [],
-      blockedBy: [{ id: a.id, handle: a.handle, displayName: "alice", avatarVersion: 0 }],
+      blockedBy: [],
     });
     expect((await api(app, c, "DELETE", `/api/friends/${a.id}`)).json).toEqual(NOT_FOUND);
   });

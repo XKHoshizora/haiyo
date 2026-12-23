@@ -1,18 +1,17 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
+import { emptyStore, storedIn } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { holdThen, someoneWaits } from "./helpers/locks.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 const blobDir = mkdtempSync(path.join(tmpdir(), "af-att-quota-"));
 afterAll(() => rmSync(blobDir, { recursive: true, force: true }));
-beforeEach(() => {
-  for (const f of readdirSync(blobDir)) rmSync(path.join(blobDir, f), { force: true });
-});
+beforeEach(() => emptyStore(blobDir));
 
 const QUOTA = 4096;
 // A tiny quota, below the smallest per-file size `loadConfig` allows: set past its rules.
@@ -53,7 +52,7 @@ describe("storage across the site", () => {
     } finally {
       put.mockRestore();
     }
-    expect(readdirSync(blobDir)).toHaveLength(3);
+    expect(storedIn(blobDir)).toHaveLength(3);
     expect((await db.query("select 1 from pending_blobs")).rowCount).toBe(0);
   });
 
@@ -76,7 +75,7 @@ describe("storage across the site", () => {
     expect(results.map((r) => r.status).sort()).toEqual([201, 413]);
     expect(results.find((r) => r.status === 413)?.json).toEqual(QUOTA_REFUSAL);
     expect((await stored(b)) + (await stored(c))).toBe(QUOTA);
-    expect(readdirSync(blobDir)).toHaveLength(2);
+    expect(storedIn(blobDir)).toHaveLength(2);
     expect((await db.query("select 1 from pending_blobs")).rowCount).toBe(0);
   });
 });
@@ -92,16 +91,16 @@ describe("storage quota per uploader", () => {
     const sent = await api(app, a, "POST", `/api/conversations/${dm}/messages`, { attachmentId: first.json.id, clientTxn: "q1" });
     expect(sent.status).toBe(201);
     expect((await upload(a, g, 2000)).status).toBe(201); // 4000 of 4096, in another conversation, unsent
-    expect(readdirSync(blobDir)).toHaveLength(2);
+    expect(storedIn(blobDir)).toHaveLength(2);
 
     expect(await upload(a, g, 97)).toEqual({ status: 413, json: QUOTA_REFUSAL });
     expect(await upload(a, dm, 97)).toEqual({ status: 413, json: QUOTA_REFUSAL });
-    expect(readdirSync(blobDir)).toHaveLength(2); // the refused bytes were deleted
+    expect(storedIn(blobDir)).toHaveLength(2); // the refused bytes were deleted
     expect((await upload(a, dm, 96)).status).toBe(201); // exactly full is fine
     expect(await stored(a)).toBe(QUOTA);
     // Full: refused up front, before a byte is stored.
     expect(await upload(a, dm, 1)).toEqual({ status: 413, json: QUOTA_REFUSAL });
-    expect(readdirSync(blobDir)).toHaveLength(3);
+    expect(storedIn(blobDir)).toHaveLength(3);
 
     // Someone else's quota is their own.
     expect((await upload(b, dm, 4000)).status).toBe(201);
@@ -117,6 +116,6 @@ describe("storage quota per uploader", () => {
     expect(results.map((r) => r.status).sort()).toEqual([201, 201, 413]);
     expect(results.filter((r) => r.status === 413).every((r) => r.json.reason === "quota")).toBe(true);
     expect(await stored(a)).toBe(3000);
-    expect(readdirSync(blobDir)).toHaveLength(2);
+    expect(storedIn(blobDir)).toHaveLength(2);
   });
 });

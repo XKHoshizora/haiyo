@@ -79,7 +79,7 @@ describe("the view of a social conversation", () => {
 describe("a blocked entry that is an Agent (`kind` on GET /api/social's blocked list)", () => {
   const BLOCKED_AGENT = { id: "00000000-0000-4000-8000-0000000000f1", handle: "kai.helper", displayName: "小帮手", avatarVersion: 0, kind: "agent" };
   const BLOCKED_PERSON = { id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 };
-  const social = { friends: [], incoming: [], outgoing: [], blocked: [BLOCKED_PERSON, BLOCKED_AGENT], blockedBy: [] };
+  const social = { friends: [], incoming: [], outgoing: [], blocked: [BLOCKED_PERSON, BLOCKED_AGENT] };
 
   it("is an Agent, listed under `agents` and never as a person; a person without `kind` stays a person; both are still blocks of mine", () => {
     const view = toView({ ...M.applySync(M.initial(), syncOf([], [], PRINCIPALS)), social });

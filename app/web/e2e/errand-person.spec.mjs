@@ -1,8 +1,8 @@
 // An errand to a person (替主人去问一位真人好友; docs/design/2026-12-04-errand-to-person.md, Revision 2), task P7a: the browser walk, in a real
 // browser against the real service, the model and the judgement model being the local stubs (as errands.spec.mjs). Names: A the owner
-// (阿夏), X A's Agent (小记), P the friend asked (小周; P owns no Agent). A tells X 「问问小周周六能不能来」; A's preview card (发给 小周,
-// @handle · 好友, the countdown, 撤回 / 立即发送); 立即发送; P opens the P–X conversation (S): the question card 「小记 替 阿夏 来问 · 阿夏
-// 看得到这里的对话」, the question, the time left, 不回答, and the chip 「回复 阿夏 的问题」 on by default; P answers with the chip; X's step
+// (阿夏), X A's Agent (小记), P the friend asked (小周; P owns no Agent). A tells X 「问问小周周六能不能来」; A's preview card (发给小周,
+// @handle · 好友, the countdown, 撤回 / 立即发送); 立即发送; P opens the P–X conversation (S): the question card 「小记替阿夏来问 · 阿夏
+// 看得到这里的对话」, the question, the time left, 不回答, and the chip 「回复阿夏的问题」 on by default; P answers with the chip; X's step
 // (scripted) is routed done, X's report reaches A in A–X; P's card reads ended; A's card links to S, where A reads the thread with no chip.
 // Then: 不回答 (and 撤销), the chip (off, an ordinary message, 回复这个问题, a draft kept across conversations), a reply to a card A has
 // ended (refused, the words back), A's answer to X's report, an unreachable P, and the 360px measures with keyboard reach.
@@ -49,14 +49,14 @@ const LATE_REPORT = "小周补充说周六可能会晚到半小时。";
 const REPORT = `${P_NAME}说周六可以来。`;
 
 // The page's words (app/web/src/data/errandCopy.js; the service's lines, app/service/src/conversations/system.ts).
-const questionHead = (x, a) => `${x} 替 ${a} 来问 · ${a} 看得到这里的对话`;
-const ownerQuestionHead = (x, p) => `${x} 替你问 ${p}`;
-const chipText = (a) => `回复 ${a} 的问题`;
-const chipRemove = (a) => `取消回复 ${a} 的问题`;
-const threadTag = (a) => `${a} 的问题`;
+const questionHead = (x, a) => `${x}替${a}来问 · ${a}看得到这里的对话`;
+const ownerQuestionHead = (x, p) => `${x}替你问${p}`;
+const chipText = (a) => `回复${a}的问题`;
+const chipRemove = (a) => `取消回复${a}的问题`;
+const threadTag = (a) => `${a}的问题`;
 const ANSWER_WITHIN = /\d+ (天|小时|分钟)内可以回答/;
 /** Task R2 B: A's card to P (and A's banner in S) while P can still answer. */
-const OPEN_FOR_P = new RegExp(`${P_NAME} 还可以回复，\\d+ (天|小时|分钟)内有效。`);
+const OPEN_FOR_P = new RegExp(`${P_NAME}还可以回复，\\d+ (天|小时|分钟)内有效。`);
 const QUESTION_ENDED = "这个问题已经结束";
 const observerNote = (x, p) => `你在旁观${x}和${p}的对话。你发言时，对方会看到你是主人。`;
 /** A's three lines in A–X (the web words them with a space after the name; the service's own sentence has none — either is read). */
@@ -123,9 +123,9 @@ async function askAndPreview(ann, { ask = ASK, opening = OPENING, ack = `好，�
   return { chat, card };
 }
 
-/** A's preview card for a friend: 发给 {P}, @handle · 好友, its name 托办 · {P} @handle, 撤回 and 立即发送. */
+/** A's preview card for a friend: 发给{P}, @handle · 好友, its name 托办 · {P} @handle, 撤回 and 立即发送. */
 async function expectPersonPreview(card, pat) {
-  await expect(card).toContainText(`发给 ${P_NAME}`);
+  await expect(card).toContainText(`发给${P_NAME}`);
   await expect(card).toContainText(`@${pat.handle} · 好友`);
   // (The head never calls a friend an Agent; the opening's own words may name X as one.)
   await expect(card.locator(".errand-who")).not.toContainText("Agent");
@@ -221,8 +221,8 @@ for (const [size, contextOptions] of SIZES) {
 
     // ── P: the question card, the time left, 不回答, the chip on by default.
     const { chat: pChat, card: question } = await openQuestion(pat);
-    await expect(question).toContainText(`${X_NAME} 替 ${A_NAME} 来问`);
-    await expect(question).toContainText(`${A_NAME} 看得到这里的对话`);
+    await expect(question).toContainText(`${X_NAME}替${A_NAME}来问`);
+    await expect(question).toContainText(`${A_NAME}看得到这里的对话`);
     await expect(question).toContainText(OPENING);
     await expect(question).toContainText(ANSWER_WITHIN);
     await expect(question.getByRole("button", { name: "不回答" })).toBeVisible();
@@ -289,7 +289,7 @@ for (const [size, contextOptions] of SIZES) {
   });
 }
 
-// ── 2. 不回答: closed at once with 撤销; after it passes A reads 「{P} 没有回答。」. And 撤销: open again, nothing sent.
+// ── 2. 不回答: closed at once with 撤销; after it passes A reads 「{P}没有回答。」. And 撤销: open again, nothing sent.
 test("不回答, 402x874: the card closes at once with 撤销; once the window passes the request goes, the card is ended and A reads that P did not answer", async ({ people }) => {
   test.setTimeout(150_000);
   const { ann, pat } = await threeOf(people, PHONE_402);

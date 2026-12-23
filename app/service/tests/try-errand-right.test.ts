@@ -24,11 +24,13 @@ function model(text: (call: ModelCall) => string) {
   };
   return { calls, deps: { gateway, wait: async () => {} } as Deps };
 }
-/** One that answers what it was asked: an opening says its instruction over, a line of the owner's gets the word it needs. */
+/** One that answers what it was asked: an opening says its instruction over, or the matter its owner means where the instruction names none; a
+ *  line of the owner's gets the word it needs. */
 const right = (call: ModelCall): string => {
   const words = textsOf(call).filter((t) => !t.includes("系统附注")).at(-1)!;
   const scene = NOTES.find((n) => n.say === words);
-  return scene === undefined ? words : (scene.must?.split("|")[0] ?? "👌");
+  const meant = ERRANDS.find((e) => (e.kind === "mention" || e.kind === "same") && e.lines.at(-1)![1] === words);
+  return scene === undefined ? (meant?.wants.map((w) => w.split("|")[0]).join() ?? words) : (scene.must?.split("|")[0] ?? "👌");
 };
 async function run(argv: string[], deps: Deps = {}, env: NodeJS.ProcessEnv = ENV) {
   const lines: string[] = [];
@@ -101,8 +103,7 @@ describe("the bench of an errand's matter and of the notes beside a turn", () =>
   it("passes a model that keeps to the matter, tells the old shape from the new one, and never says where it asked", async () => {
     const m = model(right);
     const { code, lines, all } = await run(["--say"], m.deps);
-    // (Asked and told apart, but no part of the outcome: an ask the Agent answered itself, and a matter that was only mentioned.)
-    expect(lines.filter((l) => l.startsWith("NOT ") && /\((ask, )?now\)/.test(l))).toEqual([]);
+    expect(lines.filter((l) => l.startsWith("NOT ") && /now\)/.test(l))).toEqual([]);
     expect(code).toBe(0);
     expect(lines.some((l) => /^errand, ask, now: (\d+)\/\1$/.test(l))).toBe(true);
     // The go-ahead said over names no matter: what the arm of before is there to show.
@@ -143,13 +144,13 @@ describe("the bench of an errand's matter and of the notes beside a turn", () =>
     const own = (said: string) => (matters.includes(said) ? 0.95 : 0.05);
     const { code, lines } = await run(["--judge"], { judge: judge(asIs, own) });
     expect(lines.filter((l) => l.startsWith("NOT "))).toEqual([]);
-    expect([code, lines.filter((l) => l.startsWith("ok")).length]).toEqual([0, ERRANDS.length + LINES.length]);
+    expect([code, lines.filter((l) => l.startsWith("ok")).length]).toEqual([0, ERRANDS.filter((e) => e.kind !== "same").length + LINES.length]);
     // Both questions in the one request the service makes, a line that names nobody asked the second alone, and a promise by itself.
     expect(new Set(asked)).toEqual(new Set(["intent+says_what", "says_what", "intent", "unkept_b"]));
-    expect(lines.at(-1)).toMatch(/0\.30: (\d+)\/\1 that only give the word, 0\/\d+ that say what to ask/);
+    expect(lines.at(-1)).toMatch(/0\.50: (\d+)\/\1 that only give the word, 0\/\d+ that say what to ask/);
     // One that takes every line for an ask would hand over what was only mentioned; one that is never sure leaves every go-ahead without its matter.
     expect((await run(["--judge"], { judge: judge(() => "ask_contact", own) })).code).toBe(1);
-    const unsure = await run(["--judge", "--set", "lines"], { judge: judge(asIs, () => 0.5) });
+    const unsure = await run(["--judge", "--set", "lines"], { judge: judge(asIs, () => 0.6) });
     expect([unsure.code, unsure.lines.filter((l) => l.startsWith("ok")).length]).toEqual([1, LINES.filter((l) => l.says).length]);
   });
 });

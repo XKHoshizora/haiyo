@@ -7,6 +7,7 @@ import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
+import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { dayText, profileErrorText } from "../data/errorTexts.js";
 import { displayName as displayNameProblem, handle as handleProblem } from "../auth/validation.js";
 import { entity, nameOf } from "../state/selectors.js";
@@ -174,7 +175,7 @@ export function SettingsList() {
         {page("profile", "昵称、头像与账号")}
         {page("providers", "你自己的模型服务账号与密钥")}
         {page("usage", "今日免费额度、余额与最近用量")}
-        {page("others", "访客的每日额度和用量")}
+        {page("others", "别人每天最多用多少，今天用了多少")}
         {page("memory", "记住的关于你的事，可以在这里整理")}
         {page("blocks", "你拉黑的人和 Agent，可在这里解除")}
         {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}
@@ -418,7 +419,7 @@ function BlockedPage() {
         <div>
 
           <h2>拉黑</h2>
-          <p className="muted">拉黑后，你们之间不能发送新消息，也不能互相申请好友；只有你可以解除自己的拉黑。</p>
+          <p className="muted">{BLOCK_MEANS}</p>
         </div>
       </header>
       <div className="page-body">
@@ -456,7 +457,7 @@ const NEW_NOTES = [
 ];
 
 /**
- * My memory settings, read once (`GET /api/me`): 作息 (the switch 入梦 and 记忆用的语言, with the question about converting the notes
+ * My memory settings, read once (`GET /api/me`): 什么时候记 (the switch 每天整理一次 and 记忆用的语言, with the question about converting the notes
  * already there), 新记下的内容 (where a note goes when it is written, the vault or not) and
  * 用哪个模型整理记忆 (the model that tidies it). Each box shows what the service holds; a change is shown once it is saved,
  * a refusal is toasted and the box stays as it was. `settings`: null while being read, "" when it could not be (every control
@@ -488,7 +489,7 @@ function convertedLine(result) {
 }
 
 /** The first row of 用哪个模型整理记忆: the site's calibrated model (stored as no choice, null). */
-const CALIBRATED = { key: "", name: "站点的模型（已校准）", terms: ["站点的模型（已校准）"] };
+const CALIBRATED = { key: "", name: "站点的模型（推荐）", terms: ["站点的模型（推荐）"] };
 /** Why a paid site model cannot tidy memory (the service refuses it). */
 const PAID_FOR_MEMORY = "记忆由站点出钱，只能用免费模型";
 
@@ -589,17 +590,14 @@ function MemorySettings() {
   };
   return (
     <>
-      <section aria-label="作息">
-        <h3>作息</h3>
-        <p>
-          <strong>小憩</strong> <Tag tone="muted">一直开着</Tag>
-        </p>
+      <section aria-label="什么时候记">
+        <h3>什么时候记</h3>
         <p className="field-hint">聊完一段后，Agent 会回想刚才的对话，记下值得留的事。</p>
         <fieldset className="memory-switches" disabled={off}>
           <Switch
             checked={settings?.dream === true}
             onChange={changeDream}
-            label="入梦"
+            label="每天整理一次"
             hint="你休息的时候，Agent 会把这一天记下的整理一遍：合并重复的，分清一时的情绪和长久的事。"
             hintClass="field-hint"
           />
