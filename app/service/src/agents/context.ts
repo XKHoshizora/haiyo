@@ -966,7 +966,7 @@ export async function loadQuotes(
  *   there). The calls were left out already and it was refused all the same: the trouble is in a line nobody called it with, in a line
  *   from before the model was changed, or in an answer of its own, and nothing says which.
  * So one bad line costs itself, and never blocks a conversation for more than two replies. One value for the whole statement, whatever the
- * page's size, and an empty one from an empty corner of an index (migration 177) where nothing was refused.
+ * page's size, and an empty one from an empty corner of an index (migration 174) where nothing was refused.
  */
 export const refusedThere = (route: string): string => `coalesce((select range_agg(x.seqs) from agent_runs f
           left join lateral (select a.covers_seq, a.created_at from agent_runs a
