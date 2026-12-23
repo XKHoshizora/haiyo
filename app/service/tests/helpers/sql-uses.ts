@@ -146,14 +146,16 @@ function* done(ts: readonly Token[], from: number, value: Value, locked: (i: num
     // The clause it stands in, at this depth.
     let open = a - 1;
     let clause: string | null = null;
+    let selected = false;
     for (let depth = 0; open >= 0; open--) {
       if (isSign(ts[open], ")")) depth += 1;
       else if (isSign(ts[open], "(") && depth-- === 0) break;
       else if (depth === 0 && clause === null && isWord(ts[open], "by") && isWord(ts[open - 1], "order", "group", "partition")) clause = `${ts[open - 1]!.text} by`;
-      else if (depth === 0 && clause === null && isWord(ts[open], "select")) clause = isWord(ts[open + 1], "distinct") ? "select distinct" : "";
+      else if (depth === 0 && clause === null && isWord(ts[open], "select")) [clause, selected] = [isWord(ts[open + 1], "distinct") ? "select distinct" : "", true];
       else if (depth === 0 && clause === null && isWord(ts[open], "where", "from", "having", "set", "limit", "values", "on", "returning")) clause = "";
     }
     if (clause) yield clause;
+    if (selected && foldsRows(ts, open + 1)) yield "union";
     if (open < 0) return;
     const call = ts[open - 1];
     // A subquery: what it gives is what stands in its place. One that is only asked whether it is there gives nothing.
@@ -177,6 +179,16 @@ function* done(ts: readonly Token[], from: number, value: Value, locked: (i: num
       if (last) b += 2;
     }
   }
+}
+
+/** Whether the selects from `start` on, to the end of their bracket, are put together by which rows are equal: a `union` and its like, without `all`. */
+function foldsRows(ts: readonly Token[], start: number): boolean {
+  for (let i = start, depth = 0; i < ts.length; i++) {
+    if (isSign(ts[i], "(")) depth += 1;
+    else if (isSign(ts[i], ")") && depth-- === 0) return false;
+    else if (depth === 0 && isWord(ts[i], "union", "except", "intersect") && !isWord(ts[i + 1], "all")) return true;
+  }
+  return false;
 }
 
 /** A constant without words: empty, a flag, or JSON whose strings all stand under keys that stay readable. */
