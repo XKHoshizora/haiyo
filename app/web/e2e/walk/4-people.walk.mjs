@@ -64,6 +64,7 @@ test("a friend: found by the exact name, asked, accepted; the first words betwee
   await openChat(page, "小林");
   await look(page, "409-first-chat-with-a-person");
   await sendText(page, "小林", "周五一起去杭州吗？三天两晚，周六去灵隐寺。");
+  await home(bo.page);
   const theirs = await openChat(bo.page, "阿夏");
   await sendText(bo.page, "阿夏", "好啊，我周五下午才下班，晚一点的车可以吗？");
   const chat = chatPane(page, "小林");

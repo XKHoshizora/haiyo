@@ -229,7 +229,7 @@ function NameForm({ account }) {
 
   return (
     <form onSubmit={submit}>
-      <Field label="昵称" error={error} hint="1–40 个字，只能一行。其他人会在下次同步时看到新昵称。">
+      <Field label="昵称" error={error} hint="1–40 个字，只能一行。">
         <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
       </Field>
       <Btn type="submit" variant="primary" disabled={busy !== null || unchanged}>

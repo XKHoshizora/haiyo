@@ -265,14 +265,8 @@ export function ContactCard() {
             <li>
               <Avatar id={id} size={36} />
               <div className="member-body">
-                <strong>{rel === "incoming" ? `${who.name} → 你` : `你 → ${who.name}`}</strong>
-                <p className="muted">
-                  {lapsed
-                    ? `${rel === "incoming" ? "对方发起" : "你发起"} · ${request.at} · ${LAPSED}`
-                    : rel === "incoming"
-                      ? `对方发起 · ${request.at} · 需要你确认 · ${expiryText(request.expiresAt, now)}`
-                      : `你发起 · ${request.at} · 等待${who.name}确认 · ${expiryText(request.expiresAt, now)}`}
-                </p>
+                <strong>{rel === "incoming" ? "申请添加你为好友" : `你申请加${who.name}为好友`}</strong>
+                <p className="muted">{`${request.at} · ${lapsed ? LAPSED : expiryText(request.expiresAt, now)}`}</p>
               </div>
               {lapsed ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone={REL[rel][1]}>{REL[rel][0]}</Tag>}
               <div className="member-actions">

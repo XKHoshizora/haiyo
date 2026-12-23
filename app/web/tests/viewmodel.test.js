@@ -773,8 +773,11 @@ describe("expiryText", () => {
   const iso = (ms) => new Date(ms).toISOString();
   it("rounds up to hours above an hour, to minutes within it", () => {
     expect(expiryText(iso(NOW + 24 * 3600_000), NOW)).toBe("24 小时内有效");
-    expect(expiryText(iso(NOW + 23 * 3600_000 + 60_000), NOW)).toBe("24 小时内有效");
-    expect(expiryText(iso(NOW + 3600_000 + 1), NOW)).toBe("2 小时内有效");
+    expect(expiryText(iso(NOW + 23 * 3600_000 + 2 * 60_000), NOW)).toBe("24 小时内有效");
+    expect(expiryText(iso(NOW + 3600_000 + 2 * 60_000), NOW)).toBe("2 小时内有效");
+    // A service whose clock is some seconds ahead of the phone's: a request of a day, just made, is good for 24 hours, not for 25.
+    expect(expiryText(iso(NOW + 24 * 3600_000 + 20_000), NOW)).toBe("24 小时内有效");
+    expect(expiryText(iso(NOW + 3600_000 + 1), NOW)).toBe("1 小时内有效");
     expect(expiryText(iso(NOW + 3600_000), NOW)).toBe("60 分钟内有效");
     expect(expiryText(iso(NOW + 61_000), NOW)).toBe("2 分钟内有效");
     expect(expiryText(iso(NOW + 1000), NOW)).toBe("1 分钟内有效");

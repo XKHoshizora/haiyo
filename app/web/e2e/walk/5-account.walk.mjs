@@ -1,6 +1,6 @@
 // The account itself: every page of 设置, a new name, what a notification shows, the theme, a new password by mail, signing out and in
 // again, and deleting the account: what it says before, the wrong password, the receipt, and coming back within the fourteen days.
-import { home, test, expect, look, onAnOpenSite, screenOf } from "./walk.mjs";
+import { home, test, expect, look, onAnOpenSite, screenOf, sendsMail } from "./walk.mjs";
 import { mailLink, newPassword } from "../support/accounts.mjs";
 import { goTo, signInUi, signOutUi } from "../support/app.mjs";
 
@@ -47,7 +47,9 @@ test("设置: every page, a new name, notifications, the theme", async ({ people
   await page.waitForTimeout(700);
   await look(page, "509-name-changed", { themes: ["light"] });
   await page.goto("/settings");
-  await page.getByRole("radio", { name: "只显示是谁发的" }).check();
+  // (It is saved first and shown chosen when the service has it.)
+  await page.getByRole("radio", { name: "只显示是谁发的" }).click();
+  await expect(page.getByRole("radio", { name: "只显示是谁发的" })).toBeChecked();
   await page.getByRole("radio", { name: /深色/ }).check();
   await page.waitForTimeout(500);
   await look(page, "510-notifications-and-theme", { themes: ["dark"] });
@@ -57,6 +59,7 @@ test("a new password by mail, signed in; signing out and in again", async ({ peo
   test.setTimeout(240_000);
   const ann = await people.member("walkP", { displayName: "小林", contextOptions: screenOf() });
   const page = ann.page;
+  await sendsMail(page);
   await page.goto("/settings");
   await settingsRow(page, "我的资料").click();
   await page.getByRole("button", { name: "修改密码" }).click();
@@ -73,7 +76,7 @@ test("a new password by mail, signed in; signing out and in again", async ({ peo
   const password = newPassword();
   await page.getByLabel("新密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: /重置|设置|保存|确定/ }).first().click();
-  await expect(page.getByText("密码已重置")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "密码已重置" })).toBeVisible();
   await look(page, "524-new-password-set");
   await page.getByRole("link", { name: "去登录" }).click();
   await signInUi(page, { email: ann.email, password });

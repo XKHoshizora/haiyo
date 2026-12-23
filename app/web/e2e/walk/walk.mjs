@@ -48,6 +48,13 @@ export function onAnOpenSite() {
   });
 }
 
+/** The site as one that really sends mail (the suite's keeps it in its outbox): what a stranger reads after registering is about their inbox. */
+export const sendsMail = (page) =>
+  page.route("**/api/site", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), mailDelivered: true } });
+  });
+
 /**
  * This screen as it is now, light and dark: `<name>-<phone|desktop>-<light|dark>.png` in WALK_SHOTS, and what `measure` met there as lines
  * of `found-<phone|desktop>.txt`. `settle`: how long what moves may finish.

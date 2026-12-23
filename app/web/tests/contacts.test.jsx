@@ -284,8 +284,8 @@ describe("requests", () => {
     const { env } = await openApp({ sync: baseSync, social: withIncoming(), api: { acceptFriendRequest } });
     await goContacts();
     await openRow("小陈");
-    expect(mainText()).toContain("对方发起");
-    expect(mainText()).toContain("24 小时内有效");
+    expect(document.querySelector(".main-col .rel-rows strong").textContent).toBe("申请添加你为好友");
+    expect(document.querySelector(".main-col .rel-rows .member-body .muted").textContent).toMatch(/^[^·]+ · 24 小时内有效$/);
     await click(button("同意"));
     expect(acceptFriendRequest).toHaveBeenCalledWith("r1");
     expect(toastText()).toBe("已添加小陈为好友");
@@ -317,8 +317,8 @@ describe("requests", () => {
     const { env } = await openApp({ sync: baseSync, social: withOutgoing(), api: { withdrawFriendRequest } });
     await goContacts();
     await openRow("朵拉");
-    expect(mainText()).toContain("你发起");
-    expect(mainText()).toContain("等待朵拉确认");
+    expect(mainText()).toContain("你申请加朵拉为好友");
+    expect(mainText()).toContain("待对方确认");
     expect(mainText()).toContain("24 小时内有效");
     expect(screen.queryByRole("button", { name: "同意" })).toBeNull();
     await click(button("撤回"));
@@ -371,7 +371,7 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
     await elapse(2 * 60_000);
     expect(inMain().queryByRole("button", { name: "同意" })).toBeNull();
     expect(inMain().queryByRole("button", { name: "拒绝" })).toBeNull();
-    expect(relLine()).toMatch(/^对方发起 · .+ · 已过期$/);
+    expect(relLine()).toMatch(/^[^·]+ · 已过期$/);
     expect(relTag()).toBe("已过期");
     expect(rowTag("小陈")).toBe("已过期");
     expect(screen.getByText("小陈", { selector: ".row-name" }).closest("button").querySelector(".row-preview").textContent).toBe("申请添加你为好友 · 已过期");
@@ -384,7 +384,8 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
     expect(inMain().getByRole("button", { name: "撤回" })).toBeTruthy();
     await elapse(2 * 60_000);
     expect(inMain().queryByRole("button", { name: "撤回" })).toBeNull();
-    expect(relLine()).toMatch(/^你发起 · .+ · 已过期$/);
+    expect(relLine()).toMatch(/^[^·]+ · 已过期$/);
+    expect(document.querySelector(".main-col .rel-rows strong").textContent).toBe("你申请加朵拉为好友");
     expect(relTag()).toBe("已过期");
     expect(rowTag("朵拉")).toBe("已过期");
   });

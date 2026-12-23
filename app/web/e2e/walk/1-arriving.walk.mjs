@@ -1,17 +1,10 @@
 // The first five minutes: the invitation, registering, the mail, signing in, and the empty app — and what the same screens say when
 // something is wrong with what was typed, with the link, or with the line.
-import { test, expect, isPhone, look, onAnOpenSite, screenOf } from "./walk.mjs";
+import { test, expect, isPhone, look, onAnOpenSite, screenOf, sendsMail } from "./walk.mjs";
 import { mailLink, mintInvite, newIdentity, registerVerified } from "../support/accounts.mjs";
 import { goTo, rail, signInUi } from "../support/app.mjs";
 
 onAnOpenSite();
-
-/** The site as one that really sends mail (the suite's keeps it in its outbox): what a stranger reads after registering is about their inbox. */
-const sendsMail = (page) =>
-  page.route("**/api/site", async (route) => {
-    const res = await route.fetch();
-    await route.fulfill({ response: res, json: { ...(await res.json()), mailDelivered: true } });
-  });
 
 async function arrive(people, label) {
   const context = await people.newContext(screenOf());
