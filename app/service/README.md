@@ -1556,6 +1556,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
+| 409 | `words_unopened` | What was sent, or read to be written again, holds words that did not open (Words are locked where they lie): nothing was written, so that a restored key can still open them |
 | 413 | `too_large` | Body over its limit; for uploads also `{"error":"too_large","reason":"quota"}` |
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |

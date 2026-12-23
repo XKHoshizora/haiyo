@@ -157,6 +157,13 @@ it.each([
 });
 
 describe("connecting a vendor: the key, tried, then offered", () => {
+  it("names the columns where words were stored without their lock in the last week, by a count and a time", async () => {
+    const { b } = await enrolledOwner(app, db);
+    expect((await site(b)).openWords).toEqual([]);
+    await db.query("insert into words_found_open (place, rows, last_at) values ('messages.body', 3, now()), ('owner_notes.text', 1, now() - interval '8 days')");
+    expect((await site(b)).openWords).toEqual([{ place: "messages.body", rows: 3, lastAt: expect.stringMatching(/^\d{4}-.*Z$/) }]);
+  });
+
   it("explains an opt-out or unknown terms without blocking the offer, including other addresses", () => {
     expect(offerNotice("https://api.mistral.ai/v1", "local")).toMatchObject({ blocked: false, line: expect.stringContaining("关闭") });
     for (const base of ["https://api.minimax.io", "https://other.example.test"]) {
