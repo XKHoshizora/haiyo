@@ -46,6 +46,7 @@ it("176 starts each row from the last twenty replies its usage is kept of, leave
   expect(relayed.added).toBe(3_000);
   expect(await db.tx((t) => readRatio(t, "site:unseen"))).toEqual({ ratio: 1.3, added: 0 });
 
+  await undoAfter(testDatabaseUrl(), NAME);
   await undoMigration(testDatabaseUrl(), NAME, { quiet: true, confirmed: true });
   expect(await ratios()).toEqual(before);
   expect(DOWN_REMOVES[NAME] ?? "").toMatch(/five columns of token_ratios/);
