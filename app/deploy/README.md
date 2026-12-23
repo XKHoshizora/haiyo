@@ -301,16 +301,20 @@ open what the database holds.
 - **An existing one**, in this order:
   1. Make the key as above, put it in the password manager, and set `TEXT_KEYS` **before** the deploy. Without it the release does not start, and the
      one before it goes on serving.
-  2. Take a database dump. (It is the last one with open words: step 5 deletes it.)
-  3. Stop the service and deploy the release: its migrations (177 and the two after it, `app/service/README.md`, Database) want nobody writing. From its
-     start new words and files are locked, and a minute later a job begins to lock what was there, in small steps, beside the ordinary work.
-  4. Wait for two lines in the log, `words_all_locked` and `files_all_locked`: they come ten minutes or more after the last row and file were done. A line
-     `words_not_locked` or `files_not_locked` says that some could not be: nothing is called done while there are any.
-  5. What was open is still there: in the rows' old versions on the database's disk, in its backups, and in the file store if it keeps old versions
+  2. Take a database dump. (It is the last one with open words: step 6 deletes it.)
+  3. Set `TEXT_SEAL=read` too, stop the service and deploy the release: its migrations (177 and the two after it, `app/service/README.md`, Database) want
+     nobody writing. Look round: chats, a search, a file. Nothing is locked yet, so the way back to the release before is still open: undo the three
+     migrations, the last first (their commands stand there), and deploy that release.
+  4. Take `TEXT_SEAL` away and restart. From this start new words and files are locked, and a minute later a job begins to lock what was there, in small
+     steps, beside the ordinary work. Now the only step back is the one below.
+  5. Wait for two lines in the log, `words_all_locked` and `files_all_locked`: the first comes with the pass after the one that locked the last row, ten
+     minutes later. A line `words_not_locked` or `files_not_locked` says that some could not be: nothing is called done while there are any.
+  6. What was open is still there: in the rows' old versions on the database's disk, in its backups, and in the file store if it keeps old versions
      of an object. Take a dump, restore it into a **new** database (Backup and restore, above), point the service at that one, and delete the old
-     database with its backups, the dump of step 2 and the store's old versions. Until this is done a backup from before can be read by anybody who has it,
+     database with its backups, the dump of step 2 and the store's old versions. (Hold the service while the dump is taken and restored: what is written
+     meanwhile would be lost.) Until this is done a backup from before can be read by anybody who has it,
      and the privacy policy says that none can.
-  6. Look for yourself: `node scripts/dev/words-in-dump.mjs --words <a list> --dump <af.sql> --files <a folder>` counts how many of the words you know
+  7. Look for yourself: `node scripts/dev/words-in-dump.mjs --words <a list> --dump <af.sql> --files <a folder>` counts how many of the words you know
      somebody wrote (a line each) lie open in a dump written out as plain SQL (`pg_restore -f af.sql af.dump`), and in a folder with a copy of the files and a
      day of logs. It prints numbers and tables' names, never a word.
 - **The one step back** is `TEXT_SEAL=read` and a restart: new words are written open, locked ones are still opened. The releases before this one do not
