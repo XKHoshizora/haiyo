@@ -742,9 +742,9 @@ describe("what the model writes in a group has the mark taken out before it is s
     expect(await slow.runOnce()).toBe(true);
 
     expect(await bodiesFrom(g, agent.id)).toEqual([
-      { text: "说到一半", stopped: true },
-      { text: "写不完了", truncated: true },
-      { text: "来不及了", truncated: true },
+      { text: "说到一半", stopped: true, plainLinks: true },
+      { text: "写不完了", truncated: true, plainLinks: true },
+      { text: "来不及了", truncated: true, plainLinks: true },
     ]);
     await ownerSocket.waitFor((e) => e.type === "message" && e.message.text === "来不及了");
     expect(deltasIn(ownerSocket, g)).toEqual([]);
