@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { queueClamp } from "../src/errands/basis.ts";
+import { takeTargetReport } from "../src/errands/engine.ts";
 import { addDelivery, addExtension, addReport, passExtension, takeOwed } from "../src/errands/store.ts";
 import { deliver, deliverPending, ownerCardOf, summaryState } from "../src/errands/deliver.ts";
 import { stopByLimit } from "../src/errands/limits.ts";
@@ -503,6 +504,29 @@ describe("fix round 1 #9: A's closing counted consistently on delivery and crash
     expect(await shownTo(hours.errand.id, a.id)).toEqual(["fuse_hours"]);
     expect(await shownTo(hours.errand.id, b.id)).toEqual(["fuse_hours"]);
     expect(mHours.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
+  });
+
+  // A side has one final, and nothing writes a second. A run for one that stands could only end without its report, be owed again and be
+  // queued again, without end: 4 000 runs in three minutes, in the test file that came after this one (2026-12-24).
+  test("a side whose final report stands is owed no run for it, though the obligation does not name that report", async () => {
+    const s = await delivered();
+    await db.query(`update errands set unsure_run = ${app.deps.config.errands.routeGrace + 2} where id = $1`, [s.errand.id]);
+    await sweep(deps());
+    await db.query("delete from agent_runs where errand_id = $1", [s.errand.id]);
+    const taken = () =>
+      db.tx(async (t) => {
+        await lockConversation(t, s.s);
+        const x = await takeOwed(t, { agentId: s.x, conversationId: s.s }, queueClamp(20));
+        const y = await takeTargetReport(t, { agentId: s.y, conversationId: s.s });
+        await t.query("delete from agent_runs where errand_id = $1", [s.errand.id]);
+        return [x !== null, y !== null];
+      });
+    expect(await owedOf(s.errand.id)).toEqual([{ side: "initiator", kind: "final", refused: false }, { side: "target", kind: "final", refused: false }]);
+    expect(await taken()).toEqual([true, true]);
+    await db.tx(async (t) => {
+      for (const side of ["initiator", "target"] as const) await addReport(t, { errandId: s.errand.id, side, kind: "final", text: "（总结）" });
+    });
+    expect(await taken()).toEqual([false, false]);
   });
 
   test("crash replay (sweep unpublished): counts A's ending once for fuse_turns, provisional, points_self and B-ended, never B's copy", async () => {
