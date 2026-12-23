@@ -19,9 +19,10 @@ import { UsagePage } from "./Usage.jsx";
 import { OthersUsePage } from "./OthersUse.jsx";
 import { AppearanceSetting } from "./AppearanceSetting.jsx";
 import { ChevronLeft, ChevronRight } from "../icons.js";
-import { usePhone } from "../ui/pointer.js";
+import { useOneColumn } from "../ui/pointer.js";
 import { undoDeletionText } from "../auth/deletion.js";
 import { useSession } from "../auth/AuthRoot.jsx";
+import { navigate } from "../auth/router.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
 import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } from "./ModelPicker.jsx";
@@ -37,7 +38,7 @@ const LEGAL_ROWS = [
   ["contact", "support@haiyo.org、举报"],
 ];
 
-/** What signs the account out (the profile page's button, and the 设置 list on a phone): null outside the sign-in gate. */
+/** What signs the account out (the profile page's button, and the 设置 list where it stands alone): null outside the sign-in gate. */
 function useSignOut() {
   const { dispatch } = useStore();
   const session = useSession();
@@ -49,7 +50,8 @@ function useSignOut() {
 }
 
 /** A settings entry: a row of the list's own style, its chevron saying that it opens. With `href` it is a link to a public page, in a new tab. */
-function SettingsRow({ name, note, onOpen, href }) {
+/** One entry of the list; `current`: its page is the one open beside the list. */
+function SettingsRow({ name, note, onOpen, href, current = false }) {
   const body = (
     <>
       <span className="row-body">
@@ -64,7 +66,7 @@ function SettingsRow({ name, note, onOpen, href }) {
       {href ? (
         <a className="row slim" href={href} target="_blank" rel="noopener">{body}</a>
       ) : (
-        <button type="button" className="row slim" onClick={onOpen}>{body}</button>
+        <button type="button" className={`row slim${current ? " active" : ""}`} aria-current={current ? "page" : undefined} onClick={onOpen}>{body}</button>
       )}
     </li>
   );
@@ -147,10 +149,14 @@ function NotificationSetting() {
 
 export function SettingsList() {
   const { state, dispatch } = useStore();
-  const phone = usePhone();
+  const oneColumn = useOneColumn();
   const signOut = useSignOut();
   const self = entity(state, ME) || { name: "", handle: "" };
   const open = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
+  // (In one column the list stands alone: no page is open beside it, so none is marked.)
+  const page = (key, note) => (
+    <SettingsRow name={SETTINGS_PAGE_NAMES[key]} note={note} current={!oneColumn && state.nav.settingsPage === key} onOpen={() => open({ settingsPage: key })} />
+  );
   // In the iOS app, when the system's notifications are off for it: one quiet line, no banner, no question.
   const notificationsOff = usePushPermission() === "denied";
   const registration = useSyncExternalStore(watchRegistration, pushRegistration);
@@ -165,12 +171,12 @@ export function SettingsList() {
         </div>
       </div>
       <ul className="rows">
-        <SettingsRow name={SETTINGS_PAGE_NAMES.profile} note="昵称、头像与账户" onOpen={() => open({ settingsPage: "profile" })} />
-        <SettingsRow name={SETTINGS_PAGE_NAMES.providers} note="你自己的模型服务账号与密钥" onOpen={() => open({ settingsPage: "providers" })} />
-        <SettingsRow name={SETTINGS_PAGE_NAMES.usage} note="今日免费额度、余额与最近用量" onOpen={() => open({ settingsPage: "usage" })} />
-        <SettingsRow name={SETTINGS_PAGE_NAMES.others} note="访客的每日额度和用量" onOpen={() => open({ settingsPage: "others" })} />
-        <SettingsRow name={SETTINGS_PAGE_NAMES.memory} note="记住的关于你的事，可以在这里整理" onOpen={() => open({ settingsPage: "memory" })} />
-        <SettingsRow name={SETTINGS_PAGE_NAMES.blocks} note="你拉黑的人和 Agent，可在这里解除" onOpen={() => open({ settingsPage: "blocks" })} />
+        {page("profile", "昵称、头像与账号")}
+        {page("providers", "你自己的模型服务账号与密钥")}
+        {page("usage", "今日免费额度、余额与最近用量")}
+        {page("others", "访客的每日额度和用量")}
+        {page("memory", "记住的关于你的事，可以在这里整理")}
+        {page("blocks", "你拉黑的人和 Agent，可在这里解除")}
         {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}
         <li className="rows-label">通知</li>
         {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
@@ -179,8 +185,8 @@ export function SettingsList() {
         )}
         <NotificationSetting />
         <AppearanceSetting />
-        {/* (A phone has no profile page open beside this list: the way out of the account is here.) */}
-        {phone && signOut && (
+        {/* (In one column no profile page is open beside this list: the way out of the account is here.) */}
+        {oneColumn && signOut && (
           <li>
             <button type="button" className="row slim danger-row" onClick={signOut}>
               <span className="row-body">
@@ -228,7 +234,7 @@ function NameForm({ account }) {
 
   return (
     <form onSubmit={submit}>
-      <Field label="昵称" error={error} hint="1–40 个字，只能一行。其他人会在下次同步时看到新昵称。">
+      <Field label="昵称" error={error} hint="1–40 个字，只能一行。">
         <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
       </Field>
       <Btn type="submit" variant="primary" disabled={busy !== null || unchanged}>
@@ -381,9 +387,14 @@ function ProfilePage() {
         <AvatarEditor upload={actions.uploadAvatar} errorText={(e) => profileErrorText("avatar", e)} />
         <NameForm account={account} />
         <HandleForm account={account} />
-        <h3>账户</h3>
+        <h3>账号</h3>
         <KV rows={[["邮箱", account.email ?? ""]]} />
         <p className="muted">邮箱不能修改。</p>
+        {signOut && (
+          <div className="stack-actions row-actions">
+            <Btn onClick={() => navigate("/forgot")}>修改密码</Btn>
+          </div>
+        )}
         {signOut && (
           <div className="stack-actions row-actions">
             <Btn variant="danger" onClick={signOut}>退出登录</Btn>

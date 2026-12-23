@@ -858,6 +858,8 @@ const COVERAGE_PHRASES = {
 };
 const TRUNCATED_PHRASE = "只看了前一部分";
 const count = (n, min = 0) => Number.isInteger(n) && n >= min;
+/** 「{n} …」 with the word one counts such a thing by: 3 张图片, 1 段音频, 2 个 PDF, 3 个放不下. */
+const counted = (n, phrase) => `${n} ${phrase.startsWith("图片") ? "张" : phrase.startsWith("音频") ? "段" : phrase.startsWith("PDF") ? "个 " : "个"}${phrase}`;
 
 /** `coverage` as `{n, looked, truncated, omitted, groups}`, or null when it is not one summary (its counts must add up to `n`). */
 function coverageEntry(c) {
@@ -867,14 +869,15 @@ function coverageEntry(c) {
   if (!counts.every((k) => count(k, 1))) return null;
   const omitted = counts.reduce((a, b) => a + b, 0);
   if (c.shown + c.truncated + omitted !== c.n) return null;
-  const groups = Object.entries(COVERAGE_PHRASES).flatMap(([reason, phrase]) => (count(c.reasons[reason], 1) ? [`${c.reasons[reason]} 个${phrase}`] : []));
+  const groups = Object.entries(COVERAGE_PHRASES).flatMap(([reason, phrase]) => (count(c.reasons[reason], 1) ? [counted(c.reasons[reason], phrase)] : []));
   return { n: c.n, looked: c.shown + c.truncated, truncated: c.truncated, omitted, groups, reasons: c.reasons };
 }
 
 /**
  * The asker's ONE quiet line under a reply (`coverage`: the service's one summary of what its model looked at of all the files of their
  * messages it covers, sent to their sender alone, design §6.4; one line per reply, never one per file — the owner's rule, T4 part 2):
- * 「只看了 k/N 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来」 (differing reasons: the design's groups, joined by 「，」), or
+ * 「只看了 k/N 个附件：2 个 PDF 超过 10 MB，1 个暂时读不出来」 (differing reasons: the design's groups, joined by 「，」; none looked at:
+ * 「N 个附件都没看：…」), or
  * 「N 个附件都看了，其中 t 个只看了前一部分」; for a single file in all 「这个附件没看：…」 / 「这个附件只看了前一部分」. Null — no line — when
  * every file was looked at, when the counts do not add up, or for anything that is not one summary; a reason this client does not know
  * is counted, not named.
@@ -889,7 +892,7 @@ export function coverageLine(coverage) {
   }
   if (c.omitted === 0) return `${c.n} 个附件都看了，其中 ${c.truncated} 个${TRUNCATED_PHRASE}`;
   const groups = c.truncated > 0 ? [...c.groups, `${c.truncated} 个${TRUNCATED_PHRASE}`] : c.groups;
-  return `只看了 ${c.looked}/${c.n} 个附件${groups.length > 0 ? `：${groups.join("，")}` : ""}`;
+  return `${c.looked === 0 ? `${c.n} 个附件都没看` : `只看了 ${c.looked}/${c.n} 个附件`}${groups.length > 0 ? `：${groups.join("，")}` : ""}`;
 }
 
 /**
@@ -2162,13 +2165,14 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 /**
  * How long a friend request stays valid, rounded up: "24 小时内有效", "35 分钟内有效", "已过期" (deadline.js `isPast`, the one rule).
- * `expiresAt` is the service's ISO time; empty when it is missing or unreadable.
+ * `expiresAt` is the service's ISO time; empty when it is missing or unreadable. `since`: when it was made, by the same clock: it never has
+ * longer left than it was given, whatever this clock says (a day's request read 25 小时内有效 the moment it was made).
  */
-export function expiryText(expiresAt, now) {
+export function expiryText(expiresAt, now, since) {
   const ms = timeOf(expiresAt);
   if (ms === null) return "";
   if (isPast(expiresAt, now)) return "已过期";
-  const left = ms - now;
+  const left = ms - Math.max(now, timeOf(since) ?? now);
   if (left <= HOUR_MS) return `${Math.max(1, Math.ceil(left / MINUTE_MS))} 分钟内有效`;
   return `${Math.ceil(left / HOUR_MS)} 小时内有效`;
 }

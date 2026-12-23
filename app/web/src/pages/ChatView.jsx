@@ -223,7 +223,7 @@ function useRoomForGroupName(head, title, picture) {
   }, [head, title, picture]);
 }
 
-/** `covered`: the details panel lies over the whole chat (one column: AppShell.jsx). */
+/** `covered`: the details panel lies over the chat (AppShell.jsx `sideOver`). */
 export function ChatView({ conv, covered = false }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();

@@ -598,7 +598,7 @@ describe("styles", () => {
     const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
     const coarse = "(pointer: coarse), (max-width: 480px)";
     expect(rulesFor(rules, ".errand-foot .btn::after", coarse).some((r) => r.decl["min-height"] === "44px")).toBe(true);
-    expect(rulesFor(rules, ".errand-reply-chip .icon-btn::after", coarse).some((r) => r.decl.inset === "-9px")).toBe(true);
+    expect(rulesFor(rules, ".reply-chip .icon-btn::after", coarse).some((r) => r.decl.inset === "-9px")).toBe(true);
     expect(rulesFor(rules, ".errand-face", null).some((r) => r.decl["overflow-wrap"] === "anywhere")).toBe(true);
     expect(rulesFor(rules, ".errand-reply-chip", null).some((r) => r.decl["min-width"] === "0")).toBe(true);
   });

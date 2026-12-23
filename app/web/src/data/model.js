@@ -605,8 +605,8 @@ export function setPrincipalHandle(state, principalId, handle) {
 
 /**
  * My 备注名 for principal `principalId` as it is now (`remark`; null: removed) — the answer to my own change (`PUT …/remark`), or a
- * `remark` push of it (another device of mine): set wherever this page holds that principal — its entry, and every entry of the last
- * `/api/social` that names it. A principal held nowhere: no change (the next read that names it carries it). Anything else: no change.
+ * `remark` push of it (another device of mine): set wherever this page holds that principal — its entry, every entry of the last
+ * `/api/social` that names it, and an Agent's row of my Agents' contacts. A principal held nowhere: no change (the next read that names it carries it). Anything else: no change.
  */
 export function applyRemark(state, principalId, remark) {
   if (typeof principalId !== "string" || !(remark === null || typeof remark === "string")) return state;
@@ -631,6 +631,11 @@ export function applyRemark(state, principalId, remark) {
       outgoing: requests(social.outgoing),
     };
     if (Object.entries(changed).some(([key, value]) => value !== social[key])) next = { ...next, social: { ...social, ...changed } };
+  }
+  const rows = next.agentContacts?.mine;
+  if (rows?.some((r) => r.agentId === id && r.agent && (r.agent.remark ?? null) !== kept)) {
+    const named = (agent) => (kept !== null ? { ...agent, remark: kept } : without(agent, "remark"));
+    next = { ...next, agentContacts: { ...next.agentContacts, mine: rows.map((r) => (r.agentId === id && r.agent ? { ...r, agent: named(r.agent) } : r)) } };
   }
   return next;
 }

@@ -417,7 +417,7 @@ test.describe("step-1 multi-attachment messages, as shipped", () => {
     // Bo (the asker) sees one reply and ONE quiet line naming the omitted PDF; Ann (the Agent's owner, not the asker) sees no line.
     const boReply = agentMessagesWith(boChat, answer);
     await expect(boReply).toHaveCount(1);
-    await expect(boReply.locator(".msg-coverage")).toHaveText(["只看了 2/3 个附件：1 个PDF 当前模型读不了"]);
+    await expect(boReply.locator(".msg-coverage")).toHaveText(["只看了 2/3 个附件：1 个 PDF 当前模型读不了"]);
     await expect(messageList(boChat).locator("li.msg.mine .msg-coverage")).toHaveCount(0);
 
     const annReply = agentMessagesWith(annChat, answer);
