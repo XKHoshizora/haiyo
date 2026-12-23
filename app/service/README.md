@@ -1484,7 +1484,8 @@ too — and holds the reply worker's loop until the truncate has ended; the hub'
   without `Origin` (non-browser clients) pass. The WebSocket upgrade uses the same comparison and also
   refuses a missing `Origin`.
 - **Not found means not yours.** A conversation, message, attachment or friend request you may not see
-  answers exactly like one that does not exist (`tests/enumeration.test.ts`): 404 `{"error":"not_found"}`,
+  answers exactly like one that does not exist (`tests/enumeration.test.ts`; every route that takes an id, asked by each kind of
+  person it is not for: `tests/doors.test.ts`): 404 `{"error":"not_found"}`,
   byte for byte. Two intended exceptions, for people only: any person has an avatar and can be blocked. An Agent
   has neither for anybody else: its id on the avatar route (unless it is your Agent, or you and it are both current
   members of one conversation) and on the block routes (also your own Agent's) is answered exactly as an id that does
@@ -5848,7 +5849,8 @@ the day's judgements) and `agent_reported` (the reason). Ring 1b's are
 memory counters (Memory counters: `social_replies_with_notes`, `social_notes_shown`, `social_note_vaulted_from_reply`), no id and no text.
 
 **For whoever adds a route here.** A route gets its `####` heading in the same edit (`tests/readme.test.ts` wants a heading
-for every served route and for no other), its probe row in `tests/fuzz.test.ts` and, for a path parameter not in the list yet,
+for every served route and for no other), its probe row in `tests/fuzz.test.ts`, when it takes an id its row in `tests/doors.test.ts`
+(who is asked, and where the answer differs from an unknown id's, why) and, for a path parameter not in the list yet,
 its name in `tests/logging.test.ts`. Migration 073 holds the inert columns and the empty tables (`social_pairs`, `agent_contacts`); 074 is the step-L
 change of the numbers; 075 is access (`access_bars`, the bars made from existing blocks, the persona aid's columns).
 
@@ -10159,6 +10161,11 @@ across the site. Accepted for now; the limits above bound how much can be learnt
   has neither (as a random id: its avatar for anybody but its owner and whoever shares a conversation with it now — so
   also for a member who left, or once the Agent left — blocking and unblocking it for everyone). Catch-up
   and downloads also take about as long for both (medians within a factor of 2).
+- `tests/doors.test.ts`: nobody gets in by an id. One table of every route that takes one (the list comes from the app: a route
+  missing from the table fails the test), each asked by a signed-in stranger, somebody who left the group, somebody removed from it,
+  somebody the owner blocked and, for what is its owner's alone, another member: the status and body of an id that does not exist, or the
+  exception written in the row with its reason; nothing of the thing in the answer, nothing changed by it. The back office's by a person
+  who is no operator and an operator of the lowest role. Then each route by somebody it IS for, so that no row passes by asking wrongly.
 - `tests/readme.test.ts`: the route headings of this README are exactly the routes the app serves.
 - `tests/logging.test.ts`: no log line holds a WebSocket ticket, a verification token or a search term (the query
   string is never logged), nor — over a whole reply through a provider, and one the provider refuses — the persona, the
