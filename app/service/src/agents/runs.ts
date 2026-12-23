@@ -3527,13 +3527,14 @@ async function stopLockedRun(
 
 /**
  * Most replies name their calls directly. The two kinds of social turn have empty call_seqs: an Agent group
- * records the line it chose to answer, and a pair's CONTINUE answers the last text or file it saw, never an opener.
+ * records the lines it chose to answer (friends/groups.ts `GroupCause`, a person's line and those kept under it), and a pair's CONTINUE answers the last text or file it saw, never an opener.
  * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
  * A reply nobody asked for (and its owner's 重试 of one) has none either: it answers the message it was decided on, its origin
  * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers the message it was set from (agents/timers).
  */
 export const callsForRecall = `case
-  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array[(r.group_cause ->> 'seq')::bigint]
+  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array(
+    select (line #>> '{}')::bigint from jsonb_path_query(r.group_cause, 'strict $.**.seq') line)
   when r.friendship_id is not null and r.opener is null then array[
     (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
   when ${originOnlySql("r")} then array[r.origin_seq]

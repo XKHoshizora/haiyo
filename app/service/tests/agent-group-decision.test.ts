@@ -375,3 +375,11 @@ it("words that only end the exchange end what was put to all of them and is answ
   expect(answeredBy([all(7, { older: all(5) })])).toEqual(new Set([7, 5]));
   expect(placesAfter({ seq: 9, person: true, picks: [], wrote: null, settled: new Set([5, 7]) }, { waiting: ["b"], causes: { b: all(7, { older: all(5) }) } }, new Set()).waiting).toEqual([]);
 });
+
+it("an Agent back for what it announced loses that place when a person speaks, and keeps the question it could not see then", () => {
+  const first: GroupCause = { seq: 3, writer: "person", why: "called", asked: [3] };
+  const back: GroupCause = { seq: 5, writer: "person", why: "called", asked: [5], spoke: true };
+  const after = (cause: GroupCause) => placesAfter({ seq: 9, person: true, picks: [], wrote: null }, { waiting: ["b"], causes: { b: cause } }, new Set());
+  expect(after(back)).toMatchObject({ waiting: [], causes: {} });
+  expect(after({ ...back, older: first })).toMatchObject({ waiting: ["b"], causes: { b: first } });
+});

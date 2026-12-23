@@ -6539,8 +6539,11 @@ interrupted at its head. A request for quiet then empties it. Otherwise whoever 
 the exchange (`groupClosingAt`) also end a question that was put to all of them and that one has answered (`answeredBy`; an announcement is no
 answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
 places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
-answers the newer line with both in sight, and neither another Agent's line nor the check below takes that place away. When the newer line
-is recalled or removed, the place answers the `older` one again. An answer already posted counts as given: an Agent interrupted while it
+answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
+only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Whoever asked the
+newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
+newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
+`skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
 does what it announced (`follow_up_of`) is not asked the same question again. A missing answer about an addition cannot undo a call or an
 address. An addition needs both its own yes and a closing score below the threshold.
 

@@ -527,3 +527,99 @@ it("an Agent picked by an @ is on the list though its judgement never comes, and
   expect(await waiting(id)).toEqual([y.id, x.id]);
   expect((await list(id)).causes[x.id]).toMatchObject({ why: "called", writer: "person" });
 });
+
+/** Lets the keeper find out that a place has lost its line, then queue what is left of it. */
+async function queued(id: string) {
+  for (let pass = 0; pass < 2 && !(await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rowCount; pass++) await app.friends.tick();
+}
+
+it.each(["the first", "the second", "both"] as const)("a question taken back while the Agent writes one answer to two is not answered, and what is left is (%s)", async (which) => {
+  const { a, b, x, id } = await room();
+  heard();
+  const texts = ["推荐个周五吃饭的地方", "你会唱歌吗？"] as const;
+  const seqs = [await say(a, id, texts[0], [x]), await say(b, id, texts[1], [x])] as const;
+  const takesBack = async (who: Actor, seq: number) => expect((await api(app, who, "POST", `/api/conversations/${id}/messages/${seq}/recall`, {})).status).toBe(200);
+  // `interrupted` sees to it that nothing of that draft is posted.
+  await interrupted(id, async () => {
+    if (which !== "the second") await takesBack(a, seqs[0]);
+    if (which !== "the first") await takesBack(b, seqs[1]);
+  });
+  heard();
+  await queued(id);
+  if (which !== "both") {
+    const [gone, left] = which === "the first" ? [0, 1] : [1, 0];
+    expect((await list(id)).causes).toEqual({ [x.id]: { seq: seqs[left]!, writer: "person", why: "called", asked: [seqs[left]!] } });
+    gateway.reply("好的。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.friends.idle();
+    expect(await posts(id)).toEqual([x.id]);
+    expect(shown()).toContain(texts[left]!);
+    expect(shown()).not.toContain(texts[gone]!);
+  }
+  await rests(id);
+});
+
+// Somebody who has just come in cannot see what was asked before, so the answer to them is written without it (agents/context.ts `causeLine`).
+it.each(["answers", "finds nothing to say", "announces what it will do"] as const)(
+  "what was asked before a newcomer came in is still answered, after the newcomer's own question, by an Agent that %s", async (how) => {
+    const { a, x, y, id } = await room();
+    heard({ to: [y] });
+    const texts = ["推荐个周五吃饭的地方", "你好，现在几点？"] as const;
+    const first = await say(a, id, texts[0], [x]);
+    const c = await signUp(app, `owec${++n}`);
+    await befriend(app, a, c);
+    expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+    await app.friends.idle();
+    heard();
+    const second = await say(c, id, texts[1], [x]);
+    expect(await list(id)).toMatchObject({ waiting: [x.id, y.id], causes: { [x.id]: { seq: second, older: { seq: first } } } });
+    if (how === "answers") await speaks(id, x, "三点了。", 1);
+    else if (how === "finds nothing to say") {
+      expect(await app.friends.tick()).toBe(1);
+      gateway.reply("");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.friends.idle();
+      expect(await posts(id)).toEqual([]);
+    } else {
+      judge.answer(() => ({ unkept_b: 1, "reveals_*": 0, closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
+      expect(await app.friends.tick()).toBe(1);
+      gateway.reply("我这就看一下。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.agentWorker.idle();
+      await app.friends.idle();
+      expect(await list(id)).toMatchObject({ waiting: [x.id, y.id], causes: { [x.id]: { seq: second, spoke: true, older: { seq: first } } } });
+      heard({ still: 1 });
+      gateway.reply("三点了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.friends.idle();
+      expect(await posts(id)).toEqual([x.id, x.id]);
+    }
+    expect([shown().includes(texts[0]), shown().includes(texts[1])]).toEqual([false, true]);
+    const { waiting: order, causes } = await list(id);
+    expect(order).toEqual([y.id, x.id]);
+    expect(causes[x.id]).toEqual({ seq: first, writer: "person", why: "called", asked: [first] });
+    await speaks(id, y, undefined, 1);
+    await speaks(id, x);
+    expect(shown()).toContain(texts[0]);
+    await rests(id);
+  });
+
+it("a question owed from before a newcomer came in is answered though the Agent answering the newcomer asks the same one", async () => {
+  const { a, x, y, id } = await room();
+  heard();
+  const first = await say(a, id, "推荐个周五吃饭的地方", [x]);
+  const c = await signUp(app, `owec${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  await app.friends.idle();
+  const second = await say(c, id, "你好，现在几点？", [y]);
+  heard({ to: [x] });
+  expect(await app.friends.tick()).toBe(1);
+  gateway.reply(`三点了，${x.name}，对吧？`);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq: first, asked: [first, second] } } });
+  await speaks(id, x);
+  expect(shown()).toContain("推荐个周五吃饭的地方");
+  await rests(id);
+});
