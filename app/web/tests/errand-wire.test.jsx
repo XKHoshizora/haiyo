@@ -210,8 +210,8 @@ describe("A's own conversation reads every field it uses", () => {
   it("`errand`: state, target, opening, holdUntil, notes (kind, id, vault, how, text), first; then conversationId once sent", async () => {
     const { api } = await openOwn([...BASE, card(3, "errand", E1, ERRAND_HOLDING), card(4, "errand", E2, ERRAND_OPEN)]);
     // target (AgentCard: displayName, ownerName, handle) → the card's name; displayName and ownerName → its head (design A).
-    expect(li(3).querySelector(".errand-card").getAttribute("aria-label")).toBe("托办 · 阿波 的 小米 @bo.xiaomi");
-    expect([...li(3).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent)).toEqual(["发给 小米", "阿波 的 Agent"]);
+    expect(li(3).querySelector(".errand-card").getAttribute("aria-label")).toBe("托办 · 阿波的小米 @bo.xiaomi");
+    expect([...li(3).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent)).toEqual(["发给小米", "阿波的 Agent"]);
     // opening → whole, as plain text; state holding + holdUntil → the count on the service's clock, and 撤回.
     expect(inLi(3).getByText(OPENING)).toBeTruthy();
     expect(inLi(3).getByText("10 秒后发出")).toBeTruthy();
@@ -242,8 +242,8 @@ describe("A's own conversation reads every field it uses", () => {
     const { api } = await openOwn([...BASE, card(3, "errand", E2, ERRAND_OPEN), card(4, "errand_vault", E2, VAULT, { revision: 0 })]);
     expect(inLi(4).getByText("上个月住院一周")).toBeTruthy();
     // answer "told" → 已告诉 {Y}; answer null and open → 说 / 不说 and 都说 / 都不说.
-    expect(within(inLi(4).getByText("主人不想让别人知道的病史").closest("li")).getByText("已告诉 小米")).toBeTruthy();
-    expect(inLi(4).getByText("要告诉 小米 吗？不选也会先办着。")).toBeTruthy();
+    expect(within(inLi(4).getByText("主人不想让别人知道的病史").closest("li")).getByText("已告诉小米")).toBeTruthy();
+    expect(inLi(4).getByText("要告诉小米吗？不选也会先办着。")).toBeTruthy();
     await click(within(inLi(4).getByText("上个月住院一周").closest("li")).getByRole("button", { name: "说" }));
     expect(api.sayErrandNote).toHaveBeenCalledWith(E2, "owner", "v1", true);
     // A press is never taken for 已告诉: only the service's `"told"` is.
@@ -259,7 +259,7 @@ describe("A's own conversation reads every field it uses", () => {
   it("a report: `report` and `errand` (id → Y's name from its card, conversationId → the link); its text inert", async () => {
     const text = "小米说 [这里](https://x.example/go) 已经知道了。";
     await openOwn([...BASE, card(3, "errand", E2, ERRAND_OPEN), wire(A1, 4, AG1, text, REPORT)]);
-    expect(inLi(4).getByRole("link", { name: "转述 · 和 小米 的对话 ›" }).getAttribute("href")).toBe(`/chat/${S1}`);
+    expect(inLi(4).getByRole("link", { name: "转述 · 和小米的对话 ›" }).getAttribute("href")).toBe(`/chat/${S1}`);
     expect(li(4).querySelector(".errand-report-text").textContent).toBe(text);
     expect([...li(4).querySelectorAll(".bubble a")]).toHaveLength(1);
   });
@@ -267,14 +267,14 @@ describe("A's own conversation reads every field it uses", () => {
   it("`targetName`: with Y no longer to be found by A (`target` null), the card is still drawn and names Y as the errand was asked", async () => {
     await openOwn([...BASE, card(3, "errand", E2, { ...ERRAND_OPEN, target: null, targetName: "小米" })]);
     expect(li(3).querySelector(".errand-card").getAttribute("aria-label")).toBe("托办 · 小米");
-    expect(li(3).querySelector(".errand-who-1").textContent).toBe("发给 小米");
-    expect(li(3).textContent).toContain("已发给 小米");
+    expect(li(3).querySelector(".errand-who-1").textContent).toBe("发给小米");
+    expect(li(3).textContent).toContain("已发给小米");
   });
 
   it("`too_long`: the line of an instruction too long to be given whole", async () => {
     const line = notice(A1, 4, "x", { event: "errand_line", actorId: AG1, errandId: E2, code: "too_long", n: 0, card: { code: "too_long" } });
     await openOwn([...BASE, card(3, "errand", E2, { ...ERRAND_OPEN, state: "ended", reason: "unavailable" }), line]);
-    expect(li(4).textContent).toBe("要转达的话太长，小助手 没法完整带过去，这次已结束。");
+    expect(li(4).textContent).toBe("要转达的话太长，小助手没法完整带过去，这次已结束。");
   });
 
   it("a quote of a report: marked 转述, its words plain (no mention chip)", async () => {
@@ -297,7 +297,7 @@ describe("B's own conversation reads `errand_received`", () => {
   it("askedBy (owner, agent), conversationId, state, cause, endedBy", async () => {
     await openOwn([wire(A1, 1, ME_ID, "早"), card(2, "errand_received", E3, RECEIVED_DONE), card(3, "errand_received", E1, RECEIVED_ENDED)]);
     // askedBy → who came; state done + conversationId → 已谈完 and 查看对话.
-    expect(li(2).querySelector(".errand-received-text").textContent).toBe("阿波 的 小米 替 阿波 来找 小助手 谈一件事。你可以直接在那段对话里说。");
+    expect(li(2).querySelector(".errand-received-text").textContent).toBe("阿波的小米替阿波来找小助手谈一件事。你可以直接在那段对话里说。");
     expect(li(2).querySelector(".errand-received-state").textContent).toBe("已谈完");
     expect(inLi(2).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S2}`);
     // state ended, cause null, endedBy "other" → 对方结束了这次对话。

@@ -26,7 +26,7 @@ const YC = "00000000-0000-4000-8000-0000000000b9"; // BO's Agent 小黑, whom my
 const S1 = "00000000-0000-4000-8000-0000000000c8";
 const PEOPLE = [...PRINCIPALS, { ...agentPrincipal(XB, "bo.mi", "小米"), ownerId: BO }, { ...agentPrincipal(AG1), ownerId: ME_ID }];
 const received = (seq, card) =>
-  notice(A1, seq, "阿波 的 小米 替 阿波 来找 小助手 谈一件事", {
+  notice(A1, seq, "阿波的小米替阿波来找小助手谈一件事", {
     event: "errand_received",
     actorId: AG1,
     errandId: E1,
@@ -56,19 +56,19 @@ const BASE = [wire(A1, 1, ME_ID, "早"), wire(A1, 2, AG1, "早上好。")];
 
 describe("B's card", () => {
   it("the card asks while the owner has yet to answer and both it and the notice open the thread", async () => {
-    const line = notice(A1, 4, "小助手 说要先问问你。", {
+    const line = notice(A1, 4, "小助手说要先问问你。", {
       event: "errand_line", actorId: AG1, errandId: E1, code: "asks_you", n: 7, card: { code: "asks_you", conversationId: S1 },
     });
     await openOwn([...BASE, received(3, { asking: true }), line]);
     for (const seq of [3, 4]) {
-      expect(li(seq).textContent.includes("小助手 说要先问问你。")).toBe(true);
+      expect(li(seq).textContent.includes("小助手说要先问问你。")).toBe(true);
       expect(li(seq).textContent.includes("已谈完")).toBe(false);
       expect(within(li(seq)).getByRole("link").getAttribute("href")).toBe(`/chat/${S1}`);
     }
   });
 
   it("the notice can open the question's thread even when the card has scrolled out of history", async () => {
-    await openOwn([...BASE, notice(A1, 3, "小助手 说要先问问你。", {
+    await openOwn([...BASE, notice(A1, 3, "小助手说要先问问你。", {
       event: "errand_line", actorId: AG1, errandId: E1, code: "asks_you", n: 7, card: { code: "asks_you", conversationId: S1 },
     })]);
     expect(li(3).querySelector("a")?.getAttribute("href")).toBe(`/chat/${S1}`);
@@ -109,14 +109,14 @@ describe("B's card", () => {
   it("once the opening is posted: who came on whose behalf, and 查看对话 opening S", async () => {
     await openOwn([...BASE, received(3)]);
     const card = within(li(3));
-    expect(card.getByText("阿波 的 小米 替 阿波 来找 小助手 谈一件事。你可以直接在那段对话里说。")).toBeTruthy();
+    expect(card.getByText("阿波的小米替阿波来找小助手谈一件事。你可以直接在那段对话里说。")).toBeTruthy();
     expect(card.getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
   });
 
-  it("design A: the head (the asking Agent's face, 「阿波 的 小米」, 「替 阿波 来找 小助手 谈一件事」), the body line, 查看对话 › at the footer's right", async () => {
+  it("design A: the head (the asking Agent's face, 「阿波的小米」, 「替阿波来找小助手谈一件事」), the body line, 查看对话 › at the footer's right", async () => {
     await openOwn([...BASE, received(3)]);
     const head = [...li(3).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent);
-    expect(head).toEqual(["阿波 的 小米", "替 阿波 来找 小助手 谈一件事"]);
+    expect(head).toEqual(["阿波的小米", "替阿波来找小助手谈一件事"]);
     expect(li(3).querySelector(".errand-head .avatar")).toBeTruthy();
     expect(li(3).querySelector(".errand-received-body").textContent).toBe("你可以直接在那段对话里说。");
     expect(li(3).querySelector(".errand-foot .errand-foot-actions a").textContent).toBe("查看对话");
@@ -125,18 +125,20 @@ describe("B's card", () => {
     expect(li(3).querySelector(".errand-received-body").getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("done: 已谈完 at the footer's left, 查看对话 at its right", async () => {
+  it("done: 已谈完 at the footer's left, 查看对话 at its right; the card no longer says that I can write there", async () => {
     await openOwn([...BASE, received(3, { state: "done" })]);
+    expect(li(3).textContent).not.toContain("你可以直接在那段对话里说。");
+    expect(li(3).querySelector(".errand-head").getAttribute("aria-hidden")).toBeNull();
     expect(li(3).querySelector(".errand-foot .errand-received-state").textContent).toBe("已谈完");
     expect(li(3).querySelector(".errand-foot .errand-foot-actions a").textContent).toBe("查看对话");
     expect(within(li(3)).getByRole("link", { name: "查看对话" })).toBeTruthy();
   });
 
-  it("Y's end report in my conversation with Y (milestone 2): labelled by who came — 「转述 · 阿波 的 小米 来谈的事 ›」, a link to S — and its text plain", async () => {
+  it("Y's end report in my conversation with Y (milestone 2): labelled by who came — 「转述 · 阿波的小米来谈的事 ›」, a link to S — and its text plain", async () => {
     const report = { ...wire(A1, 4, AG1, "小米来说了周末的安排，我答应转告你。"), report: true, errand: { id: E1, conversationId: S1 } };
     await openOwn([...BASE, received(3, { state: "done" }), report]);
     const label = li(4).querySelector(".errand-report-label");
-    expect(label.textContent).toBe("转述 · 阿波 的 小米 来谈的事 ›");
+    expect(label.textContent).toBe("转述 · 阿波的小米来谈的事 ›");
     expect(label.querySelector("a")).toBeTruthy();
     expect(li(4).querySelector(".errand-report-text").textContent).toBe("小米来说了周末的安排，我答应转告你。");
   });
@@ -150,7 +152,7 @@ describe("B's card", () => {
   it("ended: the head still says who came (to a screen reader too), no body line, no link", async () => {
     await openOwn([...BASE, received(3, { state: "ended", endedBy: "you" })]);
     expect(li(3).querySelector(".errand-head").getAttribute("aria-hidden")).toBeNull();
-    expect(li(3).textContent).toContain("阿波 的 小米");
+    expect(li(3).textContent).toContain("阿波的小米");
     expect(li(3).textContent).not.toContain("你可以直接在那段对话里说。");
     expect(within(li(3)).queryByRole("link")).toBeNull();
   });
@@ -168,14 +170,14 @@ describe("B's card", () => {
   });
 
   it.each([
-    ["asker_share", "阿波 今天托办能用的份额用完了"],
-    ["asker_turns", "阿波 今天托办能用的份额用完了"],
+    ["asker_share", "阿波今天托办能用的份额用完了"],
+    ["asker_turns", "阿波今天托办能用的份额用完了"],
     ["others_limit", "今天别人能用的额度用完了"],
-    ["paused", "小助手 已暂停"],
+    ["paused", "小助手已暂停"],
     ["model", "模型用不了"],
   ])("Y could not answer (%s): 「{Y} 没能继续回复：」 and the cause", async (cause, text) => {
     await openOwn([...BASE, received(3, { state: "ended", cause })]);
-    expect(li(3).querySelector(".errand-received-state").textContent).toBe(`小助手 没能继续回复：${text}`);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe(`小助手没能继续回复：${text}`);
   });
 
   it.each(["deleted", "money", "lost", "switch", "judge", "surprise"])("a cause the card does not name (%s) reads 已结束。", async (cause) => {
@@ -205,7 +207,7 @@ describe("B's card", () => {
 
   it("names the service did not send read 某人 and Agent, never an empty gap (re-review M1)", async () => {
     await openOwn([...BASE, received(3, { askedBy: { owner: "", agent: null } })]);
-    expect(li(3).querySelector(".errand-received-text").textContent).toBe("某人 的 Agent 替 某人 来找 小助手 谈一件事。你可以直接在那段对话里说。");
+    expect(li(3).querySelector(".errand-received-text").textContent).toBe("某人的Agent替某人来找小助手谈一件事。你可以直接在那段对话里说。");
   });
 
   it("a reconnect fetches B's open card again (its re-publish may have been missed), not a done or ended one (re-review M4)", () => {
@@ -263,19 +265,19 @@ describe("我的 Agent 发出的申请", () => {
     const { api } = await openContacts({ mine: [myAsk()], waiting: [] });
     expect(section()).toBeTruthy();
     expect(askRows()).toHaveLength(1);
-    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 阿波 的 小黑 对话 · 等待同意");
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手想和阿波的小黑对话 · 等待同意");
     await click(within(askRows()[0]).getByRole("button", { name: "撤回申请" }));
     expect(api.removeAgentContact).toHaveBeenCalledWith(YC, AG1);
   });
 
   it("an Agent asked whom this page does not hold is named with no guess: 「Agent」, its owner 「某人」", async () => {
     await openContacts({ mine: [myAsk({ agentId: "00000000-0000-4000-8000-0000000000bf" })], waiting: [] });
-    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 某人 的 Agent 对话 · 等待同意");
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手想和某人的Agent对话 · 等待同意");
   });
 
   it("an Agent asked whom only the list names is called as it says, its owner too, and the search finds the row by either", async () => {
     await openContacts({ mine: [myAsk({ agentId: "00000000-0000-4000-8000-0000000000bf", agent: { handle: "zhou.mi", displayName: "小米", ownerName: "老周" } })], waiting: [] });
-    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 老周 的 小米 对话 · 等待同意");
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手想和老周的小米对话 · 等待同意");
     fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "老周" } });
     await flush();
     expect(askRows()).toHaveLength(1);
@@ -302,7 +304,7 @@ describe("我的 Agent 发出的申请", () => {
     await openContacts({ mine: [myAsk({ until: new Date(NOW - 1000).toISOString() })], waiting: [] });
     expect(askRows()[0].textContent).toContain("已过期");
     // Re-review M7: it no longer says it waits beside 已过期.
-    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 阿波 的 小黑 对话");
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手想和阿波的小黑对话");
     expect(askRows()[0].textContent).not.toContain("等待同意");
     expect(within(askRows()[0]).queryByRole("button")).toBeNull();
     const badge = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^通讯录/ }).querySelector(".badge");

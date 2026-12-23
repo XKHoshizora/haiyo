@@ -27,7 +27,7 @@ const R1 = "00000000-0000-4000-8000-0000000000e7";
 const target = { id: Y, handle: "xiaomi", displayName: "小米", avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波", intro: "", field: "" };
 const NAMES = { x: "小助手", y: "小米", b: "阿波", a: "Mei", yHandle: "xiaomi" };
 const errandCard = (seq, errandId = E1) =>
-  notice(A1, seq, "托办：小助手 去找 小米", {
+  notice(A1, seq, "托办：小助手去找小米", {
     event: "errand",
     actorId: AG1,
     errandId,
@@ -60,7 +60,7 @@ describe("a report", () => {
 
   it("shows the 转述 label with its link to S, then X's text, as X's (no name over it in X's own chat: a chat between two)", async () => {
     await openChat([...BASE, report(4, "小米说阿波知道了，周末买菜会避开花生。")]);
-    const label = inLi(4).getByRole("link", { name: "转述 · 和 小米 的对话 ›" });
+    const label = inLi(4).getByRole("link", { name: "转述 · 和小米的对话 ›" });
     expect(label.getAttribute("href")).toBe(`/chat/${S1}`);
     expect(inLi(4).getByText("小米说阿波知道了，周末买菜会避开花生。")).toBeTruthy();
     expect(li(4).classList.contains("theirs")).toBe(true);
@@ -133,8 +133,8 @@ describe("the errand's lines", () => {
     const done = li(4 + TO_A.indexOf("done"));
     expect(within(done).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
     expect(done.textContent).toBe("已办完 · 查看对话");
-    expect(li(4 + TO_A.indexOf("private")).textContent).toBe("没有发出：内容里有保险箱里的事。想让 小米 知道的话，再跟 小助手 说一次，写明哪些可以说。");
-    expect(li(4 + TO_A.indexOf("needs_approval")).textContent).toBe("没有发出：已向 阿波 申请，同意后再让 小助手 说一次。");
+    expect(li(4 + TO_A.indexOf("private")).textContent).toBe("没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小助手说一次，写明哪些可以说。");
+    expect(li(4 + TO_A.indexOf("needs_approval")).textContent).toBe("没有发出：已向阿波申请，同意后再让小助手说一次。");
   });
 
   it("an unknown code draws nothing", async () => {
@@ -143,8 +143,8 @@ describe("the errand's lines", () => {
   });
 
   it("a line whose errand's card is not held here says the service's own sentence", async () => {
-    await openChat([wire(A1, 1, ME_ID, "在吗"), line(2, "unavailable_other", E2, "小米 现在回复不了，这次已结束。"), line(3, "done", E2, "已办完")]);
-    expect(li(2).textContent).toBe("小米 现在回复不了，这次已结束。");
+    await openChat([wire(A1, 1, ME_ID, "在吗"), line(2, "unavailable_other", E2, "小米现在回复不了，这次已结束。"), line(3, "done", E2, "已办完")]);
+    expect(li(2).textContent).toBe("小米现在回复不了，这次已结束。");
     expect(li(3).textContent).toBe("已办完");
   });
 
