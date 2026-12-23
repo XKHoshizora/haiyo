@@ -1151,6 +1151,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* (A web page's chip in a reply, `.cite-link`, is drawn as its box above and never underlined; `:where` keeps this rule's
    specificity what it always was.) */
 .md a:where(:not(.cite-link)) { color: var(--purple-dark); text-decoration: underline; text-underline-offset: 2px; }
+/* An address in a person's own words (MentionText.jsx) looks the same. */
+.said-link { color: var(--purple-dark); text-decoration: underline; text-underline-offset: 2px; }
 /* A link and the real host after it: each isolated, so the text around them cannot reorder them. */
 .md-link, .md-link > a, .md-host { unicode-bidi: isolate; }
 .md-host { color: var(--ink-3); font-size: 0.875em; overflow-wrap: anywhere; }
@@ -1375,7 +1377,7 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 /* Someone no longer here: the name it was sent with, quiet, nothing opens. */
 .mention.mention-gone { background: none; color: var(--ink-2); cursor: default; }
 /* On the purple bubble of my own message the accent text is under 4.5:1 (3.95 and 3.35 measured): plain ink there (8.8 and 7.4). */
-.msg.mine .mention { color: var(--ink); }
+.msg.mine .mention, .msg.mine .said-link { color: var(--ink); }
 .msg.mine .mention.mention-gone { color: var(--ink-2); }
 .mention:focus-visible { outline-offset: 1px; }
 /* The card of a mention (MentionCard.jsx): in the page's body, fixed, so it never moves the message. */

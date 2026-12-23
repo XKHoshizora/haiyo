@@ -998,7 +998,9 @@ describe("whose messages are Markdown", () => {
     ]);
     const mine = bubbleOf(2);
     expect(mine.textContent).toBe(MARKDOWN);
-    expect(mine.querySelector("h1, strong, a, b, .md")).toBeNull();
+    expect(mine.querySelector("h1, strong, b, .md")).toBeNull();
+    // (An address written out opens, as in any chat; the words `[链接]` are no link's name.)
+    expect([...mine.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["https://a.example/"]);
 
     const agents = bubbleOf(3);
     expect(agents.querySelector("h1").textContent).toBe("标题");
@@ -1015,6 +1017,6 @@ describe("whose messages are Markdown", () => {
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     const friends = bubbleOf(1);
     expect(friends.textContent).toBe(MARKDOWN);
-    expect(friends.querySelector("h1, strong, a, b, .md")).toBeNull();
+    expect(friends.querySelector("h1, strong, b, .md")).toBeNull();
   });
 });

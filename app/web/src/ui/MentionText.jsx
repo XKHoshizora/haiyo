@@ -2,7 +2,9 @@
 // display name of whom it means (`@小助`, follows a rename) on a light tint, with a card on hover or focus (ui/MentionCard.jsx).
 // Who a tag means is the stored id; nothing here reads the text to decide it. A screen reader reads a tag as 提到 and
 // that name. A mention of someone no longer here keeps the name it was sent with, muted, and has no card.
+// In a person's own words the web addresses are links too (`links`, app/shared/addresses.mjs).
 import React, { Fragment } from "react";
+import { writtenAddresses } from "../../../shared/addresses.mjs";
 import { Cite, textPieces } from "./cites.jsx";
 import { mentionName, mentionsIn } from "../data/mentions.js";
 import { shownName } from "../data/remarks.js";
@@ -33,16 +35,39 @@ export function MentionTag({ text, id }) {
 }
 
 /**
+ * A person's words with every web address in them, `https://` before it or not, as a link in a new tab. The words stay as they were
+ * typed; an address is ASCII and `dir` keeps it so, whatever stands around it: what is read is where it goes.
+ */
+function linked(text) {
+  const found = writtenAddresses(text);
+  if (found.length === 0) return text;
+  return [
+    ...found.flatMap(({ at, length, href }, i) => {
+      const before = i === 0 ? 0 : found[i - 1].at + found[i - 1].length;
+      return [
+        text.slice(before, at),
+        <a key={at} className="said-link" href={href} title={href} target="_blank" rel="noopener noreferrer nofollow" dir="ltr">
+          {text.slice(at, at + length)}
+        </a>,
+      ];
+    }),
+    text.slice(found.at(-1).at + found.at(-1).length),
+  ];
+}
+
+/**
  * `text` with `mentions` (`[{id, start, length}]`, stored with the message) as tags and, for an Agent's reply, its
  * `cites` (numbered, ui/cites.jsx `numberedCites`: places in the same text) as links that `onJump`; plain text without any.
+ * `links`: these are a person's words, whose addresses can be tapped. (An Agent's become links in its Markdown, by what its run was given.)
  */
-export function MentionText({ text, mentions, cites = null, onJump = null }) {
+export function MentionText({ text, mentions, cites = null, onJump = null, links = false }) {
   const tags = Array.isArray(mentions) ? mentionsIn(text, mentions) : [];
-  const links = Array.isArray(cites) ? cites : [];
-  if (tags.length === 0 && links.length === 0) return text ?? "";
-  return textPieces(text, tags, links).map((part, i) =>
+  const cited = Array.isArray(cites) ? cites : [];
+  const words = (part) => (links ? linked(part) : part);
+  if (tags.length === 0 && cited.length === 0) return words(text ?? "");
+  return textPieces(text, tags, cited).map((part, i) =>
     typeof part === "string" ? (
-      <Fragment key={i}>{part}</Fragment>
+      <Fragment key={i}>{words(part)}</Fragment>
     ) : part.mention ? (
       <MentionTag key={i} text={part.text} id={part.mention.id} />
     ) : (

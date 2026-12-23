@@ -8794,7 +8794,8 @@ counts from then on; an acknowledgement that becomes the reply is held to all th
 nothing else decides either:
 - **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
   file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
-  (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
+  (Wire shapes, `plainLinks` and `givenLinks`). An address written without its scheme (`example.org/books`, `www.example.org`) is a link
+  in the web client and held to the same; both read it by one rule (`app/shared/addresses.mjs`). Pictures by address are links in a client, so the same holds for them; an errand's
   card and its texts carry no address. A reply with no such text in sight keeps its links.
 - **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
   such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.

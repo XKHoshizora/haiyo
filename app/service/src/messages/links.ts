@@ -2,39 +2,31 @@
  * The links of an Agent's message (`plainLinks`, `givenLinks`): which of the web addresses in its text a reader can tap. Pure text: what
  * its run had read is worked out by agents/given.ts, and how a link is drawn by web/src/ui/Markdown.jsx.
  */
+import { AFTER, closedAt, writtenAddresses } from "../../../shared/addresses.mjs";
 
 /**
- * Where a web address may stand in a text: `http(s)://…` or `www.…`, up to white space, a quote, a tag's bracket, a table's bar or a
- * backslash — or to the Chinese right before the next one (`https://a.example/，再看https://b.example/`).
+ * Where a web address with a scheme or `www.` may stand in a text, as the web client's Markdown reads one: up to white space, a quote, a
+ * tag's bracket, a table's bar or a backslash — or to the Chinese right before the next one (`https://a.example/，再看https://b.example/`).
  */
 const ADDRESS = /(?:https?:\/\/|(?<![\p{L}\p{N}/._@-])www\.)(?:(?![^\x21-\x7e]https?:\/\/)[^\s\p{Z}<>"`\\|])+/giu;
-/** What a sentence puts after an address, not of it (what a Markdown reader leaves out too). */
-const AFTER = /[?!.,:;*_~'\]}]+$/u;
+/** Whether `raw` is one address written without its scheme (`example.org/books`), as the web client makes it a link. */
+const isBare = (raw: string): boolean => writtenAddresses(raw).some((a) => a.bare && a.at === 0 && a.length === raw.length);
 
 /** `raw` as a link opens it — the web's own reading (web/src/ui/markdownRules.js `safeHref`): http(s), no user name — or null. */
 function hrefOf(raw: string): string | null {
   try {
-    const url = new URL((/^www\./i.test(raw) ? `http://${raw}` : raw).replaceAll("&amp;", "&"));
+    const url = new URL((/^www\./i.test(raw) || isBare(raw) ? `http://${raw}` : raw).replaceAll("&amp;", "&"));
     return (url.protocol === "http:" || url.protocol === "https:") && url.username === "" && url.password === "" ? url.href : null;
   } catch {
     return null;
   }
 }
 
-/** Where the bracket closing what the address stands in is, else its end: `(https://a.example/b_(c))` keeps its own pair. */
-function closedAt(raw: string): number {
-  let open = 0;
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === "(") open += 1;
-    else if (raw[i] === ")" && --open < 0) return i;
-  }
-  return raw.length;
-}
-
 /**
  * The web addresses of `text`, each where it stands (`at`, `length` in UTF-16 units) and as a link opens it. Where an address ends is a
  * reader's guess — before a full stop, a closing bracket, the Chinese that goes on right after it — so each is given with every end a
- * reader may see: one place more than once, never more of the text than the address and what touches it.
+ * reader may see: one place more than once, never more of the text than the address and what touches it. One written without a scheme
+ * is the web client's own link (app/shared/addresses.mjs): one end, the one it sees.
  */
 export function addressesIn(text: string): Array<{ at: number; length: number; href: string }> {
   const out: Array<{ at: number; length: number; href: string }> = [];
@@ -50,6 +42,8 @@ export function addressesIn(text: string): Array<{ at: number; length: number; h
       if (href !== null) out.push({ at: match.index, length, href });
     }
   }
+  const seen = new Set(out.map((a) => `${a.at} ${a.length}`));
+  for (const { at, length, href, bare } of writtenAddresses(text)) if (bare && !seen.has(`${at} ${length}`)) out.push({ at, length, href });
   return out;
 }
 

@@ -46,6 +46,8 @@ function Link({ href, text, held = null }) {
     );
   }
   if (held && !held.givenLinks?.includes(safe)) {
+    // (An address without a scheme reads as the words around it, as it was written: it may be a name, `booking.com`.)
+    if (safeHref(`http://${cleaned}`) === safe) return <bdi>{cleaned}</bdi>;
     // (A bare address is its own text: said once.)
     const bare = !cleaned || safeHref(cleaned) === safe || linkTextShown(safe) === cleaned;
     return (

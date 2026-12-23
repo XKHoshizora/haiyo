@@ -35,6 +35,7 @@ import shell from "highlight.js/lib/languages/shell";
 import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
+import { writtenAddresses } from "../../../shared/addresses.mjs";
 import { fitsMarkdown } from "./markdownLimits.js";
 import {
   ALIGN, APP_CLASSES, CLASS, ELEMENTS, KATEX_CLASS, KATEX_ELEMENTS, KATEX_PROPS, TREE_DEPTH, TREE_ELEMENTS, isKatexRootClass,
@@ -166,10 +167,34 @@ function withBreaks(text) {
 }
 
 /**
+ * A text with the addresses written in it without a scheme (`example.org/books`: app/shared/addresses.mjs) as links — but not one that
+ * runs on into a link (`example.org/?to=` before `https://…`), which is only the beginning of an address.
+ */
+function withAddresses({ value }, next) {
+  const out = [];
+  let from = 0;
+  for (const { at, length, href, bare } of writtenAddresses(value)) {
+    if (!bare || (next?.type === "link" && at + length === value.length)) continue;
+    if (at > from) out.push({ type: "text", value: value.slice(from, at) });
+    out.push({ type: "link", url: href, children: [{ type: "text", value: value.slice(at, at + length) }] });
+    from = at + length;
+  }
+  if (from < value.length) out.push({ type: "text", value: value.slice(from) });
+  return out;
+}
+
+/** GFM's own link of a `www.…` takes the Chinese right after it into the address: cut again as the rest are. Null: any other link. */
+function cutAgain({ url, children: [text, ...more] }) {
+  if (more.length > 0 || text?.type !== "text" || url !== `http://${text.value}`) return null;
+  const parts = withAddresses(text);
+  return parts.length > 1 && parts[0].type === "link" ? parts : null;
+}
+
+/**
  * The first step after parsing. A text that nests too deeply, or whose tables would have more than `cells` cells, is
- * shown plain. A maths block still open at the end (a reply being written) is its plain text until it closes, and a
- * code fence still open is not highlighted. Maths that is too long, beyond the count, or that defines macros becomes
- * code before KaTeX sees it.
+ * shown plain. An address without a scheme becomes a link (`withAddresses`), never in code or in a link. A maths block
+ * still open at the end (a reply being written) is its plain text until it closes, and a code fence still open is not
+ * highlighted. Maths that is too long, beyond the count, or that defines macros becomes code before KaTeX sees it.
  */
 function remarkLimits() {
   return (tree) => {
@@ -180,14 +205,16 @@ function remarkLimits() {
       return;
     }
     let formulas = 0;
-    const walk = (node) => {
+    const walk = (node, inLink = false) => {
       if (!Array.isArray(node.children)) return;
-      node.children = node.children.flatMap((child) => {
+      node.children = node.children.flatMap((child, i, all) => {
+        const cut = child.type === "text" && !inLink ? withAddresses(child, all[i + 1]) : child.type === "link" ? cutAgain(child) : null;
+        if (cut) return cut.flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
         if (child.type === "text") return withBreaks(child);
         const block = child.type === "math" || (child.type === "code" && child.lang === "math");
         if (child.type === "code" && !block) return [closed(child, source) ? child : { ...child, lang: null, meta: null }];
         if (!block && child.type !== "inlineMath") {
-          walk(child);
+          walk(child, inLink || child.type === "link" || child.type === "linkReference");
           return [child];
         }
         if (block && !closed(child, source)) return [plainParagraph(source.slice(child.position.start.offset, child.position.end.offset))];

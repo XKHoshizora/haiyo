@@ -40,8 +40,14 @@ describe("the addresses of a text", () => {
     expect(hrefs("www.a.example/menu")).toEqual(["http://www.a.example/menu"]);
   });
 
-  it("what no link opens is none: another scheme, a user's name in it, a bare host", () => {
+  it("one written without its scheme is an address too, as the web client makes it a link: `www.` or a real ending, Chinese on either side", () => {
+    expect(hrefs("书在example.org/books，也看 docs.example.com。")).toEqual(["http://example.org/books", "http://docs.example.com/"]);
+    expect(hrefs("去www.example.org看看")).toEqual(["http://www.example.org/"]);
+  });
+
+  it("what no link opens is none: another scheme, a user's name in it, a host with no real ending, a file, a version, a name in code", () => {
     expect(hrefs("javascript:alert(1) https://u:p@a.example/ a.example/menu data:text/html,x")).toEqual([]);
+    expect(hrefs("report.md index.ts src/index.ts 1.2.3 logger.info java.io `example.org` me@example.org")).toEqual([]);
   });
 });
 
@@ -109,6 +115,15 @@ describe("which links of a reply can be tapped", () => {
     readLine(given, "https://menu.example/book", true);
     for (const other of ["https://menu.example/book?d=7046", "https://menu.example/book/7046", "https://menu.example/", "http://menu.example/book", "https://menu.example/book#7046"])
       expect([other, linkFields(`见 ${other} 。`, linksOf(given))]).toEqual([other, { plainLinks: true }]);
+  });
+
+  it("an address without its scheme is held to the same: given word for word it opens, any other is text", () => {
+    const given = nothingGiven();
+    readLine(given, "书单在 example.org/books", true);
+    const text = "见example.org/books，或 example.org/?d=7046";
+    const fields = linkFields(text, linksOf(given));
+    expect(fields).toEqual({ plainLinks: true, givenLinks: [[1, 17]] });
+    expect(givenLinksOf(fields.givenLinks, text)).toEqual(["http://example.org/books"]);
   });
 
   it("a stored place that holds no address, or that is no place, sends none", () => {
