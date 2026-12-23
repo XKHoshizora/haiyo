@@ -9,6 +9,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { fakeTimers, fakeTransport, syncOf } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
 import Shell from "../src/AppShell.jsx";
+import { App } from "../src/App.jsx";
+import { ApiError } from "../src/api/http.js";
 import { StoreProvider, createDataLayer, useStore } from "../src/data/store.jsx";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 
@@ -52,6 +54,27 @@ describe("the toast's live region", () => {
     await act(async () => vi.advanceTimersByTimeAsync(4300));
     expect(region().querySelector(".toast")).toBeNull();
     expect(region()).toBeTruthy();
+  });
+
+  it("says what the sign-in that opened the app has to say: a deletion taken back, at the top, once", async () => {
+    window.history.replaceState(null, "", "/signin");
+    let signedIn = false;
+    const api = {
+      getMe: async () => {
+        if (!signedIn) throw new ApiError(401, "unauthenticated");
+        return { id: "h1", handle: "ann", displayName: "Ann" };
+      },
+      signIn: async () => ((signedIn = true), { redirect: false, deletionWithdrawn: true }),
+      getSite: async () => ({}),
+    };
+    render(<App api={api} createLayer={() => createDataLayer({ transport: fakeTransport({ sync: syncOf([]) }), timers: fakeTimers() })} />);
+    await flush();
+    fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "ann@x.com" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "0123456789" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    await flush();
+    await flush();
+    expect(region().textContent).toBe("注销已取消，账号照常使用。");
   });
 });
 

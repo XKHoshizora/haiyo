@@ -151,6 +151,9 @@ interface ProposalRow {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The notice of a block or of its lifting, in the pair's direct chat (social/blocks.ts). */
+const isBlockNotice = (m: StoredMessage): boolean => m.kind === "system" && (m.body.event === "blocked" || m.body.event === "unblocked");
+
 /** The proposal a message's body names (`postAsAgent` writes `proposalId`; nobody can send one), or null. */
 const proposalIdOf = (m: StoredMessage): string | null =>
   m.kind === "text" && typeof m.body.proposalId === "string" && UUID.test(m.body.proposalId) ? m.body.proposalId : null;
@@ -808,6 +811,12 @@ export async function toWireForReaders(
         list.push(wire);
         continue;
       }
+      if (isBlockNotice(m) && String(m.body.actorId).toLowerCase() !== reader) {
+        // A block and its lifting are told to the one who did it. For the other the notice keeps its place and says nothing: nobody is told
+        // that they were blocked, and their history has no hole (a client takes a missing seq for a lost message, or for a new stay).
+        list.push({ conversationId: m.conversationId, seq: m.seq, senderId: null, kind: "system", text: "", createdAt: m.createdAt.toISOString(), system: { event: "withheld" } });
+        continue;
+      }
       if (isMemoryNotice(m)) {
         // Only the owner whose change it is is sent it (with the change's state now); no one else, whatever their access.
         const change = changes.get(String(m.body.changeId));
@@ -827,11 +836,13 @@ export async function toWireForReaders(
           full: change ? change.full : m.body.full === true,
         };
         // A card that asked first (stored in the future tense) reads in the past once its change was done: written again from what the change recorded
-        // (only what was applied: a confirmation may have left out in-place ops that went stale), its count with it.
-        if (change && m.body.pending === true && m.body.unlock !== true && (change.status === "applied" || change.status === "undone")) {
+        // (only what was applied: a confirmation may have left out in-place ops that went stale), its count with it. One that still waits is
+        // written again too: a part of it may have been closed since (memory/apply.ts `closeWaiting`).
+        const waits = change?.status === "pending";
+        if (change && m.body.pending === true && (waits || (m.body.unlock !== true && (change.status === "applied" || change.status === "undone")))) {
           const done = change.ops.filter(isNoteOp);
           if (done.length > 0) {
-            const told = (phase === "dream" ? dreamLines : linesOf)(done, false);
+            const told = (phase === "dream" ? dreamLines : linesOf)(done, waits);
             Object.assign(wire.system, told, { count: told.lines.length });
           }
         }

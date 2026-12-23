@@ -158,7 +158,7 @@ if (command === "migrate") {
         process.exitCode = 1;
       } else {
         console.log(r.once.code);
-        console.error(`made invite ${result.hashPrefix}: ${result.maxUses} sign-up(s), until ${result.expiresAt}; the code above is shown this once (operation ${r.receipt.operationId}, audit ${r.receipt.auditId})`);
+        console.error(`made invite ${result.hashPrefix}: ${result.maxUses} sign-up(s), until ${result.expiresAt}; the code above is shown this once. The link to send, which fills it in: ${r.once.link} (operation ${r.receipt.operationId}, audit ${r.receipt.auditId})`);
       }
     } else {
       console.log(

@@ -16,7 +16,7 @@ import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInte
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
-import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
+import { ALBUMS_OFF_REFILL_TEXT, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
   clearStaged,
@@ -297,7 +297,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       request({ conversation: conversationId });
       return { ok: false, clientTxn, error, refilled: true };
     }
-    if (error.code === "cannot_send") {
+    if (error.code === "cannot_send" && !isTurnedAway(error)) {
       setModel(setCanSend(getModel(), conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
       request({ social: true, conversation: conversationId });
     } else if (error.status === 404) request({ conversation: conversationId });
@@ -1597,11 +1597,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       attempt(() => (agentId ? api.getAgentMemory(agentId) : api.listMemoryNotes()), { map: memoryRoomOf, text: commonErrorText }),
     /** body: {text, vault?} → value: the note. 409 room_full, 422 note_refused. */
     addMemoryNote: (agentId, body) => attempt(() => (agentId ? api.addAgentMemoryNote(agentId, body) : api.addMemoryNote(body)), memoryWrite(agentId)),
-    /** patch: {text?, vault?} → value: the note. */
+    /**
+     * patch: {text?, vault?, updatedAt?} → value: the note. `updatedAt`, here and for a deletion: the version of the note the page shows; when
+     * it is another by now nothing is written (409 `note_changed`).
+     */
     patchMemoryNote: (agentId, noteId, patch) =>
       attempt(() => (agentId ? api.patchAgentMemoryNote(agentId, noteId, patch) : api.patchMemoryNote(noteId, patch)), memoryWrite(agentId)),
-    deleteMemoryNote: (agentId, noteId) =>
-      attempt(() => (agentId ? api.deleteAgentMemoryNote(agentId, noteId) : api.deleteMemoryNote(noteId)), memoryWrite(agentId)),
+    deleteMemoryNote: (agentId, noteId, updatedAt) =>
+      attempt(() => (agentId ? api.deleteAgentMemoryNote(agentId, noteId, updatedAt) : api.deleteMemoryNote(noteId, updatedAt)), memoryWrite(agentId)),
     /** 可以告诉谁: what I allowed a friend to be told, taken back. */
     deleteMemoryPermit: (permitId) => attempt(() => api.deleteMemoryPermit(permitId), memoryWrite(null)),
     /**

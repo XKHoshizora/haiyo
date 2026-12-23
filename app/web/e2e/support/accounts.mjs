@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { expect } from "@playwright/test";
+import { expect, request as requests } from "@playwright/test";
 import { REMOTE, SERVICE_DIR, cliEnv } from "./env.mjs";
 import { LEGAL_VERSIONS } from "../../src/legal/versions.js";
 
@@ -119,15 +119,20 @@ const ok = async (res, what) => {
   return res.status() === 204 ? null : res.json();
 };
 
-/** Registers through the API and opens the verification link: the account can sign in afterwards. */
+/**
+ * Registers through the API and opens the verification link: the account can sign in afterwards. The link is opened as on another
+ * device, without the cookies of `request`: where the person registered, it would sign them in at once.
+ */
 export async function registerVerified(request, identity) {
   const inviteCode = await mintInvite();
   const { email, password, displayName, handle } = identity;
   await ok(await request.post("/api/register", { data: { inviteCode, email, password, displayName, handle, ...ACCEPTANCE } }), "register");
   const link = await mailLink(email, "verify_email");
-  const res = await request.get(link, { maxRedirects: 0 });
+  const elsewhere = await requests.newContext();
+  const res = await elsewhere.get(link, { maxRedirects: 0 });
   expect(res.status(), "the verification link redirects to the client").toBe(302);
-  expect(res.headers().location).toMatch(/\/verify\?verified=1$/);
+  expect(res.headers().location).toMatch(/\/verify\?verified=1(#|$)/);
+  await elsewhere.dispose();
 }
 
 /** Signs `request` (a browser context's, so the page shares the cookie) in; returns the principal (`/api/me`). */

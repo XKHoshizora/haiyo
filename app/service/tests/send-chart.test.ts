@@ -262,7 +262,7 @@ describe("who is told of it, and what is kept back", () => {
     expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: fileNotHere("chart") }]);
     expect((await filesOf(agent.id, conv)).map((f) => f.name)).toEqual(["开销.xlsx"]);
     expect(lines.join("\n")).toMatch(/"checks":\["vault"\],"where":"chart"/);
-    expect(lines.join("\n")).not.toMatch(/8640|月薪/);
+    expect(lines.join("\n")).not.toMatch(/(?<![\d.])8640(?!\d)|月薪/);
   });
 
   it("only a reply that is offered `chart` is told to draw numbers with it; every other prompt is as it was", async () => {

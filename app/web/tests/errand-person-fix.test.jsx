@@ -38,7 +38,7 @@ const chip = () => document.querySelector(".composer .errand-reply-chip");
 const type = (text) => fireEvent.change(box(), { target: { value: text } });
 const sendButton = () => within(document.querySelector(".composer")).getByRole("button", { name: "发送" });
 const hints = () => [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent);
-const removeChip = () => click(within(chip()).getByRole("button", { name: "取消回复 阿波 的问题" }));
+const removeChip = () => click(within(chip()).getByRole("button", { name: "取消回复阿波的问题" }));
 const deferred = () => {
   let resolve;
   let reject;
@@ -83,7 +83,7 @@ describe("ROOT — where a reply goes is a card's id, chosen once and kept", () 
     expect(chip()).toBeNull();
     await click(sendButton());
     expect("errandReplyOf" in app.api.sendMessage.mock.calls[0][1]).toBe(false);
-    expect(chip().textContent).toContain("回复 阿波 的问题");
+    expect(chip().textContent).toContain("回复阿波的问题");
   });
 
   it("(review 5) the choice is kept with the draft: the chip taken off stays off over a switch to Contacts and back", async () => {
@@ -112,7 +112,7 @@ describe("ROOT — where a reply goes is a card's id, chosen once and kept", () 
     expect(within(questionCard()).queryByRole("button", { name: "回复这个问题" })).toBeNull();
     await removeChip();
     await click(within(questionCard()).getByRole("button", { name: "回复这个问题" }));
-    expect(chip().textContent).toContain("回复 阿波 的问题");
+    expect(chip().textContent).toContain("回复阿波的问题");
     expect(document.activeElement).toBe(box());
     expect(within(questionCard()).queryByRole("button", { name: "回复这个问题" })).toBeNull();
     type("好呀");
@@ -192,7 +192,7 @@ describe("ROOT — where a reply goes is a card's id, chosen once and kept", () 
     await removeChip();
     await click(screen.getByRole("button", { name: "改一下" }));
     expect(box().value).toBe("好的");
-    expect(chip().textContent).toContain("回复 阿波 的问题");
+    expect(chip().textContent).toContain("回复阿波的问题");
     expect(document.querySelector(".composer .reply-chip:not(.errand-reply-chip)")).toBeTruthy();
     await click(sendButton());
     expect(api.sendMessage.mock.calls[1][1]).toMatchObject({ text: "好的", errandReplyOf: E1, replyToSeq: 2 });
@@ -433,7 +433,7 @@ const personCard = (fields = {}) => ({
   close: null,
   ...fields,
 });
-const cardMsg = (seq, card) => notice(A1, seq, "托办：小助手 去问 小安", { event: "errand", actorId: AG1, errandId: E1, card });
+const cardMsg = (seq, card) => notice(A1, seq, "托办：小助手去问小安", { event: "errand", actorId: AG1, errandId: E1, card });
 async function openAX(messages) {
   const record = agentOf(AG1, { model: SITE_FREE });
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
@@ -458,7 +458,7 @@ describe("(review 9) A's preview card for a friend", () => {
 
   it("with `target` null the head is neutral: the name as asked, neither 「Agent」 nor 「好友」", async () => {
     await openAX([ASK, cardMsg(2, personCard({ target: null, targetName: "小安" }))]);
-    expect(head(2)).toEqual(["发给 小安"]);
+    expect(head(2)).toEqual(["发给小安"]);
     expect(li(2).querySelector(".errand-head").textContent).not.toMatch(/Agent|好友/);
   });
 });

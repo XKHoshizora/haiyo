@@ -38,15 +38,13 @@ import {
   WITHDRAW,
 } from "../data/friendCopy.js";
 import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
-import { eligibleFriends, friendChatOf, socialOn } from "../state/social.js";
+import { eligibleFriends, friendChatOf, groupFull, socialOn } from "../state/social.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { socialAction, useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
 import { groupMembers } from "../state/nameOrder.js";
-
-const groupFull = (speakers) => speakers >= 500;
 
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
 function AgentPicker({ conv, onClose }) {

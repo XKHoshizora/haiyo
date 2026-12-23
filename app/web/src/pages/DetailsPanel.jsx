@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { agentDeleted, convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
-import { blockedMe, iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
+import { iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
 import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason, Switch } from "../ui/primitives.jsx";
 import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
@@ -59,7 +59,6 @@ export function DetailsPanel({ conv }) {
   const visitorOf = isSocialConv(conv) && !agentGroup && !isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const watchedAgent = isObserved(conv) && !agentGroup && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const blocked = conv.type === "human" && iBlocked(state, other);
-  const blockedByThem = conv.type === "human" && blockedMe(state, other);
   const deleted = agentChat && agentDeleted(state, conv);
   // My Agent's own conversation: its model, switched right here (as in the header), once its record is loaded.
   const myAgent = agentChat ? state.agents[conv.agentId] : null;
@@ -153,13 +152,12 @@ export function DetailsPanel({ conv }) {
           {group && <Btn onClick={() => dispatch({ type: "nav", patch: { view: "profile", profileTab: "members", detailsOpen: false } })}>打开群资料</Btn>}
           {conv.type === "human" && <Btn onClick={() => go({ section: "contacts", contactId: other })}>查看联系人卡片</Btn>}
           {conv.type === "human" && (
-            <Btn variant={blocked ? "ghost" : "danger"} onClick={() => setBlockOpen(true)}>{blocked ? "解除我的拉黑" : "拉黑此用户"}</Btn>
+            <Btn variant={blocked ? "ghost" : "danger"} onClick={() => setBlockOpen(true)}>{blocked ? "解除拉黑" : "拉黑"}</Btn>
           )}
-          {conv.type === "human" && blockedByThem && <Reason>对方拉黑了你，只能由对方解除。</Reason>}
           {/* 举报 (migration 150): the person of this direct chat, or this group — the store's report dialog (ReportModal.jsx). */}
-          {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报此用户</Btn>}
+          {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报</Btn>}
           {group && conv.myRole !== "observer" && (
-            <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报这个群</Btn>
+            <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报</Btn>
           )}
           {agentChat && <Btn onClick={() => go({ section: "agents", agentId: other, agentView: "detail", agentTab: "profile" })}>管理这个 Agent</Btn>}
           {agentChat && !deleted && <Btn onClick={() => setTopicOpen(true)}>开始新话题</Btn>}

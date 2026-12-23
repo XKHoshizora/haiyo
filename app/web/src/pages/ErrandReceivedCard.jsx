@@ -64,7 +64,7 @@ export function ErrandReceivedCard({ msg, conv }) {
   const names = receivedNames(state, conv, card);
   const s = typeof card.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null;
   const ending = receivedState(card, names);
-  const open = card.state !== "ended";
+  const open = card.state === "open";
   const link = s && (ending ? ending.link : true);
   // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): X's mark stands beside X only when the visitor X is external; the
   // card's supplied `external` ({agentId, product, processor}) is attributed to X when it names X, or to Y (this conversation's own Agent)
@@ -83,7 +83,7 @@ export function ErrandReceivedCard({ msg, conv }) {
         {open && <p className="sr-only errand-received-text">{receivedText(names)}</p>}
         <ErrandHead name={names.x} line1={receivedWho(names)} line2={receivedWhy(names)} wrap hidden={open} external={x ? { product: x.product } : null} />
         {company && <p className="muted errand-company">{company}</p>}
-        {/* (Once it ended, the card no longer invites me to write there: it says how it ended.) */}
+        {/* (Once it is done or ended, the card no longer invites me to write there: it says how it closed.) */}
         {open && (
           <p className="errand-body errand-received-body" aria-hidden="true">
             {RECEIVED_SAY_THERE}

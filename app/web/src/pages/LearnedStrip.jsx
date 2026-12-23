@@ -22,9 +22,9 @@ export const HOW = { add: "新记下", replace: "改过", manual: "你写的" };
 /** 撤销 takes back the whole change: said when it wrote more than this one note. */
 export const undoLabel = (n) => (n > 1 ? `撤销这次记下的 ${n} 条` : "撤销");
 
-function LearnedRow({ agentId, item, together, after }) {
+function LearnedRow({ agentId, item, together, memory }) {
   const { actions } = useStore();
-  const { pending, error, write } = useRowWrite({ after, refused: after });
+  const { pending, error, write } = useRowWrite({ after: memory.reload, refused: memory.reread });
   const textId = `learned-text-${item.kind}-${item.noteId}`;
   return (
     <li className="memory-row" data-learned-id={item.noteId}>
@@ -43,7 +43,7 @@ function LearnedRow({ agentId, item, together, after }) {
             {undoLabel(together)}
           </Btn>
         )}
-        <DeleteButton icon disabled={pending} describedBy={textId} onDelete={() => write(() => actions.deleteMemoryNote(item.kind === "self" ? agentId : null, item.noteId))} />
+        <DeleteButton icon disabled={pending} describedBy={textId} onDelete={() => write(() => actions.deleteMemoryNote(item.kind === "self" ? agentId : null, item.noteId, item.updatedAt))} />
       </div>
     </li>
   );
@@ -54,9 +54,9 @@ export const noticedTitle = (name) => `${name}留意到了，还没照着做`;
 /** My own words it comes from; nothing when none of them is left to show. */
 export const saidLine = (said) => (said.length === 0 ? "" : `你说过${said.map((s) => `「${s}」`).join("")}`);
 
-function MannerRow({ agentId, manner, active, after }) {
+function MannerRow({ agentId, manner, active, memory }) {
   const { actions } = useStore();
-  const { pending, error, write } = useRowWrite({ after, refused: after });
+  const { pending, error, write } = useRowWrite({ after: memory.reload, refused: memory.reread });
   const textId = `manner-text-${manner.id}`;
   const said = saidLine(manner.said);
   const button = (label, call) => (
@@ -85,14 +85,14 @@ function MannerRow({ agentId, manner, active, after }) {
   );
 }
 
-function Manners({ agent, title, manners, active = false, after }) {
+function Manners({ agent, title, manners, active = false, memory }) {
   if (manners.length === 0) return null;
   return (
     <>
       <h4>{title}</h4>
       <ul className="memory-rows" aria-label={title}>
         {manners.map((m) => (
-          <MannerRow key={m.id} agentId={agent.id} manner={m} active={active} after={after} />
+          <MannerRow key={m.id} agentId={agent.id} manner={m} active={active} memory={memory} />
         ))}
       </ul>
     </>
@@ -131,14 +131,14 @@ export function LearnedStrip({ agent, memory }) {
         <>
           <ul className="memory-rows">
             {learned.items.map((item) => (
-              <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} after={memory.reload} />
+              <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} memory={memory} />
             ))}
           </ul>
           <p className="muted learned-scope">{learnedScope(learned.keepDays)}</p>
         </>
       )}
-      <Manners agent={agent} title={MANNERS_TITLE} manners={learned.manners.active} active after={memory.reload} />
-      <Manners agent={agent} title={noticedTitle(agent.name)} manners={learned.manners.watching} after={memory.reload} />
+      <Manners agent={agent} title={MANNERS_TITLE} manners={learned.manners.active} active memory={memory} />
+      <Manners agent={agent} title={noticedTitle(agent.name)} manners={learned.manners.watching} memory={memory} />
     </section>
   );
 }

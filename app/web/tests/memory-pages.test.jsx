@@ -6,7 +6,7 @@ import "./markdown-ready.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, elapse, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
@@ -57,16 +57,21 @@ function service({ notes = [], hearsay = [], permits = [], limit = 100, hearsayL
     s.notes.unshift(made);
     return made;
   };
-  const patch = (id, body) => {
+  // A write carries the version of the note the page shows: another one is refused, as the real service does.
+  const asShown = (id, updatedAt) => {
     const found = s.notes.find((x) => x.id === id);
     if (!found) throw apiError(404, "not_found");
-    Object.assign(found, body);
-    return structuredClone(found);
+    if (updatedAt !== undefined && updatedAt !== found.updatedAt) throw apiError(409, "note_changed");
+    return found;
   };
-  const remove = (id) => {
+  const patch = (id, { updatedAt, ...body }) => structuredClone(Object.assign(asShown(id, updatedAt), body, { updatedAt: s.write() }));
+  const remove = (id, updatedAt) => {
+    asShown(id, updatedAt);
     s.notes = s.notes.filter((x) => x.id !== id);
     return null;
   };
+  /** The time of a write: every one is later than the last. */
+  s.write = () => new Date(Date.parse(when(11)) + (n += 1)).toISOString();
   s.api = {
     getMe: vi.fn(async () => ({ ...ME, newNotes: "auto", memoryModel: null, memoryModelUsable: true })),
     updateNewNotes: vi.fn(async () => ({})),
@@ -85,11 +90,11 @@ function service({ notes = [], hearsay = [], permits = [], limit = 100, hearsayL
     }),
     addMemoryNote: vi.fn(async (body) => add(body)),
     patchMemoryNote: vi.fn(async (id, body) => patch(id, body)),
-    deleteMemoryNote: vi.fn(async (id) => remove(id)),
+    deleteMemoryNote: vi.fn(async (id, updatedAt) => remove(id, updatedAt)),
     getAgentMemory: vi.fn(async () => agentRoom()),
     addAgentMemoryNote: vi.fn(async (_agent, body) => add(body)),
     patchAgentMemoryNote: vi.fn(async (_agent, id, body) => patch(id, body)),
-    deleteAgentMemoryNote: vi.fn(async (_agent, id) => remove(id)),
+    deleteAgentMemoryNote: vi.fn(async (_agent, id, updatedAt) => remove(id, updatedAt)),
     deleteHearsay: vi.fn(async (_agent, id) => {
       s.hearsay = s.hearsay.filter((x) => x.id !== id);
       return null;
@@ -221,11 +226,11 @@ describe("the 关于我 room on the Settings page", () => {
     const svc = service({ notes: [note("a", "我不吃辣"), note("b", "我的病史", { vault: true })] });
     await openPalace(svc);
     await click(within(rowWith(room("关于我"), "我不吃辣")).getByRole("button", { name: "放进保险箱" }));
-    expect(svc.api.patchMemoryNote).toHaveBeenCalledWith("a", { vault: true });
+    expect(svc.api.patchMemoryNote).toHaveBeenCalledWith("a", { vault: true, updatedAt: when(10) });
     expect(rowWith(room("关于我").querySelector(".memory-vault"), "我不吃辣")).toBeTruthy();
     expect(inRoom("关于我").getByText("保险箱 · 2 条")).toBeTruthy();
     await click(within(rowWith(room("关于我"), "我的病史")).getByRole("button", { name: "取出" }));
-    expect(svc.api.patchMemoryNote).toHaveBeenLastCalledWith("b", { vault: false });
+    expect(svc.api.patchMemoryNote).toHaveBeenLastCalledWith("b", { vault: false, updatedAt: when(10) });
     expect(rowWith(room("关于我").querySelector(".memory-open"), "我的病史")).toBeTruthy();
   });
 
@@ -273,7 +278,7 @@ describe("the 关于我 room on the Settings page", () => {
     await click(within(rowWith(room("关于我"), "我不吃辣")).getByRole("button", { name: "编辑" }));
     typeInto(inRoom("关于我").getByLabelText("编辑这条笔记"), " 我不吃香菜 ");
     await click(inRoom("关于我").getByRole("button", { name: "保存" }));
-    expect(svc.api.patchMemoryNote).toHaveBeenCalledWith("a", { text: "我不吃香菜" });
+    expect(svc.api.patchMemoryNote).toHaveBeenCalledWith("a", { text: "我不吃香菜", updatedAt: when(10) });
     expect(rowWith(room("关于我"), "我不吃香菜")).toBeTruthy();
     await click(within(rowWith(room("关于我"), "我不吃香菜")).getByRole("button", { name: "编辑" }));
     typeInto(inRoom("关于我").getByLabelText("编辑这条笔记"), "别的");
@@ -294,10 +299,10 @@ describe("the 关于我 room on the Settings page", () => {
     const svc = service({ notes: [note("a", "我不吃辣"), note("b", "我的病史", { vault: true })] });
     await openPalace(svc);
     await del(rowWith(room("关于我"), "我不吃辣"));
-    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("a");
+    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("a", when(10));
     expect(rowWith(room("关于我"), "我不吃辣")).toBeUndefined();
     await del(rowWith(room("关于我"), "我的病史"));
-    expect(svc.api.deleteMemoryNote).toHaveBeenLastCalledWith("b");
+    expect(svc.api.deleteMemoryNote).toHaveBeenLastCalledWith("b", when(10));
     expect(inRoom("关于我").getByText("保险箱 · 0 条")).toBeTruthy();
   });
 
@@ -410,6 +415,127 @@ describe("the 关于我 room on the Settings page", () => {
     await del(rowWith(room("关于我"), "我不吃辣"));
     expect(svc.api.listMemoryNotes.mock.calls.length).toBeGreaterThan(1);
     expect(rowWith(room("关于我"), "我不吃辣")).toBeUndefined();
+  });
+
+  describe("a note that is another by now", () => {
+    /** Another device, or a review, wrote it. */
+    const elsewhere = (svc, id, fields) => Object.assign(svc.notes.find((x) => x.id === id), fields, { updatedAt: svc.write() });
+    const box = () => inRoom("关于我").getByLabelText("编辑这条笔记");
+    const edit = async (text, typed) => {
+      await click(within(rowWith(room("关于我"), text)).getByRole("button", { name: "编辑" }));
+      typeInto(box(), typed);
+    };
+    const save = () => click(inRoom("关于我").getByRole("button", { name: "保存" }));
+    const reviewed = { type: "message", message: { conversationId: "c-other", seq: 9, kind: "system", system: { event: "memory_changed", changeId: "c9", lines: [], status: "applied" } } };
+
+    it("an edit of it writes nothing: the row says so and shows it as it is now, what I typed stays, and saving again writes that", async () => {
+      const svc = service({ notes: [note("a", "住在北京")] });
+      await openPalace(svc);
+      await edit("住在北京", "住在北京朝阳");
+      elsewhere(svc, "a", { text: "住在上海" });
+      await save();
+      expect(svc.notes[0].text).toBe("住在上海");
+      expect(inRoom("关于我").getByRole("alert").textContent).toBe("这条刚刚在别处变过，所以这次没有改动。上面是现在的内容，还要这样做就再点一次。");
+      expect(inRoom("关于我").getByText("刚刚在别处变过，现在是：住在上海")).toBeTruthy();
+      expect(box().value).toBe("住在北京朝阳");
+      await save();
+      expect(svc.notes[0].text).toBe("住在北京朝阳");
+      expect(rowWith(room("关于我"), "住在北京朝阳")).toBeTruthy();
+      expect(inRoom("关于我").queryByRole("alert")).toBeNull();
+      expect(mainText()).not.toContain("现在是");
+    });
+
+    it("the lock, 取出 and 删除 leave it alone too, and show it as it is now", async () => {
+      const svc = service({ notes: [note("a", "住在北京"), note("b", "我的病史", { vault: true })] });
+      await openPalace(svc);
+      elsewhere(svc, "a", { text: "住在上海" });
+      await del(rowWith(room("关于我"), "住在北京"));
+      expect(svc.notes.map((x) => x.text)).toEqual(["住在上海", "我的病史"]);
+      expect(within(rowWith(room("关于我"), "住在上海")).getByRole("alert").textContent).toMatch(/^这条刚刚在别处变过/);
+      elsewhere(svc, "b", { text: "病好了" });
+      await click(within(rowWith(room("关于我"), "我的病史")).getByRole("button", { name: "取出" }));
+      expect(rowWith(room("关于我").querySelector(".memory-vault"), "病好了")).toBeTruthy();
+      await del(rowWith(room("关于我"), "住在上海"));
+      expect(svc.notes.map((x) => x.text)).toEqual(["病好了"]);
+    });
+
+    it("the page reads the room again when a review changed my notes; while a note is being edited that waits, and nothing typed is lost", async () => {
+      const svc = service({ notes: [note("a", "住在北京"), note("b", "喜欢喝茶")] });
+      const { transport } = await openPalace(svc);
+      elsewhere(svc, "a", { text: "住在上海" });
+      await push(transport, reviewed);
+      expect(rowWith(room("关于我"), "住在上海")).toBeTruthy();
+
+      await edit("喜欢喝茶", "喜欢喝红茶");
+      const reads = svc.api.listMemoryNotes.mock.calls.length;
+      elsewhere(svc, "a", { text: "住在广州", vault: true });
+      await push(transport, reviewed);
+      expect(svc.api.listMemoryNotes.mock.calls.length).toBe(reads);
+      expect(box().value).toBe("喜欢喝红茶");
+      await click(inRoom("关于我").getByRole("button", { name: "取消" }));
+      expect(rowWith(room("关于我").querySelector(".memory-vault"), "住在广州")).toBeTruthy();
+    });
+
+    it("after a break in the connection the room is read again: what happened meanwhile was told to nobody here", async () => {
+      const svc = service({ notes: [note("a", "住在北京")] });
+      const app = await openPalace(svc);
+      await act(async () => app.transport.socket.drop(1006));
+      elsewhere(svc, "a", { text: "住在上海" });
+      await act(async () => app.timers.advance(60_000));
+      await flush();
+      expect(rowWith(room("关于我"), "住在上海")).toBeTruthy();
+    });
+
+    it("a reading that news asked for and that failed claims no save, and 重试 reads it", async () => {
+      const svc = service({ notes: [note("a", "住在北京")] });
+      const { transport } = await openPalace(svc);
+      elsewhere(svc, "a", { text: "住在上海" });
+      svc.api.listMemoryNotes.mockRejectedValueOnce(apiError(500, "internal"));
+      await push(transport, reviewed);
+      await flush();
+      expect(room("关于我").querySelector(".memory-stale").textContent).toBe("列表没刷新出来，看到的可能不是最新的。 重试");
+      await click(inRoom("关于我").getByRole("button", { name: "重试" }));
+      expect(rowWith(room("关于我"), "住在上海")).toBeTruthy();
+      expect(room("关于我").querySelector(".memory-stale")).toBeNull();
+    });
+
+    it("an Agent's own notes are read again too", async () => {
+      const svc = service({ notes: [note("a", "回答要短")] });
+      const { transport } = await openAgentPalace(svc);
+      elsewhere(svc, "a", { text: "回答要长" });
+      await push(transport, reviewed);
+      expect(mainText()).toContain("回答要长");
+    });
+
+    it("one gone while I was editing it: what I wrote is still there, to add as a new one or to let go", async () => {
+      const svc = service({ notes: [note("a", "住在北京"), note("b", "喜欢喝茶")] });
+      await openPalace(svc);
+      await edit("住在北京", "住在北京朝阳");
+      svc.notes = svc.notes.filter((x) => x.id !== "a");
+      await save();
+      expect(inRoom("关于我").getByRole("status").textContent).toContain("刚才在改的那条已经不在了。你写的是：「住在北京朝阳」");
+      await click(inRoom("关于我").getByRole("button", { name: "加成新的一条" }));
+      expect(svc.notes.map((x) => x.text)).toEqual(["住在北京朝阳", "喜欢喝茶"]);
+      expect(inRoom("关于我").queryByRole("status")).toBeNull();
+      await edit("喜欢喝茶", "喜欢喝红茶");
+      svc.notes = [];
+      await save();
+      await click(inRoom("关于我").getByRole("button", { name: "不要了" }));
+      expect(inRoom("关于我").queryByRole("status")).toBeNull();
+    });
+
+    it("moved into the vault while I was editing it: its box stays open with what I typed, and says why it was not saved", async () => {
+      const svc = service({ notes: [note("a", "住在北京")] });
+      await openPalace(svc);
+      await edit("住在北京", "住在北京朝阳");
+      elsewhere(svc, "a", { vault: true });
+      await save();
+      const vault = within(room("关于我").querySelector(".memory-vault"));
+      expect(vault.getByLabelText("编辑这条笔记").value).toBe("住在北京朝阳");
+      expect(vault.getByText("刚刚在别处变过，现在是：住在北京")).toBeTruthy();
+      await save();
+      expect(svc.notes[0]).toMatchObject({ text: "住在北京朝阳", vault: true });
+    });
   });
 
   it("a room that cannot be loaded says so", async () => {
@@ -542,22 +668,20 @@ describe("新记下的内容", () => {
   });
 });
 
-describe("作息", () => {
+describe("什么时候记", () => {
   const meWith = (extra) => vi.fn(async () => ({ ...ME, newNotes: "auto", memoryModel: null, memoryModelUsable: true, ...extra }));
-  const dreamBox = () => inMain().getByRole("switch", { name: "入梦" });
+  const dreamBox = () => inMain().getByRole("switch", { name: "每天整理一次" });
 
-  it("is a section above 新记下的内容: the line 小憩 with its helper and no control, and the switch 入梦 with its helper", async () => {
+  it("is a section above 新记下的内容: what happens after every chat, in one line with no control, and the switch 每天整理一次 with its helper", async () => {
     const svc = service({ over: { getMe: meWith({ dream: true }) } });
     await openPalace(svc);
-    const section = inMain().getByRole("region", { name: "作息" });
-    expect(within(section).getByRole("heading", { name: "作息" })).toBeTruthy();
+    const section = inMain().getByRole("region", { name: "什么时候记" });
+    expect(within(section).getByRole("heading", { name: "什么时候记" })).toBeTruthy();
     expect(section.compareDocumentPosition(inMain().getByLabelText("新记下的内容")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(section).getByText("小憩")).toBeTruthy();
-    // No control, and the row says why: it is always on (a gap beside 入梦's switch would read as a missing one).
-    expect(within(section).getByText("一直开着")).toBeTruthy();
+    // (Always on: a sentence, not a row, so that no switch seems to be missing beside it.)
     expect(within(section).getByText("聊完一段后，Agent 会回想刚才的对话，记下值得留的事。")).toBeTruthy();
     expect(within(section).getAllByRole("switch")).toHaveLength(1);
-    // The switch, and the language's select below it: no control for 小憩.
+    // The switch, and the language's select below it: no control for what is always on.
     expect(section.querySelectorAll("input, select, button")).toHaveLength(2);
     expect(within(section).getByText("你休息的时候，Agent 会把这一天记下的整理一遍：合并重复的，分清一时的情绪和长久的事。")).toBeTruthy();
     expect(dreamBox().checked).toBe(true);
@@ -629,12 +753,12 @@ describe("记忆用的语言", () => {
   };
   const NAMES = ["简体中文", "繁體中文", "日本語", "English", "한국어", "Français", "Deutsch", "Español", "Português", "Русский", "Italiano", "Tiếng Việt", "ไทย", "Bahasa Indonesia"];
 
-  it("is a select in 作息 under 入梦: 自动 first, then the languages by their own names, with its helper", async () => {
+  it("is a select in 什么时候记 under 每天整理一次: 自动 first, then the languages by their own names, with its helper", async () => {
     const svc = service({ over: { getMe: meWith({ dream: true }) } });
     await openPalace(svc);
-    const section = inMain().getByRole("region", { name: "作息" });
+    const section = inMain().getByRole("region", { name: "什么时候记" });
     expect(within(section).getByLabelText("记忆用的语言")).toBe(pick());
-    expect(inMain().getByRole("switch", { name: "入梦" }).compareDocumentPosition(pick()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(inMain().getByRole("switch", { name: "每天整理一次" }).compareDocumentPosition(pick()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(optionsOf(pick()).map(([, text]) => text)).toEqual(["自动", ...NAMES]);
     expect(within(section).getByText("Agent 记下的笔记统一用这种语言写；名字和原话保留原文。")).toBeTruthy();
     expect(pick().value).toBe("auto");
@@ -914,14 +1038,14 @@ describe("用哪个模型整理记忆", () => {
     expect(picker().compareDocumentPosition(inMain().getByLabelText("新记下的内容")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(picker().compareDocumentPosition(room("关于我")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(picker().getAttribute("aria-haspopup")).toBe("dialog");
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
     await click(picker());
     const first = list().querySelector('[role="option"]');
-    expect(rowName(first)).toBe("站点的模型（已校准）");
+    expect(rowName(first)).toBe("站点的模型（推荐）");
     expect(first.getAttribute("aria-checked")).toBe("true");
     // Memory the site pays for runs only on its free models: a paid one is shown and cannot be chosen, saying why.
     expect(pickerTabsShown(rowText)).toEqual([
-      ["Haiyo 提供", ["站点的模型（已校准）", "小模型", "(大模型)"]],
+      ["Haiyo 提供", ["站点的模型（推荐）", "小模型", "(大模型)"]],
       ["我的 OpenAI", ["gpt-x", "plain", "(tiny)"]],
     ]);
     const paid = rowNamed("大模型");
@@ -930,7 +1054,7 @@ describe("用哪个模型整理记忆", () => {
     await click(rowNamed("大模型"));
     expect(list()).not.toBeNull();
     expect(svc.api.updateMemoryModel).not.toHaveBeenCalled();
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
     // Settings: the way to my providers, the menu's gear (no text button under the field).
     expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
     expect(within(picker().closest(".field")).queryAllByRole("button", { name: "管理供应商" }).filter((b) => !pickerPanel().contains(b))).toEqual([]);
@@ -955,9 +1079,9 @@ describe("用哪个模型整理记忆", () => {
     expect(picker().textContent).toBe("gpt-x");
     await choose("小模型");
     expect(svc.api.updateMemoryModel).toHaveBeenLastCalledWith({ source: "site", id: "free-1" });
-    await choose("站点的模型（已校准）");
+    await choose("站点的模型（推荐）");
     expect(svc.api.updateMemoryModel).toHaveBeenLastCalledWith(null);
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
   });
 
   it("a refused change goes back to the stored choice and says so", async () => {
@@ -970,7 +1094,7 @@ describe("用哪个模型整理记忆", () => {
     });
     await openPalace(svc);
     await choose("gpt-x");
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
     expect(document.querySelector(".toast")).toBeTruthy();
   });
 
@@ -978,7 +1102,7 @@ describe("用哪个模型整理记忆", () => {
     const svc = keeping({ memoryModel: OWN, memoryModelUsable: false });
     await openPalace(svc);
     expect(inMain().getByText("选的模型现在用不了，记忆暂时不会更新。")).toBeTruthy();
-    await choose("站点的模型（已校准）");
+    await choose("站点的模型（推荐）");
     expect(inMain().queryByText("选的模型现在用不了，记忆暂时不会更新。")).toBeNull();
   });
 
@@ -1059,7 +1183,7 @@ describe("an Agent's page: its own notes and what it heard", () => {
     await openAgentPalace(svc);
     const scope = inRoom("小助手自己的笔记");
     await click(within(rowWith(room("小助手自己的笔记"), "它学到的事")).getByRole("button", { name: "放进保险箱" }));
-    expect(svc.api.patchAgentMemoryNote).toHaveBeenCalledWith(AG1, "a", { vault: true });
+    expect(svc.api.patchAgentMemoryNote).toHaveBeenCalledWith(AG1, "a", { vault: true, updatedAt: when(10) });
     typeInto(scope.getByLabelText("新的笔记"), "新学的");
     await click(scope.getByRole("button", { name: "添加" }));
     expect(svc.api.addAgentMemoryNote).toHaveBeenCalledWith(AG1, { text: "新学的" });
@@ -1068,7 +1192,7 @@ describe("an Agent's page: its own notes and what it heard", () => {
     await click(scope.getByRole("button", { name: "添加" }));
     expect(svc.api.addAgentMemoryNote).toHaveBeenLastCalledWith(AG1, { text: "不外传的", vault: true });
     await del(rowWith(room("小助手自己的笔记"), "新学的"));
-    expect(svc.api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, expect.any(String));
+    expect(svc.api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, expect.any(String), expect.any(String));
     expect(svc.api.addMemoryNote).not.toHaveBeenCalled();
   });
 
@@ -1238,7 +1362,7 @@ describe("fix round 1", () => {
     expect(sure.textContent).toBe("确定删除？");
     expect(svc.api.deleteMemoryNote).not.toHaveBeenCalled();
     await click(sure);
-    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("a");
+    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("a", when(10));
   });
 
   it("the confirmation goes back by itself after 4 seconds, on blur and on Escape", async () => {

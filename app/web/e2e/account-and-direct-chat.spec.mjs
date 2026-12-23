@@ -27,7 +27,7 @@ async function expectMailPage(page, noMailTitle, link) {
   await expect(page.getByText(other)).toHaveCount(0);
 }
 
-/** /register → the inbox's verification link → /verify → sign in. Resolves with the page's WebSocket. */
+/** /register → the inbox's verification link, opened in the same browser: the app, with no password asked. Resolves with the page's WebSocket. */
 async function signUp(page, identity) {
   await page.goto("/register");
   await page.getByLabel("邀请码").fill(await mintInvite());
@@ -41,13 +41,11 @@ async function signUp(page, identity) {
   await page.getByRole("button", { name: "注册", exact: true }).click();
   await expectMailPage(page, "验证邮箱", "验证链接");
 
-  await page.goto(await mailLink(identity.email, "verify_email"));
-  await expect(page.getByRole("heading", { name: "邮箱已验证" })).toBeVisible();
-  await page.getByRole("link", { name: "去登录" }).click();
-
+  const link = await mailLink(identity.email, "verify_email");
   const socket = page.waitForEvent("websocket", (ws) => new URL(ws.url()).pathname === "/api/ws");
-  await signInUi(page, identity);
+  await page.goto(link);
   await expect(rail(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
   return socket;
 }
 

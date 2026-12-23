@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MANNERS_HEADING } from "../src/agents/runtime/prompt.ts";
 import type { Question } from "../src/judge/client.ts";
 import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches, standingQuestions, wishQuestions } from "../src/memory/manner-questions.ts";
-import { parseOps } from "../src/memory/ops.ts";
+import { MAX_OPS, parseOps } from "../src/memory/ops.ts";
 import { settled } from "../src/memory/stats.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -665,8 +665,8 @@ describe("parseOps", () => {
   });
 
   it("not offered, a `manner` is an operation like any unknown one: it takes one of the answer's places, as before slice 1", () => {
-    const adds = Array.from({ length: 8 }, (_, i) => ({ op: "add", kind: "owner", text: `第${i}件事` }));
-    expect(parseOps(ops(complaint("o1", "shorter", "短一点"), ...adds), new Set())).toHaveLength(7);
-    expect(parseOps(ops(complaint("o1", "shorter", "短一点"), ...adds), new Set(), [], new Map(), { lines, refs })).toHaveLength(9);
+    const adds = Array.from({ length: MAX_OPS }, (_, i) => ({ op: "add", kind: "owner", text: `第${i}件事` }));
+    expect(parseOps(ops(complaint("o1", "shorter", "短一点"), ...adds), new Set())).toHaveLength(MAX_OPS - 1);
+    expect(parseOps(ops(complaint("o1", "shorter", "短一点"), ...adds), new Set(), [], new Map(), { lines, refs })).toHaveLength(MAX_OPS + 1);
   });
 });

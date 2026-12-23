@@ -10,7 +10,7 @@ import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInv
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { AgentGroupBar } from "./AgentFriends.jsx";
 import { Pills } from "../ui/Pills.jsx";
-import { AddMemberModal, LeaveModal, LeaveNotice, RemoveMemberModal } from "./GroupModals.jsx";
+import { AddMemberModal, LeaveModal, RemoveMemberModal } from "./GroupModals.jsx";
 import { MemberSheet, memberOpens } from "./PersonProfile.jsx";
 import { useAction } from "./useAction.js";
 import { ChevronLeft } from "../icons.js";
@@ -69,7 +69,7 @@ function Members({ conv }) {
       </ul>
       <div className="stack-actions">
         <Btn variant="primary" onClick={() => setDialog({ kind: "add" })}>添加成员</Btn>
-        <Reason>只能添加你的好友和你自己的 Agent，和你有拉黑关系的人除外。群里最多 500 人。</Reason>
+        <Reason>只能添加你的好友和你自己的 Agent，群里最多 500 人。</Reason>
       </div>
       {dialog?.kind === "add" && <AddMemberModal conv={conv} onClose={() => setDialog(null)} />}
       {dialog?.kind === "remove" && <RemoveMemberModal conv={conv} memberId={dialog.id} onClose={() => setDialog(null)} />}
@@ -167,13 +167,9 @@ function GroupSettings({ conv }) {
         <>
           <h3>我的操作</h3>
           <div className="stack-actions">
-            {!mineHere && <LeaveNotice conv={conv} />}
-            <div>
-              <Btn variant="danger" disabled={busy !== null} onClick={() => mineHere ? setLeaving(true) : leave(false)}>退出群聊</Btn>
-              {!mineHere && <Reason>退出后你不会再收到这个群的消息，也看不到群里的历史消息。</Reason>}
-            </div>
+            <Btn variant="danger" disabled={busy !== null} onClick={() => setLeaving(true)}>退出群聊</Btn>
           </div>
-          {leaving && mineHere && <LeaveModal conv={conv} busy={busy !== null} onLeave={leave} onClose={() => setLeaving(false)} />}
+          {leaving && <LeaveModal conv={conv} withAgents={mineHere} busy={busy !== null} onLeave={leave} onClose={() => setLeaving(false)} />}
         </>
       )}
     </>

@@ -927,10 +927,10 @@ function AgentDetail({ agent }) {
                             ["模型", <><LabLogo lab={modelLab(state, agent.model)} size={16} />{modelLabel(state, agent.model) ?? "未选择"}{agent.model && !agent.modelUsable && <Reason>{MODEL_GONE.sentence}</Reason>}</>],
                             ["思考程度", levelLabel(agentLevel(state, agent))],
                           ]),
-                      ["人格文档", agent.persona ? excerpt(agent.persona) : "未填写（会先在会话里问你几个问题）"],
+                      ["人设", agent.persona ? excerpt(agent.persona) : "未填写（会先在会话里问你几个问题）"],
                       ["私聊回复方式", agent.privateReply],
                       [groupMentionsQuestion(agent.name), groupMentionsLabel(agent)],
-                      ["一次接话最多花费", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
+                      ["和别的 Agent 聊天最多花", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
                       ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null)),
                       ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning) : null)),
                       ...appellationRows(agent),
@@ -939,7 +939,6 @@ function AgentDetail({ agent }) {
                 </ProfileWithLook>
                 {/* (Keyed by the Agent: nothing open on one Agent's card is carried to another's — fix round 1, finding 3.) */}
                 {external && <ConnectionCard key={agent.id} agent={agent} />}
-                <Reason>人格文档只影响回复的方式，不授予任何权限。</Reason>
                 {live && (
                   <div className="stack-actions row-actions">
                     <Btn variant="danger" onClick={() => setDeleting(true)}>

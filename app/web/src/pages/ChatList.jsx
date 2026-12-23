@@ -5,6 +5,7 @@ import { quiet, convTitle, entity, lastPreview, listedConvs, listUnread, TYPE_LA
 import { isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
+import { NetLine } from "../ui/NetLine.jsx";
 import { Pills } from "../ui/Pills.jsx";
 import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
@@ -23,13 +24,16 @@ const FILTERS = [
 
 export function ListHeader({ title, action }) {
   return (
-    <header className="list-head">
-      <p className="brand-name">{PRODUCT_NAME}</p>
-      <div className="list-title">
-        <h1>{title}</h1>
-        {action}
-      </div>
-    </header>
+    <>
+      <header className="list-head">
+        <p className="brand-name">{PRODUCT_NAME}</p>
+        <div className="list-title">
+          <h1>{title}</h1>
+          {action}
+        </div>
+      </header>
+      <NetLine />
+    </>
   );
 }
 

@@ -47,7 +47,7 @@ import { runSelfJob } from "./memory/self-writer.ts";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
-import { runReview } from "./memory/pipeline.ts";
+import { reviewOrAgain } from "./memory/pipeline.ts";
 import { setModelEntryMax } from "./memory/clean.ts";
 import { runUntell } from "./agents/tell/untell.ts";
 import { runCover } from "./memory/coverage.ts";
@@ -1092,7 +1092,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
               const pipeline = { db: deps.db, config, models: deps.models, judge: deps.judge, log: app.log, inFlight: memoryRuns, conversations: deps.conversations, pages: app.realtime, now: memoryAsked.now ?? Date.now };
               switch (job.kind) {
                 case "review":
-                  return runReview(pipeline, job, ctx);
+                  return reviewOrAgain(pipeline, job, ctx);
                 case "flags":
                   return runFlags(pipeline, job, ctx);
                 case "catchup":

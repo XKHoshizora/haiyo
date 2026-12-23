@@ -184,6 +184,9 @@ export function applyWaiting(state, agentId) {
   return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
+/** What my Agents know of me may be another than was last read: counted, so a memory page that is open reads its room again (pages/MemoryRoom.jsx). */
+export const applyMemoryNews = (state) => ({ ...state, memoryNews: (state.memoryNews ?? 0) + 1 });
+
 /**
  * The timers of a conversation changed (the service's `timers` push: set, moved on, stopped): counted per conversation and in all
  * (`*`), so the line under an answer (pages/Timers.jsx) and an Agent's page read them again. Nothing of a timer comes with it.
@@ -633,7 +636,6 @@ export function applyRemark(state, principalId, remark) {
     const changed = {
       friends: list(social.friends),
       blocked: list(social.blocked),
-      blockedBy: list(social.blockedBy),
       incoming: requests(social.incoming),
       outgoing: requests(social.outgoing),
     };
@@ -1122,7 +1124,7 @@ export function applyAgentContacts(state, contacts) {
 }
 
 export function applySocial(state, social) {
-  const named = social ? [...(social.friends ?? []), ...(social.blocked ?? []), ...(social.blockedBy ?? [])] : [];
+  const named = social ? [...(social.friends ?? []), ...(social.blocked ?? [])] : [];
   for (const r of [...(social?.incoming ?? []), ...(social?.outgoing ?? [])]) named.push(r?.principal);
   return { ...state, social, avatarVersions: raiseVersionsOf(state.avatarVersions, named) };
 }

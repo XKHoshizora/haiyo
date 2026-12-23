@@ -9,7 +9,7 @@ import { applyDream, vaultKey, type AppliedOp, type DreamOp, type StoredOp } fro
 import { memoryCall, memoryChoice, memoryModel, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { convertSystem, languageName, languageRule, type ConvertJob, type ConvertResult, type MemoryLanguage } from "./language.ts";
-import { hasExactly, MAX_OPS, operationList, parseAnswer } from "./ops.ts";
+import { hasExactly, operationList, parseAnswer } from "./ops.ts";
 import { dreamLines } from "./lines.ts";
 import { announce, errInfo, inLockedAgent, memoryNotice, reviewableAgent, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
 import { todayIn } from "./review.ts";
@@ -212,6 +212,8 @@ function convertInput(notes: ReadonlyArray<ExactNote>, kind: NoteKind, language:
 
 // --- what the answer may ask for -------------------------------------------------------------------------------------
 
+/** The most entries of a dream's answer that are looked at: what nobody asked for changes a room a little at a time. */
+const DREAM_OPS = 8;
 /** The most notes a dream's merge takes besides the one it writes into: four in all. */
 const MERGE_FROM_MAX = 3;
 
@@ -247,7 +249,7 @@ function one(raw: unknown, refs: ReadonlySet<string>): DreamOp | null {
 
 /**
  * The operations of a dream's answer: one JSON object `{"ops":[…]}`, bare or in a fenced block (ops.ts `parseAnswer`);
- * anything else answers `[]`. Of the first `MAX_OPS` entries only `merge`, `rewrite`, `split` and `lock` of exactly their
+ * anything else answers `[]`. Of the first `DREAM_OPS` entries only `merge`, `rewrite`, `split` and `lock` of exactly their
  * shapes are kept — no add, no bare remove, no unlock — with refs from `refs`, every text through `modelNote`; a note is named
  * by one op only (the first), so an op naming one already used, a merge of a note into itself or of more than four notes, or a
  * split into fewer than two or more than four parts is dropped. A conversion asks for `max` entries (a room's notes may be more than 8), only `ops`
@@ -255,10 +257,10 @@ function one(raw: unknown, refs: ReadonlySet<string>): DreamOp | null {
  */
 export function parseDreamOps(answer: string, refs: ReadonlySet<string>, only: { max?: number; ops?: ReadonlyArray<DreamOp["op"]> } = {}): DreamOp[] {
   try {
-    const list = operationList(answer);
+    const list = operationList(answer) ?? [];
     const named = new Set<string>();
     const ops: DreamOp[] = [];
-    for (const raw of list.slice(0, only.max ?? MAX_OPS)) {
+    for (const raw of list.slice(0, only.max ?? DREAM_OPS)) {
       const op = one(raw, refs);
       if (op === null || (only.ops && !only.ops.includes(op.op))) continue;
       const names = op.op === "merge" ? [op.into, ...op.from] : [op.ref];

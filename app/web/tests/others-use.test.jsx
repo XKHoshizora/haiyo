@@ -77,7 +77,7 @@ const goAgents = async () => {
   fireEvent.click(rail(/^Agent/));
   await flush();
 };
-const pointsBox = () => inMain().getByLabelText("每天的访客额度");
+const pointsBox = () => inMain().getByLabelText("别人每天能用的额度");
 const enter = (box) => fireEvent.keyDown(box, { key: "Enter" });
 const typeInto = (box, value) => fireEvent.change(box, { target: { value } });
 
@@ -119,7 +119,7 @@ describe("the settings row and the page", () => {
     expect(window.location.pathname).toBe("/settings/others");
     expect(document.title).toBe(`${NAME} · 设置 · Haiyo`);
     expect([...mainEl().querySelectorAll("h2")].map((h) => h.textContent)).toEqual([NAME]);
-    expect(inList().getByText("访客的每日额度和用量")).toBeTruthy();
+    expect(inList().getByText("别人每天最多用多少，今天用了多少")).toBeTruthy();
   });
 
   it("the sentence with the owner's one number (300 by default) and what it covers; today's use with the proactive part; who used it, by points", async () => {
@@ -130,7 +130,12 @@ describe("the settings row and the page", () => {
     const text = mainText();
     // One number for all of them, proactive replies included; an own key's reply counted at the service's number; replies under way finish.
     // (An answer without resetsAt names no time: never 零点, task TZ.)
-    expect(text).toContain("你所有的 Agent 合在一起算，主动回复的也算。「不花点数」的模型和自带密钥的模型不扣本站点数，每条回复按 6 点计，联网搜索另计。接入的 Agent 用密钥或由服务商付费时也计入额度，费用更高时按实际用量算。每天重新算。已经在回复的会照常回完，所以一天用的可能超过这个数。");
+    expect(text).toContain("你所有的 Agent 合在一起算。每天重新算。已经在回复的会照常回完，所以一天用的可能稍微超过这个数。");
+    // How it is counted is folded under the line one needs to decide.
+    const fold = mainEl().querySelector(".others-limit-sentence details");
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary").textContent).toBe("怎么算的");
+    expect(fold.querySelector("p").textContent).toBe("主动回复的也算。「不花点数」的模型和自带密钥的模型不扣本站点数，每条回复按 6 点计，联网搜索另计。接入的 Agent 用密钥或由服务商付费时也计入额度，费用更高时按实际用量算。");
     expect(text).toContain("今天已用额度 12.5 点（其中主动回复 2 点）");
     expect(text).toContain("小美");
     expect(text).toContain("@mei · 已用额度 8 点");
@@ -507,7 +512,7 @@ describe("people on the page: links to their profile only while Agent social is 
     const link = within(mainEl().querySelector(".others-people")).getByRole("link", { name: "小美" });
     expect(link.getAttribute("href")).toBe(`/contacts/${MEI.id}`);
     expect(mainText()).toContain("点名字进入对方的资料页，可以在那里停止往来。");
-    expect(mainText()).toContain("别人在群里 @ 你的 Agent、和你的 Agent 聊天，都算在访客额度里。");
+    expect(mainText()).toContain("别人和你的 Agent 聊天、在群里 @ 你的 Agent，费用都算你的。每天最多用多少，由你定。");
     expect(inMain().queryByRole("button", { name: /停止往来|恢复往来/ })).toBeNull();
     expect(calls.putBar).not.toHaveBeenCalled();
     expect(calls.deleteBar).not.toHaveBeenCalled();
@@ -523,7 +528,7 @@ describe("people on the page: links to their profile only while Agent social is 
       expect(mainText()).not.toContain("可以在那里停止往来");
       expect(mainText()).toContain("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。");
       expect(mainText()).not.toContain("重新添加");
-      expect(mainText()).toContain("别人在群里 @ 你的 Agent，都算在访客额度里。");
+      expect(mainText()).toContain("别人在群里 @ 你的 Agent，费用算你的。每天最多用多少，由你定。");
       expect(mainText()).not.toContain("聊天");
       expect(inMain().queryByRole("button", { name: /停止往来|恢复往来/ })).toBeNull();
       expect(calls.putBar).not.toHaveBeenCalled();
@@ -593,7 +598,7 @@ describe("people on the page: links to their profile only while Agent social is 
     expect(within(list).getByRole("link", { name: "小美" }).getAttribute("href")).toBe(`/contacts/${MEI.id}`);
     expect(list.textContent).toMatch(/@mei · (\d+年)?\d+月\d+日停止/);
     expect(inMain().queryAllByRole("button").map((b) => b.textContent)).not.toContain("恢复往来");
-    expect(mainText()).toContain("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。");
+    expect(mainText()).toContain("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。");
   });
 
   it("with the switch off and nobody stopped there is no stopped section; with it on and nobody stopped it says so", async () => {
@@ -602,6 +607,7 @@ describe("people on the page: links to their profile only while Agent social is 
     cleanup();
     await openPage({ social: { enabled: true } });
     expect(mainText()).toContain("现在没有停止往来的人。");
+    expect(mainText()).not.toContain("停止往来后");
   });
 });
 

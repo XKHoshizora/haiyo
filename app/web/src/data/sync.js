@@ -42,7 +42,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
-  applyWaiting, applyTimers,
+  applyMemoryNews, applyWaiting, applyTimers,
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
@@ -226,7 +226,7 @@ export function start(
     onStatus(s);
   };
 
-  /** `back`: a return from the background (the shell's resume), which is no failed connection and is not shown as one. */
+  /** `back`: a return from the background (the shell's resume) or to a place another page had taken (`fail`): no failed connection, and not shown as one. */
   async function connect(back = false) {
     retryTimer = null;
     if (!alive || paused) return;
@@ -390,6 +390,8 @@ export function start(
       if (conv.agentId && !after.agents[conv.agentId]) agentNeed.agents = true;
     }
     if (!lanes.live) for (const id of Object.keys(after.groupRuns)) agentNeed.batch.set(id, false);
+    // A reconnect: what the notes went through meanwhile was told to nobody here.
+    if (agentNeed.cardsAll) setModel(applyMemoryNews(getModel()));
     agentNeed.cardsAll = false;
   }
 
@@ -758,6 +760,8 @@ export function start(
 
   /** Applies one push; `buffered`: the floors of the buffering it waited through (see `floors`), else null. */
   function handle(event, buffered = null) {
+    // A review wrote, or one of its changes was undone or decided: an open memory page reads its room again.
+    if (event.type === "message" && event.message?.system?.event === "memory_changed") setModel(applyMemoryNews(getModel()));
     const model = getModel();
     switch (event.type) {
       case "message": {
@@ -851,7 +855,7 @@ export function start(
         return;
       case "memory":
         // Whom I let be told of something, or of which notes, changed: 关于我 is read again where it is open (pages/MemoryRoom.jsx).
-        setModel({ ...model, memoryNews: (model.memoryNews ?? 0) + 1 });
+        setModel(applyMemoryNews(model));
         return;
       case "waiting":
         // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open
@@ -866,29 +870,32 @@ export function start(
   function onSocketClose(code) {
     socket = null;
     if (code === CLOSE_SESSION_ENDED) signedOut();
-    else if (code === CLOSE_REPLACED) fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS));
+    else if (code === CLOSE_REPLACED) fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS), true);
     else fail();
   }
 
-  /** Gives up this connection and schedules the next one (after `delay` ms, else the backoff). */
-  function fail(delay = null) {
+  /**
+   * Gives up this connection and schedules the next one (after `delay` ms, else the backoff). `replaced`: another page of mine took its
+   * place, which is no failed connection and is not shown as one, the wait and the attempt after it included.
+   */
+  function fail(delay = null, replaced = false) {
     conn += 1;
     safeClose(socket);
     socket = null;
-    retry(delay);
+    retry(delay, replaced);
   }
 
-  function retry(delay = null) {
+  function retry(delay = null, replaced = false) {
     if (!alive || paused) return;
     if (liveSince !== null && now() - liveSince >= STABLE_MS) attempt = 0;
     liveSince = null;
-    setStatus("reconnecting");
+    setStatus(replaced ? "connecting" : "reconnecting");
     let wait = delay;
     if (wait === null) {
       wait = backoffDelay(attempt, random);
       attempt += 1;
     }
-    retryTimer = timers.setTimeout(connect, wait);
+    retryTimer = timers.setTimeout(() => connect(replaced), wait);
   }
 
   function clearConnection() {
@@ -945,6 +952,10 @@ export function start(
   return {
     pause,
     resume,
+    /** The browser says the network is gone: the socket is given up now, as if it had closed. */
+    drop() {
+      if (alive && !paused && socket !== null) fail();
+    },
     stop() {
       if (!alive) return;
       halt();

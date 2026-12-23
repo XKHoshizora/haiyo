@@ -26,6 +26,7 @@ import {
 const STATUS: Record<Refusal, number> = {
   not_found: 404,
   blocked: 403,
+  refused: 403,
   already_friends: 409,
   request_pending: 409,
   request_expired: 409,
@@ -256,7 +257,7 @@ export function registerSocialRoutes(app: FastifyInstance): void {
             incoming: z.array(requestEntry),
             outgoing: z.array(requestEntry),
             blocked: z.array(publicPrincipal.extend({ kind: z.enum(["human", "agent"]) })),
-            blockedBy: z.array(publicPrincipal),
+            blockedBy: z.array(publicPrincipal).max(0), // (nobody is told who blocked them)
           }),
         },
       },

@@ -344,7 +344,7 @@ describe("invite codes good for several sign-ups", () => {
     expect((await db.query("select 1 from mail_outbox where kind = 'verify_email' and recipient = 'ivresend@example.test'")).rowCount).toBe(2);
     await age(3);
     expect(await sweepExpiredSignups(db, { limit: 100 })).toBe(0);
-    expect((await verify("resend")).to).toBe("/verify?verified=1");
+    expect((await verify("resend")).to).toBe("/verify?verified=1#ivresend%40example.test");
     expect(await verified("resend")).toBe(true);
   });
 

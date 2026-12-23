@@ -105,7 +105,7 @@ for (const [size, contextOptions] of SIZES) {
     expect(centres).toHaveLength(3);
     expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(2);
     await second.getByRole("button", { name: "立即发送" }).click();
-    await expect(second).toContainText("已发给 阿默", { timeout: 5_000 });
+    await expect(second).toContainText("已发给阿默", { timeout: 5_000 });
     // X's step routed done: the route question answered `done` (the post after Y's closing answer).
     await expect
       .poll(async () => (await judgeStub.requests()).some((r) => r.answer?.answers?.next?.choice === "done"), { message: "X's step routed done", timeout: 60_000 })
@@ -121,10 +121,10 @@ for (const [size, contextOptions] of SIZES) {
     await bo.page.goto("/");
     await openChat(bo.page, "阿默");
     const bCard = messageList(bChat).locator(".errand-received-card").last();
-    await expect(bCard).toContainText("阿夏 的 小记", { timeout: 30_000 });
-    await expect(bCard).toContainText("替 阿夏 来找 阿默 谈一件事");
+    await expect(bCard).toContainText("阿夏的小记", { timeout: 30_000 });
+    await expect(bCard).toContainText("替阿夏来找阿默谈一件事");
     await expect(bCard).toContainText("已谈完", { timeout: 60_000 });
-    await expect(messageList(bChat)).toContainText("转述 · 阿夏 的 小记 来谈的事", { timeout: 60_000 });
+    await expect(messageList(bChat)).toContainText("转述 · 阿夏的小记来谈的事", { timeout: 60_000 });
     await expect(messageList(bChat)).toContainText(REPORT);
     expect(await noSideways(ann.page)).toBe(true);
     expect(await noSideways(bo.page)).toBe(true);

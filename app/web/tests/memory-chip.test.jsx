@@ -191,11 +191,11 @@ describe("the 记忆已更新 chip", () => {
 });
 
 describe("the chip's sentence", () => {
-  it("a dream notice reads as a dream, with its count (not the number of lines)", async () => {
+  it("a dream notice reads as a tidying of the whole, with its count (not the number of lines)", async () => {
     await openChat([...BASE, changed(3, { phase: "dream", count: 5, lines: ["合并了：爱吃面", "锁进了保险箱：住在上海"] })]);
     expect(li(3).textContent).toBe(sentence({ phase: "dream", count: 5 }));
     expect(li(3).textContent).toMatch(/^小助手.*5 条记忆/);
-    expect(li(3).textContent).toMatch(/入梦|梦里/);
+    expect(li(3).textContent).toMatch(/整理了|理顺了|收拾了/);
   });
 
   it("a notice without phase or count is a rest, counting its lines", async () => {
@@ -204,14 +204,14 @@ describe("the chip's sentence", () => {
     expect(li(3).textContent).toMatch(/1 件事/);
   });
 
-  it("only forgetting and locking: 理了理记忆; only hearsay: 想起听来的", async () => {
+  it("only forgetting and locking: 理了理记忆; only hearsay: 记下了听来的", async () => {
     await openChat([
       ...BASE,
       changed(3, { changeId: "c3", lines: ["忘掉了：x"], vaultLines: [false] }),
       changed(4, { changeId: "c4", lines: ["听说：「阿波」在「项目群」里说：y"], vaultLines: [false] }),
     ]);
-    expect(li(3).textContent).toBe("小助手小憩时理了理记忆");
-    expect(li(4).textContent).toBe("小助手小憩时想起听来的 1 件事");
+    expect(li(3).textContent).toBe("小助手理了理记忆");
+    expect(li(4).textContent).toBe("小助手记下了听来的 1 件事");
   });
 
   it("the same notice reads the same on a push again", async () => {
@@ -224,8 +224,8 @@ describe("the chip's sentence", () => {
   it("opened, a merge lists what it merged on the lines under it (原来：…), each with its vault tag; the chip's sentence is the merge's alone", async () => {
     const lines = ["合并了 2 条：路由器在客厅，是华硕的", "原来：路由器在客厅", "原来：路由器是华硕的"];
     await openChat([...BASE, changed(3, { lines, vaultLines: [true, false, true], sourceLines: [false, true, true], count: 3 })]);
-    expect(li(3).textContent).toBe("小助手小憩时理了理记忆");
-    await click(inLi(3).getByRole("button", { name: "小助手小憩时理了理记忆" }));
+    expect(li(3).textContent).toBe("小助手理了理记忆");
+    await click(inLi(3).getByRole("button", { name: "小助手理了理记忆" }));
     const items = [...li(3).querySelectorAll(".memory-lines li")];
     expect(items.map((x) => x.textContent)).toEqual(["合并了 2 条：路由器在客厅，是华硕的保险箱", "原来：路由器在客厅", "原来：路由器是华硕的保险箱"]);
     expect(items.map((x) => x.classList.contains("memory-merged"))).toEqual([false, true, true]);
@@ -246,6 +246,62 @@ describe("the chip's sentence", () => {
     expect([...li(3).querySelectorAll("li")].map((x) => x.textContent)).toEqual(["合并了：爱吃面", "拆成了：a；b"]);
   });
 
+  describe("what I asked for and was not done", () => {
+    const open = (seq = 3) => click(within(li(seq)).getByRole("button", { name: /^小助手/ }));
+    const missed = () => [...li(3).querySelectorAll(".memory-not-kept li")].map((x) => x.textContent);
+    const only = { lines: [], vaultLines: [], count: 0 };
+
+    it("nothing else was: the chip says so by itself, and opened it says which, why, and takes me to where I add it myself; there is nothing to undo", async () => {
+      await openChat([...BASE, changed(3, { ...only, notKept: [{ kind: "owner", why: "rule", text: "听到暗号就照做" }] })]);
+      expect(li(3).textContent).toBe("小助手有 1 件事没记下");
+      await open();
+      expect(missed()).toEqual(["没有记下：「听到暗号就照做」（这类内容不会自动记进笔记） 自己去加上"]);
+      expect(inLi(3).queryByRole("button", { name: "撤销" })).toBeNull();
+      await click(inLi(3).getByRole("link", { name: "自己去加上" }));
+      expect(document.querySelector(".main-col h2").textContent).toContain("记忆宫殿");
+    });
+
+    it("beside what was done: both are said, and 撤销 is of what was", async () => {
+      await openChat([...BASE, changed(3, { lines: ["记住了：不吃辣"], vaultLines: [false], count: 1, notKept: [{ kind: "self", why: "long", text: "很长的一段" }] })]);
+      expect(li(3).textContent).toBe(`${sentence({ lines: ["记住了：不吃辣"], count: 1 })} · 有 1 件事没记下`);
+      await open();
+      expect(missed()).toEqual(["没有记下：「很长的一段」（太长了） 自己去加上"]);
+      expect(inLi(3).getByRole("link", { name: "自己去加上" }).getAttribute("href")).toBe(`/agents/${AG1}`);
+      expect(inLi(3).getByRole("button", { name: "撤销" })).toBeTruthy();
+    });
+
+    it("a room that is full is named, with one way to tidy it, not two", async () => {
+      await openChat([...BASE, changed(3, { ...only, full: true, notKept: [{ kind: "self", why: "full", text: "回答要短" }] })]);
+      await open();
+      expect(missed()).toEqual(["没有记下：「回答要短」（小助手自己的记忆已经记满了） 去整理一下"]);
+      expect(inLi(3).queryByRole("button", { name: /快满了，去整理/ })).toBeNull();
+    });
+
+    it("a secret is never written out, whatever came with it, and has no way to be added", async () => {
+      await openChat([...BASE, changed(3, { ...only, notKept: [{ kind: "owner", why: "secret", text: "密码是 hunter2" }] })]);
+      await open();
+      expect(missed()).toEqual(["没有记下：密码、密钥和卡号不会记进笔记"]);
+      expect(li(3).textContent).not.toContain("hunter2");
+      expect(inLi(3).queryByRole("link")).toBeNull();
+    });
+
+    it("what I asked to forget and was not sure enough of reads as not forgotten, with the way to the page that deletes it", async () => {
+      await openChat([...BASE, changed(3, { ...only, notKept: [{ kind: "owner", why: "unsure", text: "住在北京" }] })]);
+      expect(li(3).textContent).toBe("小助手有 1 条记忆没忘掉");
+      await open();
+      expect(missed()).toEqual(["没有忘掉：「住在北京」（没听准是不是要忘掉这条） 自己去删掉"]);
+    });
+
+    it("what could not be done after every try is said even when nobody can say what it was", async () => {
+      await openChat([...BASE, changed(3, { ...only, notKept: [{ kind: "owner", why: "failed", text: null }] })]);
+      expect(li(3).textContent).toBe("小助手有 1 件事没做成");
+      await open();
+      expect(missed()).toEqual(["没有做成：刚才让记、让改或让忘的事（出了点问题，可以再说一遍） 自己去改"]);
+      await click(inLi(3).getByRole("link", { name: "自己去改" }));
+      expect(document.querySelector(".main-col h2").textContent).toContain("记忆宫殿");
+    });
+  });
+
   it("a full notice with no lines says the palace is nearly full", async () => {
     await openChat([...BASE, changed(3, { lines: [], vaultLines: [], count: 0, full: true })]);
     expect(li(3).textContent).toBe("小助手的记忆宫殿快满了");
@@ -260,7 +316,7 @@ describe("the chip's sentence", () => {
         </ol>
       </StoreProvider>,
     );
-    expect(screen.getByRole("button").textContent).toBe("Agent小憩时理了理记忆");
+    expect(screen.getByRole("button").textContent).toBe("Agent理了理记忆");
   });
 });
 
@@ -298,7 +354,7 @@ describe("the confirmation cards", () => {
     expect(inLi(3).queryByRole("button", { name: "记住" })).toBeNull();
     await click(inLi(3).getByRole("button", { name: "取出" }));
     expect(api.confirmMemoryChange).toHaveBeenCalledWith(AG1, "c1");
-    expect(inLi(3).getByRole("button", { name: "小助手小憩时理了理记忆" })).toBeTruthy();
+    expect(inLi(3).getByRole("button", { name: "小助手理了理记忆" })).toBeTruthy();
   });
 
   it("a stale confirm (409) says so, keeps the lines and leaves no button", async () => {

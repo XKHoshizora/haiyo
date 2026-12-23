@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// Where the focus may go when what had it went away (ui/focusRules.js): never a line kept from a screen reader; and a keyboard sees where it is.
+// Where the focus may go when what had it went away (ui/focusRules.js): never a line kept from a screen reader; and a keyboard sees where it is,
+// on whatever it can act on.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { neighboursOf, restoreFocus, shown } from "../src/ui/focusRules.js";
 import { rulesFor, stylesheet } from "./css-rules.js";
@@ -24,9 +25,12 @@ it("an empty line hidden from screen readers never takes the focus: the item tha
   expect(document.activeElement).toBe(document.querySelector("ol"));
 });
 
-it("whatever has the focus shows it to a keyboard, the heading of a page that opened included", () => {
+it("whatever a person can act on shows the focus to a keyboard; a heading, which the app focuses for a screen reader when a page opens, never draws a ring, on any page", () => {
   const rules = stylesheet();
   expect(rulesFor(rules, ":focus-visible", null).map((r) => r.decl.outline)).toEqual(["2px solid var(--focus)"]);
-  const unseen = rules.filter((r) => /^(none|0)$/.test(r.decl.outline ?? "")).flatMap((r) => r.selectors);
-  expect(unseen.filter((s) => /\bh[1-6]\b|tabindex/.test(s))).toEqual([]);
+  expect(rulesFor(rules, ":is(h1, h2, h3, h4, h5, h6):focus-visible", null).map((r) => r.decl.outline)).toEqual(["none"]);
+  // The one place for all pages: no rule gives a heading its ring back, and nothing else that takes the focus by tabindex loses its own.
+  const naming = (pattern) => rules.filter((r) => "outline" in r.decl).flatMap((r) => r.selectors).filter((s) => pattern.test(s));
+  expect(naming(/\bh[1-6]\b/)).toEqual([":is(h1, h2, h3, h4, h5, h6):focus-visible"]);
+  expect(naming(/tabindex/)).toEqual([]);
 });

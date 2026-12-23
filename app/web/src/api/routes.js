@@ -43,7 +43,7 @@ export const updateMe = (displayName) => request("PATCH", "/api/me", { displayNa
 /** My handle, once a year (409 handle_taken, 429 handle_change_too_soon with availableAt) → {id, handle, displayName, avatarVersion}. */
 export const updateHandle = (handle) => request("PATCH", "/api/me", { handle });
 /** How a new note is sorted for the vault: "auto" (judged), "vault" (all in) or "open" (none in). The answer does not echo it. */
-/** Whether my Agents tidy the day's notes while I rest (入梦). */
+/** Whether my Agents tidy the day's notes while I rest (每天整理一次). */
 export const updateDream = (dream) => request("PATCH", "/api/me", { dream });
 export const updateNotificationDetail = (notificationDetail) => request("PATCH", "/api/me", { notificationDetail });
 export const updateNewNotes = (newNotes) => request("PATCH", "/api/me", { newNotes });
@@ -244,7 +244,9 @@ export const deleteMemoryPermit = (permitId) => request("DELETE", `/api/memory/p
 export const addMemoryNote = (body) => request("POST", "/api/memory/notes", body);
 /** patch: {text?, vault?} → Note */
 export const patchMemoryNote = (noteId, patch) => request("PATCH", `/api/memory/notes/${seg(noteId)}`, patch);
-export const deleteMemoryNote = (noteId) => request("DELETE", `/api/memory/notes/${seg(noteId)}`);
+// `updatedAt` (here and in a patch): the version of the note the page shows; another one by now is 409 `note_changed`, nothing written.
+const heldTo = (updatedAt) => (updatedAt === undefined ? undefined : { updatedAt });
+export const deleteMemoryNote = (noteId, updatedAt) => request("DELETE", `/api/memory/notes/${seg(noteId)}`, heldTo(updatedAt));
 // ───────── timers (an Agent does something at a set time): the line under an answer, an Agent's page, and 停掉 / 继续 / 改
 /** → {timers: [{id, agentId, conversationId, where: {own, title}, words, repeat, time, date, what, state, why, next, last, missed, mine}]} */
 export const getConversationTimers = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/timers`);
@@ -277,7 +279,7 @@ export const confirmManner = (agentId, mannerId) => request("POST", `/api/agents
 export const forgetManner = (agentId, mannerId) => request("DELETE", `/api/agents/${seg(agentId)}/manners/${seg(mannerId)}`);
 export const addAgentMemoryNote =(agentId, body) => request("POST", `/api/agents/${seg(agentId)}/memory/notes`, body);
 export const patchAgentMemoryNote = (agentId, noteId, patch) => request("PATCH", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`, patch);
-export const deleteAgentMemoryNote = (agentId, noteId) => request("DELETE", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`);
+export const deleteAgentMemoryNote = (agentId, noteId, updatedAt) => request("DELETE", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`, heldTo(updatedAt));
 export const deleteHearsay = (agentId, hearsayId) => request("DELETE", `/api/agents/${seg(agentId)}/memory/hearsay/${seg(hearsayId)}`);
 export const confirmHearsay = (agentId, hearsayId) => request("POST", `/api/agents/${seg(agentId)}/memory/hearsay/${seg(hearsayId)}/confirm`);
 

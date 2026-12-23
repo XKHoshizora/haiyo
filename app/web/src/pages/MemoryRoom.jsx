@@ -42,21 +42,26 @@ function sourceLine(note, agentName) {
 
 /**
  * A room as the service holds it (`GET`), read when the page opens, again after every write (`reload`, which keeps
- * what is shown meanwhile and says whether it got the room), and, for 关于我, when the service says that whom I let be told of
- * something changed (`state.memoryNews`: which notes a permission reaches is decided a moment after the note is written).
- * `agentId` null is 关于我. `failure` is the sentence of the last read that failed; `stale` says the last read failed (a page with a room shows `StaleLine`, one without shows `failure`).
+ * what is shown meanwhile and says whether it got the room), and when something else wrote (`reread`): a write was refused because the note
+ * is another by now, or the service says that a review changed my notes, or whom I let be told of something (`state.memoryNews`) — that
+ * waits while a note is being edited (`hold(on)`), and is made up for once none is.
+ * `agentId` null is 关于我. `failure` is the sentence of the last read that failed; `stale` says the last read failed, "saved" when it was
+ * the one after a write (a page with a room shows `StaleLine`, one without shows `failure`).
  * `capLeft(n)` takes the room's remaining characters from a refusal ("room_full") at once.
  */
 export function useMemoryRoom(agentId = null) {
   const { actions, state } = useStore();
-  const news = agentId === null ? state.memoryNews : 0;
+  const news = state.memoryNews;
   const [room, setRoom] = useState(null);
   const [failure, setFailure] = useState("");
   const [stale, setStale] = useState(false);
   const alive = useRef(true);
   const latest = useRef(0);
-  const reload = useCallback(async () => {
+  const held = useRef(false);
+  const owed = useRef(false);
+  const read = useCallback(async (after) => {
     const mine = ++latest.current;
+    owed.current = false;
     const res = await actions.loadMemoryRoom(agentId);
     if (!alive.current || mine !== latest.current) return true;
     if (res.ok && res.value) {
@@ -66,23 +71,33 @@ export function useMemoryRoom(agentId = null) {
       return true;
     }
     setFailure(res.ok ? "读取失败了，请稍后再试。" : res.text);
-    setStale(true);
+    setStale(after);
     return false;
   }, [actions, agentId]);
+  const reload = useCallback(() => read("saved"), [read]);
+  const reread = useCallback(() => read("read"), [read]);
+  const hold = useCallback(
+    (on) => {
+      held.current = on;
+      if (!on && owed.current && alive.current) reread();
+    },
+    [reread],
+  );
   const capLeft = useCallback((left) => setRoom((r) => (r ? { ...r, used: Math.max(0, r.limit - left) } : r)), []);
   useEffect(() => {
     alive.current = true;
-    reload();
+    if (held.current) owed.current = true;
+    else reread();
     return () => {
       alive.current = false;
     };
-  }, [reload, news]);
-  return { room, failure, stale, reload, capLeft };
+  }, [reread, news]);
+  return { room, failure, stale, reload, reread, hold, capLeft };
 }
 
 /**
  * The writes of one row (`useRowWrite`) with what the rooms do after them: the room is read again (the row stays locked
- * meanwhile), a note gone elsewhere is read again, and a full room's remaining characters are taken at once.
+ * meanwhile), a note gone or changed elsewhere is read again, and a full room's remaining characters are taken at once.
  */
 export function useNoteWrite(memory) {
   const row = useRef(null);
@@ -90,7 +105,7 @@ export function useNoteWrite(memory) {
     after: memory.reload,
     refused: (refusal) => {
       const { code, left, count } = refusal.error ?? {};
-      if (code === "not_found") memory.reload();
+      if (code === "not_found" || code === "note_changed") memory.reread();
       if (code === "room_full" && Number.isFinite(left)) memory.capLeft(left);
       // The room is out of room for notes, not for weight: say how many it takes (`left` may still be plenty).
       if (code === "room_full" && count === true) row.current?.(roomCountFullText(memory.room?.maxNotes));
@@ -121,12 +136,13 @@ export const firstActionOf = (container, item, fallback) => () =>
 /** The row to look at once `item` has left `list`: the next one, else the one before. */
 export const neighbourOf = (list, item) => list[list.indexOf(item) + 1] ?? list[list.indexOf(item) - 1] ?? null;
 
-/** Said under a room when a change was saved but the room could not be read again. */
+/** Said under a room that could not be read again: after a change of mine was saved, or when it had changed elsewhere. */
 export function StaleLine({ memory }) {
   if (!memory.stale) return null;
+  const saved = memory.stale === "saved";
   return (
     <p className="muted memory-stale">
-      刚才的改动已保存，但列表没刷新出来。 <Btn small onClick={memory.reload}>重试</Btn>
+      {saved ? "刚才的改动已保存，但列表没刷新出来。" : "列表没刷新出来，看到的可能不是最新的。"} <Btn small onClick={saved ? memory.reload : memory.reread}>重试</Btn>
     </p>
   );
 }
@@ -192,15 +208,38 @@ function AddRow({ agentId, left, full, memory, inputRef }) {
   );
 }
 
-/** One entry: its text (or the box it is edited in), the source line, and its actions. In the vault the lock is 取出. */
-function NoteRow({ agentId, agentName, note, told, left, memory, leaving }) {
+/** What I had written in the box of a note that is gone by now (deleted elsewhere, merged into another): still there to add, or to let go. */
+function OrphanRow({ agentId, text, memory, onDone }) {
   const { actions } = useStore();
   const { pending, error, write } = useNoteWrite(memory);
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(note.text);
+  return (
+    <div className="memory-orphan" role="status">
+      <p className="muted">刚才在改的那条已经不在了。你写的是：「{text}」</p>
+      <div className="memory-actions">
+        <Btn small variant="primary" disabled={pending} onClick={async () => (await write(() => actions.addMemoryNote(agentId, { text }))) && onDone()}>加成新的一条</Btn>
+        <Btn small disabled={pending} onClick={onDone}>不要了</Btn>
+      </div>
+      {error && <p className="field-msg" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * One entry: its text (or the box it is edited in), the source line, and its actions. In the vault the lock is 取出. `draft`: what its box
+ * holds (`text`), what the note said when it was opened and in which version (`from`, `at`), null while it is closed; the room keeps it
+ * (`setDraft`), for the row may move into the vault meanwhile. Every write carries the version of the note that is shown: in the box's row
+ * too, which says what the note reads now once it is another version than I began from.
+ */
+function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory, leaving }) {
+  const { actions } = useStore();
+  const { pending, error, setError, write } = useNoteWrite(memory);
+  const editing = draft !== null;
+  const text = draft?.text ?? note.text;
+  const { updatedAt } = note;
   const editButton = useRef(null);
   const returnFocus = useRef(false);
   const typed = text.trim();
+  const movedOn = editing && draft.at !== updatedAt;
   const textId = `memory-text-${note.id}`;
   // Its own weight is the room it may use again.
   const over = tooLong(typed, left + weight(note.text));
@@ -214,17 +253,18 @@ function NoteRow({ agentId, agentName, note, told, left, memory, leaving }) {
   }, [editing]);
   const closeEdit = () => {
     returnFocus.current = true;
-    setEditing(false);
+    setError("");
+    setDraft(null);
   };
   const open = () => {
-    setText(note.text);
-    setEditing(true);
+    setError("");
+    setDraft({ text: note.text, from: note.text, at: updatedAt });
   };
   const save = async (event) => {
     event.preventDefault();
     if (!typed || over || pending) return;
     if (typed === note.text) return closeEdit();
-    if (await write(() => actions.patchMemoryNote(agentId, note.id, { text: typed }))) closeEdit();
+    if (await write(() => actions.patchMemoryNote(agentId, note.id, { text: typed, updatedAt }))) closeEdit();
   };
   /** A write that takes the row out of its list: the focus goes to its neighbour once the room is read again. */
   const leave = async (call) => {
@@ -235,9 +275,10 @@ function NoteRow({ agentId, agentName, note, told, left, memory, leaving }) {
   return (
     <li className="memory-row" data-memory-id={note.id}>
       <div className="memory-body">
+        {movedOn && <p className="memory-text">刚刚在别处变过，现在是：{note.text}</p>}
         {editing ? (
           <form id={`edit-${note.id}`} onSubmit={save}>
-            <input aria-label="编辑这条笔记" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" readOnly={pending} autoFocus />
+            <input aria-label="编辑这条笔记" value={text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} autoComplete="off" readOnly={pending} autoFocus />
           </form>
         ) : (
           <p className="memory-text" id={textId}>{note.text}</p>
@@ -260,16 +301,16 @@ function NoteRow({ agentId, agentName, note, told, left, memory, leaving }) {
         ) : (
           <>
             {note.vault ? (
-              <Btn small disabled={pending} aria-describedby={textId} onClick={() => leave(() => actions.patchMemoryNote(agentId, note.id, { vault: false }))}>取出</Btn>
+              <Btn small disabled={pending} aria-describedby={textId} onClick={() => leave(() => actions.patchMemoryNote(agentId, note.id, { vault: false, updatedAt }))}>取出</Btn>
             ) : (
-              <IconBtn label="放进保险箱" disabled={pending} aria-describedby={textId} onClick={() => leave(() => actions.patchMemoryNote(agentId, note.id, { vault: true }))}>
+              <IconBtn label="放进保险箱" disabled={pending} aria-describedby={textId} onClick={() => leave(() => actions.patchMemoryNote(agentId, note.id, { vault: true, updatedAt }))}>
                 <Lock size={16} aria-hidden="true" />
               </IconBtn>
             )}
             <IconBtn ref={editButton} label="编辑" disabled={pending} aria-describedby={textId} onClick={open}>
               <Pencil size={16} aria-hidden="true" />
             </IconBtn>
-            <DeleteButton icon disabled={pending} describedBy={textId} onDelete={() => leave(() => actions.deleteMemoryNote(agentId, note.id))} />
+            <DeleteButton icon disabled={pending} describedBy={textId} onDelete={() => leave(() => actions.deleteMemoryNote(agentId, note.id, updatedAt))} />
           </>
         )}
       </div>
@@ -312,6 +353,22 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
   const section = useRef(null);
   const addBox = useRef(null);
   const refocus = useRefocus(room);
+  // What is being typed over the notes, by note id, and what was typed over one that is gone: nothing typed is lost to a reading of the room.
+  const [drafts, setDrafts] = useState({});
+  const [orphans, setOrphans] = useState([]);
+  const editing = Object.keys(drafts).length > 0;
+  const { hold } = memory;
+  useEffect(() => {
+    hold(editing);
+    return () => hold(false);
+  }, [hold, editing]);
+  useEffect(() => {
+    const gone = Object.keys(drafts).filter((id) => !room.notes.some((n) => n.id === id));
+    if (gone.length === 0) return;
+    setDrafts((held) => Object.fromEntries(Object.entries(held).filter(([id]) => !gone.includes(id))));
+    setOrphans((held) => [...held, ...gone.filter((id) => drafts[id].text.trim() !== "" && drafts[id].text !== drafts[id].from).map((id) => ({ id, text: drafts[id].text.trim() }))]);
+  }, [room, drafts]);
+  const setDraftOf = (id) => (draft) => setDrafts(({ [id]: _was, ...rest }) => (draft === null ? rest : { ...rest, [id]: draft }));
   const left = room.limit - room.used;
   const open = room.notes.filter((n) => !n.vault);
   const vault = room.notes.filter((n) => n.vault);
@@ -321,7 +378,7 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
   const people = new Map(room.permits.map((p) => [p.person.id, calledOf(p.person)]));
   const toldOf = (note) => (note.vault && Array.isArray(note.toldTo) ? note.toldTo.filter((id) => people.has(id)).map((id) => people.get(id)).join("、") : "");
   const leavingPermit = (permit) => refocus(permit ? firstActionOf(section, neighbourOf(room.permits, permit), () => addBox.current) : null);
-  const row = (note) => <NoteRow key={note.id} agentId={agentId} agentName={agentName} note={note} told={toldOf(note)} left={left} memory={memory} leaving={leaving} />;
+  const row = (note) => <NoteRow key={note.id} agentId={agentId} agentName={agentName} note={note} draft={drafts[note.id] ?? null} setDraft={setDraftOf(note.id)} told={toldOf(note)} left={left} memory={memory} leaving={leaving} />;
   return (
     <section className="memory-room" aria-label={title} ref={section}>
       <header className="memory-head">
@@ -332,6 +389,7 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
       {agentId !== null && room.fits === false && <p className="muted">这个模型的上下文较小，每次只带得下一部分记忆。</p>}
       <StaleLine memory={memory} />
       <AddRow agentId={agentId} left={left} full={room.maxNotes !== undefined && room.notes.length >= room.maxNotes} memory={memory} inputRef={addBox} />
+      {orphans.map((o) => <OrphanRow key={o.id} agentId={agentId} text={o.text} memory={memory} onDone={() => setOrphans((held) => held.filter((x) => x !== o))} />)}
       <ul className="memory-rows memory-open">
         {open.map(row)}
         {open.length === 0 && <li className="rows-empty">还没有记下的内容</li>}

@@ -111,7 +111,7 @@ export const APP_CLASSES = new Set(
   current desk-line device-rows device-static disc-actions disc-bar disc-text document-address document-label document-preview
   document-tools done dots dropping emoji-grid emoji-heading emoji-picker emoji-tabs empty-main exp-block exp-candidate
   exp-footer exp-meta exp-new eyebrow failed field field-error field-hint field-label field-msg file-card flash footnotes
-  form-actions form-first form-later form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
+  form-actions form-first form-later form-more net-line password-input form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
   gist-back gist-band gist-divider gist-fold gist-leaving gist-rail gist-words
   form-card-toggle form-card-chevron form-card-body form-card-label form-card-summary form-note switch-row form-bar group-avatar group-picture grow head-actions head-dot head-model human-input icon-btn identity-line info-lines inline interfaces-summary interfaces-toggle kv kv-row lab-logo lead
   list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-host md-link md-note md-plain md-table md-text
@@ -122,12 +122,12 @@ export const APP_CLASSES = new Set(
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-actions row-body
   row-name row-preview row-sub row-top rows rows-empty rows-label rows-note rows-setting screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
-  sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll cell-num doc-preview doc-preview-title
+  sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll wide-table cell-num doc-preview doc-preview-title
   chart-preview chart-name chart-number chart-mark chart-share chart-track chart-ring chart-swatch chart-line chart-ends chart-plot chart-zero chart-axis chart-points
   display-card display-note rating-list rating-row rating-track layer-list layer-row layer-box layer-chips
   tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
   thinking-text toast toast-region typed up upload-progress vis-banner
-  memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged msg-memory
+  memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged memory-not-kept memory-orphan msg-memory
   msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot watch-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
   whisper-folded whisper-summary whisper-top whisper-fold whisper-failed whisper-open
   memory-permits memory-said memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
