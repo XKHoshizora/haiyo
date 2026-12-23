@@ -7,6 +7,7 @@ import { test, expect } from "../support/fixtures.mjs";
 import { canControlService, restartService } from "../support/control.mjs";
 import { judgeStub } from "../support/judge-stub.mjs";
 import { modelStub } from "../support/model-stub.mjs";
+import { openAgentDetail } from "../support/app.mjs";
 import { measure } from "./measure.mjs";
 
 const SHOTS = (process.env.WALK_SHOTS ?? "").trim();
@@ -67,6 +68,12 @@ export async function look(page, name, { settle = 350, themes = ["light", "dark"
     appendFileSync(path.join(SHOTS, `found-${size}.txt`), `## ${name} (${scheme})\n${lines.map((l) => `- ${l}\n`).join("")}`);
   }
   await page.emulateMedia({ colorScheme: "light" });
+}
+
+/** The page of my Agent `name` from wherever I am (a phone's open conversation has no tab bar). */
+export async function agentPage(page, name) {
+  await page.goto("/");
+  return openAgentDetail(page, name);
 }
 
 export { test, expect };
