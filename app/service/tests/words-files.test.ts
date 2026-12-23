@@ -71,7 +71,7 @@ it("a file of any size comes back as it went in, from a buffer or a stream in an
 
 it("a range is one exact range of what is stored, within it, and gives exactly the bytes asked for", async () => {
   // (In memory: every pair of ends, and a busy disk takes its time over each.)
-  let stored = Buffer.alloc(0);
+  let stored: Buffer = Buffer.alloc(0);
   const within = (r: { start: number; end: number }) => {
     if (r.end >= stored.length || r.start > r.end) throw new Error(`the range ${r.start}-${r.end} is not within ${stored.length}`);
     asked.push(`${r.start}-${r.end}`);
