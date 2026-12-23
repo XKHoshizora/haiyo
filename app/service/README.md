@@ -4659,13 +4659,19 @@ step ends as for a model gone. The fix is the owner's: choose another interface 
 providers), tick the one it is served on, or give the Agent another model.
 
 **`content_refused` and `answer_refused`** (`contentRefusal`, `src/models/gateway.ts`, which keeps every sign in one place): the
-vendor will not take what it was sent, or held back what the model wrote. Read from the code, the type and the message of its error
-answer, whatever the status (a relay passes a vendor's words on under its own code and status), or of an error inside the stream:
-- a code or type `data_inspection_failed` / `DataInspectionFailed` (Alibaba Model Studio) or `content_filter` (Kimi, and OpenAI-compatible ones);
-- the words `Content Exists Risk` (DeepSeek, whose code is only `invalid_request_error`), `considered high risk` (Kimi) or
-  `may contain inappropriate content` (Alibaba);
-- a number, 1301 (GLM), 1026 or 1027 (MiniMax), only beside words about sensitive or unsafe content; and a 451 (StepFun) that does not speak of a
-  region. These are from a secondary source and were never seen here.
+vendor will not take what it was sent, or held back what the model wrote. What was refused is kept from the Agent afterwards (What the
+model is shown), so only the vendor's own error object counts (code, type and message, whatever the status: a relay passes a vendor's
+words on under its own; or an error inside the stream), and only when it says so outright:
+- a code `data_inspection_failed` / `DataInspectionFailed` (Alibaba Model Studio) or `content_filter` (Kimi, and OpenAI-compatible
+  ones), or such a type with no code of another kind;
+- with no code or type that names a cause, a message that begins with `Content Exists Risk` (DeepSeek, whose code is only
+  `invalid_request_error`), `The request was rejected because it was considered high risk` (Kimi) or `Input` / `Output data may contain
+  inappropriate content` (Alibaba) — not on a 401, 402, 403, 408 or 429, which have a meaning of their own;
+- a number, 1301 (GLM), 1026 or 1027 (MiniMax), only beside words about sensitive or unsafe content and with no other cause. These are
+  from a secondary source and were never seen here.
+
+A bare status (451 too), a page, a plain text, and a code of another kind (a wrong key, the length, a quota) whose message quotes such
+words are the ordinary failure they are.
 
 It is `answer_refused` when the refusal came after the answer had begun, or its words speak of the output and not of the input; when the
 vendor does not say which, it is `content_refused`. An answer that the vendor's filter ended (`content-filter`) with nothing in it is

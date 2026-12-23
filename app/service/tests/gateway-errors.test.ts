@@ -110,12 +110,20 @@ describe("upstream refusals and failures become ModelError codes", () => {
       [400, { error: { code: 1026, message: "input new_sensitive" } }, "content_refused"],
       [400, { error: { code: 1027, message: "output new_sensitive" } }, "answer_refused"],
       [400, { error: { code: "1301", message: "invalid parameter" } }, "provider_unavailable"],
-      [451, { error: { message: "blocked" } }, "content_refused"],
       // A relay puts the vendor's words into its own body and gives it another status.
       [500, { error: { message: "Content Exists Risk (request id: 2026)", type: "upstream_error", code: "bad_response_status_code" } }, "content_refused"],
       // Not a content refusal: the words of another one, and a page.
       [400, { error: { code: "invalid_parameter", message: "content is required" } }, "provider_unavailable"],
       [400, { error: { message: "Invalid content type: image/bmp" } }, "provider_unavailable"],
+      // Words that only look like one: the status alone, and a cause of another kind that the answer names itself.
+      [451, { error: { message: "blocked" } }, "provider_unavailable"],
+      [403, { error: { code: "invalid_api_key", message: "Content Exists Risk: this key was reported" } }, "provider_rejected"],
+      [403, { error: { message: "Content Exists Risk" } }, "provider_rejected"],
+      [400, { error: { code: "context_length_exceeded", message: "Content Exists Risk … your prompt is too long" } }, "provider_unavailable"],
+      [400, { error: { type: "invalid_request_error", code: "unsupported_parameter", message: "Content Exists Risk" } }, "provider_unavailable"],
+      [429, { error: { code: 1026, type: "rate_limit_exceeded", message: "sensitive traffic" } }, "provider_unavailable"],
+      // Quoted, not said: what comes first is another complaint.
+      [400, { error: { type: "invalid_request_error", message: "Unknown field 'Content Exists Risk'" } }, "provider_unavailable"],
     ] as const) {
       const before = stub.requests.length;
       stub.answer(respond(status, JSON.stringify(body)));
@@ -123,6 +131,20 @@ describe("upstream refusals and failures become ModelError codes", () => {
       expectModelError(error, code, status);
       // Nothing we could leave out or lower makes the content another one: it is asked once.
       if (code !== "provider_unavailable") expect(stub.requests.length - before).toBe(1);
+    }
+  });
+
+  it("an answer that is no error of the vendor's own says nothing about the content, whatever words are in it", async () => {
+    for (const [status, body, type, code] of [
+      [451, "", "text/plain", "provider_unavailable"],
+      [451, "<html><body>Content Exists Risk</body></html>", "text/html", "provider_unavailable"],
+      [400, "<html><title>Blocked</title>considered high risk</html>", "text/html", "provider_unavailable"],
+      [400, JSON.stringify("<html>may contain inappropriate content</html>"), "application/json", "provider_unavailable"],
+      [400, "Content Exists Risk", "text/plain", "provider_unavailable"],
+      [403, "<html>This request may contain inappropriate content</html>", "text/html", "provider_rejected"],
+    ] as const) {
+      stub.answer(respond(status, body, type));
+      expectModelError((await run(gateway.stream(call("openai_chat")))).error, code, status);
     }
   });
 

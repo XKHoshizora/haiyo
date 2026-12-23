@@ -814,50 +814,68 @@ export function refusalOf(err: unknown, model: string): InterfaceRefusal | null 
   return refused ? { status, by: "text" } : null;
 }
 
-/** THE signs of a vendor's content refusal (`contentRefusal`), all here. A code or type that says it by itself, in lower case: Alibaba Model
- * Studio's two spellings, and Kimi's, which is also what the OpenAI-compatible ones say. */
+/**
+ * THE signs of a vendor's content refusal (`contentRefusal`), all here. A code or type that says it by itself, in lower case: Alibaba Model
+ * Studio's two spellings, and Kimi's, which is also what the OpenAI-compatible ones say.
+ */
 const CONTENT_CODES: ReadonlySet<string> = new Set(["data_inspection_failed", "datainspectionfailed", "content_filter"]);
-/** Words that say it: DeepSeek's (its code is only `invalid_request_error`), Kimi's and Alibaba's, which a relay may pass on without the code. */
-const CONTENT_WORDS = /content exists risk|considered high risk|may contain inappropriate content/i;
+/**
+ * The sentences that say it: DeepSeek's (its code is only `invalid_request_error`), Kimi's and Alibaba's, which a relay may pass on without
+ * the code. Read at the start of the message alone: further on, a validator or another refusal is quoting.
+ */
+const CONTENT_SENTENCES =
+  /^(?:content exists risk|the request was rejected because it was considered high risk|(?:<\d{3}> InternalError\.Algo\.DataInspectionFailed: ?)?(?:(?:input|output)(?: text)? )?data may contain inappropriate content)/i;
 /** Numbers that say it only beside words about sensitive content, since a number may mean anything elsewhere (GLM 1301; MiniMax 1026, and 1027 for
  * an answer; read from a secondary source, never seen here). */
 const CONTENT_NUMBERS: ReadonlySet<string> = new Set(["1301", "1026", "1027"]);
 const SENSITIVE_WORDS = /sensitive|敏感|不安全/i;
-/** A 451 says it too (StepFun, same source), unless it is about where the caller is. */
-const PLACE_WORDS = /region|countr|territor|地区|国家/i;
+/** What a relay (One API, New API) calls any failure of the vendor behind it: no cause of its own, as `REQUEST_ERRORS` is none. */
+const RELAY_ERRORS: ReadonlySet<string> = new Set(["upstream_error", "bad_response_status_code", "one_api_error", "new_api_error"]);
 const OF_THE_ANSWER = /\b(?:output|response|completion|generated)\b|输出|生成/i;
 const OF_WHAT_WAS_SENT = /\b(?:input|prompt|request)\b|输入/i;
 
 /**
  * Whether a failure is the vendor refusing content, and whose: `content_refused`, what it was sent — also when it does not say which —;
  * `answer_refused`, what the model wrote: the refusal came once the answer had begun (`started`), or its words speak of the answer
- * alone. Read from the error answer's code, type and message, whatever its status (a relay gives it another), or from the same three
- * of an error inside the stream. Null: not such a refusal. Only read here; nothing of it is kept.
+ * alone.
+ *
+ * Only the vendor's own error object says it (its code, type and message; or an error inside the stream), and only outright: what it
+ * refused is kept from the Agent afterwards (agents/context.ts `refusedThere`), so an ordinary fault taken for one costs a person's
+ * words. A bare status says nothing, nor does a page or a plain text. A code goes before a type, and either before the sentence: one that
+ * names another cause (a key, the length, a quota) is that cause, whatever the message quotes. The status counts only for the sentence,
+ * where it has a meaning of its own (`OWN_MEANING`); a relay gives a code any status. Null: not such a refusal, or not surely one. Only read
+ * here; nothing of it is kept.
  */
 export function contentRefusal(err: unknown, started: boolean): { code: "content_refused" | "answer_refused"; status?: number } | null {
   const answer = apiFailure(err);
-  let body: unknown = answer === undefined ? err : (answer.responseBody ?? "");
-  if (typeof body === "string") {
+  const status = answer?.statusCode;
+  let body: unknown = err;
+  if (answer !== undefined) {
     try {
-      body = JSON.parse(body);
+      body = JSON.parse(answer.responseBody ?? "");
     } catch {
-      // not JSON: read as text below
+      return null;
     }
+    if (record(body) === undefined) return null;
   }
   const parsed = record(body);
   const error = record(parsed?.error);
-  const said = [error?.code, error?.type, parsed?.code, parsed?.type].flatMap((c) => (typeof c === "string" || typeof c === "number" ? [String(c).toLowerCase()] : []));
-  const message = [error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string") ?? "";
-  // (A page is a proxy's own, no answer of the vendor's about the content.)
-  const words = /^\s*</.test(message) ? "" : message.slice(0, REFUSAL_CHARS);
+  const causesIn = (...said: unknown[]): string[] =>
+    said
+      .flatMap((v) => (typeof v === "string" || typeof v === "number" ? [String(v).trim().toLowerCase()] : []))
+      .filter((v) => v !== "" && v !== String(status) && !REQUEST_ERRORS.has(v) && !RELAY_ERRORS.has(v));
+  const codes = causesIn(error?.code, parsed?.code);
+  const types = causesIn(error?.type, parsed?.type);
+  const causes = [...codes, ...types];
+  // (An error inside a stream may reach us as its message alone.)
+  const message = ([error?.message, parsed?.message, body].find((m): m is string => typeof m === "string") ?? "").trim().slice(0, REFUSAL_CHARS);
   const refused =
-    said.some((c) => CONTENT_CODES.has(c)) ||
-    CONTENT_WORDS.test(words) ||
-    (said.some((c) => CONTENT_NUMBERS.has(c)) && SENSITIVE_WORDS.test(words)) ||
-    (answer?.statusCode === 451 && !PLACE_WORDS.test(words));
+    (codes.length > 0 ? codes : types).some((c) => CONTENT_CODES.has(c)) ||
+    (causes.length > 0 && causes.every((c) => CONTENT_NUMBERS.has(c)) && SENSITIVE_WORDS.test(message)) ||
+    (causes.length === 0 && (status === undefined || !OWN_MEANING.has(status)) && CONTENT_SENTENCES.test(message));
   if (!refused) return null;
-  const ofTheAnswer = started || (OF_THE_ANSWER.test(words) && !OF_WHAT_WAS_SENT.test(words));
-  return { code: ofTheAnswer ? "answer_refused" : "content_refused", ...(answer?.statusCode === undefined ? {} : { status: answer.statusCode }) };
+  const ofTheAnswer = started || (OF_THE_ANSWER.test(message) && !OF_WHAT_WAS_SENT.test(message));
+  return { code: ofTheAnswer ? "answer_refused" : "content_refused", ...(status === undefined ? {} : { status }) };
 }
 
 /**
