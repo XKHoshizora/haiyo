@@ -261,6 +261,8 @@ export interface LoadedContext {
    * does; null in the Agent's own conversation.
    */
   mark: string | null;
+  /** Those its labels and roster call by name and handle (`callName`): the reply's text loses the handles it copies (`AgentReply.namesakes`). */
+  namesakes?: Namesakes;
   /** Tokens the conversation may take (`contextBudget`; in a group at most its `maxTokens`), at `planRatio`. */
   budget: number;
   /** The ratio the context is planned at (`ContextRun.planRatio`): `buildContext` plans with it too. */
@@ -1710,6 +1712,7 @@ export async function loadContext(
   }
   return {
     system: text,
+    ...(run.group?.namesakes ? { namesakes: run.group.namesakes } : {}),
     ...(run.refs ? { personSaid: ordered.findLast((l) => l.personSaid !== undefined)?.personSaid ?? "" } : {}),
     ...(history ? { history } : {}),
     ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),

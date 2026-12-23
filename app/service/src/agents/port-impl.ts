@@ -1163,6 +1163,7 @@ export class DbAgentPort implements AgentPort {
         system,
         speakers: [],
         mark,
+        namesakes,
         budget,
         planRatio: planned,
         ...history(budget),

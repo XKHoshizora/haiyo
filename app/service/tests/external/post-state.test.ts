@@ -176,7 +176,10 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
   it("(S2, carried K4) an external GROUP run admitted by one process is posted by a fresh one (a restart): its stored mark is taken out of the reply", async () => {
     const owner = await person();
     const mia = await person();
-    const g = await group(app, owner, "楼里的群", [mia, await person()]);
+    const ned = await person();
+    const g = await group(app, owner, "楼里的群", [mia, ned]);
+    // Two of the group have one name: the plan calls them with their handles, and a handle the reply copied goes the same way.
+    await db.query("update principals set display_name = '米娅' where id = any($1::uuid[])", [[mia.id, ned.id]]);
     const made = (await mustCreateAgent(app, owner)) as { id: string };
     expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
     await makeExternal(made.id, owner.id);
@@ -197,10 +200,10 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
     // Accepted (the hub's), and the process restarts: a fresh port, no flags.
     await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run.id]);
     const fresh = port();
-    expect(await fresh.postExternal(run, SAID(`${mark}\nREPLY-IN-GROUP 看过了`), HOLDS)).toBe("posted");
+    expect(await fresh.postExternal(run, SAID(`${mark}\nREPLY-IN-GROUP 米娅（@${mia.handle}）看过了`), HOLDS)).toBe("posted");
     const { rows: posted } = await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [g, made.id]);
     expect(posted).toHaveLength(1);
-    expect(posted[0]!.text).toContain("REPLY-IN-GROUP");
+    expect(posted[0]!.text).toContain("REPLY-IN-GROUP 米娅看过了");
     expect(posted[0]!.text).not.toContain(mark);
   });
 

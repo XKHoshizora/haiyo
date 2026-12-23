@@ -845,6 +845,7 @@ export const beginMethods = {
     // The mark the call carries is the one `post` takes out of the reply.
     const flags = this.flagsOf(run.id);
     flags.mark = first.loaded.mark;
+    flags.namesakes = first.loaded.namesakes;
     flags.lookOffer = first.lookOffer;
     flags.money = result.money;
     // A failed or partial foreground call is still the one attempt. The old finish hook remains for a gap

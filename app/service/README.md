@@ -7799,7 +7799,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   sender's current display name, folded to plain characters (NFKC: a full-width letter or a compatibility form such as
   `﹞` is its plain character) and cleaned of line breaks and of what could pass for the label's own syntax (every
   bracket and quotation mark, every bar that looks like `｜`, and format characters); a name nothing is left of is
-  replaced by the handle. The *mark* is 6 characters of `a-z0-9` drawn from `crypto` for each
+  replaced by the handle; one that somebody else there has too is followed by it (**Two of one name**, below). The *mark* is 6 characters of `a-z0-9` drawn from `crypto` for each
   reply run, and drawn again while it occurs in any text the model is shown in that run — the loaded messages and their
   quotes, attachment names, the names in labels, the group's name, the persona, the roster — so a mark never collides
   with what is written in the chat. The group's system text tells the model that only a label carrying the mark was
@@ -7822,6 +7822,16 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   invisible character inside it, or in capitals, stays (it is useless after its run); the bytes of an image or a PDF go
   to the model as they are and cannot be cleaned; and the label is an instruction to a model, not a rule the service
   enforces (whatever has a consequence is decided by the logged-in account, never by a label).
+- **Two of one name** (`runtime/prompt.ts` `callName`, `names.ts`; `tests/same-names.test.ts`). Wherever a model reads who spoke, who is
+  there or who is asked — a group's labels and roster, a visitor's or a friend's chat, a turn, every judgement about a group or a friend
+  chat, the hearsay window, a search's hits — somebody is called by their display name, and whoever shares it with somebody else of the
+  conversation by `名字（@账号）`. Those are found over the whole conversation (`namesakesHere`: everybody in it, taking part or watching, and
+  everybody who left and whose words are still in it; no erased account), never only over the lines shown, so nobody is called two ways as
+  older lines fall out. A mention picked from the list says the same after the name it picked (`sayWhich`), from what is stored with
+  the message, never from its words. Where every name is its own, each of these texts is what it would be without the rule, to the byte.
+  The Agent's own conversation needs none of it: its two are known by role. A handle a reply copied from such a name is taken out before the reply is posted
+  (`tools/refs.ts` `withoutCopiedHandles`; else people would read an account nobody asked about, and `mentionsAtSend` a call), but
+  `@名字（@账号）` stays: a name written as a call, whose handle says which of the two is called.
 - **The roster** (`context.ts` `loadGroupScene`, `withRoster`; `groupSystemPrompt`). After the scene text comes the
   heading “以下是群里的人，由系统列出…” and one line per person in the group now, `- 〔{mark} {name}｜{role}〕　{label}`, with
   `　称呼：「{appellation}」` after it when the owner set one for them. `{label}` is the person's one label with their account

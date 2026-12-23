@@ -27,7 +27,7 @@ import type { Timed } from "../timers/words.ts";
 import type { Reviewer } from "../../memory/reviewer.ts";
 import type { ProactiveScheduler } from "../proactive/scheduler.ts";
 import type { Activity, StatusOf, Prepared, RunEnd, RunTicket, ToolOutcome } from "../runtime/port.ts";
-import type { RemovedTools, SystemText, WebPrompt } from "../runtime/prompt.ts";
+import type { Namesakes, RemovedTools, SystemText, WebPrompt } from "../runtime/prompt.ts";
 import type { ErrandGuard } from "../tools/web/tool.ts";
 import type { AutoRetry, Announced, Next, Told } from "../runs.ts";
 import type { AgentRow } from "../store.ts";
@@ -233,6 +233,8 @@ export interface RunFlags {
    * is ever posted. Never stored, pushed or logged.
    */
   mark: string | null;
+  /** Those the call shows by name and handle, kept from the moment it was handed over, as `mark` is: `post` takes the handles the reply copied out of it. */
+  namesakes?: Namesakes;
   /** What `extend` prices the reply's later calls by, from `begin` once the call is admitted; null until then. */
   money: RunMoney | null;
   /** The model the reply calls, from `begin` once the call is admitted (with `money`); null until then. */
