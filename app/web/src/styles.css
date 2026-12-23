@@ -1686,7 +1686,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 
 /* ───────── narrower desktop: details panel overlays instead of squeezing */
 @media (max-width: 1280px) {
-  .side-col { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: 0; z-index: 30; background: rgba(var(--glass-rgb), 0.97); box-shadow: var(--shadow-side); }
+  .side-col { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: 0; z-index: 30; background: var(--surface-solid); box-shadow: var(--shadow-side); }
 }
 
 /* ───────── mobile: one column at a time */

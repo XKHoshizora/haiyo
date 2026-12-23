@@ -328,11 +328,12 @@ export function Verify({ api, error, verified, signedIn }) {
   );
 }
 
-export function Forgot({ api, signedIn }) {
+/** The way to a new password, by a link in a mail: 忘记密码, and 修改密码 for whoever is signed in (`email`: theirs, in the box already). */
+export function Forgot({ api, signedIn, email: mine = "" }) {
   const [sent, setSent] = useState(false);
   const mailDelivered = useMailDelivered(api);
   const form = useAuthForm({
-    initial: { email: "" },
+    initial: { email: mine },
     rules: { email: rules.email },
     submit: async ({ email }) => {
       await api.requestPasswordReset({ email: email.trim() });
@@ -349,8 +350,8 @@ export function Forgot({ api, signedIn }) {
   }
   return (
     <AuthCard
-      title="忘记密码"
-      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : "输入注册时用的邮箱。"}
+      title={signedIn ? "修改密码" : "忘记密码"}
+      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : signedIn ? "设置新密码的链接会发到你的邮箱。" : "输入注册时用的邮箱。"}
       footer={footer}
     >
       <FormBody form={form} submitLabel="发送重置邮件">

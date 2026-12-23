@@ -711,6 +711,18 @@ describe("forgot and reset password", () => {
     expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "nobody@x.com" });
   });
 
+  it("修改密码, signed in: the same page by its own name, my address already in its box; the way back is into the app", async () => {
+    const api = fakeApi({ getMe: vi.fn(async () => ({ ...ANN, email: "ann@x.com" })) });
+    at("/forgot");
+    mount(api);
+    await screen.findByRole("heading", { name: "修改密码" });
+    expect(screen.getByLabelText("邮箱").value).toBe("ann@x.com");
+    expect(screen.getByRole("link", { name: "进入应用" })).toBeTruthy();
+    submit("发送重置邮件");
+    await screen.findByRole("heading", { name: "请查收邮箱" });
+    expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "ann@x.com" });
+  });
+
   it("forgot: on a site that sends no mail the confirmation says so, the same for every address", async () => {
     const api = outApi({ getSite: vi.fn(async () => ({ mailDelivered: false })) });
     at("/forgot");

@@ -386,6 +386,12 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
   });
 
+  it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {
+    const over = merged(rulesFor(rules, ".side-col", "(max-width: 1280px)"));
+    expect(over.position).toBe("absolute");
+    expect(over.background).toBe("var(--surface-solid)");
+  });
+
   it("the title wraps to two lines before it is cut with an ellipsis", () => {
     const title = narrow(".chat-title h2");
     expect(title["white-space"]).toBe("normal");

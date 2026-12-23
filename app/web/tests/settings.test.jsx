@@ -80,6 +80,13 @@ describe("profile page", () => {
     expect(nameBox().value).toBe("Mei");
   });
 
+  it("修改密码 leads to the page that sends the link to set a new one", async () => {
+    await openApp({ sync: baseSync });
+    await goSettings();
+    fireEvent.click(inMain().getByRole("button", { name: "修改密码" }));
+    expect(window.location.pathname).toBe("/forgot");
+  });
+
   it("keeps the sign-out button, in an action row spaced like the avatar's (not stuck to the hint above it)", async () => {
     await openApp({ sync: baseSync });
     await goSettings();

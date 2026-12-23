@@ -53,6 +53,8 @@
 .used-notes .shown-notes-toggle { max-width: 100%; }
 .used-notes-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* 最近学到的 (pages/LearnedStrip.jsx): the two headings under the notes, how it speaks to me and what it only noticed. */
+.learned-scope { margin-top: 8px; }
+.found-nothing { margin-top: 12px; }
 .learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
 /* What an Agent learned, mentioned in passing (pages/LearnedWeek.jsx): its words are a bubble like any it says; under it the notes they rest on, quiet and folded. */
 .learned-week-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -75,7 +77,7 @@
   .rows-note { padding: 0 12px 8px; }
   .social-option { min-height: 44px; }
   .social-ui .btn, .agent-found .btn, .social-row .btn, .agent-others .btn, .social-note-field textarea { min-height: 44px; }
-  .social-row { padding: 8px 12px; flex-wrap: wrap; }
+  .social-row { flex-wrap: wrap; }
   .social-row-actions { flex: 1 1 100%; justify-content: flex-start; }
 }
 .agent-found .tag { align-self: flex-start; }

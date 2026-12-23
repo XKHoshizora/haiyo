@@ -134,7 +134,7 @@ export function LearnedStrip({ agent, memory }) {
               <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} after={memory.reload} />
             ))}
           </ul>
-          <p className="muted">{learnedScope(learned.keepDays)}</p>
+          <p className="muted learned-scope">{learnedScope(learned.keepDays)}</p>
         </>
       )}
       <Manners agent={agent} title={MANNERS_TITLE} manners={learned.manners.active} active after={memory.reload} />

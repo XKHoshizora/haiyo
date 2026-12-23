@@ -231,6 +231,27 @@ describe("the contacts page", () => {
     expect(document.body.textContent).not.toContain("b8");
   });
 
+  it("an Agent I asked for, whose owner has not answered: called by its name (read from its card, once), never 「Agent」", async () => {
+    const STRANGER = "00000000-0000-4000-8000-0000000000c7";
+    const asked = { mine: [{ agentId: STRANGER, state: "requested", conversationId: null, since: new Date(NOW).toISOString(), until: new Date(NOW + 86_400_000).toISOString(), ended: null }], waiting: [] };
+    const api = routes({ agentCard: vi.fn(async () => ({ id: STRANGER, handle: "bobby.helper", displayName: "旅伴", kind: "agent", ownerId: BO, ownerName: "阿波" })) });
+    await open({ contacts: asked, api });
+    await goContacts();
+    await flush();
+    expect(rowOf("旅伴").textContent).toContain("等主人同意");
+    expect(rowOf("旅伴").querySelector(".row-name").textContent).toBe("旅伴");
+    expect(api.agentCard).toHaveBeenCalledTimes(1);
+    expect(api.agentCard).toHaveBeenCalledWith(STRANGER);
+  });
+
+  it("an Agent just added whose conversation has not come yet: still reading, never a row called 「Agent」", async () => {
+    const live = { mine: [{ agentId: "00000000-0000-4000-8000-0000000000c8", state: "live", conversationId: "00000000-0000-4000-8000-0000000000c9", since: new Date(NOW).toISOString(), until: null, ended: null }], waiting: [] };
+    await open({ contacts: live });
+    await goContacts();
+    const row = screen.getByText("我添加的 Agent", { selector: ".rows-label" }).nextElementSibling;
+    expect(row.querySelector(".row-name").textContent).toBe("正在读取…");
+  });
+
   it("a request on my Agent that runs out while shown stops offering 同意 and 拒绝 at that minute and reads 已过期 (held until the next fetch)", async () => {
     const lapsing = { mine: [], waiting: [{ ...contacts().waiting[0], until: new Date(NOW + 90_000).toISOString() }] };
     await open({ convs: [visiting()], contacts: lapsing });

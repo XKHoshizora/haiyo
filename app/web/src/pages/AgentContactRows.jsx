@@ -2,7 +2,7 @@
 // my own Agents (同意, 拒绝). Nothing is drawn while the site's switch is off. What it shows is `state.agentContacts`, which the `social`
 // fetch keeps (data/sync.js); every action asks for that fetch again, so a row's end shows without a reload.
 import { ContactHandle } from "./ContactHandle.jsx";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -89,11 +89,30 @@ function AgentsAskRow({ row, now }) {
 }
 
 /** @param {{query: string}} props The contacts page's search text: a row shows when its name or account name has it. */
-/** An Agent I added, by the name its conversation (or its card) shows. */
+/** An Agent I added, by the name its conversation (or its card) shows; null while this page holds nothing of it. */
 const contactName = (state, row) => {
   const conv = row.conversationId ? state.convs[row.conversationId] : null;
-  return conv ? convTitle(state, conv) : state.agents[row.agentId] || state.people[row.agentId] ? nameOf(state, row.agentId) : "Agent";
+  return conv ? convTitle(state, conv) : state.agents[row.agentId] || state.people[row.agentId] ? nameOf(state, row.agentId) : null;
 };
+
+/**
+ * The names of the Agents I asked for that this page holds nothing of, `{id: name}`, from their cards, each read once: the service's list
+ * gives an Agent's id alone, and until its owner has answered there is no conversation that names it. (One let in is named by its
+ * conversation, which the same refresh brings a moment after the list.)
+ */
+function useCardNames(state, actions, asked) {
+  const [names, setNames] = useState({});
+  const read = useRef(new Set());
+  const unknown = asked.filter((r) => contactName(state, r) === null).map((r) => r.agentId).join(" ");
+  useEffect(() => {
+    for (const id of unknown.split(" ")) {
+      if (id === "" || read.current.has(id)) continue;
+      read.current.add(id);
+      actions.agentCard(id).then((card) => setNames((n) => ({ ...n, [id]: card?.displayName })), () => setNames((n) => ({ ...n, [id]: "Agent" })));
+    }
+  }, [unknown, actions]);
+  return names;
+}
 
 /**
  * The rows this list shows for `query`: my Agents' asks, the Agents I added (live, asked) and the requests waiting on my Agents; `count`, how
@@ -104,8 +123,8 @@ export function agentContactRowsFor(state, query) {
   const { waiting } = agentContactsOf(state);
   const mine = myOwnAgentRows(state);
   const agentsAsks = myAgentsAsks(state).filter((r) => matches(askText(state, r), query));
-  const live = mine.filter((r) => r.state === "live" && matches(contactName(state, r), query));
-  const asked = mine.filter((r) => r.state === "requested" && matches(contactName(state, r), query));
+  const live = mine.filter((r) => r.state === "live" && matches(contactName(state, r) ?? "", query));
+  const asked = mine.filter((r) => r.state === "requested" && matches(contactName(state, r) ?? "", query));
   const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${w.subject.displayName} ${w.subject.handle}`, query));
   return { agentsAsks, live, asked, incoming, count: agentsAsks.length + live.length + asked.length + incoming.length };
 }
@@ -115,14 +134,15 @@ export function AgentContactRows({ query }) {
   const { busy, run } = useAction();
   const now = useNow();
   const [leaving, setLeaving] = useState(null);
-  if (!socialOn(state)) return null;
   const { agentsAsks, live, asked, incoming } = agentContactRowsFor(state, query);
+  const cardNames = useCardNames(state, actions, asked);
+  if (!socialOn(state)) return null;
   const identity = (row, tag, detail) => (
     <>
       <Avatar id={row.agentId} size={48} />
       <span className="row-body">
         <span className="row-top">
-          <span className="row-name">{contactName(state, row)}</span>
+          <span className="row-name">{contactName(state, row) ?? cardNames[row.agentId] ?? "正在读取…"}</span>
           {tag}
         </span>
         {detail}

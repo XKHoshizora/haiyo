@@ -22,6 +22,7 @@ import { ChevronLeft, ChevronRight } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
 import { undoDeletionText } from "../auth/deletion.js";
 import { useSession } from "../auth/AuthRoot.jsx";
+import { navigate } from "../auth/router.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
 import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } from "./ModelPicker.jsx";
@@ -384,6 +385,11 @@ function ProfilePage() {
         <h3>账号</h3>
         <KV rows={[["邮箱", account.email ?? ""]]} />
         <p className="muted">邮箱不能修改。</p>
+        {signOut && (
+          <div className="stack-actions row-actions">
+            <Btn onClick={() => navigate("/forgot")}>修改密码</Btn>
+          </div>
+        )}
         {signOut && (
           <div className="stack-actions row-actions">
             <Btn variant="danger" onClick={signOut}>退出登录</Btn>
