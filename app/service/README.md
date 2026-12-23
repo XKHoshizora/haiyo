@@ -3319,14 +3319,16 @@ as a review is (`memoryCall`, purpose `memory`: one call per room; the judgement
   (`sort_waiting_at`, migration 172). To everyone, its owner's page and every prompt included, it is a note in the vault and nothing else.
   The same sweep, once it has queued the dreams, judges the waiting notes: one request each, one after another, the oldest first whoever's
   it is. One that may be shared leaves the vault, one found private or unsure stays, and either waits no more. Nobody is asked or told, no
-  change is recorded and the note's `updatedAt` stays, so a change before it is still undone. It takes at most half of the owner's
-  judgements of the day (`judgePerOwnerDay`) and half of memory's of the site's (`judgeShare`): by default 150 of an owner's and 4 000 in
-  all, so what is written today is still sorted at once; the rest waits for the next day, and nothing is given up on. A request that fails
-  ends the pass until the next sweep, which asks about another note first: while the model is away that is one request a sweep. Never
-  opened: a note that was judged, one the owner put or locked in the vault or has edited there since, one a review or a dream was told
-  or chose to `lock`, one whose request to be taken out the owner declined (while such a card waits, nothing is asked about its note), one
-  that holds anything of such a note, and any note from before the mark. Not asked about for now: the notes of an owner whose new notes
-  all go into the vault (`newNotes` `vault`), or with no Agent that remembers and reads that room.
+  change is recorded and the note's `updatedAt` stays, so the change that made it is still undone. It takes at most half of the owner's
+  judgements of the day (`judgePerOwnerDay`, rounded down) and half of memory's of the site's (`judgeShare`): by default 150 of an owner's
+  and 4 000 in all, so what is written today is still sorted at once; the rest waits for the next day, and nothing is given up on. A request
+  that fails ends the pass until the next sweep, which asks about another note first: while the model is away that is one request a sweep. A
+  pass that has taken `dreamSweepMs` ends too, and the next sweep goes on. **Only a text as it was just written waits**: a note its owner
+  wrote, or an add or replace a review applied at once. One joined, split or restated by a merge or a dream, confirmed from a card, or put back by
+  an undo stays in the vault it is in. So does one that was judged, one the owner put or locked in the vault or has edited there, one an
+  answer asked to `lock` (also when the lock was dropped with the answer's other ops), one the owner would not take out when a card asked,
+  and any from before the mark. While such a card is open, while the owner's new notes all go into the vault (`newNotes` `vault`), or with
+  no Agent that remembers and reads that room, nothing is asked about a note and it waits on.
 - *A nap*: right after a change was applied or confirmed leaves a room at or above `napAt` of its limit, that room is
   consolidated at once, without waiting for idleness, at most once per `dreamEveryMs` per room (in this process's memory), and
   never with the owner's 入梦 switch off. A nap does not set `dreamed_at`. A room counts as consolidated only once the job has run, so
