@@ -712,7 +712,7 @@ const RUN_ENDED_IN_GROUP = {
   agent_removed: "已不在这个群里，这条回复没有发出。",
 };
 /** The failures that are the Agent's model's own — it refuses, cannot be reached or is not there: its owner may give the Agent another one (换一个模型). */
-export const ANOTHER_MODEL_HELPS = new Set(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "model_gone"]);
+export const ANOTHER_MODEL_HELPS = new Set(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "answer_refused", "model_gone"]);
 /** A site model's key and address are the site's: the owner can only wait or choose another model. */
 const siteModelFailed = (retry) => `站点提供的这个模型暂时用不了，请${retry ? "稍后重试，或" : ""}换一个模型。`;
 const SITE_MODEL_CODES = ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed"];

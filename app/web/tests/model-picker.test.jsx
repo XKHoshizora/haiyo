@@ -123,6 +123,18 @@ describe("the model picker", () => {
     expect(rowNote(rowOf("小模型"))).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
   });
 
+  it("says it under the chosen model too: a new person has one chosen for them and never opens the menu", async () => {
+    const trains = { ...SITE_MODELS[0], vendor: "DeepSeek（深度求索）", trains: true };
+    await openForm({ models: { ...MODELS, siteModels: [trains, SITE_MODELS[1]] } });
+    expect(modelBox().textContent).toBe("小模型");
+    expect(pickerPanel()).toBeNull();
+    const line = () => modelBox().closest(".field").querySelector(".field-hint")?.textContent ?? null;
+    expect(line()).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
+    // It is the chosen one's: another model, another line.
+    await chooseModel("大模型");
+    expect(modelBox().closest(".field").textContent).not.toContain("内容可能用于训练");
+  });
+
   it("says nothing of who processes it where the service gives no name, but still that the words may train a model", async () => {
     const { vendor: _vendor, ...nameless } = SITE_MODELS[0];
     await openForm({ models: { ...MODELS, siteModels: [nameless] } });

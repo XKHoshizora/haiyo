@@ -353,7 +353,7 @@ export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", 
  * and 我的供应商 (one per provider, its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
  * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. Its
  * gear leads to Settings › 模型供应商, as every picker's — through `onLeave()` where the page has something to keep (the form asks
- * first when something is filled in). `focus`: the picker takes the focus once it
+ * first when something is filled in). `focus`: the picker takes the focus and opens once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
  * is shown (nothing to choose), so the asked focus never waits for a later form.
  */
@@ -364,8 +364,13 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
   const showSelect = sources.status === "ready" && (!sources.nothing || chosen?.kept);
   useEffect(() => {
     if (!focus || sources.status !== "ready") return;
-    // Once what can be chosen is read: the picker takes the focus — or, with none shown, the asked focus is dropped.
-    if (showSelect) document.getElementById(id)?.focus();
+    // Once what can be chosen is read: the picker takes the focus and opens, as the quick switch does (`AgentModelSwitch`: 换一个模型 opens
+    // the menu wherever it is pressed) — or, with none shown, the asked focus is dropped.
+    if (showSelect) {
+      const button = document.getElementById(id);
+      button?.focus();
+      if (button?.getAttribute("aria-expanded") !== "true") button?.click();
+    }
     onFocused?.();
   }, [focus, showSelect, sources.status]);
   const addProvider = () => dispatch({ type: "nav", patch: PROVIDERS_PAGE });
@@ -408,7 +413,8 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
             <Btn small onClick={sources.retry}>重试</Btn>
           </Reason>
         )}
-        {chosen?.kept && rowDescription(chosen) && <p className="field-hint">{rowDescription(chosen)}</p>}
+        {/* Under any model chosen, not only in the open menu: a new Agent has one from the start, and whoever takes it never opens the menu. */}
+        {chosen && rowDescription(chosen) && <p className="field-hint">{rowDescription(chosen)}</p>}
         {chosen?.paid && <p id={`${id}-paid`} className="field-hint">{paidText(sources.usage)}</p>}
       </div>
       <Notice tone="info">{PRIVACY_TEXT}</Notice>
@@ -424,7 +430,7 @@ const quickSwitches = new Map();
 
 /**
  * Opens where my Agent `agentId`'s model is chosen: a quick model switch for it on this screen (`AgentModelSwitch`: the
- * conversation's header or details panel first, else a reply's line), else its edit form, focused on its model field. The
+ * conversation's header or details panel first, else a reply's line), else its edit form, its model field's menu open. The
  * one way the 模型不可用 tag (Agents.jsx `ModelGoneTag`) and a `model_gone` status line (AgentChatBits.jsx) send its owner to
  * choose another model.
  */

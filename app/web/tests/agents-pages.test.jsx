@@ -239,9 +239,10 @@ describe("the Agent list", () => {
     const fix = inMain().getByRole("button", { name: "模型不可用，换一个模型" });
     expect(fix.textContent).toBe("模型不可用");
     await click(fix);
-    // No quick model switch on this page: the edit form opens, focused on its model field.
+    // No quick model switch on this page: the edit form opens, and in it the menu of models, as the switch would open its own.
     expect(personaBox()).toBeTruthy();
-    expect(document.activeElement).toBe(modelBox());
+    expect(modelBox().getAttribute("aria-expanded")).toBe("true");
+    expect(pickerRow("小模型")).toBeTruthy();
     cleanup();
 
     await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL, modelUsable: true })] });
@@ -269,6 +270,7 @@ describe("the Agent list", () => {
     await click(inMain().getByRole("button", { name: /编辑/ }));
     expect(modelBox()).toBeTruthy();
     expect(document.activeElement).not.toBe(modelBox());
+    expect(modelBox().getAttribute("aria-expanded")).not.toBe("true");
   });
 
   it("the 模型不可用 tag is the Agent's owner's only: for anyone else nothing of it is rendered — no text, no element", () => {
@@ -563,6 +565,28 @@ describe("creating an Agent", () => {
     type("名称", "MyBot");
     await click(createButton());
     expect(createAgent.mock.calls[0][0].model).toEqual({ source: "provider", providerId: PROVIDER.id, model: "gpt-x" });
+  });
+
+  it("the model chosen for me stays while it is offered, whatever comes first in a list read later; gone, the first takes its place", async () => {
+    const [small, large] = MODELS.siteModels;
+    const answer = deferred();
+    const getModels = vi.fn(() => answer.promise);
+    const app = await openAgents({ api: { getModels } });
+    await openCreate();
+    // (The list held from the connection is shown at once, while the form reads it afresh.)
+    expect(modelBox().textContent).toBe("小模型");
+    await act(async () => answer.resolve({ ...MODELS, siteModels: [large, small] }));
+    await flush();
+    expect(modelBox().textContent).toBe("小模型");
+    getModels.mockImplementation(async () => ({ ...MODELS, siteModels: [large] }));
+    await act(async () => app.layer.actions.loadModels());
+    await flush();
+    expect(modelBox().textContent).toContain("大模型");
+    // The one that took its place is the one that stays now.
+    getModels.mockImplementation(async () => ({ ...MODELS, siteModels: [small, large] }));
+    await act(async () => app.layer.actions.loadModels());
+    await flush();
+    expect(modelBox().textContent).toContain("大模型");
   });
 
   it("an Agent of mine that has no model is not given one by opening its form", async () => {

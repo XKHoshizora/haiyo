@@ -482,7 +482,12 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
 
   const options = choiceList(sources, agent?.model ?? null, agent?.reasoning ?? "none");
   // A new Agent has a model from the start (`first`), until I choose another: no choice of mine, so nothing to be asked about on leaving.
-  const modelNow = f.model || (editing ? "" : sources.choices.first);
+  // Once one is shown it stays as long as it is offered: the list held is shown while a fresh one is read, and another order there, or a
+  // model put first since, must not change under my eyes what I am about to create. Only one that is gone gives way to the first.
+  const [given, setGiven] = useState("");
+  const first = options.some((o) => o.key === given) ? given : sources.choices.first;
+  if (!editing && sources.status === "ready" && first !== given) setGiven(first);
+  const modelNow = f.model || (editing ? "" : first);
   const choice = sources.status === "ready" ? options.find((o) => o.key === modelNow) ?? null : null;
   // The model the Agent has (saved): its look's 画一张 draws with it, whatever the form now holds unsaved.
   const savedChoice = agent && sources.status === "ready" ? options.find((o) => o.key === modelKey(agent.model ?? null)) ?? null : null;

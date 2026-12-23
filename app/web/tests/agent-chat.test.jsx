@@ -1500,6 +1500,7 @@ describe("the status line of a failed reply", () => {
     ["provider_unavailable", true],
     ["address_not_allowed", false],
     ["model_refused", false],
+    ["answer_refused", true],
   ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable) => {
     const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
     await runPush(transport, runOf(R1, "failed", { error, retryable }));
