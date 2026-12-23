@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { LONGEST_FINAL_LINE, LoopGuard } from "../src/agents/runtime/loop.ts";
+import { LEAST_RESULT, LEAST_RESULTS_SHARE, LONGEST_FINAL_LINE, LoopGuard } from "../src/agents/runtime/loop.ts";
 import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
 import { IMAGE_SETTLE_MS } from "../src/config.ts";
@@ -21,14 +21,12 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 const REPEATED = "这个已经查过了，结果和上次一样。请用已经查到的内容回答。";
 const OVER_CAP = "这类查询这次回复里不能再用了。";
 const UNUSABLE = "这个请求无法执行。";
-// What already fit before the last call could say why.
-const ORIGINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
 const REASONS = {
-  spend: "本次回复的点数不够再查，请用已有信息回答。",
-  rounds: "本次回复的查询轮数已达上限，请用已有信息回答。",
-  repeat: "你重复了同一请求，未再查询，请用已有信息回答。",
-  malformed: "有工具调用无法识别，未执行，请用已有信息回答。",
-  room: "上下文已放不下更多查询结果，请用已有信息回答。",
+  spend: "本次回复的点数不够再用工具了。上面每个工具的结果就是实际情况：办成的就是办成了，被拒绝、失败或没有执行的就是没办成。现在照这些结果回答。",
+  rounds: "本次回复用工具的轮数已达上限。上面每个工具的结果就是实际情况：办成的就是办成了，被拒绝、失败或没有执行的就是没办成。现在照这些结果回答。",
+  repeat: "你重复了同一请求，不用再试了。上面每个工具的结果就是实际情况：办成的就是办成了，被拒绝、失败或没有执行的就是没办成。现在照这些结果回答。",
+  malformed: "有工具调用无法识别，没有执行。上面每个工具的结果就是实际情况：办成的就是办成了，被拒绝、失败或没有执行的就是没办成。现在照这些结果回答。",
+  room: "这次回复不能再用工具了。上面每个工具的结果就是实际情况：办成的就是办成了，被拒绝、失败或没有执行的就是没办成。现在照这些结果回答。",
 };
 const CUT_MARK = "…（结果太长，后面的省略了）";
 
@@ -303,27 +301,25 @@ describe("a reply that offers tools", () => {
     expect(fake.finished[0]!.fallback.inputChars).toBe(2 * fake.prepared.inputChars + estimateTokens(tools) + estimateTokens(tools + JSON.stringify(last.steps) + line));
   });
 
-  it("still fits the longest last line exactly where the old one fit and lets one more token keep the tools open", async () => {
-    // Measure a complete step with no result text to cut. At the old boundary the step fills the room
+  it("keeps room for the longest last line, to the token: a step that fills what is left ends the tools, and one more token keeps them open", async () => {
+    // Measure a complete step with no result text to cut. At the boundary the step fills the room
     // exactly. A reservation too small would let another round through, one too large would end both.
     const again = () => scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }]).reply("1");
     const tool = async () => ({ output: "", activity: "search" as const });
     const probe = again();
     await runOn(fakePort({ tool }), probe);
     const ratio = 1.5;
-    const step = estimateTokens(JSON.stringify(stepsOf(probe.calls[1]!)[0]), ratio * TOOL_TEXT_FACTOR);
+    const { assistant, results } = stepsOf(probe.calls[1]!)[0]!;
+    const planned = (part: unknown) => estimateTokens(JSON.stringify(part), ratio * TOOL_TEXT_FACTOR);
+    const step = planned(assistant) + planned({ assistant: null, results: [] }) + planned(results);
     const framing = 120 + estimateTokens(JSON.stringify(TOOLS), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-    const limit = framing + step + estimateTokens(`\n\n${ORIGINAL_LINE}`, ratio);
-    expect(Math.max(...Object.values(REASONS).map((line) => Buffer.byteLength(line)))).toBe(Buffer.byteLength(ORIGINAL_LINE));
+    const limit = framing + step + Math.max(...Object.values(REASONS).map((line) => estimateTokens(`\n\n${line}`, ratio)));
     for (const extra of [0, 1]) {
       const gateway = again();
       await runOn(fakePort({ tool, toolRun: { limit: limit + extra, planRatio: ratio } }), gateway);
       const last = gateway.calls[1]!;
       expect(last.toolChoice).toBe(extra ? undefined : "none");
-      if (extra === 0) {
-        expect(last.system === `${SYSTEM}\n\n${REASONS.room}`).toBe(true);
-        expect(framing + estimateTokens(JSON.stringify(stepsOf(last)[0]), ratio * TOOL_TEXT_FACTOR) + estimateTokens(last.system.slice(SYSTEM.length), ratio)).toBe(limit);
-      }
+      if (extra === 0) expect(last.system === `${SYSTEM}\n\n${REASONS.room}`).toBe(true);
     }
   });
 
@@ -961,14 +957,17 @@ describe("a reply that offers tools", () => {
     expect(gateway.calls).toHaveLength(2);
     const last = gateway.calls[1]!;
     expect(isFinal(last)).toBe(true);
-    // What the last call carries, by the same estimate the plan uses, beside what the plan had: within the plan's limit.
+    // What the last call carries, by the same estimate the plan uses, beside what the plan had: within the plan's limit and the half
+    // of its headroom that results may still take.
     const limit = Math.floor((contextTokens - 1000) * (1 - CONTEXT_HEADROOM));
+    const spare = Math.floor((contextTokens - 1000) * CONTEXT_HEADROOM * LEAST_RESULTS_SHARE);
     const sent = planned + estimateTokens(JSON.stringify(TOOLS) + JSON.stringify(last.steps) + `\n\n${REASONS.room}`);
-    expect(sent).toBeLessThanOrEqual(limit + 50);
+    expect(sent).toBeLessThanOrEqual(limit + spare + 50);
     expect(sent).toBeLessThan(contextTokens - 1000);
     const [first, second] = outputsOf(last, 0) as [string, string];
     expect(first.endsWith(CUT_MARK)).toBe(true);
-    expect(second).toBe(CUT_MARK);
+    expect(second.endsWith(CUT_MARK)).toBe(true);
+    expect(weight(second)).toBeLessThan(weight(first) / 4);
     expect(fake.posted.map((p) => p.text)).toEqual(["够了。"]);
   });
 
@@ -978,7 +977,7 @@ describe("a reply that offers tools", () => {
       { name: "search", input: { query: "b" } },
     ]);
     gateway.reply("够了。");
-    const room = 300;
+    const room = 1_200;
     // The definitions at the factor, the line as prose.
     expect(TOOL_TEXT_FACTOR).toBe(1.5);
     const limit = 120 + estimateTokens(JSON.stringify(TOOLS), TOOL_TEXT_FACTOR) + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + 400 + room;
@@ -989,12 +988,99 @@ describe("a reply that offers tools", () => {
     expect(isFinal(last)).toBe(true);
     const [first, second] = outputsOf(last, 0) as [string, string];
     // Cut by the room (beside the round's own call and the framing), not by `resultMaxWeight` (3 000): a result of
-    // weight w takes 1.5 w of it.
+    // weight w takes 1.5 w of it. The one after it is given its beginning all the same.
     expect(first.endsWith(CUT_MARK)).toBe(true);
-    expect(weight(first)).toBeGreaterThan(room / 3 / TOOL_TEXT_FACTOR);
+    expect(weight(first)).toBeGreaterThan(LEAST_RESULT);
     expect(weight(first)).toBeLessThanOrEqual(room / TOOL_TEXT_FACTOR);
-    expect(second).toBe(CUT_MARK);
+    expect(weight(second)).toBeLessThanOrEqual(LEAST_RESULT);
+    expect(weight(second)).toBeGreaterThan(LEAST_RESULT - 10);
     expect(fake.posted.map((p) => p.text)).toEqual(["够了。"]);
+  });
+
+  it("with no room left a short result still reaches the model whole and a long one its beginning, and the last call says how to read them", async () => {
+    const set = { state: "set", id: "t1", at: "2026-12-25 09:00", what: "带车去做年检" };
+    const gateway = scriptedGateway().callTools([
+      { name: "search", input: { query: "a" } },
+      { name: "search", input: { query: "b" } },
+    ]);
+    gateway.reply("设好了，明早九点提醒你。");
+    const log = recordingLog();
+    const fake = fakePort({
+      toolRun: { limit: 130 },
+      tool: async (call) => ({ output: (call.input as { query: string }).query === "a" ? set : "很长的结果。".repeat(500), activity: "search" }),
+    });
+    await runOn(fake, gateway, { log });
+    const [whole, long] = outputsOf(gateway.calls[1]!, 0);
+    expect(whole).toEqual(set);
+    expect(long).toMatch(/^很长的结果。/);
+    expect((long as string).endsWith(CUT_MARK)).toBe(true);
+    expect(weight(long as string)).toBeLessThanOrEqual(LEAST_RESULT);
+    expect(weight(long as string)).toBeGreaterThan(LEAST_RESULT - 10);
+    expect(gateway.calls[1]!.system).toBe(`${SYSTEM}\n\n${REASONS.room}`);
+    // The reply's numbers are in the log, so what closed it can be read afterwards.
+    const tally = log.lines.map((l) => (l as { details: Record<string, unknown> }).details).find((d) => d.metric === "tool_rounds")!;
+    expect(tally).toMatchObject({ final: true, planned: 120, limit: 130 });
+    expect(tally.room as number).toBeLessThan(0);
+    expect(tally.taken as number).toBeGreaterThan(0);
+  });
+
+  it("however many results one round brings past the room, together they stay within half of what the plan keeps free", async () => {
+    const calls = Array.from({ length: 40 }, (_, i) => ({ name: SEARCH.name, input: { query: `q${i}` } }));
+    const contextTokens = 100_000;
+    const spare = Math.floor((contextTokens - 1_000) * CONTEXT_HEADROOM * LEAST_RESULTS_SHARE);
+    const gateway = scriptedGateway().callTools(calls).reply("好。");
+    await runOn(fakePort({ toolRun: { limit: 130, contextTokens }, tool: async () => ({ output: "很长的结果。".repeat(500), activity: "search" }) }), gateway);
+    const results = stepsOf(gateway.calls[1]!)[0]!.results as Array<{ output: string }>;
+    const texts = results.map((r) => r.output);
+    expect(texts[0]).toMatch(/^很长的结果。/);
+    // What came after it was spent says only that it was too long.
+    expect(texts.at(-1)).toBe(CUT_MARK);
+    const said = texts.filter((t) => t !== CUT_MARK);
+    expect(said.length).toBeGreaterThan(1);
+    expect(said.reduce((n, t) => n + estimateTokens(t, TOOL_TEXT_FACTOR), 0)).toBeLessThanOrEqual(spare);
+  });
+
+  it("a list asked again after something was changed is looked up again; the call that changed it is never run twice", async () => {
+    const list = { name: SEARCH.name, input: { query: "list" } };
+    const stop = { name: READ.name, input: { name: "stop" } };
+    const gateway = scriptedGateway().callTools([list]).callTools([stop]).callTools([list]).callTools([stop]).callTools([list]).reply("停了。");
+    let left = 2;
+    const fake = fakePort({
+      tool: async (call) => call.name === READ.name
+        ? (left--, { output: { state: "stopped" }, activity: "file", changed: true })
+        : { output: { left }, activity: "search" },
+    });
+    await runOn(fake, gateway);
+    expect(outputsOf(gateway.calls[3]!, 0)).toEqual([{ left: 2 }]);
+    expect(outputsOf(gateway.calls[3]!, 2)).toEqual([{ left: 1 }]);
+    // Nothing has changed since: the stop is known, and so is the list.
+    expect(outputsOf(gateway.calls[5]!, 3)).toEqual([{ note: REPEATED }]);
+    expect(outputsOf(gateway.calls[5]!, 4)).toEqual([{ note: REPEATED }]);
+    expect(left).toBe(1);
+  });
+
+  it("a thinking round takes of the room what its vendor counted for it, not the letters its sealed reasoning comes back as; with no output reported, by its letters", async () => {
+    const sealed = "gAAAAB".repeat(2_000);
+    const again = () => scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }], { usage: U(900, 120), sealed }).reply("好。", { usage: U(1000, 10) });
+    const plain = estimateTokens(sealed, TOOL_TEXT_FACTOR);
+    expect(plain).toBeGreaterThan(5_000);
+    const gateway = again();
+    const log = recordingLog();
+    await runOn(fakePort({ toolRun: { limit: 5_000 } }), gateway, { log });
+    expect(JSON.stringify(stepsOf(gateway.calls[1]!)[0]!.assistant).length).toBeGreaterThan(sealed.length);
+    expect(isFinal(gateway.calls[1]!)).toBe(false);
+    const tally = log.lines.map((l) => (l as { details: Record<string, unknown> }).details).find((d) => d.metric === "tool_rounds")!;
+    expect(tally.taken as number).toBeLessThan(400);
+    // Reported as none, or not at all: the room is taken as the letters say, and the tools end.
+    for (const usage of [U(900, 0), null]) {
+      const unsaid = scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }], { usage, sealed }).reply("好。", { usage: U(1000, 10) });
+      await runOn(fakePort({ toolRun: { limit: 5_000 } }), unsaid);
+      expect(isFinal(unsaid.calls[1]!)).toBe(true);
+    }
+    // What it wrote and asked for is counted by its letters whatever was reported.
+    const wrote = scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "长".repeat(4_000) } }], { usage: U(900, 1) }).reply("好。", { usage: U(1000, 10) });
+    await runOn(fakePort({ toolRun: { limit: 5_000 } }), wrote);
+    expect(isFinal(wrote.calls[1]!)).toBe(true);
   });
 
   it("the port's word: final makes the next call the last; stop (the run ended elsewhere — money never stops a reply) ends the reply with what it wrote, or with nothing when it wrote nothing", async () => {

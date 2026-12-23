@@ -426,6 +426,8 @@ export interface AskedFacts {
   to: string | null;
   status: string;
   reports?: ReadonlyArray<{ kind: string; text: string }>;
+  /** With `reports`: whose they are. Said to the plan (`ReplayRound.reported`), never in the result. */
+  errandId?: string;
 }
 
 /** An `ask_agent` call's result (`resultOf`): `{to, status, date}`; with reports, those under the material sentence first. */
@@ -543,6 +545,7 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Replay
       current.cardSeq = facts.card.seq;
       if (c.outcome === "ok" && c.terminal) current.terminal = true;
     }
+    if (c.name === ASK_AGENT && facts.asked?.reports?.length && facts.asked.errandId !== undefined) current.reported = facts.asked.errandId;
     current.calls.push(call);
     current.results.push(result);
   }

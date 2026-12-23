@@ -5,6 +5,7 @@ import { PRODUCT_NAME } from "../../brand.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
+import { besideNote } from "./beside.ts";
 import type { ReplyLanguage } from "./language.ts";
 
 /**
@@ -650,7 +651,7 @@ export const systemPrompt = (...args: Parameters<typeof systemText>): string => 
  * what came before is background. Then the persona. Then, as data under a fixed sentence (`OPENING_DATA`), ONE JSON object: whom it
  * writes to (`to`: the other Agent's own name and handle, and — F1 — `owner`, its owner's name, labelled as a third person so that the
  * Agent is never addressed by its owner's name), the notes the owner's card lists (`notes`), the earlier conversation (`history`: who wrote
- * each message, `owner` or `you`, and its text, oldest first; absent when there is none) and — F1 — the report the owner's instruction
+ * each message, `owner` or `you`, its text, and `sent` on the words of an errand made before; oldest first; absent when there is none) and — F1 — the report the owner's instruction
  * answers (`answering`, as delivered to the owner; absent for every other opening). Nothing anyone wrote is in the fixed sentences.
  * `tools`: the passage of the tools it is offered (B4b), else `NO_TOOLS`.
  *
@@ -663,7 +664,8 @@ export function openingSystemText(
   input: {
     to: { name: string; handle: string; owner?: string };
     notes: readonly string[];
-    history?: ReadonlyArray<{ role: "user" | "assistant"; text: string }>;
+    /** `sent`: the owner's words of an errand made before this one. */
+    history?: ReadonlyArray<{ role: "user" | "assistant"; text: string; sent?: boolean }>;
     answering?: string | null;
     /** An errand to a PERSON (P4): `personOpeningText`'s task and data in place of the Agent's; nothing else of this text changes. */
     person?: true;
@@ -673,7 +675,7 @@ export function openingSystemText(
   tools: string | null = null,
 ): SystemText {
   if (input.person === true) return personOpeningText(agent, owner, input, now, timeZone);
-  const history = (input.history ?? []).map((h) => ({ from: h.role === "user" ? "owner" : "you", text: cleanText(h.text) })).filter((h) => h.text !== "");
+  const history = (input.history ?? []).map((h) => ({ from: h.role === "user" ? "owner" : "you", text: cleanText(h.text), ...(h.sent ? { sent: true } : {}) })).filter((h) => h.text !== "");
   const theirOwner = input.to.owner === undefined ? "" : cleanText(input.to.owner);
   const answering = input.answering === undefined || input.answering === null ? "" : cleanText(input.answering);
   const preamble = [
@@ -683,6 +685,7 @@ export function openingSystemText(
     // F1 fix round 1, item 6: each only when its field is there.
     ...(theirOwner !== "" ? [OPENING_THEIR_OWNER] : []),
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
+    ...(history.some((h) => h.sent) ? [OPENING_SENT] : []),
     tools ?? NO_TOOLS,
   ].join("\n");
   const data = {
@@ -714,6 +717,13 @@ export const OPENING_TASK = [
  */
 export const OPENING_THEIR_OWNER =
   "它的主人（资料里 to 的 owner）是另一个人，不是你写给的对象：不要用它主人的名字称呼它；提到它的主人时要说清是它的主人，比如请它转告它的主人。";
+
+/**
+ * What `sent` is, only where the earlier conversation holds such words: a go-ahead that names no matter (「好，去问他」) made an opening
+ * ask an earlier errand's question again, the only ask in sight.
+ */
+export const OPENING_SENT =
+  "history 里带 sent 的话，是主人以前托你、你已经去说过的事。主人这次要你再说一次，或者也去跟这个 Agent 说，就是那件事；不然就不是。主人这次没说是什么事时，指的是它前面最近提到、还没去说的那件。";
 
 /** F1 fix round 1, item 6: what `answering` is, only for an opening that answers a report (`answering` given). */
 export const OPENING_ANSWERING =
@@ -1448,8 +1458,8 @@ export function notesPassage(notes: PromptNotes, place: Place, timeZone: string,
   return [NOTES_HEADING, how.join("\n"), JSON.stringify(kept), ...(speaking === "" ? [] : [speaking])].join("\n\n");
 }
 
-/** What the note begins with: the owner did not write it. */
-export const MANNERS_HEADING = "系统附注，不是主人这次说的话：主人以前嫌过你的说法，要你这样跟他说话：";
+/** What the note begins with, within the form that says nobody wrote it just now (beside.ts). */
+export const MANNERS_HEADING = "主人以前嫌过你的说法，要你这样跟他说话：";
 
 /**
  * How the owner likes to be spoken to (memory/manners.ts), as something to DO, and as near to the reply as it can stand: in the owner's own
@@ -1461,11 +1471,11 @@ export const MANNERS_HEADING = "系统附注，不是主人这次说的话：主
 export function mannersNote(notes: Pick<PromptNotes, "manners">): string {
   const manners = (notes.manners ?? []).map(cleanText).filter((text) => text !== "");
   if (manners.length === 0) return "";
-  return [
+  return besideNote([
     MANNERS_HEADING,
     ...manners.map((text) => `- ${JSON.stringify(text)}`),
     "这一条回复从第一句起就照做：你前面的回复没照做的，这一条就要看得出和它们不一样；已经照做了的，保持那样就好，不用一次比一次更甚。不要提起这件事。只管怎么说：人格和判断不变，该指出的错、该提醒的事照样说。人格设定、笔记里主人明说过的、主人这次的话另有要求时，以那些为准。",
-  ].join("\n");
+  ].join("\n"));
 }
 
 /**

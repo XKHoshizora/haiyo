@@ -29,6 +29,7 @@ import {
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../../errands/limits.ts";
+import { besideNote, putBeside } from "../runtime/beside.ts";
 import { ContextPlan, filesOf, contextBudget, partText, partTokens } from "../runtime/context.ts";
 import { firstLookFailed } from "../first-look.ts";
 import { albumCoverageSchema, type AttachmentCoverage } from "../../messages/model.ts";
@@ -49,6 +50,7 @@ import {
   type Told,
 } from "../runs.ts";
 import { originOnly } from "../origin.ts";
+import { recentNote } from "../activity.ts";
 import type { AgentRow } from "../store.ts";
 import { queueClamp } from "../../errands/basis.ts";
 import { takeFinals } from "../../errands/engine.ts";
@@ -394,7 +396,7 @@ export const beginMethods = {
     // admission itself can end the run here. Keep only what is already known: leftOut is the backlog the loader
     // saw, never a total inferred from the stamps. A stale plan below takes its estimates away with it.
     const { resolved, loaded, offer, removed } = first;
-    const planned = planRatio(first.ratio);
+    const planned = planRatio(first.learned, resolved);
     let systemEstimate = systemTokens(loaded.system, planned);
     const diagnostics = diagnosticsOf({
       window_tokens: resolved.contextTokens,
@@ -461,31 +463,33 @@ export const beginMethods = {
       diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
     }
     // Keep the owner's question and its attachments together. A second user turn can break role alternation
-    // at the gateway. This last part is held and metered with the rest of the request on every protocol and
-    // through every tool round, but no reusable system text, history stamp or stored message acquires it.
+    // at the gateway. What is put beside it (runtime/beside.ts) is held and metered with the rest of the request
+    // on every protocol and through every tool round, but no reusable system text, history stamp or stored message
+    // acquires it.
     const last = context.messages.at(-1);
-    let recent = first.recent ?? "";
+    const news = (reported: readonly string[]): string => (first.recent === undefined ? "" : recentNote(first.recent, reported));
+    const { reported = [] } = first;
+    let recent = news([...context.reported, ...reported]);
     if (recent && last?.role === "user") {
       // Give the conversation its full plan first, even on the attempt without tools. Only the built parts
       // tell us what really fitted (including the album's labels and contents). Spend the remainder at the
       // plan's ratio, dropping oldest whole facts first. A heading on its own tells the model nothing.
       let room = loaded.budget;
       for (const message of context.messages) for (const part of message.parts) room -= partTokens(part, planned);
-      while (recent && estimateTokens(recent, planned) > room) {
+      while (recent && estimateTokens(besideNote(recent), planned) > room) {
         const end = recent.lastIndexOf("\n");
         recent = end > recent.indexOf("\n") ? recent.slice(0, end) : "";
       }
-      if (recent) {
-        last.parts.push({ type: "text", text: recent });
-        context.inputTokensEstimate += estimateTokens(recent);
-      }
     }
-    // Last of all, so that no earlier reply that speaks the old way stands nearer to the one being written (runtime/prompt.ts `mannersNote`).
-    if (first.speaking && last?.role === "user") {
-      last.parts.push({ type: "text", text: first.speaking });
-      context.inputTokensEstimate += estimateTokens(first.speaking);
+    // What it did since its last answer happened before these words, and stands before them. How its owner likes to be spoken to stands last
+    // of all, so that no earlier reply that speaks the old way is nearer to the one being written (runtime/prompt.ts `mannersNote`).
+    if (last?.role === "user") {
+      // The reports the replayed calls give are gone where the request is sent without them; their room is free then for the facts.
+      const beside = { before: besideNote(recent), ...(context.reported.length > 0 ? { beforeLowered: besideNote(news(reported)) } : {}), after: first.speaking ?? "" };
+      putBeside(last.parts, beside);
+      context.inputTokensEstimate += estimateTokens(beside.before) + estimateTokens(beside.after);
     }
-    const { covers, key, ratio, reserved } = first;
+    const { covers, key, learned, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
     // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
     // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
@@ -501,7 +505,7 @@ export const beginMethods = {
     const extra = sounds.reduce((n, p) => n + p.billableTokens, 0) - audioWindow;
     const billableFixed = context.fixedTokens + extra;
     let roundFixed = billableFixed;
-    let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra;
+    let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, learned.ratio, learned.added) + extra;
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
       call: {
         ...resolved.call,
@@ -539,7 +543,7 @@ export const beginMethods = {
               ...(mine.following ? { following: mine.following } : {}),
               contextTokens: resolved.contextTokens,
               get fixedTokens() { return roundFixed; },
-              ratio,
+              ratio: learned.ratio,
               planRatio: planned,
               planned: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, planned),
               // The plan's limit: the system text, the reservation (step 1) and the conversation's budget before a
@@ -896,7 +900,7 @@ export const beginMethods = {
       // ordinary text weight instead. Earlier rounds keep the estimates they already recorded.
       const fixed = context.fixedTokens - audioWindow;
       roundFixed = fixed + sounds.reduce((n, p) => n + Buffer.byteLength(p.label), 0);
-      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, ratio);
+      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, learned.ratio, learned.added);
       delete flags.clipMicro;
       // An earlier call of this reply already carried them and was answered: the vendor heard them. Only the later calls go without.
       if (flags.clipsDelivered) return;

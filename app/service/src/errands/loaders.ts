@@ -29,6 +29,8 @@ export interface OpeningTurn {
   role: "user" | "assistant";
   text: string;
   seq: number;
+  /** The words an errand was made of before this one. */
+  sent?: true;
 }
 
 /** What `loadOpening` read. */
@@ -772,9 +774,11 @@ export async function loadOpening(
   let before = instructionSeq;
   // Read back a page at a time, newest first, until the weight is reached or the conversation's part is read.
   for (;;) {
-    const page = await q.query<{ seq: string; sender_id: string; text: string | null; clean: boolean; after_mark: boolean }>(
+    const page = await q.query<{ seq: string; sender_id: string; text: string | null; clean: boolean; after_mark: boolean; sent: boolean }>(
       `select m.seq::text as seq, m.sender_id, m.body ->> 'text' as text,
               not (m.body ?| $6::text[]) as clean,
+              exists (select 1 from errand_instructions i
+                       where i.own_conversation_id = $1 and i.errand_id is not null and i.max_seq >= m.seq and m.seq = any(i.call_seqs)) as sent,
               coalesce(m.created_at > (select k.at from errand_marks k where k.key = 'material_since'), false) as after_mark
          from messages m
         where m.conversation_id = $1 and m.seq < $2 and m.seq > $3 and m.kind = 'text'
@@ -798,7 +802,7 @@ export async function loadOpening(
       const left = o.maxWeight - used;
       const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
       if (shown !== "") {
-        history.push({ role: fromA ? "user" : "assistant", text: shown, seq });
+        history.push({ role: fromA ? "user" : "assistant", text: shown, seq, ...(m.sent ? { sent: true as const } : {}) });
         used += weight(shown);
         if (!fromA) read++;
       }

@@ -4,12 +4,12 @@ import { DEFAULT_TOOLS, IMAGE_SETTLE_MS, type ToolsConfig } from "../../config.t
 import { isCard, OFFER_CHOICES } from "../../messages/card-label.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
-import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
+import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { InputTooLong, MAX_SENDS, mayThink, ModelError, RecordingRefused, type ModelCall, type SendBudget, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { SEND_FILE } from "../tools/send-file-words.ts";
-import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LEAST_RESULT, LEAST_RESULTS_SHARE, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -33,7 +33,8 @@ import {
   type ToolTrace,
   type Usage,
 } from "./port.ts";
-import { deliveryClaims, hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
+import { notesIn } from "./beside.ts";
+import { deliveryClaims, hasPictureLabel, missingDelivery } from "./deliveries.ts";
 import { partText } from "./context.ts";
 import { CARD_AGAIN_TURN, OWN_WORDS_TURN } from "./prompt.ts";
 import { BLOCK_TAG, parseProposalBlock, renderProposalBlock } from "../persona.ts";
@@ -635,7 +636,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
   async function acknowledge(run: RunTicket, out: ReplyStream, answered: Answered = {}): Promise<Ahead | null> {
     out.flushNow();
     try {
-      const said: Ahead = { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning) };
+      const said: Ahead = { text: out.words(), reasoning: cleanModelText(out.reasoning) };
       const posted = await port.acknowledge(run, { ...said, ...answered });
       if (posted !== "refused") out.restart();
       return posted === "posted" ? said : null;
@@ -724,7 +725,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // A finished answer may leave the picture to speak for itself. It saw the drawing's round just as an answer
       // with words did. A stop, a failure and a picture recovered without an answering round still keep no trace.
       const toolCalls = finished !== null && !stopped && failure === null && trace.some((c) => c.name === GENERATE_IMAGE && c.input !== undefined) ? { toolCalls: trace } : {};
-      const posted = await post(run, { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...toolCalls, ...answered });
+      const posted = await post(run, { text: out.words(), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...toolCalls, ...answered });
       if (posted === "empty") return false;
       await afterPost(posted, { status: stopped ? "stopped" : "done" }, stopped ? fallback : failedFallback);
       return true;
@@ -743,7 +744,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (finished === null && why === "timeout" && last.ceiling === true) return (await carried(false)) ? undefined : failed(failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true }));
 
     const draft = cleanModelText(out.text);
-    const text = withoutDeliveryLabels(draft);
+    const text = out.words();
     const reasoning = cleanModelText(out.reasoning);
     const said = hasVisibleText(text) || hasVisibleText(reasoning);
     // In a group `post` takes the run's mark out of what is kept of the reply (the port keeps the mark from `begin`), and
@@ -814,7 +815,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
   ): Promise<boolean> {
     const room = prepared.ownWords;
     if (room === undefined || last.failure !== null || last.why !== null || last.finished === null || last.finished.truncated) return false;
-    const text = withoutDeliveryLabels(cleanModelText(out.text));
+    const text = out.words();
     const bare = parseProposalBlock(text);
     const unreadable = bare === null ? text.search(BLOCK_TAG) : -1;
     if (bare === null ? unreadable < 0 : hasVisibleText(bare.visible)) return false;
@@ -924,7 +925,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (prepared.tools.length > 0 && prepared.toolRun !== null) return toolReply(run, prepared, prepared.toolRun, shutdown, start, retried, sends);
 
     // A reply that offers no tools: one call, as before tools existed.
-    const out = new ReplyStream((delta) => port.emit(run, delta));
+    const out = new ReplyStream((delta) => port.emit(run, delta), undefined, false, notesIn(prepared.call.messages));
     // Its one call: within a reply's time, or, to a model that may think, only within the far ceiling.
     const limit = mayThink(prepared.call) ? ceilingMs : opts.runTimeoutMs;
     const remaining = retried ? Math.max(0, start + limit - Date.now()) : limit;
@@ -959,8 +960,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * - garbled — a tool not offered, an input null or one the tool's schema refuses (`fitsSchema`), or any call of a round
    *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`; the reply's second marks the tools unusable;
    * - a repeat (`LoopGuard`) is answered `REPEATED`, a call over its tool's count `OVER_CAP`, neither run;
-   * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and to what the
-   *   model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
+   * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and, past `LEAST_RESULT`, to
+   *   what the model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
    *   input, the tools' definitions and the last call's line, at the plan's ratio — the tools' text, definitions, steps and
    *   results alike, times `TOOL_TEXT_FACTOR` — and what providers add around the definitions — at least the room the
    *   plan kept for results).
@@ -1027,7 +1028,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // No token-shaped string is streamed, as the stored reply keeps none (its citations are beside its text); a reply
     // offered the web search holds its `〔w1〕` too.
     const web = Object.values(bounds.kinds).includes("web");
-    const out = new ReplyStream((delta) => port.emit(run, delta), undefined, web ? "web" : true);
+    const out = new ReplyStream((delta) => port.emit(run, delta), undefined, web ? "web" : true, notesIn(prepared.call.messages));
     const meter = new Meter();
     const steps: Array<{ assistant: unknown; results: ToolResult[] }> = [];
     /** Each step's calls as they were answered (`ToolTrace`), step for step. */
@@ -1038,6 +1039,23 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
+    /**
+     * What a round's own turn takes of the room: its JSON as the tools' text is planned, but what its vendor attached to it
+     * (`providerOptions`: sealed reasoning, signatures) never more than the output the vendor reported for the round. A thinking round
+     * carries kilobytes of sealed letters for a hundred tokens. With no output reported, or none, by its letters.
+     */
+    const ownTurnTokens = (finished: Finished): number => {
+      let attached = "";
+      const said = JSON.stringify(finished.assistant, (key, value: unknown) => {
+        if (key !== "providerOptions") return value;
+        attached += JSON.stringify(value);
+        return undefined;
+      });
+      const sealed = estimateTokens(attached, toolRatio);
+      return estimateTokens(said, toolRatio) + Math.min(sealed, finished.usage?.outputTokens || sealed);
+    };
+    /** What results may still take past the room, so that each says at least what its call came to (`LEAST_RESULT`). */
+    const spare = Math.floor((bounds.contextTokens - prepared.call.maxOutputTokens) * CONTEXT_HEADROOM * LEAST_RESULTS_SHARE);
     // The correction belongs to just the next request, and only once in the run. The result of a tool that
     // really ran (even a refusal) stands: a copied label must never order the same work a second time.
     let correction: { step: number; system: string; first: Round; text: string; reasoning: string } | null = null;
@@ -1256,7 +1274,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // answer already written. Only that very call can fall back: after a tool ran, the first draft would
       // precede its result. Keep the original finish and the steps it saw, discard any half of the new draft,
       // and let the ordinary post replace what was streamed. A stop, a time limit and shutdown stand as usual.
-      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(withoutDeliveryLabels(redraft.text))) {
+      if (redraft && round.why === null && (round.failure !== null || finished === null) && hasVisibleText(out.words(redraft.text))) {
         out.restart();
         out.text = redraft.text;
         out.reasoning = redraft.reasoning;
@@ -1320,7 +1338,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // the answer (words before a lookup, or before something that failed, only announce it): it is asked once more, with no tools, its cost held first as every call's is. (A picture speaks for itself; a
       // follow-up owes its reader no second message.)
       if (forced === null && !plain && !finished.truncated && finished.toolCalls.length === 0 && tally.ran > 0 && !(ahead !== null && changed) && !bounds.following &&
-        carrying === false && !invoked.has(GENERATE_IMAGE) && !hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
+        carrying === false && !invoked.has(GENERATE_IMAGE) && !hasVisibleText(out.words())) {
         const next = await extend(lastCallTokens());
         if (next === "stop" || next === "busy") {
           ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
@@ -1335,10 +1353,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         // One repair per ending, including a redraft that itself offered to do something. A refused,
         // omitted or forced tool set is no offer, and a draft with a copied label has its own remedy.
         if (!plain && forced === null && !finished.truncated && !round.omitted && round.why === null &&
-          correction === null && interrupted() === null && hasVisibleText(withoutDeliveryLabels(cleanModelText(said.text)))) {
+          correction === null && interrupted() === null && hasVisibleText(out.words(said.text))) {
           bounds.checkEnding?.([...invoked]);
           if (bounds.checkCard && !invoked.size && !cardOffered && !deliveryClaims(out.text).claimed) {
-            const check = bounds.checkCard(withoutDeliveryLabels(cleanModelText(out.text)), shutdown, patient ? Math.min(deadline, ceiling) : deadline);
+            const check = bounds.checkCard(out.words(), shutdown, patient ? Math.min(deadline, ceiling) : deadline);
             const repair = await check.catch(() => null);
             // Even a failed tool or transport must not turn a completed reply into a failed run.
             if (repair) await repairCard(repair).catch(() => {});
@@ -1350,7 +1368,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // Keep the words provisional until we know whether the card can go with them.
       const cardRound = !bounds.following && finished.toolCalls.some(c => isCard(c.name));
       const endsWithCard = cardRound && finished.toolCalls.length === 1 &&
-        hasVisibleText(withoutDeliveryLabels(cleanModelText(said.text)));
+        hasVisibleText(out.words(said.text));
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
       // The announcement already did this for a follow-up. A model can still speak before
@@ -1361,7 +1379,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           out.restart();
           port.emit(run, { reset: true });
         }
-      } else if (!cardRound && !cardOffered && !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
+      } else if (!cardRound && !cardOffered && !acknowledged && hasVisibleText(out.words())) {
         ahead = await acknowledge(run, out, replayed ? {} : { replayed });
         acknowledged = ahead !== null;
       }
@@ -1373,7 +1391,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const results: ToolResult[] = [];
       const roundTrace: ToolTrace[] = [];
       const roundPages: FileCredit[] = [];
-      let left = room - stepsTokens - estimateTokens(JSON.stringify({ assistant: finished.assistant, results: [] }), toolRatio);
+      const ownTurn = ownTurnTokens(finished) + estimateTokens(JSON.stringify({ assistant: null, results: [] }), toolRatio);
+      let left = room - stepsTokens - ownTurn;
       let cut: Interruption | null = null;
       for (const toolCall of finished.toolCalls) {
         cut = interrupted();
@@ -1436,7 +1455,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               if (madeCard) cardOffered = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
-                output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
+                const fits = (tokens: number): number => weightWithin(Math.max(0, tokens - framing), toolRatio);
+                output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, Math.max(fits(left), Math.min(LEAST_RESULT, fits(left + spare)))));
                 // A file page is credited for the characters the model is given of it: all of it sent whole, what came through a cut
                 // to fit, nothing when none did (`creditAfterCut`; T4 part 4, item A).
                 const given = ran.outcome.credit === undefined ? null : creditAfterCut(ran.outcome.credit, ran.outcome.output, output);
@@ -1469,6 +1489,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           }
         }
         if (changes !== null) changed = changes;
+        if (changes === true) guard.acted(toolCall);
         // Count the same usable result as the trace. An error, something the loop answered
         // itself, or a call that threw never got one. This is independent of whether the model
         // will finish another round or the conversation keeps traces at all.
@@ -1491,7 +1512,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       pages.push(roundPages);
       // A tool round has completed: the reply has done something.
       progress = true;
-      stepsTokens += estimateTokens(JSON.stringify(step), toolRatio);
+      stepsTokens += ownTurn + estimateTokens(JSON.stringify(results), toolRatio);
       if (tally.garbled >= 2 && !unusable) {
         unusable = true;
         await toolsUnusable(run, "garbled");
@@ -1510,7 +1531,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // A mixed choice and lookup still gets its acknowledgement once
       // the choice was accepted. A poll can still be refused at posting.
       if (cardRound && !endsWithCard && !finished.toolCalls.some(c => c.name === "start_poll") &&
-          !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
+          !acknowledged && hasVisibleText(out.words())) {
         ahead = await acknowledge(run, out, replayed ? {} : { replayed });
         acknowledged = ahead !== null;
       }
@@ -1567,7 +1588,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // (A picture can have been stored all the same, and is then in the reply; a file cut off never is.)
     if (unmade !== null && !(unmade === GENERATE_IMAGE && carrying === true)) meter.forgiveLast();
     quiet();
-    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent" }, "agent run: its tool rounds");
+    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent", room, taken: stepsTokens, planned: bounds.planned, limit: bounds.limit }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
       return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying, changed ? ahead : null);

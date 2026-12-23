@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
+import { besideNote } from "../src/agents/runtime/beside.ts";
+import { afterClaim } from "../src/agents/runtime/deliveries.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -211,6 +213,23 @@ describe("a reply that says it will act and ends without doing so", () => {
       expect(JSON.stringify(messages[at + 1]).includes("没有执行")).toBe(true);
     } finally {
       off();
+    }
+  });
+
+  it("an answer that copies the note beside its history is posted without it, and one that quotes such marks keeps them", async () => {
+    const { id, owner } = await own();
+    gateway.reply(first).reply(last);
+    await work();
+    await work();
+    judge.answer(() => ({ unkept_b: 0 }));
+    const note = afterClaim("action").after!;
+    for (const [written, kept] of [[`${last}\n${note}`, last], [`${last}${besideNote("别的")}`, `${last}${besideNote("别的")}`]] as const) {
+      await say(owner, id, asked);
+      gateway.reply(written);
+      await work();
+      expect(JSON.stringify(gateway.calls.at(-1)!.messages).includes(JSON.stringify(note).slice(1, -1))).toBe(true);
+      const said = (await db.query("select body ->> 'text' as text from messages where client_txn = $1", [await latestRunId(db, id)])).rows[0]?.text;
+      expect(said === kept).toBe(true);
     }
   });
 

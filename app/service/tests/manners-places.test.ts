@@ -3,6 +3,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
+import { NOTE } from "../src/agents/runtime/beside.ts";
 import { fitNotes, MANNERS_HEADING, notesPassage, type PromptNotes } from "../src/agents/runtime/prompt.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -88,7 +89,7 @@ describe("the shape of the code", () => {
 
   it("were they handed to another place all the same, its passage does not say them", () => {
     const notes: PromptNotes = { owner: [], self: [{ text: "周四开会", updatedAt: new Date() }], hearsay: [], manners: ["回答短一点"] };
-    expect(notesPassage(notes, "own", "UTC")).toMatch(/\{"own_notes":\["周四开会"\]\}\n\n系统附注[^\n]*\n- "回答短一点"\n/);
+    expect(notesPassage(notes, "own", "UTC")).toContain(`{"own_notes":["周四开会"]}\n\n${NOTE}\n${MANNERS_HEADING}\n- "回答短一点"\n`);
     for (const place of ["group", "social"] as const) expect(notesPassage(notes, place, "UTC")).not.toMatch(/以前嫌过你的说法|回答短一点/);
     expect(notesPassage({ ...notes, manners: [] }, "own", "UTC")).toBe(notesPassage({ owner: notes.owner, self: notes.self, hearsay: [] }, "own", "UTC"));
   });

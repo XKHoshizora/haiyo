@@ -1,4 +1,5 @@
 // The port’s dependencies, the flags of a live run and the records passed between planning, admission and settlement.
+import type { Learned } from "../../metering/tokens.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { BlobStore } from "../../attachments/blob.ts";
 import type { Config, Protocol } from "../../config.ts";
@@ -16,6 +17,7 @@ import { RunRefs } from "../tools/refs.ts";
 import type { RunScope } from "../tools/index.ts";
 import type { Hub } from "../../sync/hub.ts";
 import type { BuiltContext, LeftOut, LoadedContext } from "../context.ts";
+import type { RecentFacts } from "../activity.ts";
 import type { Ask, ExternalStanding, WithStanding } from "../external/authority.ts";
 import type { Billing } from "../external/admit.ts";
 import type { FileReads } from "../runtime/context.ts";
@@ -205,7 +207,7 @@ export interface RunFlags {
    * can be repeated at settlement without ever calling the tool twice. */
   following?: { result(): Promise<void>; pending: boolean };
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
-  recent?: string;
+  recent?: RecentFacts;
   /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
   activityMaterial?: boolean;
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
@@ -468,7 +470,7 @@ export interface PlanSource<M extends Plannable> {
   /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
   windows?: Pick<ReplyWindows, "start">;
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>, viaChat?: boolean): Promise<M | null>;
-  ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
+  ratio(t: Tx, m: M): Promise<{ key: string; learned: Learned }>;
   tools(m: M): boolean;
   /** In-site only: the route it is called on (`routeOf`). An external Agent's own program calls its model, and what a vendor refused there is not known here. */
   route?(m: M): string;
@@ -477,7 +479,10 @@ export interface PlanSource<M extends Plannable> {
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 export interface FirstPlan {
   continuedSeq?: number;
-  recent?: string;
+  /** What the Agent did since it last answered its owner (`recentActivity`); the note of it is made once the request is whole (`recentNote`). */
+  recent?: RecentFacts;
+  /** The errands whose reports its system text gives (`receivedReports`). */
+  reported?: readonly string[];
   /** How the owner likes to be spoken to (`mannersNote`), for the end of the message being answered; "" with none. */
   speaking?: string;
   lookOffer?: string;
@@ -488,7 +493,7 @@ export interface FirstPlan {
   loaded: LoadedContext;
   covers: number;
   key: string;
-  ratio: number;
+  learned: Learned;
   offer: Offer | null;
   /** The final offer alone cannot say whether the plan had to give up tools to make room for the newest message. */
   removed?: RemovedTools;
@@ -538,7 +543,7 @@ export interface StepPending {
   basis: PlanBasis;
   resolved: ResolvedRun;
   key: string;
-  ratio: number;
+  learned: Learned;
   covers: number;
   offer: Offer | null;
   errandId: string;
