@@ -304,10 +304,14 @@ it("a picked Agent that shares its name is shown to the judge with its handle, i
   const first = states("hush", before)[0]!;
   expect(first.latest.text).toBe(`> @同名 在吗？\n@同名（@${picked.handle}）你想几点出门？`);
   expect(first.earlier.at(-1)!.text).toBe(`@同名（@${members[0]!.handle}） 在吗？`);
-  // Asked again about its place, whoever still waits is shown the same line.
+  // Asked again about its place, whoever still waits is shown the same line. The one the first line called still owes that an answer too:
+  // it speaks without being asked.
   before = judge.calls.length;
   judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
-  await answer(id, (await waiting(id))[0]!);
+  expect(await waiting(id)).toEqual([picked.id, ids[0], ids[1]]);
+  await answer(id, picked.id);
+  expect(states("adds_waiting", before)).toEqual([]);
+  await answer(id, ids[0]!);
   expect(states("adds_waiting", before)[0]!.latest.text).toBe(first.latest.text);
   // A name of its own needs nothing.
   before = judge.calls.length;
