@@ -347,11 +347,12 @@ describe("a stored table, drawn again", () => {
   const nobody = async (): Promise<MakeReply> => ({ kind: "table", names: {}, read: {} });
   const job = (work: object): MakeJob => ({ kind: "xlsx", sheets: null, earlier: null, name: "表.xlsx", maxBytes: 50_000_000, mark: null, notes: [], ...work }) as MakeJob;
   const again = async (sheets: unknown, chart: unknown) => {
+    const start = performance.now();
     const first = await make(job({ sheets, written: JSON.stringify({ sheets }) }), nobody);
     if (!first.ok) throw new Error(JSON.stringify(first));
-    const start = performance.now();
+    const then = performance.now();
     const second = await make(job({ again: JSON.parse(JSON.stringify(first.made)), chart }), nobody);
-    return { first, second, took: performance.now() - start };
+    return { first, second, took: { first: then - start, second: performance.now() - then } };
   };
 
   it("keeps the decimals we gave it, also where they are more than a model may state", async () => {
@@ -361,12 +362,13 @@ describe("a stored table, drawn again", () => {
     expect(second).toMatchObject({ ok: true, made: { sheets: (first as { made: Table }).made.sheets }, preview: { chart: { series: [{ values: ["0.0617284", "0.1000000"] }] } } });
   });
 
-  it("3,200 rows of four percent columns, averaged by name, take a moment", async () => {
+  it("3,200 rows of four percent columns, averaged by name, take no longer than the table itself did", async () => {
     const percent = (title: string) => ({ title, type: "percent", total: "avg" });
     const rows = Array.from({ length: 3200 }, (_, r) => [`名${r % 1600}`, ...[1, 2, 3, 4].map((c) => `${(r * c) % 97}.${(r + c) % 10}`)]);
     const { second, took } = await again([sheet([KIND, percent("甲"), percent("乙"), percent("丙"), percent("丁")], rows)], { kind: "bar", labels: "类别", values: ["甲", "乙", "丙", "丁"] });
     expect(second).toMatchObject({ ok: true, preview: { chart: { note: "按「类别」平均，共 3200 行" } } });
-    expect(took).toBeLessThan(2000);
+    // (About a second of work; measured against the table's own, for a busy machine makes both wait.)
+    expect(took.second).toBeLessThan(3 * took.first);
   }, 60_000);
 });
 

@@ -3,29 +3,37 @@
    what a thing is, its name and its number say, never its shade. */
 .chart-preview { display: grid; gap: 14px; margin: 4px 0 0; width: 360px; max-width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 12.5px; line-height: 1.4; color: var(--ink-2); white-space: normal; }
 .chart-preview figcaption { font-size: 12px; color: var(--ink-3); }
-.chart-preview table { width: 100%; border-collapse: collapse; }
+/* The widths are given (ChartPreview.jsx: in em, by what stands in a column), and what is left is the bars' or, in a share, the names': a
+   table is never wider than its card, whatever is in it, and the tracks of one chart are as long as each other. */
+.chart-preview table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.chart-preview .chart-name { width: min(var(--name), var(--name-most, 7.5em)); }
+.chart-preview .chart-number { width: calc(var(--number) + 8px); }
+.chart-preview .chart-share { width: calc(3.6em + 8px); }
+@media (max-width: 359px) { .chart-preview { --name-most: 5em; } }
 .chart-preview :is(th, td) { padding: 3px 0; text-align: left; font-weight: 400; vertical-align: middle; overflow-wrap: anywhere; }
 .chart-preview thead th { font-size: 12px; color: var(--ink-3); }
-.chart-preview .cell-num { width: calc(var(--number) + 8px); min-width: calc(var(--number) + 8px); padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.chart-preview .cell-num { padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .chart-preview tbody .cell-num { color: var(--ink); }
-.chart-preview tr > .chart-share { width: calc(3.6em + 8px); min-width: calc(3.6em + 8px); color: var(--ink-3); }
-.chart-preview tr > th[scope="row"] { width: var(--name); min-width: var(--name); }
+.chart-preview tbody .cell-num + .cell-num { color: var(--ink-3); }
 .chart-preview tfoot tr > * { border-top: 1px solid var(--line); }
 .chart-preview tfoot tr > :is(th, .cell-num) { font-weight: 600; color: var(--ink); }
 .chart-preview .chart-mark { padding-left: 8px; }
-.chart-track { position: relative; display: block; height: 10px; min-width: 40px; }
+.chart-track { position: relative; display: block; height: 10px; }
 .chart-track i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; background: var(--purple-text); }
 .chart-track b { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--line-strong); }
 
 .chart-ring { justify-self: center; width: 132px; height: 132px; }
-.chart-ring circle { fill: none; stroke: var(--purple-text); }
+.chart-ring circle { fill: none; stroke: currentColor; color: var(--purple-text); }
 .chart-ring + table { margin-top: -6px; }
+/* The colour of a name's piece of the ring, before the name; a name of two lines stands beside it on both. */
+.chart-ring + table tbody th { padding-left: 14px; text-indent: -14px; }
+.chart-swatch { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: currentColor; color: var(--purple-text); }
 
 .chart-line { display: grid; gap: 4px; min-width: 0; }
 .chart-line strong { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .chart-ends { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0; }
 .chart-ends > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
-.chart-ends dt { color: var(--ink-3); }
+.chart-ends dt { flex: none; color: var(--ink-3); white-space: nowrap; }
 .chart-ends dd { margin: 0; overflow-wrap: anywhere; }
 .chart-ends b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 /* The two points the words above name: a full dot for the highest, a ring for the lowest, beside the word and on the line alike. */
@@ -39,6 +47,11 @@
 .chart-plot i { position: absolute; transform: translate(-50%, -50%); outline: 2px solid var(--surface-solid); }
 .chart-axis { display: flex; justify-content: space-between; gap: 12px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
 .chart-line summary { width: fit-content; padding: 4px 0; cursor: pointer; color: var(--purple-text); }
+@media (pointer: coarse) { .chart-line summary { min-width: 44px; padding: 0; line-height: 44px; } }
 .chart-line details { cursor: auto; }
+/* (Names and numbers take what they need of it; a number keeps its one line.) */
+.chart-line .chart-points table { table-layout: auto; }
+.chart-points .cell-num { white-space: nowrap; }
+.chart-points thead .cell-num { white-space: normal; }
 .chart-points { max-height: 220px; overflow-y: auto; overscroll-behavior-y: contain; }
 .chart-points:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

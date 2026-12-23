@@ -1,5 +1,6 @@
-// From app/web: node e2e/charts.mjs. The charts under an Agent's table, light and dark, at a phone's width and a desk's: eight pictures in
-// .work/charts (`three`: bars, a share, a line; `more`: two columns, below zero, two lines). Vite serves only the page and its imports: no sign-in, service or database.
+// From app/web: node e2e/charts.mjs. The charts under an Agent's table, light and dark, on the narrowest phone, a usual one and a desk:
+// eighteen pictures in .work/charts (`three`: bars, a share, a line; `more`: two columns, below zero, two lines; `long`: long names and
+// amounts in the millions). Vite serves only the page and its imports: no sign-in, service or database.
 import { mkdir } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
@@ -21,8 +22,26 @@ function check(condition, step) {
   if (!condition) throw new Error(step);
 }
 
+/** What of a chart reaches out of its card's inside: a box, or the words in one. */
+const outside = (figures) => figures.flatMap((figure, at) => {
+  const style = getComputedStyle(figure);
+  const box = figure.getBoundingClientRect();
+  const [left, right] = [box.left + parseFloat(style.paddingLeft) - 0.5, box.right - parseFloat(style.paddingRight) + 0.5];
+  const beyond = (r) => r.width > 0 && (r.left < left || r.right > right);
+  const out = [...figure.querySelectorAll("*")].filter((node) => !node.closest("svg:not(.chart-ring), .chart-plot") && beyond(node.getBoundingClientRect())).map((node) => node.localName);
+  const words = document.createTreeWalker(figure, NodeFilter.SHOW_TEXT);
+  while (words.nextNode()) {
+    const range = document.createRange();
+    range.selectNodeContents(words.currentNode);
+    if ([...range.getClientRects()].some(beyond)) out.push(words.currentNode.data);
+  }
+  if (box.right > innerWidth || figure.scrollWidth > figure.clientWidth) out.push("the card");
+  return out.map((what) => `${at}: ${what}`);
+});
+
 async function show(browser, width, theme) {
-  const page = await browser.newPage({ viewport: { width, height: 860 }, deviceScaleFactor: 2 });
+  const phone = width < 1000;
+  const page = await browser.newPage({ viewport: { width, height: 860 }, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
   let errors = 0;
   page.on("pageerror", () => errors++);
   page.on("console", (event) => { if (["warning", "error"].includes(event.type())) errors++; });
@@ -33,21 +52,23 @@ async function show(browser, width, theme) {
   // As tall as the list, so that one picture holds every drawing.
   const height = await page.locator(".messages").evaluate((node) => node.scrollHeight);
   await page.setViewportSize({ width, height: height + 40 });
-  // Nothing scrolls sideways: not the page, not a chart; no word of one leaves its frame.
-  check(await charts.evaluateAll((all) => all.every((figure) => {
-    const box = figure.getBoundingClientRect();
-    return figure.scrollWidth <= figure.clientWidth + 1 && box.right <= innerWidth && [...figure.querySelectorAll("th, td, dd, strong, span")].every((node) => node.getBoundingClientRect().right <= box.right + 0.5);
-  })), `a chart is wider than its place (${theme}, ${width})`);
-  // A number is never broken over two lines.
-  check(await charts.locator("td.cell-num, dd b").evaluateAll((cells) => cells.every((cell) => {
-    const range = document.createRange();
-    range.selectNodeContents(cell);
-    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size <= 1;
-  })), `a number is broken (${theme}, ${width})`);
-  // Every bar of one drawing starts and ends in the same track, or their lengths would not compare.
-  check(await charts.locator("table").evaluateAll((tables) => tables.every((table) => new Set([...table.querySelectorAll(".chart-track")].map((t) => Math.round(t.getBoundingClientRect().width))).size <= 1)), "tracks of one width");
-  const boxes = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => charts.nth(i).boundingBox()));
-  for (const [name, first, last] of [["three", boxes[0], boxes[2]], ["more", boxes[3], boxes[5]]]) {
+  const fits = async (when) => {
+    const out = await charts.evaluateAll(outside);
+    check(out.length === 0, `wider than its card, ${when} (${theme}, ${width}): ${out.join(" | ")}`);
+    // A number is never broken over two lines, nor are the words 最高 and 最低.
+    const broken = await charts.locator("td.cell-num, dd b, dt").evaluateAll((cells) => cells.map((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1 ? cell.textContent : "";
+    }).filter((text) => text !== ""));
+    check(broken.length === 0, `broken over two lines, ${when} (${theme}, ${width}): ${broken.join(" | ")}`);
+  };
+  await fits("closed");
+  // Every bar of one chart starts and ends in the same track, in all its tables, or their lengths would not compare; and there is room for one.
+  const tracks = await charts.evaluateAll((all) => all.map((figure) => [...new Set([...figure.querySelectorAll(".chart-track")].map((t) => { const r = t.getBoundingClientRect(); return `${Math.round(r.left)}+${Math.round(r.width)}`; }))]));
+  check(tracks.every((of) => of.length <= 1 && of.every((t) => Number(t.split("+")[1]) >= 24)), `tracks of one width (${theme}, ${width}): ${JSON.stringify(tracks)}`);
+  const boxes = await Promise.all(Array.from({ length: await charts.count() }, (_, i) => charts.nth(i).boundingBox()));
+  for (const [name, first, last] of [["three", boxes[0], boxes[2]], ["more", boxes[3], boxes[5]], ["long", boxes[6], boxes[8]]]) {
     const y = Math.max(0, first.y - 210);
     await page.screenshot({ path: `${shots}/${name}-${theme}-${width}.png`, clip: { x: 0, y, width, height: last.y + last.height + 12 - y } });
   }
@@ -55,6 +76,9 @@ async function show(browser, width, theme) {
   const details = charts.nth(2).locator("details");
   await details.locator("summary").click();
   check(await details.evaluate((node) => node.open) && await details.locator("tbody tr").count() === 40, "the numbers of a line");
+  if (phone) check(await charts.locator("summary").evaluateAll((all) => all.every((s) => { const r = s.getBoundingClientRect(); return r.height >= 44 && r.width >= 44; })), `数字 is too small for a finger (${theme}, ${width})`);
+  await charts.locator("details").evaluateAll((all) => all.forEach((node) => { node.open = true; }));
+  await fits("with its numbers open");
   check(errors === 0, "browser errors or warnings");
   await page.close();
 }
@@ -64,8 +88,8 @@ try {
   await mkdir(shots, { recursive: true });
   await server.listen();
   browser = await chromium.launch();
-  for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await show(browser, width, theme);
-  console.log(`Captured 8 screenshots in app/web/${shots}.`);
+  for (const width of [320, 390, 1280]) for (const theme of ["light", "dark"]) await show(browser, width, theme);
+  console.log(`Captured 18 screenshots in app/web/${shots}.`);
 } finally {
   await browser?.close();
   await server.close();

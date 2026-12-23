@@ -123,7 +123,7 @@ export const APP_CLASSES = new Set(
   row-name row-preview row-sub row-top rows rows-empty rows-label rows-note rows-setting screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
   sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll cell-num doc-preview doc-preview-title
-  chart-preview chart-mark chart-share chart-track chart-ring chart-line chart-ends chart-plot chart-zero chart-axis chart-points
+  chart-preview chart-name chart-number chart-mark chart-share chart-track chart-ring chart-swatch chart-line chart-ends chart-plot chart-zero chart-axis chart-points
   display-card display-note rating-list rating-row rating-track layer-list layer-row layer-box layer-chips
   tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
   thinking-text toast toast-region typed up upload-progress vis-banner
