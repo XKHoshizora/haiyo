@@ -106,12 +106,14 @@ describe("GET /api/models", () => {
 
   it("names an official vendor or a relay and the catalogue lab, without revealing the address", async () => {
     const [fast] = app.deps.config.siteModels;
-    const siteModels = [{ ...fast!, id: "glm", baseUrl: "https://api.z.ai/api/paas/v4" }, { ...fast!, id: "relayed", model: "via/gpt-4.1-mini" }];
+    const siteModels = [{ ...fast!, id: "glm", baseUrl: "https://api.z.ai/api/paas/v4" }, { ...fast!, id: "relayed", model: "via/gpt-4.1-mini" },
+      // A private address is nobody's name: nothing is said of who processes it, nor half of it (its maker alone).
+      { ...fast!, id: "own", baseUrl: "http://127.0.0.1:9/v1", model: "via/gpt-4.1-mini" }];
     const named = await buildApp({ config: { ...app.deps.config, siteModels }, db }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false });
     try {
       const owner = await signUp(named, "processor");
       const res = await api(named, owner, "GET", "/api/models");
-      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Z.ai（智谱国际）"], ["relayed", "example.test、OpenAI"]]);
+      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Z.ai（智谱国际）"], ["relayed", "example.test、OpenAI"], ["own", null]]);
       expect(JSON.stringify(res.json)).not.toContain("api.example.test");
     } finally {
       await named.close();

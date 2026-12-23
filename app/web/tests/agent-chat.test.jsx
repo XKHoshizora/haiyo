@@ -1487,6 +1487,27 @@ describe("the status line of a failed reply", () => {
     expect(within(statusLine()).getByRole("button", { name: "重试" })).toBeTruthy();
   });
 
+  it.each([
+    ["provider_rejected", false],
+    ["provider_unpaid", true],
+    ["provider_unavailable", true],
+    ["address_not_allowed", false],
+    ["model_refused", false],
+  ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable) => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error, retryable }));
+    const names = within(statusLine()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
+    expect(names).toEqual([...(retryable ? ["重试"] : []), "换一个模型", "关闭提示"]);
+    await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
+    expect(pickerList()).toBeTruthy();
+  });
+
+  it.each(["took_too_long", "thinking_exhausted", "picture_not_made", "busy", "rate_limited"])("%s is no refusal of the model's: no 换一个模型", async (error) => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error, retryable: true }));
+    expect(within(statusLine()).queryByRole("button", { name: "换一个模型" })).toBeNull();
+  });
+
   it("model_gone offers 换一个模型 and no 重试: it opens the header's model switch, right here", async () => {
     const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL, modelUsable: false }, providers: [providerOf()] });
     await runPush(transport, runOf(R1, "failed", { error: "model_gone", retryable: false }));

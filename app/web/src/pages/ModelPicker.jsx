@@ -408,7 +408,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
             <Btn small onClick={sources.retry}>重试</Btn>
           </Reason>
         )}
-        {chosen?.kept && chosen.processor && <p className="field-hint">{rowDescription(chosen)}</p>}
+        {chosen?.kept && rowDescription(chosen) && <p className="field-hint">{rowDescription(chosen)}</p>}
         {chosen?.paid && <p id={`${id}-paid`} className="field-hint">{paidText(sources.usage)}</p>}
       </div>
       <Notice tone="info">{PRIVACY_TEXT}</Notice>

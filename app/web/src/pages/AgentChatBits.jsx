@@ -7,7 +7,7 @@
 import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
+import { ANOTHER_MODEL_HELPS, MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
 import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
@@ -573,7 +573,7 @@ function QuotaAction({ agent }) {
 
 /**
  * A failed reply, at the end of the list: not a message (no seq, no avatar, no time, nothing to quote or find). Its
- * sentence, 重试 when trying again may work, where to fix it (usage and balance, the Agent's edit page), and a close
+ * sentence, 重试 when trying again may work, where to fix it (another model, usage and balance, the Agent's edit page), and a close
  * control. A retry refused because a reply is already going says nothing (that reply shows as it comes); any other
  * refusal says why here. In a group (`agentId`: which of my Agents) the line names the Agent, and also tells of a reply
  * a member halted or whose Agent was taken out of the group — neither can be retried.
@@ -624,7 +624,8 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 修改 Agent
               </Btn>
             )}
-            {run.error === "model_gone" && (
+            {/* (An external Agent's model is its own product's: nothing to choose here.) */}
+            {ANOTHER_MODEL_HELPS.has(run.error) && state.agents[agent]?.mine && !state.agents[agent].external && (
               <Btn small onClick={() => openModelChoice(dispatch, agent)}>
                 {MODEL_GONE.action}
               </Btn>

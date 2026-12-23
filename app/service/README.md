@@ -4660,7 +4660,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab), absent
+  when one of them has no name (a private address): the client then says nothing of who processes it. `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a

@@ -123,6 +123,17 @@ describe("the model picker", () => {
     expect(rowNote(rowOf("小模型"))).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
   });
 
+  it("says nothing of who processes it where the service gives no name, but still that the words may train a model", async () => {
+    const { vendor: _vendor, ...nameless } = SITE_MODELS[0];
+    await openForm({ models: { ...MODELS, siteModels: [nameless] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型")) ?? "").toBe("");
+    cleanup();
+    await openForm({ models: { ...MODELS, siteModels: [{ ...nameless, standInVendor: "乙公司", trains: true }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("内容可能用于训练");
+  });
+
   it("shows 不花点数 first in the picker and on the Agent form after selection", async () => {
     const local = { ...MODELS.siteModels[0], id: "local", tier: "none", label: "本地模型" };
     await openForm({ models: { ...MODELS, siteModels: [...MODELS.siteModels, local] } });
