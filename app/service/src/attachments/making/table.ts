@@ -1,4 +1,5 @@
 import { isRecord } from "../../record.ts";
+import type { Chart, ChartSaid } from "./chart.ts";
 import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
 
 /**
@@ -60,6 +61,8 @@ export interface Sheet {
 export interface Table {
   kind: "xlsx";
   sheets: Sheet[];
+  /** What the model was told of the chart drawn of it (chart.ts): a later reply reads the same. */
+  chart?: ChartSaid;
 }
 
 /** The most problems one answer lists; the rest are counted (「还有 N 处」). */
@@ -929,6 +932,8 @@ export interface Preview {
   rows: string[][];
   rowCount?: number;
   columnCount?: number;
+  /** The chart asked for with the table (chart.ts): shown where the first rows stand. */
+  chart?: Chart;
 }
 
 export const shortenCell = (s: string, max: number): string => {
@@ -955,8 +960,8 @@ export function previewOf(table: Table): Preview {
   };
 }
 
-/** The table as the model reads it later (`read_file`, a later reply's record): the stored structure, as it is. */
-export const modelView = (table: Table): { sheets: Sheet[] } => ({ sheets: table.sheets });
+/** The table as the model reads it later (`read_file`, a later reply's record): the stored structure, as it is, and what was drawn of it. */
+export const modelView = (table: Table): { sheets: Sheet[]; chart?: ChartSaid } => ({ sheets: table.sheets, ...(table.chart === undefined ? {} : { chart: table.chart }) });
 
 /** What the model is told of the totals it declared, by sheet and column: the numbers we calculated, so it never calculates them. */
 export function totalsSaid(table: Table): Array<{ sheet?: string; column: string; total: TotalKind; value: number }> {

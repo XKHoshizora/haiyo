@@ -118,6 +118,7 @@ export const toolsMethods = {
         maxBytes: this.deps.config.attachmentMaxBytes,
         ...(office === undefined ? {} : { office }),
         held: () => flags.files?.length ?? 0,
+        mine: (id) => flags.files?.find((f) => f.id.toLowerCase() === id.toLowerCase()) ?? null,
         pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
         locked: (fn) =>
           this.deps.db.tx(async (t) => {

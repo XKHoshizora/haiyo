@@ -5,7 +5,7 @@ import { BLOB_READ_TIMEOUT_MS } from "../../agents/context.ts";
 import type { GuardWhere } from "./guard.ts";
 import type { Problem } from "./table.ts";
 
-const GUARD_WHERE: readonly GuardWhere[] = ["name", "sheet", "cell", "formula", "link", "properties", "together", "words", "caption"];
+const GUARD_WHERE: readonly GuardWhere[] = ["name", "sheet", "cell", "formula", "link", "properties", "together", "words", "caption", "chart"];
 import type { MadeFile, MakeAnswer, MakeJob, MakeQuestion, MakeReply } from "./worker.ts";
 
 /**

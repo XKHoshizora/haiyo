@@ -6869,7 +6869,11 @@ is read with the picture's charge in the same query, never stored in the body; a
 could not be written, and on every other file. A client that does not know it ignores it. A workbook an Agent's reply made (migration
 160) carries, to every reader of the reply, `"preview": {"columns": ["供应商", …], "rows": [["A公司", "12,000", …], …], "rowCount": 3,
 "columnCount": 5}` inside its entry of `files`: the first five rows of six columns of its first sheet as the file shows them, and its
-size; a Word file's or a PDF's `"preview": {"title": "周会纪要", "lines": ["…", "…", "…"], "pages": 2}` (its title, its first three lines,
+size; where a chart was asked for with it, also `"chart": {"kind": "bar" | "line" | "pie", "names": "日期", "labels": ["9月", …],
+"at"?: ["2026-09-01", …], "rest"?: true, "series": [{"title": "支出（元）", "unit"?: "元", "values": ["3,420", …], "shares"?: ["29.6%", …],
+"total"?: "11,560"}], "note"?: "按月合计，共 46 行"}` — every name and number as text, as it is shown, one value for each label (`""` for
+an empty cell); a client reads the lengths from those texts, shows the chart in the place of the first rows, and shows the first rows if
+it does not know the key or its kind; a Word file's or a PDF's `"preview": {"title": "周会纪要", "lines": ["…", "…", "…"], "pages": 2}` (its title, its first three lines,
 a PDF's pages) — read from the file's row in one more query, never stored in the body; absent on every other file.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
@@ -8846,7 +8850,15 @@ language's Office font) and read back with our own reader; one that reads differ
 was made — calc cells and totals in it — and the first five rows of six columns are kept (`attachments.made`, `preview`): the wire's
 `files[].preview` (one query shared with uploads, each file only as the message that carries it),
 `read_file` on the file (that structure, with `MADE_NOTE`, by pages from `from` like any file), and a later reply's record of the reply
-that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). A change is a new structure with
+that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). **A chart** (`chart` on the same call, design `docs/design/2026-12-23-charts.md`; `making/chart.ts`, in the
+same worker after the checks) draws columns of the checked table: the model gives a kind and columns' titles, matched and never guessed;
+names are put together the way the column's own `total` says, a date column by month with `by: "month"`; every sum, average and percent
+is worked out exactly, there. What is drawn lives in `preview.chart`, a short summary of it (at most twelve values a column, the highest,
+the lowest, the total) in `made.chart` — what the model is told, and what a later reply's record and `read_file` show. The guard holds
+every string of both, by itself and joined (`chartSeen`): a hit there is a hit of the file (`fileNotHere("chart")`). A chart that cannot
+be drawn never fails its table: `said.chart.why` says why in one sentence. `from` and `chart` without `sheets` draws an earlier table's
+stored rows: a new file, or the chart of a table of the same reply that went without (`SendScope.mine`). Only a reply offered `chart` is
+told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,
