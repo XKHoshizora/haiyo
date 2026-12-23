@@ -301,7 +301,7 @@ describe("the sentences batch 2A names", () => {
 
   it("content its provider refused: the message or the answer, told apart, whoever's model it is", () => {
     const run = (error, retryable) => ({ id: "r", status: "failed", error, retryable });
-    expect(runFailureText(run("content_refused", false), NOW)).toBe("模型服务不接受这条消息的内容，这次没有回复。可以接着聊别的，或换一个模型。");
+    expect(runFailureText(run("content_refused", false), NOW)).toBe("模型服务不接受这次的内容，所以没有回复。这些内容不会再发给这个模型，可以接着聊别的，或换一个模型。");
     expect(runFailureText(run("answer_refused", true), NOW)).toBe("模型服务拦下了这次的回答，所以没有回复。可以重试，或换一个模型。");
     expect(runFailureText(run("answer_refused", false), NOW, null, false)).toBe("模型服务拦下了这次的回答，所以没有回复。可以换一个模型。");
     for (const code of ["content_refused", "answer_refused"]) {

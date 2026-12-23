@@ -1367,7 +1367,7 @@ describe("the status line of a failed reply", () => {
     ["agent_paused", false, {}, "已暂停，这次没有回复。"],
     ["agent_deleted", false, {}, "已删除，这次没有回复。"],
     ["model_gone", false, {}, "这个模型不可用，换一个模型。"],
-    ["content_refused", false, {}, "模型服务不接受这条消息的内容，这次没有回复。可以接着聊别的，或换一个模型。"],
+    ["content_refused", false, {}, "模型服务不接受这次的内容，所以没有回复。这些内容不会再发给这个模型，可以接着聊别的，或换一个模型。"],
     ["answer_refused", true, {}, "模型服务拦下了这次的回答，所以没有回复。可以重试，或换一个模型。"],
   ];
   for (const [code, retryable, extra, sentence] of CASES) {

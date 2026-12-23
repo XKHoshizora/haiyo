@@ -696,8 +696,9 @@ const runFailed = (retry) => ({
   model_gone: MODEL_GONE.sentence,
   // The provider refuses this model on the interface it was called through: another interface, or another model.
   model_refused: MODEL_REFUSED,
-  // Its provider will not take the message, which is left out from then on: the conversation goes on as it is.
-  content_refused: "模型服务不接受这条消息的内容，这次没有回复。可以接着聊别的，或换一个模型。",
+  // Its provider will not take what it was sent — the message, or after a second refusal what else was new —, which is left out for that
+  // model from then on: said, since the Agent will not know of it, and the conversation goes on as it is.
+  content_refused: "模型服务不接受这次的内容，所以没有回复。这些内容不会再发给这个模型，可以接着聊别的，或换一个模型。",
   // It held back what the model wrote.
   answer_refused: `模型服务拦下了这次的回答，所以没有回复。可以${retry ? "重试，或" : ""}换一个模型。`,
 });
