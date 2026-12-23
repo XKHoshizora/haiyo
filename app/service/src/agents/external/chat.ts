@@ -49,7 +49,8 @@ import { signedBy } from "./socket.ts";
  * requests of the same kind, under the same check: `CONNECTOR_CHAT_SELF_PATH`, who the Agent is for the session's one prompt section
  * (`deskSelf`: the saved fields and the notes of the owner's own chat, never 听说的), and `CONNECTOR_CHAT_TURN_PATH`, a finished turn of
  * that session recorded whole as the owner's and the Agent's messages marked `desk` (`recordDeskTurn`: no run, once per turn, a new desk
- * session a new topic). Both are refused for an Agent its owner paused (`{refused: "paused"}`) and for any binding not of a product
+ * session a new topic). Both are refused for an Agent its owner paused or the site's operator turned off (`{refused: "paused"}`: either may
+ * be undone, and a turn waits for it at the desk) and for any binding not of a product
  * connected through a plugin. Words written by anyone but the owner never travel the other way: only the separately signed desk exchange can hand out a new owner send.
  *
  * Nothing is logged here but codes: no text, payload, signature or name.
@@ -62,7 +63,8 @@ const PAYLOAD_MAX = 64_000;
 
 /**
  * A binding the page may chat through: the Agent, its name, and its own conversation with the connection's owner; the product it is bound
- * as and whether its owner paused it (what the desk's two requests refuse on, after the check).
+ * as and whether it is `paused`, by its owner or by the site's operator who turned it off (what the desk's two requests refuse on, after
+ * the check).
  */
 export interface OwnerChatBinding {
   agentId: string;
@@ -99,7 +101,7 @@ const PLUGIN_PRODUCTS: readonly Product[] = PRODUCTS.filter((p) => routeOf(p) ==
  */
 async function grantedBindings(q: Queryable, connectionId: string, generation: number, agentId: string | null, lock: boolean, desk = false): Promise<OwnerChatBinding[]> {
   const { rows } = await q.query<{ agent_id: string; name: string; conversation_id: string; product: Product; paused: boolean }>(
-    `select xa.agent_id, p.display_name as name, ac.conversation_id, xa.product, a.paused
+    `select xa.agent_id, p.display_name as name, ac.conversation_id, xa.product, (a.paused or a.disabled_at is not null) as paused
        from external_connections xc
        join external_agents xa on xa.connection_id = xc.id and xa.owner_chat
        join principals p on p.id = xa.agent_id and p.owner_id = xc.owner_id
@@ -361,7 +363,7 @@ export const turnHash = (said: string, answer: string | null): string => createH
  * A FINISHED DESK TURN, RECORDED WHOLE (§How 3 as ruling 1 replaced it): its own operation, not the web's send — the Agent speaks here
  * without a run, so it is refused wherever a run would be. In ONE transaction, in the service's lock order: the conversation and the Agent
  * (`lockAgent`), then the binding `for share` — the same binding, granted, bound to the Agent's own product, one connected through a plugin
- * (`grantedBindings` `desk`), the Agent neither deleted nor paused, the account able to act (`accountEligible`) — all read again under those
+ * (`grantedBindings` `desk`), the Agent neither deleted nor paused nor turned off, the account able to act (`accountEligible`) — all read again under those
  * locks, before anything is answered (code review 2026-12-12, findings 3, 8). Then its receipt (`external_desk_turns`, migration 127: one
  * per binding, Agent, turn and continuation): there already with the same content (`hash`: as sent), the same seqs again — nothing stored,
  * nothing spent; with other content, refused (`invalid_request`). A continuation (`more` > 0) whose predecessor has no receipt yet is
@@ -376,7 +378,7 @@ export const turnHash = (said: string, answer: string | null): string => createH
 export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: OwnerChatBinding, turn: DeskTurn, rules: DeskTurnRules): Promise<Recorded> {
   const { row } = await lockOwnerChat(t, access, binding, true);
   if (row.deleted) throw notAllowed();
-  if (row.paused) throw agentPaused();
+  if (row.paused || row.operatorDisabled) throw agentPaused();
   // A receipt names its request id when the turn held the line handed out. It links only a job handed to THIS binding, and once
   // linked to one turn, to that turn alone. Lock the job after the binding and before the account. An uncertain handout may still
   // have a perfectly good receipt. Nothing here can hand it out again, or link an unhanded request or another generation's.
@@ -438,7 +440,7 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
 // ───────── the signed routes
 
 const notAllowed = (): AppError => new AppError(403, "not_allowed");
-/** 403 `agent_paused`: the check passed, and the Agent's owner paused it — no desk session is started for it, no turn recorded. */
+/** 403 `agent_paused`: the check passed, and the Agent is paused or turned off — no desk session is started for it, no turn recorded. */
 const agentPaused = (): AppError => new AppError(403, "agent_paused");
 
 const signedBody = z.strictObject({ payload: z.string().min(2).max(PAYLOAD_MAX), sig: z.string().min(1).max(256) });
@@ -482,7 +484,7 @@ function refusalOf(err: unknown): { status: number; refused: string } {
   if (status === 429) return { status: 429, refused: "limited" };
   if (err instanceof AppError) {
     if (err.code === "account_ineligible") return { status: 403, refused: "account" };
-    // The desk's two requests, once the check passed, for an Agent its owner paused: the page can say so.
+    // The desk's two requests, once the check passed, for an Agent paused or turned off: the page can say so.
     if (err.code === "agent_paused") return { status: 403, refused: "paused" };
     // A desk turn's continuation before its predecessor was recorded: a passing refusal — the same request, sent again after it, is taken.
     if (err.code === "turn_order") return { status: 409, refused: "order" };
