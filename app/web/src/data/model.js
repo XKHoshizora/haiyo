@@ -424,13 +424,19 @@ function countArrivals(conv, list, state, after) {
   for (let i = list.length - 1; i >= 0 && list[i].seq > floor; i--) {
     const m = list[i];
     if (m.seq > conv.position || !asksForAttention(conv, m, state, read)) continue;
-    if (watching) {
-      conv.watchSeq = Math.max(conv.watchSeq ?? 0, m.seq);
-      return;
-    }
-    conv.unread++;
-    if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
+    countOne(conv, m, state);
+    if (watching) return;
   }
+}
+
+/** One message that asks for attention, put into a fresh conversation object's count (a watcher's: into its one mark). */
+function countOne(conv, m, state) {
+  if (watchesGroup(conv)) {
+    conv.watchSeq = Math.max(conv.watchSeq ?? 0, m.seq);
+    return;
+  }
+  conv.unread++;
+  if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
 }
 
 /** Fill a fresh conversation from the snapshot, allowing for a read or live messages already ahead
@@ -1898,6 +1904,16 @@ function chargedCopy(state, conv, wire) {
   // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
   // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
+  // (What an Agent said before its tools, held as an acknowledgement, is pushed again to everyone once it is the answer: it had nothing to
+  // add. It was not counted when it came, and is now.)
+  const held = (state.messages[conv.id] ?? []).find((m) => m.seq === wire.seq);
+  if (held?.ack === true && kept !== undefined && kept.ack !== true && !kept.removed) {
+    const next = applyMessageUpdate(state, kept);
+    const counted = { ...conv };
+    if (!asksForAttention(conv, kept, state, watchesGroup(conv) ? conv.serverReadSeq : conv.readSeq)) return next;
+    countOne(counted, kept, state);
+    return putConversation(next, counted);
+  }
   const again =
     kept?.card !== undefined || kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;

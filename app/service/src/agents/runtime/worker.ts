@@ -182,6 +182,9 @@ interface Round {
  */
 type Answered = Pick<Reply, "replayed">;
 
+/** What a reply said before its tools, as its acknowledgement was handed it. */
+type Ahead = { text: string; reasoning: string };
+
 /** A reply that can make no further call: what it wrote stands, as cut. */
 const CUT_SHORT: Finished = { usage: null, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
 
@@ -567,18 +570,18 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * What `out` has said so far, posted as the reply's acknowledgement (`AgentPort.acknowledge`), what is pending of it
    * pushed first so the owner's stream is in order with the message. Once it is posted, or found to show nothing, the
    * reply starts again (its text and reasoning are that message's, or nothing); refused, or failing (only the log hears
-   * of a failure), what it said stays the reply's. Whether it was posted.
+   * of a failure), what it said stays the reply's. The words it posted; null when it posted none.
    */
-  async function acknowledge(run: RunTicket, out: ReplyStream, answered: Answered = {}): Promise<boolean> {
+  async function acknowledge(run: RunTicket, out: ReplyStream, answered: Answered = {}): Promise<Ahead | null> {
     out.flushNow();
     try {
-      const said: Parameters<AgentPort["acknowledge"]>[1] = { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning), ...answered };
-      const posted = await port.acknowledge(run, said);
+      const said: Ahead = { text: withoutDeliveryLabels(cleanModelText(out.text)), reasoning: cleanModelText(out.reasoning) };
+      const posted = await port.acknowledge(run, { ...said, ...answered });
       if (posted !== "refused") out.restart();
-      return posted === "posted";
+      return posted === "posted" ? said : null;
     } catch (err) {
       log.error({ err, runId: run.id }, "agent run: could not post its acknowledgement; what it said stays with the reply");
-      return false;
+      return null;
     }
   }
 
@@ -625,6 +628,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      * not made, posted only for an answer with no words, or a file, also posted on a stop.
      */
     carrying: boolean | "note" = false,
+    /**
+     * What the reply said before its tools, which then did something: the answer of a reply whose last round finished with no words —
+     * some models end so, having said their sentence already. What was asked for is done, and its reader has the words.
+     */
+    ahead: Ahead | null = null,
   ): Promise<void> {
     const { finished, failure, why } = last;
     // The service is closing: nothing is posted, and the run is ended here as recovery would end it (no charge).
@@ -701,11 +709,20 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // the owner can retry it. There are no words of the Agent's to post and no passing failure to retry.
       return failedEnd(hasPictureLabel(draft) ? "picture_not_made" : "provider_unavailable", { kind: "nothing" });
     };
-    if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
+    /** The words before its tools become the reply (`Reply.ahead`); that message gone meanwhile, there is nothing more to post. */
+    const stands = async (words: Ahead): Promise<void> => {
+      const thought = [words.reasoning, reasoning].filter((r) => hasVisibleText(r)).join("\n\n");
+      const posted = await post(run, { text: words.text, reasoning: thought, stopped: false, truncated: false, ahead: true, ...looked, ...toolCalls, ...answered });
+      return posted === "empty" ? finish(run, { status: "done" }, usage, fallback) : afterPost(posted, { status: "done" }, fallback);
+    };
+    const words = ahead !== null && carrying === false && finished !== null && !finished.truncated && noAnswer === UNAVAILABLE && !hasPictureLabel(draft) ? ahead : null;
+    if (words !== null && !hasVisibleText(text)) return stands(words);
+    if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const posted = await post(run, { text, reasoning, ...deliveryClaims(draft), stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
     // All it said was inside a persona block that a limit cut off (in a group, also: it only thought, or said only the
     // mark and labels): as an answer that said nothing — it had produced something, so it is never passing.
+    if (posted === "empty" && words !== null) return stands(words);
     if (posted === "empty") return failed(finished === null && noAnswer === UNAVAILABLE ? failedEnd("took_too_long", { kind: "timeout", progress: true }) : noAnswer);
     return afterPost(posted, { status: "done" }, fallback);
   }
@@ -906,7 +923,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * paragraph break. A card alone with words finishes the reply there. Otherwise the first visible preface is posted at once — before
    * its tools run — as the reply's acknowledgement (`acknowledge`; one per reply, the first; none when an earlier
    * attempt's stands, `ToolRun.acknowledged`), and the answer is what the
-   * reply says after it; a later round's text before its calls is part of the answer. One settlement: the rounds' summed usage, or with any round unreported the sum, per round, of its
+   * reply says after it; a later round's text before its calls is part of the answer. A last round that finishes with no words adds
+   * nothing to a preface whose tools then did something: the preface is the answer (`conclude`, `ahead`). Without one it is asked once
+   * more, by the last call above (`FINAL_LINES.silent`), for what it has to say. One settlement: the rounds' summed usage, or with any round unreported the sum, per round, of its
    * reported usage, or of its estimate when it reported none (the conversation's, plus the tools and the steps it carried,
    * at the model's ratio — no tools for a round whose upstream refused them; what it wrote, its calls included); a round
    * that failed counts only the usage its upstream reported. Only counts and outcome classes are logged.
@@ -965,7 +984,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const invoked = new Set<string>();
     const tally = { rounds: 0, calls: 0, ran: 0, repeats: 0, over: 0, garbled: 0, failed: 0, plain: false };
     const diagnostics = prepared.diagnostics?.record;
-    let forced: RunDiagnostics["forced_final"] = null;
+    let forced: keyof typeof FINAL_LINES | null = null;
     let cardOffered = false;
     let cardRefused = false;
     let reportedBeforeRepair: Usage | null = null;
@@ -978,6 +997,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let worked = false;
     /** The reply's acknowledgement was posted, or an earlier attempt's stands (`ToolRun.acknowledged`): no later round's text is. */
     let acknowledged = bounds.acknowledged === true;
+    /** The words of the one this attempt posted, and whether a tool then did something (`ToolOutcome.undone`): both, and they can be the answer. */
+    let ahead: Ahead | null = null;
+    let did = false;
     /**
      * A tool call stored something the reply's post delivers by itself (`ToolOutcome.carries`): it is posted however it ends — or, only
      * the owner's note of a picture not made (`"note"`), when it ends with no words.
@@ -1036,6 +1058,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         return "busy";
       }
     };
+    /** What a call with every step so far can cost at most: the last call's bound, whichever call is next. */
+    const lastCallTokens = (): number =>
+      holdTokens([withFinalLine(prepared.call.system, LONGEST_FINAL_LINE), ...texts, toolsText, JSON.stringify(steps)], bounds.contextTokens, prepared.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS;
     let ending: { last: Pick<Round, "finished" | "failure" | "why" | "status"> & { ceiling?: boolean }; noAnswer?: RunEnd };
     const atCeiling = (): boolean => patient && Date.now() >= ceiling;
     /**
@@ -1138,7 +1163,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // call: the gateway can make attempts of its own. A plain retry of a refused final carries no tool choice.
       if (diagnostics && round.opened) {
         if (plain) diagnostics.plain_fallback = true;
-        else if (forced !== null) diagnostics.forced_final = forced;
+        // (The record keeps why tool use was ended. A silent reply had ended it by itself: only the log line below has that.)
+        else if (forced !== null && forced !== "silent") diagnostics.forced_final = forced;
       }
       if (round.said) progress = true;
       // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the
@@ -1228,6 +1254,19 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           }
         }
       }
+      // The tools ran, and the round that should have told what came of it finished with no words. Nothing was said that could stand as
+      // the answer: it is asked once more, with no tools, its cost held first as every call's is. (A picture speaks for itself; a
+      // follow-up owes its reader no second message.)
+      if (forced === null && !plain && !finished.truncated && finished.toolCalls.length === 0 && tally.ran > 0 && !(ahead !== null && did) && !bounds.following &&
+        carrying === false && !invoked.has(GENERATE_IMAGE) && !hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
+        const next = await extend(lastCallTokens());
+        if (next === "stop" || next === "busy") {
+          ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
+          break;
+        }
+        forced = "silent";
+        continue;
+      }
       if (forced !== null || plain || finished.toolCalls.length === 0) {
         ending = { last: round };
         trace = traces.slice(0, carried).flat();
@@ -1260,7 +1299,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           out.restart();
           port.emit(run, { reset: true });
         }
-      } else if (!cardRound && !cardOffered && !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+      } else if (!cardRound && !cardOffered && !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
+        ahead = await acknowledge(run, out, replayed ? {} : { replayed });
+        acknowledged = ahead !== null;
+      }
       if (acknowledged) progress = true;
 
       guard.roundDone();
@@ -1336,6 +1378,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
                 if (given !== null) roundPages.push(given);
                 // It ran and answered with something usable: what it looked up is the reply's. Its own refusal is not.
                 if (!isRefusal(ran.outcome.output)) {
+                  if (ran.outcome.undone !== true) did = true;
                   looked.ran(kind, ran.outcome);
                   traced = {
                     name: toolCall.name,
@@ -1400,7 +1443,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // the choice was accepted. A poll can still be refused at posting.
       if (cardRound && !endsWithCard && !finished.toolCalls.some(c => c.name === "start_poll") &&
           !acknowledged && hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
-        acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
+        ahead = await acknowledge(run, out, replayed ? {} : { replayed });
+        acknowledged = ahead !== null;
       }
       if (endsWithCard) {
         // The card is part of the answer itself. No further model request carries this final step.
@@ -1415,10 +1459,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // call's line is in it whichever call is next: the port may answer "ok" and the call still be the last (the caps
       // and the room below), so one bound is held, the last call's. When no further call can be made, what the reply
       // wrote stands, as cut.
-      const next = await extend(
-        holdTokens([withFinalLine(prepared.call.system, LONGEST_FINAL_LINE), ...texts, toolsText, JSON.stringify(steps)], bounds.contextTokens, prepared.call.maxOutputTokens) +
-          TOOL_PREAMBLE_TOKENS,
-      );
+      const next = await extend(lastCallTokens());
       if (next === "stop" || next === "busy") {
         ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
         break;
@@ -1456,11 +1497,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (shown === "image") port.activity(run, carrying === true ? "picture" : "picture_failed");
     } else if (rewriting && drawing === 0) port.activity(run, "picture_failed");
     quiet();
-    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
+    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent" }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
       if (reportedBeforeRepair) estimate.reported = reportedBeforeRepair;
-      return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
+      return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying, did ? ahead : null);
     };
     if (!cardRefused) {
       if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;

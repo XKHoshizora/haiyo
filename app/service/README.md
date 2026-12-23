@@ -6799,7 +6799,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // sent to a model again
   "stopped": true,                     // an Agent's reply its owner stopped: text is what had been said by then
   "ack": true,                         // an Agent's acknowledgement: what its reply said before it looked something up,
-                                       // a message of its own; the answer comes later as another (Agents and runs).
+                                       // a message of its own; the answer comes later as another (Agents and runs) — or,
+                                       // the Agent having nothing to add, this one is pushed again without `ack`: the reply.
                                        // Not unread, never a list's preview line; it calls nobody
   "truncated": true,                   // an Agent's reply that was cut (model's output limit, time limit, 8 000 characters)
   "timed": { "id": "…", "at": "…", "stop": true },
@@ -8270,7 +8271,9 @@ the next call is the last, sent with the same tools and every round, the model t
 rounds that called tools, a call made a third time, the second garbled call, once the rounds fill what the context plan
 leaves (the plan's limit — the system text, the reservation above and what the conversation may take before a group's
 cap, `ToolRun.limit` — less the planned input, the tools' definitions and the longest line, at the plan's ratio, and the 400
-for what providers add around the definitions: at least the room kept for results), or when `extend` says so. The next
+for what providers add around the definitions: at least the room kept for results), or when `extend` says so; and once, for the
+sentence itself, when its tools ran, the round after them finished with no words, and nothing it said before them can be its answer
+(An acknowledgement, then the answer; the log line `tool_rounds` says `silent`, the run's record keeps no reason). The next
 hold includes the longest line because the hold itself can end tool use. The estimate for a call without reported
 usage counts only the line sent. A tool
 call in the last round is not run and no call follows: its text is the reply (with none, the run fails as an empty
@@ -8567,7 +8570,14 @@ its acknowledgement, the acknowledgement stays and the run ends as a stopped rep
 no further message); a reply that then times out or fails having written nothing after it ends as one that wrote nothing
 (`provider_unavailable`, …), and one ended elsewhere meanwhile (recovery, the stale-run sweep) is left as that recorded
 it — its acknowledgement still there either way. (Money never stops it: a further round whose cost no longer fits is not
-offered, and the reply makes its last call all the same: Metering, Extension.) A retry of it (or
+offered, and the reply makes its last call all the same: Metering, Extension.)
+Some models say their sentence, call the tool, and finish the next round with nothing (`tests/tools-closing.test.ts`). What was asked
+for is done, so that is no failure: when a tool did something, the acknowledgement IS the answer (`Reply.ahead`). The same message, at
+its seq, becomes the reply (`messages/model.ts` `acknowledgementAsReply`: the run's id as its `client_txn`, no `ack`, with the timers,
+lookups and calls a reply carries); it is pushed again to everyone who reads it, counts as unread and rings from then on, and still calls
+nobody; the run is `done`. When every tool answered that it did nothing (a refusal, or `ToolOutcome.undone`: a timer not set, nobody
+asked), or no words were posted, the Agent is asked once more, with no tools, for what it has to say; silent again, the reply ends as an
+empty answer. A retry of it (or
 any later run answering the same question — the run's `covers_seq`, or one of its `call_seqs` — while no reply of the
 acknowledging run was posted: `conversation.ts` `standingAcknowledgement`) posts no second acknowledgement: the earlier
 one stands, and the answer quotes the question when anyone else wrote after that one. An acknowledgement is the Agent's
@@ -8679,6 +8689,7 @@ In a group only the call behind a card it posted there can return.
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |
 | A reply with tools, between its rounds: what is left no longer covers another round (Metering, Extension) | the reply, its last call made without tools — also below zero | `done`; charged what its rounds and its last call used |
 | The owner had started `AGENT_RUNS_PER_MINUTE` replies in the last minute (recorded by the trigger; never queued) | none, no call made, no usage record | `failed`, `rate_limited`, retryable; charged nothing |
+| Its tools did what was asked, and the round after them finished with no words | what it said before them, which stands already, is the reply (nothing said: it is asked once more, with no tools) | `done` |
 | An empty answer (no visible text, no reasoning; in a group, no visible text) | none | `failed`, `provider_unavailable`; charged only what the upstream reported (a reply with tools: and what its rounds before it used) |
 | Everything it was to answer is before a new topic (started while it was queued, or a retry after one) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
 | The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`, not retryable; charged nothing |

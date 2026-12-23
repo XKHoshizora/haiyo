@@ -167,6 +167,11 @@ export interface ToolOutcome {
    * still fails, and the file is retired with it.
    */
   carries?: true | "note";
+  /**
+   * The call was answered and did nothing: a timer that was not set, somebody the Agent did not go and ask. What the reply said before
+   * it (「好的，我来定」) can then not stand as its answer (worker.ts `conclude`). Never shown to the model, whose output says why.
+   */
+  undone?: true;
   /** The drawing tool asked for another description in this very reply. Only the tool knows which
    * checks do that. The worker keeps the drawing live without reading the words given to the model. */
   retryDrawing?: true;
@@ -385,6 +390,11 @@ export interface Reply extends LookupFields {
    * stop, a time-out, `extend` ending it, a reply offered no tools.
    */
   toolCalls?: readonly ToolTrace[];
+  /**
+   * Its tools did what was asked and it said nothing after them: `text` is what it said before them, which its acknowledgement shows
+   * already. That very message becomes the reply; no second one is posted.
+   */
+  ahead?: true;
   /** Only which delivery labels the final answer copied, before taking the labels out. */
   claimed?: { picture: boolean; file: boolean };
   /**

@@ -32,7 +32,9 @@ export const FINAL_LINES = {
   repeat: "你重复了同一请求，未再查询，请用已有信息回答。",
   malformed: "有工具调用无法识别，未执行，请用已有信息回答。",
   room: "上下文已放不下更多查询结果，请用已有信息回答。",
-} as const satisfies Record<NonNullable<RunDiagnostics["forced_final"]>, string>;
+  // Nothing was reached here: its tools ran, and the round that should have told what came of it said nothing (worker.ts).
+  silent: "工具已经运行完，请用自己的话把结果告诉对方。",
+} as const satisfies Record<NonNullable<RunDiagnostics["forced_final"]> | "silent", string>;
 
 /**
  * Neither the plan nor the next hold knows the reason yet (the hold itself can end tool use). The longest
