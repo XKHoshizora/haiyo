@@ -46,7 +46,7 @@ function strings(file) {
 const all = files("src").flatMap((f) => strings(f).map((s) => ({ ...s, file: f.replaceAll("\\", "/") })));
 
 // --- 1. messages.body ---------------------------------------------------------------------------------------------------------
-const WORDS = new Set(["text", "reasoning", "card", "lines", "sentence", "title", "attachment", "attachments", "queries", "found", "cites", "lookups", "description", "question", "options"]);
+const WORDS = new Set(["text", "reasoning", "card", "lines", "sentence", "title", "attachment", "attachments", "queries", "found", "cites", "lookups", "description", "question", "options", "toolCalls", "material", "webSources", "pictureNote"]);
 const byKey = new Map();
 let bodyPlaces = 0;
 const bodyFiles = new Set();
