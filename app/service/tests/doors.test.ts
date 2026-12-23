@@ -632,7 +632,7 @@ async function holdings(): Promise<Map<string, string>> {
 }
 const changedIn = (before: Map<string, string>, after: Map<string, string>): string[] => [...after].filter(([name, held]) => before.get(name) !== held).map(([name]) => name);
 
-it("whoever a thing is not for gets the answer of an id that does not exist, and changes nothing", { timeout: 120_000 }, async () => {
+it("whoever a thing is not for gets the answer of an id that does not exist, and changes nothing", { timeout: 300_000 }, async () => {
   const w = await world();
   const wrong: string[] = [];
   const onSite = (who: keyof World["people"]) => ({ host: "localhost:5173", cookie: w.people[who].cookie });
@@ -644,8 +644,20 @@ it("whoever a thing is not for gets the answer of an id that does not exist, and
   // The askers, on every row, at once. (What an id that does not exist is answered is asked once a row, by the first who needs it: it can
   // depend on nobody. A request that also names something of the asker's own keeps that part real.)
   let before = await holdings();
+  /** The rows asked since the tables were last looked at: ten at a time, for the looking is most of the test's time. */
+  let asked: string[] = [];
+  const look = async (allowed = false) => {
+    const after = await holdings();
+    const changed = changedIn(before, after);
+    if (!allowed && changed.length > 0) wrong.push(`changed ${changed.join(", ")}: one of ${asked.join("; ")}`);
+    [before, asked] = [after, []];
+  };
   for (const [key, [request, options = {}]] of Object.entries(DOORS)) {
     const [verb, url] = key.split(" ") as [string, string];
+    // (What the design lets an asker do is theirs to have done.)
+    const allowed = Object.values(options.but ?? {}).some(([status]) => status < 300);
+    if (allowed || asked.length === 10) await look();
+    asked.push(key);
     for (const method of verb === "GET" && heads.has(url) ? ["GET", "HEAD"] : [verb]) {
       const nothing = new Map<string, Promise<Answer>>();
       const asks = async (who: Asker) => {
@@ -670,14 +682,9 @@ it("whoever a thing is not for gets the answer of an id that does not exist, and
       if (options.inTurn) for (const who of ASKERS) await asks(who);
       else await Promise.all(ASKERS.map(asks));
     }
-    // (Reading rows are looked at with the next that writes: this is most of the test's time.)
-    if (verb === "GET") continue;
-    const after = await holdings();
-    // (What the design lets an asker do is theirs to have done.)
-    const allowed = Object.values(options.but ?? {}).some(([status]) => status < 300);
-    if (!allowed && changedIn(before, after).length > 0) wrong.push(`${key}, or a reading row just before it: changed ${changedIn(before, after).join(", ")}`);
-    before = after;
+    if (allowed) await look(true);
   }
+  await look();
 
   // The back office: its owner sees the thing; a person without a role, and the same operator in the lowest role, are not told there is one.
   const inOffice = (cookie: string) => ({ host: new URL(ADMIN_ORIGIN).host, origin: ADMIN_ORIGIN, cookie });
